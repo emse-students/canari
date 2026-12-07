@@ -1270,12 +1270,24 @@ export class ChannelService {
    * Signals that the caller has read this channel, so the server pushes a silent `channel_read`
    * to the caller's other devices to clear the channel's notification (cross-device read-state
    * sync). Best-effort and fire-and-forget: read state is not critical enough to surface errors.
+   *
+   * `readAt` is the instant (a salon row's server `createdAt`) of the newest message read: the
+   * server carries it on the push so a phone whose banner for that message is still being built
+   * refuses the post, and keeps a banner holding a NEWER line (a read of a middle message).
    */
-  async markChannelRead(channelId: string): Promise<void> {
+  async markChannelRead(channelId: string, readAt?: number): Promise<void> {
     const cid = this.normalizeChannelId(channelId);
     try {
-      await this.fetchWithAuth(`${this.baseUrl}/api/channels/${cid}/read`, { method: 'POST' });
-      Log.d('CHANNEL_READ', `signalled ${cid.slice(0, 8)} to this account's other devices`);
+      await this.fetchWithAuth(`${this.baseUrl}/api/channels/${cid}/read`, {
+        method: 'POST',
+        ...(readAt && Number.isFinite(readAt)
+          ? { body: JSON.stringify({ at: Math.trunc(readAt) }) }
+          : {}),
+      });
+      Log.d(
+        'CHANNEL_READ',
+        `signalled ${cid.slice(0, 8)} to this account's other devices (readAt=${readAt ?? 'none'})`
+      );
     } catch (e) {
       // Best-effort, and said out loud anyway - at a level that ACCUSES. The only symptom of a loss
       // here is a notification still sitting on a phone in somebody's pocket, and nothing else in

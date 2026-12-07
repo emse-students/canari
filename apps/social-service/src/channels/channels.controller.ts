@@ -848,8 +848,13 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Post(':channelId/read')
-  async markRead(@Headers('x-user-id') xUserId: string, @Param('channelId') channelId: string) {
-    await this.service.markChannelRead(channelId, xUserId.trim().toLowerCase());
+  async markRead(
+    @Headers('x-user-id') xUserId: string,
+    @Param('channelId') channelId: string,
+    @Body() body?: { at?: unknown }
+  ) {
+    const at = typeof body?.at === 'number' ? body.at : undefined;
+    await this.service.markChannelRead(channelId, xUserId.trim().toLowerCase(), at);
     return { ok: true };
   }
 

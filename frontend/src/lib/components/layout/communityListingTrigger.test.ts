@@ -17,7 +17,7 @@ describe('ChatBackgroundService - the community listing trigger', () => {
     expect(source).toMatch(
       /const listingMayStart = \$derived\(\s*globalSession\.isLoggedIn \|\|\s*\(sessionAnsweredFor\(\) !== null &&\s*sessionAnsweredFor\(\) === currentUserId\(\) &&\s*unlockUnattendedFor\(\) === currentUserId\(\)\)/
     );
-    expect(source).toMatch(/if \(!listingMayStart\) return;/);
+    expect(source).toMatch(/listingGate\.evaluate\(\{\s*listingMayStart,/);
   });
 
   it('keeps the server casing of a joined salon name in the channel entry and the displayName', () => {

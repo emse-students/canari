@@ -157,8 +157,8 @@ describe('iOS: one notification per message, whichever process draws it', () => 
   });
 
   it('the removal by conversation is keyed on the thread the page now files under', () => {
-    expect(bodyOf(push, 'static void CanariCancelConversationNotification(', '\n}\n')).toContain(
-      '[n.request.content.threadIdentifier isEqualToString:groupId]'
-    );
+    expect(
+      bodyOf(push, 'static void CanariCancelConversationNotificationUpTo(', '\n}\n')
+    ).toContain('[n.request.content.threadIdentifier isEqualToString:groupId]');
   });
 });

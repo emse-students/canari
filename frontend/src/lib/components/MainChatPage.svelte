@@ -534,7 +534,8 @@
       playReadTone: notifs.playReadTone,
       sendSystemNotification: notifs.sendSystemNotification,
       sendReactionNotification: notifs.sendReactionNotification,
-      signalChannelRead: (channelId: string) => void channelService.markChannelRead(channelId),
+      signalChannelRead: (channelId: string, readAt: number) =>
+        void channelService.markChannelRead(channelId, readAt),
       onChannelWriteRefused: channels.handleChannelWriteRefused,
     };
   }
@@ -704,7 +705,7 @@
           );
           convs.selectConversation(channelId, 'tap');
           if (claimChannelReadSignal(channelId, readUpTo)) {
-            void channelService.markChannelRead(channelId);
+            void channelService.markChannelRead(channelId, readUpTo);
           }
         });
       },
@@ -1031,7 +1032,7 @@
               toSend
             );
             if (claimChannelReadSignal(currentContact, readUpTo)) {
-              void channelService.markChannelRead(currentContact);
+              void channelService.markChannelRead(currentContact, readUpTo);
             }
             return;
           }

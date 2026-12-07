@@ -346,7 +346,7 @@ export interface MessagingContext {
    * notification drops it. Optional: only the layer holding a channel client can provide it, and
    * a context without one simply never signals rather than failing.
    */
-  signalChannelRead?: (channelId: string) => void;
+  signalChannelRead?: (channelId: string, readAt: number) => void;
   /** See `SendMessageDeps.onChannelWriteRefused`. Optional: a context without it keeps the row. */
   onChannelWriteRefused?: SendMessageDeps['onChannelWriteRefused'];
 }
@@ -3032,7 +3032,7 @@ export function useMessaging() {
         isChannelConversationId(normalized) &&
         claimChannelReadSignal(normalized, newMsg.timestamp.getTime())
       ) {
-        ctx.signalChannelRead?.(normalized);
+        ctx.signalChannelRead?.(normalized, newMsg.timestamp.getTime());
       }
     });
 

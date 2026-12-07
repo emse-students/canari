@@ -17,6 +17,7 @@ import {
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { parseRetentionRead, type ServedRetention } from '$lib/legal/retention';
 import type { PushMode } from '$lib/admin/pushMode';
+import { readMailModeHint, writeMailModeHint } from '$lib/mail/mailModeHint';
 
 const CACHED_SERVER_VERSION_KEY = 'canari:last_server_version_info';
 /** The retention durations of the last LIVE answer and WHEN it was read (`{ days, readAt }`). */
@@ -50,6 +51,15 @@ let inflight: Promise<AppVersionCheckResult> | null = null;
 let liveCheckpointSkipMode: CheckpointSkipMode = 'off';
 /** The call-answer mode of the last LIVE answer this process obtained; see {@link serverCallAnswerUnlockMode}. */
 let liveCallAnswerUnlockMode: CallAnswerUnlockMode = 'off';
+/**
+ * The Mail switch of the last LIVE answer this process obtained (`null` before one), and the one the
+ * device heard last (`mailModeHint`, read at import). {@link mailTabMode} reads the first, else the
+ * second.
+ */
+let liveMailMode = $state<MailMode | null>(null);
+let mailModeHint = $state<MailMode | null>(
+  typeof window === 'undefined' ? null : readMailModeHint()
+);
 /** The push mode of the last LIVE answer this process obtained; see {@link serverPushMode}. */
 let livePushMode = $state<PushMode>('full');
 
@@ -162,6 +172,33 @@ export function serverLiveReplaysMode(): LiveReplaysMode {
  */
 export function serverMailMode(): MailMode {
   return lastCheck?.mailMode ?? 'off';
+}
+
+/**
+ * The Mail switch the TAB and the mail screen go by: the last LIVE answer of this process, else the
+ * one this device last heard live (a cold start with no network has no answer to wait for), else
+ * `off`. Reactive. ONLY DISPLAY reads it - the new-mail watch and the iOS background-refresh flag
+ * keep {@link serverMailMode} and {@link serverMailModeKnown}, which a hint never feeds. A hint the
+ * live answer then contradicts is logged by {@link adoptLiveMailMode}.
+ */
+export function mailTabMode(): MailMode {
+  return liveMailMode ?? mailModeHint ?? 'off';
+}
+
+/**
+ * A live answer's Mail switch: this process's value, and the device's hint for the next start. A hint
+ * that differed from what the server says is an ACCUSATION (the persisted fact was wrong), logged
+ * at warn with both values so its rate can be measured against the cold starts.
+ */
+function adoptLiveMailMode(mode: MailMode): void {
+  if (mailModeHint !== null && mailModeHint !== mode && liveMailMode === null) {
+    console.warn(
+      `[VERSION] the persisted mail mode was wrong: hint ${mailModeHint}, server says ${mode}`
+    );
+  }
+  liveMailMode = mode;
+  mailModeHint = mode;
+  writeMailModeHint(mode);
 }
 
 /**
@@ -431,6 +468,7 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
         liveCheckpointSkipMode = live.checkpointSkipMode;
         adoptLiveCallAnswerUnlockMode(live.callAnswerUnlockMode);
         livePushMode = live.pushMode;
+        adoptLiveMailMode(live.mailMode);
         if (live.retention) {
           liveRetention = { days: live.retention, readAt: Date.now() };
           saveRetentionRead(liveRetention);

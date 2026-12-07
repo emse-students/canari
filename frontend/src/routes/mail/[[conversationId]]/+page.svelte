@@ -18,7 +18,7 @@
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { showAndroidMailTab } from '$lib/mobile/androidMailWatch';
   import { m } from '$lib/paraglide/messages';
-  import { serverMailMode } from '$lib/stores/appVersionCheck.svelte';
+  import { mailTabMode } from '$lib/stores/appVersionCheck.svelte';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { internalPath } from '$lib/utils/internalPath';
   import { Log } from '$lib/utils/Log';
@@ -33,7 +33,7 @@
   });
 
   const userId = $derived(currentUserId());
-  const on = $derived(serverMailMode() === 'on');
+  const on = $derived(mailTabMode() === 'on');
   /** Built by the tab's watch for the account signed in (`watchMailTab`), never here. */
   const client = $derived.by(() => {
     const built = currentMailClient();

@@ -24,3 +24,5 @@ persisted fact was wrong, with both values), and its rate is measured against th
 the hint is believed - a hint corrected on most launches is a defect of the hint, not a working one. Closed by the same reading as
 the places-once fix (read PASS 2026-12-06), plus no `apply tabs=4` while the
 persisted mode is `on`.
+
+**Built 2026-12-06 with the offline cold start fix** ([mail-client](../mail-client.md#the-tab-offline-2026-12-06)): the `localStorage` hint (`canari.mail.mode.hint`) is written by every live answer and read by `mailTabMode()`, the display switch the bars go by; the strict `serverMailMode()` is untouched. What stays owed is the reading: no `apply tabs=4` on an iPhone cold start while the persisted mode is `on`, and the rate of `the persisted mail mode was wrong` lines against cold starts.

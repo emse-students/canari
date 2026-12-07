@@ -439,7 +439,7 @@ describe('silent push frames are handled by the app, never by the extension', ()
     // exact case a read elsewhere has to clean up. `threadIdentifier` is the conversation on both.
     const cancel = functionBody(
       objcSource,
-      /static void CanariCancelConversationNotification\(/,
+      /static void CanariCancelConversationNotificationUpTo\(/,
       /\nstatic NSData \*_Nullable CanariHttpRequest\(/
     );
     expect(cancel).toContain('threadIdentifier');

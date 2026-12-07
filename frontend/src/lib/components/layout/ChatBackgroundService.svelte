@@ -198,6 +198,7 @@
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
+  import { createCommunityListingGate } from '$lib/utils/chat/communityListingHold';
   import {
     openNotificationTarget,
     resolveConversationKey,
@@ -401,7 +402,14 @@
     if (step !== 'await-arrival') lastRoutedLanding = landing;
     if (step === 'route') {
       appendLog(`[notifNav] routing to ${targetRoute} for pending conversation ${id}`);
-      void goto(resolve(targetRoute));
+      // The request's END is recorded for THIS landing: it is what tells "on its way" from "left"
+      // (`communityListingHeldForLanding`), arrived or not - a superseded or no-op goto settles too.
+      const routedLanding = landing;
+      void goto(resolve(targetRoute))
+        .catch((e: unknown) =>
+          appendLog(`[notifNav] routing to ${targetRoute} failed: ${String(e)}`)
+        )
+        .finally(() => notifNav.markRoutingSettled(routedLanding));
     }
     if (step !== 'select') return;
     // The route is reached: whatever waited for the landing to LEAVE (the feed's first draw) may go.
@@ -1299,6 +1307,8 @@
     forgetAllKeyGroupConvergence();
     // ...and the removals this device deferred to an actor, which a release is matched against.
     forgetDeferredRemovals();
+    // ...and a landing it left pending, which the next login would otherwise inherit and hold on.
+    notifNav.clear();
     _loginInProgress = false;
   }
 
@@ -1446,7 +1456,8 @@
       playReadTone: globalNotifs.playReadTone,
       sendSystemNotification: globalNotifs.sendSystemNotification,
       sendReactionNotification: globalNotifs.sendReactionNotification,
-      signalChannelRead: (channelId: string) => void channelService.markChannelRead(channelId),
+      signalChannelRead: (channelId: string, readAt: number) =>
+        void channelService.markChannelRead(channelId, readAt),
       onChannelWriteRefused: globalChannels.handleChannelWriteRefused,
     };
   }
@@ -1927,8 +1938,31 @@
         sessionAnsweredFor() === currentUserId() &&
         unlockUnattendedFor() === currentUserId())
   );
+  //
+  // A DM OR GROUP LANDING GOES FIRST: the listing's answer is main-thread work that competes with the
+  // `/chat` route's first mount, and a conversation target needs none of it. The rule, its release
+  // (target on screen, landing gone or left, sign-out) and its latch are
+  // `createCommunityListingGate`, which tests run over sequences.
+  const listingGate = createCommunityListingGate();
   $effect(() => {
-    if (!listingMayStart) return;
+    const target = notifNav.pending;
+    const key = resolveConversationKey(globalConvs.conversations, target);
+    const answer = listingGate.evaluate({
+      listingMayStart,
+      landing: notifNav.landing,
+      pendingTarget: target,
+      targetIsChannel: target !== null && isChannelConversationId(target),
+      targetDisplayed: key !== null && globalConvs.selectedContact === key,
+      enRoute: notifNav.enRoute,
+      onTargetRoute: target !== null && page.url.pathname === chatDeepLinkRoute(target),
+      routingSettled: notifNav.routingSettled,
+    });
+    if (answer === 'hold-announce') {
+      appendLog(
+        '[WORKSPACE-LOAD] community listing waits for the notification landing to be on screen'
+      );
+    }
+    if (answer !== 'start') return;
     untrack(() => {
       void globalChannels.loadChannelWorkspacesFromBackend(channelsCtx()).then((refreshRan) => {
         if (refreshRan && globalChannels.workspacesLoadError !== null) {

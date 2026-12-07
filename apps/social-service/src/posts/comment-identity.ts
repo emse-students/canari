@@ -90,6 +90,8 @@ export interface StoredComment {
   id?: string;
   /** The comment this one replies to: deleting that one takes this one with it (or tombstones it). */
   parentId?: string | null;
+  /** The reply this one answers when that is not the thread root (`comment-reply-target.ts`). */
+  replyToId?: string | null;
   userId?: string | null;
   anonymous?: boolean;
   associationId?: string | null;

@@ -62,7 +62,7 @@
     submitting: boolean;
     currentUserId: string;
     /** The comment being answered, if any. */
-    replyTo: { id: string; name: string } | null;
+    replyTo: { id: string; answeredId: string; name: string } | null;
     onCancelReply: () => void;
     /** A kept draft named a comment it was answering: the host re-enters reply mode on it. */
     onRestoreReply?: (commentId: string) => void;
@@ -72,6 +72,8 @@
      */
     onSubmit: (send: {
       parentId?: string;
+      /** The comment answered when it is not the thread root (`parentId`). */
+      replyToId?: string;
       picture?: PreparedPicture;
       identity: CommentIdentity;
     }) => Promise<CommentOutcome>;
@@ -291,7 +293,8 @@
   /** Every change is kept; an empty box forgets the draft (the module clears on empty text). */
   $effect(() => {
     const text = value;
-    const parentId = replyTo?.id ?? null;
+    // The answered comment, not its thread root: a restored draft re-targets the right author.
+    const parentId = replyTo?.answeredId ?? null;
     if (!draftReady) return;
     if (text.trim() === '') clearPostCommentDraft(postId);
     else savePostCommentDraft(postId, { text, parentId });
@@ -353,7 +356,12 @@
     const used = identityValue;
     const picture = pendingPicture ?? undefined;
     clearPendingMedia();
-    const outcome = await onSubmit({ parentId: replyTo?.id, picture, identity });
+    const outcome = await onSubmit({
+      parentId: replyTo?.id,
+      replyToId: replyTo && replyTo.answeredId !== replyTo.id ? replyTo.answeredId : undefined,
+      picture,
+      identity,
+    });
     // A comment that did not go keeps its picture: the file is still here, never uploaded.
     if (picture && !pendingPicture && outcome !== 'sent' && outcome !== 'queued') {
       pendingPicture = picture;

@@ -63,11 +63,19 @@
   async function handleAddComment(
     parentId?: string,
     picture?: PreparedPicture,
-    identity?: CommentIdentity
+    identity?: CommentIdentity,
+    replyToId?: string
   ): Promise<CommentOutcome> {
     const text = commentText.trim();
     commentError = '';
-    const outcome = await thread.send(text, parentId, picture, () => (commentText = ''), identity);
+    const outcome = await thread.send(
+      text,
+      parentId,
+      picture,
+      () => (commentText = ''),
+      identity,
+      replyToId
+    );
     // The box was emptied when the comment was shown; a failure puts the words back.
     if (outcome === 'failed' && !commentText) commentText = text;
     return outcome;

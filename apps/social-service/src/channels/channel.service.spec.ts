@@ -2720,6 +2720,50 @@ describe('ChannelService security hardening', () => {
     }
   });
 
+  it('markChannelRead carries the instant read as readAt, and only a positive integer', async () => {
+    const prevSecret = process.env.INTERNAL_SECRET;
+    const prevFetch = global.fetch;
+    process.env.INTERNAL_SECRET = 'test-secret';
+    const fetchMock = jest.fn((_url: string, _init: { body: string }) =>
+      Promise.resolve({ ok: true } as Response)
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const { service, channelRepo, memberRepo } = makeService();
+      channelRepo.findOne.mockResolvedValue({
+        id: 'ch1',
+        workspaceId: 'ws1',
+        name: 'general',
+        isPrivate: false,
+        allowedUsers: [] as string[],
+      });
+      memberRepo.findOne.mockResolvedValue({ workspaceId: 'ws1', userId: 'u1', roleIds: [] });
+
+      await service.markChannelRead('ch1', 'u1', 1_700_000_000_123);
+      await service.markChannelRead('ch1', 'u1');
+      await service.markChannelRead('ch1', 'u1', -5);
+      await service.markChannelRead('ch1', 'u1', 1.5);
+      const before = Date.now();
+      await service.markChannelRead('ch1', 'u1', 9_000_000_000_000_000);
+      const after = Date.now();
+
+      const sent = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).data);
+      expect(sent[0].readAt).toBe('1700000000123');
+      // Without a usable instant the push says nothing about how far: the phone cancels the salon.
+      expect(sent[1]).not.toHaveProperty('readAt');
+      expect(sent[2]).not.toHaveProperty('readAt');
+      expect(sent[3]).not.toHaveProperty('readAt');
+      // A far-future instant is clamped to the server's clock plus a minute, never forwarded: a phone
+      // would otherwise refuse every later banner of the salon.
+      const clamped = Number(sent[4].readAt);
+      expect(clamped).toBeGreaterThanOrEqual(before + 60_000);
+      expect(clamped).toBeLessThanOrEqual(after + 60_000);
+    } finally {
+      process.env.INTERNAL_SECRET = prevSecret;
+      global.fetch = prevFetch;
+    }
+  });
+
   it('setNotificationLevel keys the map by the DB-canonical channel.id, not the raw param (no property injection)', async () => {
     const { service, channelRepo, memberRepo } = makeService();
     // The client sends a hostile channelId, but the row is looked up and its

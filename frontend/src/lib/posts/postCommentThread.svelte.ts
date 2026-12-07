@@ -170,7 +170,8 @@ export class PostCommentThread {
     parentId: string | undefined,
     clear: () => void,
     identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY,
-    media?: PostMediaRef
+    media?: PostMediaRef,
+    replyToId?: string
   ): Promise<CommentOutcome> {
     const userId = this.host.userId().trim();
     if ((!text && !media) || !userId) return 'refused';
@@ -189,6 +190,7 @@ export class PostCommentThread {
       ...(identity.kind === 'association' ? { association: { ...identity.association } } : {}),
       text,
       parentId: parentId ?? null,
+      ...(replyToId ? { replyToId } : {}),
       likes: [],
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a stamp written once, never observed
       createdAt: new Date().toISOString(),
@@ -208,6 +210,7 @@ export class PostCommentThread {
       const result = await addComment(this.host.read().id, {
         text,
         parentId,
+        ...(replyToId ? { replyToId } : {}),
         media,
         ...commentIdentityFields(identity),
       });
@@ -234,11 +237,12 @@ export class PostCommentThread {
     parentId: string | undefined,
     picture: PreparedPicture | undefined,
     clear: () => void,
-    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY
+    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY,
+    replyToId?: string
   ): Promise<CommentOutcome> {
     return picture
-      ? this.addWithPicture(text, parentId, picture, clear, identity)
-      : this.add(text, parentId, clear, identity);
+      ? this.addWithPicture(text, parentId, picture, clear, identity, replyToId)
+      : this.add(text, parentId, clear, identity, undefined, replyToId);
   }
 
   /**
@@ -254,7 +258,8 @@ export class PostCommentThread {
     parentId: string | undefined,
     picture: PreparedPicture,
     clear: () => void,
-    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY
+    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY,
+    replyToId?: string
   ): Promise<CommentOutcome> {
     const userId = this.host.userId().trim();
     if (!userId) return 'refused';
@@ -271,13 +276,18 @@ export class PostCommentThread {
         'PostCommentThread.addWithPicture',
         `queuedWrites not served (${String(serverQueuedWrites())}): the picture uploads from the thread`
       );
-      return this.addDirectWithPicture(text, parentId, picture, clear, identity);
+      return this.addDirectWithPicture(text, parentId, picture, clear, identity, replyToId);
     }
     this.submitting = true;
     try {
       await queueComment(userId, {
         postId: this.host.read().id,
-        payload: { text, ...(parentId ? { parentId } : {}), ...commentIdentityFields(identity) },
+        payload: {
+          text,
+          ...(parentId ? { parentId } : {}),
+          ...(replyToId ? { replyToId } : {}),
+          ...commentIdentityFields(identity),
+        },
         picture: picture.file,
         dims: picture.dims,
       });
@@ -300,7 +310,8 @@ export class PostCommentThread {
     parentId: string | undefined,
     picture: PreparedPicture,
     clear: () => void,
-    identity: CommentIdentity
+    identity: CommentIdentity,
+    replyToId?: string
   ): Promise<CommentOutcome> {
     this.submitting = true;
     let media: PostMediaRef;
@@ -313,7 +324,7 @@ export class PostCommentThread {
     } finally {
       this.submitting = false;
     }
-    return this.add(text, parentId, clear, identity, media);
+    return this.add(text, parentId, clear, identity, media, replyToId);
   }
 
   /**

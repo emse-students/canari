@@ -177,6 +177,8 @@ interface QueuedEdit extends QueuedBase {
 export interface QueuedCommentPayload {
   text: string;
   parentId?: string;
+  /** The reply answered when it is not the thread root. */
+  replyToId?: string;
   /** Who it is written as (`commentIdentityFields`): absent, the member's own name. */
   associationId?: string;
   anonymous?: boolean;

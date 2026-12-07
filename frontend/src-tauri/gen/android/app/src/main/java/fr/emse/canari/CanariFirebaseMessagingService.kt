@@ -50,6 +50,7 @@ import fr.emse.canari.push.NoticeBannerTag
 import fr.emse.canari.push.CallSoundHold
 import fr.emse.canari.push.ChannelBannerAttribution
 import fr.emse.canari.push.ChannelBannerAuthor
+import fr.emse.canari.push.ChannelReadFrame
 import fr.emse.canari.push.ConversationNicknames
 import fr.emse.canari.push.SeenTrends
 import fr.emse.canari.push.ConversationRef
@@ -5625,18 +5626,23 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // Reached in the foreground too since 2026-11-20 ([ForegroundGuard]): the app in front may
         // be showing another conversation while this salon's banner sits in the shade. No
         // decryption, no state - pure notification cancellation, on [WS_NOTIF_LANE] behind any
-        // WebSocket post already queued for the salon. It carries no mark, so it cannot stop a post
-        // that is still being built in the WebView: the own `channel.read` the socket brings beside
-        // it does ([readElsewhereFromWebSocket]).
+        // WebSocket post already queued for the salon. SINCE 2026-12-06 IT MAY CARRY A MARK (`readAt`,
+        // [ChannelReadFrame]): a read is then recorded, so a post still being built when the frame lands
+        // is refused (a salon message read on arrival: the frame beat the banner by ~35 ms and the
+        // banner stayed), and a banner holding a newer line keeps it. Without one it is a plain
+        // withdrawal, as before.
         if (msgType == "channel_read") {
             val channelId = data["channelId"] ?: ""
             if (channelId.isNotEmpty()) {
                 val salonId = "channel_$channelId"
-                Log.d(TAG, "type=channel_read → clearing notification for channel=${ConversationRef.of(salonId)}")
+                val read = ChannelReadFrame.readOf(data)
+                Log.d(TAG, "type=channel_read → clearing notification for channel=${ConversationRef.of(salonId)} readAt=${read?.at ?: "none"}")
                 val context = applicationContext
                 WS_NOTIF_LANE.execute {
                     try {
-                        cancelConversationNotification(context, "channel_$channelId")
+                        ChannelReadFrame.dispatch(data) { conversationId, frameRead ->
+                            cancelConversationNotification(context, conversationId, frameRead)
+                        }
                     } catch (e: Exception) {
                         Log.e(TAG, "channel_read: cancel failed for ${ConversationRef.of(salonId)}: ${throwableSite(e)}")
                     }

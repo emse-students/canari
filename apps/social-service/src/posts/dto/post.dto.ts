@@ -666,6 +666,11 @@ export class AddCommentDto {
   @IsOptional()
   parentId?: string;
 
+  /** The reply this one answers (same thread as `parentId`); absent: it answers the root. */
+  @IsString()
+  @IsOptional()
+  replyToId?: string;
+
   /**
    * Comment AS this association: needs `POST_AS_ASSO` there (the controller asks `canPostAs`).
    * Exclusive with `anonymous` - an association comment wins, like a post's.

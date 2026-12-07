@@ -417,6 +417,9 @@ export function rowMentionsEveryone(row: Pick<ChannelMessage, 'metadata'>): bool
   return (row.metadata as { mentionsEveryone?: boolean } | null)?.mentionsEveryone === true;
 }
 
+/** How far past the server's clock a `channel_read` `readAt` may be before it is clamped. */
+const READ_AT_SKEW_MS = 60_000;
+
 @Injectable()
 export class ChannelService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ChannelService.name);
@@ -6443,8 +6446,15 @@ export class ChannelService implements OnApplicationBootstrap {
    * user's own devices so any device still showing the channel's notification clears it (cross-device
    * read-state sync). The reading device ignores it (foreground guard); sibling devices in the
    * background cancel the notification. Access-controlled: the caller must be able to see the channel.
+   *
+   * `readAt` is the server `createdAt` (epoch ms) of the newest message the reader saw, carried on
+   * the push as `readAt` so the phone can weigh its banner's lines against it and RECORD it: a
+   * message whose banner is still being built when this frame lands is then refused instead of
+   * posted after the cancel (read on arrival: the frame beats the post by ~35 ms, measured
+   * 2026-10-09). Absent or not a positive integer: the push carries none and the phone cancels the
+   * whole banner.
    */
-  async markChannelRead(channelId: string, userId: string): Promise<void> {
+  async markChannelRead(channelId: string, userId: string, readAt?: number): Promise<void> {
     const channel = await this.channelRepo.findOne({ where: { id: channelId } });
     if (!channel)
       throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
@@ -6457,11 +6467,27 @@ export class ChannelService implements OnApplicationBootstrap {
       );
     }
     if (!this.internalSecret) return;
+    const carriesMark = Number.isSafeInteger(readAt) && (readAt as number) > 0;
+    // A READ CANNOT BE IN THE FUTURE: a far-future mark would make every phone refuse every later
+    // banner of this salon (the phone records it and refuses a post at or below it) until its
+    // process dies. Bounded by the server's own clock plus a minute of skew, and said.
+    const ceiling = Date.now() + READ_AT_SKEW_MS;
+    const clamped = carriesMark && (readAt as number) > ceiling;
+    const sentReadAt = carriesMark ? Math.min(readAt as number, ceiling) : undefined;
+    if (clamped) {
+      this.logger.warn(
+        `[CHANNEL_READ] readAt from the future clamped channel=${channelId} user=${userId.slice(0, 8)} asked=${readAt} kept=${sentReadAt}`
+      );
+    }
+    this.logger.debug(
+      `[CHANNEL_READ] signal channel=${channelId} user=${userId.slice(0, 8)} readAt=${sentReadAt ?? 'none'}`
+    );
     await this.sendInternalPush(userId, channel.name, {
       type: 'channel_read',
       channelId: channel.id,
       workspaceId: channel.workspaceId,
       senderId: userId,
+      ...(sentReadAt !== undefined ? { readAt: String(sentReadAt) } : {}),
     });
   }
 
