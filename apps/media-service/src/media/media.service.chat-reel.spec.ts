@@ -11,13 +11,7 @@
  *    at a feed photo, a vault document or somebody else's reel;
  *  - the per-member daily budget is counted from live entries and refused as a 429.
  */
-import {
-  BadRequestException,
-  HttpException,
-  HttpStatus,
-  InternalServerErrorException,
-  PayloadTooLargeException,
-} from '@nestjs/common';
+import { HttpException, HttpStatus, InternalServerErrorException } from '@nestjs/common';
 import { CHAT_REEL_OVER_BUDGET, MediaService, isRetentionClass } from './media.service';
 import { memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
@@ -57,7 +51,6 @@ type ServiceInternals = {
   };
   purgeExpiredMedia: () => Promise<void>;
   sweepIntervalMs: number;
-  uploadLocks: Map<string, Promise<void>>;
 };
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -109,7 +102,6 @@ function serviceWith(items: Record<string, Entry>, failDeleteOf: string[] = []) 
       ),
   };
   internals.logger = { log: () => {}, debug: () => {}, warn: () => {}, error: () => {} };
-  internals.uploadLocks = new Map();
   internals.sweepIntervalMs = 60_000;
   return { service, deleted, put, failPut };
 }
@@ -463,79 +455,5 @@ describe('chat-reel: the budget is RESERVED, not just checked', () => {
 
     expect(put).toEqual([]);
     expect(errors).toHaveLength(1);
-  });
-});
-
-describe('chat-reel: a chunked upload reserves its declared total at INIT', () => {
-  const MB = 1024 * 1024;
-  const planted = (mb: number): Entry => ({
-    createdAt: Date.now() - 60_000,
-    lastAccessAt: Date.now(),
-    retentionClass: 'chat-reel',
-    ownerId: 'sender',
-    size: mb * MB,
-  });
-  const CAP = 100 * MB;
-
-  it('refuses at init, before staging a byte, when the declared total is over budget', async () => {
-    const { service } = serviceWith({ [UUID_REEL_NEW]: planted(499) });
-
-    const refused = service.initChunkedUpload('sender', 'chat-reel', 2 * MB, CAP);
-
-    await expect(refused).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
-  });
-
-  it('requires a chat-reel to declare its total, and honours the size policy', async () => {
-    const { service } = serviceWith({});
-
-    await expect(service.initChunkedUpload('sender', 'chat-reel', undefined, CAP)).rejects.toThrow(
-      BadRequestException
-    );
-    await expect(
-      service.initChunkedUpload('sender', 'chat-reel', CAP + 1, CAP)
-    ).rejects.toBeInstanceOf(PayloadTooLargeException);
-  });
-
-  it('holds the reservation against a concurrent init, and gives it back when the session ends', async () => {
-    const { service } = serviceWith({ [UUID_REEL_NEW]: planted(300) });
-
-    const first = await service.initChunkedUpload('sender', 'chat-reel', 150 * MB, 200 * MB);
-    // 300 + 150 reserved: a second 100 MB session does not fit...
-    await expect(
-      service.initChunkedUpload('sender', 'chat-reel', 100 * MB, 200 * MB)
-    ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
-
-    // ...completing the first frees its reservation, and the finished entry counts as 10 bytes.
-    await service.appendChunk(first, Buffer.alloc(10), 200 * MB, 'sender');
-    const mediaId = await service.completeChunkedUpload(first, 200 * MB, 'sender', 'chat-reel');
-    expect(mediaId).toMatch(/^[0-9a-f-]{36}$/);
-    const second = await service.initChunkedUpload('sender', 'chat-reel', 100 * MB, 200 * MB);
-    expect(second).toMatch(/^[0-9a-f-]{36}$/);
-    await service.completeChunkedUpload(second, 200 * MB, 'sender', undefined).catch(() => {});
-  });
-
-  it('refuses a chunk past the declared total and releases the session', async () => {
-    const { service } = serviceWith({ [UUID_REEL_NEW]: planted(490) });
-
-    const id = await service.initChunkedUpload('sender', 'chat-reel', 5 * MB, 200 * MB);
-    await expect(
-      service.appendChunk(id, Buffer.alloc(6 * MB), 200 * MB, 'sender')
-    ).rejects.toBeInstanceOf(PayloadTooLargeException);
-
-    // Its 5 MB went back: 490 + 10 fits.
-    const next = await service.initChunkedUpload('sender', 'chat-reel', 10 * MB, 200 * MB);
-    expect(next).toBeTruthy();
-    await service.completeChunkedUpload(next, 200 * MB, 'sender', undefined).catch(() => {});
-  });
-
-  it('refuses completion by a member other than the one who opened the session', async () => {
-    const { service } = serviceWith({});
-
-    const id = await service.initChunkedUpload('sender', 'chat-reel', MB, 200 * MB);
-
-    await expect(
-      service.completeChunkedUpload(id, 200 * MB, 'intruder', 'chat-reel')
-    ).rejects.toThrow('Not your upload session');
-    await service.completeChunkedUpload(id, 200 * MB, 'sender', undefined).catch(() => {});
   });
 });

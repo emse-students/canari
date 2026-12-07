@@ -437,7 +437,7 @@ export class MediaController {
     // byte is staged; every other caller sends no body and is unchanged.
     const retentionClass = clientRetentionClass(body?.retentionClass);
     const totalBytes = typeof body?.totalBytes === 'number' ? body.totalBytes : undefined;
-    const uploadId = await this.mediaService.initChunkedUpload(
+    const uploadId = await this.uploadSessions.chunkInit(
       ownerId,
       retentionClass,
       totalBytes,
@@ -467,7 +467,7 @@ export class MediaController {
   ): Promise<{ ok: boolean }> {
     const ownerId = this.verifyToken(req);
     const buffer = uploadedFileBuffer(file);
-    await this.mediaService.appendChunk(id, buffer, MAX_BYTES, ownerId);
+    await this.uploadSessions.chunkAppend(ownerId, id, buffer, MAX_BYTES);
     return { ok: true };
   }
 
@@ -480,7 +480,7 @@ export class MediaController {
   @HttpCode(204)
   async abortChunkedUpload(@Param('id') id: string, @Req() req: Request): Promise<void> {
     const ownerId = this.verifyToken(req);
-    await this.mediaService.abortChunkedUpload(id, ownerId);
+    await this.uploadSessions.chunkAbort(ownerId, id);
   }
 
   // ---------------------------------------------------------------------------
@@ -496,10 +496,10 @@ export class MediaController {
     // Same hint as the single-shot upload: a 50 MB+ video posted to the feed is archive too, and
     // the class has to survive the path the file happened to take.
     const retentionClass = clientRetentionClass(body?.retentionClass);
-    const mediaId = await this.mediaService.completeChunkedUpload(
+    const mediaId = await this.uploadSessions.chunkComplete(
+      ownerId,
       id,
       MAX_BYTES,
-      ownerId,
       retentionClass,
       issuedAt
     );

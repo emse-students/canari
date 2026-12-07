@@ -868,9 +868,9 @@ racing `complete`; `ENOSPC`.
 survives a recreate. It is DELIBERATELY not in the backup (transient by design; no bootstrap step, Docker
 creates the volume on the next deploy). An existing sparse file's declared size still counts against
 the disk of the volume's filesystem, not the object store. (2) `partSize` is a CLIENT option of minio-js (default 64 MiB: `size <= partSize` is read whole into a buffer;
-minimum 5 MiB). It is set on a SECOND client, `streamClient`, used ONLY by `StorageService.putFileStream`
-(this service's `complete` and the chunk route's); `put()` and every other call keep the default client, so
-the single POST is unchanged. `putFileStream` opens its own read stream and calls `putObject`; on failure it
+minimum 5 MiB). It is set on a SECOND client, `streamClient`, used ONLY by `StorageService.putConcatenated`
+(the `complete` of both route families, resumable and chunk); `put()` and every other call keep the default client, so
+the single POST is unchanged. `putConcatenated` reads the staged objects as one stream and calls `putObject`; on failure it
 destroys the stream and calls `removeIncompleteUpload` for the key (minio-js 8.0.7 never aborts a failed
 multipart upload; its first part number is 2), logging both, and rethrows the original error. **Unproven
 against Garage, and THE FIRST READING OWED: a real 6 MB and a real 50 MB upload through dev Garage** (the
@@ -1151,14 +1151,11 @@ so its outbox does not retry an upload no retry can mend.
   error after the write) is named only by the session's sidecar. When a session is ended by the
   erasure or by a refusal, and the index has no entry for that id, the object is deleted
   (`discardRefusedObject`, owed as above if the delete fails) before the sidecar goes.
-- *The legacy chunk route*: the erasure ends the owner's open chunk uploads (staging, under each
-  upload's lock - it waits for a completion in flight, which the registration then refuses) and
-  removes every `<uploadId>.done` completion memo naming them, with its kept staging.
-- *A legacy chunk upload open across a restart*: who opened it lives in memory only
-  (`chunkOwners`), and its staging (`chunks_temp/<uploadId>`) is ciphertext named by a random id,
-  carrying no owner name. The erasure cannot attribute it after a restart, and it does not need to:
-  its completion registers under the completer's own credential, which the record judges like any
-  other, and the 24 h orphan purge (`purgeOrphanedChunks`) removes the staging.
+- *The legacy chunk route*: a chunk upload is a session row like a resumable one, so the erasure ends
+  the owner's open chunk uploads through the same `cancelAllOwnedBy` (the chunks deleted by prefix,
+  the reservation released with the row), a completed one's memo included; a `complete` in flight
+  is refused by the registration and its session ended. Who opened a chunk upload is its row's owner,
+  durable across a restart and visible to every replica.
 - *A refusal whose owed delete cannot be written to the index* stays a `410`, and the ERROR line says
   the object is now untracked (the section rolled back, so no half-written tombstone stands): the
   storage panel's `untracked` count is where it shows. Since 2026-12-05 a database outage is the only
@@ -1240,7 +1237,7 @@ last one lands.
 | The uploads in flight (keep an erased-owner record past its window) | Postgres since slice 2 (`media_upload_ledger`; was process memory) | the sweep's trim of the records | **yes, since slice 2** |
 | Upload sessions (WP-S1): the session, its received parts, the open-session caps | Postgres since slice 3 (`media_upload_sessions`, `media_upload_session_parts`; was a sidecar per session on the `media_upload_sessions` volume + process memory) | the session routes, their sweep | **yes, since slice 3** |
 | The staged bytes of those sessions | the object store since slice 3, one object per part attempt under `upload-staging/` (was a sparse file on the same volume) | `complete`, the disposal, the staging sweep | **yes, since slice 3** |
-| Legacy chunk uploads: `chunks_temp/`, `chunkOwners`, the `.done` memos | the container's filesystem + process memory | the chunk routes, the erasure | no |
+| Legacy chunk uploads (`upload/chunk/*`): the session, its chunks | Postgres since slice 3b (`media_upload_sessions` with `part_bytes = 0`, `media_chunk_upload_parts`; was `chunks_temp/`, `chunkOwners` and the `.done` memos) | the chunk routes, the erasure | **yes, since slice 3b** |
 | Live segments | the `live_segments` volume | the live routes, social-service's live sweep | no |
 | The JSON file `media_meta/media_metadata.json` | the `media_meta` volume | a ROLLBACK to a build before slice 1, and the import at boot | written by each replica (see slice 5) |
 
@@ -1699,6 +1696,50 @@ session terminated and the claim taken over, the completion memo, a cancel refus
 session; a session's reservation kept through its boot's death with no `[LEDGER]` WARN and released
 at DEBUG once the session ends; an orderly stop keeping its sessions' reservations.
 
+### Slice 3b: the legacy chunk route (built 2026-12-07)
+
+`POST upload/chunk/init`, `POST upload/chunk/:id`, `POST upload/chunk/:id/complete` and
+`DELETE upload/chunk/:id` - what the current client calls for every blob over 8 MiB - keep their wire
+contract (same bodies, same codes, same messages) and no longer touch a replica's disk. The mechanism is
+slice 3's, reused (`UploadSessionService.chunkInit`, `chunkAppend`, `chunkAbort`, `chunkComplete`):
+
+- **The session** is a `media_upload_sessions` row with `part_bytes = 0` (`isChunkSession`); its chunks are
+  rows of `media_chunk_upload_parts` (migration `004_media_chunk_uploads.sql`, additive: a new table, nothing
+  dropped) and each chunk is one object under `upload-staging/<session>/c-<attempt>`. The row is opened with
+  its 24 h window from the opening (as the staged file's was), the same absolute expiry, the same
+  lazy check and hourly sweep, the same claim by boot (`completingBoot`), the same memo
+  (`completed`) answering a repeated `complete` with the SAME media id, and the same `intendedMediaId`
+  written before the store is touched. Chunk rows are exempt from the resumable caps (the open-session
+  count, the staged-bytes ceilings): the route never had them.
+- **Order is the database's.** The chunk is stored first, then recorded: the next index is `MAX(part_index) + 1`
+  taken under the session row's lock, so two replicas appending at once get distinct, gap-free indexes and
+  the `complete` joins the chunks in the order they were recorded - what the file's `APPEND` gave. A chunk cut
+  on its way is never recorded (its object is deleted), so a re-sent chunk leaves ONE copy; the route has
+  always been append-only, so a client that re-sends a chunk whose answer it lost still appends it twice,
+  exactly as before: the client already restarts such an upload under a new id.
+- **Budget.** A `chat-reel` declares `totalBytes` at init, and its reservation is the session's ledger rows
+  from then on (appends are capped to it, a larger one ends the session with the 413). Every other session is
+  budgeted at `complete`, with the size it really staged, under the session id, handed over inside
+  `registerUpload`'s section like a resumable one; an assembly that fails with the session still open gives
+  that reservation back, the retry reserves again - never twice. A `complete` refused for good (a size over
+  the policy, a daily budget, an erased owner) ends the session: its chunks, its row and its reservation.
+- **Concurrency.** A `complete` running in this process is awaited and answers the same id; one claimed by
+  ANOTHER live boot is the typed 409 (`UPLOAD_COMPLETING`), as is a chunk arriving meanwhile (its object
+  deleted). A claim by a dead boot is taken over by fact, never by clock.
+- **The abort** is idempotent and owner-checked as before (`removed` / `absent`, 403 for another member); a
+  session a replica completes right now is left to that `complete` and answered `absent`.
+- **No timer cleans abandoned chunks.** An abandoned upload is a row whose window passed: the next init or
+  the sweep ends it by that fact and deletes its chunks by prefix.
+- **At boot**, a replica removes the old per-replica `chunks_temp` files (the staged bytes and `.done` memos of
+  a build before this slice, as slice 3 does for its sessions' sidecars). A chunk upload in flight across the
+  first deploy answers its next chunk with 404 and the client restarts it under a new id.
+
+Proven by `upload-session.service.spec.ts` ("the legacy chunk routes": two replicas and a third completing,
+a chunk whose record failed, the memo, the 409, expiry by sweep and by the lazy check, abort, owners, the cap,
+the budgets, the erasure) and `media-index.integration.spec.ts` (migration 004 twice; two pools appending
+at once). Not proven here: Garage itself, and a deploy across an upload (the
+[reading](../backlog.d/reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md)).
+
 ### The slices after it, in order
 
 Each is its own pull request, deployable alone, and changes nothing an earlier one relies on. The
@@ -1712,19 +1753,16 @@ service stays `exclusive` until slice 5.
    here: S3 refuses a multipart part under 5 MiB except the last, and a chat reel's parts are 1 MiB
    (`REEL_UPLOAD_PART_BYTES`); one object per part attempt has no such floor and makes a re-sent part
    a switch of rows instead of a rewrite.
-   - **3b. The legacy chunk route** (`chunks_temp`, `chunkOwners`, the `.done` memos) - still its own
-     slice. Measured 2026-12-06 in the client rather than in the logs: it cannot be retired, because
-     the CURRENT client still calls it - `encryptAndUpload` (`frontend/src/lib/media.ts`) sends every
-     blob over the 8 MiB request budget through `upload/chunk/*`. So it moves: most simply onto the
-     session store (a chunk session is a session whose parts arrive in order), or the client moves to
-     the session route and the chunk route drains behind a floor ([legacy-compatibility](../legacy-compatibility.md)).
+   - **3b. The legacy chunk route** - built above (2026-12-07). It could not be retired, because the CURRENT
+     client still calls it (`encryptAndUpload` in `frontend/src/lib/media.ts` sends every blob over the 8 MiB
+     request budget through `upload/chunk/*`), so it moved onto the session store.
 4. **The live segments** - to the object store, under a `live/` prefix the object backup excludes
    (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md) item 11). Not Postgres:
    bytes in `auth_db` would enter `pg_dump`, and D2 says replays are NEVER backed up
    ([live-replays](../live-replays.md)); not a volume both replicas mount. The replay purge already
    deletes by prefix, and the backup's exclusion is asserted the way `backup-sources.test.sh` asserts the
    volume's today.
-5. **The flip** (after 3b and 4) - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
+5. **The flip** (after 4) - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
    longer on the table: two replicas would otherwise write the same `media_metadata.json.tmp` on a
    shared volume; two replicas BOOTING on a pre-Postgres file import it once between them, the
    `import` mark under the lock), drop the `media_meta`, `media_upload_sessions` and (per slice 4) `live_segments`
@@ -1757,8 +1795,8 @@ because a room holds live peer connections that cannot move between processes.
 ## The test suite runs each file in a temporary directory (2026-11-09)
 
 The service resolves `chunks_temp`, `media_meta` and the default `upload_sessions` from
-`process.cwd()`, and so do the specs that touch the real filesystem (`chunks_temp/<id>.done` in
-`media.service.chunk-lifecycle.spec.ts`). Run from `apps/media-service`, the suite wrote into a
+`process.cwd()`, and so do the specs that touch the real filesystem (the legacy chunk specs wrote `chunks_temp/<id>.done`, until slice 3b, in
+a spec file since removed). Run from `apps/media-service`, the suite wrote into a
 `chunks_temp` that had been COMMITTED with eight `.done` sidecars, so every local run deleted tracked
 files; and all the files of a run shared that one directory, which is how the chat-holds spec's
 orphan purge once wiped another file's staged upload. `jest.temp-cwd.cjs`, loaded by

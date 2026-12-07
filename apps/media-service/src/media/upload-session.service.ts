@@ -65,12 +65,15 @@ import {
 } from './upload-session';
 import {
   UPLOAD_STAGING_PREFIX,
+  isChunkSession,
   sessionIdOfStagingKey,
+  stagingChunkKey,
   stagingPartKey,
   stagingPrefixOf,
   type CapRefusal,
   type PartOutcome,
   type RemoveGuard,
+  type StoredPart,
   type StoredSession,
   type UploadSessionStore,
 } from './upload-session-store';
@@ -81,6 +84,14 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 const HOUR_MS = 60 * 60 * 1000;
 /** A sidecar or staging file of a build before slice 3, on the old per-replica volume. */
 const LEGACY_SESSION_FILE = /^[0-9a-f-]{36}\.(data|json|json\.tmp)$/i;
+/**
+ * The per-replica directory the legacy chunk route staged into before slice 3b: a plain upload id,
+ * and the `.done` memo (and its temp) that named the opener.
+ */
+const LEGACY_CHUNK_DIR = path.join(process.cwd(), 'chunks_temp');
+const LEGACY_CHUNK_FILE = /^[0-9a-f-]{36}(\.done|\.done\.tmp)?$/i;
+/** The refusal the chunk routes have always answered when a session outgrows the policy. */
+const CHUNK_OVER_POLICY = 'Chunked upload exceeds 100 MB policy';
 
 function positiveIntEnv(name: string, fallback: number): number {
   const parsed = Number.parseInt(process.env[name] ?? '', 10);
@@ -118,6 +129,15 @@ function endOfPipe(): Writable {
       cb();
     },
   });
+}
+
+/** The errors of a chunk `complete` that end its session for good (see `endsSession`). */
+const endsChunkSession = new WeakSet<object>();
+
+/** Marks `err` as one that ends the chunk session it was thrown for, and returns it. */
+function endsSession<T>(err: T): T {
+  if (typeof err === 'object' && err !== null) endsChunkSession.add(err);
+  return err;
 }
 
 /** The 409 of a session another replica is completing: typed by `code`, never by its message. */
@@ -190,29 +210,32 @@ export class UploadSessionService implements OnModuleInit {
   }
 
   /**
-   * Empties the per-replica staging directory a build before slice 3 wrote: its sessions are not in
-   * Postgres, no replica can serve them (their clients get a 404 and open a new session, the
-   * protocol's own path), and each sidecar names its owner - kept, it would outlive an erasure that
-   * no longer looks there. Every removal failure is a WARN naming the file.
+   * Empties the per-replica staging directories the builds before slice 3 and 3b wrote: their
+   * sessions are not in Postgres, no replica can serve them (their clients get a 404 and open a new
+   * session, the protocol's own path), and each sidecar or `.done` memo names its owner - kept, it
+   * would outlive an erasure that no longer looks there. Every removal failure is a WARN naming the
+   * file.
    */
   async onModuleInit(): Promise<void> {
+    await this.removeLegacyFiles(this.legacyDir, LEGACY_SESSION_FILE, 'resumable session');
+    await this.removeLegacyFiles(LEGACY_CHUNK_DIR, LEGACY_CHUNK_FILE, 'chunk upload');
+  }
+
+  /** Removes the regular files of `dir` whose names match `pattern`; never a directory, never recursive. */
+  private async removeLegacyFiles(dir: string, pattern: RegExp, what: string): Promise<void> {
     let names: string[];
     try {
-      names = await fs.readdir(this.legacyDir);
+      names = await fs.readdir(dir);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
-      this.logger.warn(
-        `[SESSIONS] the legacy staging ${this.legacyDir} could not be listed: ${String(err)}`
-      );
+      this.logger.warn(`[SESSIONS] the legacy staging ${dir} could not be listed: ${String(err)}`);
       return;
     }
     let removed = 0;
     for (const name of names) {
-      if (!LEGACY_SESSION_FILE.test(name)) continue;
+      if (!pattern.test(name)) continue;
       try {
-        const file = path.join(this.legacyDir, name);
-        // Only a regular file: a directory (or a link) with a matching name is never removed, and
-        // never recursively.
+        const file = path.join(dir, name);
         if (!(await fs.lstat(file)).isFile()) {
           this.logger.warn(`[SESSIONS] legacy staging entry ${name} is not a file, left as it is`);
           continue;
@@ -225,7 +248,7 @@ export class UploadSessionService implements OnModuleInit {
     }
     if (removed > 0) {
       this.logger.log(
-        `[SESSIONS] removed ${removed} file(s) of upload sessions a build before slice 3 staged on this replica's volume`
+        `[SESSIONS] removed ${removed} file(s) of ${what}s a previous build staged on this replica's volume`
       );
     }
   }
@@ -593,13 +616,25 @@ export class UploadSessionService implements OnModuleInit {
       'upload session complete',
       seen.createdAt
     );
-    // From here to the `set` there is no await: two calls cannot both find the map empty.
+    return this.runOnce(id, () =>
+      this.runCompletion(id, (session, parts) => this.assemble(ownerId, session, parts, issuedAt))
+    );
+  }
+
+  /**
+   * Starts `start` unless a `complete` of the session already runs in THIS process, which is awaited
+   * instead. From the `get` to the `set` there is no await: two calls cannot both find the map empty.
+   */
+  private async runOnce(
+    id: string,
+    start: () => Promise<{ mediaId: string }>
+  ): Promise<{ mediaId: string }> {
     const running = this.completions.get(id);
     if (running) {
       this.logger.log(`Upload session ${id}: a complete is already running here, awaiting it`);
       return { ...(await running) };
     }
-    const run = this.runCompletion(ownerId, id, issuedAt);
+    const run = start();
     this.completions.set(id, run);
     const forget = () => {
       if (this.completions.get(id) === run) this.completions.delete(id);
@@ -608,11 +643,13 @@ export class UploadSessionService implements OnModuleInit {
     return run;
   }
 
-  /** Claims the session with this boot and assembles it; the claim is given back when it ends. */
+  /**
+   * Claims the session with this boot and assembles it with `assemble` (the resumable parts' or the
+   * legacy chunks'); the claim is given back when it ends.
+   */
   private async runCompletion(
-    ownerId: string,
     id: string,
-    issuedAt: number | undefined
+    assemble: (session: StoredSession, parts: StoredPart[]) => Promise<{ mediaId: string }>
   ): Promise<{ mediaId: string }> {
     const bootId = this.meta.liveBootId;
     const claim = await this.claim(id, bootId);
@@ -628,7 +665,7 @@ export class UploadSessionService implements OnModuleInit {
       throw completingConflict();
     }
     try {
-      return await this.assemble(ownerId, claim.session, claim.parts, issuedAt);
+      return await assemble(claim.session, claim.parts);
     } finally {
       // A no-op once the completion is written (the claim is cleared with it).
       await this.store.releaseCompletion(id, bootId).catch((err) => {
@@ -862,19 +899,347 @@ export class UploadSessionService implements OnModuleInit {
     return swept;
   }
 
+  // --- the legacy chunk routes (slice 3b) -----------------------------------------------------
+  //
+  // `upload/chunk/init`, `upload/chunk/:id`, `.../complete` and `DELETE upload/chunk/:id` - what the
+  // current client calls for every blob over 8 MiB (`encryptAndUpload`) - kept BYTE-IDENTICAL on the
+  // wire and moved off the replica's disk: the session is a row of `media_upload_sessions` with
+  // `partBytes = 0`, each chunk an object under `upload-staging/<session>/c-<attempt>` named by a row
+  // of `media_chunk_upload_parts`, so any replica takes the next chunk or runs the `complete`, and a
+  // restart forgets nothing. The session ends exactly as a resumable one does: by its row's window
+  // (24 h from the opening, as the file sweep gave), by `abort`, by an erasure, by its completion.
+
+  /**
+   * Opens a chunk session. A `chat-reel` MUST declare `totalBytes` here: the daily budget is reserved
+   * NOW (the session's own ledger rows) and the chunks cannot total more than was reserved. A session
+   * that declares nothing is budgeted at its `complete`, with the size it really staged.
+   *
+   * @returns the upload id
+   */
+  async chunkInit(
+    ownerId: string,
+    retentionClass: RetentionClass | undefined,
+    totalBytes: number | undefined,
+    maxBytes: number,
+    issuedAt: number | undefined
+  ): Promise<string> {
+    this.logger.debug(
+      `Chunk upload init by ${ownerId} (class=${retentionClass ?? 'unclassified'})`
+    );
+    // Nothing staged for an erased owner's old credential: its `complete` would be refused anyway.
+    await this.media.assertOwnerNotErased(ownerId, issuedAt, 'chunked upload init');
+    let declared = 0;
+    if (retentionClass === 'chat-reel') {
+      if (!Number.isInteger(totalBytes) || (totalBytes as number) <= 0) {
+        this.logger.warn(`Chunk upload init refused for ${ownerId}: a chat-reel declared no total`);
+        throw new BadRequestException("A 'chat-reel' chunked upload declares totalBytes at init");
+      }
+      if ((totalBytes as number) > maxBytes) {
+        this.logger.warn(`Chunk upload init refused for ${ownerId}: ${totalBytes} bytes declared`);
+        throw new PayloadTooLargeException(CHUNK_OVER_POLICY);
+      }
+      declared = totalBytes as number;
+    }
+    // Sessions past their window are ended now, not at the next sweep (not awaited).
+    void this.disposeExpired();
+    const now = Date.now();
+    const session: StoredSession = {
+      id: uuidv4(),
+      ownerId,
+      ...(retentionClass ? { retentionClass } : {}),
+      totalBytes: declared,
+      partBytes: 0,
+      createdAt: now,
+      expiresAt: now + this.ttlMs,
+      // The window runs for the whole 24 h from the opening, as the staged file's did: a chunk
+      // session is opened right before its first chunk, so the short window of an untouched
+      // resumable session has no meaning here.
+      touched: true,
+      completingBoot: null,
+      budgetPending: declared > 0,
+    };
+    try {
+      await this.store.insertChunkSession(session);
+    } catch (err) {
+      this.logger.error(`Chunk upload for ${ownerId} could not be opened: ${String(err)}`);
+      throw new InternalServerErrorException('Could not open the upload session');
+    }
+    if (declared > 0) {
+      // The budget AFTER the row, as `init`: the reservation is the session's. Refused, the row goes
+      // and the refusal (the 429 or 422 of a daily budget) is the answer.
+      try {
+        await this.media.reserveUploadBudget(retentionClass, ownerId, declared, session.id);
+      } catch (err) {
+        await this.removeRow(session.id, 'its budget was refused');
+        throw err;
+      }
+      try {
+        await this.store.settleBudget(session.id);
+      } catch (err) {
+        this.logger.error(
+          `Chunk upload ${session.id}: its budget was reserved but not marked: ${String(err)}`
+        );
+      }
+    }
+    this.logger.log(
+      `Chunk upload ${session.id} opened by ${ownerId} (class=${retentionClass ?? 'unclassified'}, declared=${declared})`
+    );
+    return session.id;
+  }
+
+  /**
+   * Appends one chunk as the next one of the session. OWNER-CHECKED (403, nothing stored). The chunk
+   * is stored as an object of its own and recorded only once it is whole, so a chunk cut on its way
+   * leaves nothing: re-sending it leaves ONE copy. The order is the order the chunks were recorded
+   * in, decided under the session's row lock. A session over `maxBytes` (or over what a `chat-reel`
+   * declared) is ended and answered 413, as the file route did.
+   */
+  async chunkAppend(ownerId: string, id: string, chunk: Buffer, maxBytes: number): Promise<void> {
+    const { session } = await this.require(ownerId, id, 'chunk');
+    this.logger.debug(`Chunk upload ${id}: a chunk of ${chunk.length} bytes arrives`);
+    if (session.completed) {
+      // The staged file was removed by the completion: the session is as good as unknown.
+      throw new NotFoundException('Upload session not found or expired');
+    }
+    const cap = Math.min(maxBytes, session.totalBytes > 0 ? session.totalBytes : maxBytes);
+    const key = stagingChunkKey(id);
+    try {
+      await this.storage.putStagedPart(key, chunk);
+    } catch (err) {
+      this.logger.error(`Chunk upload ${id}: a chunk could not be stored: ${String(err)}`);
+      await this.deleteStagedQuietly([key], `the failed chunk of session ${id}`);
+      throw new InternalServerErrorException('Could not store the chunk');
+    }
+    let outcome = await this.recordChunk(id, key, chunk.length, cap);
+    if ('why' in outcome && outcome.why === 'completing' && (await this.reclaimOwnStaleClaim(id))) {
+      outcome = await this.recordChunk(id, key, chunk.length, cap);
+    }
+    if (!('why' in outcome)) {
+      this.logger.debug(
+        `Chunk upload ${id}: chunk ${outcome.index} recorded (${outcome.receivedBytes} bytes so far)`
+      );
+      return;
+    }
+    // Refused: the object this request wrote is nobody's, deleted here.
+    await this.deleteStagedQuietly([key], `the refused chunk of ${outcome.why} session ${id}`);
+    if (outcome.why === 'over-cap') {
+      // A session that can never complete is not worth the staging: ended now.
+      this.logger.warn(`Chunk upload ${id} over its ${cap} bytes: ended`);
+      await this.dispose(id, 'refused');
+      throw new PayloadTooLargeException(CHUNK_OVER_POLICY);
+    }
+    if (outcome.why === 'completing') {
+      this.logger.warn(`Chunk upload ${id}: a chunk arrived while another replica completes it`);
+      throw completingConflict();
+    }
+    this.logger.warn(`Chunk upload ${id}: a chunk arrived for a ${outcome.why} session`);
+    throw new NotFoundException('Upload session not found or expired');
+  }
+
+  /** Records a stored chunk; a failure deletes its object and answers 500 (the chunk is sent again). */
+  private async recordChunk(id: string, key: string, size: number, cap: number) {
+    try {
+      return await this.store.appendChunkPart(id, { key, size }, cap);
+    } catch (err) {
+      this.logger.error(`Chunk upload ${id}: a chunk could not be recorded: ${String(err)}`);
+      await this.deleteStagedQuietly([key], `the unrecorded chunk of session ${id}`);
+      throw new InternalServerErrorException('Could not record the chunk');
+    }
+  }
+
+  /**
+   * Abandons the caller's chunk session: its row, its chunks and its reservation go. IDEMPOTENT: a
+   * session already gone (completed, expired, never existed) is `absent`, never an error. OWNER-
+   * CHECKED: another member's session is a 403. A session a replica is completing right now cannot be
+   * abandoned any more: it is left to that `complete` and answered `absent`.
+   */
+  async chunkAbort(ownerId: string, id: string): Promise<'removed' | 'absent'> {
+    if (!UUID_REGEX.test(id)) throw new BadRequestException('Invalid uploadId');
+    this.logger.debug(`Chunk upload ${id}: abort asked by ${ownerId}`);
+    const found = await this.store.get(id);
+    if (!found || !isChunkSession(found.session)) {
+      this.logger.log(`Chunk upload ${id} abandoned by its client (nothing staged)`);
+      return 'absent';
+    }
+    if (found.session.ownerId !== ownerId) {
+      this.logger.warn(`Chunked upload ${id} abort refused: not its opener`);
+      throw new ForbiddenException('Not your upload session');
+    }
+    const ended = await this.dispose(id, 'cancelled');
+    if (ended === 'ended') {
+      this.logger.log(`Chunk upload ${id} abandoned by its client (staged bytes removed)`);
+      return 'removed';
+    }
+    this.logger.log(`Chunk upload ${id} abandoned by its client (nothing to remove: ${ended})`);
+    return 'absent';
+  }
+
+  /**
+   * Assembles the chunks, in the order they were recorded, into one object and registers it. A
+   * repeated `complete` answers the same media id (the session's memo). A `complete` already running
+   * in THIS process is awaited; one running on another replica is the typed 409
+   * ({@link UPLOAD_COMPLETING}). A session whose `complete` is refused for good (an erased owner, a
+   * size over the policy, a daily budget) is ended; a store failure leaves it open for a retry.
+   */
+  async chunkComplete(
+    ownerId: string,
+    id: string,
+    maxBytes: number,
+    retentionClass: RetentionClass | undefined,
+    issuedAt: number | undefined
+  ): Promise<string> {
+    if (!UUID_REGEX.test(id)) throw new BadRequestException('Invalid uploadId');
+    this.logger.debug(`Chunk upload ${id}: complete asked by ${ownerId}`);
+    try {
+      const { mediaId } = await this.media.admitUploader(
+        ownerId,
+        issuedAt,
+        'chunked upload complete',
+        async () => {
+          await this.require(ownerId, id, 'chunk');
+          return this.runOnce(id, () =>
+            this.runCompletion(id, (session, parts) =>
+              this.assembleChunks(ownerId, session, parts, maxBytes, retentionClass, issuedAt)
+            )
+          );
+        }
+      );
+      return mediaId;
+    } catch (err) {
+      // Refused for good: nobody can complete this session any more, so it goes - its chunks, its
+      // row and its reservation. The claim was given back when the completion ended.
+      if (err instanceof OwnerErasedException || endsChunkSession.has(err as object)) {
+        await this.disposeRefused(ownerId, id);
+      }
+      throw err;
+    }
+  }
+
+  /** The body of {@link chunkComplete}, run with the session claimed by this boot. */
+  private async assembleChunks(
+    ownerId: string,
+    session: StoredSession,
+    parts: ReadonlyArray<StoredPart>,
+    maxBytes: number,
+    retentionClass: RetentionClass | undefined,
+    issuedAt: number | undefined
+  ): Promise<{ mediaId: string }> {
+    const id = session.id;
+    const total = parts.reduce((sum, p) => sum + (p.size ?? 0), 0);
+    this.logger.debug(`Chunk upload ${id}: assembling ${parts.length} chunk(s), ${total} bytes`);
+    if (total > maxBytes) {
+      this.logger.warn(`Chunk upload ${id}: ${total} bytes over ${maxBytes}, ended`);
+      throw endsSession(new PayloadTooLargeException(CHUNK_OVER_POLICY));
+    }
+    // A `chat-reel` that declared its total at init is already covered by its own reservation,
+    // appends being capped to it; every other session is budgeted here, at assembly.
+    let reservedHere = false;
+    if (!(session.totalBytes > 0 && retentionClass === 'chat-reel')) {
+      try {
+        await this.media.reserveUploadBudget(retentionClass, ownerId, total, id);
+        reservedHere = true;
+      } catch (err) {
+        // The member is over their daily budget: the staged bytes are of no use to anyone.
+        this.logger.warn(`Chunk upload ${id}: its budget was refused at assembly, ended`);
+        throw endsSession(err);
+      }
+    }
+    try {
+      // Durable BEFORE the store is touched, so a retried `complete` writes into the same key.
+      let mediaId = session.intendedMediaId;
+      if (!mediaId) {
+        mediaId = uuidv4();
+        await this.store.setIntendedMediaId(id, mediaId);
+      }
+      // Read before the store is touched: an unreadable duration leaves the session open for a
+      // retry rather than a file kept under a window nobody chose.
+      const stamp = this.media.retentionStampFor(retentionClass);
+      try {
+        await this.storage.putConcatenated(
+          mediaId,
+          parts.map((p) => p.key),
+          total
+        );
+      } catch (err) {
+        this.logger.error(`Chunk upload ${id}: the store refused ${mediaId}: ${String(err)}`);
+        throw new InternalServerErrorException('Could not store the upload');
+      }
+      // The registration hands the session's reservation over in its own section. `openedAt` is not
+      // passed: this route has always judged an erased owner on the token's mint alone.
+      await this.media.registerUpload(
+        mediaId,
+        ownerId,
+        retentionClass,
+        total,
+        () => {},
+        stamp,
+        issuedAt,
+        undefined,
+        id
+      );
+      reservedHere = false;
+      return await this.finishChunks(id, session, parts, mediaId, total);
+    } finally {
+      if (reservedHere) {
+        // Failed with the session still open: what was reserved here goes back, the retry reserves
+        // again - never twice.
+        await this.media
+          .releaseSessionBudget(id)
+          .catch((err) =>
+            this.logger.error(
+              `Chunk upload ${id}: its assembly reservation was not given back: ${String(err)}`
+            )
+          );
+      }
+    }
+  }
+
+  /** Writes the memo of a registered chunk upload and deletes its chunks. */
+  private async finishChunks(
+    id: string,
+    session: StoredSession,
+    parts: ReadonlyArray<StoredPart>,
+    mediaId: string,
+    total: number
+  ): Promise<{ mediaId: string }> {
+    const at = Date.now();
+    try {
+      await this.store.finishCompletion(
+        id,
+        mediaId,
+        at,
+        Math.max(session.expiresAt, at + this.ttlMs)
+      );
+    } catch (err) {
+      // Registered and told to the member; only the memo is not durable, and the chunks are KEPT,
+      // so a retried `complete` stores again into the same media id.
+      this.logger.error(
+        `Chunk upload ${id}: media ${mediaId} registered but its memo was not written: ${String(err)}`
+      );
+      return { mediaId };
+    }
+    await this.deleteStagedQuietly(
+      parts.map((p) => p.key),
+      `the chunks of the completed session ${id}`
+    );
+    this.logger.log(`Chunk upload ${id} completed -> ${mediaId} (${total} bytes)`);
+    return { mediaId };
+  }
+
   // --- internals ------------------------------------------------------------------------------
 
   /** The session if the caller owns it; 404 when unknown or past its window, 403 for another member. */
   private async require(
     ownerId: string,
-    id: string
-  ): Promise<{
-    session: StoredSession;
-    parts: Array<{ index: number; key: string; headHex: string | null }>;
-  }> {
+    id: string,
+    kind: 'resumable' | 'chunk' = 'resumable'
+  ): Promise<{ session: StoredSession; parts: StoredPart[] }> {
     if (!UUID_REGEX.test(id)) throw new BadRequestException('Invalid uploadId');
     const found = await this.store.get(id);
-    if (!found) throw new NotFoundException('Upload session not found or expired');
+    // A session of the other route family is not found here: the two share a table, not a protocol.
+    if (!found || isChunkSession(found.session) !== (kind === 'chunk')) {
+      throw new NotFoundException('Upload session not found or expired');
+    }
     if (found.session.ownerId !== ownerId) {
       this.logger.warn(`Upload session ${id} addressed by another member than its opener`);
       throw new ForbiddenException('Not your upload session');

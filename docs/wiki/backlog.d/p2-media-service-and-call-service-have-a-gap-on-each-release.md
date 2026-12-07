@@ -72,8 +72,7 @@ that boot's liveness lock is held; the session's budget is a ledger row owned by
 (`session_id`), deleted by the next ledger section once the session ends
 ([the design](../services/media-service.md#slice-3-the-upload-sessions-built-2026-12-06)). The
 `media_upload_sessions` volume is no longer written (emptied at boot; its mount goes with slice 5).
-**Left, in order:** (3b) the legacy chunk route, which the current client still calls for every blob
-over 8 MiB (`encryptAndUpload`), so it must move rather than retire; (4) the live segments - whose "prefix
+**Left, in order:** (4) the live segments - whose "prefix
 the object backup excludes" this slice found the backup cannot honour (a restic copy of Garage's raw
 data volume excludes no key prefix), a mechanism to decide with that slice; (5) the flip. Reading owed
 on the first release carrying it, on dev: a resumable upload (a chat reel, and a post photo, the
@@ -81,5 +80,7 @@ single-block kind) completing with its parts sent across a deploy; no `[SESSIONS
 `Upload staging ... not removed` WARN; the boot's `removed N file(s) of upload sessions` line once,
 then never again; the admin panel's `uploadStagingCount` back to 0 once the uploads settle; and the
 concatenation against Garage itself, the one call the specs stub.
+
+**2026-12-07 - slice 3b, the legacy chunk route, built.** `upload/chunk/init`, `:id`, `:id/complete` and `DELETE :id` keep their wire contract and run on the session rows: a chunk session is a `media_upload_sessions` row with `part_bytes = 0` and its chunks are rows of `media_chunk_upload_parts` (migration `004_media_chunk_uploads.sql`, additive), each chunk an object under `upload-staging/`, so any replica takes a chunk or runs the `complete` and a restart forgets nothing; `chunks_temp`, `chunkOwners` and the `.done` memos are gone from the code ([the design](../services/media-service.md#slice-3b-the-legacy-chunk-route-built-2026-12-07)). Reading owed: [an upload over 8 MiB crosses a release](reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md).
 
 **Read on dev 2026-12-06, `1.9.0-alpha.5`, slice 3: PASS** ([sitting](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions)). A post photo went archive, single-block; a 10.7 MB chat video went ephemeral, segmented-v1, 11 parts, handed over, completed; no `[SESSIONS]` ERROR, no staging WARN. **Still owed:** the CanaReels chat-reel path, and the parts sent across a deploy.
