@@ -1833,9 +1833,23 @@ run everywhere).
 sidecar cleanup are deleted, so the boot's `rm -rf .staging` question slice 4 left open is gone with the
 directory. Replays in flight at the first release carrying this are lost (D2: disposable).
 
-**Costs.** A rollback to a build before slice 5 reads a JSON file that is stale (nothing has written it
-since). The erasure window a pre-Postgres rollback left is closed: nothing pre-Postgres can run beside
-the new build.
+**The first deploy is a stop, then a start (review of 2026-12-07).** Production ran a pre-Postgres build that
+writes `media_metadata.json` on every change, so a new replica started BESIDE it would import the file once
+and lose everything the old replica commits before it drains (later 404s, orphaned blobs, a lost erasure).
+`replace_overlap` (`infrastructure/lib/rolling.sh`) therefore asks, for a service in `HANDOVER_SERVICES`, the
+running container's own `canari.deploy.replace` label - a durable fact written by the release that made it, no
+clock: anything but `overlap` means a build that cannot share its state, and the deploy recreates the service in
+place, once (the old build writes its snapshot at SIGTERM, the new one imports it at boot). Every later release
+finds an `overlap` label and overlaps. Pinned by `deploy-replace.test.sh` (a stub CLI: an exclusive-labelled
+replica gets a plain `up`, an overlap-labelled one a sibling, a service outside the list always overlaps;
+mutated by emptying `HANDOVER_SERVICES`). The cost is one short gap on that first release, the one the label
+flip was meant to end, taken once.
+
+**Costs.** In-flight resumable upload sessions of the pre-Postgres build are LOST at the first release: they
+lived on the `media_upload_sessions` volume, no longer mounted, so the client's resume answers 404 and it
+re-sends from the start; so are the replays in flight (above). A rollback to a build before slice 5 reads a JSON
+file that is stale (nothing has written it since). After that first release nothing pre-Postgres runs beside
+the new build, which closes the erasure window a pre-Postgres rollback left.
 
 **Proof and what is not proven.** `media-index.spec.ts` plants a snapshot pair and asserts the file is
 never written (re-adding a write fails it); `deploy-replace.test.sh` asserts the read-only named volume,

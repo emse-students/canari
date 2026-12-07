@@ -912,7 +912,9 @@ log (the redirect failed before `2>/dev/null` applied); that noise is gone too.
 - A WebSocket on the retired gateway or frontend is closed, and the client reconnects - a drop, not
   an error the member sees.
 - media-service is `overlap` since 2026-12-07 (its state is in Postgres and two object stores,
-  [the slices](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)): no gap remains.
+  [the slices](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)): no gap remains
+  after the first release, which is a stop-then-start because the running replica is labelled `exclusive`
+  (`HANDOVER_SERVICES` in `rolling.sh`, [why](services/media-service.md#slice-5-the-flip-built-2026-12-07)).
 - **A call from one service to another goes through the mesh** since 2026-11-07, and is covered by
   the same take-out ([below](#service-to-service-calls-go-through-the-mesh)); what it still does not
   cover is said there.

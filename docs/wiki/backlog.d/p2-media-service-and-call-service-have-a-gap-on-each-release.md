@@ -8,6 +8,7 @@ the new container serves beside the old one and the old one is drained, so an up
 during a deploy no longer fails. The history of the five slices is on that wiki page; what is left is
 reading it on dev, on the first alpha carrying slice 5:
 
+0. The first deploy over the pre-Postgres build logs `the running replica was deployed exclusive ... stopped, then started`, and the index is intact after it (a media uploaded just before it still serves).
 1. The deploy's resolver report no longer names `gap - media-service x2 "Host not found"`.
 2. The old media-service replica logs its `Draining` / `Drained` lines, and a resumable upload and a
    live segment sent across the deploy both complete (no `[SESSIONS]` or `[LIVE_STORE]` ERROR).

@@ -458,6 +458,53 @@ else
   fail "media-service's side files are not wired (sides=$media_sides, fixed addresses=$fixed, locations on the target=$sent)"
 fi
 
+# THE FIRST OVERLAP OF media-service IS A STOP, THEN A START (2026-12-07 review): production ran a build that
+# keeps the index in a file only one process may write, so a replica deployed `exclusive` must never have a
+# sibling started beside it, whatever its new label says. The fact is the running container's own label.
+# Docker-free: replace_overlap runs against a stub CLI that answers the label and records what the deploy
+# asks of compose. (A mutation - dropping the HANDOVER_SERVICES check - makes the first case start a sibling.)
+handover_case() {
+  local STUB_LABEL="$1" service="$2"
+  (
+    set +e
+    # shellcheck source-path=SCRIPTDIR source=../../../infrastructure/lib/rolling.sh
+    . "$ROLLING"
+    PROJECT=p
+    DOCKER_CLI=stubdocker
+    CALLS=""
+    # shellcheck disable=SC2317 # the stub is called through DOCKER_CLI
+    stubdocker() {
+      case "$1" in
+      ps) case " $* " in *" -a "*) ;; *) printf 'aaaaaaaaaaaa\n' ;; esac ;;
+      inspect) printf '%s\n' "$STUB_LABEL" ;;
+      esac
+    }
+    dc() { CALLS="$CALLS|$*"; }
+    containers_of() { printf 'aaaaaaaaaaaa\n'; }
+    wait_healthy() { return 0; }
+    rotation_restore() { return 0; }
+    rotation_route() { return 0; }
+    replace_overlap "$service" >/dev/null 2>&1
+    printf '%s' "$CALLS"
+  )
+}
+in_place="$(handover_case exclusive media-service)"
+overlapped="$(handover_case overlap media-service)"
+other="$(handover_case exclusive call-service)"
+if [ "$in_place" = "|up -d --no-deps media-service" ]; then
+  ok "media-service whose running replica is labelled exclusive is recreated in place, never overlapped"
+else
+  fail "media-service over an exclusive replica was not a plain stop-then-start (compose asked: '$in_place')"
+fi
+case "$overlapped" in
+*"--no-recreate --scale media-service=2"*) ok "media-service whose running replica is labelled overlap is started beside it" ;;
+*) fail "media-service over an overlap replica was not overlapped (compose asked: '$overlapped')" ;;
+esac
+case "$other" in
+*"--scale call-service=2"*) ok "a service outside HANDOVER_SERVICES overlaps whatever its old label says" ;;
+*) fail "call-service was not overlapped (compose asked: '$other')" ;;
+esac
+
 # THE RESOLVER LIFETIME, ONE NUMBER: the resolver both proxies resolve a resting target with, the
 # fixtures', and the wait of the libraries older releases ship - a rollback runs one against these lists.
 ttl="$(sed -n 's/^ROLLING_RESOLVER_TTL_SECONDS=\([0-9]*\)$/\1/p' "$ROLLING")"

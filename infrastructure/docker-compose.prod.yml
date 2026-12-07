@@ -854,8 +854,9 @@ services:
       - "3011"
       - "3012"
       - "3014"
-    # HEALTHY MEANS LISTENING, on all three ports, by the edge's test: the pid file the master writes
-    # once its listeners are open, and each LISTEN row (0x0BC2 = 3010, 0x0BC4 = 3012, 0x0BC6 = 3014).
+    # HEALTHY MEANS LISTENING, on all four ports, by the edge's test: the pid file the master writes
+    # once its listeners are open, and each LISTEN row (0x0BC2 = 3010, 0x0BC3 = 3011, 0x0BC4 = 3012,
+    # 0x0BC6 = 3014).
     # Nothing is proxied: a probe through the mesh would call a service every 30 s.
     healthcheck:
       test: ["CMD-SHELL", "test -s /var/run/nginx.pid && grep -q ' 00000000:0BC2 00000000:0000 0A ' /proc/net/tcp && grep -q ' 00000000:0BC3 00000000:0000 0A ' /proc/net/tcp && grep -q ' 00000000:0BC4 00000000:0000 0A ' /proc/net/tcp && grep -q ' 00000000:0BC6 00000000:0000 0A ' /proc/net/tcp"]
