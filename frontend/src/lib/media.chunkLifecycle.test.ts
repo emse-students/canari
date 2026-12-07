@@ -28,6 +28,8 @@ type Plan = {
   failNetwork?: boolean;
   delayMs?: number;
   hold?: boolean;
+  /** The JSON body of a non-200 answer (default: a message with no code). */
+  body?: string;
 };
 let plan: (url: string, index: number) => Plan;
 const calls: string[] = [];
@@ -65,7 +67,7 @@ class FakeXhr {
       if (p.failNetwork) return this.onerror?.();
       this.status = p.status;
       this.contentType = p.contentType ?? 'application/json';
-      if (p.status !== 200) this.responseText = '{"message":"no"}';
+      if (p.status !== 200) this.responseText = p.body ?? '{"message":"no"}';
       this.onload?.();
     };
     if (p.hold) return;
@@ -201,6 +203,34 @@ describe('a chunked upload that ends without an object', () => {
     );
     expect(ref.mediaId).toBe('m1');
     expect(calls.filter((c) => c.endsWith('/complete'))).toHaveLength(2);
+  });
+
+  it('a 409 coded upload-completing is re-asked on the SAME uploadId; a 409 without the code is not', async () => {
+    let completes = 0;
+    plan = (url) =>
+      url.endsWith('/complete') && completes++ === 0
+        ? { status: 409, body: '{"message":"x","code":"upload-completing"}' }
+        : { status: 200 };
+    const ref = await new MediaService(undefined, instant).encryptAndUpload(
+      fileOf(THREE_CHUNKS),
+      't',
+      undefined,
+      'ephemeral',
+      {}
+    );
+    expect(ref.mediaId).toBe('m1');
+    expect(calls.filter((c) => c === '/upload/chunk/u1/complete')).toHaveLength(2);
+    expect(calls.filter((c) => c.endsWith('/init'))).toHaveLength(1);
+    expect(pauses).toEqual([2_000]);
+    expect(deletes).toEqual([]);
+
+    calls.length = 0;
+    plan = (url) => (url.endsWith('/complete') ? { status: 409 } : { status: 200 });
+    const err = await new MediaService(undefined, instant)
+      .encryptAndUpload(fileOf(THREE_CHUNKS), 't', undefined, 'ephemeral', {})
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(calls.filter((c) => c.endsWith('/complete'))).toHaveLength(1);
   });
 
   it('gives up after a COUNTED number of re-asks, then releases the session', async () => {

@@ -42,7 +42,6 @@ type Internals = {
   meta: MediaIndex<Entry>;
   storage: Record<string, unknown>;
   logger: Record<'log' | 'debug' | 'warn' | 'error', (msg: string) => void>;
-  uploadLocks: Map<string, Promise<void>>;
   forgetLapsedErasedOwners: (now: number) => number;
   retryPendingDeletes: () => Promise<number>;
   runSweep: () => Promise<void>;
@@ -53,7 +52,6 @@ type Internals = {
     tombstone: Entry,
     label: string
   ) => Promise<boolean>;
-  chunkTempPath: (id: string) => string;
 };
 
 /** A service over a recording store: `stored` is what the bucket holds now. */
@@ -108,7 +106,6 @@ function build() {
     warn: (msg) => void warned.push(msg),
     error: (msg) => void errored.push(msg),
   };
-  internals.uploadLocks = new Map();
   const naming = (owner: string) =>
     Object.values(internals.meta.committedCopy().items).filter((e) => e.ownerId === owner);
   /** The sweep's trim of the records, in the section the sweep runs it in. */
@@ -199,10 +196,6 @@ describe('the single-request upload of an erased owner', () => {
     const mediaId = await service.upload(Buffer.alloc(10), ALICE, 'ephemeral', after);
     expect(stored.has(mediaId)).toBe(true);
     expect(naming(ALICE)).toHaveLength(1);
-    // The same holds on the chunked path the old clients use.
-    await expect(
-      service.initChunkedUpload(ALICE, undefined, undefined, 1e8, after)
-    ).resolves.toBeDefined();
   });
 
   it('INTERLEAVED: an upload registered before the erasure reads the index ends erased', async () => {
@@ -244,43 +237,6 @@ describe('every other path that registers an object refuses an erased owner', ()
     ).rejects.toMatchObject(refusal);
     expect(stored.size).toBe(0);
     expect(Object.keys(internals.meta.committedCopy().items)).toEqual([]);
-  });
-
-  it('a chunked init stages nothing, and a chunked complete of a session opened before removes its staging', async () => {
-    const { service, internals, stored, naming } = build();
-    const before = await service.initChunkedUpload('alice', undefined, undefined, 1e8);
-    await service.appendChunk(before, Buffer.alloc(16), 1e8, 'alice');
-    const staging = internals.chunkTempPath(before);
-    expect(await fs.pathExists(staging)).toBe(true);
-
-    await service.removeAllOwnedBy('alice');
-
-    await expect(service.initChunkedUpload('alice')).rejects.toMatchObject(refusal);
-    await expect(service.completeChunkedUpload(before, 1e8, 'alice')).rejects.toMatchObject(
-      refusal
-    );
-    expect(await fs.pathExists(staging)).toBe(false);
-    expect(stored.size).toBe(0);
-    expect(naming('alice')).toEqual([]);
-  });
-
-  it('a chunked complete whose bytes are being stored when the erasure lands: refused, object and staging gone', async () => {
-    const { service, internals, stored, naming, holdStore } = build();
-    const id = await service.initChunkedUpload('alice', undefined, undefined, 1e8);
-    await service.appendChunk(id, Buffer.alloc(16), 1e8, 'alice');
-    const store = holdStore();
-    const completing = service.completeChunkedUpload(id, 1e8, 'alice');
-    await store.reached;
-    // The record is written in the erasure's first synchronous run; ending the open session then
-    // waits for the session's lock, which the completion holds until its store returns.
-    const erasing = service.removeAllOwnedBy('alice');
-    store.release();
-
-    await expect(completing).rejects.toMatchObject(refusal);
-    await expect(erasing).resolves.toMatchObject({ failed: 0 });
-    expect(stored.size).toBe(0);
-    expect(await fs.pathExists(internals.chunkTempPath(id))).toBe(false);
-    expect(naming('alice')).toEqual([]);
   });
 });
 
@@ -336,24 +292,6 @@ describe('what the erasure leaves nobody to end', () => {
     expect(
       errored.some((e) => e.includes('could not be written to the index - the object is untracked'))
     ).toBe(true);
-  });
-
-  it("a completed chunk upload's memo naming the erased owner goes; another member's stays", async () => {
-    const { service, internals } = build();
-    const complete = async (owner: string) => {
-      const id = await service.initChunkedUpload(owner, undefined, undefined, 1e8);
-      await service.appendChunk(id, Buffer.alloc(16), 1e8, owner);
-      await service.completeChunkedUpload(id, 1e8, owner);
-      return `${internals.chunkTempPath(id)}.done`;
-    };
-    const alicesMemo = await complete('alice');
-    const bobsMemo = await complete('bob');
-    expect(await fs.pathExists(alicesMemo)).toBe(true);
-
-    await expect(service.removeAllOwnedBy('alice')).resolves.toMatchObject({ failed: 0 });
-
-    expect(await fs.pathExists(alicesMemo)).toBe(false);
-    expect(await fs.pathExists(bobsMemo)).toBe(true);
   });
 });
 

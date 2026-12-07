@@ -36,6 +36,14 @@ export function stagingPartKey(sessionId: string, index: number): string {
   return `${stagingPrefixOf(sessionId)}${index}-${randomUUID()}`;
 }
 
+/**
+ * A fresh key for one CHUNK of a legacy chunk upload (slice 3b): the route carries no index, so the
+ * key names none - the order is the part row's, assigned by the database when the chunk is recorded.
+ */
+export function stagingChunkKey(sessionId: string): string {
+  return `${stagingPrefixOf(sessionId)}c-${randomUUID()}`;
+}
+
 /** The session id a staging key belongs to, or null for a key that is not one. */
 export function sessionIdOfStagingKey(key: string): string | null {
   if (!key.startsWith(UPLOAD_STAGING_PREFIX)) return null;
@@ -48,7 +56,12 @@ export interface StoredSession {
   id: string;
   ownerId: string;
   retentionClass?: string;
+  /**
+   * The declared size. For a legacy chunk session ({@link isChunkSession}): the total a `chat-reel`
+   * declared at init, or 0 when nothing was declared.
+   */
   totalBytes: number;
+  /** The part size; 0 marks a LEGACY CHUNK session (no resumable session declares less than 1024). */
   partBytes: number;
   /** The 20 public header bytes of a `segmented-v1` blob; absent for a `single-block` one. */
   headerHex?: string;
@@ -76,11 +89,25 @@ export interface StoredSession {
   budgetPending: boolean;
 }
 
-/** One part received: the object its bytes are in, and for part 0 its first 20 bytes. */
+/**
+ * Whether `s` is a legacy chunk session: the `upload/chunk/*` routes' row, which has no declared
+ * part size. Such a session is never counted against the resumable sessions' caps, and the resumable
+ * routes never see it.
+ */
+export function isChunkSession(s: Pick<StoredSession, 'partBytes'>): boolean {
+  return s.partBytes === 0;
+}
+
+/**
+ * One part received: the object its bytes are in, and for part 0 its first 20 bytes. A chunk of a
+ * legacy chunk session carries its `size` instead (the head is null): the sizes sum to what the
+ * member's budget and the 100 MB ceiling are judged on.
+ */
 export interface StoredPart {
   index: number;
   key: string;
   headHex: string | null;
+  size?: number;
 }
 
 /** What {@link UploadSessionStore.insertUnderCaps} judges an `init` against. */
@@ -108,6 +135,11 @@ export type SessionClosed = 'gone' | 'completed' | 'completing';
 export type PartOutcome =
   | { recorded: true; replaced: string | null }
   | { recorded: false; why: SessionClosed };
+
+/** What {@link UploadSessionStore.appendChunkPart} answers: where the chunk went, or why it did not. */
+export type ChunkOutcome =
+  | { recorded: true; index: number; receivedBytes: number }
+  | { recorded: false; why: SessionClosed | 'over-cap' };
 
 export type ClaimOutcome =
   | { claimed: true; session: StoredSession; parts: StoredPart[] }
@@ -149,6 +181,28 @@ export interface UploadSessionStore {
    * `init`s on two replicas never both pass a cap. Returns the refusal, or null once inserted.
    */
   insertUnderCaps(session: StoredSession, caps: SessionCaps): Promise<CapRefusal>;
+  /**
+   * Inserts a legacy chunk session's row if its owner has fewer than `maxOpen` chunk sessions open
+   * at `now`, judged and written under ONE lock (two `init`s on two replicas never both pass).
+   * Chunk sessions are counted among themselves only, never against the resumable sessions'
+   * ({@link judgeCaps}). Returns the refusal (how many were open), or null once inserted.
+   */
+  insertChunkSession(
+    session: StoredSession,
+    maxOpen: number,
+    now: number
+  ): Promise<{ open: number } | null>;
+  /**
+   * Appends one chunk whose object is fully written to a chunk session, as the NEXT part: the index
+   * is assigned here, under the row lock, so the order is the arbiter's, never the client's.
+   * Refused when the session is gone, completed or being completed by a live boot, or when the
+   * chunks would then total more than `capBytes` (nothing is recorded then).
+   */
+  appendChunkPart(
+    id: string,
+    chunk: { key: string; size: number },
+    capBytes: number
+  ): Promise<ChunkOutcome>;
   /** The daily budget is reserved: the session now weighs on every member's staging cap. */
   settleBudget(id: string): Promise<void>;
   /** The session and its parts, or null. */
@@ -193,6 +247,7 @@ export function judgeCaps(
   let staged = 0;
   let ownerStaged = 0;
   for (const s of rows) {
+    if (isChunkSession(s)) continue;
     if (s.completed || effectiveSessionExpiry(s, caps.emptyTtlMs) <= caps.now) continue;
     // A row still awaiting its budget (it may vanish at once) weighs on its own opener only.
     if (!s.budgetPending || s.ownerId === ownerId) staged += s.totalBytes;
@@ -206,6 +261,21 @@ export function judgeCaps(
   if (open >= caps.maxOpenPerOwner) return { cap: 'owner-open', ...counts };
   if (staged + total > caps.maxStagedBytes) return { cap: 'staging', ...counts };
   return null;
+}
+
+/** How many chunk sessions `ownerId` has open at `now` (not completed, inside their window). */
+export function countOpenChunkSessions(
+  rows: Iterable<StoredSession>,
+  ownerId: string,
+  now: number
+): number {
+  let open = 0;
+  for (const s of rows) {
+    if (!isChunkSession(s) || s.ownerId !== ownerId) continue;
+    if (s.completed || s.expiresAt <= now) continue;
+    open += 1;
+  }
+  return open;
 }
 
 /**
@@ -239,6 +309,39 @@ export class MemoryUploadSessionStore implements UploadSessionStore {
     this.sessions.set(session.id, { ...session });
     this.parts.set(session.id, new Map());
     return null;
+  }
+
+  async insertChunkSession(
+    session: StoredSession,
+    maxOpen: number,
+    now: number
+  ): Promise<{ open: number } | null> {
+    const open = countOpenChunkSessions(this.sessions.values(), session.ownerId, now);
+    if (open >= maxOpen) return { open };
+    this.sessions.set(session.id, { ...session });
+    this.parts.set(session.id, new Map());
+    return null;
+  }
+
+  async appendChunkPart(
+    id: string,
+    chunk: { key: string; size: number },
+    capBytes: number
+  ): Promise<ChunkOutcome> {
+    const s = this.sessions.get(id);
+    const why = this.closedBy(s);
+    if (why) return { recorded: false, why };
+    const session = s as StoredSession;
+    const table = this.parts.get(id) as Map<number, StoredPart>;
+    const held = [...table.values()];
+    const receivedBytes = held.reduce((sum, p) => sum + (p.size ?? 0), 0) + chunk.size;
+    if (receivedBytes > capBytes) return { recorded: false, why: 'over-cap' };
+    // A claim of a boot that is gone is taken over: nobody is completing this session any more.
+    session.completingBoot = null;
+    session.touched = true;
+    const index = held.reduce((max, p) => Math.max(max, p.index), -1) + 1;
+    table.set(index, { index, key: chunk.key, headHex: null, size: chunk.size });
+    return { recorded: true, index, receivedBytes };
   }
 
   async get(id: string): Promise<{ session: StoredSession; parts: StoredPart[] } | null> {

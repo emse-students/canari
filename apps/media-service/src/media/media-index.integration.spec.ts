@@ -150,13 +150,20 @@ maybe('the media index on PostgreSQL', () => {
     await admin.query(`CREATE SCHEMA ${schema}`);
   });
 
-  afterAll(async () => {
-    // Every liveness connection first (a closed backend ignores its own end), then the pools; a
-    // replica a case closed has ended its own already.
-    for (const made of backends) {
+  /**
+   * Ends every liveness connection (a closed backend ignores its own end), then every pool, and
+   * forgets them. Run after EACH case: a replica holds a liveness session plus a pool of two, and a
+   * suite that kept them all until the end exhausted the server's `max_connections` in CI.
+   */
+  async function endConnections(): Promise<void> {
+    for (const made of backends.splice(0)) {
       await made.close(0).catch(() => undefined);
     }
-    for (const p of pools) if (!p.ended) await p.end();
+    for (const p of pools.splice(0)) if (!p.ended) await p.end();
+  }
+
+  afterAll(async () => {
+    await endConnections();
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await admin.end();
     for (const dir of dirs) fs.removeSync(dir);
@@ -170,13 +177,16 @@ maybe('the media index on PostgreSQL', () => {
         .mockImplementation((...args: unknown[]) => void logged[level].push(String(args[0])));
     }
   });
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(async () => {
+    await endConnections(); // under the spied logger, so a closing replica prints nothing
+    jest.restoreAllMocks();
+  });
 
   it('migration 001 applies, and applies again as a no-op; the boot refuses a database without it', async () => {
     const store = backend();
     // Absent: the boot refuses, naming the files that were not applied.
     await expect(store.prepareSchema({})).rejects.toThrow(
-      /001_media_index\.sql, .*002_media_upload_ledger\.sql, .*003_media_upload_sessions\.sql not applied/
+      /001_media_index\.sql, .*002_media_upload_ledger\.sql, .*003_media_upload_sessions\.sql, .*004_media_chunk_uploads\.sql not applied/
     );
     // Applied twice, as the deploy ledger's replay and the local estate do.
     await store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
@@ -187,6 +197,7 @@ maybe('the media index on PostgreSQL', () => {
       [schema]
     );
     expect(rows.map((r) => r.table_name)).toEqual([
+      'media_chunk_upload_parts',
       'media_erased_owners',
       'media_index_entries',
       'media_index_marks',
@@ -1043,5 +1054,88 @@ maybe('the media index on PostgreSQL', () => {
       await two.section(() => two.ledgerRows('member-upload').map((r) => r.bytes), LEDGER)
     ).toEqual([1000]);
     expect(await two.sessions.expiredIds(Date.now(), 86_400_000)).toEqual([]);
+  });
+
+  // --- Slice 3b: the legacy chunk sessions (migration 004) ---
+
+  it('two replicas opening chunk sessions at once never pass the per-member cap together', async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const now = Date.now();
+    const open = (i: number) =>
+      (i % 2 ? two : one).sessions.insertChunkSession(
+        {
+          id: randomUUID(),
+          ownerId: 'alice',
+          totalBytes: 0,
+          partBytes: 0,
+          createdAt: now,
+          expiresAt: now + 86_400_000,
+          touched: true,
+          completingBoot: null,
+          budgetPending: false,
+        },
+        3,
+        now
+      );
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => open(i)));
+    expect(results.filter((r) => r === null)).toHaveLength(3);
+    expect(results.filter((r) => r !== null)).toHaveLength(5);
+  });
+
+  it('two replicas appending chunks at once get distinct, gap-free indexes under the row lock', async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const id = randomUUID();
+    const now = Date.now();
+    await one.sessions.insertChunkSession(
+      {
+        id,
+        ownerId: 'alice',
+        totalBytes: 0,
+        partBytes: 0,
+        createdAt: now,
+        expiresAt: now + 86_400_000,
+        touched: true,
+        completingBoot: null,
+        budgetPending: false,
+      },
+      8,
+      now
+    );
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        (i % 2 ? two : one).sessions.appendChunkPart(
+          id,
+          { key: `upload-staging/${id}/c-${i}`, size: 100 },
+          1_000_000
+        )
+      )
+    );
+    const indexes = results.map((r) => ('why' in r ? -1 : r.index)).sort((a, b) => a - b);
+    expect(indexes).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    const found = await two.sessions.get(id);
+    expect(found?.parts.map((p) => p.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    // The cap is judged on the same lock: a ninth chunk over it is refused and recorded nowhere.
+    const over = await two.sessions.appendChunkPart(
+      id,
+      { key: 'upload-staging/x/c-9', size: 1 },
+      800
+    );
+    expect(over).toMatchObject({ recorded: false, why: 'over-cap' });
+    expect((await one.sessions.get(id))?.parts).toHaveLength(8);
+    // A live boot's claim refuses a chunk; the session's removal takes its chunk rows with it.
+    await one.sessions.claimCompletion(id, one.liveBootId);
+    expect(
+      await two.sessions.appendChunkPart(id, { key: 'upload-staging/x/c-10', size: 1 }, 1_000_000)
+    ).toMatchObject({ recorded: false, why: 'completing' });
+    await killBoot(one);
+    expect(await two.sessions.remove(id)).toMatchObject({ removed: true });
+    const { rows } = await admin.query<{ n: string }>(
+      `SELECT count(*) AS n FROM ${schema}.media_chunk_upload_parts`
+    );
+    expect(rows[0].n).toBe('0');
   });
 });
