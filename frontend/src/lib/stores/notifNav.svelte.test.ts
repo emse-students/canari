@@ -38,3 +38,30 @@ describe('notifNav.enRoute', () => {
     expect(notifNav.enRoute).toBe(true);
   });
 });
+
+/** The route request's end is what lets the community listing release after a leave mid-`goto`. */
+describe('notifNav.markRoutingSettled', () => {
+  beforeEach(() => notifNav.clear());
+
+  it('settles the current landing', () => {
+    notifNav.navigate('g1', 'tap');
+    expect(notifNav.routingSettled).toBe(false);
+    notifNav.markRoutingSettled(notifNav.landing);
+    expect(notifNav.routingSettled).toBe(true);
+  });
+
+  it('ignores a stale seq: an older landing ending its goto settles nothing', () => {
+    notifNav.navigate('g1', 'tap');
+    const stale = notifNav.landing;
+    notifNav.navigate('g2', 'tap');
+    notifNav.markRoutingSettled(stale);
+    expect(notifNav.routingSettled).toBe(false);
+  });
+
+  it('turns false again on a new navigate, same target included', () => {
+    notifNav.navigate('g1', 'tap');
+    notifNav.markRoutingSettled(notifNav.landing);
+    notifNav.navigate('g1', 'tap');
+    expect(notifNav.routingSettled).toBe(false);
+  });
+});
