@@ -184,6 +184,11 @@ export function resetUnavailableAnswers(userId: string, messageId: string): void
  * a kill resumes from the parts the server holds instead of sending the file from byte 0. The state
  * rides in `attachment.media.upload`, the field the DM outbox row uses for the same thing.
  *
+ * PRIVACY: this ledger is plaintext localStorage and the state holds the CEK (`keyHex`), next to
+ * `blobKeyB64`, which already opens the local copy of the file: the same device-local trust, and
+ * nothing the server sees. A sign-out leaves the entry (and its session) for the account's next
+ * session, as it does the file.
+ *
  * @returns false when the ledger holds no file entry for `messageId` (it was never written, or it
  *   was cleared meanwhile): the caller then keeps the state in memory only, which still serves a
  *   Retry in this page life.

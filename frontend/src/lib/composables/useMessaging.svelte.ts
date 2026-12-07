@@ -2309,6 +2309,19 @@ export function useMessaging() {
         error
       );
       clearUnsentSalonText(ctx.userId, messageId);
+      // The entry may carry the upload session a past page life opened: nothing will finish it, so
+      // it goes back to the server now (durably) instead of waiting for its 24 h sweep.
+      const orphan = attachment.media.upload?.uploadId;
+      if (orphan) {
+        ctx.log(`[MEDIA] salon attachment ${id}… releasing the upload session of its lost file`);
+        void releaseUploadDurably(
+          ctx.userId,
+          orphan,
+          'the file of a salon attachment is gone',
+          (uploadId, reason) => mediaService.releaseResumableUpload(uploadId, getToken, reason),
+          ctx.log
+        );
+      }
       showToast(m.chat_salon_attachment_lost(), 'warning');
       return true;
     }
