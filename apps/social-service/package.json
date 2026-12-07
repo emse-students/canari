@@ -51,6 +51,7 @@
     "typescript": "^6.0.3"
   },
   "overrides": {
+    "unzipper": "^0.12.5",
     "cross-spawn": "^7.1.1",
     "proxy-addr": "^2.0.8",
     "body-parser": "^2.4.0",
