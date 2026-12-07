@@ -1,4 +1,4 @@
-# The owner's decisions of 2026-12-07: three readings closed, the Cloudflare gestures dropped
+# The owner's decisions of 2026-12-07: readings closed, the Cloudflare gestures dropped, 1.9.0 split, the Alumni hop tracked
 
 Recorded so no question answered here is asked again. Owner, 2026-12-07 (French): *"pour les points 1
 et 2 je t'ai deja dit de considerer que c'etait okay et a supprimer, plusieurs fois. Pour Cloudflare
@@ -9,7 +9,7 @@ the owner declares done is not kept open.
    entries that carried them (the MiConnect and CAS sign-out reading, and the Alumni SAML session
    entry) are deleted. What stays true is written in
    [visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04):
-   the CAS ticket and the Alumnforce session were never read as gone.
+   the CAS ticket and the Alumnforce session were never read as gone. (The Alumni half is superseded by item 5: its premise is counted passed and the hop is wanted.)
 2. **The Meta in-app browser phone readings are CLOSED, taken as OK** (the owner's readings on the
    pre-release and on the four siblings). The entry shrinks to the lead's own production step.
    Mechanism: [leaving-in-app-browsers](../frontend/leaving-in-app-browsers.md).
@@ -36,5 +36,5 @@ the owner declares done is not kept open.
    ([entry](../backlog.d/p1-content-free-push-the-production-week-and-the-internal-pushes.md)); the
    admission fix-forward's production readings behind their two-week waits, `1.9.1`
    ([entry](../backlog.d/p1-admission-fix-forward-the-production-readings.md)). Each keeps P1 and links
-   back; each parent says what it hands over. The Meta in-app browser entry shrinks to the lead's
+   back; each parent says what it hands over. Also split: slice 4's DEV reading of the admission gate stays at `1.9.0` as [its own reading entry](../backlog.d/p1-reading-owed-the-admission-gate-on-dev.md), and slice 5 (the re-arm, about a week of build) moves to `1.9.1` with the readings it waits on. The Meta in-app browser entry shrinks to the lead's
    host step, which is not a repository change (the generated `nginx.conf` already carries the route).

@@ -324,7 +324,7 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
   reading "a bare GET of that endpoint ends the session" as passed 2026-12-07
   ([decisions](decisions/owner-decisions-of-2026-12-07.md)), but the hop is NOT built: it never returns,
   so it can only be the last one and would replace the CAS hop, and nothing on the client says which
-  source THIS sign-in used (the id_token names none; `alumni_linked` only says the link exists; the
+  source THIS sign-in used (no claim names the sign-in source; `alumni_linked` only says the link exists; the
   source's `slo_url` is reached from a live authentik session the leave has already ended). It needs a
   per-sign-in claim first ([entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md)). The
   passing box says so meanwhile (`auth_visitor_alumni_hint`: close the browser).

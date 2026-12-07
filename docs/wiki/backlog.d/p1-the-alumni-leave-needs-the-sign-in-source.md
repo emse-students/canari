@@ -9,8 +9,7 @@ for a reason found while building it:
 - A hop to a provider that never returns can only be the LAST one. The leave already ends on the school
   CAS logout (`passingLeave.ts`), which does not follow a `service` return, so an Alumni hop and the CAS
   hop exclude each other: the final hop must be chosen by the source of THIS sign-in.
-- Nothing on the client says which source that was. The id_token carries `iss`, `sub`, `aud` and times
-  only; `alumni_linked` says the account HOLDS the Alumni link (a CAS student who linked it signs in
+- Nothing on the client says which source that was. No claim names the sign-in source; `alumni_linked` says the account HOLDS the Alumni link (a CAS student who linked it signs in
   through the CAS, so the CAS must stay the hop for them); authentik's `slo_url` on the `alumni` source
   (`30-sources.yaml`, `slo_url: ""`) is only reached by a request to `/source/saml/alumni/slo/` from a
   live authentik session, and the leave ends that session first.
