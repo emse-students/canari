@@ -69,6 +69,7 @@ vi.mock('$lib/forms/api', async (orig) => ({
 }));
 
 import Page from './+page.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
 const DRAFT_KEY = ACCOUNT_KEY.sealedLocalDraft('u1', 'form-answers:f1');
 const mounted: (() => void)[] = [];
@@ -191,5 +192,20 @@ describe('the seat hold taken at the first answer input', () => {
     expect(state.hold).toHaveBeenCalledTimes(1);
     expect(status()).toBeNull();
     expect(document.body.textContent).toContain(m.form_view_full());
+  });
+
+  it('asks once after a refusal other than FORM_FULL, and again at the next input after a reconnect', async () => {
+    state.hold = vi.fn(() => Promise.reject(Object.assign(new Error('boom'), { status: 500 })));
+    await render();
+    await type('h');
+    await type('he');
+    await type('hel');
+    expect(state.hold).toHaveBeenCalledTimes(1);
+    // A proven reconnect (an answered request after an unreachable spell) re-arms it.
+    connectivity.notifyServerUnreachable('test: no answer');
+    connectivity.notifyServerReachable();
+    await type('hell');
+    await type('hello');
+    expect(state.hold).toHaveBeenCalledTimes(2);
   });
 });

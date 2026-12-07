@@ -4367,6 +4367,10 @@ stays the only gesture. Decisions, all in `seatHoldDue` and the page:
   it, so the next input takes the seat again; the server refuses `FORM_FULL` when it went, the page re-reads
   `check`, shows the form full (or the waiting list) and offers nothing more: no retry loop, one request per
   input at most (`holdBusy` guards the flight).
+- **A refusal other than FORM_FULL asks once.** `holdRefused` is set after the toast and the re-read, so typing against
+  a failing server makes one request and one toast. It is re-armed only by `connectivity.onReconnect` (a proven
+  reconnect, never `navigator.onLine`) or a lapse. A re-read naming no hold (`adoptSeatHold(null)`) clears `holdTaken` and
+  shows the expired line if one was drawn; only the page load reaches it today (the submit-refusal reread reads the form, not the hold).
 - **A release is respected.** "Libérer ma place" leaves `holdTaken` set: the next keystroke does not undo it.
 - **Texts.** Kept: the countdown line and its note, "Libérer ma place". The expired line now says it is taken
   again at the next input. Deleted: `form_seat_hold_title`, `_note`, `_button`, `_again_button`.

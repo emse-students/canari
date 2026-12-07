@@ -60,7 +60,7 @@ export interface SeatHoldDueState {
   offered: boolean;
   /** A request for the hold is already in flight. */
   busy: boolean;
-  /** A hold was taken on this visit and not given back (cleared when it lapses). */
+  /** A hold was taken on this visit and not given back, or its request was refused (re-armed by a lapse or a reconnect). */
   taken: boolean;
 }
 

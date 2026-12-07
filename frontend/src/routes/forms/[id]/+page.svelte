@@ -66,6 +66,7 @@
     optionModifierOf,
   } from '$lib/forms/fillPricing';
   import { appliedTierLabels, isProductGrid } from '$lib/forms/productGridFill';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { formatFormOpensAt, formOpensAtIso } from '$lib/posts/postComposerDraft';
   import {
     getCalendarEventLinkedToForm,
@@ -240,6 +241,12 @@
   let holdLapsed = $state(false);
   /** A hold was taken on this visit and the person did not give it back (see `seatHoldDue`). */
   let holdTaken = $state(false);
+  /**
+   * The last request for a hold was REFUSED (offline, 5xx, a closed form...): further inputs do not
+   * ask again, so typing against a failing server makes one request and one toast. Re-armed by a
+   * reconnect (`connectivity.onReconnect`) or a lapse, never by a clock.
+   */
+  let holdRefused = $state(false);
   let holdBusy = $state(false);
   /** The monotonic "now" the countdown reads, advanced once a second while a hold is live. */
   let holdNowMs = $state(0);
@@ -486,6 +493,7 @@
     holdEndsAtMs = null;
     holdLapsed = false;
     holdTaken = false;
+    holdRefused = false;
     slices = NO_PRICING_SLICE;
     missingAnswer = null;
     hiddenItemIds = [];
@@ -1194,9 +1202,23 @@
       holdTaken = true;
       Log.d('FormView', `a seat is held for the caller, ${hold.secondsLeft}s left`);
     } else {
+      // The server says no hold is live: one that was drawn has lapsed (or was spent elsewhere), so
+      // the expired line shows and the next input takes the seat again.
+      if (holdEndsAtMs !== null) holdLapsed = true;
       holdEndsAtMs = null;
+      holdTaken = false;
+      Log.d('FormView', 'the server names no seat hold for the caller');
     }
   }
+
+  /** A reconnect re-arms a refused hold: the next input asks once more (see `holdRefused`). */
+  $effect(() => {
+    return connectivity.onReconnect(() => {
+      if (!holdRefused) return;
+      Log.d('FormView', 'reconnected: a refused seat hold may be asked again at the next input');
+      holdRefused = false;
+    });
+  });
 
   /** Seconds the live hold has left, 0 once it lapsed; null with no hold. */
   const holdSecondsRemaining = $derived(
@@ -1218,6 +1240,7 @@
         holdEndsAtMs = null;
         holdLapsed = true;
         holdTaken = false;
+        holdRefused = false;
       }
     }, 1000);
     return () => clearInterval(tick);
@@ -1252,7 +1275,11 @@
     ) {
       return;
     }
-    const due = seatHoldDue({ offered: holdOffered, busy: holdBusy, taken: holdTaken });
+    const due = seatHoldDue({
+      offered: holdOffered,
+      busy: holdBusy,
+      taken: holdTaken || holdRefused,
+    });
     Log.d('FormView', `answer edited (${event.type}): seat hold ${due ? 'due' : 'not due'}`);
     if (due) void takeSeatHold();
   }
@@ -1273,11 +1300,14 @@
         `holding a seat refused status=${refusalStatus(e) ?? 'transport'} code=${code}`
       );
       showToast(formCodeMessage(code) ?? m.form_seat_hold_failed());
+      // Asked once: the next input does not ask again until a reconnect or a lapse.
+      holdRefused = true;
       try {
         const check = await checkSubmission(formShown);
         if (form?.id !== formShown) return;
         formFull = check.formFull;
         adoptSeatHold(check.seatHold);
+        if (check.seatHold) holdRefused = false;
       } catch (err) {
         console.warn(
           `[FormView] re-reading the form after a refused hold failed status=${refusalStatus(err) ?? 'transport'}`,
