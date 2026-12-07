@@ -25,6 +25,7 @@ import fr.emse.canari.mail.NativeNoticeTexts
 import fr.emse.canari.mail.NativeRunEnd
 import fr.emse.canari.mail.NativeStopped
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.NetworkWake
 import fr.emse.canari.mail.claimMailOp
 import fr.emse.canari.mail.forgetMailOp
 import fr.emse.canari.mail.forgetTellsService
@@ -433,7 +434,7 @@ object NativeMailWatcher {
 
         override fun attemptStarting() = networkWake.attemptStarting()
 
-        override fun pause(ms: Long) = run.lock.withLock {
+        override fun pause(ms: Long): Unit = run.lock.withLock {
             checkStopped()
             // The network may have come back between the failure and this pause: the flag says so.
             if (!networkWake.takePending()) {
