@@ -28,6 +28,8 @@ vi.mock('$lib/stores/auth', () => {
     OidcSignInError,
   };
 });
+const saved = vi.hoisted(() => ({ userId: null as string | null }));
+vi.mock('$lib/stores/user', () => ({ currentUserId: () => saved.userId }));
 import { handleOidcCallback, OidcSignInError } from '$lib/stores/auth';
 
 import Page from './+page.svelte';
@@ -38,6 +40,7 @@ afterEach(() => {
   document.body.innerHTML = '';
   nav.goto.mockClear();
   sessionStorage.clear();
+  saved.userId = null;
   vi.restoreAllMocks();
 });
 
@@ -104,5 +107,27 @@ describe('the OIDC callback, a sign-in refused', () => {
     await vi.waitFor(() => expect(spies[level]).toHaveBeenCalled());
     expect(spies[other]).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain(`sign-in refused: ${failure}`);
+  });
+});
+
+describe('a callback replayed by a recreated activity (Mi 9T, 2026-12-07)', () => {
+  it('leaves for the return target, with no failure screen, when an identity is saved here', async () => {
+    saved.userId = 'u1';
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(handleOidcCallback).mockRejectedValueOnce(new OidcSignInError('no-sign-in-pending'));
+    await signInReturningTo('/posts');
+    await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/posts', { replace: true }));
+    expect(document.body.textContent).not.toContain(m.auth_callback_exchange_failed());
+    expect(document.body.textContent).not.toContain(m.auth_callback_error_title());
+  });
+
+  it('still says so when nothing is saved here: a stale link is a real dead end', async () => {
+    saved.userId = null;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(handleOidcCallback).mockRejectedValueOnce(new OidcSignInError('no-sign-in-pending'));
+    await signInReturningTo('/posts');
+    expect(nav.goto).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(m.auth_callback_error_title());
   });
 });

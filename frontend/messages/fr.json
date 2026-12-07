@@ -3883,6 +3883,7 @@
   "auth_callback_exchange_failed": "La connexion n'a pas pu aboutir.",
   "auth_oidc_verifier_lost": "La connexion est revenue dans un autre onglet ou une autre fenêtre que celle qui l'a lancée. Relancez-la depuis cette page.",
   "auth_oidc_code_refused": "MiConnect n'a pas validé cette connexion (lien expiré ou déjà utilisé). Relancez-la depuis le début.",
+  "auth_oidc_no_sign_in_pending": "Aucune connexion n'est en attente dans l'application (elle est déjà terminée, ou n'a pas été lancée ici). Relancez-la depuis le début.",
   "auth_callback_retry": "Réessayer",
   "profile_loading": "Chargement du profil…",
   "profile_photo_change_label": "Changer la photo de profil",

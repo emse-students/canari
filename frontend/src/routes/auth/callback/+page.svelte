@@ -4,10 +4,27 @@
   import { goto } from '$app/navigation';
   import { handleOidcCallback, getOidcReturnTo, OidcSignInError } from '$lib/stores/auth';
   import { pathWithoutFragment } from '$lib/utils/logSanitize';
+  import { currentUserId } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
 
   let error = $state('');
   let status = $state('');
+
+  /**
+   * Leaves the callback for the return target. OUTSIDE the exchange's `try` on purpose: the reader
+   * IS signed in by now, so a navigation that fails is a navigation failure, logged as one - never
+   * reported to them as a failed exchange.
+   */
+  async function leaveCallback(): Promise<void> {
+    try {
+      const returnTo = await getOidcReturnTo();
+      console.debug('[callback] goto ->', pathWithoutFragment(returnTo));
+      await gotoAppPath(returnTo, { replace: true });
+      console.debug('[callback] goto resolved');
+    } catch (e: unknown) {
+      console.error('[callback] signed in, but the navigation to the return target failed:', e);
+    }
+  }
 
   onMount(async () => {
     status = m.auth_callback_authenticating();
@@ -48,6 +65,21 @@
         console.info(
           '[callback] passing sign-in refused (account kept durably here): sentence shown'
         );
+      } else if (
+        e instanceof OidcSignInError &&
+        e.failure === 'no-sign-in-pending' &&
+        currentUserId()
+      ) {
+        // A REPLAYED CALLBACK, NOT A FAILED SIGN-IN: this browsing context holds no pending sign-in
+        // (its state was spent by the exchange that already happened) and an identity is saved here,
+        // so the code in the URL is a consumed one - an activity recreated by a text-size change
+        // re-read the launch link (Mi 9T, 2026-12-07). Say nothing to the reader; the app's own
+        // guards take it from the return target, to its screen or to the sign-in if the session is gone.
+        console.warn(
+          '[callback] consumed callback replayed with a saved identity: leaving without a sign-in failure'
+        );
+        await leaveCallback();
+        return;
       } else {
         console.error('[callback] error:', e);
       }
@@ -55,16 +87,7 @@
       return;
     }
 
-    // OUTSIDE the exchange's `try`: the reader IS signed in by now, so a navigation that fails is
-    // a navigation failure, logged as one - never reported to them as a failed exchange.
-    try {
-      const returnTo = await getOidcReturnTo();
-      console.debug('[callback] goto ->', pathWithoutFragment(returnTo));
-      await gotoAppPath(returnTo, { replace: true });
-      console.debug('[callback] goto resolved');
-    } catch (e: unknown) {
-      console.error('[callback] signed in, but the navigation to the return target failed:', e);
-    }
+    await leaveCallback();
   });
 </script>
 
