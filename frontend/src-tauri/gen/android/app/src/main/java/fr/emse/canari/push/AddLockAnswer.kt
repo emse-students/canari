@@ -7,8 +7,10 @@ package fr.emse.canari.push
  * refusal, and a phone that could not resolve the server's name. The caller logged all three as
  * `Redis lock not acquired` and retried each three times, so a DNS failure was reported as a lock
  * contention and cost three pointless attempts on a link that cannot answer. A lock held is an
- * ANSWER the next attempt may change; an unreachable server is no answer at all, and the same
- * request on the same dead link fails the same way.
+ * ANSWER the next attempt may change; an unreachable server is no answer at all. Some of those
+ * failures are transient (a timeout, a reset), but one attempt is kept on purpose: a background
+ * answer that finds no lock leaves the Welcome to the foreground path, which takes over, so
+ * retrying on a clock here would only spend load on a link that just failed.
  *
  * Compiled by the JVM test project too, so nothing here may import Android - see [PushRecoveryLadder].
  */

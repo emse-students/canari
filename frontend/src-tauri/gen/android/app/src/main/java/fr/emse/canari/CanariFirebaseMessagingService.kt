@@ -6675,7 +6675,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     /** Acquires the Redis add-lock via the PushSecret endpoint. The answer is classified where it is thrown ([AddLockAnswer]). */
     private fun acquireAddLock(ctx: PushContext, secret: String, groupId: String): AddLockAnswer {
-        Log.d(TAG, "acquireAddLock: asking group=$groupId")
+        Log.d(TAG, "acquireAddLock: asking group=${ConversationRef.of(groupId)}")
         return try {
             val url = URL("${ctx.baseUrl}/api/mls/push/acquire-add-lock")
             val body = JSONObject().apply {
@@ -6694,7 +6694,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             try {
                 conn.outputStream.use { it.write(body.toByteArray()) }
                 val code = conn.responseCode
-                Log.d(TAG, "acquireAddLock: HTTP $code group=$groupId")
+                Log.d(TAG, "acquireAddLock: HTTP $code group=${ConversationRef.of(groupId)}")
                 // The body is read only from a 201: a 4xx/5xx has no readable inputStream, and its
                 // IOException must not be taken for a network failure.
                 if (code != 201) {

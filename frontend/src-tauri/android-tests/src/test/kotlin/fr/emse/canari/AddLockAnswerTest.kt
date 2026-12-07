@@ -52,4 +52,12 @@ class AddLockAnswerTest {
             AddLockAnswer.ofThrowable(IllegalStateException("bad")),
         )
     }
+
+    @Test
+    fun `an IOException while reading the body after a 201 is unreachable`() {
+        assertEquals(
+            AddLockAnswer.Unreachable("SocketTimeoutException"),
+            AddLockAnswer.ofThrowable(java.net.SocketTimeoutException("read")),
+        )
+    }
 }
