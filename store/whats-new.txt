@@ -1,2 +1,2 @@
-version: 1.8.7
-Un simple toucher depuis Canari vous connecte à Sky et au Cercle. Une connexion sur un ordinateur de passage se termine désormais complètement à la déconnexion. Le retour depuis une publication partagée ramène à la conversation d'origine. Les republications d'une association préviennent les lecteurs qui n'avaient pas vu la publication. Les appels décrochés depuis la sonnerie se connectent plus vite, et le filtre de l'onglet Notifications ne décale plus le texte.
+version: 1.9.0
+Chaque publication s'ouvre dans la visionneuse CanaReels, et vous voyez qui a réagi. Le mail reprend seul au retour du réseau et envoie les messages en attente. Un rattrapage de messages ne sonne plus qu'une fois. Une photo enregistrée sort en JPEG ou PNG. La recherche couvre les commentaires et les salles. Annuaire plus compact, et photo de profil choisie dans MiGallery.
