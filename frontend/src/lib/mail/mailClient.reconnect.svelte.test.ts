@@ -15,6 +15,7 @@ vi.mock('./connect', () => ({ mailStreamOpener: vi.fn(), platformTransport: vi.f
 vi.mock('./mailNotify', () => ({ forgetMailNoticeTaps: vi.fn(async () => {}) }));
 
 import { connectivity } from '$lib/stores/connectivity.svelte';
+import { APP_FOREGROUND_EVENT } from '$lib/utils/appForeground';
 import { MailClient } from './mailClient.svelte';
 import { rememberMailPassword } from './sealedMailPassword';
 import { ZimbraSoapClient } from './soapClient';
@@ -39,11 +40,20 @@ async function openClient(userId: string, resume = true): Promise<MailClient> {
   return client;
 }
 
+/** What the Android shell says when the app goes to the background or comes back. */
+function foreground(on: boolean): void {
+  (window as unknown as Record<string, unknown>).__canariForeground = on;
+  window.dispatchEvent(new CustomEvent(APP_FOREGROUND_EVENT, { detail: { foreground: on } }));
+}
+
 beforeEach(() => {
   localStorage.clear();
   connectivity.reset();
 });
-afterEach(() => connectivity.reset());
+afterEach(() => {
+  foreground(true);
+  connectivity.reset();
+});
 
 describe('MailClient.followReconnect', () => {
   it('an open mailbox drains its outbox when connectivity is proven again, and only then', async () => {
@@ -70,6 +80,45 @@ describe('MailClient.followReconnect', () => {
     connectivity.notifyServerUnreachable('test');
     connectivity.notifyServerReachable();
     expect(warmUp).toHaveBeenCalledTimes(1);
+    await client.end('test');
+  });
+
+  it('the app back on screen replays what is owed (the screen-edge path)', async () => {
+    const client = await openClient('user-rc4');
+    const drain = vi.spyOn(client.outbox, 'drain').mockResolvedValue(undefined);
+    client.followReconnect();
+    foreground(false);
+    expect(drain).not.toHaveBeenCalled();
+    foreground(true);
+    expect(drain).toHaveBeenCalledTimes(1);
+    await client.end('test');
+  });
+
+  it('a signed-out mailbox with no device copy resumes from the remembered password', async () => {
+    const client = await openClient('user-rc5', false);
+    const warmUp = vi.spyOn(client, 'warmUp').mockResolvedValue(undefined);
+    client.followReconnect();
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
+    expect(warmUp).toHaveBeenCalledTimes(1);
+    await client.end('test');
+  });
+
+  it('a session waiting for the member resumes nothing and says so', async () => {
+    const client = await openClient('user-rc6', false);
+    const warmUp = vi.spyOn(client, 'warmUp').mockResolvedValue(undefined);
+    const drain = vi.spyOn(client.outbox, 'drain').mockResolvedValue(undefined);
+    vi.spyOn(client.session, 'state', 'get').mockReturnValue({
+      kind: 'needs_password',
+      account: ADDRESS,
+      reason: 'not_remembered',
+    } as never);
+    client.followReconnect();
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
+    expect(warmUp).not.toHaveBeenCalled();
+    expect(drain).not.toHaveBeenCalled();
+    await client.end('test');
   });
 
   it('ending the client stops following: a later return resumes nothing', async () => {

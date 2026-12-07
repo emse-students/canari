@@ -58,6 +58,7 @@ import {
   mailNotificationsWanted,
   setMailNotificationsWanted,
 } from './mailWatchSwitch.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { platformTransport } from './connect';
 
@@ -458,7 +459,12 @@ describe('pauseUntilRetry', () => {
     const controller = new AbortController();
     let ended = false;
     const p = pauseUntilRetry(3_600_000, controller.signal).then(() => (ended = true));
+    // The bare `online` hint fires before DNS works: it ends nothing.
     window.dispatchEvent(new Event('online'));
+    await Promise.resolve();
+    expect(ended).toBe(false);
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
     await p;
     expect(ended).toBe(true);
     controller.abort();

@@ -1,11 +1,11 @@
 import { untrack } from 'svelte';
 import { mailTabMode } from '$lib/stores/appVersionCheck.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { gatewayUrl } from '$lib/utils/apiUrl';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
-import { connectivity } from '$lib/stores/connectivity.svelte';
 import { Log } from '$lib/utils/Log';
 import { mailStreamOpener, platformTransport } from './connect';
 import { MailApi } from './mailApi';
@@ -167,14 +167,20 @@ export class MailClient {
   followReconnect(): void {
     this.stopFollowingReconnect?.();
     const reconnect = (why: string) => {
-      if (this.session.state.kind === 'ready') {
+      const kind = this.session.state.kind;
+      if (kind === 'ready') {
         Log.d('MAIL', `${why}: what is owed is replayed`);
         void this.outbox.drain();
       } else if (this.store.deviceAccount) {
         Log.d('MAIL', `${why}: the mailbox shown offline tries to open`);
         void this.warmUp();
+      } else if (kind === 'signed_out' || kind === 'unavailable') {
+        // A remembered password after a cold start that failed `unreachable` and kept no device copy:
+        // the session is resumed through the same path as the cold start (nothing remembered is quiet).
+        Log.d('MAIL', `${why}: the mailbox is not open, resuming it from the remembered password`);
+        void this.warmUp();
       } else {
-        Log.d('MAIL', `${why}: no mailbox is open or shown offline, nothing to resume`);
+        Log.w('MAIL', `${why}: nothing resumed, the session is ${kind} and waits for the member`);
       }
     };
     const stopScreen = onAppScreenChange((onScreen) => {
