@@ -13,6 +13,7 @@ import {
   serverMailMode,
   serverMailModeKnown,
 } from '$lib/stores/appVersionCheck.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
 import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
@@ -323,7 +324,7 @@ function watcherOf(client: MailClient): MailWatcher {
 
 /**
  * The retry ladder's pause: `ms` at most, ended EARLIER by the events that make a retry worth it now -
- * the network back (`online`) or the app back on screen - and at once by `signal`. The timer bounds
+ * the connectivity PROVEN again (`connectivity.onReconnect`, never the bare `online`, which fires before DNS works) or the app back on screen - and at once by `signal`. The timer bounds
  * the rate only; nothing decides on it.
  */
 export function pauseUntilRetry(ms: number, signal: AbortSignal): Promise<void> {
@@ -333,21 +334,20 @@ export function pauseUntilRetry(ms: number, signal: AbortSignal): Promise<void> 
       return;
     }
     let offScreen: (() => void) | null = null;
+    let offReachable: (() => void) | null = null;
     const done = () => {
       clearTimeout(timer);
       signal.removeEventListener('abort', done);
-      if (typeof window !== 'undefined') window.removeEventListener('online', done);
+      offReachable?.();
       offScreen?.();
       resolveIt();
     };
     const timer = setTimeout(done, ms);
     signal.addEventListener('abort', done);
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', done);
-      offScreen = onAppScreenChange((onScreen) => {
-        if (onScreen) done();
-      });
-    }
+    offReachable = connectivity.onReconnect(done);
+    offScreen = onAppScreenChange((onScreen) => {
+      if (onScreen) done();
+    });
   });
 }
 
