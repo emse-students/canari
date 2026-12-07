@@ -1,4 +1,4 @@
-## P3 - a mail from someone who is not on Canari shows their Gravatar: the reading
+## P3 - Reading owed - A mail from someone who is not on Canari shows their Gravatar: the reading
 
 target: 1.9.0
 

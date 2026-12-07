@@ -2,6 +2,8 @@
 
 target: 1.9.2
 
+_Opened 2026-11-13._
+
 `handleVisibilityChange`, the `mls_foreground_heartbeat` interval and the resume reload must move
 TOGETHER onto the native edge, after one Mi 9T run (background past the 30 s guard, send, return, read
 whether the background engine delivered, the warm engine reloaded and the socket paused)

@@ -1,6 +1,6 @@
-## P2 - read the next release's Android log: the Gradle cache restored from the new key, no Maven Central request (2026-11-25)
+## P2 - Reading owed - Read the next release's Android log: the Gradle cache restored from the new key, no Maven Central request (2026-11-25)
 
-target: 1.9.1
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

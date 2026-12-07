@@ -2,6 +2,8 @@
 
 target: 1.10.0
 
+_Opened 2026-12-06._
+
 Left over from item 2 of
 [the weak-network entry](p2-uploads-of-several-photos-are-slow-on-a-bad-network-and-stop-in-the-background.md):
 chat media do not join the publish queue (the reason is on [posts](../frontend/modules/posts.md#the-other-composers-on-the-same-queue)),
