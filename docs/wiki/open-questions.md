@@ -701,8 +701,7 @@ policy should say it too is the owner's call. Moved here when its reading entry 
 owner's decision of 2026-11-15 ("Supprimer cette lecture"), so the question is not lost with it.
 
 **DECIDED (owner, 2026-12-06): YES, one sentence, and the policy changes with register row C5** (the register
-and the policy are one change, [register](compliance/register-of-processing.md)). Backlog:
-[the privacy policy names the named readers](backlog.d/p3-the-privacy-policy-names-the-named-readers.md).
+and the policy are one change, [register](compliance/register-of-processing.md)). Built in #3111: the policy and register row C5 describe named readers.
 
 ## A native line naming a conversation this device no longer stores (parked 2026-11-22)
 

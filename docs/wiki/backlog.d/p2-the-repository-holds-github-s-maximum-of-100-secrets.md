@@ -26,4 +26,6 @@ Android, Apple and Play signing) and the values a build job shares with producti
 was in the mobile builds' presence check without being built into either app; it left that check on
 2026-11-11, so it is production-only and joins phase 2.
 
+**Measured 2026-12-07:** 88 repository secrets, and the `development` and `production` environments 45 each.
+
 Closed when phases 1 and 2 are done and `total_count` reads at most 40.
