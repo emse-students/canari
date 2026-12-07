@@ -303,7 +303,7 @@ for the mode, holding back everything else, or be seen while the tab is hidden a
 
 | Id | Route | Steps (fr) | Offered when |
 | --- | --- | --- | --- |
-| `whats-new-1-9-0-mail` | `/posts` | "Votre mail de l'ecole, dans Canari" on `nav.mail`: read your EMSE mail in the Mail tab, it resumes by itself when the network is back and sends the waiting messages | `mailTabMode() === 'on'` (the accessor the tab itself draws by) AND `nav.mail` is drawn (an ineligible address leaves it out, not-rendered) |
+| `whats-new-1-9-0-mail` | `/posts` | "Votre mail de l'école, dans Canari" on `nav.mail`: read your EMSE mail in the Mail tab, it resumes by itself when the network is back and sends the waiting messages | `mailTabMode() === 'on'` (the accessor the tab itself draws by) AND `nav.mail` is drawn (an ineligible address leaves it out, not-rendered) |
 | `whats-new-1-9-0` | `/posts` | "Chaque publication dans CanaReels" on `posts.reels`; then a centred "Aussi dans cette version" (search covers comments and rooms, JPEG or PNG save, compact directory, profile photo chosen in MiGallery) | always |
 
 Deterministic: the mail help is listed first, so once the mode is on it is the visit's help and the

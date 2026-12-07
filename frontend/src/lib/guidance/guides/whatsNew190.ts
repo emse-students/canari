@@ -3,6 +3,9 @@ import { m } from '$lib/paraglide/messages';
 import { mailTabMode } from '$lib/stores/appVersionCheck.svelte';
 import type { GuideDefinition } from '../guideTypes';
 
+/** The mail tab is switched on by the server: the ONE predicate the news and the tour both read. */
+export const mailTabIsOn = (): boolean => mailTabMode() === 'on';
+
 /**
  * WHAT'S NEW IN 1.9.0 (docs/wiki/frontend/guided-help.md#whats-new-in-190). It says what
  * `store/whats-new.txt` says, no more.
@@ -21,7 +24,7 @@ export const whatsNew190Mail: GuideDefinition = {
   news: true,
   appliesTo: (pathname) => pathname === '/posts',
   // The same accessor the tab itself draws by (live answer, else the device's last heard value).
-  eligible: () => mailTabMode() === 'on',
+  eligible: mailTabIsOn,
   steps: [
     {
       id: 'mail',

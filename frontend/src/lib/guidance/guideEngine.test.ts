@@ -67,14 +67,18 @@ describe('planGuide', () => {
       'agenda',
       'profile',
     ]);
-    expect(skipped).toEqual([]);
+    // The mail step waits on the server mode, which is off here.
+    expect(skipped).toEqual([{ step: 'mail', reason: 'layout' }]);
   });
 
   it('drops the camera on a layout without the swipe, and points the agenda at the rail', () => {
     const rendered = new Set(['nav.posts', 'nav.chat', 'nav.calendar', 'nav.profile']);
     const { steps, skipped } = planGuide(welcomeTour, DESKTOP, (a) => rendered.has(a));
     expect(steps.map((s) => s.id)).toEqual(['welcome', 'feed', 'chats', 'agenda', 'profile']);
-    expect(skipped).toEqual([{ step: 'camera', reason: 'layout' }]);
+    expect(skipped).toEqual([
+      { step: 'mail', reason: 'layout' },
+      { step: 'camera', reason: 'layout' },
+    ]);
   });
 
   it('skips at once a step whose anchor the settled layout did not render', () => {
@@ -83,6 +87,7 @@ describe('planGuide', () => {
     expect(steps.map((s) => s.id)).toEqual(['welcome', 'feed', 'profile']);
     expect(skipped).toEqual([
       { step: 'chats', reason: 'not-rendered' },
+      { step: 'mail', reason: 'layout' },
       { step: 'camera', reason: 'layout' },
       { step: 'agenda', reason: 'not-rendered' },
     ]);
