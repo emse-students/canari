@@ -397,7 +397,7 @@ among the producers says nothing about the consumer.
 | Stripe | no credentials, identifiers stripped | user, 2026-09-01: dev will not reach Stripe for now |
 | Lydia | the HOMOLOGATION pair, from `DEV_LYDIA_PROVIDER_TOKEN` / `DEV_LYDIA_PROVIDER_PRIVATE_TOKEN`; `LYDIA_ENV=homologation` is a literal in `docker-compose.dev.yml` and the manifest's `LYDIA_ENV` row is `skip` in dev (production renders it from its own `required` secret since 2026-10-23); the seed carries no Lydia identifier | user, 2026-10-04 - Lydia's sandbox moves no money, so a Lydia onboarding can be tried on dev. A missing `DEV_` secret is a `warn`, not a failure |
 | Push notifications | WIRED and SENDING (measured 2026-11-14) | `DEV_FIREBASE_SERVICE_ACCOUNT_JSON` set 2026-10-21, `DEV_APNS_VOIP_KEY_ID` / `_KEY_P8` / `_TEAM_ID` set 2026-10-23; dev chat-delivery logs `[PUSH_SEND] ... FCM sent batch pushed=1`, and a TestFlight pre-release receives notifications. See below |
-| Mobile builds | a pre-release (`X.Y.Z-alpha.N`) feeds the Play internal track and TestFlight, and those builds point at dev | the second package id (section 9) is still owed, so such a build REPLACES the production app on a device |
+| Mobile builds | a pre-release (`X.Y.Z-alpha.N`) feeds the Play internal track and TestFlight, and those builds point at dev | such a build REPLACES the production app on a device (the second package id of section 9 was dropped 2026-12-07) |
 | A `dev` branch | none - it existed for one day and was deleted 2026-09-03 | there is one branch. What reaches this estate is a `X.X.X-alpha.N` PRE-RELEASE published from it, and a run deploys exactly one estate - see the section on the pre-release target below |
 
 **Push on dev: what is wired, and how a reading uses it (2026-11-14).** Dev SENDS push notifications.
@@ -682,12 +682,6 @@ The tracked items live in [backlog](../backlog.md); this is the map. **Nothing h
 estate any more** - the three steps that did are numbered below, each recording HOW, because the
 how is what a rebuild would need. What remains is what the list below names.
 
-**Still owed, and NOT blocking the estate:**
-
-- a dev Android keystore, and where it is backed up; and the second package id of section 9 (a pre-release
-  currently replaces the production app on a device). Push is NOT among the owed items: dev sends it since
-  2026-10-21 (FCM) and 2026-10-23 (APNs VoIP key), measured 2026-11-14
-
 **The CD wiring is DONE** (2026-09-01), and it is section 8. `cd-dev.yml` is gone, deleted ahead of
 the unification rather than with it: its `push: branches: [dev]` trigger could never fire, but its
 `workflow_dispatch` could, and it read PRODUCTION's secrets - the same `JWT_SECRET`, the same Garage
@@ -757,7 +751,9 @@ outages, is how a third one happens. One implementation, proven before it is imp
 existed. **That path is not owed any more.** Dev is open by decision (see "The campaign rig targets
 dev" above), so there is no service token to carry and nothing to arm.
 
-## 9. A pre-release cannot measure production state - the second package id (decided 2026-09-15)
+## 9. A pre-release cannot measure production state - the second package id (DROPPED 2026-12-07, owner: not useful)
+
+**Dropped 2026-12-07 (owner: "not useful"): nothing below is planned.** It stays as the record of the problem and of the options weighed on 2026-09-15; a pre-release still replaces the production app on a device, and what is measured against production state is measured on a stable.
 
 An APK embeds its frontend and its backend URL, so `-alpha.N` means two things at once: the Play
 `internal` track AND `dev.canari-emse.fr`. On 2026-09-15 this cost a measurement. `v0.18.3-alpha.1`

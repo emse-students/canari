@@ -10,4 +10,4 @@ target: 1.9.0
 
 _2026-12-05: taken over from its draft by the lead (owner decision) and retargeted to `1.9.0` (the `1.8.4` tier shipped without it). Brought up to date with `main`: the held-conversation rows now follow the ONE list order (`compareConversationRecency`) and the stored presentation of `resolveStoredConversationPresentation`; a Discussions hit and a mini panel row open a conversation through the same `openHeldConversation` (the reader's gesture, then `selectionAcrossReload.requestConversationOpening`); the post search field extracted by #4171 is removed with the field it served (the universal search's own field uses the shared `Input` the same way)._
 
-_2026-12-06: post comments, booking rooms and the message jump built (draft PR on `feat/universal-search-comments-rooms-jump`); the entry stays open for the phone reading._
+_2026-12-06: post comments, booking rooms and the message jump built (merged, #4511 and #4179); the entry stays open for the phone reading._
