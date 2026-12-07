@@ -226,7 +226,7 @@ describe('MailCompose with the mailbox out of reach', () => {
     expect(api.directory).not.toHaveBeenCalled();
   });
 
-  it('a draft save that the network refused says the network, never an expired session', async () => {
+  it('maps a draft save refused by the network to the no-connection toast (toast mapping only, the session side is proven in mailSession.test.ts)', async () => {
     const { app, api, target } = render(prefilledReply());
     const body = target.querySelector('textarea')!;
     body.value = 'Merci !';
