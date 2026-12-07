@@ -12,6 +12,7 @@ import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import fr.emse.canari.FcmLog as Log
+import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.ConversationRef
 import fr.emse.canari.push.HeldFrame
 import fr.emse.canari.push.HeldFrames
@@ -264,6 +265,26 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * replay ends ([CanariFirebaseMessagingService]) rather than by a lane step of this job.
          */
         internal fun settleWake(context: Context, frame: HeldFrame) = settle(context, frame)
+
+        /**
+         * The app's page read these queue rows ([queuedIds]; blanks ignored): a wake held for one of them
+         * is settled at once, by the identity both sides know, instead of waiting for a replay to be told
+         * `gone` by the server (2026-12-07, Mi 9T: a held wake outlived the message the app had shown).
+         * Its "could not be loaded" line is not touched: the app's takeover retired it.
+         */
+        internal fun settleWakesRead(context: Context, queuedIds: List<String>) {
+            val ids = queuedIds.filter { it.isNotBlank() }.mapTo(HashSet()) { AlertedMessage.queueKey(it) }
+            if (ids.isEmpty()) return
+            var settled = 0
+            synchronized(HeldStore.LOCK) {
+                for (held in HeldFrames.wakesHeld(heldNow(context)).filter { AlertedMessage.queueKey(it.frameKey) in ids }) {
+                    settle(context, held)
+                    settled++
+                }
+            }
+            Log.d(TAG, "settleWakesRead: ${ids.size} row(s) read by the app, $settled held wake(s) settled")
+            if (settled > 0) cancelUnmeteredWhenIdle(context)
+        }
 
         /**
          * Cancels the job waiting for an unmetered network once no wake is held. Called under no lock

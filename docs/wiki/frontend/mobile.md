@@ -4457,6 +4457,25 @@ when the user opened the conversation.
   Every post of the line and every withdrawal goes through `WakeLineShade` under `HeldStore.LOCK`, so
   a failure never held cannot post between a replay reading the shade and cancelling it
   (`WakeLineShadeTest` races it on threads, and fails without the lock).
+- **The not-loaded notice is an ANNOUNCEMENT of its queue row (2026-12-07, Mi 9T, `1.9.0-alpha.7`).**
+  A wake the network refused knew nothing but `queuedMessageId`, drew the notice (id 9995) WITH sound,
+  then the app opened and its socket delivered the same message with sound again: one message
+  alerted twice. The identity both paths know is the queue row id (the page's `frameId` is the same
+  string). `showWakeUnavailableNotification` writes it to a durable set (`canari_alerted_messages`,
+  key `wakes`, cap 128) only when it alerted (a silent notice announced nothing). The page hands the
+  row id with each announced message (`<at>:<serverAt>:<sender>:<queuedId>`), and
+  `AlertedMessage.coveredByNotice` marks the ones a notice announced: a banner whose messages are all
+  covered posts the real line SILENTLY (still posted, the text must replace the notice), a catch-up
+  still alerts for the earlier messages no notice covered, and the rows are forgotten once posted.
+  No timer, nothing lost on a process kill. `AlertedMessageTest` fails without it.
+- **The app's read settles the held wake of the same row.** After the notify,
+  `HeldFrameWorker.settleWakesRead` settles every held wake whose `frameKey` is among the announced
+  row ids, so `handBack` and `takenOverByApp` no longer keep a frame the app has read. Rows the page
+  reads without drawing a banner are still settled by the replay's `gone` answer, as before.
+  **Not closed:** a held wake's own replay that draws the real message may still alert (the notice's
+  set is not read there). **iOS** has the same hole (the NSE's refused fetch alerts, the page's
+  claim is keyed conv:sender:at, which the wake does not know) and it is not a symmetric edit: left
+  unchanged, the page already sends the field and the Swift ledger ignores it.
 - **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame read without
   its ACK landing is refused for good (`CONSUMED`). A server still unreachable on the validated
   network the job waited for (WorkManager's `CONNECTED` requires a validated network) is NOT retried

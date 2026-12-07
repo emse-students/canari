@@ -107,7 +107,7 @@ describe("a held wake's replay", () => {
     // One call of the drawing function, and it is the shade's post.
     expect(service.match(/showWakeUnavailableNotification\(/g)).toHaveLength(2); // the definition and the shade
     expect(service).toContain(
-      'override fun post(lineId: Long) = showWakeUnavailableNotification(mentionsOnly, lineId)'
+      'override fun post(lineId: Long) = showWakeUnavailableNotification(mentionsOnly, lineId, queuedId)'
     );
     // The withdrawal and the settle are one locked step.
     expect(body(service, 'finishHeldWake')).toMatch(

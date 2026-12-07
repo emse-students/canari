@@ -106,7 +106,9 @@ const SKIPPED_DIRS = new Set(['generated']);
 const SAFE_NUMBERS = new Set(
   `count size len length index idx epoch seq port errno status code ms total remaining dropped
   removed kept failures lost excess attempt attempts height width keyCode responseCode SDK_INT
-  base_epoch msg_epoch group_epoch msgType at short true false null nil`.split(/\s+/)
+  base_epoch msg_epoch group_epoch msgType at short true false null nil settled drawnNoticed`.split(
+    /\s+/
+  )
 );
 
 /** Name shapes: a count or a time by suffix, a flag by prefix, a constant by spelling, an id. */
