@@ -4759,6 +4759,34 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("mls.bin")).unwrap(), state);
     }
 
+    /// A WARM PROCESS IS REFUSED BEFORE THE LOCK: the flag alone says it, so no add lock and no
+    /// KeyPackage fetch are spent on a Welcome the prepare would refuse as `warm-process`, and
+    /// nothing is recorded against the bytes (a warm mark is not a verdict on them).
+    #[test]
+    fn a_warm_process_is_refused_before_the_lock_and_remembers_nothing() {
+        let _s = quiet_foreground();
+        let (alice, _bob, gid) = joined_pair("earlywarm");
+        let key = mls_core::crypto::decode_base64_to_32_bytes(&key_b64(60)).unwrap();
+        let state = alice.save_encrypted_with_key(&key).unwrap();
+        let dir = dir_holding("earlywarm", &state);
+        warm_the_process(&dir);
+        let out = welcome_request_refused_before_the_lock(
+            &dir,
+            &state,
+            &key_b64(60),
+            "earlywarm-alice",
+            "dev-a",
+            &gid,
+            "earlywarm-carol:dev-c",
+        );
+        assert_eq!(out, Some("warm-process"));
+        assert_eq!(
+            welcome_request_known_refused(&dir, &state, &gid, "earlywarm-carol:dev-c"),
+            None,
+            "a warm mark is not recorded against the bytes"
+        );
+    }
+
     /// A NEW PERSON IS REFUSED BEFORE THE LOCK (slice 3 of the admission fix-forward): the tree alone
     /// says it, so no add lock, no KeyPackage fetch and no prepare are spent on it - and the verdict
     /// is recorded against these bytes, so the next ask is one file read. A member is not refused,

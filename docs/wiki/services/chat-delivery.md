@@ -952,7 +952,12 @@ answer, so it held an epoch nobody else had and could not read the group's next 
   forgets its own stage and never a later one of the same group. The warm mark is STICKY for a
   signed-in session (set by the foreground load, cleared only when the native session ends -
   `end_native_session`, 2026-10-27), so a process Android keeps alive refuses every background
-  Welcome; its rate is owed a measurement ([backlog](../backlog.d/p3-the-background-welcome-s-warm-process-refusal-its-rate-its-wasted-round-trip.md)).
+  Welcome, and the refusal is read BEFORE the add lock and the KeyPackage fetch
+  (`welcome_request_refused_before_the_lock`, from two flags, #4297), so a warm push costs no round
+  trip and holds no lock. By construction the warm refusal rate is 100 %, so it needs no measure;
+  the share of pushes reaching a warm process is a field number no log carries. The old-PIN
+  recovery installing bytes it read before a cold stage write is the backlog entry
+  `p2-an-old-pin-recovery-installs-bytes-it-read-before-the-pin-check-wit`.
 - **What the background cannot settle, the foreground does - and nothing waits.** No answer read, a
   busy state lock, a foreground that started or wrote inside the round trip: the stage stays in
   `mls.bin`, and whoever loads it next holds it. The foreground settles it as it settles its own
