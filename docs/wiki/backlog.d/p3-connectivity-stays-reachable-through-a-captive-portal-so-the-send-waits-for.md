@@ -21,4 +21,4 @@ which routes speak JSON, the version probe included.
 
 Re-read 2026-11-11 (batch 12): still real - nothing marks the server down on a portal answer; the fix still needs `trackedFetch` to know which routes speak JSON. Re-read again 2026-12-11.
 
-_2026-11-25 (batch 10): held, moved to 1.9.0. It touches `trackedFetch` and the connectivity store, which the open draft PR #4111 (connectivity and captive-portal changes) is editing; it is rebased onto that PR after it merges, not built beside it. The `p3-connectivity-flaps-when-the-two-http-stacks-disagree` entry that PR adds is a DIFFERENT mechanism (one `serverReachable` for two HTTP stacks) with its own per-stack decision, so it was not bundled._
+_2026-11-25 (batch 10): this entry was held behind the open draft PR #4111, which touched `trackedFetch` and the connectivity store. That hold reason was wrong (#4111 was a different change and merged 2026-11-25), so the entry is unblocked. The `p3-connectivity-flaps-when-the-two-http-stacks-disagree` entry that PR adds is a DIFFERENT mechanism (one `serverReachable` for two HTTP stacks) with its own per-stack decision, so it was not bundled._
