@@ -164,7 +164,7 @@ policy dropped `'unsafe-inline'` (#2267, 2026-10-22); the rig forgives exactly t
 (`DEV_EDGE_CSP_EXCEPTION`, [cross-client-testing](../cross-client-testing.md)). **Production is not
 affected**: `canari.emse.fr` is served by the host's nginx with no Cloudflare in front, its HTML
 carries no injected script, and its five inline scripts match its five hashes; the legacy apex only
-`301`s documents. The fix is the zone's setting - JavaScript detections off (Security > Bots), a
+`301`s documents. The fix would be the zone's setting - JavaScript detections off (Security > Bots), which the owner declined on 2026-12-07 ([decisions](../decisions/owner-decisions-of-2026-12-07.md)), a
 dashboard gesture: the project token answers `10000 Authentication error` on the zone's
 `bot_management` endpoint, so no agent can read or change it. The other features above are still
 unread on that zone.
