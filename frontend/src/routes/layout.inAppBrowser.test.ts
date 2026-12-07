@@ -68,10 +68,8 @@ describe('the root layout under a Meta in-app browser', () => {
   });
 
   it('keeps push, the admin counts, the DND ask, the route preload and onMount off', () => {
-    expect(layout).toMatch(
-      /!inAppBrowser &&\s*globalSession\.isLoggedIn &&\s*globalSession\.userId/
-    );
-    expect(layout).toMatch(/const adminCountsAccount = \$derived\(\s*!inAppBrowser &&/);
+    expect(layout).toContain('if (!inAppBrowser && onlineSessionUser(globalSession)) {');
+    expect(layout).toMatch(/const adminCountsAccount = \$derived\(\s*inAppBrowser \? null/);
     expect(layout).toContain('if (inAppBrowser || dndAskDone');
     expect(layout).toContain('if (inAppBrowser || !swipeNavArmed) return;');
     expect(layout).toContain('if (inAppBrowser) return;');

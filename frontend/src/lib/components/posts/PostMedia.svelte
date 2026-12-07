@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import { untrack } from 'svelte';
   import { FileText, Download, Image as ImageIcon, LoaderCircle, Mic } from '@lucide/svelte';
   import MediaLoadFailure from '$lib/components/shared/MediaLoadFailure.svelte';
@@ -413,6 +414,12 @@
       blobUrl = null;
     };
   });
+
+  // The link coming back repairs an `unreachable` media.
+  retryMediaOnReconnect(
+    () => failure,
+    () => (attempt += 1)
+  );
 
   /** "Reessayer": the same effect again, in place - no reload, the rest of the feed untouched. */
   function retry() {

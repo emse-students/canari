@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { CornerDownRight, Building2, History, Phone } from '@lucide/svelte';
   import GroupAvatar from '$lib/components/shared/GroupAvatar.svelte';
@@ -1138,15 +1139,12 @@
   });
 
   // A MEDIA THAT GOT NO ANSWER IS DRAWN AGAIN WHEN THE LINK RETURNS, without a hand on it (a 45 MB
-  // file whose load failed during an outage stayed on its retry icon, 2026-11-18). Only a bubble
-  // holding an `unreachable` failure listens; the return is the store's event, never a timer.
-  $effect(() => {
-    if (mediaFailure !== 'unreachable') return;
-    return connectivity.onReconnect(() => {
-      Log.d('MESSAGE', `media ${mediaBlobId?.slice(0, 8)}: link back, drawing it again`);
-      mediaAttempt += 1;
-    });
-  });
+  // file whose load failed during an outage stayed on its retry icon, 2026-11-18). The return is
+  // the store's event, never a timer; the shared helper owns the subscription and the log line.
+  retryMediaOnReconnect(
+    () => mediaFailure,
+    () => (mediaAttempt += 1)
+  );
 
   onDestroy(() => {
     cancelLongPress();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   /**
    * The full-screen viewer over a LIST of a conversation's images and videos: previous and next
    * (arrows, swipe and Left/Right are {@link MediaLightbox}'s), the current item decrypted on
@@ -63,6 +64,12 @@
     );
     currentKey = viewerItemKey(target);
   }
+
+  // The link coming back repairs an `unreachable` viewer.
+  retryMediaOnReconnect(
+    () => failure,
+    () => (attempt += 1)
+  );
 
   $effect(() => {
     void attempt;

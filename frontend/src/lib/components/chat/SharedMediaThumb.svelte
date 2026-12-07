@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import { MediaService } from '$lib/media';
   import type { MediaRef } from '$lib/media';
   import { releaseDecryptedMediaBlobUrl } from '$lib/utils/mediaBlobCache';
@@ -25,6 +26,8 @@
   let blobUrl = $state<string | null>(null);
   /** Why the tile has no picture, typed at the throw; the viewer it opens offers the retry. */
   let failure = $state<MediaFailureCause | null>(null);
+  /** Bumped to download again (the link came back). */
+  let attempt = $state(0);
   /** Purged by the 30-day retention: permanent, and worth saying so rather than showing a gap. */
   const expired = $derived(failure === 'expired');
   /** The tile is ~5rem wide: the sentence goes on its name and tooltip. */
@@ -46,8 +49,15 @@
    */
   let isNear = $state(false);
 
+  // The link coming back repairs an `unreachable` tile.
+  retryMediaOnReconnect(
+    () => failure,
+    () => (attempt += 1)
+  );
+
   // Decrypt this single item; released on destroy.
   $effect(() => {
+    void attempt;
     const ref = media;
     // Gate on the session being authenticated; the download resolves its own live token.
     if (!isNear) return;

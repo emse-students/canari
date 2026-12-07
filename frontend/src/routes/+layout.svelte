@@ -115,6 +115,7 @@
   import { onViewportChange, SWIPE_NAV_QUERY } from '$lib/utils/viewport';
 
   import { globalSession, globalConvs } from '$lib/stores/globalChatSingleton.svelte';
+  import { onlineSessionUser } from '$lib/composables/session/onlineSessionUser';
   import { startPushService } from '$lib/services/PushNotificationService';
   import { sessionPushAuth } from '$lib/services/sessionPushAuth';
   import { setTabUnread, startTabIndicator } from '$lib/stores/tabIndicator';
@@ -374,14 +375,7 @@
   // (`ensureMayOpenAdmin`), read from the REACTIVE tier stores, so a tier published late (a
   // membership probe retried after a failure) starts following and a lost one stops it; a member is
   // asked nothing. The membership probe is warmed once per account so the BDE tiers get published.
-  const adminCountsAccount = $derived(
-    !inAppBrowser &&
-      globalSession.isLoggedIn &&
-      globalSession.userId &&
-      !globalSession.isOfflineSession
-      ? globalSession.userId || null
-      : null
-  );
+  const adminCountsAccount = $derived(inAppBrowser ? null : onlineSessionUser(globalSession));
   const followsAdminCounts = $derived(
     !!adminCountsAccount &&
       (isGlobalAdmin() || isAssociationSuperAdmin() || isContentModerator() || isEventValidator())
@@ -397,12 +391,7 @@
   // ── Push notification init ───────────────────────────────────────────────────
   $effect(() => {
     // Wait until the session is fully established (logged in + user info + online).
-    if (
-      !inAppBrowser &&
-      globalSession.isLoggedIn &&
-      globalSession.userId &&
-      !globalSession.isOfflineSession
-    ) {
+    if (!inAppBrowser && onlineSessionUser(globalSession)) {
       // Small delay lets the Android Activity bind to the UI before the native permission prompt.
       const timer = setTimeout(() => {
         startPushService(
