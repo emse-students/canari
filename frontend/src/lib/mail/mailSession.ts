@@ -415,6 +415,19 @@ export class MailSession {
   private async withToken<T>(op: (token: string) => Promise<T>): Promise<T> {
     if (this.renewing) await this.renewing.catch(() => undefined);
     const token = this.token;
+    if (!token && this.keyArrivedAfterLockedAsk()) {
+      // The ask was only "the device key was not held yet" and it is held now: nothing is missing
+      // but a sign-in, so THIS call makes it (shared with every other, `renewOnce`). A network that
+      // is not there answers as the network (`not_sent`), never as an expired session: a status
+      // code is an answer, a transport failure is not.
+      Log.d('MAIL', 'the device key is held now - the call renews the session it was waiting for');
+      try {
+        await this.renewOnce();
+      } catch (err) {
+        throw classifyMailFailure(err);
+      }
+      return this.withToken(op);
+    }
     if (!token) {
       // Asked for its password, the session is not renewed again by every call that comes along.
       throw this.current.kind === 'needs_password'
@@ -452,6 +465,15 @@ export class MailSession {
         throw this.settle(second, this.authName);
       }
     }
+  }
+
+  /** Whether the password is asked ONLY for want of the device key, and the key is held now. */
+  private keyArrivedAfterLockedAsk(): boolean {
+    return (
+      this.current.kind === 'needs_password' &&
+      this.current.reason === 'device_locked' &&
+      this.context.deviceKey() !== null
+    );
   }
 
   /**

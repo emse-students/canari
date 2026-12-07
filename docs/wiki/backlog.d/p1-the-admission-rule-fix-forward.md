@@ -1,6 +1,8 @@
 ## P1 - the admission rule's fix-forward: a conversation may refuse an entry no member made only once nothing legitimate produces one
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-07: the production readings behind their waits (slice 1, the members' count) are HANDED OVER (owner, "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md)) to [their own entry](p1-admission-fix-forward-the-production-readings.md), `1.9.1`; nothing else is open here, so its target moves there with them and the two are deleted together._
 
 _2026-12-06: the floor items are met: `minClientVersion` reads `1.8.6` on dev and production; the 14-day measurement of [the emission side](p1-admission-fix-forward-the-emission-side.md) runs 2026-12-06 to 2026-12-20._
 
@@ -44,7 +46,7 @@ the owner DISARMED it on 2026-10-31: the verdict is computed and logged, the com
 slices 1 and 2, the `1.8.1` half; slice 3 is
 [the emission side](p1-admission-fix-forward-the-emission-side.md) (built 2026-11-30), slices 4 and 5
 [the refusal at the commit gate, read disarmed then re-armed](p1-admission-fix-forward-unfreeze-and-never-drop.md)
-(`1.9.2`) - four to six weeks of work and two store cycles in all, each floor waiting for both
+(`1.9.1`: the re-arm; its dev reading `1.9.0`) - four to six weeks of work and two store cycles in all, each floor waiting for both
 stores.
 
 1. **Slice 1 - the entrant's own word. BUILT 2026-11-25**
@@ -52,8 +54,7 @@ stores.
    the engine's door answers three ways (`external_join_standing`: own leaf, further device, no leaf
    of the user), and a device whose join was accepted on `no-leaf-of-user` reports its own entry
    under an `entrant-*` kind - the seat reading that opened the door - in the same table, on the
-   same key as its members' rows. **Owed: its reading**, the two statements on that page, once the
-   stable carrying it has served 14 days. *Size: ten minutes, after the wait.*
+   same key as its members' rows. **Its reading** is handed over to [the production readings](p1-admission-fix-forward-the-production-readings.md).
 2. **The members' count, read first - read the `[UNINVITED_ENTRY]` count on production, by `kind`** (`new-person`, `returning`,
    `direct-peer`, `unvouched-device`), so the legitimate paths are measured first.
 
@@ -67,19 +68,7 @@ stores.
    `scheduled.yml` line would have been public, bounded by the Actions log retention, and would not
    have made the deduplication survive a deploy.
 
-   **Owed: the reading itself**, read-only, one `GROUP BY` (the query is on the wiki page), once the
-   table has held at least two weeks of production - so after the stable that carries migration 053
-   has served that long. *Size: ten minutes, after the wait.* It also needs a client that classifies
-   by the device proof (#3519, not in `v1.6.12`): production clients still decide `returning` by the
-   older rule, so a reading before `1.7.0` measures that rule, not this one.
-
-   Readings so far, each on the live container's log only (the window since the last deploy), kept
-   because the table starts empty:
-   - **2026-11-01** (about 4 h): 3 `unvouched-device`, 0 `new-person`, 0 `unstated`, 0 `invalid`.
-   - **2026-11-13** (24 h): 5 `returning`, 0 `new-person`.
-   - **2026-11-17** (about 38 h, `v1.6.12` clients): 5 `returning` (plus 3 `repeat` lines of the same
-     entries), 0 `new-person`, 0 of any other kind.
-
+   **Owed: the reading itself**, handed over to [the production readings](p1-admission-fix-forward-the-production-readings.md) (2026-12-07).
 3. **Slice 2 - the member side, FIRST - found 2026-11-17, and it orders everything after it.** A user holding
    no leaf whose roster seat is NOT an invitation-link ask was added by nobody AND asked about to
    nobody - exactly the seat of all three legitimate producers ([the table](../protocols/admission-fix-forward.md#slice-1---the-entrants-own-word-built-2026-11-25)) - so their ONLY door was their
