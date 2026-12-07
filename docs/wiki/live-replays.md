@@ -32,7 +32,7 @@ Answered by the owner on 2026-11-09, recorded as DECIDED. Each one names where i
 | # | Decision (owner, 2026-11-09) | Where it is built |
 | --- | --- | --- |
 | D1 | **A replay keeps the last 3 hours of a live at most.** A 10-hour live keeps its end. | the trim, by the segments' own database times ([section 2](#c-in-detail), step 1), `LIVE_REPLAY_MAX_MS` |
-| D2 | **Replays are never in backups.** | WP-R3: the live segments go to a volume of their own, `live_segments`, that `backup-objects.sh` never mounts ([as built](#wp-r3-as-built-the-segments-outside-the-backup)) |
+| D2 | **Replays are never in backups.** | WP-R3: the live segments go outside the backed-up store, first a volume `live_segments`, since 2026-12-07 the `garage-live` node on its own volumes (see the note at the top of the as-built section), that `backup-objects.sh` never mounts ([as built](#wp-r3-as-built-the-segments-outside-the-backup)) |
 | D3 | **The time left is shown on replays** ("encore 2 j"); a reel keeps its age. | WP-R4, from `expiresAt` and the server's `serverNow` |
 | D4 | **A replay is kept only for a live that lasted at least 30 s** (a false start shows nothing). | the replay creation, `LIVE_REPLAY_MIN_MS`, read from `lastSegmentAt - startedAt` |
 | D5 | **A total space cap, default 20 GB, a config value**: past it, **the oldest replay is deleted before its 3 days**, and **admins are signalled**. | the live sweep, `LIVE_REPLAY_TOTAL_MAX_GB`; the signal is a `WARN` line tagged `[LIVE_REPLAY_CAP]` and the replay line of the admin storage panel (the channel that exists: [the cap](#the-total-cap-and-how-admins-learn-of-it)) |
@@ -373,6 +373,13 @@ so with the switch off nothing changes for any live.
 - **The cap**: [above](#the-total-cap-and-how-admins-learn-of-it).
 
 ### WP-R3, as built: the segments outside the backup
+
+**Moved on 2026-12-07 (slice 4 of the media-service gap).** The store described below is now an S3
+bucket, `canari-live`, on a second Garage node `garage-live` with its own volumes, so two replicas can
+share it; the backup still never reads it, and D2 still holds. The `live_segments` volume remains only
+as the source of a boot-time import until slice 5
+([media-service](services/media-service.md#slice-4-the-live-segments-in-their-own-object-store-built-2026-12-07)).
+Read the paragraphs below with "the volume" meaning "the node's volumes".
 
 **The choice: a plain disk volume of media-service, not a second Garage node.** The design first named
 a second Garage node with its own volumes and a second S3 client. Checked before building, the

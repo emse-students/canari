@@ -390,6 +390,41 @@ services:
       retries: 3
       start_period: 40s
 
+  # ─────────────────────────────────────────────────────
+  # Garage for the LIVE SEGMENTS - a second, separate Garage node (slice 4 of moving media-service's
+  # state, docs/wiki/services/media-service.md "Slice 4"). Segments become replays, and replays are
+  # NEVER backed up (D2, docs/wiki/live-replays.md): backup-objects.sh copies the raw `garage_data`
+  # volume, where an object is content-addressed blocks, so no bucket or prefix of THAT node can be left
+  # out. A node of its own, on volumes the backup's allowlist never names, is what can. It lets two
+  # media-service replicas serve segments at once (the old `live_segments` directory was per replica).
+  # No published port. The SAME key as the media node (one S3 identity, no new secret): the two nodes
+  # share no cluster, so the key opens only what each node holds.
+  # ─────────────────────────────────────────────────────
+  garage-live:
+    logging: *logging
+    labels:
+      canari.deploy.replace: pinned
+    image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+    restart: always
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_RPC_SECRET: "${GARAGE_RPC_SECRET:?GARAGE_RPC_SECRET is required - see .env.example}"
+      GARAGE_ADMIN_TOKEN: "${GARAGE_ADMIN_TOKEN:?GARAGE_ADMIN_TOKEN is required - see .env.example}"
+      GARAGE_DEFAULT_ACCESS_KEY: ${GARAGE_ACCESS_KEY_ID:?GARAGE_ACCESS_KEY_ID is required - see .env.example}
+      GARAGE_DEFAULT_SECRET_KEY: ${GARAGE_SECRET_ACCESS_KEY:?GARAGE_SECRET_ACCESS_KEY is required - see .env.example}
+      GARAGE_DEFAULT_BUCKET: canari-live
+      RUST_LOG: warn
+    volumes:
+      - ./garage/garage.toml:/etc/garage.toml:ro
+      - garage_live_meta:/var/lib/garage/meta
+      - garage_live_data:/var/lib/garage/data
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
   # Media Service (NestJS) - New port 3011
   # Stores only opaque encrypted blobs; never sees decryption keys.
   # ─────────────────────────────────────────────────────
@@ -445,7 +480,13 @@ services:
       # The live segments' own store, the `live_segments` volume below: a live's segments become its
       # replay, and replays are NEVER backed up (docs/wiki/live-replays.md, D2). backup-objects.sh
       # mounts an allowlist of volumes that does not name it, asserted by backup-sources.test.sh.
+      # LEGACY: the volume a build before slice 4 wrote segments to. Read once at boot, each file copied
+      # into garage-live and removed; nothing writes there any more. The mount goes with slice 5.
       LIVE_SEGMENTS_DIR: /app/live_segments
+      # THE LIVE SEGMENTS' OWN GARAGE (garage-live above), the same key and region as the media node.
+      GARAGE_LIVE_ENDPOINT: garage-live
+      GARAGE_LIVE_PORT: "3900"
+      GARAGE_LIVE_BUCKET: canari-live
     volumes:
       - media_meta:/app/media_meta
       - live_segments:/app/live_segments
@@ -466,6 +507,8 @@ services:
       # reaching Garage before it is ready is a crash loop, and the deploy's health gate reads
       # that as a failed release.
       garage:
+        condition: service_healthy
+      garage-live:
         condition: service_healthy
       mesh:
         condition: service_started
@@ -839,6 +882,9 @@ volumes:
   redis_data:
   garage_meta:
   garage_data:
+  # The live segments' Garage node: DELIBERATELY not backed up (D2), like live_segments before it.
+  garage_live_meta:
+  garage_live_data:
   media_meta:
   # Transient staging, DELIBERATELY not backed up: a session is a day of resumable work at most.
   media_upload_sessions:

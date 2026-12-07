@@ -1242,7 +1242,7 @@ last one lands.
 | Upload sessions (WP-S1): the session, its received parts, the open-session caps | Postgres since slice 3 (`media_upload_sessions`, `media_upload_session_parts`; was a sidecar per session on the `media_upload_sessions` volume + process memory) | the session routes, their sweep | **yes, since slice 3** |
 | The staged bytes of those sessions | the object store since slice 3, one object per part attempt under `upload-staging/` (was a sparse file on the same volume) | `complete`, the disposal, the staging sweep | **yes, since slice 3** |
 | Legacy chunk uploads (`upload/chunk/*`): the session, its chunks | Postgres since slice 3b (`media_upload_sessions` with `part_bytes = 0`, `media_chunk_upload_parts`; was `chunks_temp/`, `chunkOwners` and the `.done` memos) | the chunk routes, the erasure | **yes, since slice 3b** |
-| Live segments | the `live_segments` volume | the live routes, social-service's live sweep | no |
+| Live segments | the `garage-live` node, bucket `canari-live` (slice 4); the `live_segments` volume is only the legacy import source until slice 5 | the live routes, social-service's live sweep | no (D2) |
 | The JSON file `media_meta/media_metadata.json` | the `media_meta` volume | a ROLLBACK to a build before slice 1, and the import at boot | written by each replica (see slice 5) |
 
 ### Slice 1: the index (built 2026-12-05)
@@ -1666,11 +1666,10 @@ tables and the new column.
 **Backup.** Staged parts are objects, so they enter the object backup (a restic copy of Garage's data
 volume) like the media they become; the old volume was deliberately left out. They are ciphertext the
 service cannot read, deleted at the session's end, and age out of the backup with its retention - no
-principle is at stake (the encrypted media itself is backed up). **Named for slice 4:** that backup
+principle is at stake (the encrypted media itself is backed up). **Named for slice 4, answered in
+[slice 4](#slice-4-the-live-segments-in-their-own-object-store-built-2026-12-07):** that backup
 copies the raw `garage_data` volume, where objects are content-addressed blocks, so it can exclude no
-key prefix; "a `live/` prefix the object backup excludes" needs a mechanism this backup does not have
-(a second Garage instance on its own volume, or keeping the live segments out of Garage), to be decided
-with slice 4.
+key prefix; the live segments therefore went to a second Garage node on its own volumes.
 
 **Not measured yet:** the concatenation against Garage itself (the specs stub the store; the
 `StorageService` calls were run once against an S3 server on 2026-12-06 - parts of 6 MiB, 1 MiB and
@@ -1760,6 +1759,47 @@ the budgets, the erasure) and `media-index.integration.spec.ts` (migration 004 t
 at once). Not proven here: Garage itself, and a deploy across an upload (the
 [reading](../backlog.d/reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md)).
 
+### Slice 4: the live segments in their own object store (built 2026-12-07)
+
+The sealed live segments (`live/<liveId>/<name>`) left the per-replica `live_segments` volume for an
+S3 bucket, so two media-service replicas see the same segments, trims and purges.
+`LiveSegmentStore` (`live-segment-store.ts`) is now an S3 client over the `minio` package; the key
+shape, the size check on `put`, the idempotent `delete` and the prefix listing the replay purge uses
+are unchanged for its callers. An S3 PUT is atomic, so the disk store's staging file is gone; S3 has no
+folders, so a live with no object left is simply not listed.
+
+**The design point, and the choice.** The decided "prefix the backup excludes" cannot be honoured: the
+backup is a restic copy of Garage's raw data volume, where objects are content-addressed blocks, so no
+prefix or bucket can be left out of it. Owner decision D2 (replays are never in a backup) therefore
+needs a node the backup does not read. The choice (reversible, so taken on the recommended side): a
+SECOND Garage node, `garage-live`, with its own volumes `garage_live_meta` and `garage_live_data`, which
+the backup allowlist (`infrastructure/backup/backup-objects.sh`) never names, bucket `canari-live`
+created by `--default-bucket`. It reuses `GARAGE_RPC_SECRET`, `GARAGE_ADMIN_TOKEN` and the S3 key of the
+media node (no new secret, no `.env` or manifest change), publishes no port, and carries the
+`pinned` deploy label like the media node (it keeps a volume). Rejected: keeping the live segments out
+of Garage (a volume again, so no `overlap`), and Postgres (bytes in `auth_db` would enter `pg_dump`).
+`backup-sources.test.sh` asserts the exclusion the way it asserts the volume's: no backup script names
+`garage_live` or `garage-live`, and the backup container never mounts those volumes. The dev reset
+script keeps `garage-live` running like `garage`.
+
+**Wiring.** `GARAGE_LIVE_ENDPOINT` (`garage-live`), `GARAGE_LIVE_PORT` (`3900`) and `GARAGE_LIVE_BUCKET`
+(`canari-live`) are literals in the three compose files; region, SSL, key and secret are the media
+node's. media-service `depends_on` the node being healthy.
+
+**The legacy volume.** At boot `importLegacyVolume()` walks `live_segments/live/<folder>/<file>`: a
+file the node already holds is not overwritten (it is newer), the others are put, verified by size and
+removed; a file the node refuses stays on disk, is logged at ERROR and is retried at the next boot;
+anything that is not a folder of files is left alone with a WARN. The summary line is
+`legacy volume moved into the live node: imported=N skipped=N failed=N`. The mount stays until slice 5
+so the import has its source. A rollback to a build before slice 4 loses the replays in flight (three
+days of retention at most), which is the cost of the move and acceptable for data D2 declares
+disposable.
+
+**Proof and what is not proven.** The spec runs two `LiveSegmentStore` instances over one fake node
+(two replicas) and covers the shared reads, trims and purges, a refused put, bad keys, the idempotent
+delete, the listings and the legacy import; the "already in the node" check was mutated and a test
+failed. Garage itself is not exercised: that is the reading owed on dev (see the backlog entry).
+
 ### The slices after it, in order
 
 Each is its own pull request, deployable alone, and changes nothing an earlier one relies on. The
@@ -1776,16 +1816,12 @@ service stays `exclusive` until slice 5.
    - **3b. The legacy chunk route** - built above (2026-12-07). It could not be retired, because the CURRENT
      client still calls it (`encryptAndUpload` in `frontend/src/lib/media.ts` sends every blob over the 8 MiB
      request budget through `upload/chunk/*`), so it moved onto the session store.
-4. **The live segments** - to the object store, under a `live/` prefix the object backup excludes
-   (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md) item 11). Not Postgres:
-   bytes in `auth_db` would enter `pg_dump`, and D2 says replays are NEVER backed up
-   ([live-replays](../live-replays.md)); not a volume both replicas mount. The replay purge already
-   deletes by prefix, and the backup's exclusion is asserted the way `backup-sources.test.sh` asserts the
-   volume's today.
+4. **The live segments** - built above (2026-12-07): to a second Garage node, `garage-live`, that the
+   backup never names.
 5. **The flip** (after 4) - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
    longer on the table: two replicas would otherwise write the same `media_metadata.json.tmp` on a
    shared volume; two replicas BOOTING on a pre-Postgres file import it once between them, the
-   `import` mark under the lock), drop the `media_meta`, `media_upload_sessions` and (per slice 4) `live_segments`
+   `import` mark under the lock), drop the `media_meta`, `media_upload_sessions` and `live_segments`
    mounts that two replicas cannot share, and turn the label to `overlap` with the drain the other
    services carry (`drainOnSigterm` is already wired). The deploy's resolver report stops naming the
    gap; that line's absence on the first release carrying it is the reading.
@@ -1859,7 +1895,8 @@ through the variable.
 | `MEDIA_UPLOAD_SESSION_TTL_MS`           | no       | The resume window, from the opening (default 24 h)                                                                                                                                                           |
 | `MEDIA_UPLOAD_SESSION_MAX_OPEN`         | no       | Open sessions per member (default 4)                                                                                                                                                                         |
 | `MEDIA_UPLOAD_SESSION_MAX_STAGED_BYTES` | no       | Total declared size of open sessions (default 2 GiB)                                                                                                                                                         |
-| `LIVE_SEGMENTS_DIR`                     | no       | The live segments' own store (default `./live_segments`); both estates mount the `live_segments` volume at `/app/live_segments` - never backed up ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)) |
+| `LIVE_SEGMENTS_DIR`                     | no       | LEGACY: the directory the boot imports old live segments from (default `./live_segments`), then empties; removed with the mount in slice 5 |
+| `GARAGE_LIVE_ENDPOINT`, `GARAGE_LIVE_PORT`, `GARAGE_LIVE_BUCKET` | no | The live segments' own Garage node (defaults `localhost`, `3900`, `canari-live`); never backed up ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)) |
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` | yes | The estate's Postgres (`auth_db`), where the index lives since 2026-12-05: the same variables core-service reads, no new secret. One missing refuses the boot |
 | `TYPEORM_SYNCHRONIZE`                   | no       | `1` on the local estate and the CI boot only: the boot applies this service's own `src/migrations` files (refused next to `NODE_ENV=production`, `typeorm-synchronize.ts`); every deployed estate gets them from the deploy's migration step |
 | `LIVE_ENABLED`                          | no       | `true` opens the two live segment routes; anything else is a 404. Rendered `true` on both estates since 2026-10-30; `lives_mode` closes the routes at runtime ([lives](lives.md)) |

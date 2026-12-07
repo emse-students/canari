@@ -353,7 +353,7 @@ chat-delivery-service, Garage and Redis have health checks. Other services depen
 | `garage_data` | Garage object storage (media blobs) |
 | `media_meta` | media-service metadata sidecar |
 | `media_upload_sessions` | media-service staging of resumable upload sessions until slice 3 (2026-12-06); no longer written (the sessions are Postgres rows and their parts objects, [media-service](../services/media-service.md#slice-3-the-upload-sessions-built-2026-12-06)), emptied at boot, its mount dropped by slice 5; NOT backed up |
-| `live_segments` | media-service's store of live segments (`LIVE_SEGMENTS_DIR=/app/live_segments`), which become a live's replay; NEVER backed up, by owner decision D2 ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)), asserted by `backup-sources.test.sh` |
+| `garage_live_meta`, `garage_live_data` | the `garage-live` node (second Garage, bucket `canari-live`, no published port, `pinned`): media-service's live segments since slice 4 (2026-12-07), which become a live's replay; NEVER backed up, by owner decision D2 ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)), asserted by `backup-sources.test.sh` |
 
 ## The deploy account is root on the host, by way of the `docker` group
 

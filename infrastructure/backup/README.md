@@ -15,8 +15,8 @@ Sauvegarde complete de toutes les donnees persistantes, avec une copie locale
 
 Non sauvegarde car transitoire : Redis.
 
-Jamais sauvegarde, par decision (D2, 2026-11-09) : `${CANARI_COMPOSE_PROJECT}_live_segments`, les
-segments des directs et leurs rediffusions (gardees 3 jours). `backup-objects.sh` monte une liste
+Jamais sauvegarde, par decision (D2, 2026-11-09) : `${CANARI_COMPOSE_PROJECT}_garage_live_meta` et
+`_garage_live_data` (le noeud `garage-live`), les segments des directs et leurs rediffusions (gardees 3 jours). `backup-objects.sh` monte une liste
 fermee de volumes qui ne le nomme pas, et `.github/scripts/tests/backup-sources.test.sh` echoue s il
 le montait ([live-replays](../../docs/wiki/live-replays.md)).
 

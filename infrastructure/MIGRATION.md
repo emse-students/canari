@@ -485,9 +485,11 @@ base is missing
 ([media-service](../docs/wiki/services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)).
 
 **Live segments and replays are NOT restored, by design** (owner decision D2, 2026-11-09): they sit
-on the `live_segments` volume (media-service, `/app/live_segments`), which no backup reads, so a
-restored host starts with none. Nothing to bootstrap: `docker compose` creates the volume empty at the
-first deploy and media-service creates its directories at boot. What that loses is the lives on air
+on the volumes of the `garage-live` node (`garage_live_meta`, `garage_live_data`, bucket `canari-live`),
+which no backup reads, so a restored host starts with none. Nothing to bootstrap: `docker compose`
+creates the volumes empty at the first deploy, the node reuses the media node's `GARAGE_*` secrets and
+media-service creates the bucket at boot (the old `live_segments` volume is only emptied into the node
+at boot, until it is dropped). What that loses is the lives on air
 and the replays of the last 3 days; their post rows come back with the database and are dropped by
 the reel worker at their `expiresAt`, and the live sweep purges their (empty) prefixes
 ([live-replays](../docs/wiki/live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)).
@@ -602,7 +604,7 @@ only copy. What a bootstrap owes:
 - [ ] SSH to the offsite backup host working
 - [ ] CD passed green (Canari + Authentik)
 - [ ] Data restored from the offsite backup
-- [ ] NOT the `live_segments` volume: it is never backed up, and starts empty (section 6)
+- [ ] NOT the `garage_live_*` volumes: they are never backed up, and start empty (section 6)
 - [ ] Backup cron installed
 - [ ] Egress probe cron installed (`/home/canari/egress/samples.ndjson` growing by one line a minute)
 - [ ] Reverse proxy / DNS / TLS in place

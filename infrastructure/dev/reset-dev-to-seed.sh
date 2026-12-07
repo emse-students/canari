@@ -159,7 +159,7 @@ log "before: $(dev_count 'SELECT count(*) FROM users;') user row(s), $(dev_redis
 # truncate waits on its locks and the flush races its writes.
 DEV_APPS=$(docker ps --filter "label=com.docker.compose.project=${DEV_PROJECT}" \
   --filter "status=running" --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}' |
-  awk -F'\t' '$2 != "postgres" && $2 != "redis" && $2 != "garage" { print $1 }')
+  awk -F'\t' '$2 != "postgres" && $2 != "redis" && $2 != "garage" && $2 != "garage-live" { print $1 }')
 
 restart_dev_apps() {
   if [ -n "$DEV_APPS" ] && [ "$DRY_RUN" -eq 0 ]; then
