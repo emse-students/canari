@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 /**
-/**
  * A CATCH-UP IS NOT HEARD ONE MESSAGE AT A TIME (owner, 2026-12-07: "14000 sons de notification sur
  * les anciens messages"). The discriminator is `AddMessageToChatOptions.catchUp`, born where the
  * delivery route is known (`setupMessageHandler`, `!isLiveDelivery`): a catch-up's messages are
@@ -125,7 +124,9 @@ describe('a catch-up is quiet per message', () => {
     seen.value = true;
     const messaging = useMessaging();
     const { ctx, playReceiveTone } = makeContext();
+    const phase = { bufferUi: false, showOverlay: true };
 
+    messaging.beginBulkMessageIngest(phase);
     for (const [i, pm] of drained(5, 'one').entries()) {
       await messaging.addMessageToChat(pm.senderId, pm.content, CONVO, ctx, {
         messageId: pm.messageId,
@@ -134,8 +135,37 @@ describe('a catch-up is quiet per message', () => {
       });
     }
     expect(playReceiveTone).not.toHaveBeenCalled();
+    await messaging.endBulkMessageIngest(ctx, phase);
+    // The drain's one signal, and no more.
+    expect(playReceiveTone).toHaveBeenCalledTimes(1);
 
     await messaging.addMessageToChat(PEER, 'now', CONVO, ctx, { messageId: 'live-2' });
+    expect(playReceiveTone).toHaveBeenCalledTimes(2);
+  });
+
+  it('a catch-up row shown one by one inside a drain feeds the drain-end trill, once', async () => {
+    seen.value = true;
+    const messaging = useMessaging();
+    const { ctx, playReceiveTone } = makeContext();
+    // An overlay-only drain buffers nothing: its rows take the single path while it is open.
+    const phase = { bufferUi: false, showOverlay: true };
+
+    messaging.beginBulkMessageIngest(phase);
+    await messaging.addMessageToChat(PEER, 'a', CONVO, ctx, { messageId: 's-1', catchUp: true });
+    await messaging.addMessageToChat(PEER, 'b', CONVO, ctx, { messageId: 's-2', catchUp: true });
+    expect(playReceiveTone).not.toHaveBeenCalled();
+    await messaging.endBulkMessageIngest(ctx, phase);
+
+    expect(playReceiveTone).toHaveBeenCalledTimes(1);
+  });
+
+  it('a catch-up row with no drain open (it overtook the mailbox) is heard at once, as live', async () => {
+    seen.value = true;
+    const messaging = useMessaging();
+    const { ctx, playReceiveTone } = makeContext();
+
+    await messaging.addMessageToChat(PEER, 'a', CONVO, ctx, { messageId: 'o-1', catchUp: true });
+
     expect(playReceiveTone).toHaveBeenCalledTimes(1);
   });
 

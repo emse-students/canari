@@ -1568,7 +1568,6 @@ export function useMessaging() {
     };
   }
 
-  /** Ends catch-up: flushes bulk buffer when used, then hides the loading overlay. */
   /**
    * The ONE signal a catch-up may give: a single plain trill when it brought messages from others
    * into a place the reader could see land, nothing otherwise (reversible: delete the call to make a
@@ -1588,6 +1587,7 @@ export function useMessaging() {
     }
   }
 
+  /** Ends catch-up: flushes bulk buffer when used, then hides the loading overlay. */
   async function endBulkMessageIngest(ctx: MessagingContext, phase: BulkIngestPhase) {
     const { bufferUi, showOverlay } = phase;
     if (!bufferUi && !showOverlay) return;
@@ -1619,7 +1619,6 @@ export function useMessaging() {
         // Never cleared here: a store that did not take everything leaves it for the next one.
         // (While another window is open, what it buffers is its own close's to store.)
         if (bulkIngestBuffer.size > 0) noteBufferedRowsCarried('the last window closed');
-        quietSignalAfterCatchUp(ctx);
         // A banner this window raised with no overlay depth behind it ends with the window: its
         // rows are on screen now (see `isCatchupOverlayVisible`).
         if (messageCatchupDepth === 0) isCatchupOverlayVisible = false;
@@ -1631,6 +1630,9 @@ export function useMessaging() {
           isCatchupOverlayVisible = false;
         }
       }
+      // THE DRAIN IS OVER when no window and no overlay depth remain: its one signal is spent now,
+      // whichever of the two ended last (state, no clock).
+      if (openBufferingWindows === 0 && messageCatchupDepth === 0) quietSignalAfterCatchUp(ctx);
     }
   }
 
@@ -3071,6 +3073,11 @@ export function useMessaging() {
     // a phone whose screen shows another conversation, or none, tells the reader something happened
     // and gives them nothing to look at. Where this is false the OS notification is raised instead
     // and carries its channel's own sound, so exactly one audible signal is produced either way.
+    // A CATCH-UP ROW IS QUIET ONLY WHILE A DRAIN IS OPEN TO GIVE ITS ONE SIGNAL. A frame marked
+    // `catchUp` that no window or overlay is draining (one that overtook the mailbox listing is the
+    // case) has no drain end to wait for: it is heard as the live message it is.
+    const quietCatchUp =
+      options.catchUp === true && (bulkIngestActive() || messageCatchupDepth > 0);
     afterTheRow('playing the arrival tone', newMsg.id, () => {
       if (
         !isOwn &&
@@ -3081,7 +3088,7 @@ export function useMessaging() {
         !isStaleInboundMessage(messageDate(newMsg)) &&
         // A CATCH-UP'S MESSAGE IS NOT HEARD ONE BY ONE (`AddMessageToChatOptions.catchUp`): the drain
         // that brought it gives at most one quiet signal at its end (`quietSignalAfterCatchUp`).
-        options.catchUp !== true &&
+        !quietCatchUp &&
         arrival.seen
       ) {
         if (ctx.playReceiveTone) {
@@ -3093,7 +3100,9 @@ export function useMessaging() {
     });
 
     // ONE DECISION, ASKED BY BOTH INBOUND PATHS - see `notifyInbound`.
-    if (!newMsg.isDeleted && options.catchUp === true && !isOwn && !isSystem) {
+    if (!newMsg.isDeleted && quietCatchUp && !isOwn && !isSystem) {
+      // The drain's one signal is owed (state, no clock): spent when its last window closes.
+      if (arrival.seen) catchUpHeardWhereSeen = true;
       console.log(
         `[NOTIF] Inbound ${newMsg.id.slice(0, 8)} in ${normalized} came by catch-up - no tone, no notification (unread counts as usual).`
       );

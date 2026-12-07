@@ -363,6 +363,8 @@ audio mode (`CallSoundHoldTest.kt` holds the call's).
 | Reaction notification (`reactionNotification.ts`) | already live-only (`InboundReaction.live`) |
 | "Read" and "Send" trills | not arrival events, unchanged |
 
+**A mention is no exception:** a catch-up row that names the reader is as silent as any other (no mention trill, no notification); the drain's end trill is the ONE signal, and it is the plain one. **A catch-up row with no drain open** (a live frame that overtook the mailbox listing is marked `catchUp` too) is heard as the live message it is: quiet applies only while a window or overlay is draining (state, no timer), and a quiet row shown one by one inside a drain feeds the same end-of-drain trill as a flushed one. The trill is spent when the last window AND overlay of the drain have closed.
+
 Native: an Android or iOS resume drain pulls rows the app had not acknowledged, which is exactly what the push announced, so the same rule removes the double there; the native push channels are untouched. Unread badges update as always.
 
 **Decision (charter principle 3, your attention is not for sale; reversible):** the end of a drain that brought messages from others yields AT MOST ONE plain trill, and only when the reader could see the arrival land (`arrival.seen`, the same predicate as the live trill); it yields nothing when the reader cannot see it, and never a notification. It is `quietSignalAfterCatchUp`, spent at the close of the last buffering window; deleting its call makes a drain fully silent. Pinned by `useMessaging.catchUpQuiet.svelte.test.ts` (a drain of N gives 0 per-message sounds or banners, a live frame after it still sounds, the drain's end gives one trill or none) and `setupMessageHandler.test.ts` (which frames are marked).
