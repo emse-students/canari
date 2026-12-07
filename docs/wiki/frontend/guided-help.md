@@ -294,6 +294,25 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.9.0
+
+First what's-new content (`guides/whatsNew190.ts`), saying what `store/whats-new.txt` says and no more.
+It is TWO ids, both `news: true`, because the school-mail tab is switched on by a SERVER mode
+(`mail.mode`, `off` in production until right after the stable) and one declaration would either wait
+for the mode, holding back everything else, or be seen while the tab is hidden and burn the mail step.
+
+| Id | Route | Steps (fr) | Offered when |
+| --- | --- | --- | --- |
+| `whats-new-1-9-0-mail` | `/posts` | "Votre mail de l'ecole, dans Canari" on `nav.mail`: read your EMSE mail in the Mail tab, it resumes by itself when the network is back and sends the waiting messages | `mailTabMode() === 'on'` (the accessor the tab itself draws by) AND `nav.mail` is drawn (an ineligible address leaves it out, not-rendered) |
+| `whats-new-1-9-0` | `/posts` | "Chaque publication dans CanaReels" on `posts.reels`; then a centred "Aussi dans cette version" (search covers comments and rooms, JPEG or PNG save, compact directory, profile photo chosen in MiGallery) | always |
+
+Deterministic: the mail help is listed first, so once the mode is on it is the visit's help and the
+general one follows on the next visit (one help per visit). While the mode is off it is never offered,
+hence never recorded, and the general news shows alone; the mail step then appears on a later visit
+once the mode reads `on`. Both ids are allowlisted (JSON and both `HELP_IDS`); `guideNews.test.ts`
+accepts the `-mail` suffix on the version's id, and `guides/whatsNew190.test.ts` pins the order, the
+mode gate and that the mail step is never burnt. The next version's news replaces both in `GUIDES`.
+
 ## Batch 3 - associations and the campus space
 
 Built 2026-11-04 on the owner's scope of that day (all four items; item 1 reshaped by the correction below), all `kind: 'hint'`, once per
