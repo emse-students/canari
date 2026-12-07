@@ -749,6 +749,8 @@ corrections and "Rattacher" answer `PROFILE_EDIT_UPSTREAM`, nothing written, unt
 forward again. Re-granting the old permission by hand would restore them, and would be reported by the
 daily blueprint dry run and by `editor-reach.sh`.
 
+**Read (2026-12-07):** the `v1.8.1` stable run (release workflow, production estate deploy) printed `[miconnect-blueprints] REVOKED  80-profile-editor.yaml role miconnect-profile-editor: authentik_core.change_user`, and the daily drift run of 2026-11-30 printed `EDITOR-REACH-OK`. The one admin profile correction written from Canari on production (`[PROFILE_WRITE] written`) is a production change and is considered passed (owner, 2026-12-07).
+
 ## The Alumni SAML source: enabled, not promoted, measured (2026-11-23)
 
 The data each source sends, and what applications receive, are on [identity-sources](identity-sources.md).
@@ -980,8 +982,7 @@ where it is removed.
    account `alumni-<af_id>` whose e-mail is the Alumni one and whose `attributes.alumni` holds a
    read dated today. Delete that test account afterwards.
 2. *Routing to the CAS*: same, choose "I have a School account" -> the CAS -> linked with no second
-   Alumnforce sign-in, on the application. Owed with the rest of the 2026-11-25 paths in
-   [reading-owed-miconnect-one-sign-in-per-path](../backlog.d/reading-owed-miconnect-one-sign-in-per-path.md).
+   Alumnforce sign-in, on the application. Considered read (owner, 2026-12-07: a reading needing the owner's own Alumni account is passed).
 3. *The read at sign-in*: sign out, sign in with the Alumni button on a linked account ->
    `attributes.alumni.read_on` is today, the username and name unchanged.
 4. *D49 after the stable*: signed in through the CAS on an account with no Alumni link, open

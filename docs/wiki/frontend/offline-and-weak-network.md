@@ -539,6 +539,23 @@ bound belongs to a design of its own (open).
   each jittered +-25 %), a flapping link joins the running probe, and after the last one the store
   stops and waits for the next `online` event or any successful request - it never polls.
   Installed from `registerOutbox`, not as an import side effect.
+- **One reconnect per episode, emitted by an answer, never by the `online` hint (2026-12-07).** The
+  `online` event used to run every `onReconnect` listener at once AND again when the probe answered.
+  Measured on the Mi 9T, 1.9.0-alpha.7, airplane mode off with the app open on a conversation (twice,
+  identical shape): at +0 ms the first reconnect ran the whole fan-out (refresh spell end, community
+  listing, owed writes "skipped: the device is offline", media retry "link back: drawing 2 waiting
+  media again", outbox "Flush skipped - offline") against a link still dead, the media failed again
+  ("waiting for the link"), and ~1.3-1.4 s later the probe's answer emitted the second reconnect, the first one that could succeed. Root cause: `ensureGlobalListeners`' `online` handler called `emitReconnect()`
+  although `serverReachable` was still false, so every listener (most gated on `isOffline`) spent its
+  one wake on a refused gate. Now the hint only marks `reconnectOwed` and starts the probe;
+  `notifyServerReachable` emits exactly once (an answer after a spell, or the first answer after an `online`
+  hint while the browser had said offline), and a probe keeps running while a reconnect is owed.
+  Before a session exists no probe is registered (`registerOutbox` installs it), so the owed reconnect
+  waits for the first answered request. If the link returns after the probe's 0/1/2/4 s schedule is
+  spent, the reconnect stays owed until any request answers (socket, poll): a behaviour change against
+  the old ungated case, which emitted at once.
+  Tests: `connectivity.test.ts` (a hint emits nothing; the first answer emits once, a second answer
+  emits nothing; a browser-offline spell with no failed request emits once).
 - **A transport failure skips its backoff when the link returns, a refusal does not.** The outbox
   remembers (in memory) which entries last failed for want of an ANSWER (`DeliveryUnreachableError`,
   a deadline, a transport `TypeError`, classified by type); a reconnect arms exactly those to skip
