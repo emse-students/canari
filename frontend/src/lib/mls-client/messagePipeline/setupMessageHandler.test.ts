@@ -2316,6 +2316,44 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
   });
 
   /**
+   * HOW A FRAME ARRIVED IS SAID WHERE IT IS KNOWN (`AddMessageToChatOptions.catchUp`): a frame that
+   * was not handed over live is a catch-up's and must raise no per-message tone or notification.
+   */
+  describe('a frame that was not live is marked as a catch-up', () => {
+    const body = new Uint8Array([0x0a, 0x02, 0x0a, 0x00]);
+
+    async function optionsFor(meta: unknown, salt: number) {
+      const deps = baseDeps();
+      const mls = deps.mlsService as any;
+      mls.processIncomingMessage = vi
+        .fn()
+        .mockResolvedValue({ plaintext: body, author: 'unsigned' });
+      mls.getLocalGroups = vi.fn().mockReturnValue([groupId]);
+      setupMessageHandler(deps as any);
+      const onMsg = mls.onMessage.mock.calls[0][0];
+      await onMsg('peer', new Uint8Array([0x61, salt]), groupId, false, undefined, false, meta);
+      return vi.mocked(deps.addMessageToChat).mock.calls[0][3] as Record<string, unknown>;
+    }
+
+    it('marks a pulled row', async () => {
+      expect((await optionsFor({ channel: 'pull', queuedMessageId: 'q1' }, 1)).catchUp).toBe(true);
+    });
+
+    it('marks a live frame that overtook the mailbox listing', async () => {
+      expect(
+        (await optionsFor({ channel: 'live', aheadOfMailbox: true, queuedMessageId: 'q2' }, 2))
+          .catchUp
+      ).toBe(true);
+    });
+
+    it('leaves a live frame unmarked, so it still sounds', async () => {
+      expect(
+        (await optionsFor({ channel: 'live', queuedMessageId: 'q3' }, 3)).catchUp
+      ).toBeUndefined();
+    });
+  });
+
+  /**
    * A PIN CHANGE MOVES THE KEY UNDER A HANDLER THAT LIVES ON. The handler is set up once per login
    * and nothing rebuilds it; `performPinChange` re-seals the store and calls `setDeviceKey`. It used
    * to capture the key as a value, so every message written after the change was sealed under the

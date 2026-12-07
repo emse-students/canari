@@ -66,6 +66,16 @@ export type MessageSendStatus = 'pending' | 'sending' | 'sent' | 'error' | 'unco
 
 /** Options accepted by all addMessageToChat call sites. Centralised here so every interface stays in sync. */
 export interface AddMessageToChatOptions {
+  /**
+   * TRUE when the MLS frame behind this message was NOT handed over live the moment it was sent: a
+   * pulled queue row, a drain after a reconnect or a resume, an address-only history answer
+   * (`!isLiveDelivery(deliveryMeta)`, born in `setupMessageHandler`, where the route is KNOWN). The
+   * message is stored, ordered and counted unread as any other, but it raises no tone and no
+   * per-message OS notification: it is not news the reader is owed one by one (the push already
+   * announced it in the background; charter principle 3, your attention is not for sale). Absent for
+   * every message that has no queue route (own sends, notices, FCM previews, salon events).
+   */
+  catchUp?: boolean;
   replyTo?: MessageReference;
   isSystem?: boolean;
   messageId?: string;
