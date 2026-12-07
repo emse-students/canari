@@ -16,6 +16,7 @@ import {
 } from '$lib/utils/mediaBlobCache';
 import { mediaUrl } from '$lib/utils/apiUrl';
 import { saveBlobAs } from '$lib/utils/fileDownload';
+import { toPortablePicture } from '$lib/utils/portablePicture';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
 import { GalleryError, hasNativeGallery, saveVideoToGallery } from './gallery';
 import { fullScreenMediaKindOf, fullScreenMediaListOf } from './fullScreenPost';
@@ -30,6 +31,8 @@ export interface SaveReelDeps {
   hasNativeGallery: () => boolean;
   saveToGallery: (video: Blob, name: string, mime: string) => Promise<'saved' | 'denied'>;
   saveBlobAs: (blob: Blob, name: string) => Promise<boolean>;
+  /** A still WebP photo becomes a JPEG or PNG for the save (owner, 2026-12-07). */
+  portablePicture: (blob: Blob, name: string) => Promise<{ blob: Blob; fileName: string }>;
 }
 
 const defaultDeps: SaveReelDeps = {
@@ -39,6 +42,7 @@ const defaultDeps: SaveReelDeps = {
   hasNativeGallery,
   saveToGallery: saveVideoToGallery,
   saveBlobAs,
+  portablePicture: toPortablePicture,
 };
 
 /** The container of a saved video: its file extension and the mime the platform is told. */
@@ -169,6 +173,12 @@ export async function saveReel(
     const blob = await deps.readBlob(url);
     if (!picture && deps.hasNativeGallery()) {
       return await deps.saveToGallery(blob, name, mime);
+    }
+    if (picture) {
+      // Throws a PortablePictureError (logged where it happens); the save button reports it as any
+      // failed save. The stored WebP is never the fallback.
+      const portable = await deps.portablePicture(blob, name);
+      return (await deps.saveBlobAs(portable.blob, portable.fileName)) ? 'downloaded' : 'cancelled';
     }
     return (await deps.saveBlobAs(blob, name)) ? 'downloaded' : 'cancelled';
   } finally {

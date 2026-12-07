@@ -142,7 +142,7 @@ it('a save is NOT run from the effect: the row turns "ready", and the next tap s
   downloadButton(target).click();
   flushSync();
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith('blob:downloaded', 'cours.pdf');
+  expect(save).toHaveBeenCalledWith('blob:downloaded', 'cours.pdf', { photo: false });
   expect(card(target).hasAttribute('data-save-ready')).toBe(false);
 });
 
@@ -218,7 +218,7 @@ it('the full card still saves at once, inside the tap', async () => {
   await settle();
   downloadButton(target).click();
   flushSync();
-  expect(save).toHaveBeenCalledWith('blob:full', 'cours.pdf');
+  expect(save).toHaveBeenCalledWith('blob:full', 'cours.pdf', { photo: false });
 });
 
 it('draws any file but a PDF as a row, even when the full card was asked: only a PDF has a page', async () => {
