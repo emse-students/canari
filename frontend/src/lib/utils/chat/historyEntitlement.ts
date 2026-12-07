@@ -340,7 +340,26 @@ export async function dropOwnExcludedMessages<M extends PlaceableMessage & { id:
   grantSince?: number
 ): Promise<M[] | null> {
   if (messages.length === 0) return [];
-  const consequence = 'ingesting none of these messages';
+  const own = await readOwnWithheldWindows(groupId, selfUserId, deps, grantSince);
+  return own === null ? null : keepOutsideOwnWindows(groupId, messages, own, deps.log);
+}
+
+/**
+ * OUR OWN withheld windows in `groupId` - the read half of {@link dropOwnExcludedMessages}, the one
+ * request it makes - or `null` when they cannot be read (said here, at warn).
+ *
+ * Split out for the archive walk (rows before ratchet, review of #4505): a walk decrypting in place
+ * applies a replayed bundle under its page's row mark, which never spans a request, so it reads the
+ * windows BEFORE the mark and filters with {@link keepOutsideOwnWindows}. `consequence` is what an
+ * unreadable read costs, said in its line: a read made ahead of any bundle names that.
+ */
+export async function readOwnWithheldWindows(
+  groupId: string,
+  selfUserId: string,
+  deps: WithheldDeps,
+  grantSince?: number,
+  consequence = 'ingesting none of these messages'
+): Promise<readonly ExclusionWindow[] | null> {
   let withheld: GroupExclusions;
   try {
     withheld = await deps.mlsService.getGroupWithheld(groupId);
@@ -352,29 +371,41 @@ export async function dropOwnExcludedMessages<M extends PlaceableMessage & { id:
     // A SERVER THAT PREDATES `withheld` keeps the rule it had: our own gaps, read from the union
     // field. Not a fallback for a failure - the server ANSWERED, and has nothing newer to say. Shim
     // recorded in docs/wiki/legacy-compatibility.md, gone once production serves the field.
+    let union: GroupExclusions;
     try {
-      withheld = await deps.mlsService.getGroupExclusions(groupId);
+      union = await deps.mlsService.getGroupExclusions(groupId);
     } catch (e2) {
       cannotRead(groupId, deps.log, consequence, String(e2));
       return null;
     }
     // The union names only people WITH a gap, so here (and only here) absent is "no gap".
-    const gaps = withheld.get(selfUserId.toLowerCase()) ?? [];
+    const gaps = union.get(selfUserId.toLowerCase()) ?? [];
     deps.log(
       `[HISTORY_ENTITLEMENT] ${groupId.slice(0, 8)}… - the server predates the withheld windows; filtering on our ${gaps.length} gap(s) only`
     );
-    return gaps.length === 0 ? [...messages] : dropInside(groupId, messages, gaps, deps.log);
+    return gaps;
   }
   const personal = personalWindows(groupId, withheld, selfUserId, deps.log, consequence);
   if (personal === null) return null;
-  const own = grantSince === undefined ? personal : liftArrivalSpan(personal, grantSince);
-  if (grantSince !== undefined) {
-    deps.log(
-      `[HISTORY_GRANT] ${groupId.slice(0, 8)}… - a granted answer: our arrival span lifted from ${grantSince > 0 ? new Date(grantSince).toISOString() : 'the beginning'}, ${own.length} window(s) still withheld`
-    );
-  }
-  if (own.length === 0) return [...messages];
-  return dropInside(groupId, messages, own, deps.log);
+  if (grantSince === undefined) return personal;
+  const own = liftArrivalSpan(personal, grantSince);
+  deps.log(
+    `[HISTORY_GRANT] ${groupId.slice(0, 8)}… - a granted answer: our arrival span lifted from ${grantSince > 0 ? new Date(grantSince).toISOString() : 'the beginning'}, ${own.length} window(s) still withheld`
+  );
+  return own;
+}
+
+/**
+ * `messages` outside OUR OWN `windows` ({@link readOwnWithheldWindows}) - the pure half of
+ * {@link dropOwnExcludedMessages}, each drop logged by id. Awaits nothing.
+ */
+export function keepOutsideOwnWindows<M extends PlaceableMessage & { id: string }>(
+  groupId: string,
+  messages: readonly M[],
+  windows: readonly ExclusionWindow[],
+  log: (msg: string) => void
+): M[] {
+  return windows.length === 0 ? [...messages] : dropInside(groupId, messages, windows, log);
 }
 
 /** `messages` minus those inside `windows`, each drop logged by id. */

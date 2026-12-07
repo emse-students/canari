@@ -8754,11 +8754,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // A new person asks to join a conversation the reader is in: the person names the
             // title, the conversation's name is the body (a fixed phrase when it has none).
             // With no name to show (the lookup failed server-side) the title says "someone": an id
-            // never reaches a lock screen.
+            // never reaches a lock screen. THE DEVICE NAMES THE CONVERSATION (sealed names, slice
+            // C): the server knows no group's name, so the body is the name this phone holds for
+            // `groupId`; a name the push still carries (a server before slice C) comes next.
             "chat_join_ask" -> Pair(
                 if (actor.isEmpty()) res.getString(R.string.notif_chat_join_ask_anon_title)
                 else res.getString(R.string.notif_chat_join_ask_title, actor),
-                arg.ifEmpty { res.getString(R.string.notif_chat_join_ask_body) }
+                heldGroupName(data["groupId"].orEmpty())
+                    ?: arg.ifEmpty { res.getString(R.string.notif_chat_join_ask_body) }
             )
             "social_follow_accepted" -> Pair(
                 res.getString(R.string.notif_social_follow_accepted_title, actor),
@@ -9941,6 +9944,41 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             else ->
                 Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR no label ($reason) - the generic title")
         }
+        return null
+    }
+
+    /**
+     * The name this phone holds for the group [groupId] (`group_names.json`, sealed, written by the
+     * app), or null when it holds none - for a server push that names a conversation the server
+     * cannot name (sealed names, slice C: the join-request push). The same Rust rule as
+     * [groupTitle], asked with no members: only its `"source": "sealed"` answer is a name. Every
+     * reason there is none is said, at the level it deserves.
+     */
+    private fun heldGroupName(groupId: String): String? {
+        if (groupId.isEmpty()) {
+            Log.w(TAG, "[JOIN_ASK] the push names no group - the fixed body")
+            return null
+        }
+        val ctx = MlsContextLoader.loadPushContext(this)
+        if (ctx == null) {
+            Log.w(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} no push context - the fixed body")
+            return null
+        }
+        val answer = try {
+            JSONObject(nativeUnnamedGroupTitle(
+                MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, "", ctx.locale,
+                NativeCacheKey.retrieve(this),
+            ))
+        } catch (e: Exception) {
+            Log.e(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} ERROR the name answer is unreadable: ${e.javaClass.simpleName} - the fixed body")
+            return null
+        }
+        val label = answer.optString("label").takeIf { !answer.isNull("label") && it.isNotEmpty() }
+        if (label != null && answer.optString("source") == "sealed") {
+            Log.d(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} named by the name the device holds (chars=${label.length})")
+            return label
+        }
+        Log.i(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} no name held (${answer.optString("nameReason")}) - the fixed body") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
         return null
     }
 

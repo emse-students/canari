@@ -944,26 +944,33 @@ export function ownRenameFromRelay(
 /**
  * Whether the connection sweep states this row's name (`stateGroupNameOnce`), and why not when it
  * does not - every `not` is the ordinary state of some row on every sweep, so none is a line:
- * - `mint`: a group row no frame has dated, named exactly as the server's list names it, with no
- *   rename of this device's own still owed: a fresh statement;
  * - `resend`: a row holding this device's own statement of the name it shows, whose send got no
- *   answer, was not made, or was refused by the receivers' bound - whatever the list says (a group
- *   this build created has no name in the list). The same frame, or a fresh one once its `sentAt`
- *   has left the bound (`stateGroupNameOnce`);
+ *   answer, was not made, or was refused by the receivers' bound. The same frame, or a fresh one
+ *   once its `sentAt` has left the bound (`stateGroupNameOnce`);
  * - `dated`: a frame already dated the name - THE durable "once": that date is on the row;
  * - `answered`: the server took this device's statement of this name, with no time to date it by;
- * - `unnamed`: the row's name is empty, or not the one the list holds - a raw id, a placeholder.
- *   Only a name the row and the server's list AGREE on is restated: a statement makes its name the
- *   members' word, and a guess must never become it;
+ * - `unnamed`: the row's name is empty;
+ * - `no-statement`: an undated name this device never stated. Since sealed names slice C the
+ *   server's list names no group, so nothing tells a name a member chose from a placeholder (a raw
+ *   id, the Welcome's guess) any more, and a guess must never become the members' word: only this
+ *   device's own recorded statement is sent. The step-2 restatement that read the list is over;
  * - `rename-owed`: a rename of this device's own is pending. Its settlement
  *   compares the row's date with the one it was made over (`pendingRenameVerdict`), and a statement
  *   dating the row would read as a later name and stop the re-send. An `unconfirmed` frame does not
  *   block: if it landed, its relayed copy is a rename and outranks the statement.
  */
 export type NameStatementDue =
-  | { due: 'mint' }
   | { due: 'resend'; statement: OwnNameStatement }
-  | { not: 'not-a-group' | 'not-active' | 'dated' | 'answered' | 'unnamed' | 'rename-owed' };
+  | {
+      not:
+        | 'not-a-group'
+        | 'not-active'
+        | 'dated'
+        | 'answered'
+        | 'unnamed'
+        | 'no-statement'
+        | 'rename-owed';
+    };
 
 /** The groups whose name statement is being sent right now, by group id. */
 const statementsInFlight = new Set<string>();
@@ -986,8 +993,8 @@ export function releaseNameStatementSend(groupId: string): void {
   statementsInFlight.delete(groupId);
 }
 
-/** The verdict {@link NameStatementDue} describes, read off the row and the name the list holds. */
-export function nameStatementDue(row: Conversation, listedName: string): NameStatementDue {
+/** The verdict {@link NameStatementDue} describes, read off the row alone. */
+export function nameStatementDue(row: Conversation): NameStatementDue {
   if ((row.conversationType ?? 'group') !== 'group') return { not: 'not-a-group' };
   if (row.lifecycle !== 'active') return { not: 'not-active' };
   if (row.nameAt !== undefined) return { not: 'dated' };
@@ -995,17 +1002,14 @@ export function nameStatementDue(row: Conversation, listedName: string): NameSta
   if (name === '') return { not: 'unnamed' };
   const sync = row.nameSync;
   if (sync?.pending) return { not: 'rename-owed' };
-  // A STATEMENT THIS DEVICE RECORDED OF THE NAME ITS ROW SHOWS IS ITS OWN WORD, and needs no list to
-  // agree with it: since sealed names step 3 the creator never tells the server the name, so the
-  // list of a group this build created is EMPTY for ever. Checked before the list, or a creation
-  // statement that got no answer (or a crash before it was sent - the creation records it before
-  // the row's first save) was never re-sent, and every other device drew the members' names.
+  // A STATEMENT THIS DEVICE RECORDED OF THE NAME ITS ROW SHOWS IS ITS OWN WORD: the creator never
+  // tells the server the name, and records its statement before the row's first save, so one that
+  // got no answer (or a crash before it was sent) is re-sent here.
   const own = sync?.statement;
   if (own && own.name === name) {
     return own.answered ? { not: 'answered' } : { due: 'resend', statement: own };
   }
-  if (!sameShownName(name, listedName)) return { not: 'unnamed' };
-  return { due: 'mint' };
+  return { not: 'no-statement' };
 }
 
 /**

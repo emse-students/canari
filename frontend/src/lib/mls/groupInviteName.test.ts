@@ -88,14 +88,13 @@ describe('readInviteNameFragment', () => {
 });
 
 describe('inviteCardName', () => {
-  it('the fragment wins over the server name', () => {
-    expect(inviteCardName({ name: 'Frag' }, 'Server')).toBe('Frag');
+  it('the fragment names the group', () => {
+    expect(inviteCardName({ name: 'Frag' })).toBe('Frag');
   });
 
-  it('a link with no fragment reads the server name (legacy)', () => {
-    expect(inviteCardName({ absent: 'no-fragment' }, ' Server ')).toBe('Server');
-    expect(inviteCardName({ absent: 'no-fragment' }, null)).toBeNull();
-    expect(inviteCardName({ absent: 'empty' }, '  ')).toBeNull();
+  it('a link with no name in its fragment names no group (the server knows none, slice C)', () => {
+    expect(inviteCardName({ absent: 'no-fragment' })).toBeNull();
+    expect(inviteCardName({ absent: 'empty' })).toBeNull();
   });
 });
 

@@ -1650,9 +1650,8 @@ export async function discoverMissingGroups(params: {
   // Re-seeded from getUserGroups on every discovery so a device that missed the one-shot
   // `groupImageChanged` MLS message (stuck in SYNC, offline, or joined late) still converges on the
   // authoritative photo. Live changes still arrive via the MLS system message; this is the durable
-  // fallback. THE NAME IS NO LONGER SEEDED HERE - `repairGroupLabel` owns it, one seam, and it says
-  // so in the log. Groups only, for the reason that function gives: a DM's server name is the
-  // canonical `self::peer` KEY, not a label.
+  // fallback. THE NAME IS NEVER SEEDED HERE: the server names no group (sealed names, slice C), and
+  // a DM's server name is its canonical `self::peer` KEY, not a label. Groups only.
   for (const g of activeServerGroups) {
     if (!g.isGroup) continue;
     const convo = conversations.get(g.groupId);

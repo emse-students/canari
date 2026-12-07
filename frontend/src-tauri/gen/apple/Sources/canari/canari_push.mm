@@ -757,6 +757,56 @@ static NSString *CanariBuildFallbackText(NSString *senderName, NSString *groupNa
 }
 
 /**
+ * The name this phone holds for the group `groupId` (`group_names.json` in the app's data directory,
+ * sealed, written by the app), or nil when it holds none - for a server push that names a
+ * conversation the server cannot name (sealed names, slice C: the join-request push). The same Rust
+ * rule as `CanariGroupTitle`, asked with no members: only its `"source": "sealed"` answer is a name.
+ * Every reason there is none is said here. Twins: the extension's `heldGroupName`, Android's
+ * `CanariFirebaseMessagingService.heldGroupName`.
+ */
+static NSString *_Nullable CanariHeldGroupName(NSString *groupId) {
+  if (groupId.length == 0) {
+    NSLog(@"[CanariPush] [JOIN_ASK] the push names no group - the fixed body");
+    return nil;
+  }
+  CanariPushContext *ctx = CanariLoadPushContext();
+  if (ctx == nil) {
+    NSLog(@"[CanariPush] [JOIN_ASK] group=%@ WARN no push context - the fixed body", groupId);
+    return nil;
+  }
+  NSString *dir = CanariTauriDataDir();
+  if (dir == nil) {
+    NSLog(@"[CanariPush] [JOIN_ASK] group=%@ ERROR no data directory - the fixed body", groupId);
+    return nil;
+  }
+  char *raw = canari_native_unnamed_group_title(dir.UTF8String, ctx.userId.UTF8String,
+                                                groupId.UTF8String, "",
+                                                (ctx.locale ?: @"").UTF8String,
+                                                CanariRetrieveNativeCacheKey().UTF8String);
+  if (raw == NULL) {
+    NSLog(@"[CanariPush] [JOIN_ASK] group=%@ ERROR the name call returned nothing - the fixed body",
+          groupId);
+    return nil;
+  }
+  NSString *json = [NSString stringWithUTF8String:raw];
+  canari_free_string(raw);
+  NSData *jsonData = [json dataUsingEncoding:NSUTF8StringEncoding];
+  id parsed = jsonData == nil ? nil : [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
+  NSDictionary *answer = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
+  id label = answer[@"label"];
+  if ([label isKindOfClass:[NSString class]] && [(NSString *)label length] > 0 &&
+      [answer[@"source"] isEqual:@"sealed"]) {
+    NSLog(@"[CanariPush] [JOIN_ASK] group=%@ named by the name the device holds", groupId);
+    return label;
+  }
+  NSString *nameReason =
+      [answer[@"nameReason"] isKindOfClass:[NSString class]] ? answer[@"nameReason"] : @"";
+  NSLog(@"[CanariPush] [JOIN_ASK] group=%@ no name held (%@) - the fixed body", groupId,
+        nameReason); // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+  return nil;
+}
+
+/**
  * Writes a server-sent notification's sentence in the language chosen inside Canari.
  *
  * The services are the only layer that cannot know the reader's language - no header carries it and
@@ -803,9 +853,6 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     @"social_follow_accepted" : @"follow_accepted",
     // A followed person's birthday: the person names the title, the body is the fixed sentence.
     @"social_birthday" : @"birthday",
-    // A new person asks to join a conversation the reader is in (chat-delivery's own key): the
-    // person names the title, the conversation's name is the body.
-    @"chat_join_ask" : @"join_ask",
     // The bookings' notices (WP-N): who acted names the title, the place (or the organiser's word)
     // is the body, a fixed sentence on a link-only space (Q-R5).
     @"social_booking_cancelled" : @"booking_cancelled",
@@ -819,11 +866,19 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     @"social_booking_open" : @"booking_open",
     @"social_event_open" : @"event_open",
   };
-  // With no name to show (the lookup failed server-side) the title says "someone": an id never
-  // reaches a lock screen.
-  if ([key isEqualToString:@"chat_join_ask"] && actor.length == 0) {
-    *title = CanariLocalized(@"notif.social.join_ask_anon.title");
-    *body = arg.length > 0 ? arg : CanariLocalized(@"notif.social.join_ask.body");
+  // A new person asks to join a conversation the reader is in (chat-delivery's own key): the person
+  // names the title, the conversation's name is the body (a fixed phrase when it has none). With no
+  // name to show (the lookup failed server-side) the title says "someone": an id never reaches a
+  // lock screen. THE DEVICE NAMES THE CONVERSATION (sealed names, slice C): the server knows no
+  // group's name, so the body is the name this phone holds for `groupId`; a name the push still
+  // carries (a server before slice C) comes next.
+  if ([key isEqualToString:@"chat_join_ask"]) {
+    NSString *groupId = [data[@"groupId"] isKindOfClass:[NSString class]] ? data[@"groupId"] : @"";
+    NSString *held = CanariHeldGroupName(groupId);
+    *title = actor.length == 0
+                 ? CanariLocalized(@"notif.social.join_ask_anon.title")
+                 : [NSString stringWithFormat:CanariLocalized(@"notif.social.join_ask.title"), actor];
+    *body = held ?: (arg.length > 0 ? arg : CanariLocalized(@"notif.social.join_ask.body"));
     return;
   }
   id rawOthers = data[@"contentCount"];
