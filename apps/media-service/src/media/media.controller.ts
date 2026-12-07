@@ -1362,8 +1362,8 @@ export class MediaController {
     this.logger.debug(`[LIVE] segment ${liveId}/${name} served to the edge cache (${size} B)`);
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', size);
-    // `pipeline`, not `pipe`: the segment is an OPEN FILE since WP-R3 (`LiveSegmentStore.get`), and
-    // `pipe` leaves its source open when the edge drops the connection - one descriptor held per
+    // `pipeline`, not `pipe`: the segment is an open S3 response stream (`LiveSegmentStore.get`), and
+    // `pipe` leaves its source open when the edge drops the connection - one socket held per
     // aborted read until a garbage collection closes it. `pipeline` destroys both ends either way.
     pipeline(stream, res, (err) => {
       if (!err) return;

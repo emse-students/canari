@@ -267,7 +267,12 @@ describe('the legacy live_segments volume', () => {
     const s = await store();
     expect(node.objects.get(`live/${LIVE}/${SEG_A}`)!.toString()).toBe('newer');
     expect(filesUnder(root)).toEqual([]);
-    await expect(s.importLegacyVolume()).resolves.toEqual({ imported: 0, skipped: 0, failed: 0 });
+    await expect(s.importLegacyVolume()).resolves.toEqual({
+      imported: 0,
+      skipped: 0,
+      alreadyMoved: 0,
+      failed: 0,
+    });
   });
 
   it('keeps a file the node refused for the next boot, logs it, and still boots', async () => {
@@ -288,6 +293,26 @@ describe('the legacy live_segments volume', () => {
     node.failPut = false;
     await expect(s.importLegacyVolume()).resolves.toMatchObject({ imported: 1, failed: 0 });
     expect(filesUnder(root)).toEqual([]);
+  });
+
+  it('counts a file another replica moved first as already moved, not as a failure', async () => {
+    seed(`live/${LIVE}/${SEG_A}`, 'old-a');
+    const spy = jest
+      .spyOn(fs.promises, 'readFile')
+      .mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' }));
+    const s = new LiveSegmentStore();
+    s.useClient(node);
+    const errors: string[] = [];
+    (s as unknown as { logger: unknown }).logger = {
+      log: () => {},
+      debug: () => {},
+      warn: () => {},
+      error: (m: string) => errors.push(m),
+    };
+    const result = await s.importLegacyVolume();
+    spy.mockRestore();
+    expect(result).toEqual({ imported: 0, skipped: 0, alreadyMoved: 1, failed: 0 });
+    expect(errors).toEqual([]);
   });
 
   it('leaves a file that is not exactly live/<folder>/<name>, or not a file, alone', async () => {

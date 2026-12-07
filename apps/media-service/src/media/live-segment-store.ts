@@ -139,9 +139,14 @@ export class LiveSegmentStore implements OnModuleInit {
    * is logged and left alone (an allowlist of one shape, never a recursive wipe). A failure on one file
    * is logged and keeps that file for the next boot; it never stops the boot.
    */
-  async importLegacyVolume(): Promise<{ imported: number; skipped: number; failed: number }> {
+  async importLegacyVolume(): Promise<{
+    imported: number;
+    skipped: number;
+    alreadyMoved: number;
+    failed: number;
+  }> {
     const root = liveSegmentsRoot();
-    const result = { imported: 0, skipped: 0, failed: 0 };
+    const result = { imported: 0, skipped: 0, alreadyMoved: 0, failed: 0 };
     this.logger.debug(`[LIVE_STORE] importing the legacy volume ${root}`);
     let folders: fs.Dirent[];
     try {
@@ -181,7 +186,18 @@ export class LiveSegmentStore implements OnModuleInit {
           this.assertKey(key);
           const source = path.join(dir, file.name);
           if ((await this.size(key)) === null) {
-            const data = await fs.promises.readFile(source);
+            let data: Buffer;
+            try {
+              data = await fs.promises.readFile(source);
+            } catch (readErr) {
+              if (isMissing(readErr)) {
+                // Another replica booting at the same time moved this file first: not a failure.
+                result.alreadyMoved += 1;
+                this.logger.debug(`[LIVE_STORE] legacy ${key} already moved by another replica`);
+                continue;
+              }
+              throw readErr;
+            }
             await this.put(key, data, data.length);
             result.imported += 1;
           } else {
@@ -208,7 +224,7 @@ export class LiveSegmentStore implements OnModuleInit {
     }
     await fs.promises.rm(path.join(root, '.staging'), { recursive: true, force: true });
     this.logger.log(
-      `[LIVE_STORE] legacy volume moved into the live node: imported=${result.imported} skipped=${result.skipped} failed=${result.failed}`
+      `[LIVE_STORE] legacy volume moved into the live node: imported=${result.imported} skipped=${result.skipped} alreadyMoved=${result.alreadyMoved} failed=${result.failed}`
     );
     return result;
   }

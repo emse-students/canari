@@ -91,7 +91,7 @@ exclusion is a node, asserted by `backup-sources.test.sh`). No new secret: it re
 `GARAGE_*` values. The boot moves any old `live_segments` file into the node (the mount stays for it
 until slice 5) and logs `legacy volume moved into the live node: imported=N skipped=N failed=N`
 ([the design](../services/media-service.md#slice-4-the-live-segments-in-their-own-object-store-built-2026-12-07)).
-**Left:** (5) the flip. Reading owed on the first release carrying it, on dev: `garage-live` healthy;
+**Left:** (5) the flip, which must also revisit the legacy import's boot `rm -rf .staging` (two booting replicas share that directory). Reading owed on the first release carrying it, on dev: `garage-live` healthy;
 the boot's `[LIVE_STORE] created bucket` and `imported=N skipped=0 failed=0`, then `imported=0` at the
 next deploy; no `[LIVE_STORE]` ERROR; a real live served and trimmed, the replay purge's `remaining=0`,
 and `live/` absent from the main Garage; the restic snapshot holding no `garage_live_*` volume. Garage

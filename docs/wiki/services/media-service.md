@@ -1790,8 +1790,11 @@ node's. media-service `depends_on` the node being healthy.
 file the node already holds is not overwritten (it is newer), the others are put, verified by size and
 removed; a file the node refuses stays on disk, is logged at ERROR and is retried at the next boot;
 anything that is not a folder of files is left alone with a WARN. The summary line is
-`legacy volume moved into the live node: imported=N skipped=N failed=N`. The mount stays until slice 5
-so the import has its source. A rollback to a build before slice 4 loses the replays in flight (three
+`legacy volume moved into the live node: imported=N skipped=N alreadyMoved=N failed=N` (a file whose source
+vanished under the read was moved by another replica booting at the same time: counted, logged at debug,
+not a failure). The mount stays until slice 5 so the import has its source. **Slice 5 must revisit the
+boot's `rm -rf .staging` of that directory**: with two replicas booting, one boot must not delete what
+another is still using, and by then the directory should have no writer left at all. A rollback to a build before slice 4 loses the replays in flight (three
 days of retention at most), which is the cost of the move and acceptable for data D2 declares
 disposable.
 
