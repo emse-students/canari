@@ -12,13 +12,6 @@ ACCEPTABLE"). Two items of the first pass are closed and gone: the `Group not fo
 2026-12-05, [history-reconciliation](../protocols/history-reconciliation.md#a-group-this-device-does-not-hold-is-not-walked-2026-12-05))
 and the passing sign-in refusal logged as an error (fixed, now `info`).
 
-2. **The Content Security Policy blocks an inline script on EVERY page load of dev** (`Executing inline
-   script violates ... 'script-src' ...`, 40 lines, at `error`; first seen 2026-11-17, still on `1.7.2-alpha.4`).
-   It is not ours: `/login` as served carries the seven inline scripts whose hashes the policy lists, and
-   an eighth - `(function(){function c(){var b=a.contentDocument||...` - is injected by the edge in front
-   of dev (Cloudflare's JavaScript detection), whose content changes per response so no hash can allow it.
-   Owed to the edge (owner side): stop the injection on that host, or let the policy name its origin;
-   nothing in this repo fixes it. (Production was not read.)
 3. **`GET /api/users/me/notes` answered 410 on every fresh device** (7 lines `Failed to load resource:
    ... 410`). 410 `NOTEPAD_MOVED` is core-service's documented answer once the notepad moved
    (`users.controller.ts`), so each new device learns by failing what a fact could tell it
