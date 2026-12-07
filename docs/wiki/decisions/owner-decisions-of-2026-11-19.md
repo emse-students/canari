@@ -39,7 +39,7 @@ Recorded so that no question answered here is asked again. The owner took them i
 14. **WP5 (MiConnect decides the access to each application) ships in `1.9.0`.** Separately, arriving on the Cercle, Sky and the other MiConnect sites from Canari signs the user in automatically, through the one-time handoff MiGallery already uses ([entry](../backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md)).
 15. **A live viewer is never refused.** Past the lowest quality rung, a viewer waits on "Connexion au direct...".
 16. **The weekly image scan releases a digest bump by itself**, through the server-only release with its health check and rollback. Anything larger opens an issue.
-17. **Everything left of Stripe is removed by the lead** (`1.7.2`), and the owner handles the administrative side ([entry](../backlog.d/owed-to-the-user-after-the-stripe-removal.md)).
+17. **Everything left of Stripe is removed by the lead** (`1.7.2`), and the owner handles the administrative side.
 18. **The second campaign is closed.** The server specs cover the remaining case, so the entry is deleted.
 
 19. **Lives: the app's ceiling is 300 Mb/s, and the broadcaster moves to WebCodecs in `1.8.0`.** The 90 Mb/s was the workstation's own path. The ceiling is set in the app, and nothing is changed on the host ([entry](../backlog.d/live-host-egress-constant-rests-on-the-workstation-path.md)).

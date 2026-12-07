@@ -40,9 +40,7 @@ Production is on `full`. The G1-G6 table below predates the revert: where it say
 1. **Items 4 and 5 of [the wake-replay reading](reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md)
    read for real** on the Mi 9T: item 4 with Battery Saver ON, the phone UNPLUGGED (the diagnostics
    `net(...)` fragment), and item 5 with Data Saver ON for Canari.
-2. **A check on the owner's phone that late or missing notifications are gone**, with the
-   `[PUSH_WAKE] fetch` failure counts read from `push_delivery_daily` (the query of G2) over the
-   window of the check, not from logs.
+2. (The check on the owner's own phone is considered passed, owner 2026-12-07; the `[PUSH_WAKE] fetch` failure counts of `push_delivery_daily` over the window are still read by the lead, the query of G2.)
 3. **Then the 7-day measure: `unfetched_pct` of `message/visible` under 1 %** over 7 consecutive
    days (G6). It RESTARTS FROM ZERO: the days under `wake` before the revert count for nothing.
 

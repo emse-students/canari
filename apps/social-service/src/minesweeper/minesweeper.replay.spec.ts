@@ -711,6 +711,29 @@ describe('keeping the honest odds of a win (owner, 2026-12-03)', () => {
   }, 60_000);
 });
 
+describe('keeping what the client saw of its board (owner, 2026-12-07)', () => {
+  it.each([
+    [true, true],
+    [false, false],
+    [undefined, null],
+  ])(
+    'stores domTampered %s as %s, and never refuses for it',
+    async (sent, kept) => {
+      jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const { service, challenges, storedScores } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const moves = winningLog();
+      await service.submit('user-1', 'challenge-1', {
+        moves,
+        claimedDurationMs: moves[moves.length - 1].t,
+        domTampered: sent,
+      });
+      expect(storedScores.get('score-1')?.domTampered).toBe(kept);
+    },
+    60_000
+  );
+});
+
 describe('reading a replay', () => {
   let readLog: jest.SpyInstance;
   let infoLog: jest.SpyInstance;

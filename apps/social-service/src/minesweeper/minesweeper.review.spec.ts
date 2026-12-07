@@ -21,6 +21,7 @@ const base = {
   rank: 3,
   witnessed: true as boolean | null,
   honestOdds: 0.5 as number | null,
+  domTampered: false as boolean | null,
   rejections: 0,
 };
 
@@ -34,6 +35,10 @@ describe('reviewReasons', () => {
   it('names a win the odds make unlikely, and only below the floor', () => {
     expect(reviewReasons({ ...base, honestOdds: REVIEW_ODDS_FLOOR / 2 })).toEqual(['low_odds']);
     expect(reviewReasons({ ...base, honestOdds: REVIEW_ODDS_FLOOR })).toEqual([]);
+  });
+  it('names a board the client saw drawn on, and never one that did not say', () => {
+    expect(reviewReasons({ ...base, domTampered: true })).toEqual(['dom_tampered']);
+    expect(reviewReasons({ ...base, domTampered: null })).toEqual([]);
   });
   it('names an account refused again and again', () => {
     expect(reviewReasons({ ...base, rejections: REPEATED_REJECTIONS })).toEqual([
