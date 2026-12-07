@@ -320,10 +320,9 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
 
 - **The Alumni (SAML) session stays open.** Alumnforce publishes a single-logout endpoint
   (HTTP-Redirect), but authentik 2026.8's SAML source `SLOView` only logs out locally and redirects
-  to it bare, with no signed `LogoutRequest`, and whether a bare GET ends an Alumnforce session was
-  not read; the source has no `slo_url` set. The passing box says so (`auth_visitor_alumni_hint`: close
-  the browser), and the gap is planned:
-  [the Alumni session outlives a passing ending](backlog.d/p1-a-passing-ending-leaves-the-alumni-session-open.md).
+  to it bare, with no signed `LogoutRequest`, and the source has no `slo_url` set. Not read; the owner
+  closed it 2026-12-07 ([decisions](decisions/owner-decisions-of-2026-12-07.md)). The passing box says
+  so (`auth_visitor_alumni_hint`: close the browser).
 - **An ending whose page never reaches the providers and is never opened again** (the browser closed
   on the error page): the CAS and MiConnect cookies are browser-session cookies, so closing the
   browser drops them; a browser that restores them restores the site's tab too, whose load leaves.
@@ -332,7 +331,7 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
   that one day asks for a confirmation page the person closes LOSES the leave: on the CAS hop the CAS
   ticket stays alive; on the flow hop MiConnect stays signed in too. Keeping the marker instead would
   send the same hop at every load forever, with nothing able to tell it was taken. The reading checks the CAS
-  session is really gone ([reading](backlog.d/reading-owed-a-passing-sign-out-ends-the-miconnect-session.md)).
+  session is really gone; that reading was not taken, the owner closed it 2026-12-07 ([decisions](decisions/owner-decisions-of-2026-12-07.md)).
 - **A tab closed without signing out, the browser still open**, ends nothing until Canari is opened
   again in that browser; meanwhile the MiConnect and CAS sessions are usable from other applications
   and pages.
