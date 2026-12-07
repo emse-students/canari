@@ -1603,13 +1603,13 @@ The leave runs, in order:
 The four steps are `runLeave` (`screenLifecycle.ts`), and **the release is owed once the hand-off is
 held, and only then**. After the hold, the release and the heartbeat stop sit in a `finally`: a failed
 checkpoint is said and still releases, since nothing in the page advances the ratchet any more.
-A failed hold is
-still a hold (2026-12-07): `holdForHandOff` finishes a failed acquisition from facts that cannot fail
-(`parkAfterFailedHandOff`: the mutex taken, the hold installed, the gate closed, the sends drained),
-so no step of it leaves the page advancing the ratchet, and a failed leaving delivery or lane wait
-no longer skips it. The one rejection that can still reach `runLeave` is a layer that made no such
-promise (a remote host call): it releases nothing and keeps the heartbeat, said at ERROR (review of
-#4254). A
+In process the hold cannot reject (2026-12-07): `holdForHandOff` awaits a gate only a session's end
+resolves, an acquirer that only resolves and a pushed resolver, so a half-taken hold does not exist.
+The leaving delivery and the outbox's lane wait are best effort and no longer gate the hold (shape,
+not a fix: neither can reject today). **What is left is a hold that rejects across the MLS port**
+(`mlsHostInPage`, the SharedWorker host): `runLeave` then releases nothing and keeps the heartbeat,
+said at ERROR, and the guard lapses after 30 s with the host possibly still advancing - tracked in
+[a backlog entry](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md) (review of #4254). A
 native guard command that fails is said too (`invokeNative`), never dropped. **A commit in flight is not a way in**: it lends the MLS mutex while its request
 is on the network (`lendMlsLockWhile`), but only a frame of another group may borrow that loan; the
 hold is an exclusive acquirer, so the commit merges, on the manager it staged on, before the hand-off

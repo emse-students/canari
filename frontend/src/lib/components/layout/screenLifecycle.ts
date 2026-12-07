@@ -102,12 +102,16 @@ export interface LeaveSteps {
  * THE RELEASE IS OWED ONCE THE HAND-OFF IS HELD, AND ONLY THEN (reviews of #4254). Once the hold is
  * taken, nothing in this page advances the ratchet until the return's reload, so the release is in a
  * `finally`: a failed checkpoint is said and still releases - holding the guard over it would strand
- * background delivery, a worse failure. THE HOLD ITSELF CANNOT BE LEFT HALF-TAKEN: a failed
- * `holdForHandOff` parks the client from facts that cannot fail (`BaseMlsService.parkAfterFailedHandOff`)
- * and a failed leaving delivery no longer skips the hold, so the one rejection that reaches here is a
- * layer that gave no such promise. That one still releases nothing and keeps the heartbeat - said at
- * ERROR; the guard then lapses on its own clock (`FOREGROUND_GRACE_MS`) and the return's reload
- * settles the state.
+ * background delivery, a worse failure. BEFORE the hold, a rejection means this page may still advance
+ * the ratchet: nothing is released and the heartbeat is not stopped, said at ERROR. In process the
+ * hold cannot reject (`BaseMlsService.holdForHandOff`), so only a hold that rejects across the MLS
+ * port reaches that branch - and there it only POSTPONES the race: the guard lapses on its own clock
+ * (`FOREGROUND_GRACE_MS`, 30 s) and the background engines may start from the last export while the
+ * host still advances (`SecretReuseError` at the peer, `live-ahead` at the return). That is
+ * `backlog.d/hand-off-hold-failure-stops-the-ratchet.md`; its fix belongs on the port side.
+ *
+ * The delivery and the hold are separate `try` blocks as a SHAPE, not a fix: a best-effort delivery
+ * must not gate the parking. `runLeavingFlushes` catches per delivery and does not reject today.
  *
  * The heartbeat is stopped only by the NEWEST leave: one a return superseded (L1 in a quick
  * L1 -> R2 -> L3) would stop it while L3 still awaits its own steps, and the guard would lapse on its

@@ -72,27 +72,6 @@ abstract class HandOffHarness extends BaseMlsService {
     return this.isHandedOff;
   }
 
-  /** Set by a test to make one step of the hold's acquisition throw. */
-  failGateWait = false;
-  failAfterSends = false;
-  override async waitForCatchUpIdle(): Promise<void> {
-    if (this.failGateWait) {
-      this.failGateWait = false;
-      throw new Error('gate wait failed');
-    }
-    return super.waitForCatchUpIdle();
-  }
-  protected override async beginCatchUpAfterSends(
-    groupId: string,
-    holdsMutex = false
-  ): Promise<void> {
-    if (this.failAfterSends) {
-      this.failAfterSends = false;
-      throw new Error('sends wait failed');
-    }
-    return super.beginCatchUpAfterSends(groupId, holdsMutex);
-  }
-
   /** Which manager the state lives in: the return's reload replaces it (`recharger_mls_au_resume`). */
   manager = 0;
   override async reloadStateFromDisk(): Promise<void> {
@@ -249,40 +228,4 @@ describe('BaseMlsService.holdForHandOff - nothing advances the ratchet between t
     await svc.runUnderMlsLock(async () => {});
     svc.releaseHandOff('again');
   });
-});
-
-// A FAILED HOLD IS STILL A HOLD (review of #4254): a rejection used to leave the page advancing the
-// ratchet, so the leave could only wait out the native guard's 30 s clock. The acquisition now
-// finishes from facts that cannot fail, so no window exists in which a send or a decrypt advances.
-describe('BaseMlsService.holdForHandOff - a failed acquisition leaves no window', () => {
-  it.each([
-    ['the gate wait fails before the mutex', 'failGateWait'],
-    ['the sends wait fails after the hold is installed', 'failAfterSends'],
-  ] as const)(
-    '%s: the hold resolves parked, and nothing advances before the take-back',
-    async (_n, knob) => {
-      const svc = new FakeMlsService();
-      svc[knob] = true;
-      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-      await svc.holdForHandOff();
-      expect(err).toHaveBeenCalled();
-      err.mockRestore();
-      expect(svc.handedOff).toBe(true);
-      const sending = svc.sendMessage('g1', new Uint8Array([9]));
-      const decrypting = svc.createDecryptSession('g1');
-      let underLock = false;
-      const locked = svc.runUnderMlsLock(async () => {
-        underLock = true;
-      });
-      await turns();
-      expect(svc.encryptCalls).toBe(0);
-      expect(sequentialOpened).not.toHaveBeenCalled();
-      expect(underLock).toBe(false);
-      svc.releaseHandOff('test');
-      await (await decrypting).finish();
-      await Promise.all([sending, locked]);
-      expect(svc.encryptCalls).toBe(1);
-      expect(underLock).toBe(true);
-    }
-  );
 });
