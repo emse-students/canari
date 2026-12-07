@@ -180,8 +180,8 @@ class RefreshOwnRowGone extends Error {
  * holds (they name one install): other accounts' rows, and this account's rows under ANOTHER
  * `deviceId` (a reinstall or a device-key reset mints a new one and leaves the old row naming the
  * token its device no longer owns). The allowlist is the token itself: a row of this account naming
- * a different token (its other devices) is never reached. Runs in the caller's transaction. Answers the (userId, deviceId) of each
- * removed row. Served by migration 059's indexes.
+ * a different token (its other devices) is never reached. Runs in the caller's transaction.
+ * Answers the (userId, deviceId) of each removed row. Served by migration 059's indexes.
  *
  * NO DEADLOCK BETWEEN TWO OF THEM: a register and a refresh-token on the same install, for two
  * accounts, each wrote its own row and then removed the other's - each holding the lock the other
