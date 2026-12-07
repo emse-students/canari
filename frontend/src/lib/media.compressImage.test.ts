@@ -373,14 +373,31 @@ describe('the BYTES decide, not the label', () => {
     );
   });
 
-  it('an animated WebP and an APNG are kept as they are, the loss logged', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const animatedWebp = file(webp(0x02), 'image/webp', 'a.webp');
-    expect((await compressImage(animatedWebp)).file).toBe(animatedWebp);
-    const apng = file(png(6, [...chunk('acTL', 8), ...chunk('IDAT', 1)]), 'image/png');
-    expect((await compressImage(apng)).file).toBe(apng);
+  it('an APNG is rewritten without its metadata, and never sent as it was', async () => {
+    const dirty = png(6, [
+      ...chunk('tEXt', 4),
+      ...chunk('acTL', 8),
+      ...chunk('IDAT', 1),
+      ...chunk('eXIf', 3),
+      ...chunk('IEND'),
+    ]);
+    const out = (await compressImage(file(dirty, 'image/png', 'a.png'))).file;
+    const types = new TextDecoder().decode(new Uint8Array(await out.arrayBuffer()));
+    expect(types).toContain('acTL');
+    expect(types).not.toContain('tEXt');
+    expect(types).not.toContain('eXIf');
+    expect(out.size).toBeLessThan(dirty.length);
     expect(requested).toEqual([]);
-    expect(warn.mock.calls.flat().join(' ')).toContain('animated');
+  });
+
+  it('an animated WebP or APNG that is not regular is refused, never kept as it is', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(compressImage(file(webp(0x02), 'image/webp', 'a.webp'))).rejects.toBeInstanceOf(
+      ImageNotCleanableError
+    );
+    const cut = file(png(6, [...chunk('acTL', 8), ...chunk('IDAT', 1)]), 'image/png');
+    await expect(compressImage(cut)).rejects.toBeInstanceOf(ImageNotCleanableError);
+    expect(warn.mock.calls.flat().join(' ')).toContain('reason=undecodable');
   });
 });
 
