@@ -150,13 +150,20 @@ maybe('the media index on PostgreSQL', () => {
     await admin.query(`CREATE SCHEMA ${schema}`);
   });
 
-  afterAll(async () => {
-    // Every liveness connection first (a closed backend ignores its own end), then the pools; a
-    // replica a case closed has ended its own already.
-    for (const made of backends) {
+  /**
+   * Ends every liveness connection (a closed backend ignores its own end), then every pool, and
+   * forgets them. Run after EACH case: a replica holds a liveness session plus a pool of two, and a
+   * suite that kept them all until the end exhausted the server's `max_connections` in CI.
+   */
+  async function endConnections(): Promise<void> {
+    for (const made of backends.splice(0)) {
       await made.close(0).catch(() => undefined);
     }
-    for (const p of pools) if (!p.ended) await p.end();
+    for (const p of pools.splice(0)) if (!p.ended) await p.end();
+  }
+
+  afterAll(async () => {
+    await endConnections();
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await admin.end();
     for (const dir of dirs) fs.removeSync(dir);
@@ -170,7 +177,10 @@ maybe('the media index on PostgreSQL', () => {
         .mockImplementation((...args: unknown[]) => void logged[level].push(String(args[0])));
     }
   });
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(async () => {
+    await endConnections(); // under the spied logger, so a closing replica prints nothing
+    jest.restoreAllMocks();
+  });
 
   it('migration 001 applies, and applies again as a no-op; the boot refuses a database without it', async () => {
     const store = backend();
