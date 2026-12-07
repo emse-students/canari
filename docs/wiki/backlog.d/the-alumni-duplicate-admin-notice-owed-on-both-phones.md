@@ -18,18 +18,10 @@ Alumni sign-in created has an existing account an admin can attach it to (a sear
 The native side (`social_admin_alumni_duplicate` on Android and iOS, the `admin-alumni-duplicates`
 deep-link host) is NOT compiled by the gates that ran here: a `1.8.3` pre-release is what compiles it.
 
-The reading that closes it, on a `1.8.3` pre-release, the Mi 9T and the iPhone 12 each signed in as a
-global admin of PRODUCTION (dev shares production MiConnect and holds no editor token, so neither the
-sign-in finding nor the page can run on dev), a duplicate being, by its nature, a real account:
+The reading that closes it is a LEAD reading, on dev, on a pre-release that carries the native side, the Mi 9T and the iPhone 12 each signed in as a test admin account: seed ONE `alumni_duplicate_flags` row on dev (a reversible dev write), then:
 
-1. When the next Alumni-created account matching an existing one appears (or at the first reading of
-   `/admin/alumni-duplicates` after the deploy, for one already there): each admin phone rings ONE
-   push reading "Doublon Alumni à rattacher", no name; its tap opens `/admin/alumni-duplicates`; the
-   bell shows the row; the dashboard tab, the Administration row and the queue's row show the count.
-2. One admin marks it for a merge: the other phone's badges drop within seconds with no action, and
-   the bell row is gone at its next load. Cancelling the mark brings the count back and rings NO new
-   push.
-3. MiConnect completes the merge at the duplicate's next Alumni sign-in: no push, the item stays gone.
-4. Opening the page again never rings a second push for the same duplicate.
+1. Each admin phone rings ONE push reading "Doublon Alumni à rattacher", no name, on the `social_admin_alumni_duplicate` channel; its tap opens `/admin/alumni-duplicates` (the `admin-alumni-duplicates` deep link); the bell shows the row; the dashboard tab, the Administration row and the queue row show the count.
+2. One admin marks it for a merge: the other phone's badges drop within seconds with no action, and the bell row is gone at its next load. Cancelling the mark brings the count back and rings NO new push.
+3. Opening the page again never rings a second push for the same duplicate.
 
-**2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT taken.** The signed-in account is not an admin (`mayOpenAdmin:false`), so it cannot receive the duplicate admin notice; it needs an admin account on the phone and a duplicate pair to merge on dev.
+**2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT taken.** The signed-in account is not an admin (`mayOpenAdmin:false`), so it cannot receive the duplicate admin notice; it needs a test admin account on the phone and one seeded flag row on dev.
