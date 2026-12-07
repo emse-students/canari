@@ -10,16 +10,8 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
-BUILT in `1.8.3` (D54, D55, D57; "As built" in
-[profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)):
-the subjects stored at the mark and backfilled, MiConnect's push and its endpoint, the reconciler's
-warning, the manual merge with its reason, the sibling-site jobs, the merge Event that survives the
-duplicate; after the review of 2026-11-27, jobs that never cascade (a target erased meanwhile turns
-them into erases), "merged" decided from the target's Alumni link alone, both subjects in the push, the
-push dispatched only after the merge commits, an unready site waiting quietly, the reason counted in
-code points on both sides, the hook rate-limited. Its tests: `alumni-merge.service.spec.ts`, `alumni-merge-site-jobs.spec.ts`,
-`alumni-merge-hook.e2e.spec.ts`, `account-erasure.integration.spec.ts` (against PostgreSQL),
-`AlumniManualMerge.svelte.test.ts`, `alumniMerge.test.ts`, and step M of `test-enrollment-flow.py`.
+Built in `1.8.3` (D54, D55, D57): specs and as-built in
+[profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183).
 
 What is still owed, and by whom:
 
@@ -47,4 +39,4 @@ What is still owed, and by whom:
   [MiGallery](alumni-merge-migallery-transfers-then-erases-the-duplicate.md) and
   [Le Cercle](alumni-merge-le-cercle-transfers-then-erases-the-duplicate.md) endpoints ship, asked
   again daily; the daily report says ONE warning per such site with its count, never an overdue error.
-  The three endpoints are built in draft (2026-11-29): Sky #195, MiGallery #487, Le Cercle !45.
+  The three sibling endpoints are merged (Sky #195 and MiGallery #487 on 2026-11-29, Le Cercle !45 on its main) and Sky and MiGallery are deployed; the site jobs turn from UNREADY to done at the next daily `[ALUMNI_MERGE_SITE]` call (see the three site entries).
