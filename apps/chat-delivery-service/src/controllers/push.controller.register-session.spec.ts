@@ -89,6 +89,7 @@ describe('PushController - POST mls/push/register binds the registration to its 
 
   afterEach(() => jest.restoreAllMocks());
 
+  const ownRowExclusion = 'NOT ("userId" = :userId AND "deviceId" = :deviceId)';
   const body = { token: 'fcm-token', deviceId: 'phone-1', platform: 'android' };
 
   it('writes the session the access token names', async () => {
@@ -139,7 +140,7 @@ describe('PushController - POST mls/push/register binds the registration to its 
       );
       expect(pushTokenRepo.manager.transaction).toHaveBeenCalledTimes(1);
       expect(evictionClauses).toEqual([
-        ['"userId" <> :userId', { userId: 'user-B' }],
+        [ownRowExclusion, { userId: 'user-B', deviceId: 'phone-1' }],
         [
           '(token = :token OR "voipToken" = :voipToken)',
           { token: 'apns-token', voipToken: 'voip-V' },
@@ -169,7 +170,7 @@ describe('PushController - POST mls/push/register binds the registration to its 
         voipToken: 'voip-V',
       });
       expect(evictionClauses).toEqual([
-        ['"userId" <> :userId', { userId: 'user-B' }],
+        [ownRowExclusion, { userId: 'user-B', deviceId: 'phone-1' }],
         ['"voipToken" = :voipToken', { voipToken: 'voip-V' }],
       ]);
     });
@@ -188,6 +189,22 @@ describe('PushController - POST mls/push/register binds the registration to its 
       });
       await controller.registerPushToken(body, 'user-B', SID);
       expect(order).toEqual(['lock', 'write']);
+    });
+
+    it('reaches the SAME users row under another deviceId, never the registering row, and names it', async () => {
+      evictionRaw.push({ userId: 'user-B', deviceId: 'phone-OLD-long-device-id' });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      await controller.registerPushToken(body, 'user-B', SID);
+      const lock = pushTokenRepo.manager.query.mock.calls
+        .map((c: unknown[]) => String(c[0]))
+        .find((q: string) => /FOR UPDATE/.test(q));
+      expect(lock).toContain('NOT ("userId" = $1 AND "deviceId" = $2)');
+      expect(lock).not.toContain('"userId" <> $1');
+      expect(evictionClauses[0]).toEqual([
+        ownRowExclusion,
+        { userId: 'user-B', deviceId: 'phone-1' },
+      ]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('the same user under device='));
     });
 
     it('matches on the token alone when the registration carries no VoIP token', async () => {
