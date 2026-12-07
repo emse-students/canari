@@ -3124,7 +3124,7 @@ export function useMessaging() {
           resolvedTimestamp.getTime(),
           newMsg.serverTimestamp,
           1,
-          [{ senderId, at: resolvedTimestamp.getTime() }],
+          [{ senderId, at: resolvedTimestamp.getTime(), frameId: options.frameId ?? '' }],
           options.authorProven === true,
           arrival.seen
         )
@@ -3840,6 +3840,7 @@ export function useMessaging() {
         );
       } else if (lastInbound) {
         const inbound = toAdd.filter((msg) => isInbound(msg) && !catchUpIds.has(msg.id));
+        const frameOfRow = framesByRowOf(messages);
         notifyInbound(
           ctx,
           normalized,
@@ -3865,6 +3866,8 @@ export function useMessaging() {
             senderId: msg.senderId,
             at: msg.timestamp.getTime(),
             serverAt: msg.serverTimestamp ?? 0,
+            // The queue row this message came from: the id a wake notice announced it by.
+            frameId: frameOfRow.get(msg.id)?.[0] ?? '',
           })),
           // The banner's message is the LAST one, so its proof is the one that names the speaker.
           authorProvenIds.has(lastInbound.id),
