@@ -47,4 +47,11 @@ export class MinesweeperScore {
    */
   @Column({ type: 'double precision', nullable: true })
   honestOdds!: number | null;
+
+  /**
+   * Whether the client reported that something other than the game drew on the board during the win. NULL for a
+   * score from a build that did not say. Evidence for the review list, never a refusal.
+   */
+  @Column({ type: 'boolean', nullable: true })
+  domTampered!: boolean | null;
 }

@@ -17,7 +17,7 @@ export const REPEATED_REJECTIONS = 3;
 export const REJECTION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Why a score is on the review list; each reason is a key a client translates. */
-export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections';
+export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections' | 'dom_tampered';
 
 export interface ReviewInput {
   rank: number;
@@ -25,6 +25,8 @@ export interface ReviewInput {
   witnessed: boolean | null;
   /** The chance an honest player survives the guesses of the game; null for a score that predates it. */
   honestOdds: number | null;
+  /** Whether the client saw the board drawn on by something else; null for a build that did not say. */
+  domTampered: boolean | null;
   /** Refused submits of this account inside `REJECTION_WINDOW_MS`. */
   rejections: number;
 }
@@ -37,12 +39,14 @@ export function reviewReasons({
   rank,
   witnessed,
   honestOdds,
+  domTampered,
   rejections,
 }: ReviewInput): ReviewReason[] {
   if (rank > REVIEW_TOP_RANKS) return [];
   const reasons: ReviewReason[] = [];
   if (witnessed === false) reasons.push('unwitnessed');
   if (honestOdds !== null && honestOdds < REVIEW_ODDS_FLOOR) reasons.push('low_odds');
+  if (domTampered === true) reasons.push('dom_tampered');
   if (rejections >= REPEATED_REJECTIONS) reasons.push('repeated_rejections');
   return reasons;
 }

@@ -4047,6 +4047,7 @@
   "minesweeper_review_flag": "À relire : {reasons}",
   "minesweeper_review_unwitnessed": "départ non vu par le serveur",
   "minesweeper_review_low_odds": "enchaînement de coups improbable",
+  "minesweeper_review_dom_tampered": "plateau modifié par autre chose que le jeu",
   "minesweeper_review_repeated_rejections": "soumissions refusées à répétition",
   "minesweeper_admin_remove_score": "Retirer ce score",
   "minesweeper_admin_ban": "Bannir ce joueur",

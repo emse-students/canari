@@ -924,6 +924,16 @@ is read by a person. Three additions make that read cheap and the lazy script co
   middle of their target (a hand scatters over a 20 px cell), a target over 80 px having no meaningful middle.
   Either makes the game a script's, like the count above. Both are still client-side, so patched away by a cheater
   who edits the client.
+- **A board drawn on** (`domAudit.ts`, owner, 2026-12-07). The game draws one button per cell, with only the
+  attributes it sets, in one grid: a `MutationObserver` on the layer sees an element or an inline style that is not
+  its own, and a pass at every tenth ranked dig and at the win checks the board as it is now (one `data-cell`
+  button per cell in order, nothing else in the layer, the top element over a few cell centres is the cell). One
+  boolean `domTampered` goes with the win, is kept per score (migration 201, nullable, null = the build did not say)
+  and puts `dom_tampered` on the review list. It is evidence, never a refusal or a trap: extensions (translation,
+  dark mode, correctors) touch pages too, and the false-positive rate is not measured on real browsers. An overlay
+  with `pointer-events: none` added outside the layer, or drawn in another window or on a phone, is out of reach;
+  a patched client drops the observer. A solver overlay of deduced-safe cells plays like a good player: only the
+  rhythm and the odds say anything about it.
 
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`

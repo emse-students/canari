@@ -44,7 +44,7 @@ export interface MinesweeperStanding {
 }
 
 /** Why the server asks a moderator to read a score of the top (`minesweeper.review.ts`). */
-export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections';
+export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections' | 'dom_tampered';
 
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */
@@ -165,13 +165,15 @@ export async function startMinesweeperChallenge(): Promise<MinesweeperChallengeR
 export async function submitMinesweeperChallenge(
   challengeId: string,
   moves: TimedMove[],
-  claimedDurationMs: number
+  claimedDurationMs: number,
+  domTampered?: boolean
 ): Promise<MinesweeperSubmitResponse> {
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
     body: JSON.stringify({
       moves,
       claimedDurationMs,
+      ...(domTampered === undefined ? {} : { domTampered }),
     }),
   });
   if (!res.ok) {

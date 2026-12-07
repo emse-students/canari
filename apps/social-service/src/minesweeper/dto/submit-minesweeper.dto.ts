@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -67,4 +68,13 @@ export class SubmitMinesweeperDto {
   @Min(0)
   @Max(60_000)
   challengeRoundTripMs?: number;
+
+  /**
+   * Whether the client saw something other than the game draw on the board (`domAudit.ts` of the frontend). An
+   * evidence for a moderator's list, never a reason to refuse: extensions touch pages too. Absent from builds that
+   * predate it.
+   */
+  @IsOptional()
+  @IsBoolean()
+  domTampered?: boolean;
 }
