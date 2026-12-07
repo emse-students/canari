@@ -1,4 +1,4 @@
-## P3 - a mail from a Canari member shows their face: the reading
+## P3 - Reading owed - A mail from a Canari member shows their face: the reading
 
 target: 1.9.0
 

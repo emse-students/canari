@@ -21,7 +21,7 @@ carrying the mechanism ([cicd](../cicd.md)).
   [`tools/backlog-plan/plan.mjs`](../../../tools/backlog-plan/plan.mjs) - the one place the allowed set
   is written. Every target is a real version number (owner, 2026-11-13): no `later`, no `1.7.x`.
 - **A reading**: an entry owed a measurement and nothing else (on a phone, on dev, on production, on
-  the rig, in a browser) opens its title with `Reading owed - `, says what is built and the reading
+  the rig, in a browser) opens its title with `Reading owed - ` (after its `P1 - `, `P2 - ` or `P3 - ` when it has one), says what is built and the reading
   that closes it, and targets the EARLIEST version. The plan lists the readings as one checklist
   under [Readings owed](../plan.md#readings-owed).
 - **Links are relative to this directory** (`../cicd.md`, `../../../CHANGELOG.md`) - the file is read
