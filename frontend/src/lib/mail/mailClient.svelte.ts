@@ -1,5 +1,5 @@
 import { untrack } from 'svelte';
-import { serverMailMode } from '$lib/stores/appVersionCheck.svelte';
+import { mailTabMode } from '$lib/stores/appVersionCheck.svelte';
 import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { gatewayUrl } from '$lib/utils/apiUrl';
@@ -284,7 +284,7 @@ export function currentMailClient(): MailClient | null {
  * Reactive: a bar that reads it follows both.
  */
 export function mailTabVisible(): boolean {
-  if (serverMailMode() !== 'on') return false;
+  if (mailTabMode() !== 'on') return false;
   const client = current;
   return (
     client !== null &&
@@ -319,7 +319,7 @@ export function watchMailTab(): void {
   $effect.root(() => {
     $effect(() => {
       const userId = currentUserId();
-      const on = serverMailMode() === 'on';
+      const on = mailTabMode() === 'on';
       // Only the account and the switch are this effect's dependencies: what the client reads and
       // writes as it opens is not, or every state change would open it again.
       untrack(() => followMailSwitch(userId, on));

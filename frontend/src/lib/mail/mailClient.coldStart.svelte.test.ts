@@ -14,7 +14,10 @@ vi.mock(
   () => import('../../test/reactiveDeviceKey.svelte')
 );
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => null }));
-vi.mock('$lib/stores/appVersionCheck.svelte', () => ({ serverMailMode: () => 'on' }));
+vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
+  serverMailMode: () => 'on',
+  mailTabMode: () => 'on',
+}));
 vi.mock('./mailWatch.svelte', () => ({ watchMailNotifications: vi.fn() }));
 vi.mock('./connect', () => ({ mailStreamOpener: vi.fn(), platformTransport: vi.fn() }));
 vi.mock('./mailNotify', () => ({ forgetMailNoticeTaps: vi.fn(async () => {}) }));

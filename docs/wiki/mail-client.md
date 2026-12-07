@@ -415,6 +415,12 @@ there is nothing to host. Framing the school's webmail is blocked by its own hea
 4. **Android notifications** (#4212) - the persistent connection behind its switch, with the battery
    measurement.
 
+## The tab offline (2026-12-06)
+
+Read on the Mi 9T, `1.9.0-alpha.6`: cold start with the network off showed four tabs and "La boite mail de l'ecole n'est pas encore ouverte", and did not recover when the network returned. **Two causes.** (1) The tab and the screen went by `serverMailMode()`, which reads `off` until a live `/api/version` answer, and none can come offline. The eligibility is NOT a network fact (`schoolMailAddress()` is read from the device). (2) The `online` event fires before the reachability probe has restored the link, so its `refreshAppVersionCheck()` ran in the offline branch and asked nothing; nothing re-asked at the reconnect.
+
+**The fix.** Every LIVE answer writes the switch to `localStorage` (`canari.mail.mode.hint`, `{ v: 1, mode }`, `lib/mail/mailModeHint.ts`). `mailTabMode()` (`stores/appVersionCheck.svelte.ts`) reads the live answer, else the hint, else `off`; ONLY the display reads it (`mailTabVisible`, `watchMailTab`, the `/mail` route), so the sealed copy (D15) opens offline. `serverMailMode()` and `serverMailModeKnown()` stay strict: the new-mail watch and the iOS background-refresh flag never act on a hint. The root layout also refreshes at `connectivity.onReconnect` (an event, no timer); the first live answer corrects the hint, and a wrong one is logged at warn (`the persisted mail mode was wrong`), its rate to be measured against cold starts. A switch turned `off` hides the tab and ends the client once the answer is known.
+
 ## Open
 
 - _2026-12-05: removed. No warning precedes the closing of a departing member's mailbox; the clear error already shown when it is closed is enough (owner, [decisions](decisions/owner-decisions-of-2026-12-05.md))._

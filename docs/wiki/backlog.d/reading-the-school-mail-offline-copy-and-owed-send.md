@@ -30,3 +30,5 @@ iPhone 12:
 in memory (a restart forgets it), and an upload lives 15 minutes; neither was measured on Partage. The
 replay is logged at WARN when it happens, so a duplicate report can be matched to it; an answer that
 cannot be read is never replayed alone, it is shown "Envoi incertain".
+
+**Read 2026-12-06 on the Mi 9T, `1.9.0-alpha.6`: step 1 FAIL.** Offline cold start (Wi-Fi off, app killed, reopened through `fr.emse.canari://mail`): the Mail tab was missing (4 tabs) and the screen said "La boite mail de l'ecole n'est pas encore ouverte dans Canari." instead of the sealed copy; it did not recover 15 s after the network returned. Cause and fix in [mail-client](../mail-client.md#the-tab-offline-2026-12-06) (the switch is kept from the last live answer, and the version is re-asked at the reconnect). **Read again on the build that carries the fix**, steps 1-4 whole, plus: network back -> the tab and the live mailbox return with no kill.
