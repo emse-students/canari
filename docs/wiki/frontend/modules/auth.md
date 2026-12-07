@@ -3160,10 +3160,10 @@ failure is not**. `_doRefresh` separates them at the source, and `connectivity.s
 two facts apart for everyone else (`navigator.onLine` is optimistic - a captive portal reports
 `true` - so `isOffline` also requires that the last call actually reached the server).
 
-An offline session sets `authToken = ''` and `isOfflineSession = true`, and login then skips the
+An offline session sets `isOfflineSession = true` (the session keeps no token copy since 2026-12-07: `getToken` is the one owner), and login then skips the
 gateway connect, the push registration, group discovery and **both watchdogs**. The watchdogs are
 the harmful part: left running, the connection watchdog would schedule a reconnect every tick
-against a network that is not there, and an offline session holds `authToken = ''`, so the handshake
+against a network that is not there, and an offline session holds no token, so the handshake
 has nothing to carry - **every attempt is known-futile before it is made**, which is the one case
 where not retrying is the right answer. `promoteOfflineSession` starts all of it once a token
 exists.

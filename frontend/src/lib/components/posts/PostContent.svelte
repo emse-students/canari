@@ -36,8 +36,6 @@
   interface Props {
     /** The post whose markdown content and images are rendered. */
     post: PostEntity;
-    /** Bearer token forwarded to PostMedia for downloading and decrypting attachments. */
-    authToken?: string;
     /** When true, always show the full markdown (no truncation). */
     fullContent?: boolean;
     /** The signed-in reader, handed to the reel viewer so a double tap there likes; absent, it cannot. */
@@ -57,14 +55,7 @@
     reelAlone?: boolean;
   }
 
-  let {
-    post,
-    authToken = '',
-    fullContent = false,
-    likerId,
-    attachedForms,
-    reelAlone = false,
-  }: Props = $props();
+  let { post, fullContent = false, likerId, attachedForms, reelAlone = false }: Props = $props();
 
   onMount(() => {
     ensureHljsTheme();
@@ -107,7 +98,7 @@
   const plan = $derived(planPostAttachments(post, attachedForms?.ids ?? [], replay));
 
   /** Media follows the text, so the text hands over 8 px instead of the 12 it keeps before the action bar. */
-  const hasMedia = $derived(plan.media.length > 0 && Boolean(authToken));
+  const hasMedia = $derived(plan.media.length > 0);
 
   // Pictures and videos only. The gallery's cells are drawn FROM this array, so a cell's position
   // IS its viewer index - a document (a card) can never renumber the pictures after it.
@@ -293,7 +284,6 @@
                    plain `object-cover` crop, which is what a square cell is for. -->
               <PostMedia
                 {media}
-                {authToken}
                 letterbox={resolveMediaType(media) === 'video'}
                 videoFit="cover"
                 deferred={!nearMedia.has(media.mediaId)}
@@ -355,11 +345,10 @@
             data-form-placeholder
           ></div>
         {/if}
-      {:else if card.kind === 'file' && authToken}
+      {:else if card.kind === 'file'}
         <div use:nearViewport={watchNear(card.media)}>
           <PostMedia
             media={card.media}
-            {authToken}
             compact={!plan.hero}
             deferred={!nearMedia.has(card.media.mediaId)}
             {postInfo}
@@ -392,7 +381,6 @@
     >
       <PostMedia
         {media}
-        {authToken}
         letterbox={reserved}
         deferred={!nearMedia.has(media.mediaId)}
         onOpen={() => openReelViewer(0)}
@@ -410,7 +398,6 @@
   <ReelViewer
     startPost={viewerPost!}
     startMediaIndex={reelStartIndex}
-    {authToken}
     {likerId}
     loadPage={reelContinues && reelStream ? reelStream.loader : NO_FURTHER_REELS}
     orderChoice={reelContinues && reelStream ? reelStream.choice : undefined}

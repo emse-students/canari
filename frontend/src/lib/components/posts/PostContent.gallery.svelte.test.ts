@@ -73,7 +73,7 @@ function render(media: unknown[]) {
   const target = document.createElement('div');
   document.body.appendChild(target);
   const post = { id: 'p1', markdown: '', media, createdAt: new Date(0).toISOString() } as never;
-  const app = mount(PostContent, { target, props: { post, authToken: 'tok' } });
+  const app = mount(PostContent, { target, props: { post } });
   mounted.push(() => unmount(app));
   flushSync();
   return target;

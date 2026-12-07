@@ -52,7 +52,6 @@ function mountPreview(
       comments,
       commentCount,
       currentUserId: 'u1',
-      authToken: 'tok',
       onLike,
       onOpen,
       ...extra,

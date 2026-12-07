@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { CornerDownRight, Building2, History, Phone } from '@lucide/svelte';
   import GroupAvatar from '$lib/components/shared/GroupAvatar.svelte';
@@ -197,8 +198,6 @@
     onBeginEdit?: (messageId: string, text: string, captionOnly?: boolean) => void;
     /** ID of the authenticated user, used to highlight own reactions and gate edit/delete. */
     currentUserId?: string;
-    /** Bearer token forwarded to MediaService for downloading and decrypting attachments. */
-    authToken?: string;
     /** When true, applies the rise-in entrance animation to the bubble. */
     shouldAnimate?: boolean;
     /** When true, pulses a ring around the bubble to highlight it as the search result. */
@@ -257,7 +256,6 @@
     conversationId,
     everyoneHonoured = true,
     currentUserId = '',
-    authToken = '',
     shouldAnimate = false,
     isHighlighted = false,
     searchTerm = '',
@@ -1075,7 +1073,7 @@
   $effect(() => {
     // Empty mediaId = media still queued in the outbox (upload pending): leave blobUrl null
     // so MessageMediaRenderer shows its skeleton/spinner. Don't attempt a download (would 404).
-    if (!mediaBlobId || !authToken || !isNearViewport) return;
+    if (!mediaBlobId || !isNearViewport) return;
     // A reel message's tile downloads nothing: its viewer does, on the tap.
     if (isReelMessageRow) return;
 
@@ -1141,15 +1139,12 @@
   });
 
   // A MEDIA THAT GOT NO ANSWER IS DRAWN AGAIN WHEN THE LINK RETURNS, without a hand on it (a 45 MB
-  // file whose load failed during an outage stayed on its retry icon, 2026-11-18). Only a bubble
-  // holding an `unreachable` failure listens; the return is the store's event, never a timer.
-  $effect(() => {
-    if (mediaFailure !== 'unreachable') return;
-    return connectivity.onReconnect(() => {
-      Log.d('MESSAGE', `media ${mediaBlobId?.slice(0, 8)}: link back, drawing it again`);
-      mediaAttempt += 1;
-    });
-  });
+  // file whose load failed during an outage stayed on its retry icon, 2026-11-18). The return is
+  // the store's event, never a timer; the shared helper owns the subscription and the log line.
+  retryMediaOnReconnect(
+    () => mediaFailure,
+    () => (mediaAttempt += 1)
+  );
 
   onDestroy(() => {
     cancelLongPress();
@@ -1420,7 +1415,6 @@
                   {nicknameScope}
                   sentAt={timestamp}
                   {messageId}
-                  {authToken}
                   {reelPurgedAt}
                   {conversationId}
                   {everyoneHonoured}

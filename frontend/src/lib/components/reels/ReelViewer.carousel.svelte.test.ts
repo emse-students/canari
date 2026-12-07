@@ -95,7 +95,6 @@ async function render(startMediaIndex?: number) {
       target,
       props: {
         startPost: carousel,
-        authToken: 'tok',
         onClose,
         loadPage: vi.fn(async () => [carousel, nextReel]),
         ...(startMediaIndex !== undefined ? { startMediaIndex } : {}),

@@ -6,7 +6,6 @@
   import PostContent from '$lib/components/posts/PostContent.svelte';
   import Card from '$lib/components/ui/Card.svelte';
   import { getPost, type PostEntity } from '$lib/posts/api';
-  import { getToken } from '$lib/stores/auth';
   import { LoaderCircle, FileX, Copy } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { copyId } from '$lib/utils/copyId';
@@ -22,19 +21,6 @@
   let loading = $state(false);
   let error = $state('');
   let post = $state<PostEntity | null>(null);
-  let authToken = $state('');
-
-  onMount(() => {
-    void getToken()
-      .then((t) => {
-        authToken = t;
-      })
-      .catch((e: unknown) => {
-        // The media in the preview needs this token; without it the images stay blank, and a
-        // blank preview with a silent console is a moderation decision taken on nothing.
-        Log.d('moderationPreview.getToken failed', e);
-      });
-  });
 
   $effect(() => {
     if (!open || !postId) {
@@ -85,7 +71,7 @@
       {@const postId = post.id}
       <Card class="border-cn-border/80 overflow-hidden shadow-sm">
         <PostHeader {post} showFollow={false} />
-        <PostContent {post} {authToken} fullContent reelAlone />
+        <PostContent {post} fullContent reelAlone />
       </Card>
       <!--
         SHORTENED AND COPIED, like the list this modal opens from. Rendered whole under `truncate`

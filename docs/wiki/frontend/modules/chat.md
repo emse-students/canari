@@ -2540,9 +2540,9 @@ Two rules about *when* the queue is allowed to try, both learned from the offlin
 ([auth](auth.md#what-happens-on-reconnect)):
 
 - **An access token is time-bound, so a COPY of it passed down a component tree is a bug waiting for
-  the TTL.** Resolve it at the fetch, through `getToken()`. Where a component still takes an
-  `authToken` prop, that prop means "the session is authenticated", never "here is the credential to
-  use" - a value captured at mount is stale by the time a queued entry flushes an hour later.
+  the TTL.** Resolve it at the fetch, through `getToken()`. No component takes an
+  `authToken` prop any more (deleted 2026-12-07 with `globalSession.authToken`): a value captured at
+  mount is stale by the time a queued entry flushes an hour later, and the media path asks `getToken`.
 - **The retry ladder must not run while offline at all.** Every failed attempt raises the backoff,
   so a queue that keeps trying against an absent network is slowest exactly when connectivity comes
   back. `canFlush: () => !ctx.isOfflineSession()` holds it, and `promoteOfflineSession` calls

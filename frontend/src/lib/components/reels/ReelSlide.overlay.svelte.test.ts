@@ -57,7 +57,6 @@ function mountSlide(props: { overlayHidden?: boolean; onLike?: () => boolean; pl
   const instance = mount(ReelSlide, {
     target,
     props: {
-      authToken: 't',
       active: true,
       preload: false,
       post: reel,

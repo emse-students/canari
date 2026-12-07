@@ -56,7 +56,7 @@ async function openFeedVideo() {
     media: [video],
     createdAt: new Date(0).toISOString(),
   } as never;
-  const app = mount(PostContent, { target, props: { post, authToken: 'tok' } });
+  const app = mount(PostContent, { target, props: { post } });
   mounted.push(() => void unmount(app));
   flushSync();
   target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
@@ -138,7 +138,7 @@ it('with `reelAlone` (the moderation preview): the opened post only, whatever th
     media: [video],
     createdAt: new Date(0).toISOString(),
   } as never;
-  const app = mount(PostContent, { target, props: { post, authToken: 'tok', reelAlone: true } });
+  const app = mount(PostContent, { target, props: { post, reelAlone: true } });
   mounted.push(() => void unmount(app));
   flushSync();
   target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();

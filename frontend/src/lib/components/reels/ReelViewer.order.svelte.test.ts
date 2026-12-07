@@ -172,7 +172,6 @@ describe('ReelViewer - a change of order', () => {
           get loadPage() {
             return props.loadPage;
           },
-          authToken: 'tok',
           onClose: () => {},
         },
       });
@@ -222,7 +221,6 @@ describe('ReelViewer - a throw inside it', () => {
       props: {
         startPost: reel('boom'),
         loadPage: loaderOf([]),
-        authToken: 'tok',
         onClose,
       },
     });
@@ -259,7 +257,6 @@ describe('ReelViewer - a change of order from a feed video', () => {
         get orderChoice() {
           return stream.choice;
         },
-        authToken: 'tok',
         onClose: () => {},
       },
     });
@@ -307,7 +304,7 @@ describe('ReelViewer - a throw in one of its own effects', () => {
     document.body.appendChild(target);
     host = mount(ReelViewer, {
       target,
-      props: { startPost: reel('a'), loadPage: loaderOf([]), authToken: 'tok', onClose },
+      props: { startPost: reel('a'), loadPage: loaderOf([]), onClose },
     });
     await settle();
     expect(onClose, 'the viewer closes itself, once').toHaveBeenCalledTimes(1);
@@ -340,7 +337,6 @@ describe('ReelViewer - a change of order during a track move', () => {
         get loadPage() {
           return props.loadPage;
         },
-        authToken: 'tok',
         onClose: () => {},
       },
     });

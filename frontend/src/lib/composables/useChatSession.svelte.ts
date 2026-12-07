@@ -100,7 +100,6 @@ export function useChatSession() {
   /** What `pin` is for: `create` only from a confirmed first setup ({@link PinIntent}). */
   let pinIntent = $state<PinIntent>('unlock');
   let deviceKeyB64 = $state('');
-  let authToken = $state('');
   let myDeviceId = $state('');
   let loginError = $state('');
 
@@ -210,9 +209,6 @@ export function useChatSession() {
     getDeviceKey: () => deviceKeyB64,
     setDeviceKey: (v) => {
       deviceKeyB64 = v;
-    },
-    setAuthToken: (v) => {
-      authToken = v;
     },
     getMyDeviceId: () => myDeviceId,
     setMyDeviceId: (v) => {
@@ -461,13 +457,6 @@ export function useChatSession() {
     },
     set deviceKeyB64(v: string) {
       deviceKeyB64 = v;
-    },
-    /** Current JWT access token (in-memory only). */
-    get authToken() {
-      return authToken;
-    },
-    set authToken(v: string) {
-      authToken = v;
     },
     /** MLS device ID assigned to this browser/app instance. */
     get myDeviceId() {

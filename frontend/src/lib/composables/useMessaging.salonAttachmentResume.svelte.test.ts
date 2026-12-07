@@ -39,10 +39,8 @@ function context(): MessagingContext {
       [KEY, { id: KEY, name: KEY, messages: [], unreadCount: 0, lastMessageAt: 0 } as never],
     ]),
     userId: 'me',
-    authToken: 'copy',
     selectedContact: KEY,
     selectedNow: () => KEY,
-    setAuthToken: vi.fn(),
     setSendError: vi.fn(),
     log: vi.fn(),
   } as unknown as MessagingContext;

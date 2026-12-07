@@ -96,7 +96,7 @@ async function render(start: PostEntity, rest: PostEntity[] = []) {
   document.body.appendChild(target);
   const instance = mount(ReelViewer, {
     target,
-    props: { startPost: start, authToken: 'tok', onClose, loadPage: vi.fn(async () => rest) },
+    props: { startPost: start, onClose, loadPage: vi.fn(async () => rest) },
   });
   mounted.push(instance);
   await settle();

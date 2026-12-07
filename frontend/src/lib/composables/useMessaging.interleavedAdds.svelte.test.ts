@@ -67,7 +67,6 @@ function heldRead(held: string) {
     ]),
     userId: ME,
     deviceKeyB64: 'device-key',
-    authToken: 'token',
     selectedContact: null,
     selectedNow: () => null,
     storage: {
@@ -77,7 +76,6 @@ function heldRead(held: string) {
       ),
       saveMessageWithOutboxEntry: vi.fn().mockResolvedValue(undefined),
     } as never,
-    setAuthToken: vi.fn(),
     getSendError: () => '',
     setSendError: vi.fn(),
     ensureMls: vi.fn(),

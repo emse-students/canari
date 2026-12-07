@@ -2385,12 +2385,13 @@ export async function loginImpl(
       })
       .catch(() => {});
 
-    // Offline: there is no token to set, and asking again would throw INSIDE this try - whose
+    // Offline: there is no token to warm, and asking again would throw INSIDE this try - whose
     // catch calls resetMls() + clearDeviceKey(). A network blip would then
-    // destroy the very session that just unlocked. The empty token is what every network-touching
-    // helper reads as "not authenticated yet"; promoteOfflineSession fills it in.
+    // destroy the very session that just unlocked. `isOfflineSession` is what the gates read;
+    // promoteOfflineSession clears it. The token itself has ONE owner (`getToken`): no copy of it
+    // is kept on the session.
     beginBootSpan('auth-token-final');
-    const sessionToken = offlineSession ? '' : await untilSignedOut(getToken(), 'auth-token-final');
+    if (!offlineSession) await untilSignedOut(getToken(), 'auth-token-final');
     endBootSpan('auth-token-final', { offline: offlineSession });
     // THE LAST READ BEFORE THE SESSION GOES LIVE, and the one the defect was about. Nothing below
     // awaits before `setIsLoggedIn(true)`, so from here a sign-out finds a live session and
@@ -2400,7 +2401,6 @@ export async function loginImpl(
     // session, so a promotion during the login is found HERE, synchronously before going live, and
     // the page reloads instead - never a live session (pulls, ACKs, key packages) on that copy.
     if (promotedSinceLoad()) throw new LoginStoppedForPromotionError();
-    ctx.setAuthToken(sessionToken);
     ctx.setIsOfflineSession(offlineSession);
 
     ctx.setIsLoggedIn(true);
@@ -4713,7 +4713,6 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): v
   // A universal-search jump asked for and not yet landed names a message of the account leaving.
   clearMessageJump();
   ctx.setStorage(null);
-  ctx.setAuthToken('');
   cb.log('[LOGOUT] Live session stopped.');
 }
 

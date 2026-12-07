@@ -62,7 +62,7 @@ async function mountVideo(props: Record<string, unknown>, resolved = true) {
   document.body.appendChild(target);
   const component = mount(PostMedia, {
     target,
-    props: { media: VIDEO, authToken: 'token', ...props },
+    props: { media: VIDEO, ...props },
   });
   mounted.push(() => unmount(component));
   flushSync();

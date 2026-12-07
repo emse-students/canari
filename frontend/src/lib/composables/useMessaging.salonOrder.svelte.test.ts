@@ -59,12 +59,10 @@ function makeContext() {
   return {
     conversations,
     userId: 'me',
-    authToken: 't',
     selectedContact: CHANNEL,
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
     },
-    setAuthToken: vi.fn(),
     setSendError: vi.fn(),
     playSendTone: vi.fn(),
     log: vi.fn(),

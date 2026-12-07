@@ -124,7 +124,7 @@ async function render(startPost: PostEntity, likerId?: string) {
   mounted.push(
     mount(ReelViewer, {
       target,
-      props: { startPost, authToken: 'tok', onClose, loadPage: async () => [], likerId },
+      props: { startPost, onClose, loadPage: async () => [], likerId },
     })
   );
   await settle();
@@ -565,7 +565,6 @@ it('a change of order with the comments open closes them: the reel is full size 
         get loadPage() {
           return props.loadPage;
         },
-        authToken: 'tok',
         onClose: vi.fn(),
         likerId: 'alice',
       },

@@ -66,7 +66,6 @@ async function honoured(conversationId: string, over: Partial<ChatMessage>) {
     props: {
       visibleMessageGroups: [{ type: 'message' as const, message }],
       switchTime: 0,
-      authToken: 't',
       currentUserId: 'me',
       conversationId,
     } as never,

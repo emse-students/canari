@@ -83,7 +83,6 @@ async function render() {
       target,
       props: {
         startPost: reel('a'),
-        authToken: 'tok',
         onClose: vi.fn(),
         loadPage: async () => [reel('b')],
       },

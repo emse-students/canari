@@ -43,11 +43,9 @@
     feed: PostFeed;
     /** Called with the tab a reader tapped. */
     onFeed: (feed: PostFeed) => void;
-    /** Forwarded to the reel viewer the CanaReels entry opens. */
-    authToken: string;
   }
 
-  let { feed, onFeed, authToken }: Props = $props();
+  let { feed, onFeed }: Props = $props();
 
   /** The feed's three modes, in the order they are drawn. */
   const FEED_TABS: { feed: PostFeed; label: () => string }[] = [
@@ -270,5 +268,5 @@
       {/each}
     </div>
   </div>
-  <ReelsEntryButton {authToken} />
+  <ReelsEntryButton />
 </div>

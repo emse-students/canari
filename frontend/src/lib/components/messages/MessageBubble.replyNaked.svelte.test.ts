@@ -57,7 +57,6 @@ function drawContent(content: string, replyTo?: typeof quote) {
       messageId: 'm1',
       senderId: 'u-me',
       currentUserId: 'u-me',
-      authToken: 'tok',
       isOwn: true,
       content,
       timestamp: new Date('2026-10-05T10:00:00Z'),

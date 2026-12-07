@@ -103,7 +103,6 @@
   interface Props {
     /** The reel shown first: the one touched, or the newest when opened from the feed's icon. */
     startPost: PostEntity;
-    authToken: string;
     onClose: () => void;
     /** The next page of reels: the C7 list (`reels/allReels.ts`) unless the opener has its own. */
     loadPage?: ReelPageLoader;
@@ -141,7 +140,6 @@
 
   let {
     startPost,
-    authToken,
     onClose,
     loadPage = allReelsLoader(),
     likerId,
@@ -1115,7 +1113,6 @@
             <div class="absolute inset-x-0 h-full" style:top="{slot.i * 100}%">
               <ReelSlide
                 post={slot.post}
-                {authToken}
                 active={slot.i === list.index}
                 preload={slot.i === list.index + 1 && currentSettled}
                 onReady={() => markSettled(slot.post)}
@@ -1219,7 +1216,6 @@
         <ReelCommentsSheet
           post={commentsPost}
           currentUserId={likerId}
-          {authToken}
           onChange={setPost}
           onClosing={() => (list.commentsLeaving = true)}
           onClose={() => {

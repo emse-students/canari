@@ -41,7 +41,6 @@ function mountGallery(extra: Record<string, unknown> = {}) {
     target,
     props: {
       media: { type: 'image', mediaId: 'm1', key: 'k', iv: 'iv', mimeType: 'image/jpeg', size: 1 },
-      authToken: 'token',
       galleryMode: true,
       ...extra,
     },

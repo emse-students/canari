@@ -300,8 +300,6 @@ export interface MessagingContext {
   conversations: SvelteMap<string, Conversation>;
   userId: string;
   deviceKeyB64: string;
-  authToken: string;
-  setAuthToken: (v: string) => void;
   /** The conversation on screen WHEN THE CONTEXT WAS BUILT - a snapshot, stale after any await. */
   selectedContact: string | null;
   /**
@@ -2124,10 +2122,9 @@ export function useMessaging() {
         return whenSalonSendable(channelId);
       },
       upload: async (file, transport) => {
-        // `ctx.authToken` is a COPY taken at sign-in, often expired: `getToken` knows the real
-        // expiry and renews it, as the DM outbox does.
+        // `getToken` is the one owner of the access token: it knows the real expiry and renews it,
+        // as the DM outbox does. No copy is kept on the context.
         const authToken = await getToken();
-        ctx.setAuthToken(authToken);
         return mediaService.encryptAndUpload(file, authToken, dimensions, 'ephemeral', transport);
       },
       showContent: (content) =>

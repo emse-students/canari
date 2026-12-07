@@ -33,7 +33,7 @@ async function render(kind: 'reel' | 'post', size: { width?: number; height?: nu
     media: [{ ...video, ...size }],
     createdAt: new Date(0).toISOString(),
   } as never;
-  const app = mount(PostContent, { target, props: { post, authToken: 'tok' } });
+  const app = mount(PostContent, { target, props: { post } });
   mounted.push(() => void unmount(app));
   flushSync();
   await tick();
@@ -107,7 +107,7 @@ describe('PostContent, a tap on a feed video', () => {
       createdAt: new Date(0).toISOString(),
       ...extra,
     } as never;
-    const app = mount(PostContent, { target, props: { post, authToken: 'tok' } });
+    const app = mount(PostContent, { target, props: { post } });
     mounted.push(() => void unmount(app));
     flushSync();
     await tick();

@@ -5,7 +5,6 @@
   import { goto, afterNavigate } from '$app/navigation';
   import type { PostEntity } from '$lib/posts/api';
   import PostCard from '$lib/components/posts/PostCard.svelte';
-  import { getToken } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
   import { EyeOff, FileX, Share2 } from '@lucide/svelte';
   import { Log } from '$lib/utils/Log';
@@ -70,7 +69,6 @@
   });
 
   const userId = $derived(currentUserId() ?? '');
-  let authToken = $state('');
   /**
    * The header's "Partager" opens the post's share sheet, the one its menu and the reel rail open
    * (user, 2026-10-23) - loaded on the first open, as there.
@@ -91,14 +89,6 @@
 
   $effect(() => {
     if (post) void postNotifStore.markPostRead(post.id);
-  });
-
-  onMount(() => {
-    getToken()
-      .then((t) => {
-        authToken = t;
-      })
-      .catch(() => {});
   });
 </script>
 
@@ -154,7 +144,6 @@
     <PostCard
       {post}
       currentUserId={userId}
-      {authToken}
       fullContent
       commentsOpen={focusCommentId !== undefined}
       {focusCommentId}
