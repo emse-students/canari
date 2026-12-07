@@ -1,6 +1,6 @@
 ## P2 - Reading owed - "Tester l'envoi" in a form's preview, and the two form entries built in 1.8.2
 
-target: 1.9.2
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

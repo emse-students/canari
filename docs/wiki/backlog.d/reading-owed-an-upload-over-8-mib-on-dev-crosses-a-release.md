@@ -1,4 +1,4 @@
-## P2 - Reading owed - an upload over 8 MiB on dev crosses a release
+## P2 - Reading owed - An upload over 8 MiB on dev crosses a release
 
 target: 1.9.0
 
