@@ -1,6 +1,7 @@
 export type { IMlsService } from '$lib/mls-client';
 import type { IMlsService } from '$lib/mls-client';
 import { installMlsEpochDevTools } from '$lib/mls-client/epochDevTools';
+import { createInPageMlsHost } from '$lib/mls-client/mlsHost/mlsHostInPage';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { MLS_PLATFORM, MlsService } from './mlsServicePlatform';
 
@@ -41,11 +42,13 @@ export function assertPlatformMatchesRuntime(
  * Builds the MLS service this platform can actually run.
  *
  * The ONE place an instance is made, so the platform check cannot be skipped by a later call site
- * that constructs the class directly.
+ * that constructs the class directly. What it returns is the IN-PAGE HOST over that instance
+ * (`mlsHostInPage.ts`): every caller already holds the host interface, so the browser-wide worker's
+ * port-backed host can take its place without a caller changing (mls-shared-worker.md, slice 3).
  */
 export function createMlsService(): IMlsService {
   assertPlatformMatchesRuntime();
   const svc = new MlsService();
   installMlsEpochDevTools(svc);
-  return svc;
+  return createInPageMlsHost(svc);
 }
