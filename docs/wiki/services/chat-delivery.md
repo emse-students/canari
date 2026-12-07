@@ -1181,7 +1181,21 @@ Welcome actually queued for this device AND this group**.
   footprint has two opposite causes wanting opposite fixes:
   - **never added** (`kickedAt IS NULL`) - the device was registered onto the roster and its
     KeyPackage was skipped, so it was never in the MLS tree. WARNed. The reader's next stop is the
-    inviter's KeyPackage handling.
+    inviter's KeyPackage handling, and the line now carries it: **the inviter's typed reason**
+    (2026-12-07). After an accepted Add, `BaseMlsService.addMembersBulk` posts the `skipped` list to
+    `POST mls/invitations/skipped` (`MlsDeliveryApi.reportSkippedKeyPackages`, best effort, logs and
+    never throws). The server validates each reason against the closed allowlist
+    (`utils/skipped-key-package-reason.ts`, refused 400 and logged otherwise - never read out of a
+    message), requires an admitted member, and writes `dm_device_group_memberships."skippedReason"`
+    (migration 063, additive and nullable) on the PENDING seat only. Every writer that moves the seat past
+    that Add clears it (promotion, the commit's admit and its Welcome seat, activation, demotion): a reason
+    answers the Add that refused the package. THE ROW RECORDS NO INVITER, so any admitted member may write
+    a reason on any pending seat of the group, and the worst case is a mislabelled hourly breakdown (an
+    accepted limit: closing it needs a column, a migration this change does not carry). The report prints `By the inviter's reason:
+    expired=2 invalid-signature=1 unreported=3` (`skippedReasonBreakdown`); `unreported` is a seat no
+    inviter reported (an older client, a failed report), itself a measurement. The client cannot say
+    last-resort vs one-time (the extension is unreadable on a refused package), so that split stays
+    out of the column.
   - **kicked with no re-add** (`kickedAt IS NOT NULL`) - a member REMOVED this device's stale leaf
     and undertook to Add it back, and the Add threw. The device WAS in the tree. Logged at **ERROR**,
     because this is a failure rather than a state, and it is the ONLY place it is ever reported: the

@@ -169,6 +169,15 @@ describe('the ONE writer of an active membership', () => {
     );
   });
 
+  it('clears the skipped-KeyPackage reason: the Add it described has landed', async () => {
+    await service.activateDeviceMembership('u1', 'd1', 'g1', CREATOR);
+
+    expect(deviceGroupRepo.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ skippedReason: null }),
+      expect.anything()
+    );
+  });
+
   it('clears `admittedAtEpoch`: the status routes the device from here on', async () => {
     await service.activateDeviceMembership('u1', 'd1', 'g1', CREATOR);
 
