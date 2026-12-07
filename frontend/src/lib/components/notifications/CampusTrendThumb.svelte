@@ -1,7 +1,6 @@
 <script lang="ts">
   import { TrendingUp } from '@lucide/svelte';
   import { nearViewport } from '$lib/actions/nearViewport';
-  import { getToken } from '$lib/stores/auth';
   import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
   import type { MediaFailureCause } from '$lib/utils/mediaErrors';
   import type { PostMediaRef } from '$lib/posts/api';
@@ -42,7 +41,6 @@
   let preview = $state.raw<SharedPostPreview | null>(null);
   let isNear = $state(false);
   let failed = $state(false);
-  let authToken = $state('');
   let PostMedia = $state<typeof import('$lib/components/posts/PostMedia.svelte').default | null>(
     null
   );
@@ -83,15 +81,9 @@
   $effect(() => {
     if (!picture || !isImage || PostMedia) return;
     let cancelled = false;
-    void Promise.all([getToken(), import('$lib/components/posts/PostMedia.svelte')])
-      .then(([token, mod]) => {
+    void import('$lib/components/posts/PostMedia.svelte')
+      .then((mod) => {
         if (cancelled) return;
-        if (!token) {
-          Log.d('NOTIF', 'campus trend: no session token for the picture, the glyph stays');
-          failed = true;
-          return;
-        }
-        authToken = token;
         PostMedia = mod.default;
       })
       .catch((error: unknown) => {
@@ -124,9 +116,9 @@
       class="absolute inset-0"
       style={thumbHash ? `background: center / cover no-repeat url('${thumbHash}')` : ''}
     ></span>
-    {#if isImage && PostMedia && authToken}
+    {#if isImage && PostMedia}
       <span class="absolute inset-0" inert>
-        <PostMedia media={picture ?? NO_MEDIA} {authToken} galleryMode onFailure={onMediaFailure} />
+        <PostMedia media={picture ?? NO_MEDIA} galleryMode onFailure={onMediaFailure} />
       </span>
     {/if}
   {/if}

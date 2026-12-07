@@ -58,7 +58,6 @@ function liveSession() {
     },
     ensureMls,
     getUserId: () => 'user-1',
-    setAuthToken: vi.fn(),
     getMyDeviceId: () => 'device-1',
     getHistoryBaseUrl: () => 'http://history',
     setStorage: vi.fn(),
@@ -231,7 +230,6 @@ describe('a lost MLS session', () => {
       // Nothing of a sign-out ran: no `clearAuth` (whose handler this is), no request at all.
       expect(signedOut).not.toHaveBeenCalled();
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(s.ctx.setAuthToken).not.toHaveBeenCalled();
       // What runs is stopped, in order, and the account lands on the PIN gate.
       expect(steps).toEqual(['ended', 'released', 'gate']);
       expect(s.ctx.isLoggedIn()).toBe(false);

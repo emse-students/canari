@@ -73,9 +73,7 @@
   import { livesAvailable } from '$lib/utils/livesAvailability';
   import { serverLivesMode } from '$lib/stores/appVersionCheck.svelte';
   import type { LiveListItem } from '$lib/live/types';
-  import { getToken } from '$lib/stores/auth';
   import { connectivity } from '$lib/stores/connectivity.svelte';
-  import { reportTokenReadFailure } from '$lib/posts/tokenReadFailure';
   import { settings } from '$lib/stores/settingsStore.svelte';
   import { currentUserId } from '$lib/stores/user';
   import { RefreshCw, SquarePen, Inbox, Clock } from '@lucide/svelte';
@@ -94,7 +92,6 @@
   } = $props();
 
   const userId = $derived(currentUserId() ?? '');
-  let authToken = $state('');
 
   /**
    * THE LIVE CARD ASKS FOR THE OPEN LIVES WHEN THE FEED ASKS FOR ITS FIRST PAGE (WP-L5): bumped by
@@ -789,26 +786,12 @@
   });
 
   /**
-   * The token the cards draw their media with. Offline at launch there is none to have: that is the
-   * transport, already reported by the session (`[A] refresh-transport`), so it is said once here for
-   * what it costs this page - and the reconnect below asks again.
-   */
-  async function loadAuthToken() {
-    try {
-      authToken = await getToken();
-    } catch (e) {
-      reportTokenReadFailure(e);
-    }
-  }
-
-  /**
    * BACK ONLINE, THE FEED ASKS AGAIN BY ITSELF (Mi 9T reading of `v1.2.9-alpha.1`, 2026-10-15: after
    * an offline start the stored copy said "pas de reponse du serveur" 40 s after the server was
    * reachable, until "Reessayer"). It is the retry's own path, once per reconnect the server
    * confirmed, and only when the last request got no answer (`feedRefetchOnReconnect`).
    */
   function onReconnect() {
-    if (userId && !authToken) void loadAuthToken();
     const decision = {
       firstPage,
       loading,
@@ -823,7 +806,6 @@
 
   onMount(() => {
     if (userId) {
-      void loadAuthToken();
       void loadScheduled();
     }
 
@@ -882,7 +864,6 @@
     <PostCard
       {post}
       currentUserId={userId}
-      {authToken}
       onRefresh={refreshPosts}
       {onDelete}
       scheduled={!!onScheduledEdited}
@@ -1004,7 +985,7 @@
     data-feed-tabs-collapsible
   >
     <div class:hidden={searchActive}>
-      <FeedTabRow feed={activeFeed} onFeed={navigateFeed} {authToken} />
+      <FeedTabRow feed={activeFeed} onFeed={navigateFeed} />
     </div>
   </div>
 

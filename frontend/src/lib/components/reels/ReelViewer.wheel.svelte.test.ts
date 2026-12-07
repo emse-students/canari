@@ -86,7 +86,6 @@ async function render(likerId?: string) {
     target,
     props: {
       startPost: reel('a'),
-      authToken: 'tok',
       onClose: vi.fn(),
       loadPage: async () => [reel('b'), reel('c'), reel('d')],
       likerId,

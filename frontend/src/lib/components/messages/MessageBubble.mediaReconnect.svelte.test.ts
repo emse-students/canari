@@ -87,7 +87,6 @@ function render() {
       messageId: 'm1',
       senderId: 'u-other',
       currentUserId: 'u-me',
-      authToken: 'tok',
       content: serializeEnvelope(mkMediaEnvelope(ref)),
       timestamp: new Date('2026-11-18T10:00:00Z'),
       isOwn: false,

@@ -63,7 +63,6 @@ function mountFile(
         size: 2048,
         fileName: 'cours.pdf',
       },
-      authToken: 'token',
       compact,
       ...extra,
     },

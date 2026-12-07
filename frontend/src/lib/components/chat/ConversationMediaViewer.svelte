@@ -34,13 +34,11 @@
     /** The key (`viewerItemKey`) of the item to open on. */
     startKey: string;
     onClose: () => void;
-    /** Non-empty once the session is authenticated; a download resolves its own live token. */
-    authToken: string;
     /** An item the caller already decrypted: shown as is, and never released here (it is theirs). */
     known?: { key: string; url: string } | null;
   }
 
-  let { items, startKey, onClose, authToken, known = null }: Props = $props();
+  let { items, startKey, onClose, known = null }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   let currentKey = $state(startKey);
@@ -77,7 +75,6 @@
       failed = null;
       return;
     }
-    if (!authToken) return;
     const ref = item.media;
     let destroyed = false;
     let acquired = false;

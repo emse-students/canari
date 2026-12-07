@@ -19,15 +19,13 @@
   interface Props {
     /** Conversation whose shared content is displayed (groupId or channel_<id>). */
     conversationId: string;
-    /** Non-empty once the session is authenticated; the download resolves its own live token. */
-    authToken: string;
     /** Loads the full aggregated shared content from the local message history. */
     loadSharedContent: (conversationId: string) => Promise<SharedContent>;
     /** The conversation's nickname scope ("Modifier les pseudos"): a sender is named in it. */
     nicknameScope?: string | null;
   }
 
-  let { conversationId, authToken, loadSharedContent, nicknameScope = null }: Props = $props();
+  let { conversationId, loadSharedContent, nicknameScope = null }: Props = $props();
 
   type Tab = 'media' | 'links' | 'files';
   let activeTab = $state<Tab>('media');
@@ -162,7 +160,6 @@
           {#each content.media.slice(0, mediaWindow) as item (item.messageId + item.media.mediaId)}
             <SharedMediaThumb
               media={item.media}
-              {authToken}
               onClick={() => (lightboxIndex = content.media.indexOf(item))}
             />
           {/each}
@@ -237,6 +234,5 @@
     items={content.media}
     startKey={viewerItemKey(content.media[lightboxIndex])}
     onClose={() => (lightboxIndex = null)}
-    {authToken}
   />
 {/if}

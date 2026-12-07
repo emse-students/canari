@@ -40,7 +40,6 @@ function makeContext(saveMessageWithOutboxEntry: () => Promise<void>) {
     conversations,
     userId: ME,
     deviceKeyB64: 'device-key',
-    authToken: 'token',
     selectedContact: CONVO,
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
@@ -49,7 +48,6 @@ function makeContext(saveMessageWithOutboxEntry: () => Promise<void>) {
       saveMessage: vi.fn().mockResolvedValue(undefined),
       saveMessageWithOutboxEntry: vi.fn(saveMessageWithOutboxEntry),
     } as never,
-    setAuthToken: vi.fn(),
     getSendError: () => '',
     setSendError: vi.fn(),
     ensureMls: vi.fn(),

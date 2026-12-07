@@ -34,7 +34,6 @@ function stubFor(extra: Partial<PostEntity>): HTMLElement {
     props: {
       post: { id: 'p1', comments: [], ...extra } as unknown as PostEntity,
       currentUserId: 'u1',
-      authToken: 'tok',
       onChange: () => {},
       onClose: () => {},
     },

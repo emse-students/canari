@@ -105,7 +105,6 @@ it('keeps the same audio element and position through a reaction on the note', a
       },
       messageReactions: reactions.of(DM),
       switchTime: 0,
-      authToken: 't',
       currentUserId: 'me',
       conversationId: DM,
       isMobile: true,

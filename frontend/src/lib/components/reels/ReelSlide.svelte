@@ -104,7 +104,6 @@
 
   interface Props {
     post: PostEntity;
-    authToken: string;
     /** The reel on screen: it plays. */
     active: boolean;
     /** The reel after the current one: its video is fetched ahead. */
@@ -158,7 +157,6 @@
 
   let {
     post,
-    authToken,
     active,
     preload,
     onLike,
@@ -676,7 +674,6 @@
                 postId={post.id}
                 media={pane.ref}
                 kind={pane.kind}
-                {authToken}
                 active={role.active}
                 preload={role.preload}
                 show={role.show}

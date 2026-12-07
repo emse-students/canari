@@ -11,7 +11,7 @@ vi.mock('./PostMedia.svelte', async () => ({
 function boxStyle(media: Record<string, unknown>): string {
   const target = document.createElement('div');
   document.body.appendChild(target);
-  const app = mount(CommentMedia, { target, props: { media: media as never, authToken: 't' } });
+  const app = mount(CommentMedia, { target, props: { media: media as never } });
   flushSync();
   const style = target.querySelector('[data-comment-media]')?.getAttribute('style') ?? '';
   unmount(app);
@@ -39,7 +39,6 @@ describe('CommentMedia viewer title', () => {
       target,
       props: {
         media: { type: 'image', mimeType: 'image/gif', mediaId: 'g1' } as never,
-        authToken: 't',
         info: { senderName: 'Ada L', sentAt: '2026-11-01T10:00:00Z' },
       },
     });

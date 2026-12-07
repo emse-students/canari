@@ -22,7 +22,6 @@
   import { listPublishedBy, type PostEntity } from '$lib/posts/api';
   import type { ProfilePublisher } from '$lib/posts/publishedBy';
   import { currentUserId } from '$lib/stores/user';
-  import { getToken } from '$lib/stores/auth';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
   import { LoaderCircle, Lock, Newspaper, TriangleAlert, WifiOff } from '@lucide/svelte';
@@ -45,7 +44,6 @@
   let loadingMore = $state(false);
   /** Why the last read failed, or null: nothing is claimed about the publisher. */
   let readFailed = $state<'transport' | 'outside' | 'answer' | null>(null);
-  let authToken = $state('');
   const userId = $derived(currentUserId() ?? '');
 
   /** Monotonic: a page that lands after the publisher changed is dropped. */
@@ -115,14 +113,6 @@
     });
   });
 
-  onMount(() => {
-    getToken()
-      .then((t) => {
-        authToken = t;
-      })
-      .catch((e: unknown) => Log.d('ProfilePostsSection', `no token for media: ${String(e)}`));
-  });
-
   /** The card was deleted by its reader (an editor of the publisher): it leaves the list. */
   function dropPost(id: string) {
     posts = posts.filter((p) => p.id !== id);
@@ -159,7 +149,7 @@
             e
           )}
       >
-        <PostCard {post} currentUserId={userId} {authToken} onDelete={() => dropPost(post.id)} />
+        <PostCard {post} currentUserId={userId} onDelete={() => dropPost(post.id)} />
         {#snippet failed(_error, reset)}
           <div
             class="border-cn-border bg-cn-surface text-text-muted flex items-center gap-3 rounded-2xl border border-dashed p-5 text-sm"

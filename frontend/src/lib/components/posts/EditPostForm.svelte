@@ -93,8 +93,6 @@
   interface Props {
     /** The post to edit. */
     post: PostEntity;
-    /** Bearer token for new image uploads and existing image decryption. */
-    authToken?: string;
     /** Called with the updated post after a successful save. */
     onSaved: (updated: PostEntity) => void;
     /**
@@ -106,7 +104,7 @@
     onCancel: () => void;
   }
 
-  let { post, authToken = '', onSaved, onQueued, onCancel }: Props = $props();
+  let { post, onSaved, onQueued, onCancel }: Props = $props();
 
   const EDIT_DRAFT_KIND = 'post-edit';
   /** The stored shape of the edit draft: the text alone (media and poll are not kept). */
@@ -257,7 +255,6 @@
   let errorMessage = $state('');
   /** A newly picked video being re-encoded on the device during a DIRECT save (decision C3). */
   const videoPreparation = new VideoPreparationState();
-  let currentAuthToken = $state(untrack(() => authToken));
   let editorField = $state<MarkdownComposerField | null>(null);
 
   /*
@@ -285,14 +282,6 @@
       Log.d('POST_EDITOR', `edit of ${post.id.slice(0, 8)} restored from the device`);
       showToast(m.local_draft_restored(), 'info');
     }
-    if (!currentAuthToken) {
-      try {
-        currentAuthToken = await getToken();
-      } catch {
-        /* retried on upload */
-      }
-    }
-
     try {
       // The post's identity is fixed: only the forms it may attach, plus the one it carries (kept as
       // is, even from before the rule - the server judges only a CHANGED form).
@@ -379,7 +368,7 @@
         videoPreparation.optionsFor(limits?.maxPlaintextBytes)
       );
       videoPreparation.finish();
-      // Read at upload time: `currentAuthToken` is a display copy and expires after 15 min.
+      // Read at upload time: the token is the one the refresh keeps live, never a copy held by the form.
       let uploadToken: string;
       try {
         uploadToken = await getToken();
@@ -634,7 +623,7 @@
               <div
                 class="group relative aspect-square w-full overflow-hidden rounded-2xl border border-black/10 shadow-sm dark:border-white/10"
               >
-                <PostMedia media={mediaItem} authToken={currentAuthToken} compact />
+                <PostMedia media={mediaItem} compact />
                 <MediaThumbRemoveButton
                   label={m.post_edit_remove_image_aria()}
                   title={m.common_delete_button()}

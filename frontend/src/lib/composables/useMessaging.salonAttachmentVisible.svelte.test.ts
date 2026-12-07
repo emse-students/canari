@@ -96,12 +96,10 @@ function makeContext(): MessagingContext {
       ],
     ]),
     userId: 'me',
-    authToken: 'copy',
     selectedContact: CHANNEL,
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
     },
-    setAuthToken: vi.fn(),
     setSendError: vi.fn(),
     log: vi.fn(),
   } as unknown as MessagingContext;

@@ -375,7 +375,10 @@
   // membership probe retried after a failure) starts following and a lost one stops it; a member is
   // asked nothing. The membership probe is warmed once per account so the BDE tiers get published.
   const adminCountsAccount = $derived(
-    !inAppBrowser && globalSession.isLoggedIn && globalSession.authToken
+    !inAppBrowser &&
+      globalSession.isLoggedIn &&
+      globalSession.userId &&
+      !globalSession.isOfflineSession
       ? globalSession.userId || null
       : null
   );
@@ -393,12 +396,12 @@
 
   // ── Push notification init ───────────────────────────────────────────────────
   $effect(() => {
-    // Wait until the session is fully established (logged in + user info + token present).
+    // Wait until the session is fully established (logged in + user info + online).
     if (
       !inAppBrowser &&
       globalSession.isLoggedIn &&
       globalSession.userId &&
-      globalSession.authToken
+      !globalSession.isOfflineSession
     ) {
       // Small delay lets the Android Activity bind to the UI before the native permission prompt.
       const timer = setTimeout(() => {

@@ -102,8 +102,6 @@
     switchTime: number;
     /** ID of the currently authenticated user, used to determine message ownership. */
     currentUserId?: string;
-    /** JWT auth token forwarded to message bubbles for media decryption. */
-    authToken: string;
     /** When true, suppresses sender names (conversation is 1-to-1). */
     isDirect?: boolean;
     /** When true, enables mobile-specific interactions in message bubbles. */
@@ -155,7 +153,6 @@
     pinnedIds = [],
     switchTime,
     currentUserId = '',
-    authToken,
     isDirect = false,
     isMobile = false,
     readWatermarks,
@@ -295,7 +292,6 @@
             {onReact}
             {currentUserId}
             shouldAnimate={messageTime(msg) > switchTime}
-            {authToken}
             {isMobile}
           />
         </div>
@@ -414,7 +410,6 @@
               {currentUserId}
               shouldAnimate={messageTime(msg) > switchTime}
               searchTerm={searchQuery}
-              {authToken}
               {isMobile}
             />
           </div>

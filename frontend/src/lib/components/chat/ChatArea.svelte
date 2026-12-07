@@ -264,8 +264,6 @@
     onEdit?: (messageId: string, text: string) => void;
     /** Callback to cancel the current reply. */
     onCancelReply?: () => void;
-    /** JWT auth token forwarded to message bubbles for media decryption. */
-    authToken?: string;
     /** Called when the user clicks the "Rejoindre la communauté" button on a channel invitation card. */
     onJoinChannel?: (channelId: string) => void;
     /**
@@ -398,7 +396,6 @@
     nicknameScope = null,
     onEdit,
     onCancelReply,
-    authToken = '',
     onJoinChannel,
     onCallBack,
     offerHistoryTo,
@@ -2599,7 +2596,6 @@
             {pinStanding}
             {pinnedIds}
             {switchTime}
-            {authToken}
             isDirect={chatView?.isDirect ?? false}
             isMobile={_isMobile}
           />

@@ -26,13 +26,6 @@
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { m } from '$lib/paraglide/messages';
 
-  interface Props {
-    /** Forwarded to the viewer's players, which download and decrypt the reels. */
-    authToken: string;
-  }
-
-  let { authToken }: Props = $props();
-
   let opening = $state(false);
   /**
    * The stream in the reader's order, and its switch - the one implementation every opener of the
@@ -103,7 +96,6 @@
 {#if stream.opened && stream.firstPage}
   <ReelViewer
     startPost={stream.firstPage[0]}
-    {authToken}
     loadPage={stream.loader}
     likerId={currentUserId() ?? undefined}
     {expandOrigin}

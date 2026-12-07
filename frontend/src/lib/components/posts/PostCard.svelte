@@ -87,8 +87,6 @@
     post: PostEntity;
     /** ID of the authenticated user, used to gate edit/delete/reaction controls. */
     currentUserId: string;
-    /** Bearer token forwarded to media URLs that require auth. */
-    authToken?: string;
     /** Called after a full list refresh is needed (e.g. after delete from the parent). */
     onRefresh?: () => void;
     /** Called immediately after the post has been deleted so the parent can remove the card. */
@@ -129,7 +127,6 @@
   let {
     post: postProp,
     currentUserId,
-    authToken = '',
     onRefresh: _onRefresh,
     onDelete,
     commentsOpen = false,
@@ -879,7 +876,6 @@
           <div class="px-4 pb-4">
             <EditPostForm
               post={localPost}
-              {authToken}
               onSaved={onPostSaved}
               onQueued={() => (editingPost = false)}
               onCancel={() => (editingPost = false)}
@@ -890,7 +886,6 @@
                poll follows it, then the action bar - one fixed order (owner, 2026-11-15). -->
           <PostContent
             post={localPost}
-            {authToken}
             {fullContent}
             likerId={currentUserId.trim() || undefined}
             attachedForms={attachedFormsView}
@@ -953,7 +948,6 @@
               {comments}
               commentCount={commentCountOf(localPost)}
               {currentUserId}
-              {authToken}
               pendingCommentIds={thread.pending}
               onLike={(id) => void thread.like(id)}
               onOpen={openCommentsSheet}
@@ -987,7 +981,6 @@
       pendingCommentIds={thread.pending}
       sendError={commentError}
       {currentUserId}
-      {authToken}
       {focusCommentId}
       autofocusComposer={sheetWrite}
       readOnly={!participates}

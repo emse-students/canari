@@ -35,7 +35,6 @@ describe('MessageBubble - a held salon text', () => {
         messageId: 'm1',
         senderId: 'u-me',
         currentUserId: 'u-me',
-        authToken: 'tok',
         content: 'hello',
         timestamp: new Date('2026-11-13T10:00:00Z'),
         isOwn: true,

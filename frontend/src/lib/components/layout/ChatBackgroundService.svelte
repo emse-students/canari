@@ -1437,10 +1437,6 @@
       conversations: globalConvs.conversations,
       userId: globalSession.userId,
       deviceKeyB64: globalSession.deviceKeyB64,
-      authToken: globalSession.authToken,
-      setAuthToken: (v: string) => {
-        globalSession.authToken = v;
-      },
       selectedContact: globalConvs.selectedContact,
       selectedNow: () => globalConvs.selectedContact,
       getSendError: () => globalConvs.sendError,

@@ -76,9 +76,8 @@ async function runPromotion(
   cb.log('[PROMOTE] Network is back - promoting the offline session.');
 
   // 1. The token. This is the only step whose failure is meaningful.
-  let token: string;
   try {
-    token = await getToken();
+    await getToken();
   } catch (err) {
     // The user is signing out: the session stays offline until the sign-out ends it. Neither an
     // expiry (a second sign-out) nor an unreachable server (it may well be reachable).
@@ -107,7 +106,6 @@ async function runPromotion(
     return;
   }
 
-  ctx.setAuthToken(token);
   ctx.setIsOfflineSession(false);
   cb.log('[PROMOTE] Access token acquired - session is online.');
 

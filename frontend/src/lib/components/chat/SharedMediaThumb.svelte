@@ -16,13 +16,11 @@
   interface Props {
     /** Encrypted media reference to decrypt and preview. */
     media: MediaRef;
-    /** Bearer token forwarded to MediaService for download + decryption. */
-    authToken: string;
     /** Called when the thumbnail is clicked (opens the gallery lightbox). */
     onClick?: () => void;
   }
 
-  let { media, authToken, onClick }: Props = $props();
+  let { media, onClick }: Props = $props();
 
   let blobUrl = $state<string | null>(null);
   /** Why the tile has no picture, typed at the throw; the viewer it opens offers the retry. */
@@ -52,7 +50,7 @@
   $effect(() => {
     const ref = media;
     // Gate on the session being authenticated; the download resolves its own live token.
-    if (!authToken || !isNear) return;
+    if (!isNear) return;
     let destroyed = false;
     let acquired = false;
     failure = null;

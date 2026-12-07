@@ -197,8 +197,6 @@
     onBeginEdit?: (messageId: string, text: string, captionOnly?: boolean) => void;
     /** ID of the authenticated user, used to highlight own reactions and gate edit/delete. */
     currentUserId?: string;
-    /** Bearer token forwarded to MediaService for downloading and decrypting attachments. */
-    authToken?: string;
     /** When true, applies the rise-in entrance animation to the bubble. */
     shouldAnimate?: boolean;
     /** When true, pulses a ring around the bubble to highlight it as the search result. */
@@ -257,7 +255,6 @@
     conversationId,
     everyoneHonoured = true,
     currentUserId = '',
-    authToken = '',
     shouldAnimate = false,
     isHighlighted = false,
     searchTerm = '',
@@ -1075,7 +1072,7 @@
   $effect(() => {
     // Empty mediaId = media still queued in the outbox (upload pending): leave blobUrl null
     // so MessageMediaRenderer shows its skeleton/spinner. Don't attempt a download (would 404).
-    if (!mediaBlobId || !authToken || !isNearViewport) return;
+    if (!mediaBlobId || !isNearViewport) return;
     // A reel message's tile downloads nothing: its viewer does, on the tap.
     if (isReelMessageRow) return;
 
@@ -1420,7 +1417,6 @@
                   {nicknameScope}
                   sentAt={timestamp}
                   {messageId}
-                  {authToken}
                   {reelPurgedAt}
                   {conversationId}
                   {everyoneHonoured}

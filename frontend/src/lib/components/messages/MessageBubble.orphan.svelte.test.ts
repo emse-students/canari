@@ -61,7 +61,6 @@ async function render(
       messageId: 'm1',
       senderId: props.isOwn ? 'u-me' : 'u-other',
       currentUserId: 'u-me',
-      authToken: 'tok',
       content: serializeEnvelope(mkMediaEnvelope(ref)),
       timestamp: new Date('2026-10-05T10:00:00Z'),
       ...props,

@@ -83,7 +83,7 @@ async function render(loadPage = vi.fn(async () => [reel('a'), reel('b'), reel('
   mounted.push(
     mount(ReelViewer, {
       target,
-      props: { startPost: reel('b'), authToken: 'tok', onClose, loadPage },
+      props: { startPost: reel('b'), onClose, loadPage },
     })
   );
   await settle();

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { PostEntity } from '$lib/posts/api';
-  import { getToken } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
   import { Log } from '$lib/utils/Log';
 
@@ -26,7 +25,6 @@
   let ReelViewer = $state<typeof import('$lib/components/reels/ReelViewer.svelte').default | null>(
     null
   );
-  let authToken = $state('');
   /**
    * The reel the loaded viewer was opened on. Never set back to `null`: the viewer's own props are
    * re-read during its teardown, and an `{#if}` does not guard that read (durable-rules, "AN `{#if}`
@@ -44,10 +42,9 @@
     if (!target) return;
     let cancelled = false;
     Log.d(tag, `opening the shared reel ${target.id.slice(0, 8)} in the viewer`);
-    void Promise.all([getToken(), import('$lib/components/reels/ReelViewer.svelte')])
-      .then(([token, mod]) => {
+    void import('$lib/components/reels/ReelViewer.svelte')
+      .then((mod) => {
         if (cancelled) return;
-        authToken = token;
         ReelViewer = mod.default;
         loadedReel = target;
       })
@@ -62,10 +59,5 @@
 </script>
 
 {#if ReelViewer && reel && loadedReel?.id === reel.id}
-  <ReelViewer
-    startPost={loadedReel ?? reel}
-    {authToken}
-    likerId={currentUserId() ?? undefined}
-    {onClose}
-  />
+  <ReelViewer startPost={loadedReel ?? reel} likerId={currentUserId() ?? undefined} {onClose} />
 {/if}

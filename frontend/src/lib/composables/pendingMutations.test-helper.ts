@@ -49,13 +49,11 @@ export function makeDevice(useMessaging: UseMessaging, storage: IndexedDbStorage
     conversations,
     userId: ME,
     deviceKeyB64: KEY,
-    authToken: 'token',
     selectedContact: '',
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
     },
     storage,
-    setAuthToken: vi.fn(),
     getSendError: () => '',
     setSendError: vi.fn(),
     ensureMls: vi.fn(),

@@ -37,7 +37,6 @@
     postId: string;
     media: PostMediaRef;
     kind: FullScreenMediaKind;
-    authToken: string;
     /** The visible media of the page on screen: a video plays, the settle is reported. */
     active: boolean;
     /** Fetched ahead of being shown. */
@@ -58,7 +57,6 @@
     postId,
     media,
     kind,
-    authToken,
     active,
     preload,
     show,
@@ -153,7 +151,7 @@
   let handedPreload: ReelPreload | null = null;
 
   $effect(() => {
-    if (!preload || active || !video || !authToken) return;
+    if (!preload || active || !video) return;
     // A long feed video is not fetched whole for a media not yet reached (`worthPreloading`).
     if (!worthPreloading(video)) return;
     const ref = video;
@@ -227,7 +225,6 @@
     <!-- A picture has no player to claim playback, so a pane fetched ahead mounts too. -->
     <PostMedia
       {media}
-      {authToken}
       galleryMode
       announceLoading={active}
       poster={posterUrl}
@@ -237,7 +234,6 @@
   {:else if kind === 'video' && active}
     <PostMedia
       {media}
-      {authToken}
       galleryMode
       minimalPlayer
       {playerSafeBottom}

@@ -104,7 +104,7 @@ function render(post: PostEntity, active = true, extra: Record<string, unknown> 
   const target = document.body.appendChild(document.createElement('div'));
   const instance = mount(ReelSlide, {
     target,
-    props: { post, authToken: 'tok', active, preload: false, ...extra },
+    props: { post, active, preload: false, ...extra },
   });
   flushSync();
   // The caption's first overflow read is answered by the observer's first callback (`watchClampOverflow`).

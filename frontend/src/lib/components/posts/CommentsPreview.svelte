@@ -27,8 +27,6 @@
     /** The server's total, replies included. */
     commentCount: number;
     currentUserId: string;
-    /** Decrypts the comment's picture. */
-    authToken?: string;
     /** Local ids of comments the server has not acknowledged: a like names the id, so it is withheld. */
     pendingCommentIds?: ReadonlySet<string>;
     /** Likes or unlikes a comment: the card's own write path, the one the thread uses. */
@@ -49,7 +47,6 @@
     comments,
     commentCount,
     currentUserId,
-    authToken = '',
     pendingCommentIds,
     onLike,
     onOpen,
@@ -120,10 +117,9 @@
               />
             </div>
           {/if}
-          {#if latest.media && authToken}
+          {#if latest.media}
             <CommentMedia
               media={latest.media}
-              {authToken}
               compact
               info={{ senderName: commentAuthorName(latest), sentAt: latest.createdAt }}
             />

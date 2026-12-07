@@ -4,7 +4,6 @@
   import CanariLinkPreviewMedia from '$lib/components/shared/CanariLinkPreviewMedia.svelte';
   import { m } from '$lib/paraglide/messages';
   import SharedReelViewer from '$lib/components/reels/SharedReelViewer.svelte';
-  import { getToken } from '$lib/stores/auth';
   import { navigateInAppFromHref } from '$lib/utils/appLinkNavigation';
   import { fetchCanariLinkPreview, type CanariLinkPreview } from '$lib/utils/canariLinkPreview';
   import { CANARI_BADGE_LABEL } from '$lib/utils/canariLinkPreviewFormat';
@@ -79,14 +78,6 @@
   let externalPreview = $state<ExternalPreviewPayload | null>(null);
   let isLoading = $state(false);
   /**
-   * Live token for decrypting a post's OWN banner image (`canariPreview.postImage`), fetched only
-   * when a preview actually carries one - most cards never do, and `getToken()` is cheap but not
-   * free. Unlike `imageUrl` (a plain public URL), this image is still ciphertext: `PostMedia`
-   * decrypts it the exact same way the post itself does in its own feed, to this same
-   * already-authenticated viewer.
-   */
-  let postImageAuthToken = $state('');
-  /**
    * `PostMedia` drags in the whole decrypt/lightbox/PDF-viewer stack (`MediaService`, the global
    * chat singleton...) - weight every OTHER link preview (external sites, forms, associations,
    * profiles, a post with no photo of its own) has no reason to pay. Loaded on demand, exactly
@@ -137,12 +128,8 @@
           if (cancelled) return;
           canariPreview = data;
           if (data?.postImage) {
-            const [token, mod] = await Promise.all([
-              getToken(),
-              import('$lib/components/posts/PostMedia.svelte'),
-            ]);
+            const mod = await import('$lib/components/posts/PostMedia.svelte');
             if (cancelled) return;
-            postImageAuthToken = token;
             PostMedia = mod.default;
           }
           return;
@@ -318,9 +305,7 @@
   );
 
   /** Whether the post preview carries its own photo, decrypted for this reader. */
-  const hasPostImage = $derived(
-    isInApp && Boolean(canariPreview?.postImage && postImageAuthToken && PostMedia)
-  );
+  const hasPostImage = $derived(isInApp && Boolean(canariPreview?.postImage && PostMedia));
 
   /** What a HERO card can put forward: a picture. Without one it stays a row. */
   const hasBanner = $derived(
@@ -461,9 +446,9 @@
 
 <!-- The hero's picture: an album's cover, a page's Open Graph picture, or a post's own photo. -->
 {#snippet banner()}
-  {#if isInApp && canariPreview?.postImage && postImageAuthToken && PostMedia}
+  {#if isInApp && canariPreview?.postImage && PostMedia}
     <div class="relative h-64 w-full">
-      <PostMedia media={canariPreview.postImage} authToken={postImageAuthToken} letterbox />
+      <PostMedia media={canariPreview.postImage} letterbox />
     </div>
   {:else}
     <img
@@ -481,7 +466,7 @@
 {#snippet postImage()}
   {#if canariPreview?.postImage && PostMedia}
     <div class="relative h-56 w-full sm:h-64">
-      <PostMedia media={canariPreview.postImage} authToken={postImageAuthToken} letterbox />
+      <PostMedia media={canariPreview.postImage} letterbox />
     </div>
   {/if}
 {/snippet}

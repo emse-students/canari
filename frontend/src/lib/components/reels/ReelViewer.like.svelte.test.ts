@@ -88,7 +88,7 @@ async function render(startPost: PostEntity, likerId?: string) {
   mounted.push(
     mount(ReelViewer, {
       target,
-      props: { startPost, authToken: 'tok', onClose: vi.fn(), loadPage: async () => [], likerId },
+      props: { startPost, onClose: vi.fn(), loadPage: async () => [], likerId },
     })
   );
   await settle();

@@ -71,7 +71,6 @@ function makeContext() {
     conversations,
     userId: ME,
     deviceKeyB64: 'device-key',
-    authToken: 'token',
     // THE SALON IS THE SELECTED CONVERSATION in every case: only where the reader is differs.
     selectedContact: SALON,
     selectedNow(this: { selectedContact: string | null }) {
@@ -81,7 +80,6 @@ function makeContext() {
       saveMessage: vi.fn().mockResolvedValue(undefined),
       saveMessages: vi.fn().mockResolvedValue(undefined),
     } as never,
-    setAuthToken: vi.fn(),
     getSendError: () => '',
     setSendError: vi.fn(),
     ensureMls: vi.fn(),

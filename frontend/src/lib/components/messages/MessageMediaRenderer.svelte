@@ -115,8 +115,6 @@
     sentAt?: Date;
     /** The message's id: a received reel's viewer keys its slide, and names a saved file, by it. */
     messageId?: string;
-    /** Bearer token the reel viewer's own download resolves; a tile fetches nothing without a tap. */
-    authToken?: string;
     /**
      * When THIS device met the reel's `410`, as its stored row records it (`mediaPurgedAt`): the
      * tile is then a tombstone across reloads without a request (RC-6).
@@ -165,7 +163,6 @@
     senderId,
     sentAt,
     messageId = '',
-    authToken = '',
     reelPurgedAt,
     onReelPurged,
     conversationId,
@@ -780,7 +777,6 @@
        No further page: a conversation's reels are not the feed's. -->
   <ReelViewer
     startPost={reelPost}
-    {authToken}
     onClose={() => (showReelViewer = false)}
     loadPage={NO_FURTHER_REELS}
     onMediaGone={reelGone}
@@ -801,7 +797,6 @@
     items={viewerItems}
     startKey={viewerStartKey}
     onClose={closeLightbox}
-    {authToken}
     known={{ key: viewerStartKey, url: blobUrl }}
   />
 {/if}
