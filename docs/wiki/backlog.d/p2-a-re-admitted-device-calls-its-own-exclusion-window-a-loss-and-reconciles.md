@@ -6,9 +6,9 @@ _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 **BUILT 2026-12-07 (draft PR, under an adversarial review), owed its two rig readings.** The design is
 [the entitlement floor](../protocols/history-reconciliation.md#the-entitlement-floor---a-span-the-device-was-not-entitled-to-is-never-a-loss-2026-12-07):
-the floor is the server instant of the admission (the Welcome's `queuedCreatedAt`), written at every
-install path and compared with another server stamp, so a `past-epoch-application` frame queued
-before it is no loss; and the asker's own `withheld` windows are left out of both state keys and
+a `past-epoch-application` frame is no loss only if the server queued it INSIDE one of the
+device's own `withheld` windows (a single admission-instant floor was refused in review: it would
+hide a genuine loss from before a removal); and those windows are left out of both state keys and
 stated on the `history_state` frame, so a withheld message stops making the keys differ on every
 connection. No migration, no clock. **READINGS OWED, on the rig: GRP-8 AND HEAL-REVOKE-5** (no
 reconciliation raised for the exclusion window, no re-ask on the next connection; a fresh device

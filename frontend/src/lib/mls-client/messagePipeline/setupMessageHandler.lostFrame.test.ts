@@ -65,8 +65,6 @@ import {
   emptyConversation,
 } from '../test/fixtures/conversationMap';
 
-import { noteEntitlementFloor } from '$lib/utils/chat/entitlementFloor';
-
 const groupId = '22222222-2222-4222-8222-222222222222';
 
 /** The exact OpenMLS wording `classifyIncomingDecryptError` keys on. */
@@ -267,27 +265,51 @@ describe('a frame from an epoch whose secrets are gone', () => {
   });
 
   /**
-   * THE ENTITLEMENT FLOOR: a past-epoch frame the server queued before this device's admission is
-   * not a loss. One at or after the floor still is.
+   * THE DEVICE'S OWN WITHHELD WINDOWS: a past-epoch frame the server queued inside one of them is
+   * not a loss. One outside every window still is - including one from before a removal.
    */
-  it('does not reconcile for a frame queued before this device was admitted, but still ACKs it', async () => {
-    noteEntitlementFloor('user-a', groupId, 5000);
+  const withWindows = (windows: Array<{ from: number; until: number | null }>) =>
+    baseDeps({
+      mlsService: createMlsServiceStub({
+        getUserGroups: vi.fn().mockResolvedValue([{ groupId, name: 'Test', isGroup: true }]),
+        getLocalGroups: vi.fn().mockReturnValue([groupId]),
+        processIncomingMessage: vi.fn().mockRejectedValue(new Error(PAST_EPOCH)),
+        getGroupWithheld: vi.fn(async () => new Map([['user-a', windows]])),
+      }),
+    });
 
-    expect(await deliver(pastEpochDeps(), [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
+  it('does not reconcile for a frame queued inside a withheld window, but still ACKs it', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
 
     expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
   });
 
-  it('still reconciles for a frame queued after the admission', async () => {
-    noteEntitlementFloor('user-a', groupId, 5000);
+  it('STILL reconciles for a frame from before a removal: the device was entitled then', async () => {
+    // Member from the start, removed at 10000, re-admitted at 20000: the only window is
+    // [10000, 20000), so a frame queued at 5000 is a genuine loss.
+    const deps = withWindows([{ from: 10000, until: 20000 }]);
 
-    expect(await deliver(pastEpochDeps(), [4, 4, 4], { queuedCreatedAt: 6000 })).toBe(true);
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 5000 })).toBe(true);
 
     expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
   });
 
-  it('still reconciles with no floor at all (a device admitted before the floor existed)', async () => {
-    expect(await deliver(pastEpochDeps(), [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
+  it('still reconciles for a frame queued after every window', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 6000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
+  });
+
+  it('still reconciles when the windows cannot be read: a failed read excuses nothing', async () => {
+    const deps = withWindows([]);
+    (deps.mlsService as never as { getGroupWithheld: ReturnType<typeof vi.fn> }).getGroupWithheld =
+      vi.fn().mockRejectedValue(new Error('boom'));
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
 
     expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
   });

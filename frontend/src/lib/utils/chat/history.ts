@@ -18,7 +18,11 @@ import {
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { ChatMessage, Conversation, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { IMlsService } from '$lib/mlsService';
-import { keepOutsideOwnWindows, readOwnWithheldWindows } from './historyEntitlement';
+import {
+  isInsideExclusion,
+  keepOutsideOwnWindows,
+  readOwnWithheldWindows,
+} from './historyEntitlement';
 import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
 import type { MlsBatchProcessResult } from '$lib/mls-client/IMlsService';
 import type { MlsDecryptSession } from '$lib/mls-client/mlsDecryptSession';
@@ -43,7 +47,6 @@ import {
   resolveMessageTimestamp,
 } from '$lib/utils/chat/messageUtils';
 import { parseServerTimestampMs } from '$lib/mls-client/incomingDelivery';
-import { isBeforeEntitlement } from '$lib/utils/chat/entitlementFloor';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
 import {
   frameFingerprint,
@@ -1164,7 +1167,7 @@ export async function replayConversationHistory(params: {
     let evictedFramesSkipped = 0;
     /**
      * Frames the server queued BEFORE this device's latest admission, unreadable by construction
-     * (`past-epoch-application`): not a loss, so they raise no reconciliation (`entitlementFloor.ts`).
+     * (`past-epoch-application`): not a loss, so they raise no reconciliation (inside the device's own windows).
      * Counted for the same reason as the two above.
      */
     let preEntitlementFramesSkipped = 0;
@@ -1989,16 +1992,23 @@ export async function replayConversationHistory(params: {
               continue;
             }
 
-            // QUEUED BEFORE THIS DEVICE WAS ADMITTED: the ratchet working, not a loss. The row is
-            // marked so the replay stops offering it, and nothing is flagged for reconciliation. A
-            // device with no floor (admitted before the floor existed) never takes this branch.
-            if (
-              kind === 'past-epoch-application' &&
-              isBeforeEntitlement(userId, id, parseServerTimestampMs(msg.timestamp))
-            ) {
-              markSeen(rowKey);
-              preEntitlementFramesSkipped++;
-              continue;
+            // QUEUED INSIDE ONE OF THIS DEVICE'S OWN WITHHELD WINDOWS (before it arrived, or while it
+            // was out): the ratchet working, not a loss. Decided on the server's own intervals, never
+            // on one instant over the whole prefix: a frame from a span the device WAS entitled to
+            // still falls through to the reconciliation below. The windows are read once per walk
+            // ({@link readOwnWindows}); unreadable ones (said by the read) decide nothing here.
+            if (kind === 'past-epoch-application') {
+              const queuedAt = parseServerTimestampMs(msg.timestamp);
+              const windows = queuedAt === undefined ? null : await readOwnWindows();
+              if (
+                queuedAt !== undefined &&
+                windows !== null &&
+                isInsideExclusion(queuedAt, windows)
+              ) {
+                markSeen(rowKey);
+                preEntitlementFramesSkipped++;
+                continue;
+              }
             }
 
             // Nothing here has read these bytes, at either moment asked. That is real loss, and a
