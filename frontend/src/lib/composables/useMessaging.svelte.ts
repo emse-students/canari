@@ -354,7 +354,7 @@ type StoredBodyVerdict =
   | { kind: 'new' }
   | { kind: 'unreadable'; id: string }
   | { kind: 'held'; id: string }
-  | { kind: 'upgrade'; row: StoredMessage; content: string };
+  | { kind: 'upgrade'; row: StoredMessage; content: string; serverTimestamp?: number };
 
 /**
  * The title a notification gives a GROUP, drawn as the list draws it: an unnamed group is titled by
@@ -2820,7 +2820,7 @@ export function useMessaging() {
     let settled: Settled = { message: newMsg, fields: null, consumed: [] };
     if (arriving) {
       const stored = await storedRowsFor(ctx, normalized, [newMsg.id]);
-      const verdict = storedBodyVerdict(stored, newMsg.id, content);
+      const verdict = storedBodyVerdict(stored, newMsg.id, content, newMsg.serverTimestamp);
       if (verdict.kind !== 'new') {
         await settleStoredBodies(
           [verdict],
@@ -3183,13 +3183,21 @@ export function useMessaging() {
   function storedBodyVerdict(
     stored: StoredRowsById | null,
     id: string,
-    content: string
+    content: string,
+    serverTimestamp?: number
   ): StoredBodyVerdict {
     if (!stored) return { kind: 'new' };
     if (stored.unreadable.has(id)) return { kind: 'unreadable', id };
     const row = stored.rows.get(id);
     if (!row) return { kind: 'new' };
-    if (shouldUpgradeMessage(row, content)) return { kind: 'upgrade', row, content };
+    if (shouldUpgradeMessage(row, content)) {
+      return {
+        kind: 'upgrade',
+        row,
+        content,
+        ...(serverTimestamp !== undefined ? { serverTimestamp } : {}),
+      };
+    }
     return { kind: 'held', id };
   }
 
@@ -3343,6 +3351,20 @@ export function useMessaging() {
         (await pendingFor(pendingDeps(ctx), normalized, [verdict.row.id])).get(verdict.row.id) ??
         [];
       const { row, content } = verdict;
+      // THE FRAME'S SERVER TIME DATES AN UNDATED PREVIEW. The iOS notification extension writes its
+      // cache entry with no `serverTimestamp`, so the stored preview is undated; copying only the
+      // row's own left it undated for good, and an undated foreign row sorts on the AUTHOR's clock
+      // and is bounded out of every read mark (`serverMarkCeiling`): the badge of that row never
+      // cleared. The in-memory upgrade already takes the arriving frame's (`mergeMessageUpgrade`).
+      const serverTimestamp = verdict.serverTimestamp ?? row.serverTimestamp;
+      if (row.serverTimestamp === undefined) {
+        console.log(
+          `[ADD_MSG] ${row.id.slice(0, 8)} was an undated preview - ` +
+            (serverTimestamp !== undefined
+              ? 'dated by the arriving frame'
+              : 'the arriving frame carries no server time either, it stays undated')
+        );
+      }
       // What waited for the row lands WITH the body, settled against the row as it was read; the
       // write below is a compare-and-set that leaves a row no longer a preview as it is
       // (`previewUpgradeOnto`), and what arrived since is settled after it (`settlePendingFor`).
@@ -3362,7 +3384,7 @@ export function useMessaging() {
         senderId: row.senderId,
         content,
         timestamp: row.timestamp,
-        ...(row.serverTimestamp !== undefined ? { serverTimestamp: row.serverTimestamp } : {}),
+        ...(serverTimestamp !== undefined ? { serverTimestamp } : {}),
         isFcmPreview: false,
         ...(settlement?.fields ? settledStoredPatch(settlement.fields) : {}),
       });
@@ -3491,7 +3513,7 @@ export function useMessaging() {
       const existingMsg = byId.get(id);
       if (settledIds.has(id)) continue;
       if (!existingMsg) {
-        const verdict = storedBodyVerdict(stored, id, pm.content);
+        const verdict = storedBodyVerdict(stored, id, pm.content, pm.serverTimestamp);
         if (verdict.kind !== 'new') {
           storedVerdicts.push(verdict);
           // Settled once in this batch: a second copy of the id meets the same verdict.

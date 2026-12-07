@@ -8116,6 +8116,35 @@ only a leader sends. Tests: `readSync.devices.test.ts` (both review cases mutati
   shell drains the durable owed marks itself, under the same task, the way the quick reply sends
   without the page. That variant is designed and not built, because only that reading tells us whether it is needed.
 
+### An undated push preview held a badge through every open (2026-12-07)
+
+**Reported (iOS `1.8.7`, exported log):** a DM badge "1" that survived opening the conversation, from one
+launch to the next; every boot's census said `1 with a badge`.
+
+**Cause, in three facts.**
+1. The iOS notification extension writes its cache entry with NO `serverTimestamp` (Android's twin does), so
+   the preview row `consumeFcmCache` stores is undated.
+2. The mark an open conversation sends is bounded by `serverMarkCeiling`: the newest server time the rows
+   HOLD, and never above what the server said. With the preview undated the newest dated row is the
+   reader's own last send, so the mark lands on that send and stops short of the peer's newer row
+   (the log showed the delivered mark equal to the peer's read of that own message, twice).
+3. The frame that later replaces the preview with the real body goes through `settleStoredBodies` when
+   memory shows nothing of the row, and that path copied the stored row's own `serverTimestamp`, never the
+   frame's. The in-memory upgrade (`mergeMessageUpgrade`) already took the frame's. So the row stayed
+   undated, and `derivedUnreadCount` (the boot derivation, durable state only) counted it at every launch.
+   Selecting the conversation zeroes the count in memory, which is why it looked fixed until the next boot.
+
+**The fix.** `storedBodyVerdict` carries the arriving frame's server time (`newMsg.serverTimestamp` for a live
+frame, `pm.serverTimestamp` for a batch) and the upgrade writes `frame ?? row`. Pinned by
+`useMessaging.catchupUpgrades.svelte.test.ts` (a stored undated preview, single and batch path; both fail
+without it). The boot census now lists the short ids of the conversations that carry a badge, so the next
+report names its conversation.
+
+**Not fixed, owed:** rows already stored undated
+([backlog](../../backlog.d/a-direct-badge-stranded-by-an-undated-preview-needs-a-repair.md)). Meanwhile a
+newer DATED row in that conversation (the peer's next message, or one the reader sends) lets the next open
+cover it. The Android entry is not affected (its cache entry carries the server time).
+
 ### A DM's unread count is derived from its read point at every load (2026-11-11)
 
 **Reported by the owner (Android `1.6.9`):** a DM whose last message was never opened showed no

@@ -1980,7 +1980,11 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         }
       }
       const census = { seeded: 0, withBadge: 0, total: 0, inactive: 0 };
-      for (const { count, source, inactive } of published.values()) {
+      // WHICH rows carry a badge, by the short id every other line uses: a census saying "1 with a
+      // badge" could not be matched to a conversation, so a stuck badge could not be traced.
+      const badged: string[] = [];
+      for (const [id, { count, source, inactive }] of published.entries()) {
+        if (count > 0) badged.push(id.slice(0, 8));
         if (inactive) census.inactive += 1;
         if (source === 'seed') census.seeded += 1;
         if (count > 0) {
@@ -1991,7 +1995,8 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       ctx.log(
         `[RESTORE] unread census: ${census.seeded} conversation(s) counted from the upgrade's local read seed, ` +
           `${census.withBadge} with a badge, ${census.total} unread in all, ` +
-          `${census.inactive} removed or pending (they take no mark) - the history replay of ` +
+          `${census.inactive} removed or pending (they take no mark)` +
+          `${badged.length > 0 ? `, badged: ${badged.join(' ')}` : ''} - the history replay of ` +
           `${published.size} conversation(s) took ${Math.round(historyWatch.visibleMs())} ms on screen` +
           `, ${Math.round(historyWatch.hiddenMs())} ms hidden`
       );
