@@ -166,6 +166,41 @@ const EPOCH_GAP_ESCALATION_MS = 30_000;
 const noMatchKpFailures = new Map<string, number>();
 
 /**
+ * The own-windows read of a group, SHARED by a burst of past-epoch frames: a re-joined device meets
+ * one such frame per historical message, and each would otherwise make its own request. One
+ * in-flight promise per group; dropped the moment it settles, so no later frame reads a stale answer
+ * (no clock, no TTL - the lifetime is the request's own).
+ */
+const ownWindowsInFlight = new Map<string, ReturnType<typeof readOwnWithheldWindows>>();
+
+function readOwnWindowsOnce(
+  groupId: string,
+  userId: string,
+  mlsService: MessageHandlerDeps['mlsService'],
+  log: (msg: string) => void
+): ReturnType<typeof readOwnWithheldWindows> {
+  const key = `${userId}|${groupId}`;
+  const held = ownWindowsInFlight.get(key);
+  if (held) {
+    log(
+      `[MLS] ${groupId.slice(0, 8)}… own windows already being read - this frame shares that read`
+    );
+    return held;
+  }
+  const read = readOwnWithheldWindows(
+    groupId,
+    userId,
+    { mlsService, log },
+    undefined,
+    'a past-epoch frame is then treated as a loss'
+  ).finally(() => {
+    ownWindowsInFlight.delete(key);
+  });
+  ownWindowsInFlight.set(key, read);
+  return read;
+}
+
+/**
  * Installs the MLS message handler.
  *
  * Simplified architecture (RFC 9420 + OpenMLS fork-resolution):
@@ -1937,13 +1972,7 @@ async function handleKnownGroup({
       // single instant over the whole prefix. Windows that cannot be read decide nothing here.
       const queuedAt = deliveryMeta?.queuedCreatedAt;
       if (typeof queuedAt === 'number' && Number.isFinite(queuedAt)) {
-        const windows = await readOwnWithheldWindows(
-          groupId,
-          userId,
-          { mlsService, log },
-          undefined,
-          'a past-epoch frame is then treated as a loss'
-        );
+        const windows = await readOwnWindowsOnce(groupId, userId, mlsService, log);
         if (windows !== null && isInsideExclusion(queuedAt, windows)) {
           log(
             `[MLS] Frame ${deliveryMeta?.queuedMessageId ?? 'without a queue id'} of ${convoKey.slice(0, 8)}… was queued at ${queuedAt}, inside this device's own withheld window - past epoch, not a loss, no reconciliation`

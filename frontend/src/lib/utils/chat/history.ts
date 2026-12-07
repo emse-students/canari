@@ -1166,8 +1166,8 @@ export async function replayConversationHistory(params: {
      */
     let evictedFramesSkipped = 0;
     /**
-     * Frames the server queued BEFORE this device's latest admission, unreadable by construction
-     * (`past-epoch-application`): not a loss, so they raise no reconciliation (inside the device's own windows).
+     * Frames the server queued inside the device's own withheld windows, unreadable by construction
+     * (`past-epoch-application`): not a loss, so they raise no reconciliation.
      * Counted for the same reason as the two above.
      */
     let preEntitlementFramesSkipped = 0;

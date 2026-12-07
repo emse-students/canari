@@ -1438,7 +1438,9 @@ device: the windows are read from the server, so a device admitted before this b
 correctly from its first frame, and its state key carries the windows from the first connection, so
 the re-ask stops at once. An OLDER answerer ignores the unknown `unentitled` field and compares over everything: the behaviour
 is exactly today's, never worse. A server that predates `withheld` gives the union gaps, as the
-receiver already does.
+receiver already does. **Against such a server a newcomer's pre-admission frames RECONCILE (logged,
+`the server predates the withheld windows`)**: the union carries no arrival span, so nothing is
+excused - the old behaviour, never worse.
 
 **No clock.** Frame stamps and windows are both the server's; termination of the re-ask is the keys agreeing, a state, not a timer.
 

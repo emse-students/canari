@@ -296,6 +296,36 @@ describe('a frame from an epoch whose secrets are gone', () => {
     expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
   });
 
+  it('excuses a frame queued inside an OPEN window (until: null)', async () => {
+    const deps = withWindows([{ from: 1000, until: null }]);
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
+  });
+
+  it('shares ONE windows read between a burst of past-epoch frames, and reads again after it settles', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const withheld = (deps.mlsService as never as { getGroupWithheld: ReturnType<typeof vi.fn> })
+      .getGroupWithheld;
+    setupMessageHandler(deps as never);
+    const onMsg = (deps.mlsService as never as { onMessage: { mock: { calls: unknown[][] } } })
+      .onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+    const frame = (n: number) =>
+      onMsg('peer-user', new Uint8Array([n]), groupId, false, undefined, false, {
+        queuedCreatedAt: 4000,
+      });
+
+    await Promise.all([frame(1), frame(2), frame(3)]);
+
+    expect(withheld).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
+
+    // The shared promise is dropped once it settles: the next frame reads afresh.
+    await frame(4);
+    expect(withheld).toHaveBeenCalledTimes(2);
+  });
+
   it('still reconciles for a frame queued after every window', async () => {
     const deps = withWindows([{ from: 0, until: 5000 }]);
 
