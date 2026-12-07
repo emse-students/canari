@@ -30,6 +30,7 @@
   import { formatFileSize } from '$lib/utils/fileSize';
   import { isPdfAttachment } from '$lib/utils/pdfThumbnail';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
+  import { isPhotoRef } from '$lib/utils/portablePicture';
   import PdfThumbnail from '$lib/components/shared/PdfThumbnail.svelte';
   import PdfViewerModal from '$lib/components/shared/PdfViewerModal.svelte';
   import AttachmentCard from '$lib/components/shared/AttachmentCard.svelte';
@@ -538,8 +539,8 @@
   }
 
   /** Saves the decrypted bytes; on Tauri an anchor download would silently do nothing. */
-  function downloadBlob(url: string, name: string) {
-    void downloadDecryptedFile(url, name);
+  function downloadBlob(url: string, name: string, photo = false) {
+    void downloadDecryptedFile(url, name, { photo });
   }
 
   /** Opens the in-app PDF reader. Bound to the whole card - header and preview alike. */
@@ -797,7 +798,11 @@
       }}
       onDownload={blobUrl
         ? () =>
-            downloadBlob(blobUrl!, media.fileName ?? (mediaType === 'image' ? 'image' : 'video'))
+            downloadBlob(
+              blobUrl!,
+              media.fileName ?? (mediaType === 'image' ? 'image' : 'video'),
+              mediaType === 'image'
+            )
         : undefined}
     >
       {#if mediaType === 'image'}
