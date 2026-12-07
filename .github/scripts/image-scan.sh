@@ -166,7 +166,17 @@ fi
 
 command -v trivy >/dev/null || { echo "::error::trivy is not on PATH"; exit 1; }
 
-targets="$(bash "$here/image-scan-targets.sh")" || exit 1
+# THE TREE THE TARGETS ARE READ FROM. Default: this checkout, i.e. what `main` would ship. The weekly
+# `deployed-images` job points it at the tree the release tag `prod-released` names (what production
+# RUNS), which is the one question the pull-request path cannot ask: a digest bump merged on `main`
+# and not yet released makes `main` clean while the estate is not. In that mode the allowlist is still
+# `main`'s (an exception we hold today), but its retirement is NOT judged: it is judged against the
+# images `main` ships, and the released ones may legitimately still carry a package it retired.
+root="${IMAGE_SCAN_ROOT:-$(cd "$here/../.." && pwd)}"
+deployed_mode=false
+[ -z "${IMAGE_SCAN_ROOT:-}" ] || deployed_mode=true
+echo "--- scanning the images read from $root (deployed mode: $deployed_mode)"
+targets="$(bash "$here/image-scan-targets.sh" "$root")" || exit 1
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -235,7 +245,14 @@ stage_context() {
 }
 
 common=(--quiet --skip-db-update --scanners vuln --severity 'HIGH,CRITICAL' --ignore-unfixed)
-root="$(cd "$here/../.." && pwd)"
+
+# THE MACHINE-READABLE VERDICT, for `deployed-image-issues.sh`. `IMAGE_SCAN_SCANNED_FILE` receives every
+# target Trivy ANSWERED about (clean or not), `IMAGE_SCAN_FINDINGS_FILE` one TSV line per finding outside
+# the allowlist (`target id package installed fixed`). A target that was not read is in neither, so an
+# outage can neither open nor close an issue.
+: "${IMAGE_SCAN_SCANNED_FILE:=}" "${IMAGE_SCAN_FINDINGS_FILE:=}"
+[ -z "$IMAGE_SCAN_SCANNED_FILE" ] || : >"$IMAGE_SCAN_SCANNED_FILE"
+[ -z "$IMAGE_SCAN_FINDINGS_FILE" ] || : >"$IMAGE_SCAN_FINDINGS_FILE"
 found=""
 unread=""
 broken=""
@@ -277,6 +294,21 @@ while IFS= read -r target; do
     3) found="$found $target" ;;
     *) unread="$unread $target"; continue ;;
   esac
+  # A TARGET IS "SCANNED" ONLY ONCE ITS FINDINGS ARE READ AS DATA TOO. With findings (rc 3) a failed JSON
+  # run or jq read leaves the target UNREAD: counting it scanned-clean would let the reporter close
+  # the issues of an image that is still vulnerable.
+  if [ "$rc" = 3 ] && [ -n "$IMAGE_SCAN_FINDINGS_FILE" ]; then
+    # A second, JSON run with the allowlist applied: the findings as data, not a table.
+    if trivy image "${common[@]}" "${src[@]}" --ignorefile "$allowlist" --exit-code 0 --format json --output "$work/findings.json" "$image" &&
+      jq -r --arg t "$target" '.Results[]?.Vulnerabilities[]? | [$t, .VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // "-")] | @tsv' "$work/findings.json" >"$work/findings.tsv"; then
+      cat "$work/findings.tsv" >>"$IMAGE_SCAN_FINDINGS_FILE"
+    else
+      echo "    could not read the findings of $target as data: it counts as UNREAD, so no issue of it is closed"
+      unread="$unread $target"
+      continue
+    fi
+  fi
+  [ -z "$IMAGE_SCAN_SCANNED_FILE" ] || printf '%s\n' "$target" >>"$IMAGE_SCAN_SCANNED_FILE"
   # The same image WITHOUT the allowlist, for the retirement check below.
   trivy image "${common[@]}" "${src[@]}" --exit-code 0 --list-all-pkgs --format json --output "$work/raw-$(printf '%s' "$target" | tr -c 'A-Za-z0-9.-' '_').json" "$image" ||
     unread="$unread $target"
@@ -310,7 +342,9 @@ done <<< "$targets"
 
 retired=0
 ids="$(allowlist_ids || true)"
-if [ -z "$ids" ]; then
+if [ "$deployed_mode" = true ]; then
+  echo "    deployed mode: the allowlist's retirement is judged on main's images, not on the released ones."
+elif [ -z "$ids" ]; then
   echo "    the allowlist is empty; nothing to retire."
 elif [ -n "$unread" ] || [ -n "$broken" ]; then
   # An image that was not read cannot say an entry is unneeded: only an ANSWER retires one.

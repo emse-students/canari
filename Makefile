@@ -344,6 +344,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/resolver-report.test.sh
 	@bash .github/scripts/tests/upstream-reachability-report.test.sh
 	@bash .github/scripts/tests/upstream-issues.test.sh
+	@bash .github/scripts/tests/deployed-image-issues.test.sh
 	@bash .github/scripts/tests/upstream-monitor-freshness.test.sh
 	@bash .github/scripts/tests/local-copy-guards.test.sh
 	@bash .github/scripts/tests/pre-commit-restage.test.sh
