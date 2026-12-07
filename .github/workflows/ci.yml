@@ -395,6 +395,10 @@ jobs:
           GARAGE_USE_SSL: 'false'
           GARAGE_REGION: garage
           GARAGE_BUCKET: boot-probe
+          # The live segments' node (media-service): the probe has ONE Garage, so the same one.
+          GARAGE_LIVE_ENDPOINT: localhost
+          GARAGE_LIVE_PORT: '9000'
+          GARAGE_LIVE_BUCKET: boot-probe
           GARAGE_ACCESS_KEY_ID: GKb007b007b007b007b007b007
           GARAGE_SECRET_ACCESS_KEY: b007b007b007b007b007b007b007b007b007b007b007b007b007b007b007b007
           JWT_SECRET: boot-probe-jwt-secret

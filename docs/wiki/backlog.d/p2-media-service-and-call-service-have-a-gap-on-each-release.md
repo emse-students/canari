@@ -83,4 +83,18 @@ concatenation against Garage itself, the one call the specs stub.
 
 **2026-12-07 - slice 3b, the legacy chunk route, built.** `upload/chunk/init`, `:id`, `:id/complete` and `DELETE :id` keep their wire contract and run on the session rows: a chunk session is a `media_upload_sessions` row with `part_bytes = 0` and its chunks are rows of `media_chunk_upload_parts` (migration `004_media_chunk_uploads.sql`, additive), each chunk an object under `upload-staging/`, so any replica takes a chunk or runs the `complete` and a restart forgets nothing; `chunks_temp`, `chunkOwners` and the `.done` memos are gone from the code; open chunk sessions are capped per member (`MEDIA_CHUNK_SESSION_MAX_OPEN`, default 8) from durable state, the other resumable caps (staged-bytes ceilings, per-IP) are not applied to them, a gap of about 800 MB of staging per member left because the current client never opens more than one ([the design](../services/media-service.md#slice-3b-the-legacy-chunk-route-built-2026-12-07)). Reading owed: [an upload over 8 MiB crosses a release](reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md).
 
+**2026-12-07 - slice 4, the live segments, built.** `LiveSegmentStore` is an S3 client; the segments
+(`live/<liveId>/<name>`) live in bucket `canari-live` on a SECOND Garage node, `garage-live`, with its
+own volumes `garage_live_meta` and `garage_live_data`, which the backup allowlist never names (the
+decided "prefix the backup excludes" cannot exist: the backup copies Garage's raw data volume, so the
+exclusion is a node, asserted by `backup-sources.test.sh`). No new secret: it reuses the media node's
+`GARAGE_*` values. The boot moves any old `live_segments` file into the node (the mount stays for it
+until slice 5) and logs `legacy volume moved into the live node: imported=N skipped=N failed=N`
+([the design](../services/media-service.md#slice-4-the-live-segments-in-their-own-object-store-built-2026-12-07)).
+**Left:** (5) the flip, which must also revisit the legacy import's boot `rm -rf .staging` (two booting replicas share that directory). Reading owed on the first release carrying it, on dev: `garage-live` healthy;
+the boot's `[LIVE_STORE] created bucket` and `imported=N skipped=0 failed=0`, then `imported=0` at the
+next deploy; no `[LIVE_STORE]` ERROR; a real live served and trimmed, the replay purge's `remaining=0`,
+and `live/` absent from the main Garage; the restic snapshot holding no `garage_live_*` volume. Garage
+itself is the one thing the specs stub.
+
 **Read on dev 2026-12-06, `1.9.0-alpha.5`, slice 3: PASS** ([sitting](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions)). A post photo went archive, single-block; a 10.7 MB chat video went ephemeral, segmented-v1, 11 parts, handed over, completed; no `[SESSIONS]` ERROR, no staging WARN. **Still owed:** the CanaReels chat-reel path, and the parts sent across a deploy.
