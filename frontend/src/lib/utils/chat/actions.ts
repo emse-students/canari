@@ -2389,7 +2389,7 @@ export async function handleHistoryRequest(params: {
   if (probe.kind === 'state') {
     // OUR key over THE ASKER'S window. Computing it over our own would compare two different
     // questions and never match, which is why `since` is stated by the asker and obeyed here.
-    const ourKey = await historyStateKeyFor(groupId, probe.since, deps);
+    const ourKey = await historyStateKeyFor(groupId, probe.since, deps, probe.unentitled);
     if (ourKey === null) {
       // A read that FAILED proves nothing about the group. Staying silent lets the requester ask
       // another member on its next edge.

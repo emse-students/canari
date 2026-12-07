@@ -98,7 +98,11 @@ function baseDeps(overrides: Record<string, unknown> = {}) {
 }
 
 /** Feeds one inbound application frame and returns what the handler answered. */
-async function deliver(deps: ReturnType<typeof baseDeps>, body: number[]): Promise<boolean> {
+async function deliver(
+  deps: ReturnType<typeof baseDeps>,
+  body: number[],
+  meta?: { queuedCreatedAt?: number; queuedMessageId?: string }
+): Promise<boolean> {
   setupMessageHandler(deps as never);
   const onMsg = (deps.mlsService as never as { onMessage: { mock: { calls: unknown[][] } } })
     .onMessage.mock.calls[0][0] as (
@@ -107,9 +111,10 @@ async function deliver(deps: ReturnType<typeof baseDeps>, body: number[]): Promi
     c?: string,
     d?: boolean,
     e?: Uint8Array,
-    f?: boolean
+    f?: boolean,
+    g?: unknown
   ) => Promise<boolean>;
-  return onMsg('peer-user', new Uint8Array(body), groupId, false, undefined, false);
+  return onMsg('peer-user', new Uint8Array(body), groupId, false, undefined, false, meta);
 }
 
 /**
@@ -257,6 +262,86 @@ describe('a frame from an epoch whose secrets are gone', () => {
       groupId,
       expect.any(Function)
     );
+  });
+
+  /**
+   * THE DEVICE'S OWN WITHHELD WINDOWS: a past-epoch frame the server queued inside one of them is
+   * not a loss. One outside every window still is - including one from before a removal.
+   */
+  const withWindows = (windows: Array<{ from: number; until: number | null }>) =>
+    baseDeps({
+      mlsService: createMlsServiceStub({
+        getUserGroups: vi.fn().mockResolvedValue([{ groupId, name: 'Test', isGroup: true }]),
+        getLocalGroups: vi.fn().mockReturnValue([groupId]),
+        processIncomingMessage: vi.fn().mockRejectedValue(new Error(PAST_EPOCH)),
+        getGroupWithheld: vi.fn(async () => new Map([['user-a', windows]])),
+      }),
+    });
+
+  it('does not reconcile for a frame queued inside a withheld window, but still ACKs it', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
+  });
+
+  it('STILL reconciles for a frame from before a removal: the device was entitled then', async () => {
+    // Member from the start, removed at 10000, re-admitted at 20000: the only window is
+    // [10000, 20000), so a frame queued at 5000 is a genuine loss.
+    const deps = withWindows([{ from: 10000, until: 20000 }]);
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 5000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
+  });
+
+  it('excuses a frame queued inside an OPEN window (until: null)', async () => {
+    const deps = withWindows([{ from: 1000, until: null }]);
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
+  });
+
+  it('shares ONE windows read between a burst of past-epoch frames, and reads again after it settles', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const withheld = (deps.mlsService as never as { getGroupWithheld: ReturnType<typeof vi.fn> })
+      .getGroupWithheld;
+    setupMessageHandler(deps as never);
+    const onMsg = (deps.mlsService as never as { onMessage: { mock: { calls: unknown[][] } } })
+      .onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+    const frame = (n: number) =>
+      onMsg('peer-user', new Uint8Array([n]), groupId, false, undefined, false, {
+        queuedCreatedAt: 4000,
+      });
+
+    await Promise.all([frame(1), frame(2), frame(3)]);
+
+    expect(withheld).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
+
+    // The shared promise is dropped once it settles: the next frame reads afresh.
+    await frame(4);
+    expect(withheld).toHaveBeenCalledTimes(2);
+  });
+
+  it('still reconciles for a frame queued after every window', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 6000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
+  });
+
+  it('still reconciles when the windows cannot be read: a failed read excuses nothing', async () => {
+    const deps = withWindows([]);
+    (deps.mlsService as never as { getGroupWithheld: ReturnType<typeof vi.fn> }).getGroupWithheld =
+      vi.fn().mockRejectedValue(new Error('boom'));
+
+    expect(await deliver(deps, [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
   });
 
   it('never re-adds: the group is healthy, only this one frame is unreadable', async () => {

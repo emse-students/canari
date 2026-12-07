@@ -4,9 +4,19 @@ target: 1.9.0
 
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
-Not built (queued by the user on 2026-10-10: designed in the wiki first, then built under an adversarial review): an ENTITLEMENT FLOOR per group at every entitlement START (re-admission AND a fresh device after
-a revocation wipe), keyed on the stream position or a surfaced frame epoch. Confirm with GRP-8 AND
-HEAL-REVOKE-5. Never read "no fingerprint repeats across runs" as "new messages". **The policy question
+**BUILT 2026-12-07 (draft PR, under an adversarial review), owed its two rig readings.** The design is
+[the entitlement floor](../protocols/history-reconciliation.md#the-entitlement-floor---a-span-the-device-was-not-entitled-to-is-never-a-loss-2026-12-07):
+a `past-epoch-application` frame is no loss only if the server queued it INSIDE one of the
+device's own `withheld` windows (a single admission-instant floor was refused in review: it would
+hide a genuine loss from before a removal); and those windows are left out of both state keys and
+stated on the `history_state` frame, so a withheld message stops making the keys differ on every
+connection. No migration, no clock. **READINGS OWED, on the rig: GRP-8 AND HEAL-REVOKE-5** (no
+reconciliation raised for the exclusion window, no re-ask on the next connection; a fresh device
+after a revocation wipe reconciles for none of its pre-admission frames). Never read "no fingerprint
+repeats across runs" as "new messages". Delete this entry when both readings pass.
+
+(The original brief, kept until then: an ENTITLEMENT FLOOR per group at every entitlement START,
+re-admission AND a fresh device after a revocation wipe.) **The policy question
 is DECIDED (user, 2026-10-14): a Remove holds**, and answering peers now withhold every member's
 window - so a withheld message is re-asked on every connection until this floor exists; the server
 side of it, membership intervals, is migration `030`

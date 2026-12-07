@@ -60,6 +60,7 @@ import { retryOverheardPull } from '$lib/utils/chat/historyDiffAnswer';
 import { takeOwedPulls } from '$lib/utils/chat/historyOverheardPull';
 import { noteJoinSolicited, startHistoryAskSession } from '$lib/utils/chat/historyAddressing';
 import { noteRegisterOwed } from '$lib/utils/chat/registerOwed';
+import { isInsideExclusion, readOwnWithheldWindows } from '$lib/utils/chat/historyEntitlement';
 import { forgetBackgroundJoin, takeBackgroundJoined } from '$lib/utils/chat/backgroundJoins';
 import {
   hasHistoryFrameBeenConsumed,
@@ -163,6 +164,41 @@ const EPOCH_GAP_ESCALATION_MS = 30_000;
 
 /** Per-terminal-group NoMatchingKeyPackage failure counter, used for escalation. */
 const noMatchKpFailures = new Map<string, number>();
+
+/**
+ * The own-windows read of a group, SHARED by a burst of past-epoch frames: a re-joined device meets
+ * one such frame per historical message, and each would otherwise make its own request. One
+ * in-flight promise per group; dropped the moment it settles, so no later frame reads a stale answer
+ * (no clock, no TTL - the lifetime is the request's own).
+ */
+const ownWindowsInFlight = new Map<string, ReturnType<typeof readOwnWithheldWindows>>();
+
+function readOwnWindowsOnce(
+  groupId: string,
+  userId: string,
+  mlsService: MessageHandlerDeps['mlsService'],
+  log: (msg: string) => void
+): ReturnType<typeof readOwnWithheldWindows> {
+  const key = `${userId}|${groupId}`;
+  const held = ownWindowsInFlight.get(key);
+  if (held) {
+    log(
+      `[MLS] ${groupId.slice(0, 8)}… own windows already being read - this frame shares that read`
+    );
+    return held;
+  }
+  const read = readOwnWithheldWindows(
+    groupId,
+    userId,
+    { mlsService, log },
+    undefined,
+    'a past-epoch frame is then treated as a loss'
+  ).finally(() => {
+    ownWindowsInFlight.delete(key);
+  });
+  ownWindowsInFlight.set(key, read);
+  return read;
+}
 
 /**
  * Installs the MLS message handler.
@@ -1930,6 +1966,20 @@ async function handleKnownGroup({
     // handshake printed the same line and this whole ladder was unreachable from a value saying
     // nothing had failed (measured on prod 2026-08-11, HEAL-W2).
     if (kind === 'past-epoch-application') {
+      // QUEUED INSIDE ONE OF THIS DEVICE'S OWN WITHHELD WINDOWS (the span before it arrived, or a
+      // gap while it was out): not a loss, the device was not a member then. A frame from a span it
+      // WAS entitled to still reconciles - the windows are the server's own intervals, never a
+      // single instant over the whole prefix. Windows that cannot be read decide nothing here.
+      const queuedAt = deliveryMeta?.queuedCreatedAt;
+      if (typeof queuedAt === 'number' && Number.isFinite(queuedAt)) {
+        const windows = await readOwnWindowsOnce(groupId, userId, mlsService, log);
+        if (windows !== null && isInsideExclusion(queuedAt, windows)) {
+          log(
+            `[MLS] Frame ${deliveryMeta?.queuedMessageId ?? 'without a queue id'} of ${convoKey.slice(0, 8)}… was queued at ${queuedAt}, inside this device's own withheld window - past epoch, not a loss, no reconciliation`
+          );
+          return true;
+        }
+      }
       handleUnreadableFrame(
         'past epoch application frame',
         'sent in an epoch whose secrets this device no longer holds - most likely before it re-joined'

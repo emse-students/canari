@@ -254,6 +254,39 @@ describe('handleHistoryRequest - the state key', () => {
     expectSilence();
   });
 
+  /**
+   * THE ENTITLEMENT FLOOR: an asker that states the spans it was not entitled to is compared over
+   * what it could ever hold - what the responder withholds from it no longer makes the keys differ.
+   */
+  describe('the spans the requester was not entitled to', () => {
+    const windows = [{ from: at('2026-01-01T12:00:00Z'), until: at('2026-01-02T12:00:00Z') }];
+
+    it('agrees, and says NOTHING, when the only difference sits inside a stated window', async () => {
+      noteProbeReceived(GROUP, REQUESTER, {
+        kind: 'state',
+        key: await historyStateKey([rowOf(rows[0])], 0, windows),
+        since: 0,
+        unentitled: windows,
+      });
+
+      await handleHistoryRequest(baseParams({ storage: storageWith(rows) }));
+
+      expectSilence();
+    });
+
+    it('still asks for a digest when the same keys are posted WITHOUT the window stated', async () => {
+      noteProbeReceived(GROUP, REQUESTER, {
+        kind: 'state',
+        key: await historyStateKey([rowOf(rows[0])], 0, windows),
+        since: 0,
+      });
+
+      await handleHistoryRequest(baseParams({ storage: storageWith(rows) }));
+
+      expect(sendHistoryDigestRequest).toHaveBeenCalled();
+    });
+  });
+
   it('asks the requester to describe itself when the keys differ', async () => {
     await postKey([rows[0]]);
     await handleHistoryRequest(baseParams({ storage: storageWith(rows) }));

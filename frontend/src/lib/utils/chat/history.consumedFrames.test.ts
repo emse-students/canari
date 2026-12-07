@@ -197,9 +197,12 @@ describe('a frame the archive replay consumed', () => {
   const replayPage = async (
     rows: Array<{ id: string; sender_id: string; content: string; timestamp: string }>,
     results: Array<{ ok: boolean; plaintext?: null; error?: string }>,
-    log: (line: string) => void = () => undefined
+    log: (line: string) => void = () => undefined,
+    windows: Array<{ from: number; until: number | null }> = []
   ) => {
     const mlsService = createMlsServiceStub({
+      // As the server answers: the account is counted, with these windows withheld.
+      getGroupWithheld: vi.fn(async () => new Map([[USER.toLowerCase(), windows]])),
       getLocalGroups: vi.fn().mockReturnValue([GROUP]),
       createDecryptSession: vi.fn().mockResolvedValue({
         decryptPage: vi.fn().mockResolvedValue(results),
@@ -473,6 +476,72 @@ describe('a frame the archive replay consumed', () => {
       expect(accusations).toHaveLength(1);
       expect(accusations[0]).toContain('secret-reuse');
       warn.mockRestore();
+    });
+
+    /**
+     * THE DEVICE'S OWN WITHHELD WINDOWS (docs/wiki/protocols/history-reconciliation.md): a
+     * `past-epoch-application` frame the server queued INSIDE one of them is the ratchet working,
+     * not a loss. One outside every window still is, whatever came before it.
+     */
+    describe('with withheld windows', () => {
+      const FIRST = 1786655250946;
+      /** The server stamps rows in ISO, which is what the replay compares with the windows. */
+      const isoRows = (n: number) =>
+        rowsOf(n).map((r, i) => ({ ...r, timestamp: new Date(FIRST + i).toISOString() }));
+
+      it('does not count a frame queued inside a window as a loss, and raises no reconciliation', async () => {
+        const log = vi.fn();
+
+        await replayPage(isoRows(3), Array(3).fill({ ok: false, error: pastEpoch }), log, [
+          { from: 0, until: FIRST + 3 },
+        ]);
+
+        const lines = log.mock.calls.map(([l]) => String(l));
+        expect(lines.some((l) => l.includes('frame(s) it can never read'))).toBe(false);
+        expect(lines.some((l) => l.includes('predate this device'))).toBe(true);
+        expect(vi.mocked(escalateReconciliation)).not.toHaveBeenCalled();
+        // The row is marked, so the replay stops offering it.
+        expect(hasHistoryFrameBeenConsumed(USER, GROUP, `${FIRST}-0`)).toBe(true);
+      });
+
+      it('STILL counts a frame from before a removal as a loss: the device was entitled then', async () => {
+        // Member from the start, removed at FIRST + 10, re-admitted at FIRST + 20: its only window is
+        // [FIRST + 10, FIRST + 20). Rows 0-2 were queued while it WAS a member - a genuine loss.
+        const log = vi.fn();
+
+        await replayPage(isoRows(3), Array(3).fill({ ok: false, error: pastEpoch }), log, [
+          { from: FIRST + 10, until: FIRST + 20 },
+        ]);
+
+        const summary = String(
+          log.mock.calls.map(([l]) => String(l)).find((l) => l.includes('[HISTORY]'))
+        );
+        expect(summary).toContain('holds 3 frame(s) it can never read');
+      });
+
+      it('counts only the frames outside the window when a window covers part of the page', async () => {
+        const log = vi.fn();
+
+        await replayPage(isoRows(3), Array(3).fill({ ok: false, error: pastEpoch }), log, [
+          { from: FIRST, until: FIRST + 1 },
+        ]);
+
+        const summary = String(
+          log.mock.calls.map(([l]) => String(l)).find((l) => l.includes('[HISTORY]'))
+        );
+        expect(summary).toContain('holds 2 frame(s) it can never read');
+      });
+
+      it('never excuses a secret-reuse frame, whatever its time', async () => {
+        const log = vi.fn();
+
+        await replayPage(isoRows(1), [{ ok: false, error: secretReuse }], log, [
+          { from: 0, until: null },
+        ]);
+
+        const lines = log.mock.calls.map(([l]) => String(l));
+        expect(lines.some((l) => l.includes('holds 1 frame(s) it can never read'))).toBe(true);
+      });
     });
 
     it('counts the real loss into the same total, because the summary claims to hold it too', async () => {
