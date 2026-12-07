@@ -885,3 +885,18 @@ describe('withUndatedRowsRead: a reading covers a foreign row with no server tim
     expect(withUndatedRowsRead(once, ME, 2500)).toBe(once);
   });
 });
+
+describe('a watermark covers a row that arrives later below it', () => {
+  it('holds for the mark and for the local seed alike: both are watermarks', () => {
+    // The mark at 3000 was taken before a catch-up row dated 2500 arrived: it is covered, not counted.
+    const late = msg('late', 2500, PEER, { serverTimestamp: 2500 });
+    expect(isUnreadForUser(late, 0, 3000)).toBe(false);
+    // The seed reads through the same point (`countingReadPoint`), so it has the same property.
+    const c = { messages: [late], localReadSeed: 3000 };
+    expect(derivedUnreadCount(c, ME)).toBe(0);
+    // Above the point it still counts.
+    expect(
+      derivedUnreadCount({ ...c, messages: [msg('n', 3500, PEER, { serverTimestamp: 3500 })] }, ME)
+    ).toBe(1);
+  });
+});

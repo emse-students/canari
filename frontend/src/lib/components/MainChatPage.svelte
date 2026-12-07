@@ -953,11 +953,8 @@
             `${covered.localReadSeed}, unread ${convo.unreadCount ?? 0} -> ${covered.unreadCount ?? 0}`
         );
         untrack(() => {
-          const fresh = convs.conversations.get(currentSelection);
-          if (!fresh) return;
-          const next = withUndatedRowsRead(fresh, meNorm, serverTimeSeen(session.userId));
-          if (next === fresh) return;
-          convs.conversations.set(currentSelection, next);
+          if (!convs.conversations.has(currentSelection)) return;
+          convs.conversations.set(currentSelection, covered);
           void convs.saveConversation(currentSelection, convCtx());
         });
       }
