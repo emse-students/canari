@@ -1,4 +1,4 @@
-## P2 - rows before ratchet: the Tauri resume's live-ahead persist bypasses both holds (review of #3851, 2026-11-19)
+## Reading owed - rows before ratchet: the Tauri resume's live-ahead persist bypasses both holds (review of #3851, 2026-11-19)
 
 target: 1.9.0
 

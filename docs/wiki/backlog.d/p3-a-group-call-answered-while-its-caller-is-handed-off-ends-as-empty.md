@@ -13,6 +13,6 @@ call is unaffected: its callee waits for `PeerReady`. What would close it: the c
 when the server closed a socket right after a `Joined` that carried a hand-off (a flag on that
 `Joined`), instead of on the 1 s rung, which shortens the window to the take-out-to-SIGTERM gap;
 closing it whole needs the answered-into-empty check to wait out a caller whose room is being
-handed off - a frontend change, held while #4470 owns `CallService.ts`.
+handed off - a frontend change in `CallService.ts` (#4470, which owned that file, has merged).
 The test that would lift it: a `CallService.p2p` case where a hand-off `Joined` then a Close re-join
 with no delay.
