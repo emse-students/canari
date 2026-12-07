@@ -1481,6 +1481,35 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       expect(deps.conversations.get(joined)?.lastMessageAt).toBe(ADMITTED_AT);
     });
 
+    // SEALED NAMES, SLICE C: a group is never labelled by the server or the sender. A re-Welcome (a
+    // re-add, a repair) into a group whose row holds the members' name keeps it, whatever the
+    // server's row says; a new row is labelled by its id, never by the sender (2026-09-08).
+    it('a re-Welcome keeps the name its row holds; a new group row is labelled by its id', async () => {
+      const dated = Date.UTC(2026, 10, 17);
+      const { deps } = await deliverWelcome(
+        { name: 'Stale server name', isGroup: true },
+        { queuedCreatedAt: ADMITTED_AT },
+        {
+          conversations: createTestConversations([
+            [
+              joined,
+              emptyConversation(joined, {
+                lifecycle: 'pending',
+                conversationType: 'group',
+                name: 'Les ROOTz',
+                nameAt: dated,
+              }),
+            ],
+          ]),
+        }
+      );
+      expect(deps.conversations.get(joined)).toMatchObject({ name: 'Les ROOTz', nameAt: dated });
+
+      const fresh = await deliverWelcome({ isGroup: true }, { queuedCreatedAt: ADMITTED_AT });
+      expect(fresh.deps.conversations.get(joined)?.name).toBe(joined);
+      expect(fresh.deps.conversations.get(joined)?.name).not.toBe('peer-user');
+    });
+
     it('a Welcome with no server time leaves no seed, and says so at warn', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       restores.push(() => warn.mockRestore());
@@ -1514,13 +1543,15 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     }
 
     it('the redelivered Welcome writes the row from the server row and announces it', async () => {
+      // An OLDER server's row still carrying a name: never read for a group (sealed names, slice C).
       const { deps, mls, onMsg } = heldWithoutRow({ name: 'Equipe', isGroup: true });
 
       expect(await onMsg('peer', new Uint8Array([1]), bgGroup, true, undefined)).toBe(true);
 
       expect(mls.processWelcome).not.toHaveBeenCalled();
       const row = deps.conversations.get(bgGroup);
-      expect(row).toMatchObject({ id: bgGroup, name: 'Equipe', lifecycle: 'active' });
+      // Labelled by its id: the placeholder the list draws by its members until a member names it.
+      expect(row).toMatchObject({ id: bgGroup, name: bgGroup, lifecycle: 'active' });
       expect(row?.conversationType).toBe('group');
       expect(deps.saveConversation).toHaveBeenCalledWith(bgGroup);
       // The frames refused for lack of this row are what the announcement re-fetches.
@@ -1878,7 +1909,11 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
 
       await onMsg('peer', new Uint8Array([1]), keyGroup, true, undefined);
 
-      expect(deps.conversations.get(keyGroup)).toMatchObject({ name: 'Equipe' });
+      // A row is written; a group's label is its id, never the server's name (sealed names, slice C).
+      expect(deps.conversations.get(keyGroup)).toMatchObject({
+        name: keyGroup,
+        conversationType: 'group',
+      });
     });
   });
 

@@ -732,56 +732,63 @@ rollback can go below it (so no server older than the removal can meet a client 
 it). Then delete the constant, its list entry and the
 test's expectation.
 
-### Removal with step 3 of sealed names, behind the floor - a group invite link with no name in its fragment (2026-11-21)
+### REMOVED with sealed names slice C - a group invite link with no name in its fragment (2026-11-21, removed 2026-12-06)
 
-- **The shim.** A group invite card (`/g/join/<token>`, the in-chat card of a pasted link) reads the
-  group's name from the link's `#fragment` (`readInviteNameFragment`,
-  `frontend/src/lib/mls/groupInviteName.ts`). A link minted by a build older than this one carries
-  none, so `inviteCardName` reads the server's `groupName` from `GET mls/group-invites/:token` instead,
-  logged `[LEGACY] group invite link carries no name` with its shape, never the name.
-- **Why it stands.** Every link shared before this build, and every link a floor build still mints.
-- **Removal condition.** Step 3 of [sealed-names](protocols/sealed-names.md) - the server stops
-  knowing group names, behind `minClientVersion` at the stable carrying step 2 (`1.7.2`) - also stops
-  the preview answering `groupName`; the server branch goes in the same pull request. **Accepted
-  then:** a link minted before this build shows "a group" until it is re-shared. The `[LEGACY]` count
-  is read first, so the cost is measured before it is paid.
+The card of a `/g/join/<token>` link read the server's `groupName` when the link carried no name in
+its `#fragment` (a link minted before `1.7.3`). Slice C of [sealed-names](protocols/sealed-names.md)
+removed both halves in one pull request: the preview answers no name, and `inviteCardName` reads
+the fragment alone. **Accepted:** a link minted before `1.7.3`, or for a group no frame has named,
+shows "a group" until it is re-shared. The client's `[LEGACY]` line it would have been measured by
+was a WebView debug line no estate collects, so the cost was not counted before it was paid; the
+floor (`1.8.6`, 2026-12-06) is three releases past the build that started writing the fragment.
 
-### Removal once `minClientVersion` passes `1.8.6` - the server still accepting and serving a group's name (2026-12-01)
+### REMOVED with sealed names slice C - the server accepting and serving a group's name (2026-12-01, removed 2026-12-06)
 
-- **What.** Since sealed names step 3 part 2 ([sealed-names](protocols/sealed-names.md#step-3-part-2---built-2026-12-01-this-build-never-tells-the-server-a-groups-name)),
-  this build sends no `name` when it creates a group and no `PATCH mls/groups/:groupId` when it
-  renames one. The server is UNCHANGED: it still stores a name a build up to `1.8.5` sends (create,
-  rename, and that build's owed-copy re-write), and still answers `dm_groups.name` in the group list,
-  the group row, the invite preview, the push `groupName` and the join-ask push - because a `1.8.5`
-  dead-app push titles a named group from `groupName` alone, and its undated rows read the list.
-- **The client's shape at rest.** A row an older build saved may hold `nameSync.serverCopy` (a copy
-  it still owed). This build drops the half on read, said once per process at INFO
-  (`[LEGACY] stored nameSync owes a server copy of a group name`, `noteLegacyServerCopyDropped` in
-  `groupName.ts`), and the row's next save removes it. Not retired by a floor (it is AT REST); it is
-  inert, and the branch goes when the line has been silent on production for a week.
-- **Accepted meanwhile (owner's order: build now, ship in `1.8.6`).** Principle 1 of
-  [Nos principes](../principes.md) ranks first, so the server stops learning new names now, at these
-  costs, each until the device updates (a `1.8.6` device titles a killed app's notification from its
-  own copy, slice B):
-  - a NEW named group has no name on the server: a killed app's notification on a build below
-    `1.8.6` titles it by the members' first names, never its name;
-  - a group renamed by a `1.8.6` device keeps its OLD name in the server's list and push: a build
-    below `1.8.6` titles its killed-app notification by that old name, and its rare undated row may
-    show it;
-  - the join-request push composes its text from the server's name, so for a group a `1.8.6` device
-    created it ends in "la conversation" on every build, until slice C composes it on the device;
-  - a `1.8.3`-`1.8.5` newcomer admitted through the register answer (the sealed history bundle, no
-    join push) cannot learn a new group's name from it - only `1.8.6` reads the name there - and
-    shows the group by its members until the next rename. Unreachable by a fix: the reader is the
-    older build.
-- **Removal condition.** The floor `1.8.6` on both estates AND the native device-held name copy
-  (slice B of the backlog entry) shipped: then slice C - the create route refuses a group `name`,
-  the rename route goes, the list, the row, the invite preview and both pushes stop naming a group -
-  and slice D, the HELD migration nulling `dm_groups.name` for groups (`"isGroup" = true` only: a
-  DM's row holds its canonical `self::peer` key there, which is no name).
-- **Measured by.** `[CREATE_GROUP]` lines with `isGroup=true` and a non-zero `nameBytes=`, and every
-  `[RENAME_GROUP]` line, in chat-delivery's log fall to zero as devices update; read them before
-  slice C.
+Slice C ([sealed-names](protocols/sealed-names.md#slice-c---built-2026-12-06-the-server-knows-no-groups-name))
+was gated on the floor `1.8.6` on both estates (read 2026-12-06) and the native device-held name copy
+(slice B, shipped in `1.8.6`): `POST mls/groups` refuses a group `name` (400 `GROUP_NAME_REFUSED`),
+`PATCH mls/groups/:groupId` is gone, and the list, the group row, the invite preview, the message
+push (`groupName: ''`) and the join-request push name no group. **Every build the floor admits** sends
+no name and no rename, and titles a killed app's group push from its own copy. A group's `name` is
+served as the EMPTY STRING, never `null`: a build from `1.8.6` to `1.9.0-alpha.6` labels a joined
+group `str(name) ?? senderNorm`, and a `null` named it after its sender; `''` makes it draw the group
+by its members. What the earlier entry accepted for builds below `1.8.6` is now moot: the
+floor refuses them. The column still holds what older builds wrote, until slice D's held migration.
+
+- **What stays at rest, unchanged.** A row an older build saved may hold `nameSync.serverCopy`; this
+  build drops the half on read (`[LEGACY] stored nameSync owes a server copy of a group name`,
+  `noteLegacyServerCopyDropped` in `groupName.ts`). Inert; the branch goes when the line has been
+  silent on production for a week.
+- **Accepted (decision taken here, reversible):** the step-2 one-time RESTATEMENT of a group named
+  before names were dated read the server's list to tell a chosen name from a placeholder. With the
+  list silent it is over. One member device per group sufficed, and any device on `1.7.2` or later
+  ran it at its first sweep; a device dormant on an older build updates straight to this one and
+  restates nothing (never measured: frames are opaque to the server). A group no member device
+  restated keeps its undated name on each device, puts no name in its invite links, and hands none
+  to a newcomer until its next rename. A row a build up to `1.8.5` labelled by a push's SENDER keeps
+  that label on a device updating straight from such a build, until the group's next rename.
+- **Accepted until the floor passes the stable carrying slice C:** on a build from `1.8.6` to
+  `1.9.0-alpha.6`, a re-Welcome (a re-add, a welcome-request repair) into a group whose row holds a
+  dated name writes the served `''` over it - the group is drawn by its members until its next
+  rename. This build's Welcome keeps the row's name; raising the floor to it ends the cost.
+- **Measured by.** `[CREATE_GROUP] ... REFUSED a group name stated` in chat-delivery's log: zero is
+  expected (a build the floor admits never sends one); any line is a forged call or a bug of ours.
+
+### Removal once `minClientVersion` passes the stable carrying sealed names slice C - a group push title from a `groupName` the push carries (2026-12-06, dated 2027-01-15)
+
+- **What.** The three native group titles (`groupTitle` in `CanariFirebaseMessagingService.kt` and
+  `canari_NSE/NotificationService.swift`, `CanariGroupTitle` in `canari_push.mm`) take, after the name
+  the device holds, a `groupName` the push still carries, logged `[LEGACY]` once per process per
+  group; the join-request composers (`heldGroupName`, `CanariHeldGroupName`) take a `contentArg`
+  likewise. A server with slice C sends none (`groupName: ''`, no `contentArg`), so the branches serve
+  only a build talking to an estate that does not run slice C yet: production until the stable
+  carrying it deploys.
+- **Removal condition.** Both estates serve slice C, `minClientVersion` on both estates passes the
+  stable carrying it, and no sooner than 2027-01-15. Then drop the `serverName` argument and branch
+  of the three titles, and the `contentArg` fallback of the join-request body. The push keeps
+  `groupName: ''` while a build the floor admits still reads the key; it goes with that floor.
+- **Measured by.** The native `[GROUP_LABEL] ... [LEGACY] titled by the name the push carried` lines
+  (Android logcat, the iPhone's syslog) fall silent once production serves slice C.
 
 ### Removal once `minClientVersion` passes the release carrying "Mes notes" - a self group kept from a build that does not know it (2026-11-22)
 

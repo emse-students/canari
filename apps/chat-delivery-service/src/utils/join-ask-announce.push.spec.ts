@@ -55,6 +55,7 @@ function fakeManager(w: World) {
       w.seats.find((s) => matches(s, where)) ?? null,
     find: async ({ where }: { where: Partial<Seat> }) => w.seats.filter((s) => matches(s, where)),
   };
+  // The column may still hold a name a build up to 1.8.5 wrote (slice D nulls it): never read.
   const groupRepo = { findOne: async () => ({ name: 'Club photo', isGroup: true }) };
   return {
     getRepository: (entity: unknown) => (entity === GroupMember ? memberRepo : groupRepo),
@@ -118,15 +119,17 @@ describe('pushJoinAsk', () => {
       Record<string, string>,
     ];
     expect(title).toBe('Carol Dupont');
-    expect(body).toBe('Carol Dupont veut rejoindre Club photo');
+    // NO GROUP NAME (sealed names, slice C): the device names the conversation from its own copy.
+    expect(body).toBe('Carol Dupont veut rejoindre la conversation');
     expect(data).toMatchObject({
       type: 'social',
       contentKey: JOIN_ASK_CONTENT_KEY,
       actorName: 'Carol Dupont',
-      contentArg: 'Club photo',
       groupId: GROUP,
       deepLink: `fr.emse.canari://chat/${GROUP}`,
     });
+    expect(data).not.toHaveProperty('contentArg');
+    expect(JSON.stringify([title, body, data])).not.toContain('Club photo');
   });
 
   it('never pushes the joiner, nor a seat that itself awaits a member', async () => {
@@ -251,6 +254,6 @@ describe('pushJoinAsk', () => {
     ];
     expect(data.actorName).toBe('');
     expect(title).not.toContain('carol');
-    expect(body).toBe("Quelqu'un veut rejoindre Club photo");
+    expect(body).toBe("Quelqu'un veut rejoindre la conversation");
   });
 });

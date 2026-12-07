@@ -82,7 +82,27 @@ describe('GroupsController.getGroup - the two epochs travel with the row', () =>
     const got = await controller.getGroup('g-1');
 
     expect(got).not.toHaveProperty('createdBy');
-    expect(got).toMatchObject({ groupId: 'g-1', name: 'Amis' });
+    expect(got).toMatchObject({ groupId: 'g-1', isGroup: true });
+  });
+
+  it('answers NO name for a group, whatever the column still holds (sealed names, slice C)', async () => {
+    // `ROW.name` is a name a build up to 1.8.5 wrote; slice D's held migration nulls it.
+    groupRepo.findOne.mockResolvedValue(ROW);
+    groupInfoRepo.findOne.mockResolvedValue(null);
+
+    const got = await controller.getGroup('g-1');
+
+    expect(got).toMatchObject({ groupId: 'g-1', name: '' });
+    expect(JSON.stringify(got)).not.toContain('Amis');
+  });
+
+  it("still answers a DM's canonical self::peer key, which the 1:1 lookup reads", async () => {
+    groupRepo.findOne.mockResolvedValue({ ...ROW, name: 'alice::bob', isGroup: false });
+    groupInfoRepo.findOne.mockResolvedValue(null);
+
+    const got = await controller.getGroup('g-1');
+
+    expect(got).toMatchObject({ groupId: 'g-1', name: 'alice::bob', isGroup: false });
   });
 
   it('answers null - not zero - when no base has ever been published', async () => {

@@ -338,10 +338,10 @@ describe('discoverMissingGroups orphan cleanup', () => {
     expect(saveConversation).toHaveBeenCalledWith('orphan-id');
   });
 
-  it("replaces a PLACEHOLDER group label + the avatar from the server's row", async () => {
-    // A row that holds only its id (a push placeholder, a Welcome before the name arrived) takes
-    // the name the server's list still holds for a group an older build named, like the avatar.
-    // DM names are peer-derived and must NOT be overwritten from the server row.
+  it("takes the avatar from the server's row, never a label - a placeholder included", async () => {
+    // Sealed names, slice C: the server names no group. A list that still carries a name (an older
+    // server) is never read for one: a row holding only its id stays a placeholder, drawn by its
+    // members until a frame, the join push or the register answer names it. The avatar is seeded.
     const conversations = new Map<string, Conversation>([
       [
         'g1',
@@ -379,18 +379,11 @@ describe('discoverMissingGroups orphan cleanup', () => {
       log,
     });
 
-    expect(conversations.get('g1')?.name).toBe('Les ROOTz');
+    expect(conversations.get('g1')?.name).toBe('a'.repeat(64));
     expect(conversations.get('g1')?.imageMediaId).toBe('img-9');
     expect(saveConversation).toHaveBeenCalledWith('g1');
-
-    // AND IT SAYS SO. This is the assertion whose absence let the defect live: the behaviour above
-    // was correct and TESTED, so nothing was failing - it was just being done by a second, silent
-    // mechanism while the one carrying the log line sat on a branch the sweep never reached. A
-    // label changing under a reader who is looking at it must be findable afterwards.
     const said = log.mock.calls.map((c) => String(c[0]));
-    expect(said.filter((l) => l.includes('relabelled'))).toHaveLength(1);
-    // By LENGTH, never the text: a group name is the members' word (#3888 review, S5).
-    expect(said.join('\n')).toContain('relabelled (64 -> 9 chars)');
+    expect(said.some((l) => l.includes('relabelled'))).toBe(false);
     expect(said.join('\n')).not.toContain('Les ROOTz');
   });
 
@@ -438,101 +431,46 @@ describe('discoverMissingGroups orphan cleanup', () => {
     expect(saveConversation).not.toHaveBeenCalled();
   });
 
-  // ONCE AN MLS FRAME DATED THE NAME, THE SERVER'S UNDATED LIST NO LONGER OVERRIDES IT (groupName.ts):
-  // the members' frames are the authority on a group's name, and the server's copy is going away.
-  // The disagreement is said once per name, not on every sweep.
-  it('leaves a name an MLS frame dated, and says so once across sweeps', async () => {
+  // A NAME THE LIST DISAGREES WITH - dated by a frame, or undated - is neither relabelled nor said:
+  // the list is not read for a group's name any more (sealed names, slice C), so a disagreement with
+  // it is no fact, and a line on every sweep would be one its reader learns to skip.
+  it('leaves every group name the list disagrees with, and says nothing about it', async () => {
+    const base = {
+      messages: [],
+      lifecycle: 'active' as const,
+      mlsStateHex: null,
+      conversationType: 'group' as const,
+      imageMediaId: null,
+    };
     const conversations = new Map<string, Conversation>([
       [
         'g1',
-        {
-          id: 'g1',
-          contactName: 'g1',
-          name: 'Les ROOTz',
-          nameAt: Date.UTC(2026, 10, 17, 9, 0, 0),
-          messages: [],
-          lifecycle: 'active',
-          mlsStateHex: null,
-          conversationType: 'group',
-          imageMediaId: null,
-        },
+        { ...base, id: 'g1', contactName: 'g1', name: 'Les ROOTz', nameAt: Date.UTC(2026, 10, 17) },
       ],
+      ['g2', { ...base, id: 'g2', contactName: 'g2', name: 'Plus tard' }],
     ]);
-    const saveConversation = vi.fn().mockResolvedValue(undefined);
     const log = vi.fn();
-    const sweep = () =>
-      discoverMissingGroups({
-        mlsService: makeMls({
-          getUserGroups: vi
-            .fn()
-            .mockResolvedValue([
-              { groupId: 'g1', name: 'Groupe', isGroup: true, imageMediaId: null },
-            ]),
-          getLocalGroups: vi.fn().mockReturnValue(['g1']),
-        }),
-        userId: 'user-a',
-        deviceKeyB64: '1234',
-        addMessageToChat: vi.fn().mockResolvedValue(undefined),
-        conversations,
-        deleteConversation: vi.fn().mockResolvedValue(undefined),
-        saveConversation,
-        log,
-      });
-
-    await sweep();
-    await sweep();
-
+    await discoverMissingGroups({
+      mlsService: makeMls({
+        getUserGroups: vi.fn().mockResolvedValue([
+          { groupId: 'g1', name: 'Groupe', isGroup: true, imageMediaId: null },
+          { groupId: 'g2', name: 'Avant', isGroup: true, imageMediaId: null },
+        ]),
+        getLocalGroups: vi.fn().mockReturnValue(['g1', 'g2']),
+      }),
+      userId: 'user-a',
+      deviceKeyB64: '1234',
+      addMessageToChat: vi.fn().mockResolvedValue(undefined),
+      conversations,
+      deleteConversation: vi.fn().mockResolvedValue(undefined),
+      saveConversation: vi.fn().mockResolvedValue(undefined),
+      log,
+    });
     expect(conversations.get('g1')?.name).toBe('Les ROOTz');
-    const said = log.mock.calls.map((c) => String(c[0]));
-    expect(said.join('\n')).not.toContain('relabelled');
-    expect(said.filter((l) => l.includes('names it differently'))).toHaveLength(1);
-    // The line carries no group name - only its length.
-    expect(said.join('\n')).not.toContain('Groupe');
-  });
-
-  // SEALED NAMES, STEP 3: no build above the floor writes a group's name to the server, so its list
-  // is the name an OLDER build last wrote, stale from the first rename made since. An undated name a
-  // member chose (an own rename answered with no server time) is no placeholder, and the list never
-  // overrides it - said once per name, by length.
-  it('never relabels an UNDATED name a member chose from the stale list, and says so once', async () => {
-    const row: Conversation = {
-      id: 'g1',
-      contactName: 'g1',
-      name: 'Plus tard',
-      messages: [],
-      lifecycle: 'active',
-      mlsStateHex: null,
-      conversationType: 'group',
-      imageMediaId: null,
-    };
-    const conversations = new Map<string, Conversation>([['g1', row]]);
-    const log = vi.fn();
-    const sweep = () =>
-      discoverMissingGroups({
-        mlsService: makeMls({
-          getUserGroups: vi
-            .fn()
-            .mockResolvedValue([
-              { groupId: 'g1', name: 'Avant', isGroup: true, imageMediaId: null },
-            ]),
-          getLocalGroups: vi.fn().mockReturnValue(['g1']),
-        }),
-        userId: 'user-a',
-        deviceKeyB64: '1234',
-        addMessageToChat: vi.fn().mockResolvedValue(undefined),
-        conversations,
-        deleteConversation: vi.fn().mockResolvedValue(undefined),
-        saveConversation: vi.fn().mockResolvedValue(undefined),
-        log,
-      });
-    await sweep();
-    await sweep();
-    expect(conversations.get('g1')?.name).toBe('Plus tard');
-    const said = log.mock.calls.map((c) => String(c[0]));
-    expect(said.filter((l) => l.includes('names it differently'))).toHaveLength(1);
-    expect(said.some((l) => l.includes('the undated name this device holds'))).toBe(true);
-    expect(said.some((l) => l.includes('relabelled'))).toBe(false);
-    expect(said.some((l) => l.includes('Avant'))).toBe(false);
+    expect(conversations.get('g2')?.name).toBe('Plus tard');
+    const said = log.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(said).not.toContain('relabelled');
+    expect(said).not.toContain('names it differently');
   });
 
   // CONTROL: a DM whose stored label differs from the server row must NOT be relabelled. The
@@ -967,6 +905,9 @@ describe('discoverMissingGroups - a group with an exit still owed', () => {
     });
 
     expect(conversations.has(OWED)).toBe(true);
+    // The list still names it (an older server), and is not read for it (sealed names, slice C):
+    // a new group row is labelled by its id until a member names it.
+    expect(conversations.get(OWED)?.name).toBe(OWED);
   });
 
   // An unreadable table must not hide real groups from a user who never asked to leave them: the

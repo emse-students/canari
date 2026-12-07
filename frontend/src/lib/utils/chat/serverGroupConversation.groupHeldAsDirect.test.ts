@@ -115,12 +115,12 @@ describe('discovery re-types a group held as a 1:1', () => {
     expect(shown.contactId).toBe(GROUP_ID);
   });
 
-  it('a group the server names takes that name through the label repair, in the same sweep', async () => {
+  it('a list still naming the group gives it no label: it is drawn by its id (sealed names, slice C)', async () => {
     const conversations = heldAsDirect();
     await sweep(conversations, serverRow({ name: 'Les amis' }));
     const row = conversations.get(GROUP_ID)!;
     expect(row.conversationType).toBe('group');
-    expect(row.name).toBe('Les amis');
+    expect(row.name).toBe(GROUP_ID);
   });
 
   it('stays a group across a reload: the stored name no longer parses as a 1:1', async () => {
