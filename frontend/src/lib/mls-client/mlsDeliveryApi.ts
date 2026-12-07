@@ -1,3 +1,4 @@
+import type { SkippedDevice } from './skippedKeyPackage';
 import {
   assertOkMlsDeliveryResponse,
   deliveryKeepalivePost,
@@ -3844,6 +3845,49 @@ export class MlsDeliveryApi {
       code: refusal.code,
       reason: refusal.reason,
     };
+  }
+
+  /**
+   * Tells the server WHY this Add refused some devices' KeyPackages, so its hourly stranded-seat
+   * report can partition on the cause (`POST mls/invitations/skipped`). The reasons are the typed
+   * `SkippedKeyPackageReason` the Rust layer classified from the openmls error variant - never a
+   * message. Best effort and NEVER throws: the Add has landed and nothing waits on this, so a failure
+   * is logged (a seat left unclassified is the report's `unreported` bucket) and returned as `false`.
+   *
+   * @returns whether the server stored the report.
+   */
+  async reportSkippedKeyPackages(
+    groupId: string,
+    skipped: readonly SkippedDevice[]
+  ): Promise<boolean> {
+    if (skipped.length === 0) return true;
+    console.log(
+      `[SKIPPED_REPORT] ${groupId.slice(0, 8)}... reporting ${skipped.length} skipped device(s)`
+    );
+    try {
+      const res = await trackedFetch(
+        this.f,
+        `${this.historyUrl}/api/mls/invitations/skipped`,
+        {
+          method: 'POST',
+          headers: await this.auth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            groupId,
+            skipped: skipped.map((s) => ({ deviceId: s.deviceId, reason: s.reason })),
+          }),
+        },
+        { requestClass: 'write' }
+      );
+      if (res.ok) return true;
+      console.warn(
+        `[SKIPPED_REPORT] ${groupId.slice(0, 8)}... REFUSED status=${res.status} - the server keeps no reason for ${skipped.length} seat(s)`
+      );
+    } catch (e) {
+      console.warn(
+        `[SKIPPED_REPORT] ${groupId.slice(0, 8)}... UNANSWERED (${e instanceof Error ? e.name : typeof e}) - the server keeps no reason for ${skipped.length} seat(s): ${String(e)}`
+      );
+    }
+    return false;
   }
 
   /** Notifies the server to remove a stale leaf from the MLS tree (device lost its local state). Used alongside `removeMemberDevice` when a `DuplicateSignature` error is detected. */

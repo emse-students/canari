@@ -6978,6 +6978,8 @@ export class MessagingService {
         status: 'active' as const,
         kickedAt: null,
         admittedAtEpoch: null,
+        // The Add that refused its package is answered: the reason means nothing now.
+        skippedReason: null,
       },
       { conflictPaths: ['deviceId', 'groupId'] }
     );
@@ -7107,6 +7109,8 @@ export class MessagingService {
         // A demoted device needs a NEW Welcome before it can read anything, so no earlier
         // admission may keep it a recipient (see `DeviceGroupMembership.admittedAtEpoch`).
         admittedAtEpoch: null,
+        // A skip reason answers the Add that refused the package; a demoted seat awaits another.
+        skippedReason: null,
         // A KICK ends the admission too: the leaf is out of the tree, so the device is answered no
         // commit time until the Add that answers the kick records a new one (`commitFloorOf`). A
         // demotion with no kick (the cron, a self-report) leaves the leaf - and the floor - alone.

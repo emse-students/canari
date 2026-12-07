@@ -11046,6 +11046,11 @@ export abstract class BaseMlsService implements IMlsService {
       }
     );
     void this.handOverDeviceEvents('own add');
+    // THE TYPED REASON GOES TO THE SERVER, where the hourly stranded-seat report partitions on it.
+    // Fire-and-forget by design: the Add has landed, the call logs its own failure and never throws.
+    if (result.skipped.length > 0) {
+      void this.delivery.reportSkippedKeyPackages(groupId, result.skipped);
+    }
     // A DEVICE THE GATE DID NOT ADMIT IS OWED NO WELCOME, so it leaves `addedDeviceIds` - the list
     // every caller welcomes - matched by the PAIR, never by the device id alone.
     const notAdmitted = new Set(result.notAdmitted.map((r) => `${r.userId}:${r.deviceId}`));
