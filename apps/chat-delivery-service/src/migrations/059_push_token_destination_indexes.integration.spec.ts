@@ -175,6 +175,49 @@ maybe('migration 059 and the one-owner rule against PostgreSQL', () => {
     expect((await rows()).map((r) => r.userId)).toEqual(['user-B']);
   });
 
+  it('register: a rotated deviceId retires the same users old row naming the same token, and only that', async () => {
+    await controller.registerPushToken(
+      { token: 'apns-1', platform: 'ios', voipToken: 'voip-1', deviceId: 'A-old-install' },
+      'user-A',
+      SID
+    );
+    await controller.registerPushToken(
+      { token: 'fcm-A2', platform: 'android', deviceId: 'A-tablet' },
+      'user-A',
+      SID
+    );
+    await controller.registerPushToken(
+      { token: 'apns-1', platform: 'ios', voipToken: 'voip-1', deviceId: 'A-new-install' },
+      'user-A',
+      SID
+    );
+    expect(await rows()).toEqual([
+      { userId: 'user-A', deviceId: 'A-new-install', token: 'apns-1', voipToken: 'voip-1' },
+      { userId: 'user-A', deviceId: 'A-tablet', token: 'fcm-A2', voipToken: null },
+    ]);
+  });
+
+  it('refresh-token: a token rotated onto one the same user holds under another deviceId retires that row', async () => {
+    await controller.registerPushToken(
+      { token: 'apns-old', platform: 'ios', deviceId: 'A-old-install' },
+      'user-A',
+      SID
+    );
+    await controller.registerPushToken(
+      { token: 'apns-new', platform: 'ios', deviceId: 'A-new-install' },
+      'user-A',
+      SID
+    );
+    await controller.refreshPushTokenViaSecret('PushSecret x', {
+      userId: 'user-A',
+      deviceId: 'A-new-install',
+      token: 'apns-old',
+    });
+    expect(await rows()).toEqual([
+      { userId: 'user-A', deviceId: 'A-new-install', token: 'apns-old', voipToken: null },
+    ]);
+  });
+
   it('refresh-token: B rotating onto the other accounts VoIP token or token removes it, and keeps its own other device', async () => {
     await controller.registerPushToken(
       { token: 'apns-A', platform: 'ios', voipToken: 'voip-1', deviceId: 'A-phone' },

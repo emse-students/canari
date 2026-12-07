@@ -243,6 +243,7 @@ import {
   sniffImageFormat,
   webpMayHaveAlpha,
 } from '$lib/utils/imageFormat';
+import { cleanApng, cleanWebp } from '$lib/utils/animatedImageClean';
 import { cleanGif } from '$lib/utils/gifClean';
 import {
   SEGMENTED_MEDIA_ENCODING,
@@ -580,9 +581,9 @@ const AUDIO_ONLY_BRANDS = ['M4A ', 'M4B ', 'M4P '];
  *   WebP is a real one at most 85% of the original, a JPEG is also encoded at the same quality (never
  *   for a picture with transparency, which JPEG would paint black), and the smallest result is sent,
  *   never the original. A PNG is encoded as WebP at quality 1 and as PNG.
- * - **GIF is cleaned, not re-encoded** ({@link cleanGif}: XMP, comments and unknown extensions are
- *   dropped, any irregularity refuses the file). An animated WebP or APNG is kept as it is, its
- *   loss of cleaning logged. SVG is kept as it is: not a photo.
+ * - **GIF, animated WebP and APNG are cleaned, not re-encoded** ({@link cleanGif}, {@link cleanWebp},
+ *   {@link cleanApng}: an allowlist of the chunks that draw them, everything else dropped, any
+ *   irregularity refuses the file). SVG is kept as it is: not a photo.
  * - **A picture this engine cannot decode or encode is REFUSED** ({@link ImageNotCleanableError}):
  *   HEIC on Android, AVIF on an old engine, TIFF, BMP, a corrupt file. The refusal is logged at
  *   warn level with the format, so its rate is measurable.
@@ -616,30 +617,35 @@ export async function compressImage(
     const dims = await readImageDimensions(file);
     return { file, width: dims?.width ?? 0, height: dims?.height ?? 0 };
   }
-  if (format === 'gif') {
+  const png = format === 'png' ? await scanPng((at, n) => sliceOf(file, at, n), file.size) : null;
+  const animatedWebp = format === 'webp' && isAnimatedWebp(head);
+  // The pictures a canvas would flatten to one frame: each has its own allowlist rewriter, and any
+  // irregularity refuses the file (the original bytes are never the fallback).
+  const rewriter: [string, (bytes: Uint8Array) => Uint8Array, string] | null =
+    format === 'gif'
+      ? ['gif', cleanGif, 'image/gif']
+      : animatedWebp
+        ? ['animated webp', cleanWebp, 'image/webp']
+        : png?.animated
+          ? ['apng', cleanApng, 'image/png']
+          : null;
+  if (rewriter) {
+    const [label, clean, mime] = rewriter;
     let cleaned: Uint8Array;
     try {
-      cleaned = cleanGif(new Uint8Array(await file.arrayBuffer()));
+      cleaned = clean(new Uint8Array(await file.arrayBuffer()));
     } catch (error) {
       return refuse('undecodable', error);
     }
-    const out = new File([cleaned as BlobPart], reencodedMediaName(file.name, 'image/gif'), {
-      type: 'image/gif',
+    const out = new File([cleaned as BlobPart], reencodedMediaName(file.name, mime), {
+      type: mime,
       lastModified: file.lastModified,
     });
     const dims = await readImageDimensions(out);
     console.debug(
-      `[media] gif cleaned: ${file.size} -> ${out.size} bytes${cleaned.length < file.size ? ' (metadata dropped)' : ''}`
+      `[media] ${label} cleaned: ${file.size} -> ${out.size} bytes${cleaned.length < file.size ? ' (metadata dropped)' : ''}`
     );
     return { file: out, width: dims?.width ?? 0, height: dims?.height ?? 0 };
-  }
-  const png = format === 'png' ? await scanPng((at, n) => sliceOf(file, at, n), file.size) : null;
-  if ((format === 'webp' && isAnimatedWebp(head)) || png?.animated) {
-    console.warn(
-      `[media] animated ${format} kept as it is (a canvas would keep one frame): its metadata is NOT stripped, size=${file.size}`
-    );
-    const dims = await readImageDimensions(file);
-    return { file, width: dims?.width ?? 0, height: dims?.height ?? 0 };
   }
 
   const canvas = document.createElement('canvas');
