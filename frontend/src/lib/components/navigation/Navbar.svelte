@@ -5,26 +5,12 @@
   import Avatar from '../shared/Avatar.svelte';
   import { connection, connectionRingClass } from '$lib/stores/slowLink.svelte';
   import { goto } from '$app/navigation';
-  import { signOutByChoice } from '$lib/stores/auth';
+  import { createGuardedSignOut } from '$lib/stores/guardedSignOut.svelte';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { m } from '$lib/paraglide/messages';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
 
-  /** A sign-out is under way: it can wait up to the logout deadline, and a second tap is ignored. */
-  let signingOut = $state(false);
-
-  async function handleLogout() {
-    if (signingOut) {
-      console.log('[NAV] sign-out already under way - tap ignored');
-      return;
-    }
-    signingOut = true;
-    try {
-      await signOutByChoice();
-    } finally {
-      signingOut = false;
-    }
-  }
+  const signOut = createGuardedSignOut('NAV');
 </script>
 
 <!--
@@ -60,7 +46,7 @@
       {#if globalSession.isLoggedIn}
         <EcosystemLauncher />
       {/if}
-      <SessionActionButtons onLogout={handleLogout} busy={signingOut} />
+      <SessionActionButtons onLogout={() => void signOut.run()} busy={signOut.busy} />
       {#if globalSession.isLoggedIn && globalSession.userId}
         <button
           type="button"

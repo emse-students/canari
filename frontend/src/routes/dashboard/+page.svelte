@@ -3,7 +3,7 @@
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import SectionHub from '$lib/components/navigation/SectionHub.svelte';
   import { onMount } from 'svelte';
-  import { signOutByChoice } from '$lib/stores/auth';
+  import { createGuardedSignOut } from '$lib/stores/guardedSignOut.svelte';
   import { currentUserId, getSavedDisplayName, isGlobalAdmin } from '$lib/stores/user';
   import { ensureMyAssociations, getReviewerAccess, type Association } from '$lib/associations/api';
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
@@ -22,21 +22,7 @@
   let isReviewer = $state(false);
   let memberships = $state<Association[]>([]);
   let probesSettled = $state(false);
-  /** A sign-out can wait up to 30 s; a second tap must not send a second logout. */
-  let signingOut = $state(false);
-
-  async function signOut() {
-    if (signingOut) {
-      Log.d('dashboard', 'sign-out ignored: one is already running');
-      return;
-    }
-    signingOut = true;
-    try {
-      await signOutByChoice();
-    } finally {
-      signingOut = false;
-    }
-  }
+  const signOut = createGuardedSignOut('dashboard');
 
   onMount(() => {
     Log.d('dashboard', 'mount: probing memberships, admin tier and reviewer access');
@@ -84,9 +70,9 @@
         isReviewer,
         memberships,
         probesSettled,
-        signingOut,
+        signingOut: signOut.busy,
       },
-      { signOut: () => void signOut() }
+      { signOut: () => void signOut.run() }
     )
   );
 </script>
