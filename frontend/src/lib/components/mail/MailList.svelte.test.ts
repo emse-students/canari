@@ -39,7 +39,6 @@ function render(kind: string, onActivate = vi.fn(async () => {})): HTMLElement {
       onQuery: vi.fn(),
       onOpen: vi.fn(),
       onSwipe: vi.fn(),
-      onRowAction: vi.fn(),
       onRefresh: vi.fn(async () => {}),
       onActivate,
       onRowAction: vi.fn(),
