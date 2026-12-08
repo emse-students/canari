@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { mediaUrl } from './service-urls';
 import { applyMediaRetentionClass, type MediaRetentionClass } from './media-retention-class';
 import { readRetentionDays } from '../common/retention-settings';
+import { callDelivery } from './delivery.client';
 
 /**
  * THE ONE-OFF CLASSIFICATION PASS for media-service entries that carry no retention class
@@ -29,6 +30,16 @@ import { readRetentionDays } from '../common/retention-settings';
  * any table cannot be read, the pass refuses to apply (a missing reference reads as "cited by
  * nothing"), it never classifies on a partial picture.
  *
+ * Chat-delivery runs its OWN database, which this service cannot assume to share: its one media
+ * column (`groups.imageMediaId`, a group avatar) is asked over the internal route
+ * `POST internal/media-references` and counts as a citation (label `group_avatar`). If that call
+ * fails the pass refuses, exactly like an unreadable table. core-service, call-service and
+ * chat-gateway hold no media-id column (audited 2026-12-08), so nothing else is asked.
+ *
+ * Only entries a read re-created (no size) are listed by the media service: an old client's upload
+ * left unclassified on purpose is out of scope. Each write is guarded (`onlyIfUnclassified`), so an
+ * entry classified since the listing keeps the class it got.
+ *
  * Idempotent: it lists only entries still unclassified, so a second run sees what the first left
  * alone and nothing else. Dry-run (the default) counts and writes nothing.
  */
@@ -37,6 +48,8 @@ import { readRetentionDays } from '../common/retention-settings';
 export const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const PAGE = 500;
+/** One table scan may not hold the database longer than this (a statement timeout, per scan). */
+const SCAN_TIMEOUT_MS = 60_000;
 const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 /** What a reference was found in. `reel` is a post of kind reel; the rest are table names. */
@@ -82,7 +95,9 @@ export class UnclassifiedMediaPass {
   async run(apply: boolean, now = Date.now()): Promise<PassSummary> {
     this.logger.log(`[MEDIA-CLASS] pass start, ${apply ? 'APPLY' : 'dry-run'}`);
     const candidates = await this.listCandidates();
-    const references = await this.findReferences(candidates.map((c) => c.mediaId));
+    const ids = candidates.map((c) => c.mediaId);
+    const references = await this.findReferences(ids);
+    await this.addAvatarReferences(ids, references);
     const { idleFileDays } = await readRetentionDays(this.db.manager, this.logger);
 
     const counts: Record<Decision, number> = {
@@ -112,7 +127,13 @@ export class UnclassifiedMediaPass {
     if (apply) {
       for (const cls of ['association', 'archive', 'ephemeral'] as const) {
         if (byClass[cls].length === 0) continue;
-        changed[cls] = await applyMediaRetentionClass(this.http, this.logger, byClass[cls], cls);
+        changed[cls] = await applyMediaRetentionClass(
+          this.http,
+          this.logger,
+          byClass[cls],
+          cls,
+          true
+        );
         this.logger.log(
           `[MEDIA-CLASS] ${cls}: ${byClass[cls].length} asked, ${changed[cls]} changed`
         );
@@ -128,6 +149,31 @@ export class UnclassifiedMediaPass {
     };
     this.logger.log(`[MEDIA-CLASS] pass done: ${JSON.stringify(summary)}`);
     return summary;
+  }
+
+  /**
+   * Adds the group avatars (chat-delivery's `groups.imageMediaId`) to the references. A failed
+   * call THROWS (callDelivery does): a missing answer would read as "cited by nothing".
+   */
+  async addAvatarReferences(ids: string[], found: Map<string, Set<ReferenceLabel>>): Promise<void> {
+    for (let i = 0; i < ids.length; i += PAGE) {
+      const batch = ids.slice(i, i + PAGE);
+      const body = (await callDelivery(
+        process.env.INTERNAL_SECRET ?? '',
+        'MEDIA-CLASS',
+        'internal/media-references',
+        { method: 'POST', body: { ids: batch } }
+      )) as { cited?: unknown } | null;
+      if (!body || !Array.isArray(body.cited)) {
+        this.logger.error('[MEDIA-CLASS] chat-delivery answered no cited list, the pass refuses');
+        throw new Error('chat-delivery media-references answered no cited list');
+      }
+      for (const id of body.cited as string[]) {
+        const key = String(id).toLowerCase();
+        found.set(key, (found.get(key) ?? new Set()).add('group_avatar'));
+      }
+      this.logger.log(`[MEDIA-CLASS] group avatars cite ${body.cited.length} of ${batch.length}`);
+    }
   }
 
   /** Every unclassified entry, paged from media-service. A failed page aborts: no partial picture. */
@@ -185,14 +231,20 @@ export class UnclassifiedMediaPass {
       for (const scan of scans) {
         const text = cols.map((c) => `t."${c.replace(/"/g, '""')}"::text`).join(', ');
         let rows: Array<{ id: string }>;
+        const started = Date.now();
         try {
-          rows = await this.db.query(
-            `SELECT DISTINCT lower(m[1]) AS id
+          // A statement timeout per scan (SET LOCAL, so it ends with the transaction): the pass is
+          // a full read of every table and must never hold the shared database for long.
+          rows = await this.db.transaction(async (tx) => {
+            await tx.query(`SET LOCAL statement_timeout = ${SCAN_TIMEOUT_MS}`);
+            return tx.query(
+              `SELECT DISTINCT lower(m[1]) AS id
                FROM "${table.replace(/"/g, '""')}" t,
                     regexp_matches(concat_ws(' ', ${text}), '(${UUID_RE})', 'gi') AS m
               WHERE ${scan.where} AND lower(m[1]) = ANY($1::text[])`,
-            [wanted]
-          );
+              [wanted]
+            );
+          });
         } catch (err) {
           this.logger.error(
             `[MEDIA-CLASS] table ${table} could not be read, the pass refuses to go on: ${
@@ -201,6 +253,9 @@ export class UnclassifiedMediaPass {
           );
           throw err;
         }
+        this.logger.log(
+          `[MEDIA-CLASS] scanned ${table} (${scan.label}) in ${Date.now() - started} ms`
+        );
         for (const { id } of rows) {
           found.set(id, (found.get(id) ?? new Set()).add(scan.label));
         }

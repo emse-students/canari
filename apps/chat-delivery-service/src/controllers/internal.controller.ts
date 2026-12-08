@@ -1244,4 +1244,36 @@ export class InternalController {
     );
     return { ok: true };
   }
+
+  /**
+   * Which of the given media ids a group avatar cites (`groups.imageMediaId`), live or tombstoned.
+   *
+   * ASKED BY social-service's one-off classification pass: media-service entries with no retention
+   * class are classified by what cites them, and the avatar column lives in THIS database, which
+   * social-service cannot assume to share. An id answered here is never `ephemeral`. A tombstoned
+   * group counts as a citation on purpose: the cheap error is keeping a file, never losing one.
+   * Bounded to 500 ids per call, like the media-service side.
+   */
+  @Post('media-references')
+  @HttpCode(200)
+  async mediaReferences(
+    @Headers('x-internal-secret') headerSecret: string,
+    @Body() body: { ids?: unknown }
+  ): Promise<{ cited: string[] }> {
+    this.assertInternalSecret(headerSecret);
+    const ids = body?.ids;
+    if (!Array.isArray(ids) || ids.length > 500 || ids.some((i) => typeof i !== 'string')) {
+      this.logger.warn('[MEDIA_REFERENCES] refused: ids must be an array of at most 500 strings');
+      throw new BadRequestException('ids must be an array of at most 500 strings');
+    }
+    this.logger.debug(`[MEDIA_REFERENCES] asked for ${ids.length} id(s)`);
+    if (ids.length === 0) return { cited: [] };
+    const rows = await this.groupRepo.find({
+      where: { imageMediaId: In(ids as string[]) },
+      select: { imageMediaId: true },
+    });
+    const cited = [...new Set(rows.map((r) => r.imageMediaId as string))];
+    this.logger.log(`[MEDIA_REFERENCES] ${cited.length} of ${ids.length} cited by a group avatar`);
+    return { cited };
+  }
 }

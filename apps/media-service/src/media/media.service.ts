@@ -888,6 +888,8 @@ const DELETED_OWNER = '[deleted]';
 @Injectable()
 export class MediaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MediaService.name);
+  /** Ids already reported as served without an index entry (the ERROR is logged once per id). */
+  private readonly unindexedLogged = new Set<string>();
   // The bytes reserved and not yet registered, and the uploads running now, are rows of the upload
   // LEDGER in Postgres since slice 2 (media-index.ts, `reserve` / `ledgerRows`): every replica's,
   // read and written in the section that checks them. See {@link reserveChatReelBudget}.
@@ -1571,8 +1573,14 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    *
    * @returns how many entries actually changed, so a no-op backfill logs distinctly from a repair.
    */
-  setRetentionClass(mediaIds: string[], retentionClass: RetentionClass): Promise<number> {
-    return this.meta.section(() => this.setRetentionClassOf(mediaIds, retentionClass));
+  setRetentionClass(
+    mediaIds: string[],
+    retentionClass: RetentionClass,
+    onlyIfUnclassified = false
+  ): Promise<number> {
+    return this.meta.section(() =>
+      this.setRetentionClassOf(mediaIds, retentionClass, onlyIfUnclassified)
+    );
   }
 
   /**
@@ -1591,6 +1599,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           ([mediaId, entry]) =>
             (after === undefined || mediaId > after) &&
             !entry.purgedAt &&
+            // Only the entries a read re-created (no size: every upload records one). An old
+            // client's upload with no class is left unclassified ON PURPOSE (a feed photo a
+            // backfill has not claimed yet), and is not this pass's to touch.
+            entry.size === undefined &&
             !entry.retentionClass &&
             !entry.holds &&
             !entry.deletePending &&
@@ -1607,8 +1619,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** The body of {@link setRetentionClass}, one section. */
-  private setRetentionClassOf(mediaIds: string[], retentionClass: RetentionClass): number {
+  private setRetentionClassOf(
+    mediaIds: string[],
+    retentionClass: RetentionClass,
+    onlyIfUnclassified: boolean
+  ): number {
     let changed = 0;
+    let skippedClassified = 0;
 
     for (const mediaId of mediaIds) {
       if (!UUID_REGEX.test(mediaId)) continue;
@@ -1616,6 +1633,12 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       if (!entry || entry.purgedAt) continue;
       if (this.isPublicAssetEntry(entry)) continue;
       if (entry.retentionClass === retentionClass) continue;
+      // The classification pass decided on a LISTING that may be minutes old: an entry classified
+      // since (an upload's claim, a post's backfill) keeps the class it was given meanwhile.
+      if (onlyIfUnclassified && entry.retentionClass) {
+        skippedClassified += 1;
+        continue;
+      }
       // A form file keeps its class: moving it out would put a plaintext CV on the member route.
       if (isServerReadOnly(entry)) {
         this.logger.warn(
@@ -1658,6 +1681,11 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       changed += 1;
     }
 
+    if (onlyIfUnclassified && skippedClassified > 0) {
+      this.logger.log(
+        `retention class ${retentionClass}: ${skippedClassified} entr(ies) classified since the listing were left alone`
+      );
+    }
     return changed;
   }
 
@@ -3554,6 +3582,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         const current = this.meta.items[mediaId];
         if (judged && (!current || current.purgedAt)) return;
         if (!judged && !current) {
+          // Once per id per process: a hot unindexed object is read many times.
+          if (this.unindexedLogged.has(mediaId)) return;
+          this.unindexedLogged.add(mediaId);
           // Never mint an index entry from a read: it would carry no class, no owner and no size,
           // so it could never be swept and never be told apart from a claimed object (register C6).
           this.logger.error(

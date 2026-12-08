@@ -670,7 +670,7 @@ export class MediaController {
    */
   @Post('internal/retention-class')
   async setRetentionClass(
-    @Body() body: { mediaIds?: unknown; retentionClass?: unknown },
+    @Body() body: { mediaIds?: unknown; retentionClass?: unknown; onlyIfUnclassified?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ changed: number }> {
     assertInternalSecret(internalSecret);
@@ -723,7 +723,8 @@ export class MediaController {
 
     const changed = await this.mediaService.setRetentionClass(
       ids.filter((id): id is string => typeof id === 'string'),
-      retentionClass
+      retentionClass,
+      body?.onlyIfUnclassified === true
     );
     if (changed > 0) {
       this.logger.log(`Retention class ${retentionClass} applied to ${changed} object(s)`);

@@ -1,10 +1,14 @@
 import { of } from 'rxjs';
+import { callDelivery } from './delivery.client';
 import {
   GRACE_MS,
   UnclassifiedMediaPass,
   decideClass,
   type Candidate,
 } from './unclassified-media-pass.service';
+
+jest.mock('./delivery.client', () => ({ callDelivery: jest.fn() }));
+const callDeliveryMock = callDelivery as jest.Mock;
 
 /**
  * The classification pass (register C6). The rules are tested pure (`decideClass`), the flow with a
@@ -26,6 +30,15 @@ const ID = {
 beforeAll(() => {
   process.env.INTERNAL_SECRET = 'test-secret';
 });
+
+/** The group avatars chat-delivery says it cites, by default none. */
+function avatars(cited: string[]) {
+  callDeliveryMock.mockReset();
+  callDeliveryMock.mockImplementation(async (_s, _t, _p, init: { body: { ids: string[] } }) => ({
+    cited: init.body.ids.filter((id) => cited.includes(id)),
+  }));
+}
+beforeEach(() => avatars([]));
 
 describe('decideClass', () => {
   it('gives each reference kind its class, and only a never-cited entry becomes ephemeral', () => {
@@ -52,7 +65,12 @@ function harness(cited: Record<string, string[]>, candidates: Candidate[]) {
   const posts: Array<{ ids: string[]; cls: string }> = [];
   const http = {
     get: () => of({ data: { items: candidates } }),
-    post: (_url: string, body: { mediaIds: string[]; retentionClass: string }) => {
+    post: (
+      _url: string,
+      body: { mediaIds: string[]; retentionClass: string; onlyIfUnclassified?: boolean }
+    ) => {
+      // The pass must ask the media service to skip entries classified since its listing.
+      if (body.onlyIfUnclassified !== true) throw new Error('write without the guard');
       posts.push({ ids: body.mediaIds, cls: body.retentionClass });
       for (const id of body.mediaIds) classes[id] = body.retentionClass;
       return of({ data: { changed: body.mediaIds.length } });
@@ -70,7 +88,11 @@ function harness(cited: Record<string, string[]>, candidates: Candidate[]) {
           },
         ]),
     },
-    query: (sql: string) => {
+    transaction: (fn: (tx: { query: (sql: string) => Promise<unknown> }) => Promise<unknown>) =>
+      fn({
+        query: (sql: string) => (sql.startsWith('SET LOCAL') ? Promise.resolve([]) : db.query(sql)),
+      }),
+    query: (sql: string): Promise<unknown> => {
       if (sql.includes('information_schema')) {
         return Promise.resolve(
           Object.keys(cited).map((t) => ({ table_name: t, column_name: 'c' }))
@@ -148,6 +170,25 @@ describe('UnclassifiedMediaPass', () => {
 
     expect(second.posts).toEqual([]);
     expect(summary.counts).toMatchObject({ 'skip-reel': 1, 'skip-young': 1, ephemeral: 0 });
+  });
+
+  it('never makes a group avatar ephemeral: chat-delivery cites it, so it is archived', async () => {
+    avatars([ID.orphan]);
+    const { pass, classes } = harness(CITED, CANDIDATES);
+
+    const summary = await pass.run(true, NOW);
+
+    expect(classes[ID.orphan]).toBe('archive');
+    expect(summary.counts.ephemeral).toBe(0);
+  });
+
+  it('refuses to classify anything when chat-delivery cannot be asked (no partial picture)', async () => {
+    callDeliveryMock.mockReset();
+    callDeliveryMock.mockRejectedValue(new Error('unavailable'));
+    const { pass, posts } = harness(CITED, CANDIDATES);
+
+    await expect(pass.run(true, NOW)).rejects.toThrow('unavailable');
+    expect(posts).toEqual([]);
   });
 
   it('refuses to classify anything when a table cannot be read (no partial picture)', async () => {

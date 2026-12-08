@@ -2004,6 +2004,16 @@ recorded). **That is an inference from the shape of the entries, not a measureme
   `ephemeral`. **It never deletes**: `ephemeral` joins the existing sweep and its idle window. It logs
   per-class counts and how many `ephemeral` entries are already idle past the window (the sweep takes
   those at its next run). Idempotent: it lists only what is still unclassified.
+- **Scope**: only the entries with no `size` are listed (the re-created population). An old client's
+  upload left unclassified on purpose has a size and is not this pass's to touch. Each write carries
+  `onlyIfUnclassified`: media-service skips an entry classified since the listing (it logs how many).
+- **Other services' columns** (audited 2026-12-08): core-service, call-service and chat-gateway hold no
+  media-id column. chat-delivery holds one, `groups.imageMediaId` (a group avatar), in a database
+  social-service cannot assume to share, so the pass asks it over `POST /api/internal/media-references`
+  (internal secret, 500 ids a call); a cited id is `archive`, never `ephemeral`. If that call fails the
+  pass refuses, like an unreadable table.
+- **Load**: each table scan runs under `SET LOCAL statement_timeout` (60 s) and logs its duration.
+  Run it off-peak (the scan reads every text column of the database).
 - **Chat attachments** are inside MLS ciphertext, so no row can cite them: they come out `ephemeral`,
   as an upload from a current client already is.
 - **Running it** (nginx routes no `/api/internal`, so inside the social-service container):
