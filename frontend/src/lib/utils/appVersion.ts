@@ -6,7 +6,7 @@ import { APP_STORE_URL, PLAY_STORE_URL } from '$lib/mobile/storeUrls';
 import { parseRetention, type RetentionDays } from '$lib/legal/retention';
 import { platform } from '@tauri-apps/plugin-os';
 
-import { isTauriRuntime, openExternal } from '$lib/utils/openExternal';
+import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 
 /** Re-exported: the comparison lives in the one file copied to core-service ({@link compareSemver}). */
 export { compareSemver };
@@ -834,5 +834,10 @@ export async function openLatestAppUpdate(serverVersion: string | null): Promise
     window.location.reload();
     return;
   }
+  // A DYNAMIC import, on purpose: `openExternal` reaches `appVersionCheck.svelte` (through
+  // `checkLinkSafety` -> `apiFetch` -> `auth`), which hydrates from the cache AT IMPORT and reads this
+  // file's mode lists - a static edge made that store evaluate before this file's body, so its
+  // constants were undefined in the bundle (docs/wiki/mail-client.md, the mail-mode hint).
+  const { openExternal } = await import('$lib/utils/openExternal');
   await openExternal(target.url);
 }
