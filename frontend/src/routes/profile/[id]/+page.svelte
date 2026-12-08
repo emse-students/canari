@@ -431,7 +431,7 @@
           <!-- ONE accent button: "Suivre" until the reader follows, then "Message". -->
           <Button
             variant={followStatus ? 'secondary' : 'primary'}
-            class="min-h-11 flex-1 sm:flex-none"
+            class="min-h-11 min-w-fit flex-1 sm:flex-none"
             onclick={handleFollowToggle}
             disabled={followLoading || fromCopy}
             data-follow-status={followStatus ?? 'none'}
@@ -447,7 +447,7 @@
           </Button>
           <Button
             variant={followStatus ? 'primary' : 'secondary'}
-            class="min-h-11 flex-1 sm:flex-none"
+            class="min-h-11 min-w-fit flex-1 sm:flex-none"
             onclick={handleSendMessage}
           >
             <MessageCircle size={16} class="shrink-0" />

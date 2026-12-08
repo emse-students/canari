@@ -140,3 +140,21 @@ describe('SettingsNotificationsSection', () => {
     expect(document.body.textContent).toContain(m.settings_notifications_load_error());
   });
 });
+
+describe('the load banner follows the store', () => {
+  it('goes away once a later read answers, though the first one failed', async () => {
+    api.fetchNotificationPreferences.mockRejectedValueOnce(new Error('503'));
+    await render();
+    expect(document.body.textContent).toContain(m.settings_notifications_load_error());
+    api.fetchNotificationPreferences.mockResolvedValueOnce({
+      disabled: [],
+      unknownDisabled: [],
+      pushEnabled: [],
+      groupLevels: {},
+      groupCalls: {},
+    });
+    await notificationPreferences.load();
+    await settle();
+    expect(document.body.textContent).not.toContain(m.settings_notifications_load_error());
+  });
+});

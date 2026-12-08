@@ -409,3 +409,31 @@ describe('a help with nothing to draw does not hide the next candidate (alpha.3 
     expect(h.stepId()).toBe('manage');
   });
 });
+
+describe('a one-step hint is recorded when it is shown (CanaReels, 2026-12-08)', () => {
+  it('is seen at the first showing, so a reload that never ends the run cannot bring it back', () => {
+    const h = harness([tour([step('only', 'a')], 'hint')]);
+    h.rendered.add('a');
+    h.engine.consider(true, '/posts');
+    expect(h.stepId()).toBe('only');
+    // Nothing ended the run (no "Passer", no navigation): the page is simply reloaded here.
+    expect(h.markSeen).toHaveBeenCalledTimes(1);
+    expect(h.seen.has('welcome-tour')).toBe(true);
+    const reopened = harness([tour([step('only', 'a')], 'hint')]);
+    reopened.rendered.add('a');
+    for (const id of h.seen) reopened.seen.add(id);
+    reopened.engine.consider(true, '/posts');
+    expect(reopened.engine.view).toBeNull();
+  });
+
+  it('does not record a hint with several steps, nor a tour, before its end', () => {
+    const multi = harness([tour([step('one', 'a'), step('two', 'a')], 'hint')]);
+    multi.rendered.add('a');
+    multi.engine.consider(true, '/posts');
+    expect(multi.markSeen).not.toHaveBeenCalled();
+    const t = harness([tour([step('only', 'a')], 'tour')]);
+    t.rendered.add('a');
+    t.engine.consider(true, '/posts');
+    expect(t.markSeen).not.toHaveBeenCalled();
+  });
+});

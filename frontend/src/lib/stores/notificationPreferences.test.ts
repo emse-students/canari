@@ -411,3 +411,38 @@ describe('notificationPreferences.answered - a decision waits for the first answ
     expect(notificationPreferences.groupLevel(G)).toBe('mentions');
   });
 });
+
+describe("readFailed - the settings banner is the store's verdict, not one call's result", () => {
+  const answer = (groupLevels: Record<string, string>) => ({
+    disabled: [],
+    unknownDisabled: [],
+    pushEnabled: [],
+    groupLevels,
+    groupCalls: {},
+  });
+  it('is raised by a failed read and CLEARED by the next answered one', async () => {
+    api.fetchNotificationPreferences.mockRejectedValueOnce(new Error('503'));
+    expect(await notificationPreferences.load()).toBe(false);
+    expect(notificationPreferences.readFailed).toBe(true);
+    api.fetchNotificationPreferences.mockResolvedValueOnce(answer({}));
+    expect(await notificationPreferences.load()).toBe(true);
+    expect(notificationPreferences.readFailed).toBe(false);
+  });
+
+  it('is not raised by a read dropped because its session ended, nor kept across accounts', async () => {
+    let resolve!: (v: unknown) => void;
+    api.fetchNotificationPreferences.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const dropped = notificationPreferences.load();
+    notificationPreferences.reset();
+    resolve(answer({}));
+    expect(await dropped).toBe(false);
+    expect(notificationPreferences.readFailed).toBe(false);
+
+    notificationPreferences.bind(A, { offline: false });
+    api.fetchNotificationPreferences.mockRejectedValueOnce(new Error('500'));
+    await notificationPreferences.load();
+    expect(notificationPreferences.readFailed).toBe(true);
+    notificationPreferences.reset();
+    expect(notificationPreferences.readFailed).toBe(false);
+  });
+});
