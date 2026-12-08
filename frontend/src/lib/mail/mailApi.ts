@@ -33,6 +33,7 @@ import {
   autoCompleteRequest,
   conversationConstraint,
   createFolderRequest,
+  folderEmptyRequest,
   folderReadRequest,
   getConvRequest,
   getFolderRequest,
@@ -189,6 +190,15 @@ export class MailApi {
   async markFolderRead(folderId: string): Promise<void> {
     Log.d('MAIL-API', 'mark the folder read');
     await this.session.call(folderReadRequest(folderId));
+  }
+
+  /**
+   * Deletes every item of the folder for good, in ONE `FolderActionRequest` (`op=empty`, subfolders
+   * included: the webmail's own "Empty Trash"). The caller allows only Trash and Junk.
+   */
+  async emptyFolder(folderId: string): Promise<void> {
+    Log.d('MAIL-API', 'empty the folder');
+    await this.session.call(folderEmptyRequest(folderId));
   }
 
   /** Sends `message` (and deletes its draft). Resolves with the sent message's id. */

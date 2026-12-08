@@ -323,3 +323,14 @@ export function destroyWaitSetRequest(waitSet: string): Body {
 export function folderReadRequest(folderId: string): Body {
   return { FolderActionRequest: { _jsns: MAIL, action: { op: 'read', id: folderId } } };
 }
+
+/**
+ * `FolderActionRequest` deleting every item of `folderId` for good, in ONE request (`op=empty`; with
+ * `recursive` its subfolders go too, as the webmail's "Empty Trash" does). Only Trash and Junk are
+ * ever asked (`canEmpty`).
+ */
+export function folderEmptyRequest(folderId: string): Body {
+  return {
+    FolderActionRequest: { _jsns: MAIL, action: { op: 'empty', id: folderId, recursive: true } },
+  };
+}

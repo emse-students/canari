@@ -13,6 +13,7 @@ import type {
   MailConversation,
   MailFolder,
 } from './mailTypes';
+import { rangeBetween } from './mailSelection';
 import { flattenFolders } from './zimbraParse';
 
 /**
@@ -59,6 +60,11 @@ const MAIL_PAGE_SIZE = 50;
  * the school's webmail users already create, so an existing folder is reused rather than doubled.
  */
 export const ARCHIVE_FOLDER_NAME = 'Archives';
+
+/** Whether `folder` may be emptied for good: the Trash and the Junk folder, no other (an allowlist). */
+export function canEmpty(folder: Pick<MailFolder, 'role'>): boolean {
+  return folder.role === 'trash' || folder.role === 'junk';
+}
 
 /** Whether `folder` is the archive folder: a root-level user folder named {@link ARCHIVE_FOLDER_NAME}. */
 export function isArchiveFolder(folder: Pick<MailFolder, 'name' | 'parentId' | 'role'>): boolean {
@@ -420,21 +426,48 @@ export class MailStore {
     return this.selected.includes(id);
   }
 
-  /** Selects `id`, or unselects it. */
+  /** Selects `id`, or unselects it; it becomes the anchor of the next {@link selectRange}. */
   toggle(id: string): void {
     this.selected = this.isSelected(id)
       ? this.selected.filter((s) => s !== id)
       : [...this.selected, id];
+    this.rangeAnchor = id;
   }
 
-  /** Selects every conversation listed. */
+  /** The row last toggled: where a Shift+click range starts. Only read on a click. */
+  private rangeAnchor: string | null = null;
+
+  /**
+   * Selects every conversation from the last toggled one to `id` (both included), added to what is
+   * selected (`rangeBetween`). With no anchor still listed it is a plain {@link toggle}.
+   */
+  selectRange(id: string): void {
+    const listed = this.conversations.map((c) => c.id);
+    const range = this.rangeAnchor ? rangeBetween(listed, this.rangeAnchor, id) : [];
+    Log.d('MAIL-STORE', `select range: ${range.length} row(s)`);
+    if (range.length === 0) {
+      this.toggle(id);
+      return;
+    }
+    this.selected = [...this.selected, ...range.filter((r) => !this.selected.includes(r))];
+    this.rangeAnchor = id;
+  }
+
+  /** Whether every conversation LISTED is selected (the pages not yet loaded are not). */
+  get allSelected(): boolean {
+    return this.conversations.length > 0 && this.conversations.every((c) => this.isSelected(c.id));
+  }
+
+  /** Selects every conversation LISTED (the pages loaded so far). */
   selectAll(): void {
+    Log.d('MAIL-STORE', `select all: ${this.conversations.length} listed`);
     this.selected = this.conversations.map((c) => c.id);
   }
 
   /** Clears the selection. */
   clearSelection(): void {
     this.selected = [];
+    this.rangeAnchor = null;
   }
 
   /**
@@ -456,13 +489,18 @@ export class MailStore {
    * before it is either answered by the server or written to the outbox - so an action whose direct
    * call fails and is being sealed is never overtaken by a newer direct one. Only that decision is
    * ordered; the drain of an owed action runs after it ({@link settleOwed}).
+   *
+   * `listedRole` is the role of the folder the conversations are IN when that is not the folder
+   * listed (an undo moves them out of the folder they were just sent to): it decides which messages
+   * of a conversation the action takes along (`conversationConstraint`).
    */
   async act(
     op: MailActionOp,
     ids: readonly string[] = this.selected,
-    folderId?: string
+    folderId?: string,
+    listedRole?: string | null
   ): Promise<'applied' | 'queued'> {
-    const decided = this.actTurn.then(() => this.decide(op, [...ids], folderId));
+    const decided = this.actTurn.then(() => this.decide(op, [...ids], folderId, listedRole));
     this.actTurn = decided.then(
       () => undefined,
       () => undefined
@@ -481,12 +519,14 @@ export class MailStore {
   private async decide(
     op: MailActionOp,
     targets: string[],
-    folderId: string | undefined
+    folderId: string | undefined,
+    roleOverride: string | null | undefined
   ): Promise<'applied' | { slot: string }> {
     Log.d('MAIL-STORE', `act ${op} on ${targets.length}`);
     if (targets.length === 0) return 'applied';
     const generation = this.generation;
-    const listedRole = this.currentFolder?.role ?? null;
+    const listedRole =
+      roleOverride !== undefined ? roleOverride : (this.currentFolder?.role ?? null);
     if (this.offline) return this.owe(op, targets, folderId, listedRole);
     const outbox = this.local?.outbox;
     if (outbox?.owesActions()) {
@@ -575,6 +615,62 @@ export class MailStore {
     await this.refreshFolders();
     return true;
   }
+  /**
+   * "Vider la corbeille" / "Vider les indesirables": deletes every item of the folder listed for
+   * good, with ONE `FolderActionRequest` (`op=empty`) - the server's own, never a loop over the
+   * pages. Only the Trash and the Junk folder may be emptied (an allowlist, {@link canEmpty}: any
+   * other folder resolves `false` and sends nothing), never a search of one, and not offline (it
+   * cannot be replayed as ids: refused as `transport`, nothing applied). The list is read again from
+   * the server and the counts follow. Rethrows the typed failure, logged.
+   */
+  async emptyFolder(): Promise<boolean> {
+    const folder = this.currentFolder;
+    Log.d('MAIL-STORE', 'empty the folder');
+    if (!folder || !canEmpty(folder) || this.query.trim() !== '') {
+      Log.d('MAIL-STORE', 'empty the folder: not an emptiable folder as a whole - nothing sent');
+      return false;
+    }
+    if (this.offline) {
+      Log.w('MAIL-STORE', 'empty the folder refused: offline');
+      throw new MailError('transport', 'offline-folder-empty');
+    }
+    const generation = this.generation;
+    const listed = this.conversations.map((c) => c.id);
+    try {
+      await this.api.emptyFolder(folder.id);
+    } catch (err) {
+      const failure = classifyMailFailure(err);
+      Log.w('MAIL-STORE', `empty the folder failed (${failure.kind})`);
+      throw failure;
+    }
+    this.tellActed('delete', listed);
+    this.copy()?.dropThreads(listed);
+    this.selected = [];
+    if (generation === this.generation) await this.reloadListed();
+    await this.refreshFolders();
+    return true;
+  }
+
+  /**
+   * "Annuler" after a move (archive, trash, spam, "Deplacer vers"): moves `ids` from the folder they
+   * were sent to (`fromFolderId`) back to the one they were listed in (`toFolderId`) - a second
+   * ordinary {@link act}, through the same queue and the same outbox, so the undo is as durable as
+   * the move and nothing was ever held back waiting for it. The messages taken along are those of
+   * the folder they are in now (its role is the constraint), and the list is read again when it is
+   * the folder they return to.
+   */
+  async undoMove(
+    ids: readonly string[],
+    fromFolderId: string,
+    toFolderId: string
+  ): Promise<'applied' | 'queued'> {
+    Log.d('MAIL-STORE', `undo a move of ${ids.length}`);
+    const fromRole = flattenFolders(this.folders).find((f) => f.id === fromFolderId)?.role ?? null;
+    const outcome = await this.act('move', ids, toFolderId, fromRole);
+    if (outcome === 'applied' && this.currentFolderId === toFolderId) await this.reloadListed();
+    return outcome;
+  }
+
   /**
    * Writes `op` to the outbox and applies it to the list now - the read state too, which the server
    * would otherwise count. Resolves the slot, which {@link settleOwed} drains. Throws the typed failure

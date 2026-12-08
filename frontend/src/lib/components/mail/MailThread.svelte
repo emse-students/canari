@@ -173,6 +173,20 @@
   );
 
   const messages = $derived(conversation?.messages ?? []);
+
+  /**
+   * The R, A and F keys: reply, reply all or forward the NEWEST message, as the buttons under the
+   * thread do. Resolves `false` while the thread is not drawn yet (nothing to answer: logged).
+   */
+  export function composeNewest(kind: 'reply' | 'reply_all' | 'forward'): boolean {
+    const newest = messages[0];
+    if (!newest) {
+      Log.d('MAIL-UI', `${kind} key: the thread is not drawn yet - nothing to answer`);
+      return false;
+    }
+    onCompose(kind, newest);
+    return true;
+  }
   const anyUnread = $derived(messages.some((msg) => msg.flags.unread));
   const flagged = $derived(messages.some((msg) => msg.flags.flagged));
   /** Folded messages after the newest (the list is newest first): the newest and the oldest stay, the middle ones sit behind the pill. */

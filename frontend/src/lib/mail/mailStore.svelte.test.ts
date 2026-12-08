@@ -584,3 +584,96 @@ describe('MailStore - the copy kept on the device (decision 14)', () => {
     expect(mailOutboxKeys('u')).toEqual([]);
   });
 });
+
+describe('MailStore - the usual tools (select all, ranges, empty, undo)', () => {
+  it('selectAll selects the rows LISTED, and allSelected says so until one is unselected', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    expect(store.allSelected).toBe(false);
+    store.selectAll();
+    expect(store.selected).toEqual(['c1', 'c2']);
+    expect(store.allSelected).toBe(true);
+    store.toggle('c2');
+    expect(store.allSelected).toBe(false);
+    store.clearSelection();
+    expect(store.selected).toEqual([]);
+  });
+
+  it('allSelected is false for an empty list', async () => {
+    const { store } = setup();
+    expect(store.allSelected).toBe(false);
+  });
+
+  it('selectRange adds the rows from the last toggled one, and is a toggle without an anchor', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    await store.loadMore();
+    expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2', 'c3']);
+    // No anchor yet: a Shift+click is a plain toggle of that row.
+    store.selectRange('c3');
+    expect(store.selected).toEqual(['c3']);
+    store.clearSelection();
+    store.toggle('c1');
+    store.selectRange('c3');
+    expect(store.selected).toEqual(['c1', 'c2', 'c3']);
+    // The anchor moved to c3: the next range runs from there, backwards too, with no duplicate.
+    store.selectRange('c2');
+    expect(store.selected).toEqual(['c1', 'c2', 'c3']);
+  });
+
+  it('emptyFolder empties the Trash with ONE FolderActionRequest and lists it again', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    expect(await store.emptyFolder()).toBe(true);
+    const folderActions = zimbra.requests.filter((r) => r.soap?.name === 'FolderActionRequest');
+    expect(folderActions).toHaveLength(1);
+    expect(folderActions[0].soap!.element.action).toEqual({
+      op: 'empty',
+      id: '3',
+      recursive: true,
+    });
+    expect(zimbra.soapNames).not.toContain('ConvActionRequest');
+  });
+
+  it('emptyFolder sends nothing for the inbox or for a search of the Trash (an allowlist)', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    expect(await store.emptyFolder()).toBe(false);
+    await store.openFolder('3', 'gala');
+    expect(await store.emptyFolder()).toBe(false);
+    expect(zimbra.soapNames).not.toContain('FolderActionRequest');
+  });
+
+  it('a refused emptyFolder throws the typed failure and leaves the list alone', async () => {
+    const { session, store, refuseFolderRead } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    refuseFolderRead();
+    await expect(store.emptyFolder()).rejects.toBeInstanceOf(MailError);
+    expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2']);
+  });
+
+  it('undoMove moves back from where they went, taking the messages of THAT folder along', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    await store.act('trash', ['c1']);
+    expect(store.conversations.map((c) => c.id)).toEqual(['c2']);
+    expect(await store.undoMove(['c1'], '3', '2')).toBe('applied');
+    const actions = zimbra.requests
+      .filter((r) => r.soap?.name === 'ConvActionRequest')
+      .map((r) => r.soap!.element.action);
+    // Out of the Trash (role t is NOT excluded: its messages are the ones to bring back).
+    expect(actions.at(-1)).toEqual({ op: 'move', id: 'c1', l: '2', tcon: '-jsd' });
+    // The folder it returned to is read again from the server.
+    expect(store.conversations.length).toBeGreaterThan(0);
+  });
+});
