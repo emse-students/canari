@@ -934,6 +934,7 @@ export function resolveConversationListPresentation(
     }
   }
 
+  // `fb` is the row's STORED name (never the resolved `fallbackDisplayName`), so the stale test applies.
   const fb = input.name.trim();
   // A GROUP WITH NO NAME IS DRAWN BY ITS MEMBERS' FIRST NAMES (owner, 2026-11-17), read from this
   // device's own copy of the tree and its own name cache - nothing is stored or sent, and the label
