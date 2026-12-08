@@ -7824,7 +7824,7 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Supprimer définitivement tous les mails de la corbeille, ET ses {count} sous-dossier avec tous ses mails ? Cette action est irréversible.",
+        "countPlural=one": "Supprimer définitivement tous les mails de la corbeille, ET {count} sous-dossier avec tous ses mails ? Cette action est irréversible.",
         "countPlural=other": "Supprimer définitivement tous les mails de la corbeille, ET ses {count} sous-dossiers avec tous leurs mails ? Cette action est irréversible."
       }
     }
@@ -7834,7 +7834,7 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Supprimer définitivement tous les mails du spam, ET ses {count} sous-dossier avec tous ses mails ? Cette action est irréversible.",
+        "countPlural=one": "Supprimer définitivement tous les mails du spam, ET {count} sous-dossier avec tous ses mails ? Cette action est irréversible.",
         "countPlural=other": "Supprimer définitivement tous les mails du spam, ET ses {count} sous-dossiers avec tous leurs mails ? Cette action est irréversible."
       }
     }
