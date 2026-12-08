@@ -87,6 +87,7 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
         title: c.conversationType === 'self' ? deps.selfLabels()[0] : c.displayName,
         subtitle: c.lastActivityAt ? timeAgo(new Date(c.lastActivityAt).toISOString()) : undefined,
         avatarUserId: conversationAvatar(c),
+        ...unnamedGroupFaces(c),
         open: () => deps.open(c.meta.id),
       }));
       const index = deps.index();
@@ -118,6 +119,7 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
               subtitle: timeAgo(new Date(hit.at).toISOString()),
               snippet: snippetAround(hit.text, q),
               avatarUserId: conversationAvatar(conv),
+              ...unnamedGroupFaces(conv),
               open: () => deps.open(hit.conversationId, hit.id),
             },
           ];
@@ -136,10 +138,18 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
  * A message row shows its CONVERSATION's face, the one its name row and the chat list show - never
  * the sender's. A sender's face is a request for that member's avatar (and name), so drawing it
  * would tell the server which members wrote the messages that matched (charter principle 1); the
- * conversation's face is one the chat list already loaded. A group shows the section's icon.
+ * conversation's face is one the chat list already loaded. A named group shows the section's icon;
+ * an unnamed one shows its members' faces ({@link unnamedGroupFaces}).
  */
 function conversationAvatar(conv: HeldConversation): string | undefined {
   return conv.conversationType === 'group' ? undefined : conv.contactId || undefined;
+}
+
+/** The row field asking for the member faces of an unnamed group, nothing for any other row. */
+function unnamedGroupFaces(conv: HeldConversation): { unnamedGroupId?: string } {
+  return conv.conversationType === 'group' && conv.unnamedGroup
+    ? { unnamedGroupId: conv.meta.id }
+    : {};
 }
 
 /** Communautés: the communities the reader belongs to and their salons, as the device holds them. */

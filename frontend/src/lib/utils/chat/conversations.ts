@@ -818,6 +818,11 @@ export interface ConversationListPresentation {
    * navigation into `/chat`. Same trap `peekUserDisplayName` documents for persisted text.
    */
   displayNameResolved: boolean;
+  /**
+   * `true` when the group has no name of its own and `displayName` is the members-first-names label:
+   * its avatar then draws member faces (`GroupAvatar`, `unnamed`) rather than the generic icon.
+   */
+  unnamedGroup?: boolean;
 }
 
 /**
@@ -929,6 +934,7 @@ export function resolveConversationListPresentation(
     // reader's screen - a `.ts` util is not an exemption, it is just where nothing reminds you.
     displayName: membersLabel ?? (fb && !isRawId(fb) ? fb : m.conversation_unnamed_group()),
     displayNameResolved: true,
+    ...(membersLabel !== null ? { unnamedGroup: true } : {}),
   };
 }
 

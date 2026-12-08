@@ -48,6 +48,11 @@ export interface SearchHit {
   open?: () => void;
   /** A user id whose avatar the row draws (a person, a direct conversation). */
   avatarUserId?: string;
+  /**
+   * The id of an UNNAMED group conversation: the row draws the member faces of its avatar
+   * (`GroupAvatar`), the same two the chat list draws. Never a sender: the faces are the group's.
+   */
+  unnamedGroupId?: string;
   /** An image the row draws instead (an association logo, a community cover). */
   imageUrl?: string | null;
   /** Whose logo {@link SearchHit.imageUrl} is (its fallback colour); the row's key when absent. */
