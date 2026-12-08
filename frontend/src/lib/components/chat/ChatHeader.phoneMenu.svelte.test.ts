@@ -119,3 +119,35 @@ describe('ChatHeader in the phone apps', () => {
     expect(onOpenSettings).toHaveBeenCalled();
   });
 });
+
+describe('ChatHeader calls offline', () => {
+  it('disables the call entries before the tap when the server is unreachable', async () => {
+    const { connectivity } = await import('$lib/stores/connectivity.svelte');
+    connectivity.serverReachable = false;
+    try {
+      const onStartAudioCall = vi.fn();
+      mountHeader({ isGroupConversation: false, onStartAudioCall, onStartVideoCall: vi.fn() });
+      const phone = document.querySelector('.chat-header-phone')!;
+      (phone.querySelector('button[aria-label="Plus d\'actions"]') as HTMLButtonElement).click();
+      flushSync();
+      const item = [...document.querySelectorAll('[role="menu"] button')].find((b) =>
+        b.textContent!.trim().startsWith('Appel audio')
+      ) as HTMLButtonElement;
+      expect(item.disabled).toBe(true);
+      // The reason is VISIBLE text on the item, and described-by, never title-only.
+      const reason = item.querySelector('[data-testid="glass-menu-reason"]')!;
+      expect(reason.textContent!.trim().length).toBeGreaterThan(10);
+      expect(item.getAttribute('aria-describedby')).toBe(reason.id);
+      item.click();
+      expect(onStartAudioCall).not.toHaveBeenCalled();
+      const desktop = document.querySelector(
+        'button[aria-label="Appel audio"]'
+      ) as HTMLButtonElement;
+      expect(desktop.disabled).toBe(true);
+      const described = document.getElementById(desktop.getAttribute('aria-describedby')!);
+      expect(described?.textContent?.trim().length).toBeGreaterThan(10);
+    } finally {
+      connectivity.serverReachable = true;
+    }
+  });
+});
