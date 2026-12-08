@@ -1816,9 +1816,9 @@ every readiness write, cashier claim and purchase decision already takes - the a
   the retry goes to the new Business (a bridge's switch back alone is re-issued by the server,
   above). Every request issued names the Business its row names.
 
-**The platform's Lydia flux never counts a historical account's payments** - they belong to the
-association's earlier contract - and counts the enrolled Business's from its link
-([lydia-contract-flux](../../lydia-contract-flux.md#enrolled-or-historical-the-discriminator)).
+**The platform's Lydia flux counts a historical account's payments too** (Lydia's confirmation to the
+owner, 2026-12-08, superseding the 2026-11-14 exclusion) and shows how much of each association's flux
+came from one ([lydia-contract-flux](../../lydia-contract-flux.md#enrolled-or-historical-the-discriminator)).
 
 **After the switch** the historical account's tokens are KEPT, sealed, ONLY to refund the payments
 taken on it and to verify their callbacks: a refund resolves the key by the ROW's vendor token

@@ -4994,7 +4994,7 @@
   ],
   "admin_lydia_counter_flux": "{flux} of {target}",
   "admin_lydia_counter_detail": "Payments {paid} ({payments}), refunds {refunded} ({refunds}).",
-  "admin_lydia_counter_excluded": "Outside the contract (historical Lydia accounts): {amount} ({count}).",
+  "admin_lydia_counter_historical": "Of which historical Lydia accounts (counted): {amount} ({count}).",
   "admin_lydia_counter_untraceable": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -5017,7 +5017,7 @@
   "admin_lydia_breakdown_title": "By association",
   "admin_lydia_breakdown_flux": "{flux} - {share}% of the total",
   "admin_lydia_breakdown_detail": "Payments {paid}, refunds {refunded}.",
-  "admin_lydia_breakdown_excluded": "Not counted: {amount} on a Lydia account Canari did not enrol (historical account).",
+  "admin_lydia_breakdown_historical": "Of which {amount} on a historical Lydia account (counted).",
   "admin_lydia_breakdown_untraceable": "Not counted: {amount} with no identifiable Lydia account.",
   "admin_lydia_breakdown_deleted": "Deleted association",
   "admin_lydia_breakdown_list": "list",
