@@ -146,8 +146,9 @@ search (`onStoreChanged`), which asks the provider again, and the provider decid
 No clock decides any of it: the stop is either enough hits or nothing left. Rows carry the `rank` of
 the page they were read in and a search sorts by `rank`, then recency, so a later batch APPENDS in
 place and never reshuffles what is drawn. Every batch logs `[SEARCH] local index batch: ...` (pages,
-messages, failures, conversations left, messages held, ms). Scrolling to the end of the section does
-not resume the scan yet; "Afficher plus" does. The sidebar filter (limit 50) uses the same provider
+messages, failures, conversations left, messages held, ms). In a focused section, an
+IntersectionObserver sentinel at the end (`data-search-end`) resumes the scan when it scrolls into
+view, as "Afficher plus" does. The sidebar filter (limit 50) uses the same provider
 and stops at 50 hits or when everything is searched.
 
 **Time to first result.** Owed to a reading on dev with a seeded account: the production trace above
@@ -339,8 +340,9 @@ change settled, and what it did not:
   the main thread) while the feed was still mounting, and discarded them 0.6 s after the click. The
   newest-first batches above bound that work; see [the local message index](#the-local-message-index).
 - **The live list was read twice, 70 ms apart.** The mount read and the first on-screen report of
-  the card both read; `LiveFeedCard` now skips an entry read when a read started less than a second
-  earlier (`ENTRY_FRESH_MS`; wrong costs one request, never a wrong card). Test: "the first watch
+  the card both read; `LiveFeedCard` now holds `everWatched`: the FIRST watch shows the mount read (the overlap is
+  deleted, not timed out), and only a watch AFTER the place was left (scrolled away, page hidden) reads
+  again, so no clock decides it. Test: "the first watch
   right behind the mount read adds no second read".
 - **The four widen steps are deliberate**, not a bug: the window start is an INDEX, so its numbers
   fall as rows are added above the tail, ten groups per task so no task of the entry exceeds what a

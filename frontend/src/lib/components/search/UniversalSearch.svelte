@@ -186,6 +186,27 @@
     ensureSearch().setQuery(words);
   }
 
+  /**
+   * Svelte action: calls `onReach` each time the node ENTERS the viewport. Placed at the end of a
+   * focused section, it resumes the section's scan when the reader scrolls to the end ("afficher au
+   * fur et a mesure", owner, 2026-12-08). An IntersectionObserver, never a scroll position or a
+   * timer; none in this engine is logged and the "Afficher plus" button still works.
+   */
+  function reachEnd(node: HTMLElement, onReach: () => void) {
+    if (typeof IntersectionObserver === 'undefined') {
+      console.warn('[SEARCH] no IntersectionObserver - only the "show more" button reads on');
+      return {};
+    }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        console.debug('[SEARCH] the end of the section is on screen - reading on');
+        onReach();
+      }
+    });
+    io.observe(node);
+    return { destroy: () => io.disconnect() };
+  }
+
   function hitElements(): HTMLElement[] {
     return resultsEl ? [...resultsEl.querySelectorAll<HTMLElement>('[data-search-hit]')] : [];
   }
@@ -464,6 +485,7 @@
               {m.search_show_more()}
             </Button>
           </div>
+          <div data-search-end use:reachEnd={() => search?.showMore(id)}></div>
         {/if}
         {#if id === 'people' && search.focus === 'people'}
           <div class="mt-1 px-2">

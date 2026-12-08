@@ -246,33 +246,34 @@ describe('LiveFeedCard', () => {
     expect(load).toHaveBeenCalledTimes(1);
     onScreen(true);
     await settle();
-    // The ENTRY into the watched state reads at once.
+    // The FIRST watch shows the mount read: no second read.
+    expect(load).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await settle();
     expect(load).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(15_000);
     await settle();
     expect(load).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(15_000);
-    await settle();
-    expect(load).toHaveBeenCalledTimes(4);
     // Scrolled away: the timer stops.
     onScreen(false);
     await settle();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(load).toHaveBeenCalledTimes(4);
+    expect(load).toHaveBeenCalledTimes(3);
     // On screen again, but the page hidden: still nothing.
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
     onScreen(true);
     await settle();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(load).toHaveBeenCalledTimes(4);
+    expect(load).toHaveBeenCalledTimes(3);
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
     await settle();
-    expect(load).toHaveBeenCalledTimes(5);
+    // Watched AGAIN after being left: the entry read.
+    expect(load).toHaveBeenCalledTimes(4);
     await vi.advanceTimersByTimeAsync(15_000);
     await settle();
-    expect(load).toHaveBeenCalledTimes(6);
+    expect(load).toHaveBeenCalledTimes(5);
   });
 
   it('the first watch right behind the mount read adds no second read (owner, 2026-12-08)', async () => {
@@ -280,6 +281,8 @@ describe('LiveFeedCard', () => {
     const { load, onScreen } = render([{ kind: 'answered', lives: [item('l1', 'u1')] }], 15_000);
     await settle();
     expect(load).toHaveBeenCalledTimes(1);
+    // Well past any clock a guard could hold: the first watch still adds nothing.
+    await vi.advanceTimersByTimeAsync(10_000);
     onScreen(true);
     await settle();
     expect(load).toHaveBeenCalledTimes(1);
@@ -299,9 +302,9 @@ describe('LiveFeedCard', () => {
     expect(document.querySelector('[data-live-feed-card]')).toBeNull();
     // The anchor exists with nothing on air: it is what the observer watches.
     expect(document.querySelector('[data-live-feed-anchor]')).not.toBeNull();
-    // The place is watched a while after the mount read, so the entry read is owed.
-    await vi.advanceTimersByTimeAsync(2_000);
     onScreen(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(15_000);
     await settle();
     await vi.advanceTimersByTimeAsync(15_000);
     await settle();
@@ -323,7 +326,12 @@ describe('LiveFeedCard', () => {
     );
     await settle();
     expect(cards()).toHaveLength(1);
-    // Never on screen, so no timer ran: only the ENTRY into the watched state can read the end.
+    onScreen(true);
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    // Left, so no timer runs: only the ENTRY into the watched state AGAIN can read the end.
+    onScreen(false);
+    await settle();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(load).toHaveBeenCalledTimes(1);
     onScreen(true);
@@ -336,7 +344,10 @@ describe('LiveFeedCard', () => {
     vi.useFakeTimers();
     const { load, onScreen } = render([{ kind: 'answered', lives: [item('l1', 'u1')] }]);
     await settle();
-    await vi.advanceTimersByTimeAsync(2_000);
+    onScreen(true);
+    await settle();
+    onScreen(false);
+    await settle();
     onScreen(true);
     await settle();
     await vi.advanceTimersByTimeAsync(120_000);

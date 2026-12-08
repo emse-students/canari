@@ -111,6 +111,35 @@ describe('UniversalSearch', () => {
     );
   });
 
+  it('reads on when the end of a focused section scrolls into view, with no button press', async () => {
+    const callbacks: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+          callbacks.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+    try {
+      const root = render([fakeProvider('people', 'server', 500)]);
+      await type('gala');
+      (root.querySelector('[data-search-show-all="people"]') as HTMLElement).click();
+      await new Promise((r) => setTimeout(r, 0));
+      flushSync();
+      const before = root.querySelectorAll('[data-search-hit]').length;
+      expect(root.querySelector('[data-search-end]')).not.toBeNull();
+      callbacks.forEach((cb) => cb([{ isIntersecting: true }]));
+      await new Promise((r) => setTimeout(r, 0));
+      flushSync();
+      expect(root.querySelectorAll('[data-search-hit]').length).toBeGreaterThan(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('draws the top 3 of each section that found something, and a chip per section', async () => {
     const root = render([
       fakeProvider('people', 'server', 8),

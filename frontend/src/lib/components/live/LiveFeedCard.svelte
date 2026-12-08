@@ -76,10 +76,12 @@
   let generation = 0;
   /** Reads started and not yet answered; an entry read is skipped while one is out (its answer is as fresh). */
   let inFlight = 0;
-  /** When the last read STARTED; an entry read right behind it adds nothing (the mount read and the first watch land together). */
-  let lastReadAt = Number.NEGATIVE_INFINITY;
-  /** A read younger than this is as fresh as an entry read: asked twice 70 ms apart at the feed's mount (owner, 2026-12-08). Wrong costs one request, never a wrong card. */
-  const ENTRY_FRESH_MS = 1000;
+  /**
+   * Whether the place has been watched at least once. The mount read (and every feed refresh) is the
+   * read the FIRST watch is shown; only a watch AFTER the place was left (scrolled away, page
+   * hidden) owes an entry read. This is what removes the overlap of the two triggers: no clock.
+   */
+  let everWatched = false;
 
   /** The default watcher: an IntersectionObserver on the card. None in this engine is a signal. */
   function observeOnScreen(el: HTMLElement, report: (onScreen: boolean) => void): () => void {
@@ -97,7 +99,6 @@
   /** One read of the list; an older read answering after a newer one is dropped. */
   async function refresh(why: string): Promise<void> {
     const mine = ++generation;
-    lastReadAt = Date.now();
     console.debug(`[LIVE] feed card: reading the list (${why})`);
     inFlight++;
     const outcome = await load(viewerId).finally(() => inFlight--);
@@ -150,11 +151,13 @@
   // is read the moment it is watched again, not one period later.
   $effect(() => {
     if (!watching) return;
-    if (inFlight > 0) return;
-    if (Date.now() - lastReadAt < ENTRY_FRESH_MS) {
-      console.debug('[LIVE] feed card: watched again, the last read is fresh - no second read');
+    if (!everWatched) {
+      // The FIRST watch: the read of the mount (or of the last feed refresh) is the one it shows.
+      everWatched = true;
+      console.debug('[LIVE] feed card: first watch, the mount read stands - no second read');
       return;
     }
+    if (inFlight > 0) return;
     void refresh('watched again');
   });
 
