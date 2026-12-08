@@ -57,7 +57,7 @@ export const SHOP_CARD_GRID_MIN = '24rem';
  * (24-32rem) instead of stretching across the page. `auto-fit` was tried on 2026-12-06 so a lone
  * tile would "span the full width", and the owner's reading of it on 2026-12-08 was a single
  * recharge tile 1600px wide (*"Quand je disais des cartes plus larges, c'etait pas forcement a ce
- * point"*) - the same defect as design-reference's "the tiles of /shop look very wide" report.
+ * point"*) - the same defect design-reference 17.3 fixed for the other walls (see 17.11).
  * `min(100%, ...)` lets a track shrink below the minimum on a phone narrower than 24rem instead
  * of overflowing. Spelled out for the same Tailwind-scans-text reason as `CARD_GRID`; the name
  * contains `CARD_GRID` so the "grid around every CardTile" guard in `cardGrid.test.ts` accepts it.
