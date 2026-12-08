@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { getSavedUserId } from '$lib/stores/user';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
   import { MessageCircle, ChevronRight, LoaderCircle } from '@lucide/svelte';
@@ -20,6 +21,8 @@
   import { previewContentOf } from '$lib/utils/chat/listPreview';
   import { recentSalonRows, type RecentSalonRow } from '$lib/utils/chat/recentSalonRows';
   import { isSalonMuted } from '$lib/utils/chat/salonUnread';
+  import { readStoredSalonPreview } from '$lib/utils/chat/storedSalonPreview';
+  import { getStorage } from '$lib/db';
   import { m } from '$lib/paraglide/messages';
 
   /** The panel's ceiling: the twenty most recent conversations. */
@@ -34,11 +37,15 @@
 
   let idbItems = $state<HeldConversation[]>([]);
   let idbLoading = $state(true);
+  /** Preview lines read from the stored copy of a salon's last page, by salon key (see the effect). */
+  const storedSalonPreviews = new SvelteMap<string, string>();
+  /** Salons whose stored copy was already asked for, so a re-render never reads one twice. */
+  const salonPreviewsAsked = new SvelteSet<string>();
 
   /**
-   * A salon's row: the salon beside its community, the community's avatar, and the preview ONLY when
-   * a row of the salon is already decrypted in memory (a salon's messages are not kept on the device,
-   * so the list never reads or opens one for this card).
+   * A salon's row: the salon beside its community, the community's avatar, and the preview from a
+   * row already decrypted in memory, else from the copy of the salon's last page this device keeps
+   * (F4, `storedSalonPreviews`), else none: the line stays empty rather than inventing one.
    */
   function buildItemFromSalon(row: RecentSalonRow): PanelItem {
     const { conv } = row;
@@ -61,7 +68,9 @@
       isReady: true,
       unreadCount: conv.unreadCount ?? 0,
       imageMediaId: null,
-      lastMessageContent: conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined,
+      lastMessageContent:
+        (conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined) ??
+        storedSalonPreviews.get(row.key),
       lastActivityAt: conversationRecency(conv),
       order: conv,
       salon: row,
@@ -94,6 +103,43 @@
     return [...held, ...salons]
       .sort((a, b) => compareConversationRecency(a.order, b.order))
       .slice(0, PANEL_ROWS);
+  });
+
+  /**
+   * THE SALON ROWS' PREVIEW COMES FROM THE STORE, never from opening the salon: each listed salon
+   * with no row in memory has its stored copy read once, as soon as the device key is held (it seals
+   * the copy). No history request is made; `readStoredSalonPreview` says why a copy is not shown.
+   */
+  $effect(() => {
+    const uid = globalSession.userId ?? getSavedUserId() ?? '';
+    const deviceKey = globalSession.deviceKeyB64;
+    if (!uid || !deviceKey) return;
+    const wanted = displayItems.flatMap((item) =>
+      item.salon &&
+      !(item.salon.conv.messages?.length > 0) &&
+      !salonPreviewsAsked.has(item.salon.key)
+        ? [item.salon]
+        : []
+    );
+    if (wanted.length === 0) return;
+    for (const salon of wanted) salonPreviewsAsked.add(salon.key);
+    void (async () => {
+      try {
+        const storage = await getStorage(uid);
+        for (const salon of wanted) {
+          const line = await readStoredSalonPreview({
+            storage,
+            deviceKeyB64: deviceKey,
+            userId: uid,
+            salonId: salon.key,
+            serverLastMessageAt: salon.conv.serverLastMessageAt,
+          });
+          if (line !== undefined) storedSalonPreviews.set(salon.key, line);
+        }
+      } catch (e) {
+        console.warn('[POSTS] could not read the stored salon previews for the mini panel:', e);
+      }
+    })();
   });
 
   const isLoading = $derived(idbLoading && displayItems.length === 0);
@@ -209,7 +255,7 @@
                   name: item.salon.communityName,
                 }
               : undefined}
-            previewFallback={item.salon ? m.post_conversations_salon_preview_unloaded() : undefined}
+            previewFallback={item.salon ? '' : undefined}
             onClick={() => navigateToConversation(item.meta.id)}
           />
         {/each}
