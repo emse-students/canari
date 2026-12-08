@@ -13,7 +13,7 @@
   import { Log } from '$lib/utils/Log';
   import { noticeUserIds } from '$lib/utils/chat/noticeText';
   import { visibleNickname } from '$lib/utils/users/conversationNicknames.svelte';
-  import { isCanonicalDirectKey } from '$lib/utils/chat/conversations';
+  import { directConversationTitle } from '$lib/utils/chat/directConversationTitle';
   import { m } from '$lib/paraglide/messages';
   import { timeAgo } from '$lib/utils/time';
   import { minuteNow } from '$lib/utils/minuteClock.svelte';
@@ -136,13 +136,15 @@
   const peerNickname = $derived(isDirect ? visibleNickname(conversationId, contactName) : null);
 
   const effectiveDisplayName = $derived(
-    peerNickname ??
-      (displayNameResolved &&
-      displayName &&
-      displayName !== contactName &&
-      !(isDirect && isCanonicalDirectKey(displayName))
-        ? displayName
-        : resolvedDisplayName)
+    isDirect
+      ? directConversationTitle({
+          nickname: peerNickname,
+          displayName,
+          displayNameResolved,
+          contactName,
+          fallback: resolvedDisplayName,
+        })
+      : resolvedDisplayName
   );
 
   $effect(() => {

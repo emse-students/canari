@@ -1,3 +1,18 @@
+<script lang="ts" module>
+  /** What the face of a conversation is drawn from: the chat list tile and the search hits pass the same. */
+  export interface ConversationFace {
+    conversationId: string;
+    /** The peer's user id (direct), the account's own (self); unused for a group. */
+    contactName: string;
+    displayName: string;
+    conversationType: 'direct' | 'group' | 'channel' | 'self';
+    /** Media id of a group's photo. */
+    imageMediaId?: string | null;
+    /** A salon draws its community's avatar instead of the bare `#`. */
+    communityAvatar?: { id: string; imageMediaId: string | null; name: string };
+  }
+</script>
+
 <script lang="ts">
   /**
    * THE ONE FACE OF A CONVERSATION, drawn by the chat list's tile and by every search hit that
@@ -10,16 +25,7 @@
   import Avatar from '../shared/Avatar.svelte';
   import GroupAvatar from '../shared/GroupAvatar.svelte';
 
-  interface Props {
-    conversationId: string;
-    /** The peer's user id (direct), the account's own (self); a display name for a group, unused. */
-    contactName: string;
-    displayName: string;
-    conversationType: 'direct' | 'group' | 'channel' | 'self';
-    /** Media id of a group's photo. */
-    imageMediaId?: string | null;
-    /** A salon draws its community's avatar instead of the bare `#`. */
-    communityAvatar?: { id: string; imageMediaId: string | null; name: string };
+  interface Props extends ConversationFace {
     /** The tile's preset size. */
     size?: 'md' | 'xl';
     /** Stretch to the container (a search hit's fixed slot) instead of a preset size. */

@@ -4,6 +4,8 @@
  * are on `docs/wiki/frontend/universal-search.md`.
  */
 
+import type { ConversationFace } from '$lib/components/chat/ConversationAvatar.svelte';
+
 /** The sections, in the order the page draws them and the chips list them. */
 export const SEARCH_SECTIONS = [
   'people',
@@ -52,13 +54,7 @@ export interface SearchHit {
    * The conversation the row stands for: it wears the face the chat list draws for it
    * (`ConversationAvatar`, the one component), never the section's icon.
    */
-  conversation?: {
-    conversationId: string;
-    contactName: string;
-    displayName: string;
-    conversationType: 'direct' | 'group' | 'self';
-    imageMediaId: string | null;
-  };
+  conversation?: ConversationFace;
   /** An image the row draws instead (an association logo, a community cover). */
   imageUrl?: string | null;
   /** Whose logo {@link SearchHit.imageUrl} is (its fallback colour); the row's key when absent. */

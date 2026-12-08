@@ -20,6 +20,9 @@ import { markdownToPlainText } from '$lib/seo/text';
 import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
 import type { SettingsSearchEntry } from '$lib/settings/settingsSections';
 import { directoryUserFacts } from '$lib/directory/userFacts';
+import { directConversationTitle } from '$lib/utils/chat/directConversationTitle';
+import { visibleNickname } from '$lib/utils/users/conversationNicknames.svelte';
+import type { ConversationFace } from '$lib/components/chat/ConversationAvatar.svelte';
 import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
 import { exactDate, timeAgo } from '$lib/utils/time';
 import { foldQuery, rankByLabels } from './rank';
@@ -138,11 +141,21 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
  * would tell the server which members wrote the messages that matched (charter principle 1); the
  * conversation's face is one the chat list already loaded.
  */
-function conversationFace(conv: HeldConversation): NonNullable<SearchHit['conversation']> {
+function conversationFace(conv: HeldConversation): ConversationFace {
+  const direct = conv.conversationType === 'direct';
   return {
     conversationId: conv.meta.id,
     contactName: conv.contactId,
-    displayName: conv.displayName,
+    // THE LIST'S OWN TITLE, so the initials and the name match the tile (nickname first).
+    displayName: direct
+      ? directConversationTitle({
+          nickname: visibleNickname(conv.meta.id, conv.contactId),
+          displayName: conv.displayName,
+          displayNameResolved: conv.displayNameResolved,
+          contactName: conv.contactId,
+          fallback: getUserDisplayNameSync(conv.contactId, conv.displayName),
+        })
+      : conv.displayName,
     conversationType: conv.conversationType,
     imageMediaId: conv.imageMediaId,
   };

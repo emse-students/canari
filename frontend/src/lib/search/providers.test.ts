@@ -1,4 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+const nicknames = vi.hoisted(() => new Map<string, string>());
+vi.mock('$lib/utils/users/conversationNicknames.svelte', () => ({
+  visibleNickname: (scope: string, userId: string) => nicknames.get(`${scope}/${userId}`) ?? null,
+}));
+vi.mock('$lib/utils/users/displayName', async (orig) => ({
+  ...(await orig<typeof import('$lib/utils/users/displayName')>()),
+  getUserDisplayNameSync: (id: string, fallback: string) =>
+    id === 'peer-g-9' ? 'Resolved Name' : fallback,
+}));
 import { serializeEnvelope } from '$lib/envelope';
 import type { StoredMessage } from '$lib/db/types';
 import type { HeldConversation } from '$lib/utils/chat/heldConversations';
@@ -153,6 +162,18 @@ describe('Discussions', () => {
     // A message hit wears the same face as its conversation's name row, never the sender's.
     expect(byKey.get('message/g-2/m-1')?.conversation).toEqual(named);
     expect(byKey.get('message/g-2/m-1')?.avatarUserId).toBeUndefined();
+    index.discard();
+  });
+
+  it('titles a direct hit as the list does: nickname first, then the resolved name', async () => {
+    nicknames.set('g-8/peer-g-8', 'Chouchou');
+    const unresolved = { ...held('g-9', 'Camille peer-g-9'), displayNameResolved: false };
+    const { p, index } = provider([held('g-8', 'Camille Real'), unresolved], new Map());
+    const hits = (await p.search({ query: 'camille', limit: 10 })).hits;
+    const faces = new Map(hits.map((h) => [h.key, h.conversation?.displayName]));
+    expect(faces.get('conversation/g-8')).toBe('Chouchou');
+    expect(faces.get('conversation/g-9')).toBe('Resolved Name');
+    nicknames.clear();
     index.discard();
   });
 
