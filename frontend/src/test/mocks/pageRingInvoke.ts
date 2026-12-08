@@ -17,7 +17,7 @@
  */
 
 /** The generation the mocked native side reports for the one document a suite runs in. */
-export const MOCK_PAGE_RING_DOCUMENT = 1;
+const MOCK_PAGE_RING_DOCUMENT = 1;
 
 /**
  * Answers `page_ring_document` (the document generation) and the two statements (which answer
