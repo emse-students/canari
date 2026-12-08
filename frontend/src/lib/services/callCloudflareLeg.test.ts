@@ -376,6 +376,27 @@ describe('CallCloudflareLeg', () => {
     expect(logs.some((l) => l.includes('seat could not be given back'))).toBe(true);
   });
 
+  it('a hang-up while the seat is being taken releases the session id that arrives late', async () => {
+    const leg = makeLeg();
+    leg.open();
+    let seat!: (v: { sessionId: string; others: number }) => void;
+    api.openSession = () => {
+      calls.push('session');
+      return new Promise((resolve) => (seat = resolve));
+    };
+    const joining = leg.join();
+    await vi.waitFor(() => expect(calls).toEqual(['session']));
+    const leaving = leg.leave();
+    // The open is still in flight: nothing was released yet, and leave has not resolved.
+    expect(calls).toEqual(['session']);
+    seat({ sessionId: 'late-sess', others: 2 });
+    await joining;
+    expect(await leaving).toBe(0);
+    expect(calls).toEqual(['session', 'leave']);
+    // The late seat was never announced nor pushed on a closed leg.
+    expect(joined).toEqual([]);
+  });
+
   it('drops a step after the leg ended', async () => {
     const leg = makeLeg();
     leg.open();

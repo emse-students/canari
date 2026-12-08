@@ -2312,11 +2312,16 @@ export class CallService {
     this.relay = null;
     this.roomMode = 'p2p';
     if (relay) {
-      void relay.leave().then((others) => {
-        appendLog(
-          `[Call] relay seat given back (${others === null ? 'count unknown' : `${others} other seat(s)`})`
-        );
-      });
+      void relay
+        .leave()
+        .then((others) => {
+          appendLog(
+            `[Call] relay seat given back (${others === null ? 'count unknown' : `${others} other seat(s)`})`
+          );
+        })
+        .catch((err: unknown) => {
+          appendLog(`[Call] ERROR the relay seat could not be given back: ${String(err)}`);
+        });
     }
     this.groupCall = false;
     this.isGroupCall.set(false);

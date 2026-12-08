@@ -2768,8 +2768,12 @@ leg yet). Both ends then enter the room through `joinRoom`: `p2p` is `connectSig
   another receiver decrypted.
 - **The seat count** (WP-GC6): `onJoined(others)` seats this device in `CallRoomOccupancy`; every roster
   read states the count again (`restated`, the relay has no `Peer*` frames), so a hangup says
-  `roomEmpty` from the proxy's own count. `cleanup` gives the seat back (`leave()`, not awaited,
-  logged).
+  `roomEmpty` from the proxy's own count - but NOTHING calls `syncRoster` yet, so the count is the
+  join's only: a hangup after others joined wrongly says `roomEmpty` (see the backlog entry; the flip to
+  `groupCallVersion` 2 waits for the announcement). `cleanup` gives the seat back (`leave()`, not
+  awaited, its rejection logged). `leave()` closes the leg, then AWAITS a seat claim in flight and
+  releases a session id that arrives late (no timer, no wait for the proxy's 30 s prune); a join that
+  finds the leg ended keeps the id for that release and announces nothing.
 - **Failure** is `onRelayFailed`, once, through `failCall`: the proxy's refusal code is worded
   (`GROUP_CALL_ROOM_FULL`, `GROUP_CALL_RELAY_UNAVAILABLE` in `describeCallFailure`), never its message.
 

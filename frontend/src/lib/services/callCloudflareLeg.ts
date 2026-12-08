@@ -167,6 +167,12 @@ export class CallCloudflareLeg {
   /** Roster syncs and joins, one at a time, in call order. */
   private chain: Promise<void> = Promise.resolve();
   private ended = false;
+  /**
+   * The seat claim in flight (`openSession`), or null: settled either way, never rejecting.
+   * {@link leave} awaits it, so a hang-up that lands while the seat is being taken releases the
+   * session id that arrives late - deterministically, with no timer and no proxy prune.
+   */
+  private opening: Promise<void> | null = null;
   private readonly self: string;
 
   /** @param self This device's user id (a roster entry naming it is never pulled). */
@@ -251,8 +257,20 @@ export class CallCloudflareLeg {
    */
   join(): Promise<void> {
     return this.enqueue('join', async (pc) => {
-      const { sessionId, others } = await this.api.openSession();
+      const opened = this.api.openSession();
+      this.opening = opened.then(
+        () => undefined,
+        () => undefined
+      );
+      const { sessionId, others } = await opened;
+      // Kept even when the leg ended meanwhile: `leave()` awaits the claim and reads it here.
       this.sessionId = sessionId;
+      if (this.ended) {
+        appendLog(
+          `${TAG} seated after the leg ended: session=${sessionId.slice(0, 8)} - released by leave`
+        );
+        return;
+      }
       appendLog(`${TAG} seated: session=${sessionId.slice(0, 8)} others=${others}`);
       try {
         this.hooks.onJoined(others);
@@ -487,9 +505,15 @@ export class CallCloudflareLeg {
    */
   async leave(): Promise<number | null> {
     appendLog(`${TAG} leave`);
+    // Closed FIRST so no later step runs; then the seat claim in flight is awaited, so a session id
+    // that arrives late is read below and released instead of staying seated until the proxy prunes it.
+    this.close();
+    if (this.opening) {
+      appendLog(`${TAG} leave waits for the seat claim in flight`);
+      await this.opening;
+    }
     const sessionId = this.sessionId;
     this.sessionId = null;
-    this.close();
     if (!sessionId) return null;
     try {
       return (await this.api.leave(sessionId)).others;
