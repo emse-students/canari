@@ -11,6 +11,7 @@
     isAbsentUserError,
     type UserProfile,
     getSavedUserId,
+    isGlobalAdmin,
   } from '$lib/stores/user';
   import { forgetProfileCopy, readProfileCopy, rememberProfile } from '$lib/profile/profileCopies';
   import { localCopiesOpenFor } from '$lib/localCopies/localCopyStore.svelte';
@@ -459,6 +460,20 @@
           -->
           {#if followStatus === 'accepted'}
             <AccountBell kind="user" targetId={p.id} iconOnly />
+          {/if}
+          <!--
+            "Ouvrir dans l'admin" (owner decision 6, 2026-12-06): for a platform administrator ONLY,
+            decided by the reader's own flag here - the member endpoint carries no admin field.
+          -->
+          {#if isGlobalAdmin()}
+            <Button
+              variant="ghost"
+              class="min-h-11"
+              href={resolve('/admin/people/[id]', { id: encodeURIComponent(p.id) })}
+              data-testid="profile-open-in-admin"
+            >
+              {m.admin_person_open_in_admin_label()}
+            </Button>
           {/if}
           <ProfileOverflowMenu
             {blocked}

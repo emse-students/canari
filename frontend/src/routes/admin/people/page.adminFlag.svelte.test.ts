@@ -72,7 +72,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('/admin/users flag change', () => {
+describe('/admin/people flag change', () => {
   it('sends no PATCH while the confirmation is open, and names the consequence of a removal', async () => {
     let answer!: (ok: boolean) => void;
     confirm.showConfirm.mockReturnValue(new Promise<boolean>((r) => (answer = r)));
@@ -235,9 +235,9 @@ describe('/admin/users flag change', () => {
     ).toBe(false);
   });
 
-  it('each row links to the profile', async () => {
+  it('each row links to its person page', async () => {
     const target = await render();
     const link = rowOf(target, 'Ana Dupont').querySelector('a')!;
-    expect(link.getAttribute('href')).toContain('/profile/u-ana');
+    expect(link.getAttribute('href')).toContain('/admin/people/u-ana');
   });
 });
