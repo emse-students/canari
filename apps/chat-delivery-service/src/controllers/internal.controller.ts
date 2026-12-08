@@ -1268,11 +1268,18 @@ export class InternalController {
     }
     this.logger.debug(`[MEDIA_REFERENCES] asked for ${ids.length} id(s)`);
     if (ids.length === 0) return { cited: [] };
-    const rows = await this.groupRepo.find({
-      where: { imageMediaId: In(ids as string[]) },
-      select: { imageMediaId: true },
-    });
-    const cited = [...new Set(rows.map((r) => r.imageMediaId as string))];
+    // CASE-INSENSITIVE: `setGroupImage` stores any [A-Za-z0-9_-]{1,128}, while the pass lowercases its
+    // candidate ids. An exact match would miss an uppercase stored id and the media would be purged
+    // for good. The answer is returned in the CALLER's spelling of each id.
+    const asked = ids as string[];
+    const lowered = [...new Set(asked.map((i) => i.toLowerCase()))];
+    const rows: Array<{ id: string }> = await this.groupRepo
+      .createQueryBuilder('g')
+      .select('g."imageMediaId"', 'id')
+      .where('LOWER(g."imageMediaId") = ANY(:lowered)', { lowered })
+      .getRawMany();
+    const storedLower = new Set(rows.map((r) => r.id.toLowerCase()));
+    const cited = [...new Set(asked.filter((i) => storedLower.has(i.toLowerCase())))];
     this.logger.log(`[MEDIA_REFERENCES] ${cited.length} of ${ids.length} cited by a group avatar`);
     return { cited };
   }

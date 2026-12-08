@@ -885,10 +885,17 @@ function reservedBytes(rows: ReadonlyArray<{ bytes: number }>): number {
 /** The owner written on an object that outlives the account that uploaded it. */
 const DELETED_OWNER = '[deleted]';
 
+/** Cap of the once-per-id "served with no index entry" memo (see `MediaService.unindexedLogged`). */
+const UNINDEXED_LOGGED_MAX = 1000;
+
 @Injectable()
 export class MediaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MediaService.name);
-  /** Ids already reported as served without an index entry (the ERROR is logged once per id). */
+  /**
+   * Ids already reported as served without an index entry (the ERROR is logged once per id).
+   * BOUNDED: past UNINDEXED_LOGGED_MAX ids it is cleared, so a long-lived process cannot grow it
+   * without limit; the cost of a clear is one repeated line per id, never a lost one.
+   */
   private readonly unindexedLogged = new Set<string>();
   // The bytes reserved and not yet registered, and the uploads running now, are rows of the upload
   // LEDGER in Postgres since slice 2 (media-index.ts, `reserve` / `ledgerRows`): every replica's,
@@ -3584,6 +3591,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         if (!judged && !current) {
           // Once per id per process: a hot unindexed object is read many times.
           if (this.unindexedLogged.has(mediaId)) return;
+          if (this.unindexedLogged.size >= UNINDEXED_LOGGED_MAX) this.unindexedLogged.clear();
           this.unindexedLogged.add(mediaId);
           // Never mint an index entry from a read: it would carry no class, no owner and no size,
           // so it could never be swept and never be told apart from a claimed object (register C6).
