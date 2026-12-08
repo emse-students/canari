@@ -370,7 +370,7 @@ type StoredBodyVerdict =
  * for anything that is not a group, which keeps its own rule (`notificationGroupName`).
  */
 function notificationGroupTitle(
-  convo: Pick<Conversation, 'id' | 'name' | 'contactName' | 'conversationType'>,
+  convo: Pick<Conversation, 'id' | 'name' | 'contactName' | 'conversationType' | 'nameAt'>,
   userId: string
 ): string | null {
   if ((convo.conversationType ?? 'group') !== 'group') return null;
@@ -380,6 +380,7 @@ function notificationGroupTitle(
       name: convo.name,
       contactName: convo.contactName,
       conversationType: convo.conversationType,
+      nameAt: convo.nameAt,
     },
     userId
   ).displayName;

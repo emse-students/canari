@@ -34,7 +34,7 @@ import {
   resolveUserDisplayName,
 } from '$lib/utils/users/displayName';
 import { foldForSearch } from '$lib/utils/textFold';
-import { unnamedGroupLabelOf } from './groupTreeMembers';
+import { isStaleMemberName, unnamedGroupLabelOf } from './groupTreeMembers';
 import { nameRankFields, type NameRank } from './groupName';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { mergeMessagePage } from './messageMerge';
@@ -836,6 +836,11 @@ export function resolveConversationListPresentation(
     metaName?: string;
     /** Previously resolved label to keep across reloads. */
     fallbackDisplayName?: string;
+    /**
+     * When a frame of the group dated its name (`Conversation.nameAt`). ABSENT means the stored name
+     * is undated: it may be a member's name an older build wrote, which is then never shown.
+     */
+    nameAt?: number;
   },
   userId: string
 ): ConversationListPresentation {
@@ -903,6 +908,14 @@ export function resolveConversationListPresentation(
 
   for (const candidate of [input.name, input.fallbackDisplayName, metaName]) {
     const trimmed = candidate?.trim();
+    if (
+      trimmed &&
+      input.nameAt === undefined &&
+      !isChannelConversationId(input.id) &&
+      isStaleMemberName(input.id, trimmed)
+    ) {
+      continue;
+    }
     if (trimmed && !isRawId(trimmed) && !isCanonicalDirectKey(trimmed)) {
       return {
         conversationType: 'group',
@@ -927,7 +940,11 @@ export function resolveConversationListPresentation(
     // placeholder no longer invents it: a raw id is not a name, and saying "Groupe" is the honest
     // answer while the tree is unread or holds nobody else. Through Paraglide because it reaches a
     // reader's screen - a `.ts` util is not an exemption, it is just where nothing reminds you.
-    displayName: membersLabel ?? (fb && !isRawId(fb) ? fb : m.conversation_unnamed_group()),
+    displayName:
+      membersLabel ??
+      (fb && !isRawId(fb) && !(input.nameAt === undefined && isStaleMemberName(input.id, fb))
+        ? fb
+        : m.conversation_unnamed_group()),
     displayNameResolved: true,
   };
 }
@@ -1448,6 +1465,7 @@ export function resolveStoredConversationPresentation(
       conversationType: row.conversationType,
       directPeerId: row.directPeerId,
       metaName: meta.name,
+      nameAt: meta.nameAt,
     },
     userId
   );

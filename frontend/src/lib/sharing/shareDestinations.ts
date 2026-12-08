@@ -35,6 +35,7 @@ export function shareDestinationPresentation(c: Conversation, currentUserId: str
       contactName: c.contactName ?? c.id,
       conversationType: c.conversationType,
       directPeerId: c.directPeerId,
+      nameAt: c.nameAt,
     },
     currentUserId
   );

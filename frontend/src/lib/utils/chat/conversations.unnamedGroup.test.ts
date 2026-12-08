@@ -56,3 +56,36 @@ describe('an unnamed group', () => {
     expect(present('')).toBe(m.conversation_unnamed_group());
   });
 });
+
+describe('a stale member name stored by an older build', () => {
+  const presentRow = (name: string, nameAt?: number) =>
+    resolveConversationListPresentation(
+      { id: GROUP, name, contactName: GROUP, conversationType: 'group', nameAt },
+      'me'
+    ).displayName;
+  const expected = () => m.group_default_name_two({ first: 'Alice', second: 'Bob' });
+
+  async function seedTree(): Promise<void> {
+    seedUserDisplayName('alice', 'Alice Martin', 'Alice');
+    seedUserDisplayName('bob', 'Bob Durand', 'Bob');
+    bindHeld(async () => ['me:d1', 'alice:d1', 'bob:d1']);
+    await refreshGroupTreeMembers(GROUP, 'test');
+  }
+
+  it('is replaced by the tree label when it is the inviter full name, id or first name', async () => {
+    await seedTree();
+    expect(presentRow('Alice Martin')).toBe(expected());
+    expect(presentRow('alice')).toBe(expected());
+    expect(presentRow('  ALICE  ')).toBe(expected());
+  });
+
+  it('is kept when a frame dated it, whatever it says', async () => {
+    await seedTree();
+    expect(presentRow('Alice Martin', 1700000000000)).toBe('Alice Martin');
+  });
+
+  it("keeps an undated name that is no member's", async () => {
+    await seedTree();
+    expect(presentRow('Projet Canari')).toBe('Projet Canari');
+  });
+});

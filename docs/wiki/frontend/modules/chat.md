@@ -8904,6 +8904,14 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
 [the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
 
+#### A stale member name stored by an older build (2026-12-08)
+
+**Cause of the owner's report: a group of two others titled by one member's full name (Android 1.9.0, web correct).** Until slice C of sealed names (`1.9.0-alpha.7`, #4537) a Welcome wrote `gData?.name ?? senderNorm` on the new group row: the server's name or the INVITER's id. A row keeps the name it has (`upsertConversation`), and the list takes any stored name that is not a raw id as the group's own (`resolveConversationListPresentation`), so a phone that restored such a row drew the inviter as the group's title for good; the web store was younger. The Welcome code is not at fault any more, only the old rows.
+
+**The rule.** A stored name counts only when a frame of the group dated it (`nameAt`). An UNDATED name that is the id, the full name or the first name of someone the tree holds (`isStaleMemberName`, `groupTreeMembers.ts`) is ignored and the title is drawn from the tree by the one label function; it is decided from durable state (no `nameAt`, the tree), never a clock, and said once per group at warn on `[GROUP_LABEL]`. An undated name that is nobody's is kept (a legacy real name). Every caller of `resolveConversationListPresentation` passes `nameAt`. The Rust push composer's title for a dead app is NOT covered here.
+
+**The discovery line.** Removed rows awaiting their person's deletion were said once PER ROW per start (six lines for six rows, by design a log is a session); they are now one line naming the count and what to do.
+
 #### A group held as a 1:1 is re-typed from the server's `isGroup` (2026-12-03)
 
 **What the owner saw** (iOS, production `1.8.5`): a list entry titled with ONE person's name on an
