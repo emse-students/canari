@@ -4,6 +4,9 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { settingsHubRows } from '$lib/settings/settingsSections';
+  import type { HubRow } from '$lib/components/navigation/breadcrumb';
+  import { LogOut } from '@lucide/svelte';
+  import { createGuardedSignOut } from '$lib/stores/guardedSignOut.svelte';
   import { m } from '$lib/paraglide/messages';
 
   /** Consecutive taps needed on the page header to unlock the easter egg. */
@@ -14,6 +17,21 @@
   // Account management hub: a list of sections, each a route segment (`/settings/<section>`).
   // Identity (avatar, bio, associations...) stays on /profile. Each section owns its own data
   // loading; the sign-in guard is the layout's.
+  const signOut = createGuardedSignOut('settings');
+
+  // Last, after "Delete my account": the same danger-tone action row as the dashboard's. It is an
+  // action, not a place, so it is not in `settingsHubRows()` nor the search index (which lists places).
+  const rows: HubRow[] = $derived([
+    ...settingsHubRows(),
+    {
+      key: 'sign-out',
+      label: m.dashboard_signout_label(),
+      icon: LogOut,
+      tone: 'danger' as const,
+      onSelect: () => void signOut.run(),
+      busy: signOut.busy,
+    },
+  ]);
   let tapCount = $state(0);
   let lastTapAt = 0;
 
@@ -37,5 +55,5 @@
 </div>
 
 <div class="space-y-6 md:space-y-8">
-  <SectionHub rows={settingsHubRows()} label={m.settings_page_title()} />
+  <SectionHub {rows} label={m.settings_page_title()} />
 </div>

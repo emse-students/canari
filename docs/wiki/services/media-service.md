@@ -451,6 +451,8 @@ community image (`channel_workspaces`) was unclassified, uploaded before `upload
   `null`, the release - a body that forgot the field silently moved a batch onto the idle clock.
 - **`remove()` keeps an existing tombstone's date and reason**, so the next loss stays readable
   after the member deletes the dead row.
+- **Unclassified entries since 2026-12-08**: see
+  [the one-off pass](#the-one-off-classification-pass-and-the-download-that-minted-entries-2026-12-08).
 - **The cost, measured**: the 225 live unclassified objects (~31.5 MB on 2026-10-01, mostly legacy
   chat media) are now kept for ever, and so is every chat upload from an installed client older than
   this change. `getStorageStats` reports them as `unclassified*`, and the vault as `association*`,
@@ -1976,3 +1978,44 @@ such blobs on first request. It now posts to `/api/media/upload/public` (JPEG/PN
 the ids (`channel_workspaces."imageMediaId"` and the groups' `imageMediaId`); the service promotes
 only blobs that DECODE as JPEG, PNG or WebP, under the content type the decoder reports, so a wrong
 id cannot publish ciphertext. Refused ids are returned and logged.
+
+## The one-off classification pass, and the download that minted entries (2026-12-08)
+
+**Measured on production 2026-12-08**: 436 live entries with no `retentionClass` (created 2026-05-24
+to 2026-12-03), 234 of them not read for 90 days, **none carrying a `size`**. Every upload path records
+`ownerId` and `size` through `setAccess`, so none of the 436 came from an upload. The path that
+creates an entry with neither was `recordAccess`: a served download called `setAccess` even when the
+entry was gone, re-creating it with no class, owner or size (an index loss, or an upload that never
+recorded). **That is an inference from the shape of the entries, not a measurement of the writer.**
+
+- **Source, fixed**: `recordAccess` no longer creates an entry for an object that has none. The bytes
+  are still served, and the line is an ERROR (`[INDEX] ... served from storage with NO index entry`),
+  because it means the index lost something. Pinned by `media.service.retention-class.spec.ts`.
+- **Left as is, on purpose**: an upload from an old client that sends no class is still stored
+  unclassified (kept, never swept). Defaulting it to `ephemeral` would put a feed photo on the sweep
+  before social-service's backfills claimed it (charter principle 2); every current client sends a class.
+- **The pass** (social-service, shared database): `POST /api/internal/media/classify-unclassified`,
+  `X-Internal-Secret`, body `{"apply": true}`; **dry-run is the default** and writes nothing. It pages
+  the entries from `GET /api/media/internal/unclassified`, finds what cites each id by reading every
+  text, uuid and json column of every table but `media_*` (no list of known columns: the column nobody
+  thought of is the one that loses a file; one unreadable table aborts the pass), then: cited by
+  `association_documents` -> `association`; cited by a reel post -> left to the reel claim; cited by
+  anything else -> `archive`; cited by nothing and under 7 days old -> left alone; cited by nothing ->
+  `ephemeral`. **It never deletes**: `ephemeral` joins the existing sweep and its idle window. It logs
+  per-class counts and how many `ephemeral` entries are already idle past the window (the sweep takes
+  those at its next run). Idempotent: it lists only what is still unclassified.
+- **Scope**: only the entries with no `size` are listed (the re-created population). An old client's
+  upload left unclassified on purpose has a size and is not this pass's to touch. Each write carries
+  `onlyIfUnclassified`: media-service skips an entry classified since the listing (it logs how many).
+- **Other services' columns** (audited 2026-12-08): core-service, call-service and chat-gateway hold no
+  media-id column. chat-delivery holds one, `groups.imageMediaId` (a group avatar), in a database
+  social-service cannot assume to share, so the pass asks it over `POST /api/internal/media-references`
+  (internal secret, 500 ids a call); a cited id is `archive`, never `ephemeral`. If that call fails the
+  pass refuses, like an unreadable table.
+- **Load**: each table scan runs under `SET LOCAL statement_timeout` (60 s) and logs its duration.
+  Run it off-peak (the scan reads every text column of the database).
+- **Chat attachments** are inside MLS ciphertext, so no row can cite them: they come out `ephemeral`,
+  as an upload from a current client already is.
+- **Running it** (nginx routes no `/api/internal`, so inside the social-service container):
+  `docker exec <social-service> bun -e "const r=await fetch('http://localhost:3014/api/internal/media/classify-unclassified',{method:'POST',headers:{'content-type':'application/json','x-internal-secret':process.env.INTERNAL_SECRET},body:JSON.stringify({apply:false})});console.log(await r.text())"`,
+  then the same with `apply:true` once the counts are read.

@@ -72,7 +72,7 @@ import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
  *   carried, so its reading no longer proves the person holds no leaf. Nothing was touched.
  * - `gone`: no seat - answered or expired before.
  */
-export const JOIN_DECLINE_OUTCOMES = [
+const JOIN_DECLINE_OUTCOMES = [
   'withdrawn',
   'already-admitted',
   'not-awaiting',
@@ -173,7 +173,7 @@ export function boundAddLockWait(stated: number | undefined): number | undefined
  * already pathological, which is the point - it is a hang-guard and nothing else decides how big a
  * page may be.
  */
-export const PENDING_PAGE_STALL_MS = 10_000;
+const PENDING_PAGE_STALL_MS = 10_000;
 
 /**
  * The largest number of groups `POST /api/mls/history/batch` will accept in one request.
@@ -400,7 +400,7 @@ export class DeviceRevokedByOwnerError extends Error {
  * one back in - and it is said at `error`, because it costs the user a sign-out
  * (`docs/wiki/legacy-compatibility.md`).
  */
-export async function classifyRevokedDeviceRefusal(
+async function classifyRevokedDeviceRefusal(
   response: Response,
   deviceId: string
 ): Promise<DeviceRevokedError | DeviceRevokedByOwnerError | null> {
@@ -487,7 +487,7 @@ export class AwaitingAdmissionError extends ApiRefusalError {
  * body is read from a CLONE, so a caller that classifies the response further is not starved; a 409
  * with any other body (another conflict) is not this answer.
  */
-export async function awaitingAdmissionFrom(
+async function awaitingAdmissionFrom(
   res: Response,
   groupId: string
 ): Promise<AwaitingAdmissionError | null> {
