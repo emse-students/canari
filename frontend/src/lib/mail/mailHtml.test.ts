@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAIL_FRAME_SCRIPT, MAIL_FRAME_SCRIPT_HASH } from '$lib/security/mailFrameScript.js';
 import {
+  frameLook,
   bytesToDataUrl,
   INLINE_IMAGE_MAX_BYTES,
   isImageMediaType,
@@ -268,5 +269,57 @@ describe('bytesToDataUrl', () => {
     expect(bytesToDataUrl(bytes, 'image/png')).toBe('data:image/png;base64,QUJD');
     expect(bytesToDataUrl(bytes, 'Image/PNG; name="a.png"')).toBe('data:image/png;base64,QUJD');
     expect(bytesToDataUrl(bytes, 'text/html')).toBe('data:application/octet-stream;base64,QUJD');
+  });
+});
+
+describe('the dark theme of a mail body', () => {
+  const dark = { showRemoteImages: false, inlineImages: new Map(), theme: 'dark' as const };
+  const plain = '<p>Bonjour</p>';
+  const coloured =
+    '<table bgcolor="#ffffff"><tr><td style="color:#111">Newsletter</td></tr></table>';
+
+  it('a plain mail gets no white background in dark mode and inherits the theme text colour', () => {
+    const doc = mailFrameDocument(plain, { ...dark, textColour: 'rgb(240, 240, 240)' });
+    expect(frameLook(plain, dark)).toBe('theme');
+    expect(doc).toContain('body{background:transparent;color:rgb(240, 240, 240)}');
+    expect(doc).not.toContain('background:white');
+    expect(doc).not.toContain('invert(');
+  });
+
+  it('a colour that is not a plain colour is never written into the frame CSS', () => {
+    const doc = mailFrameDocument(plain, { ...dark, textColour: 'red;}body{display:none' });
+    expect(doc).not.toContain('display:none');
+  });
+
+  it.each([
+    '<table background="x.png"><tr><td>a</td></tr></table>',
+    '<body link="#00f"><p>a</p></body>',
+    '<body vlink="#808"><p>a</p></body>',
+    '<body text="#000"><p>a</p></body>',
+  ])('a legacy colour attribute counts as setting colours: %s', (html) => {
+    expect(frameLook(html, dark)).toBe('smart-dark');
+  });
+
+  it('a mail that sets colours gets the adaptation CSS, images kept as they are', () => {
+    expect(frameLook(coloured, dark)).toBe('smart-dark');
+    const doc = mailFrameDocument(coloured, dark);
+    expect(doc).toContain('html{background:#fff;filter:invert(1) hue-rotate(180deg)}');
+    expect(doc).toContain('img,video,picture{filter:invert(1) hue-rotate(180deg)}');
+    expect(doc).not.toContain('<script src');
+  });
+
+  it('the original colours render it untouched on a light panel, with padding', () => {
+    const doc = mailFrameDocument(coloured, { ...dark, originalColours: true });
+    expect(frameLook(coloured, { ...dark, originalColours: true })).toBe('light');
+    expect(doc).not.toContain('invert(');
+    expect(doc).toContain('body{background:white;color:black;padding:12px}');
+  });
+
+  it('light mode is unchanged but for the padding', () => {
+    const doc = mailFrameDocument(plain, { showRemoteImages: false, inlineImages: new Map() });
+    expect(doc).toContain(
+      ':root{color-scheme:light}body{background:white;color:black;padding:12px}'
+    );
+    expect(doc).not.toContain('invert(');
   });
 });
