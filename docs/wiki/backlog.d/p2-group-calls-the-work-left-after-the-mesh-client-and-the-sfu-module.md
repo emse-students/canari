@@ -2,8 +2,19 @@
 
 target: 1.9.2
 
+_2026-12-08: the Cloudflare leg module and its HTTP client are built ([calls](../frontend/modules/calls.md#the-cloudflare-leg-of-the-app-wp-gc4-client-cloudflare-flavour-2026-12-08)); the list below is what remains before `call_relay = cloudflare` can be read on dev._
+
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 The design and what was built are in [the decision record](../decisions/group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md) (WP-GC2 to WP-GC5). Left: (1) the bench readings of the mesh client, 3-way audio and 3-way video on the Mi 9T and the iPhone 12, WebKit's receiver transforms per peer, CPU and fps with two receivers; (2) the SFU leg's `CallService` wiring (WP-GC4 client, `services/callSfuLeg.ts`) once WP-GC6 merges, then `groupCallVersion` 2, the scheduled probe through the proxy, a five-way call on dev with `call_relay = cloudflare`, and a reading under joins faster than a round trip; (3) WP-GC5, the mesh-to-SFU switch on the participant past the cap, with a rig row that FAILS when a frame crosses the SFU leg outside a transform; (4) open point 4, read against the B7 meter once WP-GC2 runs on the bench.
+
+**Before `call_relay = cloudflare` can be read on dev (2026-12-08), in order:**
+
+1. **The `CallService` wiring, both flavours** (the one file every client package touches): at setup `roomTokenMode` picks `CallSfuLeg` (`sfu`) or `CallCloudflareLeg` (`cloudflare`, with `createCallCloudflareApi(roomId, roomToken)`); the hooks become per-call (`attachReceiverTransform` takes the peer, today it reads a `CallLeg`), `onJoined(others)` feeds WP-GC6's empty-room rule, tiles come from `onRemoteTrack`/`onRemoteTrackGone`, hangup calls `CallCloudflareLeg.leave()` and states `roomEmpty` from its `others`, the `GROUP_CALL_ROOM_FULL` and `GROUP_CALL_RELAY_UNAVAILABLE` refusals are worded.
+2. **The announcement** the proxy does not send: a participant that pushed tells the room (over the conversation's own channel, a new signal type) so the others call `syncRoster()`; a join also syncs. No timer.
+3. **`groupCallVersion` 2** (`GROUP_CALL_VERSION`), only once 1 and 2 pass their tests: the server then rings and relays for this build.
+4. **The scheduled SFU probe through the proxy** (not built): `tools/sfu-e2ee-probe` talks straight to Cloudflare with the app secret; a second mode must sign in as a caller, bind a room and run session/tracks/roster/leave against chat-delivery on dev.
+5. **A dev reading** that a pull's answer lists tracks in request order, and what Cloudflare answers for a long-closed session (the proxy's liveness WARN).
+6. **The bench**: a five-way call on dev with `call_relay = cloudflare`, then the joins-faster-than-a-round-trip reading.
