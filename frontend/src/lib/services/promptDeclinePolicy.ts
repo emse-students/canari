@@ -15,7 +15,7 @@ import { Log } from '$lib/utils/Log';
  */
 
 /** How many "later" answers end a prompt. */
-export const PROMPT_DECLINE_LIMIT = 2;
+const PROMPT_DECLINE_LIMIT = 2;
 
 /** The prompts that use this policy; the id is part of the storage key. */
 export type PromptId = 'push';
