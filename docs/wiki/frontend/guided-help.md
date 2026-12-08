@@ -296,7 +296,7 @@ Mi 9T and the iPhone 12.
 
 ## What's new in 1.9.1
 
-The what's-new (`guides/whatsNew191.ts`), replacing 1.9.0's (never shown in production), saying what `store/whats-new.txt` says and no more.
+The what's-new (`guides/whatsNew191.ts`), replacing 1.9.0's (1.9.0 shipped its news; only its mail step was never shown, the mail mode being off in production), saying what `store/whats-new.txt` says and no more.
 It is TWO ids, both `news: true`, because the school-mail tab is switched on by a SERVER mode
 (`mail.mode`, `off` in production until right after the stable) and one declaration would either wait
 for the mode, holding back everything else, or be seen while the tab is hidden and burn the mail step.
@@ -305,6 +305,8 @@ for the mode, holding back everything else, or be seen while the tab is hidden a
 | --- | --- | --- | --- |
 | `whats-new-1-9-1-mail` | `/posts` | "Votre mail de l'ecole, dans Canari" on `nav.mail`: read your EMSE mail in the Mail tab, now on the web too, it resumes by itself when the network is back and sends the waiting messages | `mailTabMode() === 'on'` (the accessor the tab itself draws by) AND `nav.mail` is drawn (an ineligible address leaves it out, not-rendered) |
 | `whats-new-1-9-1` | `/posts` | A centred "Aussi dans cette version": a large community file resumes instead of restarting; a community poll created offline is sent when the network returns | always |
+
+**Retirement rule:** a news id stays on the allowlist (JSON and both `HELP_IDS`) for good; once no guide declares it, it is simply never handed out again. Older clients still POST it, and an unlisted id is a 400 `HELP_ID_UNKNOWN` plus a server warning. 1.9.0's two ids are kept this way; `helpIds.contract.test.ts` and `help-ids.spec.ts` pin it.
 
 Deterministic: the mail help is listed first, so once the mode is on it is the visit's help and the
 general one follows on the next visit (one help per visit). While the mode is off it is never offered,
