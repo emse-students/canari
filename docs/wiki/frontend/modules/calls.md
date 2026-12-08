@@ -2747,6 +2747,42 @@ call on dev** is the list in [the backlog entry](../../backlog.d/p2-group-calls-
 the `CallService` wiring and the announcement, `groupCallVersion` 2, the scheduled probe through the
 proxy, the bench reading.
 
+### `CallService` joins the Cloudflare relay (WP-GC4 client, 2026-12-08)
+
+**Wired for the `cloudflare` flavour, dark: `groupCallVersion` is still 1, so the server never signs
+`mode: "cloudflare"` for this build.** `adoptCallKind` reads `roomTokenMode` next to the seat cap and
+keeps it in `roomMode` (a mode on a call with no seat cap, an unreadable mode and `sfu` are each a
+typed `CallE2eSetupError`, the last carrying `RoomTokenModeUnsupportedError`: this build has no SFU
+leg yet). Both ends then enter the room through `joinRoom`: `p2p` is `connectSignalling` as before,
+`cloudflare` is `joinRelayRoom`, which owns NO socket.
+
+- **`services/callRelayRoom.ts` (`CallRelayRoom`) holds one relay room**: the `CallCloudflareLeg`, one
+  `MediaStream` per participant (the tiles, in the order they first had media), and the room's E2E
+  evidence. `CallService` holds one nullable `relay`, so the mesh code paths stay untouched.
+- **The transform scope**: `attachSenderTransform`/`attachReceiverTransform`/`transformOptions` take a
+  `CallTransformScope` (tag, epoch, receive peer), which a mesh `CallLeg` satisfies and the room
+  builds for its one connection; the receiver's scope names the sender the pull attributed.
+- **Evidence**: the relay's connection is one connection with one epoch. `noteE2eEvidence`,
+  `syncE2eProven` and `onUndecryptable` read the room when the frame's epoch is its own: proven once
+  its worker saw a frame encrypted AND one decrypted, and the key-mismatch notice is withheld when
+  another receiver decrypted.
+- **The seat count** (WP-GC6): `onJoined(others)` seats this device in `CallRoomOccupancy`; every roster
+  read states the count again (`restated`, the relay has no `Peer*` frames), so a hangup says
+  `roomEmpty` from the proxy's own count - but NOTHING calls `syncRoster` yet, so the count is the
+  join's only: a hangup after others joined wrongly says `roomEmpty` (see the backlog entry; the flip to
+  `groupCallVersion` 2 waits for the announcement). `cleanup` gives the seat back (`leave()`, not
+  awaited, its rejection logged). `leave()` closes the leg, then AWAITS a seat claim in flight and
+  releases a session id that arrives late (no timer, no wait for the proxy's 30 s prune); a join that
+  finds the leg ended keeps the id for that release and announces nothing.
+- **Failure** is `onRelayFailed`, once, through `failCall`: the proxy's refusal code is worded
+  (`GROUP_CALL_ROOM_FULL`, `GROUP_CALL_RELAY_UNAVAILABLE` in `describeCallFailure`), never its message.
+
+Pinned by `callRelayRoom.test.ts`, `callRoomOccupancy.test.ts` (`restated`), `callFailure.test.ts`,
+`callCloudflareLeg.test.ts` (the roster's seat count) and `CallService.p2p.test.ts` (the SFU and the
+mode refusals, the last FAILING without the `sfu` refusal). **Not in this step**: the announcement,
+the SFU flavour, a camera turned on mid-call and the video-quality ladder on a relay call, and
+every reading ([backlog entry](../../backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md)).
+
 ### The Cloudflare relay (WP-GC3, server half, 2026-11-16)
 
 **Built on the server, behind the same setting, `none` in production.** `call_relay` gains its third
