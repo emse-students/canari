@@ -54,7 +54,9 @@
   import Modal from '$lib/components/shared/Modal.svelte';
   import LiveOverlay from '$lib/components/live/LiveOverlay.svelte';
   import FeedTabRow from '$lib/components/posts/FeedTabRow.svelte';
-  import UniversalSearch from '$lib/components/search/UniversalSearch.svelte';
+  import SearchRow from '$lib/components/search/SearchRow.svelte';
+  import { SEARCH_PATH } from '$lib/search/searchPagePath';
+  import { isSearchShortcut } from '$lib/search/shortcut';
   import FeedSuggestions from '$lib/components/suggestions/FeedSuggestions.svelte';
   import {
     FEED_CAROUSEL_AFTER_POSTS,
@@ -306,13 +308,14 @@
   }
 
   /**
-   * `?compose=1` AND `?search=1` ARE COMMANDS, NOT STATE MIRRORS.
+   * `?compose=1` IS A COMMAND, NOT A STATE MIRROR.
    *
-   * The phone's app header publishes and searches from every page, and it does both with a LINK -
-   * there is no store to write into from outside this route. So each parameter performs its action
-   * and is stripped in the same tick, with `replaceState` so no history entry carries it: a reload,
-   * a share or a back gesture then lands on the feed rather than on a modal or a search box the
-   * reader did not ask for twice.
+   * The phone's app header publishes from every page, and it does it with a LINK - there is no store
+   * to write into from outside this route. So the parameter performs its action and is stripped in the
+   * same tick, with `replaceState` so no history entry carries it: a reload, a share or a back gesture
+   * then lands on the feed rather than on a modal the reader did not ask for twice. (`?search=1` and
+   * `?q=` were commands of this kind until 2026-12-08; the search is a page now and `+page.ts`
+   * forwards both to `/search` before this page exists.)
    */
   /**
    * This route carrying `u`'s query and hash, for `resolve`. Built from the route rather than from
@@ -323,18 +326,21 @@
     return `/posts${query ? `?${query}` : ''}${u.hash}`;
   }
 
+  /** "/" or Ctrl/Cmd+K opens the search page, unless the reader is typing somewhere else. */
+  function onSearchShortcut(e: KeyboardEvent) {
+    if (!isSearchShortcut(e)) return;
+    e.preventDefault();
+    Log.d('POSTS', 'search shortcut: opening the search page');
+    void goto(resolve(SEARCH_PATH));
+  }
+
   $effect(() => {
     const params = page.url.searchParams;
     const compose = params.get('compose') === '1';
-    const search = params.get('search') === '1';
-    // `?q=` is the site's declared search URL (`seo/jsonLd.ts`, `SearchAction`): the bar opens on it.
-    const words = params.get('q')?.trim() ?? '';
-    if (!compose && !search && !words) return;
+    if (!compose) return;
 
     const u = new URL(page.url.href);
     u.searchParams.delete('compose');
-    u.searchParams.delete('search');
-    u.searchParams.delete('q');
     // THE STRIP FIRST, THE COMMAND ONCE IT HAS LANDED. The strip is a navigation, and the root
     // layout closes every open overlay before one (`drainHistoryOverlayStack`). SvelteKit 2 kept
     // the arriving navigation open through two ticks after its commit, and skipped every hook
@@ -343,10 +349,7 @@
     // was closed as it opened (Mi 9T, 2026-10-28). The command acts once the strip has landed.
     // That a replace would also overwrite an overlay's own history entry is the second reason.
     const perform = () => {
-      if (compose) showCreateModal = true;
-      // The glyph's whole purpose is to reach the field: the bar takes the focus as it opens.
-      if (search || words) searchOpen = true;
-      if (words) searchInitialQuery = words;
+      showCreateModal = true;
     };
     // Whether the strip landed is read off the page, never off the error: kit rejects an overtaken
     // navigation with an untyped `Error`, and the feed still on screen is the fact that decides.
@@ -367,27 +370,9 @@
   });
 
   /**
-   * Whether the phone shows the search field. It is ALWAYS shown from `md` up.
-   *
-   * The field was a permanent 66 px row on a 945 px screen, for a control most visits never use -
-   * measured against the feed's own chrome on A1, which spent more height on heading, publish button
-   * and search than on the first post. It is now behind the app header's magnifier, which is where
-   * Facebook keeps its own, read on this phone the same day. Nothing moved further away: it was one
-   * tap from the top of this page and it is one tap from the top of every page.
+   * The tab row is slid out only when the scroll says so and nothing in it holds focus.
    */
-  let searchOpen = $state(false);
-  /** The words a `?q=` link arrived with, handed to the bar once. */
-  let searchInitialQuery = $state('');
-  /**
-   * Whether the universal search replaces the feed (owner, 2026-11-26: ONE search for the whole app,
-   * its bar here). The bar owns the search; the page only hides the feed's chrome while it answers.
-   */
-  let searchActive = $state(false);
-  /**
-   * The tab row is slid out only when the scroll says so, no search replaces the feed, and nothing
-   * in it holds focus.
-   */
-  const tabsHidden = $derived(!tabsShown && !searchActive && !tabsFocused);
+  const tabsHidden = $derived(!tabsShown && !tabsFocused);
 
   /** The scheduled posts the reader may edit, soonest first: the strip above the feed, on every tab. */
   let scheduledPosts = $state<PostEntity[]>([]);
@@ -420,7 +405,7 @@
       }
       Log.d('POSTS', `scheduled post(s) due: ${scheduledPosts.length - remaining.length}`);
       scheduledPosts = remaining;
-      if (!searchActive) void refreshPosts();
+      void refreshPosts();
     }, delay);
     return () => clearTimeout(timer);
   });
@@ -434,7 +419,7 @@
     const out = applyScheduledEdit(scheduledPosts, edited, Date.now());
     Log.d('POSTS', `scheduled post  edited, published=${out.published}`);
     scheduledPosts = out.posts;
-    if (out.published && !searchActive) void refreshPosts();
+    if (out.published) void refreshPosts();
   }
 
   /** A scheduled post was deleted from its card (the card confirmed and deleted it). */
@@ -848,10 +833,6 @@
   (`attachedFormsLoader`); this keeps the next one to its own card and NAMES the post in the log,
   which the layout's line could not - a production Svelte error carries only its code.
 -->
-{#snippet searchPostCard(post: PostEntity, onRemoved: () => void)}
-  {@render guardedCard(post, onRemoved)}
-{/snippet}
-
 {#snippet guardedCard(
   post: PostEntity,
   onDelete: () => void,
@@ -905,6 +886,8 @@
   {/each}
 {/snippet}
 
+<svelte:window onkeydown={onSearchShortcut} />
+
 <PageContainer>
   {#snippet aside()}
     <!-- MOUNTED ONLY WHERE IT IS DRAWN. The panel is `hidden xl:flex`, and under `xl` - every phone -
@@ -943,17 +926,14 @@
     </PageHeader>
   </div>
 
-  <!-- THE ONE SEARCH OF THE APP (owner, 2026-11-26): its bar lives here, behind the magnifier on a
-       phone and always shown from `md` up; while it answers, its sections replace the feed. -->
-  <UniversalSearch
-    open={searchOpen}
-    initialQuery={searchInitialQuery}
-    bind:active={searchActive}
-    onClose={() => {
-      searchOpen = false;
-      searchInitialQuery = '';
-    }}
-    post={searchPostCard}
+  <!-- THE FEED'S SEARCH ROW (owner, 2026-12-08): the same row as Discussions and Mail, but a LINK - a
+       tap opens the search page (`/search`), where the typing happens, so nothing expands here and
+       nothing moves when the keyboard opens. The app header's magnifier opens the same page. -->
+  <SearchRow
+    href={SEARCH_PATH}
+    placeholder={m.search_placeholder()}
+    class="-mx-4 md:mx-0 md:px-0"
+    data-feed-search-row
   />
 
   <!-- ONE ROW: the three tabs and the CanaReels entry (user, 2026-10-16). Its content hides while a
@@ -971,9 +951,7 @@
        an opaque header - the empty band of the 2026-11-22 report from an iPhone without Liquid Glass;
        a raw `-mt-6` equal to today's token would bring that band back on the day the token moves. -->
   <div
-    class="pointer-events-none mb-1 transition-transform duration-200 ease-out motion-reduce:transition-none [&_button]:pointer-events-auto {searchActive
-      ? ''
-      : 'sticky top-0 z-10 -mt-(--page-column-top) pt-2 pb-3 md:mt-0'} {tabsHidden
+    class="pointer-events-none sticky top-0 z-10 -mt-(--page-column-top) mb-1 pt-2 pb-3 transition-transform duration-200 ease-out motion-reduce:transition-none md:mt-0 [&_button]:pointer-events-auto {tabsHidden
       ? '-translate-y-full'
       : ''}"
     inert={tabsHidden}
@@ -984,15 +962,12 @@
     }}
     data-feed-tabs-collapsible
   >
-    <div class:hidden={searchActive}>
-      <FeedTabRow feed={activeFeed} onFeed={navigateFeed} />
-    </div>
+    <FeedTabRow feed={activeFeed} onFeed={navigateFeed} />
   </div>
 
   <!-- THE LIVE CARD, at the top of the feed and following the tab (L5; owner, 2026-11-19: "Organisations"
-       lists association lives only, the other tabs every live the reader may watch); hidden while a search replaces
-       the feed, like the tab row. Only where `livesShown` (the build AND the server's switch). -->
-  {#if livesShown && userId && !searchActive}
+       lists association lives only, the other tabs every live the reader may watch). Only where `livesShown` (the build AND the server's switch). -->
+  {#if livesShown && userId}
     <LiveFeedCard
       refreshKey={liveRefresh}
       feed={activeFeed}
@@ -1004,14 +979,14 @@
     />
   {/if}
   <!-- THE BIRTHDAY CARD: quiet, dismissed once for good, only while the own birthday is empty. -->
-  {#if userId && !searchActive}
+  {#if userId}
     <BirthdayFeedCard />
     <AlumniLinkCard />
   {/if}
   <!-- THE SCHEDULED POSTS, above the first post of EVERY tab (owner, 2026-11-13), only for those who may
        edit them (the server hands nobody else one): the same cards, dimmed and dashed like a proposed
-       event, until the post is due. Hidden while a search replaces the feed. -->
-  {#if scheduledPosts.length > 0 && !searchActive}
+       event, until the post is due. -->
+  {#if scheduledPosts.length > 0}
     <section
       class="mb-4"
       aria-label={m.post_scheduled_strip_title({ count: scheduledPosts.length })}
@@ -1062,38 +1037,37 @@
   {/if}
 
   <section>
-    {#if !searchActive}
-      {#if errorMessage}
-        <div
-          class="bg-red-err/10 text-red-err border-red-err/20 mb-6 flex items-center gap-3 rounded-2xl border p-4 text-sm"
+    {#if errorMessage}
+      <div
+        class="bg-red-err/10 text-red-err border-red-err/20 mb-6 flex items-center gap-3 rounded-2xl border p-4 text-sm"
+      >
+        <span>{errorMessage}</span>
+        <button class="ml-auto text-xs font-bold underline" onclick={refreshPosts}
+          >{m.common_retry_button()}</button
         >
-          <span>{errorMessage}</span>
-          <button class="ml-auto text-xs font-bold underline" onclick={refreshPosts}
-            >{m.common_retry_button()}</button
-          >
-        </div>
-      {/if}
+      </div>
+    {/if}
 
-      <!-- THE LIST IS THE DEVICE'S STORED COPY, NOT YET THE SERVER'S: said while it is refreshed, and
+    <!-- THE LIST IS THE DEVICE'S STORED COPY, NOT YET THE SERVER'S: said while it is refreshed, and
            after a refresh that got no answer, with a retry - never the error screen over posts the
            reader can read (local-first feed, `$lib/posts/feedStore`). -->
-      {#if fromStore && !heldForLanding}
-        <div class="text-text-muted mb-4 flex items-center gap-2 text-xs" role="status">
-          {#if storedRefreshFailed && !loading}
-            <span>{m.posts_stored_not_refreshed()}</span>
-            <button
-              type="button"
-              class="tap-target ml-auto font-bold underline"
-              onclick={refreshPosts}>{m.common_retry_button()}</button
-            >
-          {:else}
-            <RefreshCw size={14} class="animate-spin opacity-60" />
-            <span>{m.posts_stored_refreshing()}</span>
-          {/if}
-        </div>
-      {/if}
+    {#if fromStore && !heldForLanding}
+      <div class="text-text-muted mb-4 flex items-center gap-2 text-xs" role="status">
+        {#if storedRefreshFailed && !loading}
+          <span>{m.posts_stored_not_refreshed()}</span>
+          <button
+            type="button"
+            class="tap-target ml-auto font-bold underline"
+            onclick={refreshPosts}>{m.common_retry_button()}</button
+          >
+        {:else}
+          <RefreshCw size={14} class="animate-spin opacity-60" />
+          <span>{m.posts_stored_refreshing()}</span>
+        {/if}
+      </div>
+    {/if}
 
-      <!-- `postsOverride` is checked BEFORE the await, not inside its `{:then}`.
+    <!-- `postsOverride` is checked BEFORE the await, not inside its `{:then}`.
                `data.posts` is a streamed promise from the load function, and an `{#await}` on a
                promise that has REJECTED stays in `{:catch}` for the life of the component - so
                reading the override only from `{:then}` made it unreachable exactly when it
@@ -1101,144 +1075,142 @@
                nowhere to render them; only leaving the page and coming back, which builds a new
                promise, appeared to work. A successful refetch must be rendered whatever the
                initial promise did. -->
-      <div class="space-y-5">
-        {#if heldForLanding}
+    <div class="space-y-5">
+      {#if heldForLanding}
+        {@render skeletonCards()}
+      {:else if shownPosts}
+        {@render feedList(shownPosts)}
+      {:else}
+        {#await data.posts}
           {@render skeletonCards()}
-        {:else if shownPosts}
-          {@render feedList(shownPosts)}
-        {:else}
-          {#await data.posts}
-            {@render skeletonCards()}
-          {:then}
-            <!-- The answer's handler sets `shownPosts` in this same turn; the list is drawn by the
+        {:then}
+          <!-- The answer's handler sets `shownPosts` in this same turn; the list is drawn by the
                  branch above, ONE block, so it does not mount here and again there. -->
+          {@render skeletonCards()}
+        {:catch err}
+          <!-- A stored copy still being read is about to draw: no error screen flashes before it. -->
+          {#if loading || storedReadPending}
             {@render skeletonCards()}
-          {:catch err}
-            <!-- A stored copy still being read is about to draw: no error screen flashes before it. -->
-            {#if loading || storedReadPending}
-              {@render skeletonCards()}
-            {:else if noAudience || isFeedAudienceRefusal(err)}
-              <div
-                class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
+          {:else if noAudience || isFeedAudienceRefusal(err)}
+            <div
+              class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
+            >
+              <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
+              <h3 class="text-text-main mb-1 text-lg font-bold">
+                {m.posts_no_audience_title()}
+              </h3>
+              <p class="text-text-muted text-sm">{m.posts_no_audience_hint()}</p>
+            </div>
+          {:else}
+            <div
+              class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
+            >
+              <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
+              <h3 class="text-text-main mb-1 text-lg font-bold">
+                {m.posts_load_error_title()}
+              </h3>
+              <button class="text-text-muted mt-1 text-sm underline" onclick={refreshPosts}
+                >{m.common_retry_button()}</button
               >
-                <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-                <h3 class="text-text-main mb-1 text-lg font-bold">
-                  {m.posts_no_audience_title()}
-                </h3>
-                <p class="text-text-muted text-sm">{m.posts_no_audience_hint()}</p>
-              </div>
-            {:else}
-              <div
-                class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
-              >
-                <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-                <h3 class="text-text-main mb-1 text-lg font-bold">
-                  {m.posts_load_error_title()}
-                </h3>
-                <button class="text-text-muted mt-1 text-sm underline" onclick={refreshPosts}
-                  >{m.common_retry_button()}</button
-                >
-              </div>
-            {/if}
-          {/await}
-        {/if}
-      </div>
+            </div>
+          {/if}
+        {/await}
+      {/if}
+    </div>
 
-      {#snippet feedList(resolvedPosts: PostEntity[])}
-        {@const placement = suggestionPlacement(resolvedPosts.length)}
-        <!-- A REFRESH DOES NOT BLANK A FEED THAT IS ALREADY ON SCREEN. This was `{#if loading}`,
+    {#snippet feedList(resolvedPosts: PostEntity[])}
+      {@const placement = suggestionPlacement(resolvedPosts.length)}
+      <!-- A REFRESH DOES NOT BLANK A FEED THAT IS ALREADY ON SCREEN. This was `{#if loading}`,
              so a pull-to-refresh at post #30 collapsed the list to four skeletons, shrank the
              document and lost the reader's place - for posts still held in `postsOverride`. Same
              rule as `ChatArea.svelte`'s `showSkeleton`: the skeleton is for an empty list. -->
-        {#if loading && resolvedPosts.length === 0}
-          {@render skeletonCards()}
-        {:else if resolvedPosts.length === 0}
-          {#if placement === 'banner'}
-            <FeedSuggestions placement="banner" />
-          {/if}
-          <div
-            class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
-          >
-            <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-            <h3 class="text-text-main mb-1 text-lg font-bold">{m.posts_empty_title()}</h3>
-            {#if activeFeed === 'associations'}
-              <p class="text-text-muted text-sm">
-                {m.posts_no_results_asso()}
-              </p>
-            {:else if activeFeed === 'foryou'}
-              <p class="text-text-muted text-sm">
-                {m.posts_empty_foryou()}
-                <button
-                  type="button"
-                  class="tap-target font-medium underline"
-                  onclick={() => navigateFeed('all')}>{m.posts_tab_campus()}</button
-                >.
-              </p>
-            {:else}
-              <p class="text-text-muted text-sm">
-                {m.posts_empty_cta()}
-              </p>
-            {/if}
-          </div>
-          {#if placement === 'page'}
-            <FeedSuggestions placement="page" />
-          {/if}
-        {:else}
-          {#if placement === 'banner'}
-            <FeedSuggestions placement="banner" />
-          {/if}
-          {#each resolvedPosts.slice(0, mounted.count) as post, i (post.id)}
-            <div
-              class="relative"
-              data-scroll-anchor={post.id}
-              use:markPostSeen={post}
-              data-suggested-post={post.feedSuggested ? post.id : undefined}
-            >
-              {#if !post.feedSuggested && isNew(post)}
-                <PostCornerBadge label={m.posts_badge_new()} />
-              {/if}
-              {@render guardedCard(post, () => {
-                postsOverride = resolvedPosts.filter((p) => p.id !== post.id);
-                writeFeedCache(feedCacheKey(data.feedParams), {
-                  posts: postsOverride,
-                  hasMore,
-                });
-                // The next launch must not draw the post just deleted from the stored page.
-                storeFirstPage(data.feedParams, postsOverride.slice(0, FEED_FIRST_PAGE_SIZE));
-              })}
-            </div>
-            {#if placement === 'inline' && i === FEED_CAROUSEL_AFTER_POSTS - 1}
-              <FeedSuggestions placement="inline" />
-            {/if}
-          {/each}
-
-          <!-- Infinite-scroll sentinel - only once every card is mounted: under the third card it
-               would sit in view and fetch the next page at once. -->
-          {#if mounted.complete}
-            <div bind:this={sentinel} class="h-4"></div>
-          {/if}
-
-          {#if loadingMore}
-            <div class="flex justify-center py-4">
-              <RefreshCw size={20} class="text-text-muted animate-spin opacity-50" />
-            </div>
-          {:else if loadMoreFailed}
-            <div class="flex items-center justify-center gap-2 py-4" data-load-more-failed>
-              <p class="text-text-muted text-xs">{m.posts_load_more_error()}</p>
-              <Button
-                variant="secondary"
-                size="compact"
-                onclick={() => void loadMorePosts(resolvedPosts)}
-                >{m.posts_load_more_retry()}</Button
-              >
-            </div>
-          {:else if !hasMore && !fromStore && resolvedPosts.length >= FEED_PAGE_SIZE}
-            <p class="text-text-muted text-2xs py-4 text-center opacity-50">
-              {m.posts_all_loaded()}
+      {#if loading && resolvedPosts.length === 0}
+        {@render skeletonCards()}
+      {:else if resolvedPosts.length === 0}
+        {#if placement === 'banner'}
+          <FeedSuggestions placement="banner" />
+        {/if}
+        <div
+          class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
+        >
+          <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
+          <h3 class="text-text-main mb-1 text-lg font-bold">{m.posts_empty_title()}</h3>
+          {#if activeFeed === 'associations'}
+            <p class="text-text-muted text-sm">
+              {m.posts_no_results_asso()}
+            </p>
+          {:else if activeFeed === 'foryou'}
+            <p class="text-text-muted text-sm">
+              {m.posts_empty_foryou()}
+              <button
+                type="button"
+                class="tap-target font-medium underline"
+                onclick={() => navigateFeed('all')}>{m.posts_tab_campus()}</button
+              >.
+            </p>
+          {:else}
+            <p class="text-text-muted text-sm">
+              {m.posts_empty_cta()}
             </p>
           {/if}
+        </div>
+        {#if placement === 'page'}
+          <FeedSuggestions placement="page" />
         {/if}
-      {/snippet}
-    {/if}
+      {:else}
+        {#if placement === 'banner'}
+          <FeedSuggestions placement="banner" />
+        {/if}
+        {#each resolvedPosts.slice(0, mounted.count) as post, i (post.id)}
+          <div
+            class="relative"
+            data-scroll-anchor={post.id}
+            use:markPostSeen={post}
+            data-suggested-post={post.feedSuggested ? post.id : undefined}
+          >
+            {#if !post.feedSuggested && isNew(post)}
+              <PostCornerBadge label={m.posts_badge_new()} />
+            {/if}
+            {@render guardedCard(post, () => {
+              postsOverride = resolvedPosts.filter((p) => p.id !== post.id);
+              writeFeedCache(feedCacheKey(data.feedParams), {
+                posts: postsOverride,
+                hasMore,
+              });
+              // The next launch must not draw the post just deleted from the stored page.
+              storeFirstPage(data.feedParams, postsOverride.slice(0, FEED_FIRST_PAGE_SIZE));
+            })}
+          </div>
+          {#if placement === 'inline' && i === FEED_CAROUSEL_AFTER_POSTS - 1}
+            <FeedSuggestions placement="inline" />
+          {/if}
+        {/each}
+
+        <!-- Infinite-scroll sentinel - only once every card is mounted: under the third card it
+               would sit in view and fetch the next page at once. -->
+        {#if mounted.complete}
+          <div bind:this={sentinel} class="h-4"></div>
+        {/if}
+
+        {#if loadingMore}
+          <div class="flex justify-center py-4">
+            <RefreshCw size={20} class="text-text-muted animate-spin opacity-50" />
+          </div>
+        {:else if loadMoreFailed}
+          <div class="flex items-center justify-center gap-2 py-4" data-load-more-failed>
+            <p class="text-text-muted text-xs">{m.posts_load_more_error()}</p>
+            <Button
+              variant="secondary"
+              size="compact"
+              onclick={() => void loadMorePosts(resolvedPosts)}>{m.posts_load_more_retry()}</Button
+            >
+          </div>
+        {:else if !hasMore && !fromStore && resolvedPosts.length >= FEED_PAGE_SIZE}
+          <p class="text-text-muted text-2xs py-4 text-center opacity-50">
+            {m.posts_all_loaded()}
+          </p>
+        {/if}
+      {/if}
+    {/snippet}
   </section>
 </PageContainer>
