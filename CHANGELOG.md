@@ -1344,7 +1344,7 @@ Le Cercle answered `404` and Canari retried it on a backoff, so the credit lande
 
 ### Fixed - a group set to "Aucune" no longer rings an iPhone woken by its silent push
 
-The server already sent such a message silent, but iOS woke the app in the background, which decrypted it before the sign-in read of the notification settings answered and raised it as "all". The device now keeps the account's last answered settings, decides on them until the server answers, and drops a decision left over from a signed-out account ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions)).
+The server already sent such a message silent, but iOS woke the app in the background, which decrypted it before the sign-in read of the notification settings answered and raised it as "all". The device now keeps the account's last answered settings, decides on them until the server answers, and drops a decision left over from a signed-out account ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)).
 
 ### Changed - the formation FSSS is now called FISA, and ISTP is no longer mentioned
 
@@ -9756,7 +9756,7 @@ From three associations up, the organiser's colour segment and logo are the midd
 
 ### Added - a notification level per private conversation: all, mentions or none
 
-Groups and direct messages get the salon's three levels, in the same control. The server applies `none`; `mentions` is decided by the device after decryption, and a message it cannot read does not alert ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions)).
+Groups and direct messages get the salon's three levels, in the same control. The server applies `none`; `mentions` is decided by the device after decryption, and a message it cannot read does not alert ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)).
 
 ### Harness lint
 
@@ -9784,7 +9784,7 @@ Lockfile-only patch for RUSTSEC-2026-0347 and RUSTSEC-2026-0348 in `apps/call-se
 
 ### Fixed - a salon's own notification level now applies to messages received over the socket
 
-On web, desktop and an active Android app, a salon set to "mentions" or "none" still raised a banner for every message; it now follows the same decision as private conversations ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions)).
+On web, desktop and an active Android app, a salon set to "mentions" or "none" still raised a banner for every message; it now follows the same decision as private conversations ([chat-delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)).
 
 ### Changed - opening a salon asks for its history on the press and draws the visible bubbles first
 

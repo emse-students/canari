@@ -39,6 +39,13 @@ function setup(options: { archiveExists?: boolean } = {}) {
   /** Conversations deleted elsewhere (no longer listed) and a switch failing every search. */
   const gone: string[] = [];
   const failing = { search: false };
+  /** The messages each conversation holds and the folder each is in (GetConvRequest). */
+  const messages: Record<string, { id: string; l: string }[]> = {
+    c1: [
+      { id: 'm1', l: '3' },
+      { id: 'm2', l: '2' },
+    ],
+  };
   const zimbra = new FakeZimbra((r) => {
     const name = r.soap!.name;
     // An account the school deleted: its token stops working, and its own sign-in names it gone.
@@ -94,6 +101,12 @@ function setup(options: { archiveExists?: boolean } = {}) {
       inboxUnread = 0;
       return zimbraBody({ FolderActionResponse: {} });
     }
+    if (name === 'GetConvRequest') {
+      const id = (r.soap!.element.c as { id: string }).id;
+      const m = (messages[id] ?? [{ id: `m-${id}`, l: '2' }]).map((x, i) => ({ ...x, d: i + 1 }));
+      return zimbraBody({ GetConvResponse: { c: [{ id, su: 's', m }] } });
+    }
+    if (name === 'MsgActionRequest') return zimbraBody({ MsgActionResponse: {} });
     if (name === 'ConvActionRequest') {
       const action = r.soap!.element.action as { op: string; id: string };
       if (action.op === 'read') read.push(...action.id.split(','));
@@ -120,6 +133,7 @@ function setup(options: { archiveExists?: boolean } = {}) {
     read,
     gone,
     failing,
+    messages,
     setInboxUnread: (n: number) => (inboxUnread = n),
   };
 }
@@ -739,5 +753,206 @@ describe('THE LIVE LIST: refreshAfterChange', () => {
     await store.refreshAfterChange();
     expect(store.conversations.map((c) => c.id)).toEqual(['c2']);
     expect(store.selected).toEqual(['c2']);
+  });
+});
+
+describe('MailStore - the usual tools (select all, ranges, empty, undo)', () => {
+  it('selectAll selects the rows LISTED, and allSelected says so until one is unselected', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    expect(store.allSelected).toBe(false);
+    store.selectAll();
+    expect(store.selected).toEqual(['c1', 'c2']);
+    expect(store.allSelected).toBe(true);
+    store.toggle('c2');
+    expect(store.allSelected).toBe(false);
+    store.clearSelection();
+    expect(store.selected).toEqual([]);
+  });
+
+  it('allSelected is false for an empty list', async () => {
+    const { store } = setup();
+    expect(store.allSelected).toBe(false);
+  });
+
+  it('selectRange adds the rows from the last toggled one, and is a toggle without an anchor', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    await store.loadMore();
+    expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2', 'c3']);
+    // No anchor yet: a Shift+click is a plain toggle of that row.
+    store.selectRange('c3');
+    expect(store.selected).toEqual(['c3']);
+    store.clearSelection();
+    store.toggle('c1');
+    store.selectRange('c3');
+    expect(store.selected).toEqual(['c1', 'c2', 'c3']);
+    // The anchor moved to c3: the next range runs from there, backwards too, with no duplicate.
+    store.selectRange('c2');
+    expect(store.selected).toEqual(['c1', 'c2', 'c3']);
+  });
+
+  it('emptyFolder empties the Trash with ONE FolderActionRequest and lists it again', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    expect(await store.emptyFolder('3')).toBe(true);
+    const folderActions = zimbra.requests.filter((r) => r.soap?.name === 'FolderActionRequest');
+    expect(folderActions).toHaveLength(1);
+    expect(folderActions[0].soap!.element.action).toEqual({
+      op: 'empty',
+      id: '3',
+      recursive: true,
+    });
+    expect(zimbra.soapNames).not.toContain('ConvActionRequest');
+  });
+
+  it('emptyFolder sends nothing for the inbox or for a search of the Trash (an allowlist)', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    expect(await store.emptyFolder('2')).toBe(false);
+    await store.openFolder('3', 'gala');
+    expect(await store.emptyFolder('3')).toBe(false);
+    expect(zimbra.soapNames).not.toContain('FolderActionRequest');
+  });
+
+  it('emptyFolder sends nothing when the folder confirmed is no longer the one listed', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    // The member confirmed the Trash, then the screen moved on to the inbox.
+    await store.openFolder('2');
+    expect(await store.emptyFolder('3')).toBe(false);
+    expect(zimbra.soapNames).not.toContain('FolderActionRequest');
+  });
+
+  it('a refused emptyFolder throws the typed failure and leaves the list alone', async () => {
+    const { session, store, refuseFolderRead } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    refuseFolderRead();
+    await expect(store.emptyFolder('3')).rejects.toBeInstanceOf(MailError);
+    expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2']);
+  });
+
+  it('the undo of a trash moves back ONLY the messages that trash moved, by message id', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    // c1 holds m1, trashed on an earlier day (still in the Trash), and m2, in the inbox now.
+    const moved = await store.messagesToMove(['c1']);
+    expect(moved).toEqual([{ id: 'm2', folderId: '2' }]);
+    await store.act('trash', ['c1']);
+    expect(await store.undoMove(moved!)).toBe('applied');
+    const convActions = zimbra.requests.filter((r) => r.soap?.name === 'ConvActionRequest');
+    // The trash is the only conversation-level action: the undo never names the conversation.
+    expect(convActions).toHaveLength(1);
+    const undo = zimbra.requests.filter((r) => r.soap?.name === 'MsgActionRequest');
+    expect(undo.map((r) => r.soap!.element.action)).toEqual([{ op: 'move', id: 'm2', l: '2' }]);
+    // The folder it returned to is read again from the server.
+    expect(store.conversations.length).toBeGreaterThan(0);
+  });
+
+  it('messagesToMove: a conversation listed from the Trash takes its trashed messages along', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    expect(await store.messagesToMove(['c1'])).toEqual([
+      { id: 'm2', folderId: '2' },
+      { id: 'm1', folderId: '3' },
+    ]);
+  });
+
+  it('messagesToMove resolves null when the messages cannot be read: no undo is guessed', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    vi.spyOn(zimbra, 'openStream');
+    const failing = vi
+      .spyOn(store['api'], 'conversationMessages')
+      .mockRejectedValueOnce(new MailError('transport', 'down'));
+    expect(await store.messagesToMove(['c1'])).toBeNull();
+    expect(failing).toHaveBeenCalledOnce();
+  });
+
+  it('a message already in the destination is not captured: the undo never drags it to the origin', async () => {
+    const { session, store, zimbra, messages } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    // x1 was moved to School on an earlier day; x2 is in the inbox. Moving the conversation to
+    // School moves x2 only (the server's move is a no-op for x1).
+    messages.c2 = [
+      { id: 'x1', l: '300' },
+      { id: 'x2', l: '2' },
+    ];
+    const moved = await store.messagesToMove(['c2'], undefined, '300');
+    expect(moved).toEqual([{ id: 'x2', folderId: '2' }]);
+    await store.undoMove(moved!);
+    const undo = zimbra.requests.filter((r) => r.soap?.name === 'MsgActionRequest');
+    expect(undo.map((r) => r.soap!.element.action)).toEqual([{ op: 'move', id: 'x2', l: '2' }]);
+  });
+
+  it('a message from another folder goes back to ITS folder, one move per origin', async () => {
+    const { session, store, zimbra, messages } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    messages.c2 = [
+      { id: 'x2', l: '2' },
+      { id: 'x3', l: '300' },
+    ];
+    const moved = await store.messagesToMove(['c2'], 'inbox', '3');
+    // Newest first: the conversation lists x3 before x2.
+    expect(moved).toEqual([
+      { id: 'x3', folderId: '300' },
+      { id: 'x2', folderId: '2' },
+    ]);
+    await store.undoMove(moved!);
+    const undo = zimbra.requests.filter((r) => r.soap?.name === 'MsgActionRequest');
+    expect(undo.map((r) => r.soap!.element.action)).toEqual([
+      { op: 'move', id: 'x3', l: '300' },
+      { op: 'move', id: 'x2', l: '2' },
+    ]);
+  });
+
+  it('messagesToMove reads nothing offline: the action is only queued, no undo is offered', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    const read = vi.spyOn(store['api'], 'conversationMessages');
+    vi.spyOn(store, 'offline', 'get').mockReturnValue(true);
+    expect(await store.messagesToMove(['c1'])).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('messagesToMove reads a long selection a few conversations at a time', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    let inFlight = 0;
+    let peak = 0;
+    vi.spyOn(store['api'], 'conversationMessages').mockImplementation(async (id: string) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await Promise.resolve();
+      inFlight--;
+      return [{ id: `m-${id}`, folderId: '2' }] as never;
+    });
+    const ids = Array.from({ length: 20 }, (_, i) => `k${i}`);
+    expect(await store.messagesToMove(ids)).toHaveLength(20);
+    expect(peak).toBeLessThanOrEqual(6);
   });
 });

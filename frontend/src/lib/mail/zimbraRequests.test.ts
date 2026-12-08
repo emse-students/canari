@@ -251,3 +251,15 @@ describe('folderReadRequest', () => {
     });
   });
 });
+
+describe('folderEmptyRequest', () => {
+  it('empties a whole folder (subfolders too) in one FolderAction', async () => {
+    const { folderEmptyRequest } = await import('./zimbraRequests');
+    expect(folderEmptyRequest('3')).toEqual({
+      FolderActionRequest: {
+        _jsns: 'urn:zimbraMail',
+        action: { op: 'empty', id: '3', recursive: true },
+      },
+    });
+  });
+});

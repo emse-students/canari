@@ -135,6 +135,18 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   bottom stays bottom, a position is spent once, a cancelled or same-path navigation keeps nothing, another conversation or newer messages decline it, a message arriving mid-restore keeps the row). **Owed: one phone reading** (the rig row of the brief -
   open a profile from a sender name half-way up a long conversation, come back - is a reading, not a test).
 
+- **SUPERSEDED 2026-12-08 (owner, from the iPhone 12 and Mi 9T screenshots): THE HEADER IS AN OPAQUE
+  BAR IN THE FLOW IN THE PHONE APPS TOO.** The floating glass pieces below cut the message text and
+  the name was truncated with room to spare (the iOS native twin drew its own, narrower pill). The
+  phone header (`ChatHeader`, `.chat-header-phone`) is now a `bg-cn-surface` bar with a border: back,
+  the avatar and the name filling the width between the two buttons (`min-w-0 flex-1 truncate`:
+  truncated only on a real overflow), and the plain-skin menu. `ChatArea` no longer applies
+  `.chat-glass-chrome`, `app.css` has no floating layer and nothing publishes `--chat-header-height`
+  (`--chat-chrome-bottom` stays, for the toasts); the list starts below the bar. No native twin
+  (`nativeGlassPiece`) is mounted for the header, so no Swift or Kotlin changed; the composer's "+"
+  keeps its glass. The polls, pinned and search strips are the opaque website bars again.
+  `chatHeaderOpaque.test.ts` holds it. **Owed: one phone reading** (a long name, a short name, the
+  first and last message, on both phones). The three bullets below describe what it replaced.
 - **It floats over the thread.** `ChatArea` puts header, search, polls and pinned into one layer,
   `.chat-chrome-slot`, and publishes its height as `--chat-header-height`, the way the composer
   publishes `--chat-composer-height`. In the apps (`.chat-glass-chrome` on the panel) the layer is
@@ -167,7 +179,7 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   names `ChatArea` puts on the existing markup (`.chat-chrome-strip`, `.chat-chrome-bar`,
   `.chat-chrome-panel`, styled under `.chat-glass-chrome` in `app.css`); the click handlers are
   untouched and the website, and the apps' wide layout, keep the opaque bars.
-  `chatChromeBarsGlass.test.ts` reads the rules and the markup. **They stay CSS glass on iOS, by
+  (its test was deleted with the glass.) **They stay CSS glass on iOS, by
   decision:** a native twin is one UIButton, and these open a list with a per-row unpin that no
   native button can carry - doubling the trigger alone would put native glass beside a CSS panel
   hanging from it. Measured on the real `ChatArea` at 390x780, light and dark, with two polls and
@@ -208,10 +220,10 @@ live `conversations` map that `useMessaging` bumps on an incoming message and ze
 dot lights live and clears with the last read, with no second ledger. The state is spoken by the
 button's label (`sidebar_community_unread_label`), the dot is `aria-hidden`.
 
-**There is no mute filter, on purpose:** a salon's notification level (`all`/`mentions`/`none`) is a
+**The level feeds the dot too:** a salon's notification level (`all`/`mentions`/`none`) is a
 server-held PUSH preference read one channel at a time by the settings panel; the salon rows' badges
-ignore it too, so the dot agrees with what it summarises. Filtering it would need a new bulk read of
-a preference, decided with the user, not guessed. Read-receipt settings do not enter: the count is
+follow it too (a muted or `mentions`-only salon counts less, 2026-12-08), so the dot agrees with what it
+summarises. Read-receipt settings do not enter: the count is
 local and receipts are only what OTHERS see. `Sidebar.communityUnreadDot.svelte.test.ts`.
 
 ### Unread counts of salons: the server counts, this device only merges (2026-10-08)
@@ -8532,8 +8544,10 @@ wanted to read:
   the same tick counter as `openedAtTick`, so an answer asked BEFORE it and landing after cannot
   undo it. **Unmuting brings back what arrived while muted**: the server counts against the read
   mark, which muting never moved, so those messages re-enter the badge at the next count - a mute
-  silences, it does not read. **`mentions` still counts**: the
-  row is encrypted, the server cannot tell which rows mention the member. An older server sends no
+  silences, it does not read. **`mentions` counts only what names the member** (2026-12-08): the sender's cleartext
+  `mentionedUserIds` becomes one `channel_unread_mentions` entry per named member, deleted once read (never a list on the message),
+  the server count keeps a row at `mentions` only if the member has an entry (or `@tous`, or it predates the flag), and the live tally and the
+  arrival tone apply the same rule on the device ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)). An older server sends no
   `muted`, and nothing is muted then.
 
 Tests: `channel-unread-counts.spec.ts`, `channel.service.spec.ts`, `salonUnread.test.ts`,
@@ -8912,6 +8926,14 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 `a_changed_name_without_a_first_name_drops_the_stale_one` (`display_names.rs`). Nothing here runs
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
 [the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
+
+#### A stale member name stored by an older build (2026-12-08)
+
+**Cause of the owner's report: a group of two others titled by one member's full name (Android 1.9.0, web correct).** Until slice C of sealed names (`1.9.0-alpha.7`, #4537) a Welcome wrote `gData?.name ?? senderNorm` on the new group row: the server's name or the INVITER's id. A row keeps the name it has (`upsertConversation`), and the list takes any stored name that is not a raw id as the group's own (`resolveConversationListPresentation`), so a phone that restored such a row drew the inviter as the group's title for good; the web store was younger. The Welcome code is not at fault any more, only the old rows.
+
+**The rule.** A stored name counts only when a frame of the group dated it (`nameAt`). An UNDATED name that is the id, the full name or the first name of someone the tree holds (`isStaleMemberName`, `groupTreeMembers.ts`) is ignored and the title is drawn from the tree by the one label function; it is decided from durable state (no `nameAt`, the tree), never a clock, and said once per group at warn on `[GROUP_LABEL]`. An undated name that is nobody's is kept (a legacy real name). `nameAt` is a REQUIRED field of the resolver's input (`number | null`, `null` = undated), so a caller that forgets it fails `bun run check` - the open-chat header and the side panel once omitted it and dropped a DATED name that the sidebar kept. Only STORED names (`name`, `metaName`) are tested: `fallbackDisplayName` is an already resolved label, never filtered. **A group the user creates is dated at creation** (`createOwnedGroup`: the minted statement's own `sentAt`, at a statement's rank), because the creator's chosen name is deliberate: left undated, a group named after a member would show the tree label on its creator's own device until the statement landed, and for good if the send failed. The MLS statement stays the source of truth for the others, and its server time replaces that date UNCONDITIONALLY when it lands (`ownNameStatementOutcome`: landing is the only event that replaces a pending mint, so a creator's clock running ahead never keeps a future date; a skip that remains elsewhere is logged). Renames and answers outrank the rank-0 mint whatever the clocks (`groupNameSupersedes` compares rank first), so the local date cannot shadow them. The Rust push composer's title for a dead app is NOT covered here.
+
+**The discovery line.** Removed rows awaiting their person's deletion were said once PER ROW per start (six lines for six rows, by design a log is a session); they are now one line naming the count and what to do.
 
 #### A group held as a 1:1 is re-typed from the server's `isGroup` (2026-12-03)
 

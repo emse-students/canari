@@ -591,6 +591,19 @@ describe("what this device's own statement does to its row (ownNameStatementOutc
     expect(out!.nameSync).toBeUndefined();
   });
 
+  it("a creator's pending mint, dated by a clock running ahead, takes the server time when it lands", () => {
+    const ahead = { ...MINTED, sentAt: T + 60_000 };
+    const mintRow = group({
+      name: ahead.name,
+      nameAt: ahead.sentAt,
+      nameFromStatement: true,
+      nameSync: { statement: ahead },
+    });
+    const out = ownNameStatementOutcome(mintRow, ahead, { sent: { receivedAt: T + 5 } });
+    expect(out).toMatchObject({ nameAt: T + 5, nameFromStatement: true });
+    expect(out!.nameSync).toBeUndefined();
+  });
+
   it('a rename read while it was in flight stays', () => {
     const renamed = group({ name: 'Nouveau', nameAt: T - 1_000 });
     const out = ownNameStatementOutcome(renamed, MINTED, { sent: { receivedAt: T + 5 } });

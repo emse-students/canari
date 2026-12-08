@@ -510,6 +510,21 @@ describe('a folder action owed', () => {
     expect(box.owesActions()).toBe(false);
   });
 
+  it('an undo owed by message id is replayed AS messages, and an entry with no target as conversations', async () => {
+    const server = fakeServer();
+    const { box, state } = outbox(server);
+    state.ready = false;
+    await box.queueAction('move', ['m2'], '2', null, 'message');
+    await box.queueAction('move', ['c9'], '2', 'trash');
+    state.ready = true;
+    await box.drain();
+    // The target is the first argument of the call: message for the undo, conversation otherwise.
+    expect(server.act.mock.calls.map((c) => [c[0], c[2]])).toEqual([
+      ['message', ['m2']],
+      ['conversation', ['c9']],
+    ]);
+  });
+
   it('settle drains it: answered is true, a network still gone leaves it owed', async () => {
     const server = fakeServer();
     const { box } = outbox(server);

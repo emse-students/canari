@@ -8,6 +8,7 @@ describe('resolveConversationListPresentation', () => {
   it('keeps direct type when conv.name is only the peer UUID', () => {
     const pres = resolveConversationListPresentation(
       {
+        nameAt: null,
         id: GROUP,
         name: PEER,
         contactName: PEER,
@@ -25,6 +26,7 @@ describe('resolveConversationListPresentation', () => {
   it('does not surface canonical direct keys as display names', () => {
     const pres = resolveConversationListPresentation(
       {
+        nameAt: null,
         id: GROUP,
         name: `${ME}::${PEER}`,
         contactName: PEER,
@@ -45,6 +47,7 @@ describe('resolveConversationListPresentation', () => {
     // tile preferred it over the name it had itself resolved asynchronously.
     const pres = resolveConversationListPresentation(
       {
+        nameAt: null,
         id: GROUP,
         name: `${ME}::${PEER}`,
         contactName: PEER,
@@ -62,6 +65,7 @@ describe('resolveConversationListPresentation', () => {
     // placeholder even though the module cache is cold in this process.
     const pres = resolveConversationListPresentation(
       {
+        nameAt: null,
         id: GROUP,
         name: `${ME}::${PEER}`,
         contactName: PEER,
@@ -77,7 +81,13 @@ describe('resolveConversationListPresentation', () => {
 
   it('treats a group name as resolved', () => {
     const pres = resolveConversationListPresentation(
-      { id: GROUP, name: 'Bureau des eleves', contactName: GROUP, conversationType: 'group' },
+      {
+        id: GROUP,
+        name: 'Bureau des eleves',
+        contactName: GROUP,
+        conversationType: 'group',
+        nameAt: null,
+      },
       ME
     );
     expect(pres.displayNameResolved).toBe(true);
@@ -90,7 +100,13 @@ describe('resolveConversationListPresentation', () => {
     // notification title built from this same presentation).
     const channelId = `channel_${GROUP}`;
     const pres = resolveConversationListPresentation(
-      { id: channelId, name: channelId, contactName: channelId, conversationType: 'channel' },
+      {
+        id: channelId,
+        name: channelId,
+        contactName: channelId,
+        conversationType: 'channel',
+        nameAt: null,
+      },
       ME
     );
     expect(pres.displayName).not.toBe(channelId);
@@ -99,6 +115,7 @@ describe('resolveConversationListPresentation', () => {
   it('does not throw when direct metadata is incomplete during reload', () => {
     const pres = resolveConversationListPresentation(
       {
+        nameAt: null,
         id: GROUP,
         name: '',
         contactName: '',

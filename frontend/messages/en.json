@@ -7812,6 +7812,48 @@
   "mail_back": "Back",
   "mail_select": "Select",
   "mail_unselect": "Unselect",
+  "mail_select_all": "Select all",
+  "mail_unselect_all": "Unselect all",
+  "mail_select_all_loaded_only": "Only the conversations already loaded are selected.",
+  "mail_empty_trash": "Empty the trash",
+  "mail_empty_junk": "Empty spam",
+  "mail_empty_trash_confirm": "Permanently delete every mail in the trash? This cannot be undone.",
+  "mail_empty_junk_confirm": "Permanently delete every mail in spam? This cannot be undone.",
+  "mail_empty_trash_confirm_subfolders": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Permanently delete every mail in the trash, AND its {count} subfolder with all its mails? This cannot be undone.",
+        "countPlural=other": "Permanently delete every mail in the trash, AND its {count} subfolders with all their mails? This cannot be undone."
+      }
+    }
+  ],
+  "mail_empty_junk_confirm_subfolders": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Permanently delete every mail in spam, AND its {count} subfolder with all its mails? This cannot be undone.",
+        "countPlural=other": "Permanently delete every mail in spam, AND its {count} subfolders with all their mails? This cannot be undone."
+      }
+    }
+  ],
+  "mail_empty_confirm_label": "Delete all",
+  "mail_emptied_trash": "Trash emptied",
+  "mail_emptied_junk": "Spam emptied",
+  "mail_undo_archived": "Archived",
+  "mail_undo_trashed": "Moved to the trash",
+  "mail_undo_spam": "Reported as spam",
+  "mail_undo_not_spam": "Moved back to the inbox",
+  "mail_undo_moved": "Moved",
+  "mail_shortcuts_title": "Keyboard shortcuts",
+  "mail_shortcuts_open": "Show keyboard shortcuts",
+  "mail_shortcut_select_all": "Select all",
+  "mail_shortcut_escape": "Leave the selection or close the conversation",
+  "mail_shortcut_next": "Next conversation",
+  "mail_shortcut_previous": "Previous conversation",
+  "mail_shortcut_help": "Show this help",
   "mail_has_attachment": "Attachment",
   "mail_unread": "Unread",
   "mail_search_placeholder": "Search mail",
@@ -7995,5 +8037,8 @@
   "avatar_choice_close": "Close",
   "avatar_choice_saved_none": "Profile photo removed",
   "avatar_choice_saved_auto": "MiGallery photo restored",
-  "avatar_choice_save_error": "Your choice could not be saved. Try again."
+  "avatar_choice_save_error": "Your choice could not be saved. Try again.",
+  "settings_push_permission_hint": "Notifications are off on this device. Turn them on to be told about new messages, even when the app is closed.",
+  "settings_push_permission_button": "Turn on",
+  "settings_push_permission_open_settings_button": "Open settings"
 }
