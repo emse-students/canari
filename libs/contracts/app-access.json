@@ -1,0 +1,37 @@
+{
+  "$comment": [
+    "THE PER-APPLICATION ACCESS RULES OF WP5 (D15): THEIR CASES, RUN BY BOTH IMPLEMENTATIONS.",
+    "",
+    "MiConnect decides with two expression policies (infrastructure/authentik/blueprints/60-applications.yaml):",
+    "`miconnect-profile-valid` (any valid profile) and `miconnect-cursus-icm` (Sky: an ICM cursus), each beside",
+    "a group `acces-<app>` for nominative exceptions, engine mode `any`. Canari's sign-in handoff re-evaluates",
+    "`cursus-icm` for Sky (apps/core-service/src/auth/handoff/alumni-access.ts, cursusIcmAdmits) because it",
+    "cannot ask MiConnect (authentik 2026.8 answers `check_access?for_user` for a superuser only).",
+    "core-service's spec runs `cursusIcm` of every case; infrastructure/authentik/test-consent-flow.py runs",
+    "`profileValid` and `cursusIcm` of every case through the REAL policy engine (test-blueprints.sh hands it",
+    "this file). Two implementations of one rule drift unless one table drives both.",
+    "",
+    "A case: `profile` the RAW `attributes.profile` (absent: the user has none); `groups` the names of the",
+    "groups the user is directly in. Expected: `profileValid` whether `profile-valid` admits (the group does",
+    "NOT feed it: it is a separate binding), `cursusIcm` whether Sky's gate (`cursus-icm` OR `acces-sky`) admits."
+  ],
+  "cases": [
+    { "name": "an ICM student", "profile": { "version": 1, "campus": "saint-etienne", "cursus": [{ "formation": "ICM", "promo": 2024 }], "posts": [] }, "groups": [], "profileValid": true, "cursusIcm": true },
+    { "name": "an ISMIN student is valid but not ICM", "profile": { "version": 1, "campus": "gardanne", "cursus": [{ "formation": "ISMIN", "promo": 2024 }], "posts": [] }, "groups": [], "profileValid": true, "cursusIcm": false },
+    { "name": "ANY cursus may be the ICM one", "profile": { "version": 1, "cursus": [{ "formation": "ISMIN", "promo": 2020 }, { "formation": "ICM", "promo": 2023 }], "posts": [] }, "groups": [], "profileValid": true, "cursusIcm": true },
+    { "name": "a staff member (a post, no cursus) is valid, not ICM", "profile": { "version": 1, "cursus": [], "posts": ["EMSE"] }, "groups": [], "profileValid": true, "cursusIcm": false },
+    { "name": "a staff member in acces-sky enters Sky", "profile": { "version": 1, "cursus": [], "posts": ["EMSE"] }, "groups": ["acces-sky"], "profileValid": true, "cursusIcm": true },
+    { "name": "another application's group does not open Sky", "profile": { "version": 1, "cursus": [{ "formation": "FISA", "promo": 2024 }], "posts": [] }, "groups": ["acces-cercle"], "profileValid": true, "cursusIcm": false },
+    { "name": "an ICM-named group is not a cursus", "profile": { "version": 1, "cursus": [], "posts": [] }, "groups": ["ICM"], "profileValid": false, "cursusIcm": false },
+    { "name": "no profile at all: not valid, not ICM", "groups": [], "profileValid": false, "cursusIcm": false },
+    { "name": "a profile that is not an object", "profile": "ICM", "groups": [], "profileValid": false, "cursusIcm": false },
+    { "name": "an empty profile (no cursus, no post) is not valid", "profile": { "version": 1, "cursus": [], "posts": [] }, "groups": [], "profileValid": false, "cursusIcm": false },
+    { "name": "an unknown profile version is not valid", "profile": { "version": 2, "cursus": [{ "formation": "ICM", "promo": 2024 }], "posts": [] }, "groups": [], "profileValid": false, "cursusIcm": true },
+    { "name": "a cursus entry without a year is not a valid cursus, but names the formation", "profile": { "version": 1, "cursus": [{ "formation": "ICM" }], "posts": [] }, "groups": [], "profileValid": false, "cursusIcm": true },
+    { "name": "a boolean year is no year", "profile": { "version": 1, "cursus": [{ "formation": "FISA", "promo": true }], "posts": [] }, "groups": [], "profileValid": false, "cursusIcm": false },
+    { "name": "entries that are not objects are ignored", "profile": { "version": 1, "cursus": ["ICM", 2024, { "formation": "ICM", "promo": 2024 }], "posts": [] }, "groups": [], "profileValid": true, "cursusIcm": true },
+    { "name": "a post alone is valid", "profile": { "version": 1, "posts": ["ALUMNI"] }, "groups": [], "profileValid": true, "cursusIcm": false },
+    { "name": "an unknown post alone is not", "profile": { "version": 1, "posts": ["CEO"] }, "groups": [], "profileValid": false, "cursusIcm": false },
+    { "name": "a lower-case formation is not ICM", "profile": { "version": 1, "cursus": [{ "formation": "icm", "promo": 2024 }], "posts": [] }, "groups": [], "profileValid": true, "cursusIcm": false }
+  ]
+}

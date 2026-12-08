@@ -2,7 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
-import { alumniGateAdmits, alumniLinkStep, parisToday } from './alumni-access';
+import { applicationGateAdmits, alumniLinkStep, parisToday } from './alumni-access';
 import { ECOSYSTEM_SITES } from './handoff-sites';
 import {
   CONSENT_VERSION,
@@ -49,7 +49,8 @@ export const HandoffAccessClass = {
   alumniLinkRequired: 'alumni_link_required',
   /**
    * MiGallery or Le Cercle's Alumni gate (D42-D43) would refuse this person: past their free
-   * window, with no post, no cotisant read this year and no `acces-<app>` group (alumni-access.ts).
+   * window, with no post, no cotisant read this year and no `acces-<app>` group; or Sky's cursus
+   * gate (WP5): no ICM cursus and not in `acces-sky` (alumni-access.ts).
    */
   alumniCotisantRequired: 'alumni_cotisant_required',
   /** The authorization flow asks more than a signed-in user (e.g. `require_superuser`). */
@@ -109,7 +110,8 @@ export interface HandoffAccess {
  *     (`terms_not_accepted` when it is not the current text);
  *   - the Alumni link step on the same flow (D44): its reminder is skippable and never stops a
  *     mint; its block is answered by alumni-access.ts (`alumni_link_required`);
- *   - the Alumni gate of MiGallery and Le Cercle (D42-D43), answered by alumni-access.ts
+ *   - the Alumni gate of MiGallery and Le Cercle (D42-D43) and Sky's `cursus-icm` gate (WP5),
+ *     answered by alumni-access.ts
  *     (`alumni_cotisant_required`).
  * Each of those re-derives a rule MiConnect also applies, from ONE contract both run
  * (libs/contracts/alumni-access.json, and the consent version's five places). Copying any OTHER
@@ -171,7 +173,7 @@ export class MiconnectHandoffAccess implements HandoffAccess, OnApplicationBoots
       // (checked before the authorization flow starts), then the terms, then the link step.
       if (
         access.gateBindings > 0 &&
-        !alumniGateAdmits({ ...account.facts, linked: false }, application, today)
+        !applicationGateAdmits({ ...account.facts, linked: false }, application, today)
       ) {
         throw new HandoffAccessRefused(
           HandoffAccessClass.alumniCotisantRequired,
@@ -268,7 +270,7 @@ function closedBy(access: MiconnectApplicationAccess): HandoffAccessClassCode | 
 function allowlistedConditions(access: MiconnectApplicationAccess): string {
   const asks: string[] = [];
   if (access.gateBindings > 0)
-    asks.push('passes the Alumni gate (window, post, cotisant or group)');
+    asks.push('passes the application gate (Alumni window, post, cotisant, ICM cursus or group)');
   if (access.consentBindings > 0) asks.push(`accepted the MiConnect terms ${CONSENT_VERSION}`);
   if (access.linkRequiredBindings > 0) asks.push('is not held by the Alumni link step');
   return asks.length > 0 ? ` when it ${asks.join(', ')}` : '';

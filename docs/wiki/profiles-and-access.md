@@ -618,12 +618,16 @@ filters.
   set yet); tests use mocks.
 
 **WP5 - Access to each application, decided by MiConnect (D15).** Expression policies bound to the
-applications, engine mode `any`: `profile-valid` on all of them except Sky, which gets `cursus-icm`;
-and on each application a group `acces-<app>` for nominative exceptions (Sky's non-ICM admins,
-today `SKY_ADMIN_SUBS`, move there). Then, and only then, the applications: Sky DELETES its ICM gate
-(callback and `hooks.server.ts`) rather than keeping a second copy; the Cercle drops `promo` and
-`formation` from `requiredClaims`, makes both columns nullable (a STRICT table, so a rebuild
-migration), and its UI stops assuming them.
+applications, engine mode `any`, and on each application a group `acces-<app>` for nominative exceptions (Sky's non-ICM
+admins, today `SKY_ADMIN_SUBS`, move there). **Step 1 BUILT 2026-12-07, pure code:** the policies `miconnect-profile-valid`
+and `miconnect-cursus-icm`, the groups `acces-sky`, `acces-canari`, `acces-jeu-bde` and the bindings are in
+`60-applications.yaml`, written DISABLED (MiGallery, Le Cercle and MinoWiki already carry the D43 gate in this shape); the
+handoff gate recognises Sky's enabled shape; the cases are `libs/contracts/app-access.json`, run by CI on both sides
+([as built and the apply order](infrastructure/authentik.md#wp5-the-per-application-gates-written-disabled-2026-12-07)).
+**Left, in order:** fill `acces-sky` and enable Sky's two bindings (the lead, production); THEN Sky DELETES its ICM gate
+(callback and `hooks.server.ts`) rather than keeping a second copy; the Cercle drops `promo` and `formation` from
+`requiredClaims`, makes both columns nullable (a STRICT table, so a rebuild migration), and its UI stops assuming them;
+WP7 (the grants table) and WP9 follow.
 
 **WP6 - Spaces in Canari (D16 to D22), five pull requests.**
 

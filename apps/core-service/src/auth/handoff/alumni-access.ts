@@ -46,6 +46,8 @@ export interface AlumniFacts {
   posts: string[];
   /** `attributes.alumni`, the cotisant read written at every Alumni sign-in; null when never read. */
   alumni: { cotisant?: unknown; read_on?: unknown } | null;
+  /** The formation of every cursus entry that names one (a string), for `cursus-icm`. */
+  formations: string[];
   /** The names of the groups the user is DIRECTLY in. */
   groups: string[];
   /** An Alumni user-source connection exists. */
@@ -110,6 +112,33 @@ export function alumniGateAdmits(facts: AlumniFacts, application: string, today:
   return facts.groups.includes(`acces-${application}`);
 }
 
+/** The formation Sky admits (WP5, D15): its ICM gate, moved from Sky's code to MiConnect. */
+export const SKY_FORMATION = 'ICM';
+
+/**
+ * Whether Sky lets a person in (engine mode `any` over the policy `miconnect-cursus-icm` and the
+ * group `acces-sky`, 60-applications.yaml): ANY cursus of the ICM formation, or membership of
+ * `acces-sky` (the nominative exceptions, the old `SKY_ADMIN_SUBS`). Run on both sides from
+ * libs/contracts/app-access.json.
+ */
+export function cursusIcmAdmits(facts: AlumniFacts): boolean {
+  return facts.formations.includes(SKY_FORMATION) || facts.groups.includes('acces-sky');
+}
+
+/**
+ * The answer of whichever recognised gate `application` carries: Sky's cursus gate, or the Alumni
+ * gate of MiGallery and Le Cercle. The caller has checked the binding shape is recognised.
+ */
+export function applicationGateAdmits(
+  facts: AlumniFacts,
+  application: string,
+  today: string
+): boolean {
+  return application === 'sky'
+    ? cursusIcmAdmits(facts)
+    : alumniGateAdmits(facts, application, today);
+}
+
 /** Whether a value is a plain JSON object (not null, not an array). */
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -132,6 +161,9 @@ export function alumniProfileFacts(
       .map((c) => (isObject(c) ? c.promo : undefined))
       .filter((p): p is number => typeof p === 'number' && Number.isInteger(p)),
     posts: posts.filter((p): p is string => typeof p === 'string'),
+    formations: cursus
+      .map((c) => (isObject(c) ? c.formation : undefined))
+      .filter((f): f is string => typeof f === 'string'),
     alumni: isObject(attributes.alumni)
       ? (attributes.alumni as { cotisant?: unknown; read_on?: unknown })
       : null,
