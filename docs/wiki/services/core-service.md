@@ -164,7 +164,10 @@ guards: a malformed path is refused whoever asks.
 | GET | `/api/users/:id` | JWT | Get public profile (`me` resolves to caller) |
 | PATCH | `/api/users/me` | JWT | Update caller's profile |
 | DELETE | `/api/users/me` | JWT | Deactivate at once and queue a guaranteed erasure in every service ([account-erasure](../account-erasure.md)) |
-| GET | `/api/users/admin/list` | global admin | List all users with admin status |
+| GET | `/api/users/admin/people` | global admin | One keyset page of users with admin status, see [the people list](#the-admin-people-list-s5-2026-12-08) |
+| GET | `/api/users/admin/people-summary` | global admin | `{ total, admins }` |
+| POST | `/api/users/admin/people/names` | global admin | Names for at most 100 ids |
+| GET | `/api/users/admin/people/:id/profile-changes` | global admin | Profile edit history (fields only) |
 | PATCH | `/api/users/:id/admin` | global admin | Set/clear admin flag (`{ admin: boolean }`, else `400`); never one's own (`ADMIN_SELF_DEMOTE`/`ADMIN_SELF_CHANGE`, `403`); a removal ends every session of the person |
 
 #### One request for a list the client already holds
@@ -507,6 +510,33 @@ Both `unaccent` and `pg_trgm` are enabled on boot in `UsersService.onModuleInit`
 | GET | `/api/users/me/help-seen` | session, 30/min per account on this route | The first-time helps this account has seen (`{ seen }`) - [guided-help](../frontend/guided-help.md) |
 | POST | `/api/users/me/help-seen/:helpId` | session, 30/min per account on this route | Record one, idempotent; `400 HELP_ID_UNKNOWN` outside `HELP_IDS` |
 | GET | `/api/version` | none | Latest app version + platform gates, and `calls: { mode }` - the calls kill switch clients read to hide what chat-delivery-service would refuse ([calls](../frontend/modules/calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)) |
+
+### The admin people list (S5, 2026-12-08)
+
+`/admin/people` never loads every account. `GET /api/users/admin/people` returns one **keyset page**
+ordered by `(COALESCE(displayName, ''), id)` - the exact expression of the index
+`IDX_users_name_key_id` (migration 046) - with the search (`q`: every whitespace term is a
+case- and accent-folded substring of the name OR a prefix of the id; at most 8 terms), the
+administrators filter (`admins=true`) and the cursor all applied by the server. The `next` cursor is
+opaque (base64url JSON of the last row's `(name, id)` and its **source**); a cursor this server did not
+write, or one written for another source, is a 400 (`decodePeopleCursor`), never a query.
+
+**The `source` key is the extension point.** `PEOPLE_SOURCES` (`users/admin-people.ts`) maps a source
+name to the narrowing it applies to the user query; today only `members` (every account). The MiConnect
+console ([miconnect-console](../miconnect-console.md)) adds "people who never signed in" as one more key
+there, and the route, the cursor and the paging stay as they are.
+
+No fuzzy ranking: a ranking by closeness cannot be a keyset, so the search narrows while the ordered index
+is walked, bounded by `limit` (1 to 200, 50 by default). The unaccented name match cannot use a btree or
+trigram index, so a search with few matches scans on; at the size of the school this is milliseconds, and
+the cost is measured before any further index is added.
+
+`GET /api/users/admin/people-summary` answers `{ total, admins }` over every account (not the filtered
+page). `POST /api/users/admin/people/names` resolves at most 100 ids to names, for the journals that name
+an actor or a target (an erased account is simply absent). `GET /api/users/admin/people/:id/profile-changes`
+pages the `profile_changes` history newest first on `(at, id)` and answers WHICH fields changed
+(`firstName`, `lastName`, `campus`, `cursus`, `posts`), never the values (charter principle 1; register
+C1). All four are global admin only; the former `GET /api/users/admin/list` is gone.
 
 ### Payments (Stripe + Lydia)
 

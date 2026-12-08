@@ -1,11 +1,9 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
-  import { apiFetch } from '$lib/utils/apiFetch';
-  import { coreUrl } from '$lib/utils/apiUrl';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
   import { exactDate } from '$lib/utils/time';
-  import { journalPersonName } from '$lib/admin/adminFlag';
+  import { fetchPersonNames, journalPersonName } from '$lib/admin/adminFlag';
   import {
     fetchPlatformConfigJournal,
     journalValueText,
@@ -15,8 +13,8 @@
   /**
    * "Historique des reglages": who moved which platform setting, from what to what, and when, newest
    * first (the durable journal of `platform_config_changes`, which a deploy does not erase the way
-   * it erases the WARN line). Names are resolved from the admin user list exactly like the
-   * administrator-rights journal; an erased or unlisted account reads "a deleted account".
+   * it erases the WARN line). Names are resolved by id on the server for the actors of the rows shown,
+   * like the administrator-rights journal; an erased or unlisted account reads "a deleted account".
    */
   interface Props {
     /** Bumped by the page after each load or save: the newest page is read again. */
@@ -31,16 +29,12 @@
   let next = $state<string | null>(null);
   let moreBusy = $state(false);
 
-  /** The administrators' names, read once: the journal only ever names global admins. */
-  async function loadUsers() {
-    try {
-      const res = await apiFetch(`${coreUrl()}/api/users/admin/list`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      users = await res.json();
-    } catch (e) {
-      // Names are a courtesy: without them every actor reads "a deleted account", and the list stays.
-      Log.d('admin.platform.journal users failed', e);
-    }
+  /** Resolves the actors of the rows shown that are not named yet (a failure logs and names none). */
+  async function resolveNames(shown: PlatformConfigJournalRow[]) {
+    const known = new Set(users.map((u) => u.id));
+    const missing = shown.map((r) => r.actorId).filter((id) => !known.has(id));
+    if (missing.length === 0) return;
+    users = [...users, ...(await fetchPersonNames(missing))];
   }
 
   async function loadNewest() {
@@ -49,6 +43,7 @@
       rows = page.rows;
       next = page.next;
       failed = false;
+      await resolveNames(page.rows);
     } catch (e) {
       Log.d('admin.platform.journal failed', e);
       failed = true;
@@ -62,6 +57,7 @@
       const page = await fetchPlatformConfigJournal(next);
       rows = [...rows, ...page.rows];
       next = page.next;
+      await resolveNames(page.rows);
     } catch (e) {
       Log.d('admin.platform.journal more failed', e);
       failed = true;
@@ -73,10 +69,6 @@
   $effect(() => {
     void revision;
     void loadNewest();
-  });
-
-  $effect(() => {
-    void loadUsers();
   });
 </script>
 
