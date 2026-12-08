@@ -21,6 +21,7 @@ import { MailOutbox, mailFailureWaits } from './mailOutbox.svelte';
 import { endShownMailNotices } from './mailShownNotices';
 import { MailStore } from './mailStore.svelte';
 import { hasRememberedMailPassword, readRememberedMailPassword } from './sealedMailPassword';
+import { onSchoolMailWritten } from '$lib/stores/auth';
 import { ZimbraSoapClient } from './soapClient';
 
 /**
@@ -297,9 +298,10 @@ export function currentMailClient(): MailClient | null {
 
 /**
  * Whether the Mail tab is shown (D10): the server's switch is on (D12) AND the account's eligibility
- * has been read and is not a refusal (D1) - an eligible address, or no address yet (the sign-in then
- * asks for it, owner 2026-11-29). An address off the school domains hides it.
- * Reactive: a bar that reads it follows both.
+ * has been read and says ELIGIBLE (D1): the account's school address is known on this device. No
+ * address yet (`unknown`, signed in before the claim) hides it too - the feed offers the MiConnect
+ * sign-in that stores it ({@link mailActivationDue}; owner, 2026-12-08, reversing 2026-11-29's "no
+ * address yet shows the tab"). Reactive: a bar that reads it follows both.
  */
 export function mailTabVisible(): boolean {
   if (mailTabMode() !== 'on') return false;
@@ -308,7 +310,24 @@ export function mailTabVisible(): boolean {
     client !== null &&
     client.userId === currentUserId() &&
     client.eligibilityRead &&
-    client.store.eligibility !== 'not_eligible'
+    client.store.eligibility === 'eligible'
+  );
+}
+
+/**
+ * Whether the feed offers "Activer le mail" (owner, 2026-12-08): the switch is on and the account's
+ * eligibility was read as `unknown` - signed in before the claim, so no address and no "never"
+ * stored on this device. `not_eligible` (NO_SCHOOL_MAIL, or an address off the domains) is never
+ * offered anything. Reactive.
+ */
+export function mailActivationDue(): boolean {
+  if (mailTabMode() !== 'on') return false;
+  const client = current;
+  return (
+    client !== null &&
+    client.userId === currentUserId() &&
+    client.eligibilityRead &&
+    client.store.eligibility === 'unknown'
   );
 }
 
@@ -342,6 +361,11 @@ export function watchMailTab(): void {
       // writes as it opens is not, or every state change would open it again.
       untrack(() => followMailSwitch(userId, on));
     });
+    // A MiConnect sign-in WROTE THE SCHOOL ADDRESS: the same user id keeps the same client, so its
+    // eligibility, read once, would stay `unknown` (the card kept, the tab hidden) until a restart.
+    // The adoption is the event; the eligibility is read again, no timer. Native deep-link callback
+    // and web alike.
+    onSchoolMailWritten(() => void rereadEligibility());
     // THE KEY'S ARRIVAL IS THE EVENT: a cold start opens the mailbox before the Canari unlock has
     // put the device key in memory, which reads `device_locked`. Its only dependency is whether the
     // key is held, so the remembered mailbox resumes the moment it is - no timer, no retry loop.
@@ -350,6 +374,26 @@ export function watchMailTab(): void {
       untrack(() => resumeOnDeviceKey(keyHeld));
     });
   });
+}
+
+/**
+ * Reads the current client's eligibility again after a MiConnect sign-in stored (or cleared) the
+ * school address, and opens a remembered mailbox when it is now eligible, as {@link openTabOf} does.
+ * Exported for its test.
+ */
+export async function rereadEligibility(): Promise<void> {
+  const client = current;
+  if (!client) return;
+  Log.d('MAIL', 'the school address was written: the eligibility is read again');
+  try {
+    await client.readEligibility();
+    if (current !== client) return;
+    if (client.store.eligibility !== 'not_eligible' && client.session.state.kind === 'signed_out') {
+      await client.warmUp();
+    }
+  } catch (err) {
+    Log.w('MAIL', `ERROR: the eligibility could not be read again (${String(err)})`);
+  }
 }
 
 /**
@@ -416,7 +460,7 @@ function openTabOf(userId: string, build: (userId: string) => MailClient): void 
     Log.d(
       'MAIL',
       eligibility === 'unknown'
-        ? 'the mail tab is shown (no school address on this device: the sign-in asks for it)'
+        ? 'the mail tab stays hidden (no school address on this device: the feed offers the MiConnect sign-in)'
         : 'the mail tab is shown'
     );
     if (client.session.state.kind === 'signed_out') await client.warmUp();
