@@ -11,6 +11,7 @@ import { createFormHint } from './createFormHint';
 import { createPostHint } from './createPostHint';
 import { feedTabsHint } from './feedTabsHint';
 import { reelsHint } from './reelsHint';
+import { whatsNew190, whatsNew190Mail } from './whatsNew190';
 import { welcomeTour } from './welcomeTour';
 
 /**
@@ -25,6 +26,9 @@ export const GUIDES: readonly GuideDefinition[] = [
   // before the contextual hints (one help per visit, so those wait for the next).
   profilePhotoPrompt,
   profilePhotoReminder,
+  // The version's news, mail first: see whatsNew190.ts for why it is two ids.
+  whatsNew190Mail,
+  whatsNew190,
   createPostHint,
   feedTabsHint,
   reelsHint,

@@ -41,6 +41,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
+import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.AwaitedReplies
 import fr.emse.canari.push.BackgroundJoinAnswer
@@ -6534,15 +6535,26 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         // 1. Acquire the Redis add-lock (HTTP + retries) - outside MlsStateLock
+        // The answer is typed (AddLockAnswer): only a HELD lock is worth another attempt; a name that
+        // does not resolve is no answer about the lock and the same request fails the same way.
         var hold: AddLockHold? = null
+        var lastAnswer: AddLockAnswer? = null
         for (attempt in 0..2) {
-            hold = acquireAddLock(ctx, secret, groupId)
-            if (hold != null) break
-            Log.w(TAG, "processWelcomeRequestBackground: Redis lock not acquired (attempt ${attempt + 1}/3)")
+            val answer = acquireAddLock(ctx, secret, groupId)
+            lastAnswer = answer
+            if (answer is AddLockAnswer.Acquired) {
+                hold = AddLockHold(answer.token)
+                break
+            }
+            if (!answer.retryable) {
+                Log.w(TAG, "processWelcomeRequestBackground: add-lock request not answered usefully ($answer) -> not retried") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
+                break
+            }
+            Log.w(TAG, "processWelcomeRequestBackground: Redis lock held by another holder (attempt ${attempt + 1}/3)")
             if (attempt < 2) Thread.sleep(2_000)
         }
         if (hold == null) {
-            Log.w(TAG, "processWelcomeRequestBackground: unable to acquire the lock for group=${ConversationRef.of(groupId)} -> abort")
+            Log.w(TAG, "processWelcomeRequestBackground: unable to acquire the lock for group=${ConversationRef.of(groupId)} ($lastAnswer) -> abort") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
             return
         }
         Log.d(TAG, "processWelcomeRequestBackground: Redis lock acquired for group=$groupId")
@@ -6661,8 +6673,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      */
     private class AddLockHold(val token: String?)
 
-    /** Acquires the Redis add-lock via the PushSecret endpoint. Returns the hold, or null if not acquired. */
-    private fun acquireAddLock(ctx: PushContext, secret: String, groupId: String): AddLockHold? {
+    /** Acquires the Redis add-lock via the PushSecret endpoint. The answer is classified where it is thrown ([AddLockAnswer]). */
+    private fun acquireAddLock(ctx: PushContext, secret: String, groupId: String): AddLockAnswer {
+        Log.d(TAG, "acquireAddLock: asking group=${ConversationRef.of(groupId)}")
         return try {
             val url = URL("${ctx.baseUrl}/api/mls/push/acquire-add-lock")
             val body = JSONObject().apply {
@@ -6681,18 +6694,22 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             try {
                 conn.outputStream.use { it.write(body.toByteArray()) }
                 val code = conn.responseCode
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                Log.d(TAG, "acquireAddLock: HTTP $code group=$groupId")
-                val json = if (code == 201) JSONObject(text) else null
-                if (json != null && json.optBoolean("acquired", false)) {
-                    AddLockHold(json.optString("token").takeIf { it.isNotEmpty() && it != "null" })
-                } else null
+                Log.d(TAG, "acquireAddLock: HTTP $code group=${ConversationRef.of(groupId)}")
+                // The body is read only from a 201: a 4xx/5xx has no readable inputStream, and its
+                // IOException must not be taken for a network failure.
+                if (code != 201) {
+                    AddLockAnswer.ofResponse(code, false, null)
+                } else {
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    AddLockAnswer.ofResponse(code, json.optBoolean("acquired", false), json.optString("token"))
+                }
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "acquireAddLock: exception: ${e.javaClass.simpleName}")
-            null
+            val answer = AddLockAnswer.ofThrowable(e)
+            Log.e(TAG, "acquireAddLock: exception: ${e.javaClass.simpleName} -> $answer") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
+            answer
         }
     }
 

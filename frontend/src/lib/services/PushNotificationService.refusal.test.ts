@@ -156,6 +156,15 @@ describe('the push registration and the answers it gets', { timeout: 30_000 }, (
     expect(reports()).toEqual([{ reason: 'refused', bearer: 'Bearer stale' }]);
   });
 
+  it('a 429 is an answer too: sent once, never retried into the rate limit', async () => {
+    registerAnswers(429);
+    const auth = renewingAuth();
+    await runLadder(auth);
+
+    expect(registerBearers()).toEqual(['Bearer stale']);
+    expect(reports()).toEqual([{ reason: 'refused', bearer: 'Bearer stale' }]);
+  });
+
   it('a 5xx keeps the existing retry ladder, each attempt reading the current token', async () => {
     registerAnswers(503);
     const auth = renewingAuth();

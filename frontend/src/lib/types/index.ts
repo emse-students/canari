@@ -285,7 +285,7 @@ export interface Conversation {
   serverReadWatermarks?: ReadWatermarks;
   /**
    * The upgrade's one-time LOCAL read point (`ConversationMeta.localReadSeed`): read by the unread
-   * count only (`countingReadPoint`), never a mark, never sent. Written by the store migration only.
+   * count only (`countingReadPoint`), never a mark, never sent. Written by the store migration, and raised by a reading of undated foreign rows (`withUndatedRowsRead`).
    */
   localReadSeed?: number | null;
   /**
