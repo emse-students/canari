@@ -1,0 +1,216 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { HttpService } from '@nestjs/axios';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
+import { firstValueFrom } from 'rxjs';
+import { mediaUrl } from './service-urls';
+import { applyMediaRetentionClass, type MediaRetentionClass } from './media-retention-class';
+import { readRetentionDays } from '../common/retention-settings';
+
+/**
+ * THE ONE-OFF CLASSIFICATION PASS for media-service entries that carry no retention class
+ * (register C6). media-service keeps an unclassified object for ever (the sweep is an allowlist),
+ * which was the only safe default while nobody could say what the object was. social-service can:
+ * the database is shared, so it can ask every table whether an id is cited.
+ *
+ * The rules, in the order of the charter (principle 2, the essential is never lost):
+ *   1. cited by a vault document            -> `association`
+ *   2. cited by a reel                      -> LEFT ALONE (the reel claim owns that class)
+ *   3. cited by ANYTHING else               -> `archive`
+ *   4. cited by nothing, but younger than the grace window -> left alone (a post being written)
+ *   5. cited by nothing, old enough         -> `ephemeral`, and the existing sweep applies the idle window
+ *
+ * This pass NEVER deletes. It only moves an entry onto the class the rules give; `ephemeral` is the
+ * one class that can end in a delete, and only through the sweep, after the idle window.
+ *
+ * "Cited" is read WITHOUT a list of known columns: every text, varchar, uuid and json column of every
+ * table (the media-service's own `media_*` tables excluded) is searched for the id. A list of known
+ * columns is a denylist in disguise: the column nobody thought of is the one that loses a file. If
+ * any table cannot be read, the pass refuses to apply (a missing reference reads as "cited by
+ * nothing"), it never classifies on a partial picture.
+ *
+ * Idempotent: it lists only entries still unclassified, so a second run sees what the first left
+ * alone and nothing else. Dry-run (the default) counts and writes nothing.
+ */
+
+/** A bare entry younger than this is left alone: its post or document may simply not be saved yet. */
+export const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const PAGE = 500;
+const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/** What a reference was found in. `reel` is a post of kind reel; the rest are table names. */
+export type ReferenceLabel = string;
+
+export type Candidate = { mediaId: string; createdAt: number; lastAccessAt: number };
+
+export type Decision = MediaRetentionClass | 'skip-reel' | 'skip-young';
+
+/** The class the rules give one unclassified entry; pure, so the rules are tested without a database. */
+export function decideClass(
+  references: ReadonlySet<ReferenceLabel>,
+  createdAt: number,
+  now: number
+): Decision {
+  if (references.has('association_documents')) return 'association';
+  if (references.has('reel')) return 'skip-reel';
+  if (references.size > 0) return 'archive';
+  if (now - createdAt < GRACE_MS) return 'skip-young';
+  return 'ephemeral';
+}
+
+export type PassSummary = {
+  applied: boolean;
+  scanned: number;
+  counts: Record<Decision, number>;
+  /** `ephemeral` entries already idle for the whole window: the sweep takes them at its next run. */
+  ephemeralDueNow: number;
+  /** Entries the media service did not change when asked (gone or already classified meanwhile). */
+  changed: Partial<Record<MediaRetentionClass, number | null>>;
+};
+
+@Injectable()
+export class UnclassifiedMediaPass {
+  private readonly logger = new Logger(UnclassifiedMediaPass.name);
+
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    private readonly http: HttpService
+  ) {}
+
+  /** Runs the pass. `apply: false` (the default of the controller) only counts. */
+  async run(apply: boolean, now = Date.now()): Promise<PassSummary> {
+    this.logger.log(`[MEDIA-CLASS] pass start, ${apply ? 'APPLY' : 'dry-run'}`);
+    const candidates = await this.listCandidates();
+    const references = await this.findReferences(candidates.map((c) => c.mediaId));
+    const { idleFileDays } = await readRetentionDays(this.db.manager, this.logger);
+
+    const counts: Record<Decision, number> = {
+      association: 0,
+      archive: 0,
+      ephemeral: 0,
+      'skip-reel': 0,
+      'skip-young': 0,
+    };
+    const byClass: Record<MediaRetentionClass, string[]> = {
+      association: [],
+      archive: [],
+      ephemeral: [],
+    };
+    let ephemeralDueNow = 0;
+    for (const c of candidates) {
+      const decision = decideClass(references.get(c.mediaId) ?? new Set(), c.createdAt, now);
+      counts[decision] += 1;
+      if (decision === 'skip-reel' || decision === 'skip-young') continue;
+      byClass[decision].push(c.mediaId);
+      if (decision === 'ephemeral' && now - c.lastAccessAt >= idleFileDays * 86_400_000) {
+        ephemeralDueNow += 1;
+      }
+    }
+
+    const changed: PassSummary['changed'] = {};
+    if (apply) {
+      for (const cls of ['association', 'archive', 'ephemeral'] as const) {
+        if (byClass[cls].length === 0) continue;
+        changed[cls] = await applyMediaRetentionClass(this.http, this.logger, byClass[cls], cls);
+        this.logger.log(
+          `[MEDIA-CLASS] ${cls}: ${byClass[cls].length} asked, ${changed[cls]} changed`
+        );
+      }
+    }
+
+    const summary: PassSummary = {
+      applied: apply,
+      scanned: candidates.length,
+      counts,
+      ephemeralDueNow,
+      changed,
+    };
+    this.logger.log(`[MEDIA-CLASS] pass done: ${JSON.stringify(summary)}`);
+    return summary;
+  }
+
+  /** Every unclassified entry, paged from media-service. A failed page aborts: no partial picture. */
+  private async listCandidates(): Promise<Candidate[]> {
+    const all: Candidate[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const res = await firstValueFrom(
+        this.http.get<{ items: Candidate[] }>(mediaUrl('media/internal/unclassified'), {
+          params: { limit: PAGE, ...(after ? { after } : {}) },
+          headers: { 'x-internal-secret': process.env.INTERNAL_SECRET ?? '' },
+        })
+      );
+      const items = res.data?.items ?? [];
+      all.push(...items);
+      if (items.length < PAGE) return all;
+      after = items[items.length - 1].mediaId;
+    }
+  }
+
+  /**
+   * For each candidate id, the labels of what cites it. Reads every text-like column of every table
+   * but the media service's own. Throws on any table that cannot be read.
+   */
+  async findReferences(ids: string[]): Promise<Map<string, Set<ReferenceLabel>>> {
+    const found = new Map<string, Set<ReferenceLabel>>();
+    if (ids.length === 0) return found;
+    const wanted = ids.map((id) => id.toLowerCase());
+
+    const columns: Array<{ table_name: string; column_name: string }> = await this.db.query(
+      `SELECT c.table_name, c.column_name
+         FROM information_schema.columns c
+         JOIN information_schema.tables t
+           ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+          AND c.table_name NOT LIKE 'media\\_%'
+          AND c.table_name NOT IN ('migrations', 'schema_migrations')
+          AND (c.data_type IN ('text', 'character varying', 'uuid', 'json', 'jsonb')
+               OR (c.data_type = 'ARRAY' AND c.udt_name IN ('_text', '_varchar', '_uuid')))`
+    );
+    const byTable = new Map<string, string[]>();
+    for (const col of columns) {
+      byTable.set(col.table_name, [...(byTable.get(col.table_name) ?? []), col.column_name]);
+    }
+
+    for (const [table, cols] of byTable) {
+      // `posts` is scanned twice: a reel's blob is claimed by the reel flow, not classified here.
+      const scans =
+        table === 'posts'
+          ? [
+              { label: 'reel', where: `t."kind" = 'reel'` },
+              { label: 'posts', where: `t."kind" <> 'reel'` },
+            ]
+          : [{ label: table, where: 'TRUE' }];
+      for (const scan of scans) {
+        const text = cols.map((c) => `t."${c.replace(/"/g, '""')}"::text`).join(', ');
+        let rows: Array<{ id: string }>;
+        try {
+          rows = await this.db.query(
+            `SELECT DISTINCT lower(m[1]) AS id
+               FROM "${table.replace(/"/g, '""')}" t,
+                    regexp_matches(concat_ws(' ', ${text}), '(${UUID_RE})', 'gi') AS m
+              WHERE ${scan.where} AND lower(m[1]) = ANY($1::text[])`,
+            [wanted]
+          );
+        } catch (err) {
+          this.logger.error(
+            `[MEDIA-CLASS] table ${table} could not be read, the pass refuses to go on: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+          throw err;
+        }
+        for (const { id } of rows) {
+          found.set(id, (found.get(id) ?? new Set()).add(scan.label));
+        }
+        if (rows.length > 0) {
+          this.logger.debug(
+            `[MEDIA-CLASS] ${table} (${scan.label}) cites ${rows.length} candidate(s)`
+          );
+        }
+      }
+    }
+    return found;
+  }
+}

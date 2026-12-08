@@ -1575,6 +1575,37 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     return this.meta.section(() => this.setRetentionClassOf(mediaIds, retentionClass));
   }
 
+  /**
+   * One page of the UNCLASSIFIED entries, for the one-off classification pass (register C6): live,
+   * not a public asset, no class, no hold, no pending delete. Ordered by id so the caller pages with
+   * `after` and a re-run starts from the same place. Read-only - it classifies nothing itself.
+   */
+  listUnclassified(
+    after: string | undefined,
+    limit: number
+  ): Promise<Array<{ mediaId: string; createdAt: number; lastAccessAt: number }>> {
+    this.logger.log(`listUnclassified after ${after ?? 'start'}, limit ${limit}`);
+    return this.meta.section(() =>
+      Object.entries(this.meta.items)
+        .filter(
+          ([mediaId, entry]) =>
+            (after === undefined || mediaId > after) &&
+            !entry.purgedAt &&
+            !entry.retentionClass &&
+            !entry.holds &&
+            !entry.deletePending &&
+            !this.isPublicAssetEntry(entry)
+        )
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .slice(0, limit)
+        .map(([mediaId, entry]) => ({
+          mediaId,
+          createdAt: entry.createdAt,
+          lastAccessAt: entry.lastAccessAt,
+        }))
+    );
+  }
+
   /** The body of {@link setRetentionClass}, one section. */
   private setRetentionClassOf(mediaIds: string[], retentionClass: RetentionClass): number {
     let changed = 0;
@@ -3522,6 +3553,14 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       await this.meta.section(() => {
         const current = this.meta.items[mediaId];
         if (judged && (!current || current.purgedAt)) return;
+        if (!judged && !current) {
+          // Never mint an index entry from a read: it would carry no class, no owner and no size,
+          // so it could never be swept and never be told apart from a claimed object (register C6).
+          this.logger.error(
+            `[INDEX] media ${mediaId}: served from storage with NO index entry - not re-created (it would be unclassified); the index lost it or an upload never recorded it`
+          );
+          return;
+        }
         this.setAccess(mediaId, Date.now());
       });
     } catch (err) {

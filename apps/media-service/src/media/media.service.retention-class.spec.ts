@@ -171,6 +171,38 @@ describe('retention class: the idle sweep is an ALLOWLIST', () => {
     expect((await service.download(UUID_UNCLASSIFIED)).status).toBe('ok');
   });
 
+  it('a read of an object with NO index entry serves it and does not mint an unclassified entry', async () => {
+    // Register C6: a served download used to re-create a lost entry through the access clock - no
+    // class, no owner, no size - and 436 such entries were found in production. The bytes are still
+    // served (they are the member's); the index just must not grow a row nobody can classify.
+    const items: Record<string, Entry> = {};
+    const { service } = serviceWith(items);
+    (service as unknown as ServiceInternals).storage.get = () =>
+      Promise.resolve(streamOf(Buffer.from('ciphertext')));
+
+    const result = await service.download(UUID_UNCLASSIFIED);
+
+    expect(result.status).toBe('ok');
+    expect(items[UUID_UNCLASSIFIED]).toBeUndefined();
+  });
+
+  it('lists ONLY the live, non-public, classless entries, in id order, in pages', async () => {
+    const items: Record<string, Entry> = {
+      [UUID_CHAT]: idle({ retentionClass: 'ephemeral' }),
+      [UUID_ARCHIVE]: idle(),
+      [UUID_PURGED]: idle({ purgedAt: 1 }),
+      [UUID_DOCUMENT]: idle({ retentionClass: 'association' }),
+      [UUID_UNCLASSIFIED]: idle(),
+      [UUID_LOGO]: idle({ publicAsset: true, contentType: 'image/webp' }),
+    };
+    const { service } = serviceWith(items);
+
+    const first = await service.listUnclassified(undefined, 1);
+    expect(first.map((e) => e.mediaId)).toEqual([UUID_ARCHIVE]);
+    const next = await service.listUnclassified(UUID_ARCHIVE, 10);
+    expect(next.map((e) => e.mediaId)).toEqual([UUID_UNCLASSIFIED]);
+  });
+
   it('counts kept objects on their own lines, never as overdue', async () => {
     const items: Record<string, Entry> = {
       [UUID_CHAT]: idle({ retentionClass: 'ephemeral' }),
