@@ -313,6 +313,12 @@ once the mode reads `on`. Both ids are allowlisted (JSON and both `HELP_IDS`); `
 accepts the `-mail` suffix on the version's id, and `guides/whatsNew190.test.ts` pins the order, the
 mode gate and that the mail step is never burnt. The next version's news replaces both in `GUIDES`.
 
+**A NEW account meets the mail tab through the welcome tour**, not the news (the tour supersedes the
+news, so a new account never sees `whats-new-1-9-0-mail`): the tour's `mail` step, after the chats
+step, on `nav.mail`, `when: mailTabIsOn` - the SAME predicate the mail news reads, so both appear
+together once the mode reads `on`, and an ineligible address (no tab, anchor not drawn) leaves the step
+out. Pinned in `guides/whatsNew190.test.ts`.
+
 ## Batch 3 - associations and the campus space
 
 Built 2026-11-04 on the owner's scope of that day (all four items; item 1 reshaped by the correction below), all `kind: 'hint'`, once per
