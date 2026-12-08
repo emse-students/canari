@@ -50,7 +50,7 @@ import { isMailClass, NO_SCHOOL_MAIL } from './mail-class';
 import {
   EMPTY_PROFILE,
   legacyColumns,
-  sameCursus,
+  profileChanges,
   type MiconnectProfile,
 } from './miconnect-profile';
 import { socialUrl } from '../internal/service-urls';
@@ -440,19 +440,6 @@ export class UsersService implements OnModuleInit {
     // authentik owns outright, so a claim that vanished there must clear here (WP3). `promo` and
     // `formation` are the first cursus entry until every consumer reads `cursus` (WP6).
     const { promo, formation } = legacyColumns(profile.cursus);
-    const sameProfile = (u: User) =>
-      u.miconnectUuid === profile.miconnectUuid &&
-      u.campus === profile.campus &&
-      sameCursus(u.cursus ?? [], profile.cursus) &&
-      JSON.stringify(u.posts ?? []) === JSON.stringify(profile.posts) &&
-      (u.alumniLinked ?? null) === profile.alumniLinked &&
-      // An ungranted sign-in carries no class and so cannot change it (`MiconnectProfile.mailClass`).
-      (profile.mailClass === undefined || (u.mailClass ?? null) === profile.mailClass) &&
-      // Absent for the same sign-ins, and when this process has no digest key (`schoolMailDigest`).
-      (profile.schoolMailDigest === undefined ||
-        (u.schoolMailDigest ?? null) === profile.schoolMailDigest) &&
-      (u.promo ?? null) === promo &&
-      (u.formation ?? null) === formation;
     const user = await this.userRepository.findOne({ where: { id } });
     if (
       user &&
@@ -472,30 +459,20 @@ export class UsersService implements OnModuleInit {
       profile = withoutClass;
     }
     if (user) {
-      const changes: QueryDeepPartialEntity<User> = {};
-      if (displayName && user.displayName !== displayName) changes.displayName = displayName;
-      // A claim the provider did not send may not ERASE what is stored: `firstName` is an optional
-      // custom claim on this provider, and an Authentik mapping that stops emitting it must leave
-      // the name alone rather than blank it. Same shape as `displayName` above, and as `promo`.
-      if (firstName && user.firstName !== firstName) changes.firstName = firstName;
-      if (lastName && user.lastName !== lastName) changes.lastName = lastName;
-      if (!sameProfile(user)) {
+      // ONE diff with the nightly sync (`profileChanges`): a sign-in and the sync write the same row.
+      const diff = profileChanges(user, { displayName, firstName, lastName }, profile);
+      const changes: QueryDeepPartialEntity<User> = diff.columns as QueryDeepPartialEntity<User>;
+      if (diff.changed.some((k) => k !== 'displayName' && k !== 'firstName' && k !== 'lastName')) {
         this.logger.debug(`OIDC profile changed for ${id.slice(0, 8)}: campus=${profile.campus}`);
         // Every audience decision reads these two columns: a sign-in that takes away the campus,
         // or the whole cursus, takes away every space - and an emptied cursus with a campus kept
         // makes the person STAFF. It is the provider's answer and it is applied (WP3), but it
         // accuses: a mapping that stopped emitting looks exactly the same.
-        const lostCampus = !!user.campus && !profile.campus;
-        const lostCursus = (user.cursus ?? []).length > 0 && profile.cursus.length === 0;
-        if (lostCampus || lostCursus) {
+        if (diff.lostCampus || diff.lostCursus) {
           this.logger.warn(
-            `[OIDC_PROFILE_SHRANK] ${id.slice(0, 8)} lost ${[lostCampus && 'its campus', lostCursus && 'its whole cursus'].filter(Boolean).join(' and ')} at sign-in: the profile it signed in with opens no space`
+            `[OIDC_PROFILE_SHRANK] ${id.slice(0, 8)} lost ${[diff.lostCampus && 'its campus', diff.lostCursus && 'its whole cursus'].filter(Boolean).join(' and ')} at sign-in: the profile it signed in with opens no space`
           );
         }
-        const { mailClass, schoolMailDigest, ...claimed } = profile;
-        Object.assign(changes, claimed, { promo, formation });
-        if (mailClass !== undefined) changes.mailClass = mailClass;
-        if (schoolMailDigest !== undefined) changes.schoolMailDigest = schoolMailDigest;
       }
       if (Object.keys(changes).length > 0) {
         // The mail class alone joins the returned row only once it is WRITTEN: the callback hands
