@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
+  import { m } from '$lib/paraglide/messages';
+  import { needsConnectionNow } from '$lib/utils/needsConnection';
 
   /**
    * THE ONE BUTTON. Every button on a screen is this component, and `controlsGuard.test.ts` fails a
@@ -63,6 +65,12 @@
     icon?: boolean;
     /** Renders an anchor instead of a button. */
     href?: string;
+    /**
+     * The action cannot be queued (a payment, a booking, an admin act, a call, a member add): while
+     * the app is offline the control is disabled BEFORE the tap and says why in its title. Pair it
+     * with `NeedsConnectionNote` where the reason must be visible, not only on hover.
+     */
+    requiresServer?: boolean;
     [key: string]: unknown;
   }
 
@@ -77,6 +85,7 @@
     size = 'default',
     icon = false,
     href,
+    requiresServer = false,
     ...rest
   }: Props = $props();
 
@@ -122,7 +131,9 @@
             .join(' ')
   );
 
-  const inert = $derived(disabled || loading);
+  const needsServerNow = $derived(requiresServer && needsConnectionNow());
+  const inert = $derived(disabled || loading || needsServerNow);
+  const blockedTitle = $derived(needsServerNow ? m.needs_connection_note() : undefined);
 </script>
 
 {#snippet content()}
@@ -140,13 +151,21 @@
     class={classes}
     aria-disabled={inert || undefined}
     tabindex={inert ? -1 : undefined}
+    title={blockedTitle}
     {onclick}
     {...rest as HTMLAnchorAttributes}
   >
     {@render content()}
   </a>
 {:else}
-  <button {type} disabled={inert} class={classes} {onclick} {...rest as HTMLButtonAttributes}>
+  <button
+    {type}
+    disabled={inert}
+    title={blockedTitle}
+    class={classes}
+    {onclick}
+    {...rest as HTMLButtonAttributes}
+  >
     {@render content()}
   </button>
 {/if}

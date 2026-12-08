@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { Log } from '$lib/utils/Log';
@@ -817,7 +818,13 @@
       }}
     />
 
-    <Button class="mt-2 w-full" onclick={handleInviteMembers} disabled={newMembers.length === 0}>
+    <NeedsConnectionNote />
+    <Button
+      class="mt-2 w-full"
+      requiresServer
+      onclick={handleInviteMembers}
+      disabled={newMembers.length === 0}
+    >
       {m.chat_group_send_invite_button()}{newMembers.length > 0 ? ` (${newMembers.length})` : ''}
     </Button>
   </div>

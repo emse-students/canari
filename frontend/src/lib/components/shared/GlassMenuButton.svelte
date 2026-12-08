@@ -10,6 +10,8 @@
     onSelect: () => void;
     /** Drawn as ON - a panel or a search that is currently open. */
     active?: boolean;
+    /** Greyed out and inert, with its reason as the title (an action that needs the server, offline). */
+    disabledReason?: string;
   }
 </script>
 
@@ -187,7 +189,9 @@
           onclick={() => pick(item)}
           onmousedown={holdFocus}
           aria-checked={item.active}
-          class="hover:bg-accent/10 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors {item.active
+          disabled={item.disabledReason !== undefined}
+          title={item.disabledReason}
+          class="hover:bg-accent/10 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 {item.active
             ? 'text-accent-text'
             : 'text-text-main'}"
         >

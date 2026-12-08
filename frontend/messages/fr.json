@@ -5436,6 +5436,7 @@
   "leave_iab_copy_failed": "Copie impossible : sélectionnez le lien ci-dessus.",
   "offline_banner_desc": "Vous pouvez lire vos conversations. Vos messages partiront dès le retour du réseau ; dans un salon, les photos et vidéos attendent la connexion.",
   "offline_banner_reconnecting": "Synchronisation…",
+  "needs_connection_note": "Cette action nécessite une connexion : elle sera disponible dès que vous serez de nouveau en ligne.",
   "connection_back_label": "Connexion rétablie.",
   "slow_indicator_label": "Connexion lente. Vos messages partent quand même ; les chargements peuvent prendre plus de temps.",
   "link_label_home": "Accueil",

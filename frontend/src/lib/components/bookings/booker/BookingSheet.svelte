@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { untrack } from 'svelte';
   import { CalendarClock, Minus, Plus, X } from '@lucide/svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
@@ -495,13 +496,14 @@
   </div>
 
   {#snippet footer()}
+    <NeedsConnectionNote class="mb-2 text-right" />
     <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
       {#if onBlockInstead}
         <Button variant="secondary" onclick={onBlockInstead}>
           {m.bookings_block_action()}
         </Button>
       {/if}
-      <Button disabled={submitting || uploading} onclick={submit}>
+      <Button requiresServer disabled={submitting || uploading} onclick={submit}>
         {editing ? m.bookings_edit_submit() : m.bookings_sheet_submit()}
       </Button>
     </div>
