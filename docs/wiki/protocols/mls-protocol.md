@@ -1629,7 +1629,7 @@ build wrote deafens nothing) and its announcement are deleted. Pinned by
 `setupMessageHandler.staleFreeze.test.ts` and the push path's
 `an_uninvited_external_commit_in_a_closed_group_is_not_refused_for_good`.
 
-**What the fix-forward owes before the rule refuses anything again** ([backlog](../backlog.d/p1-the-admission-rule-fix-forward.md)) - **the design, its five slices and the gate that lifts the refusal are on [admission-fix-forward](admission-fix-forward.md)**, which supersedes the order below where they differ:
+**What the fix-forward owes before the rule refuses anything again** ([fix-forward](admission-fix-forward.md)) - **the design, its five slices and the gate that lifts the refusal are on [admission-fix-forward](admission-fix-forward.md)**, which supersedes the order below where they differ:
 
 1. **Read the `[UNINVITED_ENTRY]` count on production first**, by `kind`, so the legitimate paths are
    measured before anything else is built. The count is durable since migration 053
@@ -1637,7 +1637,7 @@ build wrote deafens nothing) and its announcement are deleted. Pinned by
 2. **The emission side**, and BEFORE it the member side (found 2026-11-17, BUILT 2026-11-19: such a
    seat is raised as an ask and its Decline removes it, [above](#who-admits-a-new-person-2026-10-23)).
    The emission side waits until that build is the client floor - before it, an older member asks
-   nobody and the asker would wait for ever ([backlog](../backlog.d/p1-the-admission-rule-fix-forward.md)).
+   nobody and the asker would wait for ever ([fix-forward](admission-fix-forward.md)).
    A user holding no leaf ASKS a member and waits for that member's Add,
    never entering alone, and never in a 1:1. This is NOT the further-device door: since D1 a further
    device asks first but lets itself in when no member device can answer, because its user's leaf

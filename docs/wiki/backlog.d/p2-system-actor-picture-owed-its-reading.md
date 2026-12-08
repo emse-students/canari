@@ -1,6 +1,6 @@
-## P2 - the system actor's picture (Canari mark, never "CA"): built, owed its reading
+## P2 - Reading owed - The system actor's picture (Canari mark, never "CA"): built, owed its reading
 
-target: 1.9.2
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
