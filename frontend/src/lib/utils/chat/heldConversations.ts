@@ -36,6 +36,8 @@ export interface HeldConversation {
   displayName: string;
   /** See `ConversationListPresentation.displayNameResolved` - false means it is a placeholder. */
   displayNameResolved: boolean;
+  /** See `ConversationListPresentation.unnamedGroup`: the avatar draws member faces. */
+  unnamedGroup: boolean;
   conversationType: 'direct' | 'group' | 'self';
   isReady: boolean;
   unreadCount: number;
@@ -55,6 +57,7 @@ function heldConversationFromMeta(meta: ConversationMeta, uid: string): HeldConv
     contactId: pres.contactId,
     displayName: pres.displayName,
     displayNameResolved: pres.displayNameResolved,
+    unnamedGroup: pres.unnamedGroup === true,
     conversationType: pres.conversationType,
     isReady: meta.lifecycle === 'active',
     unreadCount: 0,
@@ -108,6 +111,7 @@ function heldConversationFromLive(
     contactId: pres.contactId,
     displayName: pres.displayName,
     displayNameResolved: pres.displayNameResolved,
+    unnamedGroup: pres.unnamedGroup === true,
     conversationType: pres.conversationType,
     isReady: conv.lifecycle === 'active',
     unreadCount: conv.unreadCount ?? baseline?.unreadCount ?? 0,

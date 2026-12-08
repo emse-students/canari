@@ -3853,7 +3853,7 @@
   "nav_communities_desc": "Espaces et canaux",
   "nav_chat_label": "Discussions",
   "nav_chat_desc": "Messages directs et petits groupes",
-  "nav_notifications_label": "Notifs",
+  "nav_notifications_label": "Notifications",
   "nav_notifications_desc": "Réactions, mentions et commentaires",
   "nav_calendar_label": "Agenda",
   "nav_calendar_desc": "Événements et calendrier",
@@ -5021,7 +5021,7 @@
   ],
   "admin_lydia_counter_flux": "{flux} sur {target}",
   "admin_lydia_counter_detail": "Paiements {paid} ({payments}), remboursements {refunded} ({refunds}).",
-  "admin_lydia_counter_excluded": "Hors contrat (comptes Lydia historiques) : {amount} ({count}).",
+  "admin_lydia_counter_historical": "Dont comptes Lydia historiques (comptés) : {amount} ({count}).",
   "admin_lydia_counter_untraceable": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -5044,7 +5044,7 @@
   "admin_lydia_breakdown_title": "Par association",
   "admin_lydia_breakdown_flux": "{flux} - {share} % du total",
   "admin_lydia_breakdown_detail": "Paiements {paid}, remboursements {refunded}.",
-  "admin_lydia_breakdown_excluded": "Non compté : {amount} sur un compte Lydia que Canari n'a pas inscrit (compte historique).",
+  "admin_lydia_breakdown_historical": "Dont {amount} sur un compte Lydia historique (compté).",
   "admin_lydia_breakdown_untraceable": "Non compté : {amount} sans compte Lydia identifiable.",
   "admin_lydia_breakdown_deleted": "Association supprimée",
   "admin_lydia_breakdown_list": "liste",
@@ -7812,6 +7812,48 @@
   "mail_back": "Retour",
   "mail_select": "Sélectionner",
   "mail_unselect": "Désélectionner",
+  "mail_select_all": "Tout sélectionner",
+  "mail_unselect_all": "Tout désélectionner",
+  "mail_select_all_loaded_only": "Seules les conversations déjà chargées sont sélectionnées.",
+  "mail_empty_trash": "Vider la corbeille",
+  "mail_empty_junk": "Vider le spam",
+  "mail_empty_trash_confirm": "Supprimer définitivement tous les mails de la corbeille ? Cette action est irréversible.",
+  "mail_empty_junk_confirm": "Supprimer définitivement tous les mails du spam ? Cette action est irréversible.",
+  "mail_empty_trash_confirm_subfolders": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Supprimer définitivement tous les mails de la corbeille, ET {count} sous-dossier avec tous ses mails ? Cette action est irréversible.",
+        "countPlural=other": "Supprimer définitivement tous les mails de la corbeille, ET ses {count} sous-dossiers avec tous leurs mails ? Cette action est irréversible."
+      }
+    }
+  ],
+  "mail_empty_junk_confirm_subfolders": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Supprimer définitivement tous les mails du spam, ET {count} sous-dossier avec tous ses mails ? Cette action est irréversible.",
+        "countPlural=other": "Supprimer définitivement tous les mails du spam, ET ses {count} sous-dossiers avec tous leurs mails ? Cette action est irréversible."
+      }
+    }
+  ],
+  "mail_empty_confirm_label": "Tout supprimer",
+  "mail_emptied_trash": "Corbeille vidée",
+  "mail_emptied_junk": "Spam vidé",
+  "mail_undo_archived": "Archivé",
+  "mail_undo_trashed": "Mis à la corbeille",
+  "mail_undo_spam": "Signalé comme spam",
+  "mail_undo_not_spam": "Remis dans la boîte de réception",
+  "mail_undo_moved": "Déplacé",
+  "mail_shortcuts_title": "Raccourcis clavier",
+  "mail_shortcuts_open": "Afficher les raccourcis clavier",
+  "mail_shortcut_select_all": "Tout sélectionner",
+  "mail_shortcut_escape": "Quitter la sélection ou fermer la conversation",
+  "mail_shortcut_next": "Conversation suivante",
+  "mail_shortcut_previous": "Conversation précédente",
+  "mail_shortcut_help": "Afficher cette aide",
   "mail_has_attachment": "Pièce jointe",
   "mail_unread": "Non lu",
   "mail_search_placeholder": "Rechercher dans les mails",
@@ -7965,6 +8007,7 @@
   "search_source_list_short": "Filtré ici",
   "search_source_server_short": "Serveur Canari",
   "search_discussions_reading": "Lecture des messages de l'appareil…",
+  "search_discussions_all_read": "Tous les messages de l'appareil ont été cherchés.",
   "chat_list_search_placeholder": "Rechercher une discussion ou un message…",
   "chat_list_search_everywhere": "Chercher « {query} » partout",
   "search_section_failed": "Cette section n'a pas pu répondre.",
@@ -7994,5 +8037,8 @@
   "avatar_choice_close": "Fermer",
   "avatar_choice_saved_none": "Photo de profil retirée",
   "avatar_choice_saved_auto": "Photo de MiGallery rétablie",
-  "avatar_choice_save_error": "Impossible d'enregistrer votre choix. Réessayez."
+  "avatar_choice_save_error": "Impossible d'enregistrer votre choix. Réessayez.",
+  "settings_push_permission_hint": "Les notifications sont désactivées sur cet appareil. Active-les pour être prévenu des nouveaux messages, même lorsque l'application est fermée.",
+  "settings_push_permission_button": "Activer",
+  "settings_push_permission_open_settings_button": "Ouvrir les réglages"
 }

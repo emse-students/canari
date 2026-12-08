@@ -156,6 +156,13 @@ if (!WEB_BUILD) throw new Error('kit.config.js names no version: the web build h
 
 export default defineConfig(async () => ({
   resolve: { alias: [LIB_ALIAS] },
+  build: {
+    // The app's shared chunk measures 1,058.59 kB (2026-12-08), the largest after it is the lazy
+    // mediabunny encoder at 763.69 kB. The limit is that measured size rounded up, so the warning
+    // returns the day the shared chunk grows; it is not a blanket raise (docs/wiki/build-warnings.md).
+    // The split that removes the raise is planned: docs/wiki/backlog.d/split-the-shared-app-chunk-below-the-size-limit.md.
+    chunkSizeWarningLimit: 1060,
+  },
   define: {
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
     // The build name `/_app/version.json` serves (kit.config.js `version.name`), compiled into every

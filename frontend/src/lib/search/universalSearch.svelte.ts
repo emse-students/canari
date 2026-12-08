@@ -41,6 +41,10 @@ export interface SectionState<H = SearchHit> {
   limit: number;
   /** The device is still reading for this section: more rows may arrive (`SearchSectionAnswer`). */
   partial: boolean;
+  /** The device rests with history unread: "show more" resumes the scan, the total is a floor. */
+  more: boolean;
+  /** Everything the device holds was searched. */
+  complete: boolean;
 }
 
 /** The Posts section's reader: the existing post search, filters included (1.8.2). */
@@ -50,7 +54,15 @@ export type PostsSearch = (
 ) => Promise<PostEntity[]>;
 
 function idle<H>(limit: number): SectionState<H> {
-  return { status: 'idle', hits: [], total: 0, limit, partial: false };
+  return {
+    status: 'idle',
+    hits: [],
+    total: 0,
+    limit,
+    partial: false,
+    more: false,
+    complete: false,
+  };
 }
 
 /** Whether `query` asks anything at all of a section. */
@@ -115,11 +127,21 @@ export function createUniversalSearch(opts: {
         total: answer.total ?? answer.hits.length,
         limit,
         partial: answer.partial ?? false,
+        more: answer.more ?? false,
+        complete: answer.complete ?? false,
       };
     } catch (e) {
       if (disposed || epochs[section] !== epoch) return;
       console.error(`[SEARCH] the ${section} section failed: ${String(e).slice(0, 200)}`);
-      sections[section] = { status: 'failed', hits: [], total: 0, limit, partial: false };
+      sections[section] = {
+        status: 'failed',
+        hits: [],
+        total: 0,
+        limit,
+        partial: false,
+        more: false,
+        complete: false,
+      };
     }
   }
 

@@ -56,6 +56,7 @@
         community: row.communityName,
       }),
       displayNameResolved: true,
+      unnamedGroup: false,
       conversationType: 'channel',
       isReady: true,
       unreadCount: conv.unreadCount ?? 0,
@@ -199,6 +200,7 @@
             isSelected={false}
             unreadCount={item.unreadCount}
             imageMediaId={item.imageMediaId}
+            unnamedGroup={item.unnamedGroup}
             lastActivityAt={item.lastActivityAt}
             communityAvatar={item.salon
               ? {

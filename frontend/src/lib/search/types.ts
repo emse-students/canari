@@ -4,6 +4,8 @@
  * are on `docs/wiki/frontend/universal-search.md`.
  */
 
+import type { ConversationFace } from '$lib/components/chat/ConversationAvatar.svelte';
+
 /** The sections, in the order the page draws them and the chips list them. */
 export const SEARCH_SECTIONS = [
   'people',
@@ -48,6 +50,11 @@ export interface SearchHit {
   open?: () => void;
   /** A user id whose avatar the row draws (a person, a direct conversation). */
   avatarUserId?: string;
+  /**
+   * The conversation the row stands for: it wears the face the chat list draws for it
+   * (`ConversationAvatar`, the one component), never the section's icon.
+   */
+  conversation?: ConversationFace;
   /** An image the row draws instead (an association logo, a community cover). */
   imageUrl?: string | null;
   /** Whose logo {@link SearchHit.imageUrl} is (its fallback colour); the row's key when absent. */
@@ -66,6 +73,13 @@ interface SearchSectionAnswer<H = SearchHit> {
    * answer is partial, and the section is asked again when it is not.
    */
   partial?: boolean;
+  /**
+   * The device stopped reading because the section holds what it shows, with history still unread:
+   * "show more" resumes it, and the total is a floor, not a count.
+   */
+  more?: boolean;
+  /** Everything this device holds was searched: the answer is the whole one. */
+  complete?: boolean;
 }
 
 /** What a provider is asked: the words, and how many rows the section wants this time. */

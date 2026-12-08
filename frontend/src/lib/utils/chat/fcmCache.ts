@@ -25,6 +25,7 @@
  * acknowledged is handed over again, which the never-downgrade rule above makes harmless.
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import type { IStorage, StoredMessage } from '$lib/db';
 import type { ConversationIdentity } from '$lib/utils/chat/conversations';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -270,9 +271,7 @@ async function consumeFcmCacheOnce(
 
   // Declared without initializer: catch always returns, so it is definitely assigned before use.
   let take: { entries: FcmCacheEntry[]; files: TakenFile[] };
-  let invoke: typeof import('@tauri-apps/api/core').invoke;
   try {
-    ({ invoke } = await import('@tauri-apps/api/core'));
     take = await invoke<{ entries: FcmCacheEntry[]; files: TakenFile[] }>('take_fcm_cache');
   } catch (e) {
     appendLog(`[FCM_CACHE] Cache read failed: ${String(e)}`);

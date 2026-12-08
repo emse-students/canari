@@ -140,3 +140,33 @@ describe('SettingsNotificationsSection', () => {
     expect(document.body.textContent).toContain(m.settings_notifications_load_error());
   });
 });
+
+describe('the load banner follows the store', () => {
+  it('goes away once a later read answers, though the first one failed', async () => {
+    api.fetchNotificationPreferences.mockRejectedValueOnce(new Error('503'));
+    await render();
+    expect(document.body.textContent).toContain(m.settings_notifications_load_error());
+    api.fetchNotificationPreferences.mockResolvedValueOnce({
+      disabled: [],
+      unknownDisabled: [],
+      pushEnabled: [],
+      groupLevels: {},
+      groupCalls: {},
+    });
+    await notificationPreferences.load();
+    await settle();
+    expect(document.body.textContent).not.toContain(m.settings_notifications_load_error());
+  });
+});
+
+describe('the load banner while the opening read is in flight', () => {
+  it('is not drawn from an earlier failure while the retry the screen starts is still running', async () => {
+    api.fetchNotificationPreferences.mockRejectedValueOnce(new Error('503'));
+    await notificationPreferences.load();
+    expect(notificationPreferences.readFailed).toBe(true);
+
+    api.fetchNotificationPreferences.mockReturnValueOnce(new Promise(() => {}));
+    await render();
+    expect(document.body.textContent).not.toContain(m.settings_notifications_load_error());
+  });
+});

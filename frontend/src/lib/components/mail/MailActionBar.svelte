@@ -4,7 +4,16 @@
    * d'un fil"): archive, trash, read or unread, and "Plus d'actions" (move, flag, spam) in a sheet.
    * The bar only names what was pressed; the screen applies it in ONE call for every id.
    */
-  import { Archive, ArrowLeft, Ellipsis, Mail, MailOpen, Trash2, X } from '@lucide/svelte';
+  import {
+    Archive,
+    ArrowLeft,
+    Ellipsis,
+    ListChecks,
+    Mail,
+    MailOpen,
+    Trash2,
+    X,
+  } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailUiAction } from '$lib/mail/mailView';
@@ -15,6 +24,10 @@
     mode: 'selection' | 'thread';
     /** How many conversations are selected (selection mode). */
     count?: number;
+    /** Selection mode: every conversation listed is selected, so the control unselects them all. */
+    allSelected?: boolean;
+    /** Selection mode: "Tout selectionner" / "Tout deselectionner" (the screen toggles). */
+    onToggleAll?: () => void;
     /** Whether any of them is unread: the read toggle marks read, otherwise unread. */
     anyUnread: boolean;
     /** The folder listed is the archive folder: no archive action. */
@@ -34,6 +47,8 @@
   let {
     mode,
     count = 0,
+    allSelected = false,
+    onToggleAll,
     anyUnread,
     canArchive,
     showBack = true,
@@ -70,6 +85,19 @@
     </span>
   {:else if !inline}
     <span class="flex-1"></span>
+  {/if}
+  {#if mode === 'selection' && onToggleAll}
+    <Button
+      variant="ghost"
+      icon
+      aria-label={allSelected ? m.mail_unselect_all() : m.mail_select_all()}
+      title={allSelected ? m.mail_unselect_all() : m.mail_select_all()}
+      aria-pressed={allSelected}
+      onclick={onToggleAll}
+      data-mail-select-all
+    >
+      <ListChecks size={22} />
+    </Button>
   {/if}
   {#if canArchive}
     <Button

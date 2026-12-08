@@ -13,6 +13,7 @@
  * So every response that may have carried a `Set-Cookie` for `canari_refresh` is followed by an
  * explicit flush. See `docs/wiki/sessions.md`.
  */
+import { invoke } from '@tauri-apps/api/core';
 
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 
@@ -25,7 +26,6 @@ import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 export async function flushAndroidCookies(reason: string): Promise<void> {
   if (!isAndroidTauriRuntime()) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const ok = await invoke<boolean>('flush_webview_cookies');
     if (ok) console.debug(`[Cookies] flushed after ${reason}`);
     else console.warn(`[Cookies] flush after ${reason} returned false - cookie may not be on disk`);

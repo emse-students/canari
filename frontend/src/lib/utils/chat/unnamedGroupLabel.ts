@@ -76,6 +76,38 @@ function compareByCodePoint(a: string, b: string): number {
 }
 
 /**
+ * The OTHER members of a group as `viewerId` sees them, in THE order every label and every face
+ * uses: sorted by first name under one fixed collation, then by name, then by id. One
+ * implementation, so the names a label spells and the faces a facepile draws are the same people
+ * in the same order on every device.
+ */
+export function otherMembersSorted(
+  memberIds: readonly string[],
+  viewerId: string,
+  firstNameOf: (userId: string) => string
+): { id: string; name: string }[] {
+  const viewer = canonicalUserId(viewerId);
+  return (
+    [...new Set(memberIds.map(canonicalUserId))]
+      .filter((id) => id !== viewer)
+      .map((id) => ({ id, name: trimLabelName(firstNameOf(id)) || id }))
+      // ONE fixed collation, not the device's locale - nor the engine's: an English and a French
+      // phone, a WebView and a push drawn natively while the app is dead, sort "Emile" the same way
+      // only when they are told the same rules, written out (`labelCollationKey`) rather than left to
+      // an ICU table that differs between engines.
+      .sort(
+        (a, b) =>
+          compareByCodePoint(labelCollationKey(a.name), labelCollationKey(b.name)) ||
+          compareByCodePoint(a.name, b.name) ||
+          compareByCodePoint(a.id, b.id)
+      )
+  );
+}
+
+/** How many faces an unnamed group's avatar draws: the first of {@link otherMembersSorted}. */
+export const UNNAMED_GROUP_FACES = 2;
+
+/**
  * The label for a group holding `memberIds`, as `viewerId` sees it: the OTHER members' first names,
  * sorted: up to three spelt out, past that two named and the rest counted. `null` when nobody else
  * is in the group - the caller keeps its own word for that ("Groupe"), because a label naming nobody
@@ -86,21 +118,7 @@ export function composeUnnamedGroupLabel(
   viewerId: string,
   firstNameOf: (userId: string) => string
 ): string | null {
-  const viewer = canonicalUserId(viewerId);
-  const names = [...new Set(memberIds.map(canonicalUserId))]
-    .filter((id) => id !== viewer)
-    .map((id) => ({ id, name: trimLabelName(firstNameOf(id)) || id }))
-    // ONE fixed collation, not the device's locale - nor the engine's: an English and a French
-    // phone, a WebView and a push drawn natively while the app is dead, sort "Émile" the same way
-    // only when they are told the same rules, written out (`labelCollationKey`) rather than left to
-    // an ICU table that differs between engines.
-    .sort(
-      (a, b) =>
-        compareByCodePoint(labelCollationKey(a.name), labelCollationKey(b.name)) ||
-        compareByCodePoint(a.name, b.name) ||
-        compareByCodePoint(a.id, b.id)
-    )
-    .map((entry) => entry.name);
+  const names = otherMembersSorted(memberIds, viewerId, firstNameOf).map((entry) => entry.name);
 
   const [first, second, third] = names;
   switch (names.length) {

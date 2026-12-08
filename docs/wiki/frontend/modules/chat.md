@@ -135,6 +135,18 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   bottom stays bottom, a position is spent once, a cancelled or same-path navigation keeps nothing, another conversation or newer messages decline it, a message arriving mid-restore keeps the row). **Owed: one phone reading** (the rig row of the brief -
   open a profile from a sender name half-way up a long conversation, come back - is a reading, not a test).
 
+- **SUPERSEDED 2026-12-08 (owner, from the iPhone 12 and Mi 9T screenshots): THE HEADER IS AN OPAQUE
+  BAR IN THE FLOW IN THE PHONE APPS TOO.** The floating glass pieces below cut the message text and
+  the name was truncated with room to spare (the iOS native twin drew its own, narrower pill). The
+  phone header (`ChatHeader`, `.chat-header-phone`) is now a `bg-cn-surface` bar with a border: back,
+  the avatar and the name filling the width between the two buttons (`min-w-0 flex-1 truncate`:
+  truncated only on a real overflow), and the plain-skin menu. `ChatArea` no longer applies
+  `.chat-glass-chrome`, `app.css` has no floating layer and nothing publishes `--chat-header-height`
+  (`--chat-chrome-bottom` stays, for the toasts); the list starts below the bar. No native twin
+  (`nativeGlassPiece`) is mounted for the header, so no Swift or Kotlin changed; the composer's "+"
+  keeps its glass. The polls, pinned and search strips are the opaque website bars again.
+  `chatHeaderOpaque.test.ts` holds it. **Owed: one phone reading** (a long name, a short name, the
+  first and last message, on both phones). The three bullets below describe what it replaced.
 - **It floats over the thread.** `ChatArea` puts header, search, polls and pinned into one layer,
   `.chat-chrome-slot`, and publishes its height as `--chat-header-height`, the way the composer
   publishes `--chat-composer-height`. In the apps (`.chat-glass-chrome` on the panel) the layer is
@@ -167,7 +179,7 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   names `ChatArea` puts on the existing markup (`.chat-chrome-strip`, `.chat-chrome-bar`,
   `.chat-chrome-panel`, styled under `.chat-glass-chrome` in `app.css`); the click handlers are
   untouched and the website, and the apps' wide layout, keep the opaque bars.
-  `chatChromeBarsGlass.test.ts` reads the rules and the markup. **They stay CSS glass on iOS, by
+  (its test was deleted with the glass.) **They stay CSS glass on iOS, by
   decision:** a native twin is one UIButton, and these open a list with a per-row unpin that no
   native button can carry - doubling the trigger alone would put native glass beside a CSS panel
   hanging from it. Measured on the real `ChatArea` at 390x780, light and dark, with two polls and
@@ -8848,6 +8860,15 @@ choose, and the label is composed from what each device already holds.
   three, two are named and the rest counted ("Alice, Bob et 3 autres"), so the count is never one.
   The viewer is never named; alone in it, the group reads
   "Groupe".
+- **The avatar is the members' faces** (owner, 2026-12-08): an unnamed group with no image of its own
+  draws TWO member faces overlapping (Messenger-like) instead of the generic icon, in the chat list
+  and in the global search rows. ONE implementation: `GroupAvatar` (`unnamed`) draws two `Avatar`s, so
+  each face keeps its initials fallback and the birthday ring (nothing around the faces clips). The two
+  are the FIRST of `otherMembersSorted`, the very list the label spells (`UNNAMED_GROUP_FACES`,
+  `unnamedGroupFaceIds`), so a face is always one of the names in the title. The flag travels as
+  `ConversationListPresentation.unnamedGroup` (tile, mini panel) and `SearchHit.unnamedGroupId` (a
+  message row shows the GROUP's faces, never the sender's: charter principle 1). Until the tree is read
+  the generic icon stands. Named groups and image groups are unchanged.
 - **Everywhere a name shows** reads `resolveConversationListPresentation`, whose last resort is now
   the members' label before "Groupe": the list and its search, the thread header, the conversation
   panel, the share sheet, a call's peers - and an in-app or Android-builder notification

@@ -48,6 +48,11 @@
     onQuery: (search: string, filter: MailListFilter) => void;
     /** "Tout marquer comme lu": the whole folder listed (offered while it holds an unread one). */
     onMarkAllRead?: () => void;
+    /**
+     * "Vider la corbeille" / "Vider le spam": offered at the top of those two folders only (the screen
+     * passes both, or neither), while the folder holds a conversation and no search narrows it.
+     */
+    emptyFolder?: { label: string; onEmpty: () => void };
     /** The folder listed is not the archive: the row menu offers "Archiver". */
     canArchive?: boolean;
     /** An entry of a row's menu, or its star: the screen runs its shared handler. */
@@ -78,6 +83,7 @@
     filter,
     onQuery,
     onMarkAllRead,
+    emptyFolder,
     canArchive = true,
     onRowAction,
     onOpen,
@@ -208,6 +214,17 @@
         {m.mail_mark_all_read()}
       </Button>
     {/if}
+    {#if emptyFolder && store.conversations.length > 0 && !store.query}
+      <Button
+        size="compact"
+        variant="danger-outline"
+        class="shrink-0 rounded-full"
+        onclick={emptyFolder.onEmpty}
+        data-mail-empty-folder
+      >
+        {emptyFolder.label}
+      </Button>
+    {/if}
   </div>
 
   <div
@@ -246,6 +263,7 @@
             armed={offset !== 0 ? mailSwipeAction(offset, sides) : null}
             {onOpen}
             onToggle={(id) => store.toggle(id)}
+            onRange={(id) => store.selectRange(id)}
             onFlag={(id) => onRowAction(conversation.flags.flagged ? 'unflag' : 'flag', id)}
             onMenu={(id, anchor) => (rowMenu = { id, anchor })}
           />

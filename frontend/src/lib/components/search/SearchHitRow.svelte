@@ -7,6 +7,7 @@
    * event's sheet). `data-search-hit` is what the arrow keys walk (`UniversalSearch.svelte`).
    */
   import type { Component } from 'svelte';
+  import ConversationAvatar from '$lib/components/chat/ConversationAvatar.svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -44,7 +45,9 @@
 
 {#snippet body()}
   <span class="h-10 w-10 shrink-0" aria-hidden="true">
-    {#if hit.avatarUserId}
+    {#if hit.conversation}
+      <ConversationAvatar {...hit.conversation} fill />
+    {:else if hit.avatarUserId}
       <Avatar userId={hit.avatarUserId} fill shape="circle" />
     {:else if hit.imageUrl !== undefined}
       <AssociationAvatar id={hit.imageId ?? hit.key} name={hit.title} logoUrl={hit.imageUrl} fill />

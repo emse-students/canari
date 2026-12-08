@@ -4,6 +4,9 @@
   import { getInitials } from '$lib/utils/avatar';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { m } from '$lib/paraglide/messages';
+  import Avatar from '$lib/components/shared/Avatar.svelte';
+  import { currentUserId } from '$lib/stores/user';
+  import { unnamedGroupFaceIds } from '$lib/utils/chat/groupTreeMembers';
 
   interface Props {
     /** Stable id of the conversation, group or community: seeds the placeholder colour, never the name. */
@@ -18,6 +21,12 @@
     fill?: boolean;
     /** Border-radius style of the avatar. */
     shape?: 'soft' | 'circle';
+    /**
+     * True for a group with no name of its own: with no image, the avatar draws the faces of its first
+     * members (the same sorted ones its title names), each an `Avatar`, so initials and the birthday
+     * ring come with them. Until the member list is read, the generic icon stands.
+     */
+    unnamed?: boolean;
   }
 
   let {
@@ -27,6 +36,7 @@
     size = 'md',
     fill = false,
     shape = 'soft',
+    unnamed = false,
   }: Props = $props();
 
   let loadFailed = $state(false);
@@ -66,6 +76,9 @@
    */
   const initials = $derived(name.trim() ? getInitials(name) : '');
 
+  /** The member ids to draw, in the title's order; empty when none are known (then the icon shows). */
+  const faceIds = $derived(unnamed ? unnamedGroupFaceIds(id, currentUserId() ?? '') : []);
+
   $effect(() => {
     void imageMediaId;
     loadFailed = false;
@@ -81,6 +94,19 @@
     class="{shapeClasses} shrink-0 object-cover shadow-sm select-none {sizeClasses}"
     onerror={() => (loadFailed = true)}
   />
+{:else if faceIds.length > 0}
+  <span class="relative block shrink-0 {sizeClasses}" data-unnamed-group-faces title={name}>
+    {#each faceIds as faceId, i (faceId)}
+      <span
+        class="ring-cn-surface absolute h-2/3 w-2/3 rounded-full ring-2 {i === 0
+          ? 'top-0 left-0'
+          : 'right-0 bottom-0'}"
+        data-unnamed-group-face={faceId}
+      >
+        <Avatar userId={faceId} fill shape="circle" />
+      </span>
+    {/each}
+  </span>
 {:else}
   {#if initials}
     <AvatarPlaceholder

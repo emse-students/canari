@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
 
 /**
@@ -28,7 +29,6 @@ export async function holdWhileLeaving(
     await work();
     return;
   }
-  const { invoke } = await import('@tauri-apps/api/core');
   let hold: number | null = null;
   try {
     hold = await invoke<number | null>('begin_background_flush', { reason });

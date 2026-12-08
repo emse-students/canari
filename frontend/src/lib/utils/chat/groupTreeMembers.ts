@@ -22,6 +22,8 @@ import {
   composeUnnamedGroupLabel,
   labelCollationKey,
   memberUserIdsOfTree,
+  otherMembersSorted,
+  UNNAMED_GROUP_FACES,
 } from './unnamedGroupLabel';
 import {
   getUserDisplayNameSync,
@@ -190,4 +192,23 @@ export function isStaleMemberName(groupId: string, name: string): boolean {
     );
   }
   return stale;
+}
+
+/**
+ * The ids of the faces an unnamed group's avatar draws: the first {@link UNNAMED_GROUP_FACES} of the
+ * SAME sorted list the title spells, so the faces and the names are the same people. Reactive like
+ * {@link unnamedGroupLabelOf}; empty while the tree is not read yet (the caller draws the generic
+ * group icon, and the read this triggers re-renders it).
+ */
+export function unnamedGroupFaceIds(groupId: string, viewerId: string): string[] {
+  const ids = membersByGroup.get(groupId);
+  if (!ids) {
+    ensureGroupTreeMembers(groupId);
+    return [];
+  }
+  return otherMembersSorted(ids, viewerId, (id) =>
+    getUserFirstNameSync(id, getUserDisplayNameSync(id, undefined, groupId), groupId)
+  )
+    .slice(0, UNNAMED_GROUP_FACES)
+    .map((entry) => entry.id);
 }

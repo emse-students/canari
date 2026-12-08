@@ -9,6 +9,7 @@ import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 import type { ConversationSummary } from '$lib/mail/mailTypes';
 import MailRow from './MailRow.svelte';
+import MailActionBar from './MailActionBar.svelte';
 import MailRowMenu from './MailRowMenu.svelte';
 
 vi.mock('$lib/components/shared/Avatar.svelte', () => import('./avatarStub.svelte'));
@@ -80,6 +81,85 @@ describe('MailRow', () => {
     inner.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     expect(onMenu).toHaveBeenCalledTimes(1);
     expect(onMenu.mock.calls[0]![0]).toBe('c1');
+  });
+});
+
+describe('MailRow selection gestures (desktop, no long press)', () => {
+  const click = (el: Element, init: MouseEventInit = {}) =>
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }));
+
+  it('a plain press opens, Ctrl or Cmd toggles, Shift asks for the range', () => {
+    const onOpen = vi.fn();
+    const onToggle = vi.fn();
+    const onRange = vi.fn();
+    const target = renderRow(false, { onOpen, onToggle, onRange } as never);
+    const open = target.querySelector('[data-mail-row-open]')!;
+    click(open);
+    expect(onOpen).toHaveBeenCalledWith('c1');
+    click(open, { ctrlKey: true });
+    click(open, { metaKey: true });
+    expect(onToggle).toHaveBeenCalledTimes(2);
+    click(open, { shiftKey: true });
+    expect(onRange).toHaveBeenCalledWith('c1');
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('while selecting a plain press toggles instead of opening', () => {
+    const onOpen = vi.fn();
+    const onToggle = vi.fn();
+    const target = renderRow(false, { onOpen, onToggle, selecting: true });
+    click(target.querySelector('[data-mail-row-open]')!);
+    expect(onToggle).toHaveBeenCalledWith('c1');
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('the avatar toggles, and Shift on it asks for the range', () => {
+    const onToggle = vi.fn();
+    const onRange = vi.fn();
+    const target = renderRow(false, { onToggle, onRange } as never);
+    const avatar = target.querySelector('[data-mail-row-avatar]')!;
+    click(avatar);
+    expect(onToggle).toHaveBeenCalledWith('c1');
+    click(avatar, { shiftKey: true });
+    expect(onRange).toHaveBeenCalledWith('c1');
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MailActionBar select all', () => {
+  function renderBar(allSelected: boolean, onToggleAll: () => void) {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(MailActionBar, {
+      target,
+      props: {
+        mode: 'selection',
+        count: 1,
+        allSelected,
+        onToggleAll,
+        anyUnread: false,
+        canArchive: true,
+        onBack: () => {},
+        onAction: () => {},
+        onMore: () => {},
+      } as unknown as ComponentProps<typeof MailActionBar>,
+    });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    return target;
+  }
+
+  it('asks to select all, and names the opposite once everything is selected', () => {
+    const onToggleAll = vi.fn();
+    const some = renderBar(false, onToggleAll);
+    const button = some.querySelector<HTMLElement>('[data-mail-select-all]')!;
+    expect(button.getAttribute('aria-label')).toBe(m.mail_select_all());
+    button.click();
+    expect(onToggleAll).toHaveBeenCalledTimes(1);
+    const all = renderBar(true, onToggleAll);
+    expect(all.querySelector('[data-mail-select-all]')!.getAttribute('aria-label')).toBe(
+      m.mail_unselect_all()
+    );
   });
 });
 
