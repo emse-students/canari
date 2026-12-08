@@ -165,12 +165,10 @@ describe('the "Mes notes" row', () => {
       expect(order(t)).toEqual(['alice', 'bob', 'self']);
     });
 
-    it('has no filter field: the universal search finds it, by its name and by "notes"', () => {
+    it('has the filter field back, and no link to the global search in its place', () => {
       const held = mountSidebar(vi.fn(), [row('notes', 'self', 100), row('alice', 'direct', 200)]);
-      expect(held.querySelector('input')).toBeNull();
-      expect(held.querySelector('[data-sidebar-search-link]')?.getAttribute('href')).toBe(
-        '/posts?search=1'
-      );
+      expect(held.querySelector('[data-sidebar-search-input]')).not.toBeNull();
+      expect(held.querySelector('[data-sidebar-search-link]')).toBeNull();
     });
 
     it('draws a RESTORED held row, keyed by its group id and nameless, in its recency place', () => {

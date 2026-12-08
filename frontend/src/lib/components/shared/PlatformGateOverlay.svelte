@@ -9,11 +9,8 @@
   } from '$lib/stores/appVersionCheck.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
   import { confirmChosenSignOut, endSessionByChoice, leaveSignedOut } from '$lib/stores/auth';
-  import {
-    openLatestAppUpdate,
-    resolveUpdateTarget,
-    type UpdateTarget,
-  } from '$lib/utils/appVersion';
+  import { resolveUpdateTarget, type UpdateTarget } from '$lib/utils/appVersion';
+  import { openLatestAppUpdate } from '$lib/utils/openLatestAppUpdate';
   import { updateTargetButtonLabel, updateTargetInstruction } from '$lib/utils/updateTargetCopy';
   import { m } from '$lib/paraglide/messages';
 
