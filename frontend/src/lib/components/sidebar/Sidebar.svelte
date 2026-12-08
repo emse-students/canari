@@ -839,6 +839,7 @@
                 isSelected={selectedContact === name}
                 unreadCount={convo.unreadCount ?? 0}
                 imageMediaId={convo.imageMediaId}
+                unnamedGroup={resolved.unnamedGroup === true}
                 lastActivityAt={conversationRecency(convo)}
                 onClick={() => onSelectConversation(name)}
               />

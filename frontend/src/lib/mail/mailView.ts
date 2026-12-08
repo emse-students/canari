@@ -49,3 +49,20 @@ export interface MailComposeState {
    */
   retakenSlot?: string;
 }
+
+/**
+ * The view to list again when the reader changes the search or a filter chip. The screen's own
+ * `view` is only set by the screen that opened a list: when the store was ALREADY opened (the
+ * badge's warm-up, a resume) it is `null`, and a chip then did nothing. The store's folder is the
+ * truth of what is listed, so the view is derived from it (`null` folder with no view: nothing).
+ */
+export function activeView(
+  view: MailView | null,
+  folderId: string | null,
+  query = ''
+): MailView | null {
+  if (view) return view;
+  if (folderId !== null) return { kind: 'folder', folderId };
+  // No folder but a query: the mailbox-wide "Suivis" listing opened by a warm-up.
+  return query.trim() !== '' ? { kind: 'flagged' } : null;
+}

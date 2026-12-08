@@ -194,10 +194,9 @@ maybe('account erasure against PostgreSQL', () => {
       `INSERT INTO content_reports ("contentType", "contentId", "reporterId") VALUES ('user', $1, 'x')`,
       [ERASED]
     );
-    await client.query(
-      `INSERT INTO submissions ("userId", email, answers) VALUES ($1, 'me@example.org', '{"q":"mine"}')`,
-      [ERASED]
-    );
+    await client.query(`INSERT INTO submissions ("userId", answers) VALUES ($1, '{"q":"mine"}')`, [
+      ERASED,
+    ]);
     // Somebody else's post carrying the erased account's comment, like, reaction and vote.
     await client.query(
       `INSERT INTO posts ("authorId", markdown, reactions, comments, polls)
@@ -469,10 +468,10 @@ maybe('account erasure against PostgreSQL', () => {
       },
     ]);
     expect(map('roster').createdBy).not.toBe(ERASED);
-    // A submission keeps its seat and loses its answers and address.
+    // A submission keeps its seat and loses its answers.
     const subs = await client.query(
       `SELECT count(*)::int AS seats,
-              count(*) FILTER (WHERE answers::text LIKE '%mine%' OR email IS NOT NULL)::int AS named
+              count(*) FILTER (WHERE answers::text LIKE '%mine%')::int AS named
          FROM submissions`
     );
     expect(subs.rows[0]).toEqual({ seats: submissionsBefore, named: 0 });

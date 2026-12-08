@@ -8,6 +8,7 @@
    */
   import type { Component } from 'svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
+  import GroupAvatar from '$lib/components/shared/GroupAvatar.svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import type { SearchHit } from '$lib/search/types';
@@ -46,6 +47,8 @@
   <span class="h-10 w-10 shrink-0" aria-hidden="true">
     {#if hit.avatarUserId}
       <Avatar userId={hit.avatarUserId} fill shape="circle" />
+    {:else if hit.unnamedGroupId}
+      <GroupAvatar id={hit.unnamedGroupId} name={hit.title} fill shape="circle" unnamed />
     {:else if hit.imageUrl !== undefined}
       <AssociationAvatar id={hit.imageId ?? hit.key} name={hit.title} logoUrl={hit.imageUrl} fill />
     {:else}

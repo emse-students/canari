@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /**
@@ -40,7 +41,6 @@ export async function otherAccountOnInstall(userId: string, tag: string): Promis
     return true;
   }
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     if (await invoke<boolean>('mls_other_accounts_present', { userId })) {
       console.log(`${tag} another account's MLS state is on this install`);
       return true;

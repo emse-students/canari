@@ -9,6 +9,7 @@ import { MinesweeperService } from './minesweeper.service';
 import {
   REPEATED_REJECTIONS,
   REVIEW_ODDS_FLOOR,
+  REVIEW_TRAVEL_RHO_FLOOR,
   REVIEW_TOP_RANKS,
   reviewReasons,
 } from './minesweeper.review';
@@ -22,6 +23,7 @@ const base = {
   witnessed: true as boolean | null,
   honestOdds: 0.5 as number | null,
   domTampered: false as boolean | null,
+  travelRho: 0.5 as number | null,
   rejections: 0,
 };
 
@@ -39,6 +41,13 @@ describe('reviewReasons', () => {
   it('names a board the client saw drawn on, and never one that did not say', () => {
     expect(reviewReasons({ ...base, domTampered: true })).toEqual(['dom_tampered']);
     expect(reviewReasons({ ...base, domTampered: null })).toEqual([]);
+  });
+  it('names a game whose times ignore the distance, only below the floor and never when unmeasured', () => {
+    expect(reviewReasons({ ...base, travelRho: REVIEW_TRAVEL_RHO_FLOOR - 0.01 })).toEqual([
+      'no_travel_time',
+    ]);
+    expect(reviewReasons({ ...base, travelRho: REVIEW_TRAVEL_RHO_FLOOR })).toEqual([]);
+    expect(reviewReasons({ ...base, travelRho: null })).toEqual([]);
   });
   it('names an account refused again and again', () => {
     expect(reviewReasons({ ...base, rejections: REPEATED_REJECTIONS })).toEqual([

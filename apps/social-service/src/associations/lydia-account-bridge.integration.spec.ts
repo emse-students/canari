@@ -311,7 +311,7 @@ maybe(
       expect(await bridge()).toMatchObject({ state: 'historical', enrolled: ENROLLED });
       // The PENDING Business is recorded as Canari-enrolled at its link (the platform's Lydia flux,
       // lydia-contract-flux.ts). This fixture installed the historical account through the same
-      // link, which no production path does - the flux excludes it by its bridge anyway.
+      // link, which no production path does - the flux counts it and shows it as historical by its bridge.
       const ledger = (await ds.query(`SELECT "vendorToken" FROM lydia_enrolled_businesses`)) as {
         vendorToken: string;
       }[];
