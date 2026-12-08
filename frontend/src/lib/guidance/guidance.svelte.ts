@@ -15,7 +15,7 @@ import type { GuideLayout } from './guideTypes';
  */
 
 /** The layout facts a step's `when`, anchor and text are decided from. */
-export function currentGuideLayout(): GuideLayout {
+function currentGuideLayout(): GuideLayout {
   return {
     phone: isPhoneViewport(),
     swipe: isSwipeNavViewport(),
