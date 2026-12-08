@@ -380,7 +380,7 @@ function notificationGroupTitle(
       name: convo.name,
       contactName: convo.contactName,
       conversationType: convo.conversationType,
-      nameAt: convo.nameAt,
+      nameAt: convo.nameAt ?? null,
     },
     userId
   ).displayName;

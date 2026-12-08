@@ -26,7 +26,7 @@ afterEach(() => bindGroupTreeReader(null));
 
 const present = (name: string) =>
   resolveConversationListPresentation(
-    { id: GROUP, name, contactName: GROUP, conversationType: 'group' },
+    { id: GROUP, name, contactName: GROUP, conversationType: 'group', nameAt: null },
     'me'
   ).displayName;
 
@@ -58,9 +58,16 @@ describe('an unnamed group', () => {
 });
 
 describe('a stale member name stored by an older build', () => {
-  const presentRow = (name: string, nameAt?: number) =>
+  const presentRow = (name: string, nameAt: number | null = null, fallbackDisplayName?: string) =>
     resolveConversationListPresentation(
-      { id: GROUP, name, contactName: GROUP, conversationType: 'group', nameAt },
+      {
+        id: GROUP,
+        name,
+        contactName: GROUP,
+        conversationType: 'group',
+        nameAt,
+        fallbackDisplayName,
+      },
       'me'
     ).displayName;
   const expected = () => m.group_default_name_two({ first: 'Alice', second: 'Bob' });
@@ -82,6 +89,12 @@ describe('a stale member name stored by an older build', () => {
   it('is kept when a frame dated it, whatever it says', async () => {
     await seedTree();
     expect(presentRow('Alice Martin', 1700000000000)).toBe('Alice Martin');
+  });
+
+  it('never filters the resolved fallback label: it is no stored name', async () => {
+    await seedTree();
+    // A label this code resolved earlier is not a row's stored name, whatever it spells.
+    expect(presentRow('', null, 'Alice')).toBe('Alice');
   });
 
   it("keeps an undated name that is no member's", async () => {

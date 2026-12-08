@@ -17,6 +17,7 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
+import { Log } from '$lib/utils/Log';
 import {
   composeUnnamedGroupLabel,
   labelCollationKey,
@@ -183,8 +184,9 @@ export function isStaleMemberName(groupId: string, name: string): boolean {
   const mark = `${groupId}|${key}`;
   if (stale && !reportedStaleNames.has(mark)) {
     reportedStaleNames.add(mark);
-    console.warn(
-      `[GROUP_LABEL] ${groupId.slice(0, 8)}... holds an undated stored name that is a member's (written by a build before sealed names): ignored, the label is drawn from the tree`
+    Log.w(
+      'GROUP_LABEL',
+      `${groupId.slice(0, 8)}... holds an undated stored name that is a member's (written by a build before sealed names): ignored, the label is drawn from the tree`
     );
   }
   return stale;

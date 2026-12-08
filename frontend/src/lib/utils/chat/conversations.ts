@@ -837,10 +837,11 @@ export function resolveConversationListPresentation(
     /** Previously resolved label to keep across reloads. */
     fallbackDisplayName?: string;
     /**
-     * When a frame of the group dated its name (`Conversation.nameAt`). ABSENT means the stored name
-     * is undated: it may be a member's name an older build wrote, which is then never shown.
+     * When a frame of the group dated its name (`Conversation.nameAt`). REQUIRED, so a caller that
+     * forgets it fails to compile (it once dropped a dated name in the header): `null` means the
+     * stored name is undated and may be a member's name an older build wrote, never shown.
      */
-    nameAt?: number;
+    nameAt: number | null;
   },
   userId: string
 ): ConversationListPresentation {
@@ -906,11 +907,18 @@ export function resolveConversationListPresentation(
     };
   }
 
-  for (const candidate of [input.name, input.fallbackDisplayName, metaName]) {
+  // ONLY STORED NAMES CAN BE STALE: `fallbackDisplayName` is a label already resolved by this code,
+  // not a name read off a row, so it is never filtered.
+  for (const [candidate, stored] of [
+    [input.name, true],
+    [input.fallbackDisplayName, false],
+    [metaName, true],
+  ] as const) {
     const trimmed = candidate?.trim();
     if (
       trimmed &&
-      input.nameAt === undefined &&
+      stored &&
+      input.nameAt === null &&
       !isChannelConversationId(input.id) &&
       isStaleMemberName(input.id, trimmed)
     ) {
@@ -942,7 +950,7 @@ export function resolveConversationListPresentation(
     // reader's screen - a `.ts` util is not an exemption, it is just where nothing reminds you.
     displayName:
       membersLabel ??
-      (fb && !isRawId(fb) && !(input.nameAt === undefined && isStaleMemberName(input.id, fb))
+      (fb && !isRawId(fb) && !(input.nameAt === null && isStaleMemberName(input.id, fb))
         ? fb
         : m.conversation_unnamed_group()),
     displayNameResolved: true,
@@ -1465,7 +1473,7 @@ export function resolveStoredConversationPresentation(
       conversationType: row.conversationType,
       directPeerId: row.directPeerId,
       metaName: meta.name,
-      nameAt: meta.nameAt,
+      nameAt: meta.nameAt ?? null,
     },
     userId
   );

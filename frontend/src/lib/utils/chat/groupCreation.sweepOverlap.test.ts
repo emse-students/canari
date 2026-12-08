@@ -8,6 +8,12 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   },
 }));
 
+// The label asks each member's profile once; the names here are seeded, so nothing is fetched.
+vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/users/displayName')>()),
+  resolveUserDisplayName: async () => null,
+}));
+
 vi.mock('$lib/users/blocks', () => ({ isBlockedWith: vi.fn(async () => false) }));
 
 import { SvelteMap } from 'svelte/reactivity';
@@ -17,6 +23,9 @@ import { createNewGroup, startNewConversation } from './groupCreation';
 import { isGroupInCreation } from './groupsInCreation';
 import { ensureConversationForServerGroup } from './serverGroupConversation';
 import { processPendingInvitations } from './actions';
+import { resolveConversationListPresentation } from './conversations';
+import { bindGroupTreeReader, refreshGroupTreeMembers } from './groupTreeMembers';
+import { seedUserDisplayName } from '$lib/utils/users/displayName';
 import { groupsOwingAudit, resetAuditRecord } from './historyReconcile';
 
 /**
@@ -164,6 +173,45 @@ describe('createNewGroup - the connection sweeps never take a group this device 
     // The one row is the creation's own, written once, `active`.
     expect(conversations.get('g-new')?.lifecycle).toBe('active');
     expect(isGroupInCreation('g-new')).toBe(false);
+  });
+
+  it('titles a group its creator named after a member by that name, even when the statement never lands', async () => {
+    // The creator's chosen name is dated at creation: an undated row would read as a member's name
+    // written by an older build and be drawn as the tree label instead.
+    seedUserDisplayName('alice', 'Alice Martin', 'Alice');
+    bindGroupTreeReader({ holds: () => true, read: async () => ['me:d1', 'alice:d1'] });
+    await refreshGroupTreeMembers('g-new', 'test');
+    try {
+      const conversations = new SvelteMap<string, Conversation>();
+      const { mls } = groupMls(
+        async () => {},
+        async () => {}
+      );
+      // The send fails: nothing answers the statement.
+      (mls as Record<string, unknown>).sendMessage = vi.fn(async () => {
+        throw new Error('send refused');
+      });
+
+      const outcome = await createNewGroup('Alice', args(mls, conversations) as never);
+      expect(outcome).toEqual({ ok: true, key: 'g-new' });
+      await new Promise((r) => setTimeout(r, 0));
+
+      const row = conversations.get('g-new')!;
+      expect(row.nameAt).toBeTypeOf('number');
+      const title = resolveConversationListPresentation(
+        {
+          id: row.id,
+          name: row.name,
+          contactName: row.contactName,
+          conversationType: row.conversationType,
+          nameAt: row.nameAt ?? null,
+        },
+        'me'
+      ).displayName;
+      expect(title).toBe('Alice');
+    } finally {
+      bindGroupTreeReader(null);
+    }
   });
 
   it('releases the mark when the creation fails, after the server group is deleted', async () => {

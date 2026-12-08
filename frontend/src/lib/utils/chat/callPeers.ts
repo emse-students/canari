@@ -46,7 +46,7 @@ export function resolveCallPeers(input: CallPeersInput): CallParticipant[] {
         contactName: convo.contactName,
         conversationType: convo.conversationType,
         directPeerId: convo.directPeerId,
-        nameAt: convo.nameAt,
+        nameAt: convo.nameAt ?? null,
       },
       uid
     );
