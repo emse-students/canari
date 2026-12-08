@@ -72,6 +72,15 @@ release profile `opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`. Abo
   RUSTSEC advisories - and the audit blocks on what we ship ([cicd](cicd.md#the-audit-blocks-on-what-we-ship-2026-11-17));
 - `aws-lc-rs` does not build for `wasm32-unknown-unknown`.
 
+**Security implication (rustls 0.23.48, 2026-12-08):** rustls deprecated
+`crypto::ring::default_provider` ("no support for post-quantum algorithms"). The replacement it
+points at is aws-lc-rs, which cannot target wasm32, and ring has no other public constructor (the
+signature-algorithm table is private, a copy would drift). So `provider()` carries one scoped
+`#[allow(deprecated)]`. The TLS 1.3 session to the school mail server therefore keeps a classical
+key exchange (X25519, P-256, P-384): a recording of the traffic is not safe against a future quantum
+attacker. Revisit when a wasm32-capable provider with ML-KEM exists (rustls-post-quantum is
+aws-lc-rs based, so not before).
+
 **Its cost: ring compiles C for wasm32**, so the build needs a clang with the WebAssembly backend.
 LLVM's clang has it (Windows and Linux runners); Apple's clang does not, so the action finds one on
 macOS (Homebrew `llvm`) and exports `CC_wasm32_unknown_unknown` / `AR_wasm32_unknown_unknown`, after
