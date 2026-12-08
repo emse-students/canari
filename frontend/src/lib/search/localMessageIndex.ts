@@ -46,7 +46,7 @@ import { containsEveryToken, type FoldedQuery } from './rank';
 export const PAGE_MESSAGES = 200;
 
 /** Decrypted messages one batch reads before the search is told: the cap is a COUNT, never a time. */
-export const BATCH_MESSAGES = 400;
+const BATCH_MESSAGES = 400;
 
 /** Where the index reads from: the device's store, for the conversations it is told to cover. */
 export interface MessageIndexSource {
