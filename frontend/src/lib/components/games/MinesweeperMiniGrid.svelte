@@ -9,6 +9,7 @@
     toggleFlag,
     type MinesweeperBoard,
   } from '$lib/minesweeper/game';
+  import { LongPress } from '$lib/minesweeper/longPress';
   import { EMPTY_CELL_VIEWS, syncCellViews } from '$lib/minesweeper/cellViews';
   import { loadMinesweeperSettings } from '$lib/minesweeper/settings';
   import { boardFromLayout, pictureOf } from '$lib/minesweeper/tutorial/layout';
@@ -50,9 +51,11 @@
   );
   /** How long a finger stays down before the press is a LONG one: the game's own setting. */
   const longPressMs = loadMinesweeperSettings().longPressMs;
-  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The click that ends a long press must not run the short press too. */
-  let longPressed = false;
+  /** The one long-press implementation, shared with the game; its fired flag swallows the click that ends a hold. */
+  const longPress = new LongPress({
+    delayMs: () => longPressMs,
+    onFire: (cell) => act(cell, true),
+  });
   let finished = false;
 
   /** The mines counter, as the game's HUD draws it: the mines minus the flags, which is not a proof. */
@@ -168,8 +171,7 @@
   }
 
   function clearLongPress() {
-    if (longPressTimer) clearTimeout(longPressTimer);
-    longPressTimer = null;
+    longPress.cancel();
   }
 
   function indexOf(event: Event): number | null {
@@ -179,34 +181,26 @@
 
   function handleClick(event: MouseEvent) {
     clearLongPress();
-    if (longPressed) {
-      longPressed = false;
-      return;
-    }
+    if (longPress.consumeFired()) return;
     const i = indexOf(event);
     if (i !== null) act(i, false);
   }
 
   function handleContextMenu(event: MouseEvent) {
     event.preventDefault();
-    // A finger's long press already ran; the contextmenu it raises must not run it twice.
-    if (longPressed) return;
+    // A long press already ran; the contextmenu it may raise must not run it twice.
+    if (longPress.fired) return;
     const i = indexOf(event);
     if (i !== null) act(i, true);
   }
 
-  /** A finger held on a cell for the game's long-press time is a long press. */
+  /** A finger, a pen or the mouse's left button held on a cell for the game's long-press time is a long press. */
   function handlePointerDown(event: PointerEvent) {
-    if (event.pointerType !== 'touch') return;
+    longPress.fired = false;
+    if (!LongPress.arms(event)) return;
     const i = indexOf(event);
     if (i === null) return;
-    longPressed = false;
-    clearLongPress();
-    longPressTimer = setTimeout(() => {
-      longPressTimer = null;
-      longPressed = true;
-      act(i, true);
-    }, longPressMs);
+    longPress.arm(i);
   }
 
   const dig = m.minesweeper_controls_action_dig();
@@ -264,7 +258,7 @@
         onpointerdown={handlePointerDown}
         onpointerup={clearLongPress}
         onpointercancel={clearLongPress}
-        onpointerleave={clearLongPress}
+        onpointerleave={() => longPress.leave()}
       >
         {#each views.views as cell, i (i)}
           <MinesweeperCell
