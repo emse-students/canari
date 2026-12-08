@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withoutAnyComments } from '$lib/styles/markupSources';
 
 const src = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const lib = join(src, 'lib');
@@ -35,11 +36,6 @@ function target(spec: string, from: string): string | null {
   return null;
 }
 
-/** Strips comments, so a spec quoted in prose is never read as an import. */
-function code(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-}
-
 /**
  * Modules the build flagged (INEFFECTIVE_DYNAMIC_IMPORT) and that were made static. Adding a module
  * here is the way to keep a fixed warning from returning; removing one needs the build to stay quiet.
@@ -58,7 +54,7 @@ describe('dynamic imports', () => {
   it('never name a module that was made static to silence INEFFECTIVE_DYNAMIC_IMPORT', () => {
     const offenders: string[] = [];
     for (const file of sources(src)) {
-      const text = code(readFileSync(file, 'utf8'));
+      const text = withoutAnyComments(readFileSync(file, 'utf8'));
       // `typeof import('x')` is a type, not a load.
       for (const m of text.matchAll(/(?<!typeof\s)\bimport\(\s*(['"`])([^'"`]+)\1\s*\)/g)) {
         const t = target(m[2], file);
