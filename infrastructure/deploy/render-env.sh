@@ -201,7 +201,7 @@ compute_lydia_reconcile_enabled() {
 }
 
 # The mail relay's switch (chat-gateway, docs/wiki/mail-client.md D12): ON on both estates (dev
-# since 2026-11-29, production since 1.9.0, owner decision of 2026-12-05; the RENATER per-IP limits
+# since 2026-11-29, production since 1.9.1, owner decision of 2026-12-05; the RENATER per-IP limits
 # re-measure was dropped). The off path: revert this function in a commit, or turn `mail_mode` off at
 # /admin/platform, which closes every client at once without a deploy.
 compute_mail_relay_enabled() {
