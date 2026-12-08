@@ -32,6 +32,7 @@ import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import type { RedisService } from '../common/redis';
+import { MENTIONS_MIGRATION } from '../common/testing/channel-schema.it-fixture';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -79,6 +80,7 @@ maybe('clearing a community unread against PostgreSQL (migration 082)', () => {
     });
     await ds.initialize();
     await ds.synchronize();
+    await q(MENTIONS_MIGRATION);
     const redis = { publishChannelEvent: jest.fn().mockResolvedValue(undefined) };
     members = ds.getRepository(ChannelMember);
     service = new ChannelService(

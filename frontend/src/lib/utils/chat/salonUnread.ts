@@ -25,6 +25,8 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { Conversation } from '$lib/types';
 import { salonMarksDeliveredCount } from '$lib/utils/chat/salonReadMarkQueue';
 import { Log } from '$lib/utils/Log';
+import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
+import { everyoneMentionOf, mentionsUser } from '$lib/notifications/conversationLevel';
 import { publishUnreadCounts } from '$lib/mls-client/tabMessageSync';
 import {
   countUnreadForUser,
@@ -42,6 +44,11 @@ export interface SalonUnreadAnswer {
   counts: Record<string, number>;
   /** Raw channel ids of the salons the member set to `none`: counted for nothing, live included. */
   muted?: string[];
+  /**
+   * Raw channel ids of the salons the member set to `mentions`: the server counted only the rows
+   * that name them, and the live tally counts only the arrivals that do (2026-12-08).
+   */
+  mentionsOnly?: string[];
   /**
    * The time (ms) of each countable salon's newest visible row, keyed by lowercase raw channel id.
    * Orders the home "Discussions" card; applied to a salon's `serverLastMessageAt`.
@@ -61,6 +68,12 @@ const openedAtTick = new Map<string, number>();
  */
 const mutedSalons = new SvelteSet<string>();
 /**
+ * The salons (raw channel ids) this member set to `mentions`, as the server last said or as chosen
+ * here: only an arrival that names the member raises a badge there, the server's count following the
+ * same rule. Empty until the first answer - a salon counts everything until told otherwise.
+ */
+const mentionsOnlySalons = new SvelteSet<string>();
+/**
  * The tick at which a level was last noted HERE, per raw channel id. An answer asked before that
  * tick was counted before the change and must not undo it - the same ORDER as `openedAtTick`.
  */
@@ -77,9 +90,18 @@ let lastAppliedAsOf = 0;
  * new Set object would be invisible to a reader that tracked the old one.
  */
 function replaceMuted(next: Iterable<string>): void {
+  replaceInPlace(mutedSalons, next);
+}
+
+/** The same in-place replacement for the `mentions` set. */
+function replaceMentionsOnly(next: Iterable<string>): void {
+  replaceInPlace(mentionsOnlySalons, next);
+}
+
+function replaceInPlace(set: SvelteSet<string>, next: Iterable<string>): void {
   const wanted = new Set(next);
-  for (const id of mutedSalons) if (!wanted.has(id)) mutedSalons.delete(id);
-  for (const id of wanted) mutedSalons.add(id);
+  for (const id of set) if (!wanted.has(id)) set.delete(id);
+  for (const id of wanted) set.add(id);
 }
 
 /** Records that the reader opened `conversationId` now, for the reconcile that may be in flight. */
@@ -105,6 +127,7 @@ export function resetSalonUnread(): void {
   openedAtTick.clear();
   levelNotedAtTick.clear();
   replaceMuted([]);
+  replaceMentionsOnly([]);
   lastAppliedAsOf = 0;
 }
 
@@ -113,15 +136,36 @@ export function isSalonMuted(conversationId: string): boolean {
   return mutedSalons.has(conversationId.replace(/^channel_/, '').toLowerCase());
 }
 
+/** True when the member set this salon to `mentions`: only an arrival naming them raises a badge. */
+export function isSalonMentionsOnly(conversationId: string): boolean {
+  return mentionsOnlySalons.has(conversationId.replace(/^channel_/, '').toLowerCase());
+}
+
+/**
+ * Whether ONE arrival in this salon may raise its unread badge, under the member's level: nothing
+ * at `none`, only a message that names them at `mentions`, everything otherwise. The live tally's
+ * single question, so the two arrival paths and the reconcile cannot disagree.
+ *
+ * @param mentionsMe - whether the message names this member (`mentionsUser`, `@tous` included).
+ */
+export function salonArrivalCounts(conversationId: string, mentionsMe: boolean): boolean {
+  if (isSalonMuted(conversationId)) return false;
+  return !isSalonMentionsOnly(conversationId) || mentionsMe;
+}
+
 /**
  * Records a notification level the member just chose here, so the live tally follows at once
- * instead of at the next server answer. Only `none` mutes; the badge already on screen falls at
- * the next count. Stamped with the next tick, so an answer asked before it cannot undo it.
+ * instead of at the next server answer. `none` mutes and `mentions` keeps only the arrivals that
+ * name the member; the badge already on screen falls at the next count. Stamped with the next tick,
+ * so an answer asked before it cannot undo it.
  */
 export function noteSalonNotificationLevel(conversationId: string, level: string): void {
   const id = conversationId.replace(/^channel_/, '').toLowerCase();
+  Log.d('UNREAD', `salon ${id}: level noted here as ${level}`);
   if (level === 'none') mutedSalons.add(id);
   else mutedSalons.delete(id);
+  if (level === 'mentions') mentionsOnlySalons.add(id);
+  else mentionsOnlySalons.delete(id);
   levelNotedAtTick.set(id, ++ticks);
 }
 
@@ -130,11 +174,24 @@ export function noteSalonNotificationLevel(conversationId: string, level: string
  * AFTER the answer was asked for (`token`) - that local choice is newer than what the server counted.
  */
 function mergeMuted(answerMuted: readonly string[], token: number): Set<string> {
-  const next = new Set(answerMuted);
+  return mergeNoted(answerMuted, token, mutedSalons);
+}
+
+/** {@link mergeMuted} for the `mentions` set. */
+function mergeMentionsOnly(answerIds: readonly string[], token: number): Set<string> {
+  return mergeNoted(answerIds, token, mentionsOnlySalons);
+}
+
+function mergeNoted(
+  answerIds: readonly string[],
+  token: number,
+  current: ReadonlySet<string>
+): Set<string> {
+  const next = new Set(answerIds);
   for (const [id, tick] of levelNotedAtTick) {
     if (tick <= token) continue;
     Log.d('UNREAD', `salon ${id}: level chosen after the counts were asked - kept over the answer`);
-    if (mutedSalons.has(id)) next.add(id);
+    if (current.has(id)) next.add(id);
     else next.delete(id);
   }
   return next;
@@ -166,7 +223,16 @@ export function parseSalonUnreadAnswer(raw: unknown): SalonUnreadAnswer | null {
       if (typeof at === 'number' && Number.isFinite(at) && at > 0) lastAt[id.toLowerCase()] = at;
     }
   }
-  return { asOf, counts: clean, muted, lastAt };
+  // An older server sends no `mentionsOnly`: it counted every row of such a salon, so none is
+  // narrowed here either.
+  const mentionsOnly = Array.isArray((raw as { mentionsOnly?: unknown }).mentionsOnly)
+    ? (
+        (raw as { mentionsOnly: unknown[] }).mentionsOnly.filter(
+          (id) => typeof id === 'string'
+        ) as string[]
+      ).map((id) => id.toLowerCase())
+    : [];
+  return { asOf, counts: clean, muted, mentionsOnly, lastAt };
 }
 
 /**
@@ -213,6 +279,9 @@ export function reconcileSalonUnread(
   const me = userId.toLowerCase();
   const changed: string[] = [];
   replaceMuted(mergeMuted(answer.muted ?? [], token));
+  replaceMentionsOnly(mergeMentionsOnly(answer.mentionsOnly ?? [], token));
+  // The server answered: a salon level read that failed may be asked again (one warning per episode).
+  notificationPreferences.forgetChannelReadFailures();
   for (const [key, convo] of conversations.entries()) {
     if (!isSalonKey(key) || key === selectedId) continue;
     if ((openedAtTick.get(key) ?? 0) > token) continue;
@@ -229,7 +298,11 @@ export function reconcileSalonUnread(
       if (
         m.serverTimestamp !== undefined &&
         m.serverTimestamp > answer.asOf &&
-        isUnreadForUser(m, watermark)
+        isUnreadForUser(m, watermark) &&
+        salonArrivalCounts(
+          key,
+          mentionsUser(m.content, userId, everyoneMentionOf(true, m.everyoneVouched === true))
+        )
       ) {
         after++;
       }

@@ -147,6 +147,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The client ids its DELETED salon messages left (migration 090): what keeps a repeated send from
   // posting a removed message again. An erased account repeats no send, so they go with it.
   'channel_message_client_tombstones.authorId': { action: 'delete' },
+  // Who a salon message named, until its reader has read it (migration 203): the reader's own
+  // unread-mention entries. Deleted with the account; the author's messages cascade theirs.
+  'channel_unread_mentions.userId': { action: 'delete' },
   // The claims of a queued comment's and edit's client id (migration 199): who wrote it. EMPTIED, not
   // deleted - the row is what keeps the id unique across posts and retired, and with no writer
   // left nobody can send it again (a replay needs the same writer).
@@ -784,6 +787,11 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'channel_message_client_tombstones',
     sql: `DELETE FROM channel_message_client_tombstones WHERE "authorId" = $1`,
+  },
+  // The salon messages it was NAMED in, until read (migration 203). Matched by the stored id.
+  {
+    label: 'channel_unread_mentions',
+    sql: `DELETE FROM channel_unread_mentions WHERE "userId" = $1`,
   },
   // Its vote on somebody else's salon poll.
   {

@@ -220,10 +220,10 @@ live `conversations` map that `useMessaging` bumps on an incoming message and ze
 dot lights live and clears with the last read, with no second ledger. The state is spoken by the
 button's label (`sidebar_community_unread_label`), the dot is `aria-hidden`.
 
-**There is no mute filter, on purpose:** a salon's notification level (`all`/`mentions`/`none`) is a
+**The level feeds the dot too:** a salon's notification level (`all`/`mentions`/`none`) is a
 server-held PUSH preference read one channel at a time by the settings panel; the salon rows' badges
-ignore it too, so the dot agrees with what it summarises. Filtering it would need a new bulk read of
-a preference, decided with the user, not guessed. Read-receipt settings do not enter: the count is
+follow it too (a muted or `mentions`-only salon counts less, 2026-12-08), so the dot agrees with what it
+summarises. Read-receipt settings do not enter: the count is
 local and receipts are only what OTHERS see. `Sidebar.communityUnreadDot.svelte.test.ts`.
 
 ### Unread counts of salons: the server counts, this device only merges (2026-10-08)
@@ -8544,8 +8544,10 @@ wanted to read:
   the same tick counter as `openedAtTick`, so an answer asked BEFORE it and landing after cannot
   undo it. **Unmuting brings back what arrived while muted**: the server counts against the read
   mark, which muting never moved, so those messages re-enter the badge at the next count - a mute
-  silences, it does not read. **`mentions` still counts**: the
-  row is encrypted, the server cannot tell which rows mention the member. An older server sends no
+  silences, it does not read. **`mentions` counts only what names the member** (2026-12-08): the sender's cleartext
+  `mentionedUserIds` becomes one `channel_unread_mentions` entry per named member, deleted once read (never a list on the message),
+  the server count keeps a row at `mentions` only if the member has an entry (or `@tous`, or it predates the flag), and the live tally and the
+  arrival tone apply the same rule on the device ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)). An older server sends no
   `muted`, and nothing is muted then.
 
 Tests: `channel-unread-counts.spec.ts`, `channel.service.spec.ts`, `salonUnread.test.ts`,
