@@ -11,9 +11,9 @@
    * (`claimTouchMove`), because WebKit applies the vertical drift of a horizontal stroke to the
    * scroller otherwise.
    */
-  import { Inbox, LoaderCircle, Search } from '@lucide/svelte';
+  import { Inbox, LoaderCircle } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import Input from '$lib/components/ui/Input.svelte';
+  import SearchRow from '$lib/components/search/SearchRow.svelte';
   import MailRow from './MailRow.svelte';
   import MailRowMenu from './MailRowMenu.svelte';
   import type { MailRowMenuKey } from '$lib/mail/mailRowMenu';
@@ -180,23 +180,9 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col" data-mail-list>
-  <form class="px-4 pb-2" role="search" onsubmit={submitSearch}>
-    <label class="sr-only" for="mail-search">{m.mail_search_label()}</label>
-    <div class="relative">
-      <Search
-        size={18}
-        class="text-text-muted pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2"
-        aria-hidden="true"
-      />
-      <Input
-        id="mail-search"
-        type="search"
-        bind:value={search}
-        placeholder={m.mail_search_placeholder()}
-        class="[&_input]:rounded-full [&_input]:pl-10"
-        enterkeyhint="search"
-      />
-    </div>
+  <!-- THE SHARED SEARCH ROW (owner, 2026-12-08): the same field as Fil and Discussions. -->
+  <form role="search" onsubmit={submitSearch}>
+    <SearchRow bind:value={search} placeholder={m.mail_search_placeholder()} id="mail-search" />
   </form>
 
   <div class="flex gap-2 overflow-x-auto px-4 pb-2" data-mail-filters>
