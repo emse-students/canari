@@ -200,11 +200,12 @@ compute_lydia_reconcile_enabled() {
   if [ "$ENVIRONMENT" = "dev" ]; then printf 'true'; else printf 'false'; fi
 }
 
-# The mail relay's switch (chat-gateway, docs/wiki/mail-client.md D12): ON on dev, OFF on production
-# until RENATER's per-IP limits are measured and the egress address exempted (precondition entry in
-# docs/wiki/backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md).
+# The mail relay's switch (chat-gateway, docs/wiki/mail-client.md D12): ON on both estates (dev
+# since 2026-11-29, production since 1.9.0, owner decision of 2026-12-05; the RENATER per-IP limits
+# re-measure was dropped). The off path: revert this function in a commit, or turn `mail_mode` off at
+# /admin/platform, which closes every client at once without a deploy.
 compute_mail_relay_enabled() {
-  if [ "$ENVIRONMENT" = "dev" ]; then printf 'true'; else printf 'false'; fi
+  printf 'true'
 }
 
 # ── Minimum lengths ───────────────────────────────────────────────────────────
