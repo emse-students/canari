@@ -1,6 +1,8 @@
 ## Reading owed - tauri 2.13, wry 0.58.2 and the three rebased forks, on both phones (2026-12-05)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-12-05: tauri 2.12 -> 2.13, wry 0.57.1 -> 0.58.2 (the fork rebased, every `CANARI PATCH`
 hunk kept), `tauri-plugin-dialog` 2.8.3 -> 2.9.0 (the fork rebased, iOS sources unchanged upstream),

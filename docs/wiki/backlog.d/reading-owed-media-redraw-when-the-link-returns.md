@@ -1,6 +1,8 @@
 ## Reading owed - media that failed offline redraw by themselves when the link returns
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built in #4548 ([sessions](../sessions.md)): the `authToken` prop chain is gone, and media that
 failed `unreachable` redraw through one shared retry (`retryMediaOnReconnect`). The helper is unit

@@ -58,3 +58,25 @@ the owner declares done is not kept open.
    Considered passed under the 2026-12-07 rule: nothing in it needed anything but the owner's hand. The
    backlog sweep that day walked every reading entry and found no other reading needing only the owner's
    own account, phone or console; the bench phones, the test accounts, dev and the web stay the lead's.
+
+10. **The 1.9.0 stable is cut on Tuesday 2026-12-08**, once the latest alpha is read on both phones
+    (done: `1.9.0-alpha.11`, shipped the same day; production serves 1.9.0).
+
+11. **The mail relay and `mail_mode` go on in production without the browser Mail-tab relay reading**
+    (that reading entry is lifted, under the standing rule of item 4). The lead switches them on,
+    watches the Partage refusals and the relay episode lines for 48 hours, and switches off if
+    needed. Measured: `mail_mode` must wait for the relay to be live (the web Mail tab would 404
+    otherwise), so the relay ships in `1.9.1` ([#4596](https://github.com/emse-students/canari/pull/4596))
+    and `mail_mode` flips after it.
+
+12. **MiGallery: MiTV members do not get `can_manage_members`.** Only the platform admin adds and
+    removes MiTV members for now; every existing album is owned by MiTV.
+
+13. **Shotgun forms: the "Réserver ma place" button is removed.** The seat hold is taken
+    automatically at the first answer input (#4593).
+
+14. **Login page:** the passing-computer text is at most two lines, and on a phone web visit the
+    store badges come first (#4590).
+
+15. **Full autonomy to the lead (2026-12-07): no more questions.** A choice is taken on the
+    recommended option and written to the wiki.

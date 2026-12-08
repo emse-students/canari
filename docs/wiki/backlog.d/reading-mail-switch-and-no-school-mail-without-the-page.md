@@ -1,6 +1,8 @@
 ## Reading owed - the native mail watcher asks the mail switch before signing in, and an account with no school address sees no Mail tab (2026-12-05)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-12-05. The native Android run asks the estate's `/api/version` before EVERY sign-in to
 Partage: `off` erases every sealed copy and ends the run with no sign-in, an unreachable estate is a

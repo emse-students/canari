@@ -1,6 +1,8 @@
 ## Reading owed - a call answered on the native ring joins without the app lock, the messages stay behind the keypad
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built** (owner decision of 2026-12-05, option B; [calls](../frontend/modules/calls.md#how-b-is-built-2026-12-05)):
 an answer on Canari's native ring opens a call-only session with the keypad held over everything,

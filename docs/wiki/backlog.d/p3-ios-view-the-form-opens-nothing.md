@@ -1,6 +1,8 @@
 ## P3 - Reading owed - the iOS app's "View the form" opens the form in place
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 "View the form" in the form manager called `window.open(..., '_blank')`, which the iOS WKWebView ignores
 (found 2026-12-01 on the iPhone 12, [sitting](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).

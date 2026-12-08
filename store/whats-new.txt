@@ -1,2 +1,2 @@
-version: 1.9.0
-Chaque publication s'ouvre dans la visionneuse CanaReels, et vous voyez qui a réagi. Le mail reprend seul au retour du réseau et envoie les messages en attente. Un rattrapage de messages ne sonne plus qu'une fois. Une photo enregistrée sort en JPEG ou PNG. La recherche couvre les commentaires et les salles. Annuaire plus compact, et photo de profil choisie dans MiGallery.
+version: 1.9.1
+Un gros fichier envoyé dans une communauté reprend là où il s'était arrêté, au lieu de repartir de zéro sur une mauvaise connexion. Un sondage créé hors ligne dans une communauté part dès que le réseau revient. Le mail de l'école s'ouvre aussi sur le web.
