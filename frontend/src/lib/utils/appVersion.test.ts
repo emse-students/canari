@@ -1,6 +1,7 @@
 // The runtime this build was compiled for, as the native side reports it. Both detectors under
 // test read it, and nothing else in this file touches either mock.
 const nativeRuntime = vi.hoisted(() => ({ tauri: false, os: 'ios' }));
+vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => nativeRuntime.tauri }));
 vi.mock('$lib/utils/openExternal', () => ({
   isTauriRuntime: () => nativeRuntime.tauri,
   openExternal: vi.fn(),
