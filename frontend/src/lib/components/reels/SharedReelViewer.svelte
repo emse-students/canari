@@ -3,13 +3,15 @@
   import type { PostEntity } from '$lib/posts/api';
   import { currentUserId } from '$lib/stores/user';
   import { Log } from '$lib/utils/Log';
+  import ReelViewer from '$lib/components/reels/ReelViewer.svelte';
 
   /**
    * THE REELS VIEWER OPENED FROM A SHARED LINK (user, 2026-10-23, sharing lot S6): a card that
    * stands for a reel - the generic `LinkPreviewCard` and the chat's `SharedPostCard` - opens the
    * reel in the viewer, started on it and continuing with the others, as Instagram opens a shared
-   * reel. ONE implementation for both cards: the viewer is loaded on the first open (most cards are
-   * never a reel), with a live token read at that moment.
+   * reel. ONE implementation for both cards, with a live token read at the open. The viewer is a
+   * STATIC import: the post and chat renderers import it statically too, so a lazy load here split
+   * nothing and only made the build warn (docs/wiki/build-warnings.md).
    */
   interface Props {
     /** The reel to show, or `null` while the viewer is closed. Set on the tap. */
@@ -22,11 +24,8 @@
 
   let { reel, logTag, onClose }: Props = $props();
 
-  let ReelViewer = $state<typeof import('$lib/components/reels/ReelViewer.svelte').default | null>(
-    null
-  );
   /**
-   * The reel the loaded viewer was opened on. Never set back to `null`: the viewer's own props are
+   * The reel the viewer was opened on. Never set back to `null`: the viewer's own props are
    * re-read during its teardown, and an `{#if}` does not guard that read (durable-rules, "AN `{#if}`
    * IS A VISUAL GUARD") - the block is closed by {@link reel} going `null` instead.
    */
@@ -40,24 +39,11 @@
     const target = untrack(() => reel);
     const tag = untrack(() => logTag);
     if (!target) return;
-    let cancelled = false;
     Log.d(tag, `opening the shared reel ${target.id.slice(0, 8)} in the viewer`);
-    void import('$lib/components/reels/ReelViewer.svelte')
-      .then((mod) => {
-        if (cancelled) return;
-        ReelViewer = mod.default;
-        loadedReel = target;
-      })
-      .catch((error: unknown) => {
-        console.error(`[${tag}] the reels viewer did not open`, error);
-        if (!cancelled) onClose();
-      });
-    return () => {
-      cancelled = true;
-    };
+    loadedReel = target;
   });
 </script>
 
-{#if ReelViewer && reel && loadedReel?.id === reel.id}
+{#if reel && loadedReel?.id === reel.id}
   <ReelViewer startPost={loadedReel ?? reel} likerId={currentUserId() ?? undefined} {onClose} />
 {/if}

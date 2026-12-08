@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { Log } from '$lib/utils/Log';
 import { takeDownMailNotices } from './mailNotify';
 import {
@@ -54,7 +55,6 @@ export interface MailShownStore {
 const nativeShownStore: MailShownStore = {
   async read(userId) {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       return {
         kind: 'read',
         raw: await invoke<string | null>('mail_watch_shown_read', { userId }),
@@ -66,7 +66,6 @@ const nativeShownStore: MailShownStore = {
   },
   async write(userId, raw) {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       await invoke('mail_watch_shown_write', { userId, value: raw });
       return true;
     } catch (err) {

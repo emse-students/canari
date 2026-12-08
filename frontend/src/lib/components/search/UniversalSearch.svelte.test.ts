@@ -76,7 +76,7 @@ function render(providers: SearchProvider[], posts: PostEntity[] = []) {
   document.body.appendChild(target);
   mounted = mount(UniversalSearch, {
     target,
-    props: { open: true, onClose: closed, post: post as never, wire: wire as never },
+    props: { onClose: closed, post: post as never, wire: wire as never },
   });
   flushSync();
   return target;
@@ -109,6 +109,105 @@ describe('UniversalSearch', () => {
     expect(comments.querySelector('[data-search-show-all="comments"]')?.textContent?.trim()).toBe(
       m.search_show_all()
     );
+  });
+
+  it('reads on when the end of a focused section scrolls into view, with no button press', async () => {
+    const callbacks: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+          callbacks.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+    try {
+      const root = render([fakeProvider('people', 'server', 500)]);
+      await type('gala');
+      (root.querySelector('[data-search-show-all="people"]') as HTMLElement).click();
+      await new Promise((r) => setTimeout(r, 0));
+      flushSync();
+      const before = root.querySelectorAll('[data-search-hit]').length;
+      expect(root.querySelector('[data-search-end]')).not.toBeNull();
+      callbacks.forEach((cb) => cb([{ isIntersecting: true }]));
+      await new Promise((r) => setTimeout(r, 0));
+      flushSync();
+      expect(root.querySelectorAll('[data-search-hit]').length).toBeGreaterThan(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  describe('the end sentinel', () => {
+    type Entry = { isIntersecting: boolean };
+    let observers: { cb: (e: Entry[]) => void; disconnect: ReturnType<typeof vi.fn> }[];
+
+    beforeEach(() => {
+      observers = [];
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          disconnect = vi.fn();
+          constructor(cb: (e: Entry[]) => void) {
+            observers.push({ cb, disconnect: this.disconnect });
+          }
+          observe() {}
+        }
+      );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    const settleUi = async () => {
+      await new Promise((r) => setTimeout(r, 0));
+      flushSync();
+    };
+    const spied = (total: number) => {
+      const provider = fakeProvider('people', 'server', total);
+      const search = vi.spyOn(provider, 'search');
+      return { provider, search };
+    };
+
+    it('reads on once per crossing, and a sentinel leaving the screen reads nothing', async () => {
+      const { provider, search } = spied(500);
+      const root = render([provider]);
+      await type('gala');
+      (root.querySelector('[data-search-show-all="people"]') as HTMLElement).click();
+      await settleUi();
+      const calls = search.mock.calls.length;
+      const live = observers[observers.length - 1];
+      live.cb([{ isIntersecting: false }]);
+      await settleUi();
+      expect(search.mock.calls.length).toBe(calls);
+      live.cb([{ isIntersecting: true }]);
+      await settleUi();
+      expect(search.mock.calls.length).toBe(calls + 1);
+    });
+
+    it('disconnects the observer when the search is destroyed', async () => {
+      const { provider } = spied(500);
+      const root = render([provider]);
+      await type('gala');
+      (root.querySelector('[data-search-show-all="people"]') as HTMLElement).click();
+      await settleUi();
+      const live = observers[observers.length - 1];
+      expect(live.disconnect).not.toHaveBeenCalled();
+      unmount(mounted!);
+      mounted = null;
+      expect(live.disconnect).toHaveBeenCalled();
+    });
+
+    it('is gone once the section has nothing more to read', async () => {
+      const { provider } = spied(8);
+      const root = render([provider]);
+      await type('gala');
+      (root.querySelector('[data-search-show-all="people"]') as HTMLElement).click();
+      await settleUi();
+      expect(root.querySelectorAll('[data-search-hit]')).toHaveLength(8);
+      expect(root.querySelector('[data-search-end]')).toBeNull();
+      expect(observers.every((o) => o.disconnect.mock.calls.length > 0)).toBe(true);
+    });
   });
 
   it('draws the top 3 of each section that found something, and a chip per section', async () => {
@@ -209,13 +308,25 @@ describe('UniversalSearch', () => {
     expect(document.activeElement).toBe(field());
   });
 
-  it('drops the search and what it read when closed', async () => {
+  it('Escape clears the words first, and on an empty field drops the search and what it read', async () => {
     const root = render([fakeProvider('settings', 'device', 2)]);
     await type('gala');
-    (root.querySelector(`[aria-label="${m.search_close_aria()}"]`) as HTMLElement).click();
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+    expect(field().value).toBe('');
+    expect(closed).not.toHaveBeenCalled();
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     flushSync();
     expect(wiringClosed).toHaveBeenCalledOnce();
     expect(closed).toHaveBeenCalledOnce();
     expect(root.querySelector('[data-search-section]')).toBeNull();
+  });
+
+  it('the clear button empties the field', async () => {
+    render([fakeProvider('settings', 'device', 2)]);
+    await type('gala');
+    (document.querySelector('[data-search-row-clear]') as HTMLElement).click();
+    flushSync();
+    expect(field().value).toBe('');
   });
 });

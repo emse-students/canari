@@ -40,7 +40,7 @@
   {/if}
   <!-- The last row of every answer, even an empty one: the same words in the whole app. -->
   <a
-    href={resolve(`/posts?q=${encodeURIComponent(search.query.trim())}`)}
+    href={resolve(`/search?q=${encodeURIComponent(search.query.trim())}`)}
     onclick={() => onFollowed?.()}
     class="hover:bg-cn-surface-alt text-text-main mt-1 flex min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-sm font-semibold"
     data-chat-search-everywhere

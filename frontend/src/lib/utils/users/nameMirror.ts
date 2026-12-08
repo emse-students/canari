@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { currentUserId } from '$lib/stores/user';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
@@ -125,7 +126,6 @@ async function writePending(): Promise<void> {
     if (entry.firstName) firstNames[id] = entry.firstName;
   }
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const held = await invoke<number>('store_display_names', {
       userId,
       names,

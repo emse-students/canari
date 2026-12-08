@@ -315,3 +315,11 @@ export function waitSetRequest(waitSet: string, seq: string, timeoutSeconds: num
 export function destroyWaitSetRequest(waitSet: string): Body {
   return { DestroyWaitSetRequest: { _jsns: MAIL, waitSet } };
 }
+
+/**
+ * `FolderActionRequest` marking every item of `folderId` read, in ONE request (`op=read` on a
+ * folder is the server's own "mark all read": never one request per message).
+ */
+export function folderReadRequest(folderId: string): Body {
+  return { FolderActionRequest: { _jsns: MAIL, action: { op: 'read', id: folderId } } };
+}
