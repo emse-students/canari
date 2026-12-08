@@ -2732,7 +2732,10 @@ body).
   a loud failure, never a mis-keyed track).
 - **Failure ends the leg, once, through `onFailed`**: a refused seat (full room, relay unconfigured), a
   pushed track Cloudflare refused, a `failed` connection, a refused renegotiation. A pulled track
-  Cloudflare refuses is logged at error and asked for again at the next `syncRoster`.
+  Cloudflare refuses is logged at ERROR and asked for again at the owner's next `syncRoster`
+  (deliberate and bounded: no timer, the owner decides when). A departure is a SEAT replaced or
+  released (a new session id, or the seat gone from the roster), never a track retracted: the leg
+  reports gone every pulled track of a session no longer on the roster.
 - **The mute contract is the owner's to keep**: `track.enabled = false`, never `replaceTrack(null)`
   (the seat would be pruned after 30 s, [above](#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)).
 

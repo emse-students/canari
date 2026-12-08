@@ -36,6 +36,9 @@
  * `replaceTrack(null)` and never a non-sending direction. This leg never does either; the owner's
  * microphone switch must not.
  *
+ * A REFUSED PULL is logged at ERROR and asked for again at the owner's NEXT syncRoster: deliberate,
+ * bounded by the owner's calls (no timer, nothing loops here).
+ *
  * WHAT IT DOES NOT OWN, as the SFU leg does not: the worker and its keys, the codec hold, the camera
  * policy, the transport of the announcement. No fallback: a refused proxy step or hook, a `failed`
  * connection, ends the leg through `onFailed`, once. It imports only relative modules with no session
@@ -48,7 +51,7 @@ import { appendLog } from '../utils/sessionLog';
 import type { CallSfuLegHooks, CallSfuLegMedia } from './callSfuLeg';
 
 /** An SDP carried verbatim between the leg and the proxy. */
-export interface CfDescription {
+interface CfDescription {
   type: 'offer' | 'answer';
   sdp: string;
 }
@@ -447,10 +450,18 @@ export class CallCloudflareLeg {
   }
 
   private fail(error: Error): void {
-    if (this.ended) return;
+    if (this.ended) {
+      appendLog(`${TAG} a late failure after the leg ended - ignored: ${error.message}`);
+      return;
+    }
     appendLog(`${TAG} ERROR the leg ends: ${error.message}`);
     this.close();
-    this.hooks.onFailed(error);
+    // A throwing owner must not poison the step chain.
+    try {
+      this.hooks.onFailed(error);
+    } catch (err) {
+      appendLog(`${TAG} ERROR onFailed threw: ${String(err)}`);
+    }
   }
 
   /**
