@@ -11,7 +11,12 @@ const h = vi.hoisted(() => ({
   gate: vi.fn(),
   sendChannelEdit: vi.fn(),
   sendChannelReaction: vi.fn(),
+  sendChannelPoll: vi.fn(),
+  liveIds: new Set<string>(),
+  showToast: vi.fn(),
 }));
+
+vi.mock('$lib/stores/toast.svelte', () => ({ showToast: h.showToast }));
 
 vi.mock('$lib/utils/graine/salonSendGate', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/graine/salonSendGate')>()),
@@ -20,9 +25,14 @@ vi.mock('$lib/utils/graine/salonSendGate', async (orig) => ({
 vi.mock('./channelCrypto', () => ({
   sendChannelEdit: h.sendChannelEdit,
   sendChannelReaction: h.sendChannelReaction,
+  sendChannelPoll: h.sendChannelPoll,
 }));
+// The handler asks only which sends this page life holds; the rest of the module is not its business.
+vi.mock('./messaging', () => ({ liveSalonSendIds: () => h.liveIds }));
 
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { flushOwedWrites, listOwedWrites, oweWrite, resetOwedWritesForTest } from './owedWrites';
+import { OWED_SALON_POLL } from './salonPollOwed';
 import {
   OWED_SALON_EDIT,
   OWED_SALON_REACTION,
@@ -39,6 +49,9 @@ beforeEach(() => {
   h.gate.mockReset().mockResolvedValue({ kind: 'ready' });
   h.sendChannelEdit.mockReset().mockResolvedValue(undefined);
   h.sendChannelReaction.mockReset().mockResolvedValue(undefined);
+  h.sendChannelPoll.mockReset().mockResolvedValue(undefined);
+  h.liveIds.clear();
+  h.showToast.mockReset();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -131,6 +144,70 @@ describe('an owed salon reaction', () => {
       'row-react',
       'author-1'
     );
+    expect(listOwedWrites(USER)).toEqual([]);
+  });
+});
+
+describe('an owed community poll', () => {
+  const DRAFT = {
+    question: 'Q?',
+    options: [{ id: 'o1', label: 'A' }],
+    multipleChoice: false,
+    endsAt: null,
+  };
+  const owePoll = () =>
+    oweWrite(USER, {
+      kind: OWED_SALON_POLL,
+      target: 'poll-1',
+      clientId: 'poll-1',
+      payload: { channelId: 'channel_c', draft: DRAFT, sentAt: 42 },
+    });
+
+  it('is delivered after a kill under the poll message id and the author clock, then cleared', async () => {
+    owePoll();
+    await flushOwedWrites(USER, 'test');
+    expect(h.sendChannelPoll).toHaveBeenCalledTimes(1);
+    expect(h.sendChannelPoll).toHaveBeenCalledWith('channel_c', DRAFT, 'poll-1', 42);
+    expect(listOwedWrites(USER)).toEqual([]);
+  });
+
+  it('waits while this page life still holds it as a live send (its own retry delivers it)', async () => {
+    h.liveIds.add('poll-1');
+    owePoll();
+    await flushOwedWrites(USER, 'test');
+    expect(h.sendChannelPoll).not.toHaveBeenCalled();
+    expect(listOwedWrites(USER)).toHaveLength(1);
+  });
+
+  it('tells the author, naming the salon and the question, when a refusal after a kill drops it', async () => {
+    h.sendChannelPoll.mockRejectedValue(new ApiRefusalError(400, null, 'poll deadline passed'));
+    oweWrite(USER, {
+      kind: OWED_SALON_POLL,
+      target: 'poll-1',
+      clientId: 'poll-1',
+      payload: { channelId: 'channel_c', salonName: 'Salon Z', draft: DRAFT, sentAt: 42 },
+    });
+    await flushOwedWrites(USER, 'test');
+    expect(listOwedWrites(USER)).toEqual([]);
+    expect(h.showToast).toHaveBeenCalledTimes(1);
+    const text = String(h.showToast.mock.calls[0][0]);
+    expect(text).toContain('Q?');
+    expect(text).toContain('Salon Z');
+  });
+
+  it('says nothing while the refusal is not a verdict (a 500 keeps the entry)', async () => {
+    h.sendChannelPoll.mockRejectedValue(new ApiRefusalError(500, null, 'boom'));
+    owePoll();
+    await flushOwedWrites(USER, 'test');
+    expect(listOwedWrites(USER)).toHaveLength(1);
+    expect(h.showToast).not.toHaveBeenCalled();
+  });
+
+  it('is dropped, not repeated, when the salon is no longer one this account holds', async () => {
+    h.gate.mockResolvedValue({ kind: 'refused', reason: 'left' });
+    owePoll();
+    await flushOwedWrites(USER, 'test');
+    expect(h.sendChannelPoll).not.toHaveBeenCalled();
     expect(listOwedWrites(USER)).toEqual([]);
   });
 });

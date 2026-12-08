@@ -583,17 +583,17 @@ export async function sendChannelEdit(
 }
 
 /**
- * Encrypts a poll definition into a PollMsg and sends it to a channel, attaching
- * the label-free descriptor (option ids + deadline) the server needs to tally.
- * The server auto-pins a moderator's poll messages (not a plain member's) so they stay reachable in the pin list.
+ * The sealed-to-be bytes of a poll, rebuilt identically from `draft`, `messageId` and `sentAt`: the
+ * same client id and author clock inside, so a repeat (the owed-write queue, a retry) is the same
+ * poll for every reader. Pure; shared by the live send and the queued one.
  */
-export async function sendChannelPoll(
-  channelId: string,
+export function pollPayload(
   draft: ChannelPollDraft,
-  messageId: string = crypto.randomUUID()
-): Promise<void> {
+  messageId: string,
+  sentAt: number
+): Uint8Array {
   const endsAtMs = draft.endsAt ? new Date(draft.endsAt).getTime() : 0;
-  const protoBytes = encodeAppMessage({
+  return encodeAppMessage({
     ...mkPoll({
       question: draft.question,
       options: draft.options,
@@ -601,12 +601,36 @@ export async function sendChannelPoll(
       endsAt: Number.isFinite(endsAtMs) ? endsAtMs : 0,
     }),
     messageId,
-    sentAt: Date.now(),
+    sentAt,
   });
+}
 
-  await sendEncryptedChannelMessage(channelId, protoBytes, messageId, {
+/** The label-free descriptor (option ids + deadline) the server needs to tally a poll. */
+export function pollDescriptor(draft: ChannelPollDraft): ChannelPollInput {
+  return {
     optionIds: draft.options.map((o) => o.id),
     multipleChoice: draft.multipleChoice,
     endsAt: draft.endsAt,
-  });
+  };
+}
+
+/**
+ * Encrypts a poll definition into a PollMsg and sends it to a channel, attaching
+ * the label-free descriptor (option ids + deadline) the server needs to tally.
+ * The server auto-pins a moderator's poll messages (not a plain member's) so they stay reachable in the pin list.
+ * `messageId` is the client id the server answers a repeat with (idempotence key); `sentAt` is the
+ * author's clock, passed by a queue that sends the poll again so both attempts seal the same one.
+ */
+export async function sendChannelPoll(
+  channelId: string,
+  draft: ChannelPollDraft,
+  messageId: string = crypto.randomUUID(),
+  sentAt: number = Date.now()
+): Promise<void> {
+  await sendEncryptedChannelMessage(
+    channelId,
+    pollPayload(draft, messageId, sentAt),
+    messageId,
+    pollDescriptor(draft)
+  );
 }
