@@ -41,7 +41,7 @@ export type ResponseOrigin = 'gateway' | 'edge';
  * The header a service of ours puts on an answer whose body is not JSON (an image), the one
  * mechanism proving its origin there (server: `utils/api-answer.ts`).
  */
-export const API_ANSWER_HEADER = 'x-canari-api';
+const API_ANSWER_HEADER = 'x-canari-api';
 
 /**
  * See {@link ResponseOrigin}. A response with neither a JSON content type nor
