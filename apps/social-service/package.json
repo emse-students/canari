@@ -1,6 +1,6 @@
 {
   "name": "social-service",
-  "version": "1.9.0-alpha.10",
+  "version": "1.9.0",
   "private": true,
   "scripts": {
     "start": "ts-node src/main.ts",
