@@ -212,6 +212,8 @@ async function setup(
   const notified: NewMail[][] = [];
   const pauses: number[] = [];
   const ended: string[] = [];
+  /** How many times the live list was told of a change. */
+  const live = { changes: 0, throws: false };
   /** Runs at each pause: a test that ends a failure streak does it HERE, since every fake answers
    *  in a microtask and a loop of failures would otherwise never yield to `vi.waitFor`. */
   const hooks: { onPause: ((count: number) => void) | null } = { onPause: null };
@@ -233,11 +235,28 @@ async function setup(
         hooks.onPause?.(pauses.length);
       },
       onRunEnded: (reason) => ended.push(reason),
+      onChanged: () => {
+        live.changes++;
+        if (live.throws) throw new Error('handler failed');
+      },
       store,
       shown,
     });
   const call: MailCall = (body) => session.call(body);
-  return { box, zimbra, session, watcher, notified, pauses, ended, call, store, hooks, switchOn };
+  return {
+    box,
+    zimbra,
+    session,
+    watcher,
+    notified,
+    pauses,
+    ended,
+    call,
+    store,
+    hooks,
+    switchOn,
+    live,
+  };
 }
 
 const ids = (batches: NewMail[][]) => batches.map((b) => b.map((m) => m.id));
@@ -294,6 +313,56 @@ describe('the new-mail watcher', () => {
     const first = notified[0][0];
     expect(first).toMatchObject({ conversationId: '-12', subject: 'Subject 12' });
     expect(first.from).toEqual({ address: 's12@emse.fr', name: 'Sender 12' });
+    await w.stop('test');
+  });
+
+  it('THE LIVE LIST: a change the wait reports is told once its delta is read, never at the start', async () => {
+    const { box, watcher, notified, live } = await setup();
+    box.items = [{ id: 10, unread: false }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    expect(live.changes).toBe(0);
+    box.items.push({ id: 11, unread: true });
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(1));
+    expect(ids(notified)).toEqual([['11']]);
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    // A change that only flags a mail still refreshes the list (flags, deletions), notifying nothing.
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(2));
+    expect(ids(notified)).toEqual([['11']]);
+    await w.stop('test');
+  });
+
+  it('THE LIVE LIST WORKS WITH NOTIFICATIONS OFF: the change is told, no delta is read, no cursor is written', async () => {
+    const { box, zimbra, watcher, notified, live, switchOn } = await setup();
+    switchOn.on = false;
+    box.items = [{ id: 10, unread: true }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.items.push({ id: 11, unread: true });
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(1));
+    expect(notified).toEqual([]);
+    expect(await cursorOf()).toBeNull();
+    expect(zimbra.soapNames).not.toContain('SearchRequest');
+    await w.stop('test');
+  });
+
+  it('a live-list handler that throws never ends the run', async () => {
+    const { box, watcher, live, ended } = await setup();
+    live.throws = true;
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(1));
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(2));
+    expect(ended).toEqual([]);
     await w.stop('test');
   });
 

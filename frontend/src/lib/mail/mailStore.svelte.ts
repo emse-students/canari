@@ -593,6 +593,43 @@ export class MailStore {
     await this.refreshFolders();
   }
 
+  /** The change refresh in flight, and whether another change arrived while it ran. */
+  private changeRefresh: Promise<void> | null = null;
+  private changeAgain = false;
+
+  /**
+   * THE LIVE LIST: the watch saw the mailbox change (a new mail, a flag, a deletion), so the listed
+   * rows are read again from the server in one search and the folder counts (the unread badge) with
+   * them. New mail lands at the top, a deleted one vanishes. Changes that arrive while a refresh runs
+   * collapse into ONE more refresh after it, so a burst never stacks requests and the last change is
+   * never missed. Does nothing for a mailbox not open, or one drawn from the device copy.
+   */
+  refreshAfterChange(): Promise<void> {
+    if (this.sessionState.kind !== 'ready' || !this.opened || this.offline) {
+      Log.d('MAIL-STORE', 'a mailbox change arrived with no open list - nothing refreshed');
+      return Promise.resolve();
+    }
+    if (this.changeRefresh) {
+      Log.d('MAIL-STORE', 'a mailbox change arrived during a refresh - one more follows');
+      this.changeAgain = true;
+      return this.changeRefresh;
+    }
+    const run = (async () => {
+      try {
+        do {
+          this.changeAgain = false;
+          Log.d('MAIL-STORE', 'the mailbox changed - the list and the counts are read again');
+          await this.reloadListed();
+          await this.refreshFolders();
+        } while (this.changeAgain);
+      } finally {
+        this.changeRefresh = null;
+      }
+    })();
+    this.changeRefresh = run;
+    return run;
+  }
+
   /**
    * "Archiver": moves `ids` (the selection by default) to the archive folder, created at the root on
    * first use when the mailbox has none ({@link ARCHIVE_FOLDER_NAME}). Rethrows the typed failure,

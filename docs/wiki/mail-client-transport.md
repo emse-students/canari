@@ -1903,6 +1903,27 @@ mAh read 0 and is NOT a measurement. What the readings compare is the app's acti
   (the same caveat as chat's, `useNotifications.svelte.ts`).
 - **The battery numbers** above.
 
+### The live list (owner, 2026-12-08)
+
+The open Mail tab refreshes itself when new mail lands, with notifications on or off. It is the SAME
+WaitSet loop as the notice (`MailWatcher`), not a second mechanism and never a timer.
+
+- Two run purposes (`WatchMode` in `mailWatch.svelte.ts`). `watch` is the notifying run: delta read, cursor
+  (`mailWatchCursor`), Web Lock per account on the web, Android claim. `live` is the same loop owned by the
+  open screen when the switch is off, or beside the Android native watcher: no delta read, no notices, no
+  cursor, no lock, no claim. `watchModeOf(facts, nativeOwns)` picks it.
+- A change the wait reports calls `onChanged` once its delta is read (always, with notifications off, since
+  `readAndNotify` returns early when `wanted()` is false). The controller refreshes the store only when the
+  Mail screen is mounted (`mailScreenOpen.svelte.ts`) and the app is on screen: `refreshAfterChange` reloads
+  the listed folder and the folder counters; a burst collapses into the run in flight plus one more.
+- The screen opening is a rising edge of `liveList`: one `refreshAfterChange` reads what it missed.
+- Limits: with two web tabs and notifications on, the live list is in the tab holding the watch lock. On
+  Android with the native watcher owning the watch, the open screen runs its own `live` wait beside it. The
+  relay place caps and the 4008 retry ladder apply to both runs unchanged.
+- First opening: `MailNotifPrompt.svelte` offers "Activer" (the settings toggle's own gesture,
+  `turnOnMailNotifications`) or "Plus tard" (recorded per account and device in
+  `canari_mail_notif_prompt:v1:<id>`, erased with the mailbox, D8; never re-shown, the Settings row stays).
+
 ## As built - lot 4b: the native Android watcher
 
 **The decision (owner, 2026-11-28): "un maximum pratique pour l'utilisateur".** On Android the

@@ -103,6 +103,8 @@ function setup(options: { archiveExists?: boolean } = {}) {
     api,
     store,
     close: () => (closed = true),
+    read,
+    setInboxUnread: (n: number) => (inboxUnread = n),
   };
 }
 
@@ -523,5 +525,50 @@ describe('MailStore - the copy kept on the device (decision 14)', () => {
     await base.session.signOut();
     expect(mailLocalCopyKeys('u')).toEqual([]);
     expect(mailOutboxKeys('u')).toEqual([]);
+  });
+});
+
+describe('THE LIVE LIST: refreshAfterChange', () => {
+  const searches = (zimbra: { soapNames: string[] }) =>
+    zimbra.soapNames.filter((n) => n === 'SearchRequest').length;
+
+  it('reads the listed rows and the counts again: a flag change and the badge follow', async () => {
+    const { session, store, zimbra, read, setInboxUnread } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.ensureFolders();
+    await store.openFolder('2');
+    expect(store.conversations.find((c) => c.id === 'c1')?.flags.unread).toBe(true);
+    expect(store.inboxUnread).toBe(3);
+    read.push('c1');
+    setInboxUnread(2);
+    const before = searches(zimbra);
+    await store.refreshAfterChange();
+    expect(searches(zimbra)).toBe(before + 1);
+    expect(store.conversations.find((c) => c.id === 'c1')?.flags.unread).toBe(false);
+    expect(store.inboxUnread).toBe(2);
+  });
+
+  it('a mailbox with no open list asks the server nothing', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    const before = zimbra.soapNames.length;
+    await store.refreshAfterChange();
+    expect(zimbra.soapNames.length).toBe(before);
+  });
+
+  it('a burst of changes collapses into one refresh in flight plus ONE more, the last never missed', async () => {
+    const { session, store, zimbra, read, setInboxUnread } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    const before = searches(zimbra);
+    const first = store.refreshAfterChange();
+    const second = store.refreshAfterChange();
+    const third = store.refreshAfterChange();
+    read.push('c2');
+    setInboxUnread(1);
+    await Promise.all([first, second, third]);
+    expect(searches(zimbra)).toBe(before + 2);
+    expect(store.conversations.find((c) => c.id === 'c2')?.flags.unread).toBe(false);
+    expect(store.inboxUnread).toBe(1);
   });
 });
