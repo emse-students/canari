@@ -44,7 +44,12 @@ export interface MinesweeperStanding {
 }
 
 /** Why the server asks a moderator to read a score of the top (`minesweeper.review.ts`). */
-export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections' | 'dom_tampered';
+export type ReviewReason =
+  | 'unwitnessed'
+  | 'low_odds'
+  | 'repeated_rejections'
+  | 'dom_tampered'
+  | 'no_travel_time';
 
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */
