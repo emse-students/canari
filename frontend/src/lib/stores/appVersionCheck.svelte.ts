@@ -31,7 +31,8 @@ function loadRetentionRead(): { days: ServedRetention['days']; readAt: number } 
   try {
     const raw = sessionStorage.getItem(RETENTION_READ_KEY);
     return raw ? parseRetentionRead(JSON.parse(raw)) : null;
-  } catch {
+  } catch (e) {
+    console.warn(`[VERSION] the cached retention read is unreadable and ignored: ${String(e)}`);
     return null;
   }
 }
@@ -69,7 +70,8 @@ function loadCachedServerInfo(): ReturnType<typeof parseServerVersionInfo> {
     const raw = sessionStorage.getItem(CACHED_SERVER_VERSION_KEY)?.trim();
     if (!raw) return null;
     return parseServerVersionInfo(JSON.parse(raw));
-  } catch {
+  } catch (e) {
+    console.warn(`[VERSION] the cached server info is unreadable and ignored: ${String(e)}`);
     return null;
   }
 }
