@@ -481,8 +481,10 @@ not as a tar archive. See [backup](backup.md).
 
 ### Finding every media reference a COPY carries but cannot serve
 
-The copy of production into a local stack - the only one left since 2026-10-16, when the copy into
-`dev.canari-emse.fr` was deleted - fetches a Postgres dump and nothing else. It never touches Garage, so every media id in the restored rows names a blob that
+**No copy of production exists any more** (the dev copy was deleted on 2026-10-16, the local one on
+2026-10-24, owner: production data is never copied); this section is the lesson kept for the day a
+copy of anything returns, and `copy-strips.sh` keeps its derived list for it. The local copy fetched
+a Postgres dump and nothing else. It never touches Garage, so every media id in the restored rows names a blob that
 exists only in production's store, and `infrastructure/lib/copy-strips.sh` clears them all and then
 COUNTS what is left, refusing the restore unless the answer is zero.
 
