@@ -89,6 +89,9 @@ export interface AbsentGroupFateInput {
   isStillUserMember: boolean | null;
 }
 
+/** The reason of a removed row kept until its person deletes it - read by the discovery log to say it once. */
+export const REMOVED_AWAITING_DELETION = 'already removed, awaiting a manual deletion';
+
 /**
  * PURE reducer: decides the fate of a local conversation ABSENT from our active membership
  * (`getUserGroups`). This is the former `if (!serverGroupIds.has(…))` block from
@@ -102,7 +105,7 @@ export function decideAbsentGroupFate(input: AbsentGroupFateInput): Conversation
   // Already `removed`: stays until local MANUAL DELETION (rules 2 & 4), regardless of
   // server-side state (even after hard-purge of the tombstone). Never re-queried or re-purged.
   if (input.lifecycle === 'removed') {
-    return { action: 'keep', reason: 'already removed, awaiting a manual deletion' };
+    return { action: 'keep', reason: REMOVED_AWAITING_DELETION };
   }
 
   switch (input.serverStatus.kind) {

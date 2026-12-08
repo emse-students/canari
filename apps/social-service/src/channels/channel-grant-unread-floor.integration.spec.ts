@@ -18,8 +18,6 @@
  * `channel-unread-clear.integration.spec.ts` for why that order), dropped at the end.
  */
 import * as crypto from 'crypto';
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
@@ -31,15 +29,10 @@ import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import type { RedisService } from '../common/redis';
+import { applyChannelSideTables } from '../common/testing/channel-schema.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
-
-/** `distribution_departures`, as production gets it: an access rewrite's roster write records into it. */
-const DEPARTURES_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '108_distribution_departures.sql'),
-  'utf8'
-);
 
 /** Fresh per run: the community removal lock is a database-wide advisory key. */
 const WS = crypto.randomUUID();
@@ -141,7 +134,7 @@ maybe('a salon granted late badges only what arrives after the grant (PostgreSQL
     });
     await ds.initialize();
     await ds.synchronize();
-    await q(DEPARTURES_MIGRATION);
+    await applyChannelSideTables(q);
     service = new ChannelService(
       ds.getRepository(Workspace),
       ds.getRepository(Channel),
