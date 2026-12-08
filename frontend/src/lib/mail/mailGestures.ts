@@ -1,5 +1,4 @@
 import { REPLY_SWIPE_LOCK_PX } from '$lib/utils/messageSwipeReply';
-import type { FolderRole } from './mailTypes';
 
 /**
  * THE MAIL LIST'S ROW GESTURES, AS ARITHMETIC (docs/wiki/mail-client-transport.md#as-built---lot-3).
@@ -8,17 +7,16 @@ import type { FolderRole } from './mailTypes';
  * positions in and paints what these functions answer, so what the reader sees before letting go is,
  * by construction, what letting go does - and every mapping is a test.
  *
- * - A swipe RIGHT archives (the row slides off and "Archiver" is revealed under it), a swipe LEFT
- *   puts the conversation in the trash - the conventional mapping of the big mail apps.
- * - In the archive folder a right swipe has nothing to do; in the trash and junk folders a left swipe
- *   has nothing to do (deleting for good is a deliberate press, never a slip of the thumb).
+ * - A swipe RIGHT toggles read / unread (the row stays, its weight changes), a swipe LEFT archives
+ *   it (the row leaves) - fixed, no setting (owner, 2026-12-08).
+ * - In the archive folder a left swipe has nothing to do.
  * - The stroke's direction is decided ONCE, under the engines' touch slop
  *   ({@link REPLY_SWIPE_LOCK_PX}, the reply swipe's measured value): a mostly vertical stroke is the
  *   list's scroll and never moves a row.
  */
 
 /** What a completed swipe does. */
-export type MailSwipeAction = 'archive' | 'trash';
+export type MailSwipeAction = 'archive' | 'toggle_read';
 
 /** Horizontal travel past which letting go acts. */
 export const MAIL_SWIPE_TRIGGER_PX = 96;
@@ -35,11 +33,8 @@ export interface MailSwipeSides {
 }
 
 /** The actions the rows of a folder offer (`isArchive`: the archive folder is listed). */
-export function mailSwipeSides(role: FolderRole | null, isArchive: boolean): MailSwipeSides {
-  return {
-    right: isArchive ? null : 'archive',
-    left: role === 'trash' || role === 'junk' ? null : 'trash',
-  };
+export function mailSwipeSides(isArchive: boolean): MailSwipeSides {
+  return { right: 'toggle_read', left: isArchive ? null : 'archive' };
 }
 
 /** The phase after a move of (`dx`, `dy`) from the stroke's start. Decided once, then kept. */

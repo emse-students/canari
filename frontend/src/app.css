@@ -2420,6 +2420,17 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   );
 }
 
+/* /mail hides the phone header and paints the cn-surface itself, so on the phone the strip takes
+   that surface instead of staying the page ground (two-tone strip, #4609 review). `MailScreen`
+   sets `data-mail-phone` while it is mounted below the wide breakpoint. */
+:root[data-mail-phone]:not([data-banner-up]) .app-shell {
+  background: linear-gradient(
+    to bottom,
+    var(--cn-surface) var(--safe-area-inset-top, 0px),
+    transparent var(--safe-area-inset-top, 0px)
+  );
+}
+
 @media (width >= 48rem) {
   .mobile-nav-inset {
     padding-bottom: 0;
@@ -3721,6 +3732,14 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   }
 
   /* The icon-only form: a square the height of the row, no side padding. */
+  /* The quiet form (`Input quiet`): a line in a hairline-separated form, no edge, no corner, no side
+     padding; the row height stays so the touch target does. */
+  .ui-control--quiet {
+    border-width: 0;
+    border-radius: 0;
+    padding-inline: 0;
+  }
+
   .ui-control--icon {
     width: var(--control-height);
     padding-inline: 0;
