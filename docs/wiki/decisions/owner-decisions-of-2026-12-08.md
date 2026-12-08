@@ -32,5 +32,12 @@ d'user etc. Meme s'ils ne se sont jamais connectes sur Canari."* Charter princip
    Alumni links and merges.
 8. **Version: 1.10.0.** Entry: [miconnect-console-in-canari](../backlog.d/miconnect-console-in-canari.md).
    Trigger: an alumni account enrolled with a mistyped promo had to be fixed by hand on MiConnect and
-   Sky; [profiles-and-access](../profiles-and-access.md) said "nothing can be corrected after
-   enrolment".
+   Sky; no correction existed for a person with no Canari row
+   ([profiles-and-access](../profiles-and-access.md)).
+9. **Groups: ALL groups are manageable EXCEPT those granting superuser** (owner's choice over the
+   recommended allowlist). The write flow's policy must still refuse any group in a superuser
+   ancestry and the console's own group.
+10. **Deactivating an account ends the person's Canari sessions in the same request**; the "end
+    sessions" action becomes a prerequisite of the entry.
+11. **Links and merges: only the existing Alumni mark-and-merge, opened to never-signed-in
+    duplicates.** No direct link write and no merge of two arbitrary accounts in 1.10.0.

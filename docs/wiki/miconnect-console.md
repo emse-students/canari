@@ -4,9 +4,9 @@
 MiConnect soit gerable via Canari, groupes, edition d'user etc. Meme s'ils ne se sont jamais connectes
 sur Canari."* The decisions are in [the record](decisions/owner-decisions-of-2026-12-08.md); the work
 item is [its entry](backlog.d/miconnect-console-in-canari.md). The trigger: an alumni account enrolled
-with a mistyped promo had to be fixed by hand on MiConnect and Sky, and "nothing can be corrected
-after enrolment" ([profiles-and-access](profiles-and-access.md)) - D9 and D10 promised the correction,
-and only half of it exists.
+with a mistyped promo had to be fixed by hand on MiConnect and Sky, and no correction exists
+for a person with no Canari row ([profiles-and-access](profiles-and-access.md): WP4 corrects people who
+have a row) - D9 and D10 promised the correction, and only half of it exists.
 
 **Charter** ([principes](../principes.md)): 1 (your messages are yours) - the console reads and writes
 IDENTITY, never conversation data, and the no-admin-bypass rule of
@@ -19,7 +19,7 @@ become a second directory; 7 (simple) - one console, one audit, no copy.
 
 | Piece | Where | What it does today |
 | --- | --- | --- |
-| The editor account | `infrastructure/authentik/blueprints/80-profile-editor.yaml`, token `MICONNECT_EDITOR_TOKEN` | Reads users and source connections; WRITES only through the flow `miconnect-profile-write`, whose policy allows `name`, `attributes.profile` and the three merge-mark keys, non-superuser targets (since 1.8.1) |
+| The editor account | `infrastructure/authentik/blueprints/80-profile-editor.yaml`, token `MICONNECT_EDITOR_TOKEN` | Reads users and source connections; WRITES only through the flow `miconnect-profile-write`, whose policy allows `name`, `attributes.profile` and the seven merge-mark keys (`MARK`, 80-profile-editor.yaml), non-superuser targets (since 1.8.1) |
 | The client | `apps/core-service/src/users/miconnect-editor.client.ts` | `assertAvailable` (production only, `isDevEstate`), a paginated user listing (uuid, uid, username, email, `is_active`, `last_login`), `writeUser` |
 | The audited edit | `PUT /users/:id/profile`, `ProfileEditService`, table `profile_changes` | Validates, reads authentik, writes authentik, then Canari's row and the audit row in one transaction |
 | The profile sync | `MiconnectProfileSyncService` (`[MICONNECT_SYNC]`), every 24 h | Re-reads MiConnect into every linked Canari row, never erases a campus or cursus MiConnect lost |
@@ -29,6 +29,9 @@ become a second directory; 7 (simple) - one console, one audit, no copy.
 **So the console is a widening of the editor, not a new integration.** What is missing: the editor's
 write path cannot set `is_active`, cannot touch groups, and every call addresses a person by the
 `miconnectUuid` a Canari row holds - a person who never signed in to Canari has no row.
+`ProfileEditService` is keyed by the Canari `userId` (it loads the row, then the uuid from it), so
+delegation needs a uuid entry point: the design intent is one service method taking the uuid, the
+row-keyed one resolving the uuid and calling it.
 
 ## Scope item by item
 
@@ -57,13 +60,16 @@ write path cannot set `is_active`, cannot touch groups, and every call addresses
 - **The risk this scope adds**: authentik's `add_user_to_group` is global, so a token holding it can
   put anyone into the superuser group and take the whole estate. The 1.8.1 lesson
   ([authentik](infrastructure/authentik.md#the-profile-editors-one-write-path-181)) applies
-  unchanged: **do not grant the permission, route the write through a flow whose policy holds an
-  ALLOWLIST** - the manageable groups are named (the `acces-<app>` family, `miconnect-cursus-*`
-  and the group each site's blueprint declares as operator-managed), derived from the blueprints and
-  not typed a second time (durable-rules: an allowlist derived from the population it guards). Never
-  a group in the superuser ancestry, never the editors' own group, never a group the blueprints do
-  not declare. Creation makes a group that is NOT bound to any application: a created group reaches
-  no one until a blueprint binds it, which keeps access policy as code (WPA).
+  unchanged: **do not grant the permission, route the write through a flow whose policy decides.**
+  **Owner, 2026-12-08: ALL groups are manageable EXCEPT those granting superuser** (chosen over the
+  allowlist this page first recommended). So the policy is a DENYLIST of two things, and it is the
+  policy, not the UI, that enforces them: it refuses (a) any group in a superuser ancestry (the group
+  is, or has a parent that is, `is_superuser`) and (b) the console's own group
+  (`miconnect-console`, and the editors' group), each with a stable `refused:<code>`. Because a
+  denylist fails open on what nobody thought of, the superuser test is computed from authentik's own
+  fact (`is_superuser` over the group's ancestry), never from a typed list of names, and the CI token
+  test must try a group made superuser AFTER the policy was written. Creation makes a group bound to
+  no application: it reaches no one until a blueprint binds it, which keeps access policy as code (WPA).
 - **Never-signed-in**: addressed by authentik `pk`/uuid, listed from `/core/users/`.
 - A group is also what grants a Canari-side effect (`acces-canari`): changing it changes who may
   sign in, so the confirmation names the application the group opens (D15).
@@ -76,7 +82,8 @@ write path cannot set `is_active`, cannot touch groups, and every call addresses
 - **The trap**: deactivation at MiConnect stops the NEXT sign-in; Canari's own session is 7 days idle
   and an active user never passes the callback again
   ([profiles-and-access](profiles-and-access.md), "Canari never re-reads Authentik"). A deactivation
-  that leaves Canari open for a week is not a deactivation. It must end the person's Canari sessions
+  that leaves Canari open for a week is not a deactivation. **Owner, 2026-12-08: yes, deactivation ends
+  the person's Canari sessions in the same request.** It must end the person's Canari sessions
   in the same request - the "end sessions" action the 2026-12-06 decision 5 deferred "when suspension
   arrives" - and this is the dependency of the whole item.
 - **Not deletion.** The console never deletes a MiConnect account (the Alumni merge's own deletion
@@ -95,7 +102,9 @@ write path cannot set `is_active`, cannot touch groups, and every call addresses
   depends on the source type and on the pinned authentik version; to be MEASURED on the test instance
   before it is promised. The design default is the same shape as the mark: Canari writes an
   allowlisted key, a MiConnect policy does the link under the row lock, with the D51 checks (the name
-  the source asserts), so a wrong link cannot be made by an admin's slip. See open question 4.
+  the source asserts), so a wrong link cannot be made by an admin's slip. **Owner, 2026-12-08: only the existing Alumni
+  mark-and-merge, opened to never-signed-in duplicates** - a direct link write is therefore not in
+  1.10.0 (the mark is the link path).
 
 ## The token, and where it lives
 
@@ -105,11 +114,16 @@ write path cannot set `is_active`, cannot touch groups, and every call addresses
   `env-manifest.tsv` as `warn` on production and `skip` on dev, absent from `docker-compose.dev.yml`
   and asserted by `compose-wiring.test.sh`, exactly as the editor's). The value is never written in
   the repository; `infrastructure/MIGRATION.md` gains the line.
-- **Why not widen the editor's token** (open question 1): the editor is called by the correction
-  queue and the Alumni mark, paths a member's request can reach; the console's group and activation
-  writes are admin-initiated and wider. Two accounts keep the blast radius of each proven by its own
-  `test-*.py` that USES the token (profile editor precedent) and its own `editor-reach.py` check that
-  the account holds nothing beyond its file.
+- **Why not widen the editor's token** (STILL OPEN, the owner asked "does widening change anything?").
+  It changes one thing: the blast radius of ONE leaked or misused token. The editor's token is held by
+  the same core-service code paths as the correction queue and the Alumni mark, and its write flow
+  today can only change a profile, a name and a mark. Widened, that SAME token could also deactivate
+  accounts and add anyone to (non-superuser) groups, so a flaw in the member-reachable paths, or a
+  leak of that one secret, would reach access control, not only a profile. With two accounts, a leak
+  of the editor's token still cannot lock anyone out or grant an application, and each account's
+  reach is proven by its own `test-*.py` that USES the token and its own `editor-reach.py` check.
+  The cost of two is one more blueprint, one secret and one flow to keep. Recommendation unchanged:
+  a separate token; widening is acceptable only if the owner prefers one secret to the smaller blast radius.
 - **Reads** keep the editor's role (`view_user`, `view_usersourceconnection`) and add `view_group`.
 - **Production only**, the same refusal as `assertAvailable`: dev and production share ONE MiConnect,
   so a dev write would change a real person. Consequence: the console cannot be driven on dev; its
@@ -140,12 +154,13 @@ write path cannot set `is_active`, cannot touch groups, and every call addresses
 - **Canari admins only** (owner): `NginxAuthGuard` + `GlobalAdminGuard`, as every `admin/*` route. No
   BDE-moderator reach (decision 8 of 2026-12-06). The guard trusts the JWT's `admin` claim, which a
   removed admin keeps until the token ends; a destructive console write re-reads the flag from the
-  row (the platform-admin journal already exists) and refuses if it is gone.
+  row (the platform-admin journal already exists) and refuses if it is gone. **That DB re-check
+  applies to the console routes ONLY**: the existing `admin/*` routes keep the claim behaviour.
 - **No step-up exists in Canari today** (searched: none in sessions or durable-rules). The design adds
   none for reads; for the destructive actions (deactivate, merge mark, group changes on an
   access group) it requires a confirmation that names the consequence with outcome-labelled buttons
-  (the 2026-12-06 pattern for granting admin) and a rate cap per admin. Whether to add a fresh
-  re-authentication is open question 3's sibling; the recommendation is not in 1.10.0.
+  (the 2026-12-06 pattern for granting admin) and a rate cap per admin. A fresh
+  re-authentication is not in 1.10.0 (recommendation, not asked).
 - **Refusals are TYPES with a stable `code`** (`profile-edit.errors.ts` precedent), never prose; the
   UI branches on the code. The write flow's `refused:<code>` is classified at the throw.
 - **An admin cannot act on themselves** for deactivation or group removal from an admin group, and
@@ -171,5 +186,6 @@ write path cannot set `is_active`, cannot touch groups, and every call addresses
 
 ## Open questions
 
-See [the entry](backlog.d/miconnect-console-in-canari.md#open-design-questions) - four, each with a
-recommended answer.
+See [the entry](backlog.d/miconnect-console-in-canari.md#open-design-questions): one remains open
+(one write path or two); groups, session end and links were answered by the owner on 2026-12-08
+([decisions](decisions/owner-decisions-of-2026-12-08.md)).

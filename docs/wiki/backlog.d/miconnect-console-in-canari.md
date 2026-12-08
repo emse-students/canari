@@ -21,21 +21,20 @@ correction and only the Canari-row half exists.
    CI test that uses it; `MIGRATION.md` and `env-manifest.tsv` updated.
 2. Reads for a person with no Canari row (listing by uuid), then the profile edit by uuid.
 3. Audit table `miconnect_admin_actions`, erasure statements, register row C1.
-4. Groups, then activation with the Canari session end, then the merge mark for never-signed-in
+4. The "end sessions" action first (prerequisite), then groups, then activation with the Canari session end, then the merge mark for never-signed-in
    duplicates.
 5. The UI in `/admin/people`, one tab, one navigation bar.
 
 ### Open design questions
 
-1. **One write path or two?** Widen the editor's flow, or a second account and flow for the console.
-   **Recommended: a second account**: the editor is reachable from member-initiated paths, the console
-   is wider, and each blast radius is proven by its own token test.
-2. **Which groups may an admin touch?** **Recommended: an allowlist derived from the blueprints** (the
-   `acces-<app>` family and the groups they declare as operator-managed); never a superuser-ancestry
-   group, never the console's own; creating a group binds it to nothing.
-3. **Does deactivation end the person's Canari sessions?** **Recommended: yes, in the same request**,
-   which makes the "end sessions" action deferred by the 2026-12-06 decision 5 a prerequisite;
-   without it a deactivated person keeps Canari for up to 7 idle days.
-4. **Links and merges: how far in 1.10.0?** **Recommended: the existing Alumni mark-and-merge only**,
-   reachable for never-signed-in duplicates; a direct CAS or Alumni link is measured on the test
-   instance first and ships only if it can carry the D51 name check; no merge of two arbitrary accounts.
+**Answered by the owner on 2026-12-08** (moved to [decisions](../decisions/owner-decisions-of-2026-12-08.md),
+items 9-11): groups are ALL groups except those granting superuser (the policy refuses a superuser
+ancestry and the console's own group); deactivation ends the person's Canari sessions in the same
+request (the "end sessions" action is a prerequisite); links and merges are the existing Alumni
+mark-and-merge only, opened to never-signed-in duplicates.
+
+**STILL OPEN - 1. One write path or two?** Widen the editor's token and flow, or a separate console
+account and token. The owner asked whether widening changes anything: yes, the blast radius of one
+secret (a leaked or misused editor token would then reach account activation and group membership,
+not only a profile). **Recommended: a separate account and token**, at the cost of one more
+blueprint and secret. See [the design](../miconnect-console.md#the-token-and-where-it-lives).
