@@ -619,7 +619,7 @@ export class MailStore {
         do {
           this.changeAgain = false;
           Log.d('MAIL-STORE', 'the mailbox changed - the list and the counts are read again');
-          await this.reloadListed();
+          await this.reloadListed(true);
           await this.refreshFolders();
         } while (this.changeAgain);
       } finally {
@@ -667,8 +667,13 @@ export class MailStore {
     }
   }
 
-  /** Re-reads every row listed so far from the server, in one search (the counts are its to say). */
-  private async reloadListed(): Promise<void> {
+  /**
+   * Re-reads every row listed so far from the server, in one search (the counts are its to say). A
+   * success clears a stale `error` and prunes `selected` to the ids still listed (a row deleted
+   * elsewhere). `background` is a live refresh no user asked for: its failure is a transport failure,
+   * not an answer, so it is logged and the good list stays, with no alert under it.
+   */
+  private async reloadListed(background = false): Promise<void> {
     const generation = this.generation;
     try {
       const page = await this.api.conversations({
@@ -681,10 +686,22 @@ export class MailStore {
       this.conversations = page.items;
       this.hasMore = page.hasMore;
       this.keepListCopy();
+      this.error = null;
+      const listed = page.items.map((c) => c.id);
+      const kept = this.selected.filter((id) => listed.includes(id));
+      if (kept.length !== this.selected.length) {
+        Log.d('MAIL-STORE', `${this.selected.length - kept.length} selected row(s) left the list`);
+        this.selected = kept;
+      }
     } catch (err) {
       if (generation !== this.generation) return;
-      this.error = classifyMailFailure(err);
-      Log.w('MAIL-STORE', `the list did not reload (${this.error.kind})`);
+      const failure = classifyMailFailure(err);
+      if (background) {
+        Log.w('MAIL-STORE', `the live refresh failed (${failure.kind}) - the list stays as it is`);
+        return;
+      }
+      this.error = failure;
+      Log.w('MAIL-STORE', `the list did not reload (${failure.kind})`);
     }
   }
 

@@ -214,6 +214,8 @@ async function setup(
   const ended: string[] = [];
   /** How many times the live list was told of a change. */
   const live = { changes: 0, throws: false };
+  /** Makes the next `notify` calls reject (a defect: it is documented never to throw). */
+  const notifyFails = { count: 0 };
   /** Runs at each pause: a test that ends a failure streak does it HERE, since every fake answers
    *  in a microtask and a loop of failures would otherwise never yield to `vi.waitFor`. */
   const hooks: { onPause: ((count: number) => void) | null } = { onPause: null };
@@ -225,6 +227,10 @@ async function setup(
       session,
       openWaitChannel: () => new ZimbraSoapClient(zimbra.openStream),
       notify: async (fresh) => {
+        if (notifyFails.count > 0) {
+          notifyFails.count--;
+          throw new Error('notify failed');
+        }
         // As `postMailNotices` does on iOS: listed BEFORE it is posted.
         await shown?.list({ kind: 'single', ids: fresh.map((m) => Number(m.id)) });
         notified.push(fresh);
@@ -256,6 +262,7 @@ async function setup(
     hooks,
     switchOn,
     live,
+    notifyFails,
   };
 }
 
@@ -313,6 +320,26 @@ describe('the new-mail watcher', () => {
     const first = notified[0][0];
     expect(first).toMatchObject({ conversationId: '-12', subject: 'Subject 12' });
     expect(first.from).toEqual({ address: 's12@emse.fr', name: 'Sender 12' });
+    await w.stop('test');
+  });
+
+  it('THE LIVE LIST: a notify that rejects loses neither the change nor the cursor - the retry tells the list once', async () => {
+    const { box, watcher, notified, live, notifyFails, pauses } = await setup();
+    box.items = [{ id: 10, unread: false }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    notifyFails.count = 1;
+    box.items.push({ id: 11, unread: true });
+    box.change();
+    // The failure is a retried failure (a pause on the ladder), changePending stays set ...
+    await vi.waitFor(() => expect(pauses.length).toBeGreaterThan(0));
+    // ... and the retry's delta read succeeds, so the list is told exactly once.
+    await vi.waitFor(() => expect(live.changes).toBe(1));
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    // The cursor was written before the notice: the one that failed is not posted twice.
+    expect(ids(notified)).toEqual([]);
+    expect(live.changes).toBe(1);
     await w.stop('test');
   });
 

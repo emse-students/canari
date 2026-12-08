@@ -35,6 +35,9 @@ function setup(options: { archiveExists?: boolean } = {}) {
   let closed = false;
   /** The conversations the server holds as read (every other one is unread). */
   const read: string[] = [];
+  /** Conversations deleted elsewhere (no longer listed) and a switch failing every search. */
+  const gone: string[] = [];
+  const failing = { search: false };
   const zimbra = new FakeZimbra((r) => {
     const name = r.soap!.name;
     // An account the school deleted: its token stops working, and its own sign-in names it gone.
@@ -64,8 +67,11 @@ function setup(options: { archiveExists?: boolean } = {}) {
       });
     }
     if (name === 'SearchRequest') {
+      if (failing.search) return zimbraFault('service.FAILURE');
       const { query, offset } = r.soap!.element as { query: string; offset: number };
-      const ids = query.includes('"300"') ? ['x1'] : offset === 0 ? ['c1', 'c2'] : ['c2', 'c3'];
+      const ids = (
+        query.includes('"300"') ? ['x1'] : offset === 0 ? ['c1', 'c2'] : ['c2', 'c3']
+      ).filter((id) => !gone.includes(id));
       return zimbraBody({
         SearchResponse: {
           c: ids.map((id) => conv(id, read.includes(id) ? '' : 'u')),
@@ -104,6 +110,8 @@ function setup(options: { archiveExists?: boolean } = {}) {
     store,
     close: () => (closed = true),
     read,
+    gone,
+    failing,
     setInboxUnread: (n: number) => (inboxUnread = n),
   };
 }
@@ -570,5 +578,42 @@ describe('THE LIVE LIST: refreshAfterChange', () => {
     expect(searches(zimbra)).toBe(before + 2);
     expect(store.conversations.find((c) => c.id === 'c2')?.flags.unread).toBe(false);
     expect(store.inboxUnread).toBe(1);
+  });
+
+  it('a LIVE refresh that fails keeps the good list and shows no error (a transport failure is not an answer)', async () => {
+    const { session, store, failing } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    const listed = store.conversations.map((c) => c.id);
+    failing.search = true;
+    await store.refreshAfterChange();
+    expect(store.error).toBeNull();
+    expect(store.conversations.map((c) => c.id)).toEqual(listed);
+  });
+
+  it('a successful reload clears an error left by an earlier failed one', async () => {
+    const { session, store, failing, read } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    failing.search = true;
+    // A user action's reload is not background: its failure is shown.
+    await store.act('read', ['c1']);
+    expect(read).toContain('c1');
+    expect(store.error).not.toBeNull();
+    failing.search = false;
+    await store.refreshAfterChange();
+    expect(store.error).toBeNull();
+  });
+
+  it('a row deleted elsewhere leaves the selection with the reload', async () => {
+    const { session, store, gone } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    store.toggle('c1');
+    store.toggle('c2');
+    gone.push('c1');
+    await store.refreshAfterChange();
+    expect(store.conversations.map((c) => c.id)).toEqual(['c2']);
+    expect(store.selected).toEqual(['c2']);
   });
 });
