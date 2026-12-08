@@ -2247,7 +2247,7 @@
       WIDTH (owner, 2026-12-08: the phone apps' floating glass header cut the message text). The
       message list starts below it, so nothing scrolls under it.
     -->
-    <div bind:this={chromeSlot} class="chat-chrome-slot" inert={localPreview}>
+    <div bind:this={chromeSlot} inert={localPreview}>
       <ChatHeader
         contactName={chatView?.contactName ?? ''}
         groupId={chatView?.conversation.id ?? ''}
@@ -2344,11 +2344,11 @@
       {/if}
 
       {#if activePolls.length > 0}
-        <div class="chat-chrome-strip px-3 pt-1 md:px-6">
+        <div class="px-3 pt-1 md:px-6">
           <button
             type="button"
             onclick={() => (showPolls = !showPolls)}
-            class="chat-chrome-bar border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            class="border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
             <ChartColumn size={14} class="text-accent-icon shrink-0" />
             <span class="font-semibold"
@@ -2362,7 +2362,7 @@
           {#if showPolls}
             <div
               transition:slide={{ duration: 150 }}
-              class="chat-chrome-panel border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
+              class="border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
             >
               {#each activePolls as poll (poll.id)}
                 <button
@@ -2382,11 +2382,11 @@
       {/if}
 
       {#if pinnedIds.length > 0}
-        <div class="chat-chrome-strip px-3 pt-1 md:px-6">
+        <div class="px-3 pt-1 md:px-6">
           <button
             type="button"
             onclick={() => (showPinned = !showPinned)}
-            class="chat-chrome-bar border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            class="border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
             <Pin size={14} class="text-accent-text shrink-0" />
             <span class="font-semibold"
@@ -2400,7 +2400,7 @@
           {#if showPinned}
             <div
               transition:slide={{ duration: 150 }}
-              class="chat-chrome-panel border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
+              class="border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
             >
               {#each pinnedIds as pid (pid)}
                 <div

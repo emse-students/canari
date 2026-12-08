@@ -179,7 +179,7 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   names `ChatArea` puts on the existing markup (`.chat-chrome-strip`, `.chat-chrome-bar`,
   `.chat-chrome-panel`, styled under `.chat-glass-chrome` in `app.css`); the click handlers are
   untouched and the website, and the apps' wide layout, keep the opaque bars.
-  `chatChromeBarsGlass.test.ts` reads the rules and the markup. **They stay CSS glass on iOS, by
+  (its test was deleted with the glass.) **They stay CSS glass on iOS, by
   decision:** a native twin is one UIButton, and these open a list with a per-row unpin that no
   native button can carry - doubling the trigger alone would put native glass beside a CSS panel
   hanging from it. Measured on the real `ChatArea` at 390x780, light and dark, with two polls and
