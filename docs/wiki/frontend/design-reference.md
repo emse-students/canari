@@ -1586,6 +1586,16 @@ class attribute that spans lines is how the 2026-09-13 overlay sweep left two co
 Every value here was read off the running app, not off the Tailwind docs: `max-w-4xl` 896,
 `max-w-5xl` 1024, `max-w-[42.5rem]` 680, `max-w-2xl` 672, `max-w-md` 448.
 
+### 17.11 The shop wall is wider, and still `auto-fill` (2026-12-06, corrected 2026-12-08)
+
+A shop tile (`ProductCard`, `MembershipCard`) carries a title, a badge, five amount chips and a
+full-width button, so it has its own wall, `SHOP_CARD_GRID` in `layout/cardGrid.ts`, with a 24rem
+minimum instead of 15rem. On 2026-12-06 it was also switched to `auto-fit` so that "a lone product
+spans the full width"; that is exactly the 17.3 defect again, and the owner's reading on
+2026-12-08 was a single recharge tile stretched across a 1600px page. It is `auto-fill` again:
+empty tracks are kept and a lone tile stays 24-32rem wide. `cardGrid.test.ts` now refuses
+`auto-fit` in the shop wall as it does in `CARD_GRID`.
+
 ## 18. One association, one colour - the defect that was two right answers
 
 An association picks a colour, or it does not. When it does not, the app derives one so that it is
