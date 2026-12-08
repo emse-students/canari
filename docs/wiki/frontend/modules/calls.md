@@ -45,7 +45,7 @@
 >    native handlers branch on `call_invite` BEFORE the level gate. **DECIDED 2026-10-18: a ring
 >    obeys the conversation's own CALL PERMISSION, not the level** - see
 >    [the call permission](#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18).
->    ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions))
+>    ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner))
 > 3. **The network blocker was removed by DESIGN, not by an outbound rule (measured 2026-10-15).**
 >    The School border drops the host's outbound UDP, and the SFU's TURN client (webrtc-rs 0.17)
 >    speaks only UDP 3478 to Cloudflare TURN, so the SFU path can never connect from production
@@ -2051,7 +2051,7 @@ of its own). Written by `PATCH /api/mls/groups/:groupId/calls` `{ allowed: boole
 non-member, 400 for a non-boolean); read in the same `GET /api/mls/notification-preferences` the
 client makes at sign-in, as `groupCalls` (explicit choices only - an absent group never chose). It
 refreshes on the same three occasions as the level
-([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions)),
+([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)),
 and the server reads the column at each ring, so a stale client copy can only mis-draw the in-app
 ring of an OPEN session, never a push. **Named case: a cold start.** An invite replayed before the
 first `load()` answers (or after it failed) finds no preference, so every conversation reads as

@@ -310,3 +310,4 @@ skip apps/social-service/src/migrations/199_queued_write_ids.sql CREATE OR REPLA
 replay apps/social-service/src/migrations/200_post_notifications_erasure_unique.sql transaction wrapper, SET timeout, CREATE INDEX
 replay apps/social-service/src/migrations/201_minesweeper_dom_tampered.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/202_minesweeper_travel_rho.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/social-service/src/migrations/203_channel_unread_mentions.sql SET timeout, CREATE TABLE, CREATE INDEX
