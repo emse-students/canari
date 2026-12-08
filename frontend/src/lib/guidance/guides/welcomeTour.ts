@@ -10,7 +10,7 @@ import {
 import { m } from '$lib/paraglide/messages';
 import type { GuideDefinition } from '../guideTypes';
 import { besideTheRail } from './placements';
-import { mailTabIsOn } from './whatsNew190';
+import { mailTabIsOn } from './mailGate';
 
 /**
  * THE WELCOME TOUR - the first guided visit, on the real interface (owner, 2026-11-02): the feed, the
