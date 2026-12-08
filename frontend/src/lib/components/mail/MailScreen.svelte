@@ -45,6 +45,7 @@
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
   import MailList from './MailList.svelte';
+  import MailNotifPrompt from './MailNotifPrompt.svelte';
   import MailSignIn from './MailSignIn.svelte';
   import MailStatePanel from './MailStatePanel.svelte';
   import MailThread from './MailThread.svelte';
@@ -55,6 +56,7 @@
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
+  import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import type { MailMessage, MailActionOp, OutgoingMessage } from '$lib/mail/mailTypes';
@@ -156,6 +158,9 @@
     document.documentElement.setAttribute('data-mail-phone', '');
     return () => document.documentElement.removeAttribute('data-mail-phone');
   });
+
+  // The open Mail tab: the live list follows the watch while this is mounted.
+  onMount(() => markMailScreenOpen());
 
   onMount(() => {
     void client.outbox.refresh();
@@ -533,7 +538,7 @@
       {/if}
       <h1
         class="text-text-main min-w-0 flex-1 {wide
-          ? 'truncate text-base font-bold'
+          ? 'text-base font-bold break-words'
           : 'font-display text-2xl font-semibold break-words'}"
         data-mail-list-title
       >
@@ -564,6 +569,9 @@
         {m.mail_outbox_discard()}
       </Button>
     </div>
+  {/if}
+  {#if session.kind === 'ready'}
+    <MailNotifPrompt userId={client.userId} remembered={session.remembered} />
   {/if}
   {#each heldItems as item (item.slot)}
     {@const hold = item.held!}
