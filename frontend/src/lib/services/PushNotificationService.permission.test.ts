@@ -68,6 +68,7 @@ describe('startPushService and the notification permission rationale', () => {
     vi.resetModules();
     vi.clearAllMocks();
     sessionStorage.clear();
+    localStorage.clear();
     osPlatformStub.mockReturnValue('android');
     isPermissionGranted.mockResolvedValue(false);
     requestPermission.mockResolvedValue('granted');
@@ -173,5 +174,52 @@ describe('startPushService and the notification permission rationale', () => {
     expect(confirmStore.pending).toBeNull();
     expect(requestPermission).not.toHaveBeenCalled();
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  /** One cold start that answers the rationale with `answer`; resolves once the start has finished. */
+  async function startAndAnswer(answer: boolean | null): Promise<void> {
+    // A new process each time: a fresh `pushAttempted`, the durable count surviving in localStorage.
+    vi.resetModules();
+    const { startPushService, confirmStore, resolveConfirm } = await loadService();
+    const running = startPushService('https://api', JWT_AUTH, 'dev-perm');
+    if (answer === null) {
+      await running;
+      expect(confirmStore.pending).toBeNull();
+      return;
+    }
+    await waitForRationale({ confirmStore, resolveConfirm } as ConfirmModule);
+    resolveConfirm(answer);
+    await running;
+  }
+
+  it('stops showing the rationale after two "later" answers, per account', async () => {
+    await startAndAnswer(false);
+    await startAndAnswer(false);
+    // The third start: nothing is asked, and registration still goes on.
+    await startAndAnswer(null);
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(localStorage.getItem('canari_prompt_declines:v1:user-1:push')).toBe('2');
+  });
+
+  it('still shows it after ONE "later" answer', async () => {
+    await startAndAnswer(false);
+    await startAndAnswer(true);
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends for good on "Activer", even when the OS then denies', async () => {
+    requestPermission.mockResolvedValue('denied' as never);
+    await startAndAnswer(true);
+    await startAndAnswer(null);
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('erases the count with the account local data', async () => {
+    const { accountLocalStorageKeysIn } = await import('$lib/utils/accountLocalKeys');
+    await startAndAnswer(false);
+    expect(accountLocalStorageKeysIn(localStorage, 'user-1')).toContain(
+      'canari_prompt_declines:v1:user-1:push'
+    );
+    expect(accountLocalStorageKeysIn(localStorage, 'user-2')).toEqual([]);
   });
 });

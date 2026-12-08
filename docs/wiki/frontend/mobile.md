@@ -3282,6 +3282,8 @@ The fix rests on a defect in `showConfirm` that had to be closed with it: a seco
 overwrite the pending record INCLUDING its resolver, so the first promise never settled and any
 `await` on it waited for the rest of the process. The replaced dialog now answers `false`.
 
+**Two "Plus tard" end it (owner, 2026-12-08).** The rationale used to show at EVERY start: a decline stored nothing and the ladder runs once per process. `services/promptDeclinePolicy.ts` now keeps a decline COUNT per account on the device (`ACCOUNT_KEY.promptDeclines`, erased with the account's local data); at 2 the card never auto-shows again, and "Activer" ends it at once, granted or denied. No clock, no re-ask. The way back is Settings > Notifications (`PushPermissionSetting`, shown only in the app while the OS has the permission off). The card is `ConfirmDialog` on `ModalOverlay`, a bottom card whose bottom margin is `max(1rem, safe-area-inset-bottom)` with the native tab bar hidden by `coversScreen`: the gap under it IS the home-indicator inset, by design for every modal, not a stray reserve (`--bottom-nav-reserve` is not read there).
+
 ### Push notification handling
 
 `CanariFirebaseMessagingService.kt` - the single FCM handler:
