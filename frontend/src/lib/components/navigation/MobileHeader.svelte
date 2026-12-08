@@ -59,8 +59,8 @@
   This header is `md:hidden`, so the class is only ever its 44px touch form here; the round corner,
   the ring and the hover tint stay local because those are this header's, not the scale's.
 
-  BOTH ARE LINKS, NOT STORE WRITES. `/posts?compose=1` and `/posts?search=1` are commands the feed
-  page obeys and then strips from the URL. A link needs no shared state between a header component
+  BOTH ARE LINKS, NOT STORE WRITES. `/posts?compose=1` is a command the feed
+  page obeys and then strips from the URL, and `/search` is the search page. A link needs no shared state between a header component
   and a page, and it is right-clickable, middle-clickable and reloadable because it is a real
   destination.
 
@@ -97,7 +97,7 @@
         </a>
         <PostNotificationBell />
         <a
-          href={resolve('/posts?search=1')}
+          href={resolve('/search')}
           title={m.search_label()}
           aria-label={m.search_label()}
           class="ui-icon-button text-text-muted hover:text-text-main hover:bg-text-main/10 rounded-full"

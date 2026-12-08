@@ -60,6 +60,8 @@ export const PRIVATE_PREFIXES = [
   '/mail',
   '/notifications',
   '/profile',
+  // The search page: its words come from the reader, never from a crawler.
+  '/search',
   '/settings',
   // Invite links carry a one-time token and now unfurl with the real community or group name.
   // Previewing for whoever holds the link is the point; being listed in a search index is not.
@@ -166,6 +168,7 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/lists': () => m.list_heading(),
   '/lists/new': () => m.list_new_create_btn(),
   '/profile': () => m.seo_profile_title(),
+  '/search': () => m.search_label(),
   '/settings': () => m.settings_page_title(),
   '/settings/principes': () => m.settings_principles_label(),
 };

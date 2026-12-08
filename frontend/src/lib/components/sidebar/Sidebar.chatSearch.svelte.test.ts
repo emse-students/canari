@@ -111,7 +111,7 @@ describe('the chat list filter field', () => {
     await settled();
     flushSync();
     const link = t.querySelector('[data-chat-search-everywhere]');
-    expect(link?.getAttribute('href')).toBe('/posts?q=al%20x');
+    expect(link?.getAttribute('href')).toBe('/search?q=al%20x');
     expect(link?.textContent).toContain('al x');
   });
 
@@ -120,7 +120,7 @@ describe('the chat list filter field', () => {
     await type(t, 'al');
     await settled();
     flushSync();
-    (t.querySelector('[data-sidebar-search-clear]') as HTMLElement).click();
+    (t.querySelector('[data-search-row-clear]') as HTMLElement).click();
     flushSync();
     expect(input(t).value).toBe('');
     expect(t.querySelector('[data-chat-search-results]')).toBeNull();

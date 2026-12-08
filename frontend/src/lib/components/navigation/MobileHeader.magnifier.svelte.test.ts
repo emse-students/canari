@@ -48,14 +48,14 @@ function header(pathname: string) {
 describe('the phone header magnifier', () => {
   it('is drawn with the "+" on the home page', () => {
     const t = header('/posts');
-    expect(t.querySelector('a[href="/posts?search=1"]')).not.toBeNull();
+    expect(t.querySelector('a[href="/search"]')).not.toBeNull();
     expect(t.querySelector('a[href="/posts?compose=1"]')).not.toBeNull();
   });
 
   it('is not drawn on the other tabs', () => {
     for (const path of ['/chat', '/communities', '/profile']) {
       const t = header(path);
-      expect(t.querySelector('a[href="/posts?search=1"]')).toBeNull();
+      expect(t.querySelector('a[href="/search"]')).toBeNull();
       unmountAll();
     }
   });
