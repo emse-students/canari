@@ -65,8 +65,12 @@ describe("what's new is declared for THIS version only", () => {
     }
   });
 
-  it('declares at most two (general + mail), and strips a pre-release suffix', () => {
-    expect(GUIDES.filter((g) => g.news).length).toBeLessThanOrEqual(2);
+  it('declares exactly the general id, or the general id plus its -mail twin', () => {
+    const base = `whats-new-${baseVersionId(pkg.version)}`;
+    const ids = GUIDES.filter((g) => g.news)
+      .map((g) => g.id as string)
+      .sort();
+    expect([[base], [base, `${base}-mail`]]).toContainEqual(ids);
     expect(baseVersionId('1.6.4-alpha.3')).toBe('1-6-4');
     expect(baseVersionId('1.6.4')).toBe('1-6-4');
   });

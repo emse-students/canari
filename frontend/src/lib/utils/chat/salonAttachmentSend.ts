@@ -36,6 +36,7 @@
  * ({@link SalonAttachmentDeps.notKept}) and the attachment then lives in memory only, as before.
  */
 import type { OutboxEntry } from '$lib/db';
+import type { OutboxResumableUpload } from '$lib/db/types';
 import type { MediaRef } from '$lib/media';
 import type { XhrUploadOptions } from '$lib/utils/uploadXhr';
 import {
@@ -49,7 +50,11 @@ import { isTransportFailure } from '$lib/utils/transportFailure';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import type { SalonGateOutcome } from '$lib/utils/graine/salonSendGate';
 import { forgetOwedSalonWrite, oweSalonWrite } from './salonOwed';
-import { clearUnsentSalonText, recordUnsentSalonText } from './salonUnsent';
+import {
+  clearUnsentSalonText,
+  recordSalonAttachmentUpload,
+  recordUnsentSalonText,
+} from './salonUnsent';
 import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
 import { endSalonAttachmentWrite, keepSalonAttachment } from './salonAttachmentBlob';
 import { buildMediaMessage } from './outbox';
@@ -64,8 +69,22 @@ import {
 export interface SalonAttachmentDeps {
   /** The salon's send gate: `ready`, or the reason it never will be. */
   gate: () => Promise<SalonGateOutcome>;
-  /** Uploads the file (encrypted on this device) under a live token; rejects typed. */
-  upload: (file: File, transport: XhrUploadOptions) => Promise<MediaRef>;
+  /**
+   * Uploads the file (encrypted on this device) under a live token; rejects typed. `resume` is the
+   * session a previous attempt opened (`state`) and where to record the one this attempt opens
+   * (`persist`): a file over one request body goes through a resumable session, so a cut or a kill
+   * sends only the parts the server does not hold.
+   */
+  upload: (
+    file: File,
+    transport: XhrUploadOptions,
+    resume: {
+      state?: OutboxResumableUpload;
+      persist: (state: OutboxResumableUpload) => Promise<void>;
+    }
+  ) => Promise<MediaRef>;
+  /** Releases a resumable session nobody will finish (the member cancelled): durable, never throws. */
+  release: (uploadId: string, why: string) => Promise<void>;
   /** Puts the real envelope into the echo (`applySalonEchoChange`, `content`). */
   showContent: (content: string) => void;
   /** Seals and posts the message, its echo then owned by the salon send machinery. */
@@ -118,6 +137,14 @@ interface Attachment {
   /** The file's write to the device (ends before the first upload); null when already kept. */
   kept: Promise<void> | null;
   attempts: number;
+  /**
+   * The resumable session this attachment's upload opened, in memory and, once recorded, in the
+   * ledger entry: the next attempt (a Retry, a reconnect, the next page life) asks the server which
+   * parts it holds instead of sending the file again.
+   */
+  upload?: OutboxResumableUpload;
+  /** The furthest byte count any attempt of this page life reported: the bar never goes back. */
+  furthest: number;
   /** The running attempt's abort; null while none runs. */
   control: AbortController | null;
 }
@@ -148,7 +175,14 @@ export function startSalonAttachment(input: {
   alreadyKept?: boolean;
 }): void {
   const { alreadyKept, ...rest } = input;
-  const item: Attachment = { ...rest, kept: null, attempts: 0, control: null };
+  const item: Attachment = {
+    ...rest,
+    kept: null,
+    attempts: 0,
+    furthest: 0,
+    control: null,
+    upload: rest.media.upload,
+  };
   if (signOutGeneration() !== item.generation) {
     // Signed out between the tap and here (the echo write is an await): nothing of the leaving
     // account may start, and its row goes.
@@ -242,7 +276,7 @@ export function retrySalonAttachment(messageId: string): void {
   }
   forgetOwedSalonWrite(owedKey(messageId));
   item.deps.log(`[MEDIA] salon attachment ${messageId.slice(0, 8)}… retried by its author`);
-  patchUpload(messageId, { phase: 'queued', loaded: 0, total: 0 });
+  patchUpload(messageId, { phase: 'queued', loaded: item.furthest, total: 0 });
   enqueue(item);
 }
 
@@ -254,6 +288,7 @@ export function cancelSalonAttachment(messageId: string): void {
   forget(item);
   // Nothing of it is owed any more: its entry and its kept file go.
   clearUnsentSalonText(item.userId, messageId);
+  releaseSession(item, item.upload, 'the member cancelled the attachment');
   item.control?.abort('cancel');
   item.deps.withdraw();
 }
@@ -270,6 +305,20 @@ export function forgetSalonAttachments(): void {
     item.deps.withdraw();
   }
   tails.clear();
+}
+
+/**
+ * Gives a session nobody will finish back to the server (its staged parts and its slot among the
+ * owner's open ones), durably. A no-op for a one-request upload, which opened none.
+ */
+function releaseSession(
+  item: Attachment,
+  state: OutboxResumableUpload | undefined,
+  why: string
+): void {
+  if (!state?.uploadId) return;
+  item.deps.log(`[MEDIA] ${item.messageId.slice(0, 8)}... releasing upload session: ${why}`);
+  void item.deps.release(state.uploadId, why);
 }
 
 function forget(item: Attachment): void {
@@ -324,17 +373,36 @@ async function runAttempt(messageId: string): Promise<void> {
       return;
     }
     item.attempts += 1;
-    patchUpload(messageId, { phase: 'preparing', loaded: 0, total: 0, attempt: item.attempts });
+    patchUpload(messageId, {
+      phase: 'preparing',
+      loaded: item.furthest,
+      total: 0,
+      attempt: item.attempts,
+    });
     let ref: MediaRef;
     try {
-      ref = await deps.upload(item.file, {
-        signal: control.signal,
-        onProgress: ({ loaded, total }) => {
-          // A late event of an abandoned transfer must not redraw a view `forget` removed.
-          if (control.signal.aborted) return;
-          patchUpload(messageId, { phase: 'uploading', loaded, total });
+      ref = await deps.upload(
+        item.file,
+        {
+          signal: control.signal,
+          onProgress: ({ loaded, total }) => {
+            // A late event of an abandoned transfer must not redraw a view `forget` removed.
+            if (control.signal.aborted) return;
+            // A resumed attempt starts from what the server holds: a restart is a pause of the
+            // bar, never a step back. A one-shot upload keeps nothing, so its figure is the attempt's.
+            if (item.upload?.uploadId) item.furthest = Math.max(item.furthest, loaded);
+            patchUpload(messageId, {
+              phase: 'uploading',
+              loaded: item.upload?.uploadId ? item.furthest : loaded,
+              total,
+            });
+          },
         },
-      });
+        {
+          state: item.upload,
+          persist: (state) => persistSession(item, state),
+        }
+      );
     } catch (error) {
       if (error instanceof UploadAbortedError || control.signal.aborted) {
         deps.log(`[MEDIA] ${id}… upload aborted (${String(control.signal.reason ?? 'cancel')})`);
@@ -378,6 +446,21 @@ async function runAttempt(messageId: string): Promise<void> {
 }
 
 /**
+ * Records the session an upload opened, BEFORE its first part leaves (the upload awaits this): in
+ * memory for a Retry, and in the ledger entry for a kill. A session opened for an attachment the
+ * member cancelled meanwhile is released at once: nobody will finish it.
+ */
+async function persistSession(item: Attachment, state: OutboxResumableUpload): Promise<void> {
+  if (attachments.get(item.messageId) !== item) {
+    releaseSession(item, state, 'the attachment was cancelled while its session opened');
+    return;
+  }
+  item.upload = state;
+  if (item.kept) await item.kept;
+  recordSalonAttachmentUpload(item.userId, item.messageId, state);
+}
+
+/**
  * An upload that did not complete, classified at its throw:
  * - the session ended (`SessionExpiredError`): the row goes, nothing is sent - the sign-out follows;
  * - the body was DELIVERED and the server did not answer in time (`UploadAnswerTimeoutError`): it may
@@ -415,7 +498,7 @@ function settleUploadFailure(item: Attachment, error: unknown): void {
     park(item, 'waiting');
     oweSalonWrite(owedKey(messageId), async () => {
       if (!attachments.has(messageId)) return;
-      patchUpload(messageId, { phase: 'queued', loaded: 0, total: 0 });
+      patchUpload(messageId, { phase: 'queued', loaded: item.furthest, total: 0 });
       enqueue(item);
     });
     return;

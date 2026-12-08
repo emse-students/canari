@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GuideEngine, type GuideEnvironment } from '../guideEngine.svelte';
+import { GuideEngine, planGuide, type GuideEnvironment } from '../guideEngine.svelte';
 import type { GuideLayout } from '../guideTypes';
 import type { HelpId } from '../helpIds';
 import { GUIDES } from './index';
+import { welcomeTour } from './welcomeTour';
 import { whatsNew190, whatsNew190Mail } from './whatsNew190';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {} } }));
@@ -69,5 +70,42 @@ describe('the 1.9.0 news', () => {
   it('points the mail step at the mail tab, and the general news has a centred last step', () => {
     expect(whatsNew190Mail.steps.map((s) => s.anchor)).toEqual(['nav.mail']);
     expect(whatsNew190.steps.map((s) => s.anchor)).toEqual(['posts.reels', null]);
+  });
+});
+
+describe('a NEW account after the mail flip: the welcome tour points at the Mail tab', () => {
+  const tourSteps = (rendered: string[]) =>
+    planGuide(welcomeTour, PHONE, (a) => rendered.includes(a)).steps.map((s) => s.id);
+  const ALL = ['nav.posts', 'nav.chat', 'nav.dashboard', 'nav.profile', 'nav.mail'];
+
+  it('includes the mail step while the mode is on and the tab is drawn', () => {
+    mode.value = 'on';
+    expect(tourSteps(ALL)).toContain('mail');
+  });
+
+  it('leaves it out while the mode is off, or when the tab is not drawn', () => {
+    mode.value = 'off';
+    expect(tourSteps(ALL)).not.toContain('mail');
+    mode.value = 'on';
+    expect(tourSteps(ALL.filter((a) => a !== 'nav.mail'))).not.toContain('mail');
+  });
+
+  it('still records both 1.9.0 ids as seen when the tour is first met', () => {
+    mode.value = 'on';
+    const seen = new Set<HelpId>();
+    const env: GuideEnvironment = {
+      layout: () => PHONE,
+      isAnchorRendered: () => true,
+      isSeen: (id) => seen.has(id),
+      seenReady: () => true,
+      markSeen: (id) => seen.add(id),
+      situation: () => 's',
+    };
+    const engine = new GuideEngine([welcomeTour, ...GUIDES.filter((g) => g.news)], env);
+    engine.consider(true, '/posts');
+    expect(engine.activeId).toBe('welcome-tour');
+    engine.end('finished');
+    expect(seen.has('whats-new-1-9-0' as HelpId)).toBe(true);
+    expect(seen.has('whats-new-1-9-0-mail' as HelpId)).toBe(true);
   });
 });

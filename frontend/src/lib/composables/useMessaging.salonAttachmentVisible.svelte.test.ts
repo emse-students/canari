@@ -47,6 +47,13 @@ vi.mock('$lib/media', async (importOriginal) => {
       const transport = (_args[4] ?? {}) as HeldUpload['transport'];
       return new Promise((resolve, reject) => uploads.push({ transport, resolve, reject }));
     }
+    // A file over one request body (the heavy one) takes the resumable route: held the same way.
+    uploadQueuedAttachment(
+      ..._args: Parameters<InstanceType<typeof actual.MediaService>['uploadQueuedAttachment']>
+    ): Promise<import('$lib/media').MediaRef> {
+      const transport = (_args[6] ?? {}) as HeldUpload['transport'];
+      return new Promise((resolve, reject) => uploads.push({ transport, resolve, reject }));
+    }
   }
   return { ...actual, MediaService: FakeMediaService };
 });
@@ -105,7 +112,13 @@ function makeContext(): MessagingContext {
   } as unknown as MessagingContext;
 }
 
-const heavy = { size: 40_000_000, name: 'heavy.mp4', type: 'video/mp4' } as unknown as File;
+const heavy = {
+  size: 40_000_000,
+  name: 'heavy.mp4',
+  type: 'video/mp4',
+  // Only the route decision reads the size; the bytes handed to the fake upload are never used.
+  arrayBuffer: async () => new ArrayBuffer(8),
+} as unknown as File;
 
 function rows(ctx: MessagingContext) {
   return ctx.conversations.get(CHANNEL)!.messages;

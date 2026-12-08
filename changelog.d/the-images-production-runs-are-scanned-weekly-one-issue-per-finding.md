@@ -1,3 +1,0 @@
-### Added - the container images production runs are scanned every Monday, one issue per finding
-
-The nightly image scan reads `main`, so a fix merged but not yet released looked clean while production still ran the vulnerable image. A weekly job now scans the tree of the `prod-released` tag and opens, refreshes or closes one issue per image and advisory ([how](docs/wiki/cicd.md#the-images-production-runs-are-scanned-weekly-and-each-finding-is-one-issue-2026-12-07)). The server-only release that would ship the fix by itself is still owed ([entry](docs/wiki/backlog.d/container-auto-update.md)).

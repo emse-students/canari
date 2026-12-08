@@ -1,6 +1,7 @@
 import {
   CalendarDays,
   Camera,
+  Mail,
   MessageCircle,
   Newspaper,
   Sparkles,
@@ -9,6 +10,7 @@ import {
 import { m } from '$lib/paraglide/messages';
 import type { GuideDefinition } from '../guideTypes';
 import { besideTheRail } from './placements';
+import { mailTabIsOn } from './whatsNew190';
 
 /**
  * THE WELCOME TOUR - the first guided visit, on the real interface (owner, 2026-11-02): the feed, the
@@ -55,6 +57,18 @@ export const welcomeTour: GuideDefinition = {
       icon: MessageCircle,
       title: m.guide_chats_title,
       body: m.guide_chats_body,
+    },
+    {
+      id: 'mail',
+      anchor: 'nav.mail',
+      // Only while the server mode is on; an ineligible address has no tab, so the anchor is not
+      // drawn and the planner leaves the step out. A new account never meets the 1.9.0 mail news
+      // (the tour supersedes it), so this is its pointer to the tab.
+      when: () => mailTabIsOn(),
+      placement: besideTheRail,
+      icon: Mail,
+      title: m.guide_mail_title,
+      body: m.guide_mail_body,
     },
     {
       id: 'camera',

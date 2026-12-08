@@ -39,7 +39,7 @@ time ([register C31](../compliance/register-of-processing.md)), and no session, 
 | S1 | Hub regrouped: A traiter, Personnes, Communaute, Observatoire, Configuration, Raccourcis; homogeneous rows | 1.9.1 |
 | S2 | `/admin/users` safe: confirmation, durable journal, toast, Toggle and Button, profile link, admins-only filter | 1.9.1 |
 | S3 | Directory condensed (decision 7) | shipped in PR #4516 |
-| S4 | Person page v1 on existing endpoints, the redirect, the link from the profile | 1.9.1 |
+| S4 | Person page v1 on existing endpoints, the redirect, the link from the profile | shipped (draft PR of `feat/admin-person-page`) |
 | S5 | Server paged admin search, summary, profile changes (register C1 line) | 1.9.2 |
 | S6 | Queues folded in as views, redirects | 1.9.2 |
 | S7 | Tabs filled | 1.9.2 |

@@ -2,7 +2,13 @@
  * THE HUB AND THE GUARD READ ONE TABLE: a page a tier cannot open is neither LISTED nor REACHABLE.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { adminHubGroups, adminTrail, mayOpenAdminPath, type AdminTiers } from './adminSections';
+import {
+  adminHubGroups,
+  adminTrail,
+  mayOpenAdminPath,
+  REDIRECT_ONLY_PATHS,
+  type AdminTiers,
+} from './adminSections';
 import { parseTab, tabUrl } from '$lib/navigation/tabQuery';
 import { setLocale } from '$lib/paraglide/runtime';
 
@@ -26,6 +32,7 @@ const GLOBAL: AdminTiers = {
 const ADMIN_PAGES = Object.keys(import.meta.glob('/src/routes/admin/*/+page.svelte'))
   .map((file) => file.split('/')[4])
   .map((p) => `/admin/${p}`)
+  .filter((p) => !REDIRECT_ONLY_PATHS.includes(p))
   .sort();
 
 const TIERS: Record<string, AdminTiers> = {
@@ -63,7 +70,13 @@ describe('admin sections', () => {
   });
 
   it('refuses what a tier cannot open, below the page too, and an unknown path', () => {
+    expect(mayOpenAdminPath('/admin/people', TIERS.moderator)).toBe(false);
+    expect(mayOpenAdminPath('/admin/people/abc', TIERS.moderator)).toBe(false);
+    expect(mayOpenAdminPath('/admin/people/abc', GLOBAL)).toBe(true);
     expect(mayOpenAdminPath('/admin/users', TIERS.moderator)).toBe(false);
+    expect(mayOpenAdminPath('/admin/users', GLOBAL)).toBe(true);
+    expect(mayOpenAdminPath('/admin/users/', GLOBAL)).toBe(true);
+    expect(mayOpenAdminPath('/admin/users/', TIERS.moderator)).toBe(false);
     expect(mayOpenAdminPath('/admin/carte/abc', TIERS.moderator)).toBe(false);
     expect(mayOpenAdminPath('/admin/carte/abc', TIERS.superAdmin)).toBe(true);
     expect(mayOpenAdminPath('/admin/users-and-more', GLOBAL)).toBe(false);
@@ -148,7 +161,7 @@ describe('the queue badges (owner, 2026-11-18)', () => {
     expect(by('profile-corrections').badge).toBe(1);
     expect(by('alumni-duplicates').badge).toBe(3);
     expect(by('moderation').badge).toBeUndefined();
-    expect(by('users').badge).toBeUndefined();
+    expect(by('people').badge).toBeUndefined();
   });
 
   it('a count for a row the tier does not list draws nowhere', () => {

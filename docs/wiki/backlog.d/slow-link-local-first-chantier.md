@@ -4,6 +4,8 @@ target: 1.9.1
 
 _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
+_2026-12-07: a community attachment over 8 MiB resumes (session recorded in its ledger entry, released on cancel: [offline-and-weak-network](../frontend/offline-and-weak-network.md#a-salon-attachment-over-one-request-body-resumes-2026-12-07)). The chat attachment's resume was already built (13.9); only a salon poll not queued while the link is down remains of that line, plus gap 6's rendition, the community-open steps and the readings._
+
 _2026-12-02: gap 3 is built (the media cache keeps the encrypted bytes of what was seen, LRU, 500 MB by default, never a sole copy: #4123), and so is the feed's form-card read (one batch, #3958). What stays open in the list below is gap 6's lower-bitrate rendition, the chat attachment's resume, the community-open steps and the readings._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._

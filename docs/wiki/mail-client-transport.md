@@ -248,7 +248,9 @@ level depends on how the socket ended, as for `/api/ws`
 ([chat-gateway](services/chat-gateway.md#how-a-socket-ended-and-why-the-level-of-the-line-depends-on-it)).
 A repeated refusal is counted rather than repeated.
 
-**It is OFF unless switched on** (`MAIL_RELAY_ENABLED`, D12), and nginx carries it through a
+**`mail_mode` on while the relay is still off (the window before this ships in a stable), 2026-12-08.** `platformTransport` (`frontend/src/lib/mail/connect.ts`) picks the transport by platform alone: a Tauri app (Android, iOS, desktop) uses `tauriSocketTransport`, a direct TLS socket to the school server, and never touches the relay, so native Mail works with the relay off. The web opens `wss://.../api/mail/relay`, which answers 404 while off; `relayTransport` turns that into `MailTransportError('unreachable')`, mapped to a typed `not_sent` MailError. So the Mail tab (shown from `mail_mode`, `appVersionCheck.svelte.ts`) is present on web but cannot connect or send: a BROKEN web tab. `mail_mode` therefore must not be switched on in production before the relay is on there, unless web users may see that failing tab.
+
+**It is OFF unless switched on** (`MAIL_RELAY_ENABLED`, D12; the deploy computes `true` on both estates since the owner's 2026-12-05 decision), and nginx carries it through a
 `location = /api/mail/relay` with the same lines as `/api/ws` plus the rate above.
 
 Its tests (`apps/chat-gateway/src/mail_relay/tests.rs`, 33): the upstream parser and the switch, the
