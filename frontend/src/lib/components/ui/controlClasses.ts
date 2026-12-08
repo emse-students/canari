@@ -35,8 +35,23 @@ const DENSITY: Record<ControlDensity, string> = {
   compact: 'ui-control--compact text-sm',
 };
 
-/** Returns the full class string for a text input or a select. */
-export function controlClass(invalid = false, density: ControlDensity = 'default'): string {
+/**
+ * The QUIET form: no box, no fill, no focus glow. For a line that lives inside a hairline-separated
+ * form (the mail composer's "To / Subject" lines, as Gmail and Apple Mail draw them), where a
+ * filled and glowing box per field reads as too much (owner, 2026-12-08). Geometry is
+ * `.ui-control--quiet` in app.css; the caret is the only focus cue.
+ */
+const QUIET =
+  'ui-control ui-control--quiet text-text-main placeholder:text-text-muted/60 w-full ' +
+  'bg-transparent text-base outline-none';
+
+/** Returns the full class string for a text input or a select. An invalid field is never quiet. */
+export function controlClass(
+  invalid = false,
+  density: ControlDensity = 'default',
+  quiet = false
+): string {
+  if (quiet && !invalid) return QUIET;
   return `${BASE} ${DENSITY[density]} ${invalid ? EDGE_INVALID : EDGE_OK}`;
 }
 

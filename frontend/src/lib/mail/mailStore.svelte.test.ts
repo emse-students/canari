@@ -33,6 +33,7 @@ function setup(options: { archiveExists?: boolean } = {}) {
   let inboxUnread = 3;
   let archiveExists = options.archiveExists ?? false;
   let closed = false;
+  let refuseFolderRead = false;
   /** The conversations the server holds as read (every other one is unread). */
   const read: string[] = [];
   /** Conversations deleted elsewhere (no longer listed) and a switch failing every search. */
@@ -87,6 +88,12 @@ function setup(options: { archiveExists?: boolean } = {}) {
         },
       });
     }
+    if (name === 'FolderActionRequest') {
+      if (refuseFolderRead) return zimbraFault('service.FAILURE');
+      read.push('c1', 'c2', 'c3');
+      inboxUnread = 0;
+      return zimbraBody({ FolderActionResponse: {} });
+    }
     if (name === 'ConvActionRequest') {
       const action = r.soap!.element.action as { op: string; id: string };
       if (action.op === 'read') read.push(...action.id.split(','));
@@ -109,6 +116,7 @@ function setup(options: { archiveExists?: boolean } = {}) {
     api,
     store,
     close: () => (closed = true),
+    refuseFolderRead: () => (refuseFolderRead = true),
     read,
     gone,
     failing,
@@ -348,6 +356,68 @@ describe('MailStore', () => {
   });
 });
 
+describe('MailStore - mark all read', () => {
+  it('marks the folder read with ONE FolderActionRequest, and the counts follow', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    expect(store.conversations.every((c) => c.unreadCount > 0)).toBe(true);
+    expect(await store.markFolderRead()).toBe(true);
+    const folderActions = zimbra.requests.filter((r) => r.soap?.name === 'FolderActionRequest');
+    expect(folderActions).toHaveLength(1);
+    expect(folderActions[0].soap!.element.action).toEqual({ op: 'read', id: '2' });
+    expect(zimbra.soapNames).not.toContain('ConvActionRequest');
+    expect(store.conversations.every((c) => c.unreadCount === 0)).toBe(true);
+    expect(store.inboxUnread).toBe(0);
+  });
+
+  it('a refusal puts every row and the count back, and throws the typed failure', async () => {
+    const { session, store, refuseFolderRead } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    refuseFolderRead();
+    await expect(store.markFolderRead()).rejects.toBeInstanceOf(MailError);
+    expect(store.conversations.every((c) => c.unreadCount > 0)).toBe(true);
+    expect(store.inboxUnread).toBe(3);
+  });
+
+  it('is offered only when a whole folder is listed: not in a search, a filter or Suivis', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    expect(store.canMarkFolderRead).toBe(true);
+    await store.openFolder('2', 'is:unread');
+    expect(store.canMarkFolderRead).toBe(false);
+    await store.openFolder(null, 'is:flagged');
+    expect(store.canMarkFolderRead).toBe(false);
+  });
+
+  it('sends nothing for a search, or when everything is read already', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2', 'gala');
+    expect(await store.markFolderRead()).toBe(false);
+    expect(zimbra.soapNames).not.toContain('FolderActionRequest');
+  });
+
+  it('a flag flips in place in a plain folder, and re-asks the server in a flagged search ("Suivis")', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    const searches = () => zimbra.soapNames.filter((n) => n === 'SearchRequest').length;
+    await store.openFolder('2');
+    let before = searches();
+    await store.act('flag', ['c1']);
+    expect(store.conversations.find((c) => c.id === 'c1')?.flags.flagged).toBe(true);
+    expect(searches()).toBe(before);
+    await store.openFolder('2', 'is:flagged');
+    before = searches();
+    await store.act('unflag', ['c1']);
+    expect(searches()).toBe(before + 1);
+  });
+});
+
 describe('MailStore - the copy kept on the device (decision 14)', () => {
   /** A store wired to the sealed copy and the outbox, over the setup's fake mailbox. */
   function withLocal(base: ReturnType<typeof setup>) {
@@ -438,6 +508,44 @@ describe('MailStore - the copy kept on the device (decision 14)', () => {
     await Promise.all([older, newer]);
     expect(landed).toEqual(['flag', 'unflag']);
     expect(mailOutboxKeys('u')).toEqual([]);
+  });
+
+  it('a folder-wide read goes BEHIND an owed older action: the older never replays after it', async () => {
+    const base = setup();
+    const { store, outbox } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.openFolder('2');
+    await outbox.queueAction('unread', ['c1'], null, 'inbox');
+    expect(await store.markFolderRead()).toBe(true);
+    const order = base.zimbra.requests
+      .map((r) => r.soap?.name)
+      .filter((n) => n === 'ConvActionRequest' || n === 'FolderActionRequest');
+    expect(order).toEqual(['ConvActionRequest', 'FolderActionRequest']);
+    expect(outbox.owesActions()).toBe(false);
+  });
+
+  it('a refused folder-wide read puts back only the rows it changed, and a reload mid-flight keeps them read', async () => {
+    const base = setup();
+    const { store } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.openFolder('2');
+    let fail!: (e: unknown) => void;
+    vi.spyOn(base.api, 'markFolderRead').mockImplementation(
+      () => new Promise((_, reject) => (fail = reject))
+    );
+    const pending = store.markFolderRead();
+    await vi.waitFor(() => expect(store.canMarkFolderRead).toBe(false));
+    // A live reload answered while the request is out re-lists both rows as unread.
+    await (store as unknown as { reloadListed(): Promise<void> }).reloadListed();
+    expect(store.conversations.every((c) => c.unreadCount === 0)).toBe(true);
+    // A row the reader flagged meanwhile keeps that newer state when the refusal rolls back.
+    store.conversations = store.conversations.map((c) =>
+      c.id === 'c1' ? { ...c, flags: { ...c.flags, flagged: true } } : c
+    );
+    fail(new MailError('transport', 'x'));
+    await expect(pending).rejects.toBeInstanceOf(MailError);
+    expect(store.conversations.find((c) => c.id === 'c1')?.flags.flagged).toBe(true);
+    expect(store.conversations.every((c) => c.unreadCount > 0)).toBe(true);
   });
 
   it('owed actions that cannot be replayed now, with nothing queueable, refuse a new one as never sent (SF2)', async () => {

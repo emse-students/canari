@@ -39,6 +39,8 @@
   import MenuList from '$lib/components/ui/MenuList.svelte';
   import type { MenuListSection } from '$lib/components/ui/menuList';
   import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
+  import { deleteShortcutIds, nextConversationId } from '$lib/mail/mailShortcuts';
+  import type { MailRowMenuKey } from '$lib/mail/mailRowMenu';
   import MailActionBar from './MailActionBar.svelte';
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
@@ -59,6 +61,7 @@
   import { isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import type { MailMessage, MailActionOp, OutgoingMessage } from '$lib/mail/mailTypes';
   import {
+    activeView,
     viewSearch,
     type MailComposeState,
     type MailUiAction,
@@ -149,6 +152,13 @@
     }
   }
 
+  // The phone has no header on /mail, so the status strip takes the mail surface (see app.css).
+  $effect(() => {
+    if (wide) return;
+    document.documentElement.setAttribute('data-mail-phone', '');
+    return () => document.documentElement.removeAttribute('data-mail-phone');
+  });
+
   // The open Mail tab: the live list follows the watch while this is mounted.
   onMount(() => markMailScreenOpen());
 
@@ -197,7 +207,7 @@
   const folders = $derived(store.folders);
   const currentFolder = $derived(store.currentFolder);
   const inArchive = $derived(currentFolder !== null && isArchiveFolder(currentFolder));
-  const sides = $derived(mailSwipeSides(currentFolder?.role ?? null, inArchive));
+  const sides = $derived(mailSwipeSides(inArchive));
   const selecting = $derived(store.selected.length > 0);
 
   /** The open list's title: the folder's name in the reader's words, or "Suivis". */
@@ -265,7 +275,8 @@
     // A refresh over a failure is a retry: it starts on a new connection (`restartConnection`).
     if (store.error) client.session.restartConnection('a retry after a failure');
     await store.refreshFolders();
-    if (view) await openView(view);
+    const current = activeView(view, store.currentFolderId, store.query);
+    if (current) await openView(current);
   }
 
   function selectView(next: MailView) {
@@ -278,7 +289,39 @@
   function onQuery(nextSearch: string, nextFilter: MailListFilter) {
     search = nextSearch;
     filter = nextFilter;
-    if (view) void openView(view);
+    // The store's folder when this screen did not open the list itself (a chip did nothing then).
+    const current = activeView(view, store.currentFolderId, store.query);
+    if (current) void openView(current);
+  }
+
+  /** "Tout marquer comme lu": the whole folder listed, in one request; a failure is said. */
+  async function markAllRead() {
+    Log.d('MAIL-UI', 'mark all read');
+    try {
+      await store.markFolderRead();
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `mark all read failed (${kind})`);
+      showToast(mailErrorText(kind));
+    }
+  }
+
+  /**
+   * The Delete key (Backspace on a Mac) on a selected or open mail runs the SAME handler as the trash
+   * button, then opens the next mail. Wide layout only; ignored while a field has focus.
+   */
+  async function onDeleteKey(event: KeyboardEvent) {
+    if (!wide || composer || compose !== null || sheet || event.repeat) return;
+    const ids = deleteShortcutIds(event, { selected: store.selected, openId: conversationId });
+    if (ids.length === 0) return;
+    event.preventDefault();
+    Log.d('MAIL-UI', `delete key on ${ids.length}`);
+    const next = nextConversationId(
+      store.conversations.map((c) => c.id),
+      ids
+    );
+    await apply('trash', ids);
+    if (next && !store.conversations.some((c) => ids.includes(c.id))) onNavigate(next);
   }
 
   /** The actions that take a conversation out of the list it was opened from. */
@@ -329,8 +372,22 @@
     }
   }
 
+  /** The action that flips a row's read state: the SAME one the action bar presses. */
+  function readToggle(id: string): MailUiAction {
+    const row = store.conversations.find((c) => c.id === id);
+    return row && (row.unreadCount > 0 || row.flags.unread) ? 'read' : 'unread';
+  }
+
+  /** A swipe or a row-menu pick: the shared `apply`, never a second path. */
   function swiped(action: MailSwipeAction, id: string) {
-    void apply(action, [id]);
+    void apply(action === 'toggle_read' ? readToggle(id) : 'archive', [id]);
+  }
+
+  /** An entry of a row's menu, or the star of a row: `open`, or the shared `apply`. */
+  function rowAction(key: MailRowMenuKey, id: string) {
+    Log.d('MAIL-UI', `row action ${key}`);
+    if (key === 'open') onNavigate(id);
+    else void apply(key, [id]);
   }
 
   function openCompose(kind: 'new' | 'reply' | 'reply_all' | 'forward', original?: MailMessage) {
@@ -361,14 +418,6 @@
   async function signIn(mailbox: string, password: string, remember: boolean) {
     await client.session.signIn(mailbox, password, remember);
   }
-
-  /**
-   * The address the sign-in prefills: the mailbox whose password is asked again, else the account's
-   * own school address (MiConnect's claim), else none - the member types it (owner, 2026-11-29).
-   */
-  const prefill = $derived(
-    session.kind === 'needs_password' && session.account ? session.account : address
-  );
 
   /**
    * After the relay refused the account (4005): lot 1's re-run of the MiConnect sign-in, which
@@ -441,6 +490,8 @@
   );
 </script>
 
+<svelte:window onkeydown={(e) => void onDeleteKey(e)} />
+
 {#snippet folderColumn()}
   {#if account}
     <MailFolderList
@@ -465,7 +516,7 @@
       onMore={() => (sheet = { kind: 'more', ids: [...store.selected], flagged: false })}
     />
   {:else}
-    <header class="flex min-h-14 items-center gap-2 px-4 pt-2 pb-1">
+    <header class="flex items-center gap-2 {wide ? 'px-4 py-3' : 'min-h-14 px-3 pt-2 pb-1'}">
       {#if !wide}
         <Button
           variant="soft"
@@ -478,7 +529,9 @@
         </Button>
       {/if}
       <h1
-        class="font-display text-text-main min-w-0 flex-1 text-2xl font-semibold break-words"
+        class="text-text-main min-w-0 flex-1 {wide
+          ? 'text-base font-bold break-words'
+          : 'font-display text-2xl font-semibold break-words'}"
         data-mail-list-title
       >
         {listTitle}
@@ -560,9 +613,13 @@
     bind:search
     {filter}
     {onQuery}
+    onMarkAllRead={() => void markAllRead()}
+    canArchive={!inArchive}
+    onRowAction={rowAction}
     onOpen={(id) => onNavigate(id)}
     onSwipe={swiped}
     onRefresh={refresh}
+    onActivate={activate}
     fabClearance={!wide}
   />
 {/snippet}
@@ -582,24 +639,35 @@
   />
 {/snippet}
 
-<div class="bg-cn-surface relative flex h-full min-h-0 flex-col" data-mail-screen>
+<!-- WIDE: the columns are the chat's own cards (`.sidebar-panel`, `.chat-thread-panel`: 12px corner,
+     gutters, opaque fill) on the app's tinted ground, so this tab is not a flat white sheet beside
+     Discussions (owner, 2026-12-08). The phone keeps the full-bleed surface. -->
+<div
+  class="relative flex h-full min-h-0 flex-col {wide &&
+  (session.kind === 'ready' || store.deviceAccount)
+    ? ''
+    : 'bg-cn-surface'}"
+  data-mail-screen
+>
   {#if session.kind === 'ready' || store.deviceAccount}
     {#if wide}
-      <div class="flex min-h-0 flex-1 gap-3 p-3" data-mail-layout="wide">
-        <aside class="flex w-60 shrink-0 flex-col gap-2 overflow-y-auto">
+      <div class="flex min-h-0 flex-1" data-mail-layout="wide">
+        <aside class="sidebar-panel bg-cn-surface flex w-60 shrink-0 flex-col gap-2 p-2">
           <Button class="justify-start rounded-2xl" onclick={() => openCompose('new')}>
             <Pencil size={18} aria-hidden="true" />{m.mail_compose_open()}
           </Button>
-          {@render folderColumn()}
+          <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {@render folderColumn()}
+          </div>
         </aside>
         <section
-          class="bg-cn-surface-card border-cn-border flex min-h-0 w-96 shrink-0 flex-col overflow-hidden rounded-2xl border"
+          class="sidebar-panel bg-cn-surface flex w-96 shrink-0 flex-col"
           aria-label={m.mail_list_label()}
         >
           {@render listColumn()}
         </section>
         <section
-          class="bg-cn-surface-card border-cn-border flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border"
+          class="chat-thread-panel flex min-h-0 min-w-0 flex-1 flex-col"
           aria-label={m.mail_thread_label()}
         >
           {#if conversationId}
@@ -634,9 +702,21 @@
     >
       <Button variant="link" onclick={() => (signInAsked = true)}>{m.mail_signin_again()}</Button>
     </MailStatePanel>
+  {:else if session.kind === 'signed_out' && client.session.resumeOwed}
+    <!-- A reload with a remembered password: the resume decides, the form never flashes. -->
+    {#if store.error}
+      <MailStatePanel
+        Icon={Wrench}
+        tone="error"
+        title={mailErrorText(store.error.kind)}
+        onRetry={() => void client.warmUp()}
+      />
+    {:else}
+      <MailStatePanel Icon={Mail} title={m.mail_loading()} />
+    {/if}
   {:else if addressRead}
     <MailSignIn
-      address={prefill}
+      {address}
       reason={session.kind === 'needs_password' ? session.reason : null}
       onSignIn={signIn}
       onActivate={activate}
