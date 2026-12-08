@@ -32,3 +32,24 @@ export function mayRunServerAction(action: string): boolean {
   Log.d('needsConnection', `${action}: refused before the request, the server is not reachable`);
   return false;
 }
+
+/**
+ * A control disabled by the verdict must be able to lift it. While `needsConnectionNow()` is true
+ * only because the SERVER was judged unreachable (the device itself has a link), the withheld tap
+ * can no longer be the request that proves otherwise - so showing the gated control asks the
+ * connectivity module for one probe run through its existing single-flight API (no timer, no loop
+ * here). Call it from a component `$effect` that reads the blocked state; it re-runs only when that
+ * state flips.
+ *
+ * @param reason Short name of the asking control, for the log line.
+ */
+export function askProbeWhileBlocked(reason: string): void {
+  if (!needsConnectionNow()) return;
+  connectivity.requestReachabilityProbe(reason);
+}
+
+/** The "Retry" of `NeedsConnectionNote`: one explicit probe run, same API, same bounds. */
+export function retryReachability(): void {
+  Log.d('needsConnection', 'retry asked by the user');
+  connectivity.requestReachabilityProbe('retry tapped');
+}

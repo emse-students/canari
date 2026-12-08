@@ -176,9 +176,14 @@
   </div>
 
   {#snippet footer()}
-    <NeedsConnectionNote class="mb-2 text-right" />
+    <NeedsConnectionNote id="booking-needs-connection" class="mb-2 justify-end" />
     <div class="flex justify-end">
-      <Button requiresServer disabled={submitting} onclick={submit}>
+      <Button
+        requiresServer
+        aria-describedby="booking-needs-connection"
+        disabled={submitting}
+        onclick={submit}
+      >
         {m.bookings_block_action()}
       </Button>
     </div>

@@ -101,3 +101,59 @@ describe('NeedsConnectionNote', () => {
     expect(note.textContent!.trim().length).toBeGreaterThan(10);
   });
 });
+
+describe('a gated control can lift a wrong verdict (no deadlock)', () => {
+  /** A probe that answers: it lifts the verdict the way any successful request does. */
+  function answeringProbe() {
+    const probe = vi.fn(async () => {
+      await Promise.resolve();
+      connectivity.notifyServerReachable();
+      return true;
+    });
+    connectivity.setReachabilityProbe(probe);
+    return probe;
+  }
+  afterEach(() => connectivity.setReachabilityProbe(null));
+
+  it('a gated button shown on a stalled verdict asks one probe, and wakes when it answers', async () => {
+    const probe = answeringProbe();
+    connectivity.serverReachable = false;
+    const b = renderButton({ requiresServer: true });
+    expect(b.disabled).toBe(true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
+    await vi.waitFor(() => {
+      flushSync();
+      expect(b.disabled).toBe(false);
+    });
+  });
+
+  it('asks nothing when the device itself has no link (a probe cannot help)', () => {
+    const probe = answeringProbe();
+    connectivity.isOnline = false;
+    renderButton({ requiresServer: true });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('the note offers a Retry that joins or starts the run, and the control wakes on its answer', async () => {
+    connectivity.serverReachable = false;
+    const probe = vi.fn(async () => false);
+    connectivity.setReachabilityProbe(probe);
+    const t = renderNote();
+    const gated = renderButton({ requiresServer: true });
+    await vi.waitFor(() => expect(probe).toHaveBeenCalled());
+    expect(gated.disabled).toBe(true);
+    // The server answers from now on; the Retry is the explicit way to ask again.
+    probe.mockImplementation(async () => {
+      connectivity.notifyServerReachable();
+      return true;
+    });
+    (t.querySelector('[data-testid="needs-connection-retry"]') as HTMLButtonElement).click();
+    await vi.waitFor(
+      () => {
+        flushSync();
+        expect(gated.disabled).toBe(false);
+      },
+      { timeout: 6000 }
+    );
+  });
+});

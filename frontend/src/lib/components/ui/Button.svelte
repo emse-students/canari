@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
   import { m } from '$lib/paraglide/messages';
-  import { needsConnectionNow } from '$lib/utils/needsConnection';
+  import { askProbeWhileBlocked, needsConnectionNow } from '$lib/utils/needsConnection';
 
   /**
    * THE ONE BUTTON. Every button on a screen is this component, and `controlsGuard.test.ts` fails a
@@ -133,6 +133,10 @@
 
   const needsServerNow = $derived(requiresServer && needsConnectionNow());
   const inert = $derived(disabled || loading || needsServerNow);
+  // A control disabled by the verdict must be able to lift it: ask one probe when it is shown blocked.
+  $effect(() => {
+    if (needsServerNow) askProbeWhileBlocked('requiresServer button shown');
+  });
   const blockedTitle = $derived(needsServerNow ? m.needs_connection_note() : undefined);
 </script>
 

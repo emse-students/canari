@@ -191,12 +191,28 @@
           aria-checked={item.active}
           disabled={item.disabledReason !== undefined}
           title={item.disabledReason}
+          aria-describedby={item.disabledReason === undefined
+            ? undefined
+            : `glass-menu-reason-${item.id}`}
           class="hover:bg-accent/10 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 {item.active
             ? 'text-accent-text'
             : 'text-text-main'}"
         >
           <ItemIcon size={18} strokeWidth={2.25} aria-hidden="true" class="shrink-0" />
-          {item.label}
+          {#if item.disabledReason === undefined}
+            {item.label}
+          {:else}
+            <span class="flex min-w-0 flex-col">
+              {item.label}
+              <span
+                id="glass-menu-reason-{item.id}"
+                data-testid="glass-menu-reason"
+                class="text-text-muted text-xs font-normal"
+              >
+                {item.disabledReason}
+              </span>
+            </span>
+          {/if}
         </button>
       {/each}
     </div>

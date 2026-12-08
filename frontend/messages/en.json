@@ -5446,6 +5446,7 @@
   "offline_banner_desc": "You can read your conversations. Your messages will be sent once the connection is back; in a channel, photos and videos wait for the connection.",
   "offline_banner_reconnecting": "Syncing…",
   "needs_connection_note": "This needs a connection: it will be available once you are back online.",
+  "needs_connection_retry": "Retry",
   "connection_back_label": "Connection restored.",
   "slow_indicator_label": "Slow connection. Your messages are still sent; loading may take longer than usual.",
   "link_label_home": "Home",

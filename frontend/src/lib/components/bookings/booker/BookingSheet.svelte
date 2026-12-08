@@ -496,14 +496,19 @@
   </div>
 
   {#snippet footer()}
-    <NeedsConnectionNote class="mb-2 text-right" />
+    <NeedsConnectionNote id="booking-needs-connection" class="mb-2 justify-end" />
     <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
       {#if onBlockInstead}
         <Button variant="secondary" onclick={onBlockInstead}>
           {m.bookings_block_action()}
         </Button>
       {/if}
-      <Button requiresServer disabled={submitting || uploading} onclick={submit}>
+      <Button
+        requiresServer
+        aria-describedby="booking-needs-connection"
+        disabled={submitting || uploading}
+        onclick={submit}
+      >
         {editing ? m.bookings_edit_submit() : m.bookings_sheet_submit()}
       </Button>
     </div>

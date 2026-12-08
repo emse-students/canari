@@ -818,10 +818,11 @@
       }}
     />
 
-    <NeedsConnectionNote />
+    <NeedsConnectionNote id="group-invite-needs-connection" />
     <Button
       class="mt-2 w-full"
       requiresServer
+      aria-describedby="group-invite-needs-connection"
       onclick={handleInviteMembers}
       disabled={newMembers.length === 0}
     >
