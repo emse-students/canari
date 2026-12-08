@@ -24,6 +24,8 @@ import { BioErasureController } from './bio-erasure.controller';
 import { BioErasureService } from './bio-erasure.service';
 import { BioErasureNoticeService } from './bio-erasure-notice.service';
 import { BioErasureRetentionService } from './bio-erasure-retention.service';
+import { MiconnectProfileSyncService } from './miconnect-profile-sync.service';
+import { MiconnectAccountClient } from './miconnect-account.client';
 import { AccountErasureModule } from '../account-erasure/account-erasure.module';
 import { SessionsModule } from '../auth/sessions.module';
 import { PlatformModule } from '../platform/platform.module';
@@ -56,6 +58,8 @@ import { PlatformModule } from '../platform/platform.module';
     AlumniMergeSiteJobsService,
     BioErasureService,
     BioErasureRetentionService,
+    MiconnectProfileSyncService,
+    MiconnectAccountClient,
     BioErasureNoticeService,
   ],
   controllers: [
