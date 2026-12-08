@@ -34,7 +34,7 @@ import {
   resolveUserDisplayName,
 } from '$lib/utils/users/displayName';
 import { foldForSearch } from '$lib/utils/textFold';
-import { unnamedGroupLabelOf } from './groupTreeMembers';
+import { isStaleMemberName, unnamedGroupLabelOf } from './groupTreeMembers';
 import { nameRankFields, type NameRank } from './groupName';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { mergeMessagePage } from './messageMerge';
@@ -841,6 +841,12 @@ export function resolveConversationListPresentation(
     metaName?: string;
     /** Previously resolved label to keep across reloads. */
     fallbackDisplayName?: string;
+    /**
+     * When a frame of the group dated its name (`Conversation.nameAt`). REQUIRED, so a caller that
+     * forgets it fails to compile (it once dropped a dated name in the header): `null` means the
+     * stored name is undated and may be a member's name an older build wrote, never shown.
+     */
+    nameAt: number | null;
   },
   userId: string
 ): ConversationListPresentation {
@@ -906,8 +912,23 @@ export function resolveConversationListPresentation(
     };
   }
 
-  for (const candidate of [input.name, input.fallbackDisplayName, metaName]) {
+  // ONLY STORED NAMES CAN BE STALE: `fallbackDisplayName` is a label already resolved by this code,
+  // not a name read off a row, so it is never filtered.
+  for (const [candidate, stored] of [
+    [input.name, true],
+    [input.fallbackDisplayName, false],
+    [metaName, true],
+  ] as const) {
     const trimmed = candidate?.trim();
+    if (
+      trimmed &&
+      stored &&
+      input.nameAt === null &&
+      !isChannelConversationId(input.id) &&
+      isStaleMemberName(input.id, trimmed)
+    ) {
+      continue;
+    }
     if (trimmed && !isRawId(trimmed) && !isCanonicalDirectKey(trimmed)) {
       return {
         conversationType: 'group',
@@ -918,6 +939,7 @@ export function resolveConversationListPresentation(
     }
   }
 
+  // `fb` is the row's STORED name (never the resolved `fallbackDisplayName`), so the stale test applies.
   const fb = input.name.trim();
   // A GROUP WITH NO NAME IS DRAWN BY ITS MEMBERS' FIRST NAMES (owner, 2026-11-17), read from this
   // device's own copy of the tree and its own name cache - nothing is stored or sent, and the label
@@ -932,7 +954,11 @@ export function resolveConversationListPresentation(
     // placeholder no longer invents it: a raw id is not a name, and saying "Groupe" is the honest
     // answer while the tree is unread or holds nobody else. Through Paraglide because it reaches a
     // reader's screen - a `.ts` util is not an exemption, it is just where nothing reminds you.
-    displayName: membersLabel ?? (fb && !isRawId(fb) ? fb : m.conversation_unnamed_group()),
+    displayName:
+      membersLabel ??
+      (fb && !isRawId(fb) && !(input.nameAt === null && isStaleMemberName(input.id, fb))
+        ? fb
+        : m.conversation_unnamed_group()),
     displayNameResolved: true,
     // TRUE WHETHER OR NOT THE TREE IS READ YET: the flag says "this group has no name of its own",
     // never "its label already exists" - a row built before the read (a held list, a search hit)
@@ -1458,6 +1484,7 @@ export function resolveStoredConversationPresentation(
       conversationType: row.conversationType,
       directPeerId: row.directPeerId,
       metaName: meta.name,
+      nameAt: meta.nameAt ?? null,
     },
     userId
   );
