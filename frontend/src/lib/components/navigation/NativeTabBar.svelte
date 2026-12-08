@@ -26,6 +26,7 @@
   import { classColorHex, lucideIconPng, TAB_ICON_CLASSES } from '$lib/mobile/nativeTabIcons';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import { Log } from '$lib/utils/Log';
+  import { bottomReserveValue } from '$lib/components/navigation/bottomReserve';
   import { registerGuideRegion } from '$lib/guidance/guideAnchors.svelte';
   import { modalWebLayer } from '$lib/navigation/nativeTabBarState.svelte';
   import { invokeSequenced } from '$lib/services/systemComponentsCommands';
@@ -219,7 +220,7 @@
     const { bottom } = await getTabBarInsets();
     insetPx = bottom;
     nativeTabBar.inset = bottom;
-    document.documentElement.style.setProperty('--bottom-nav-reserve', `${bottom}px`);
+    document.documentElement.style.setProperty('--bottom-nav-reserve', bottomReserveValue(bottom));
     Log.d('NativeTabBar', `bottom inset ${bottom}px`);
   }
 

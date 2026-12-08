@@ -523,9 +523,11 @@ describe('NativeTabBar', () => {
     }
   });
 
-  it('reserves the space the plugin measures, not the web bar’s --bottom-nav-height', async () => {
+  it('reserves the space the plugin measures, floored at the web bar’s reserve', async () => {
     await mountBar({ visible: true });
-    expect(document.documentElement.style.getPropertyValue('--bottom-nav-reserve')).toBe('83px');
+    expect(document.documentElement.style.getPropertyValue('--bottom-nav-reserve')).toBe(
+      'max(83px, var(--bottom-nav-height) + 1px + var(--safe-area-inset-bottom, 0px))'
+    );
   });
 
   it('publishes the band as state too, so a floating panel ends above the bar (iPhone 12, 2026-11-16)', async () => {
