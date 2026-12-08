@@ -7950,6 +7950,8 @@
   "search_source_list_short": "Filtré ici",
   "search_source_server_short": "Serveur Canari",
   "search_discussions_reading": "Lecture des messages de l'appareil…",
+  "chat_list_search_placeholder": "Rechercher une discussion ou un message…",
+  "chat_list_search_everywhere": "Chercher « {query} » partout",
   "search_section_failed": "Cette section n'a pas pu répondre.",
   "search_section_empty": "Aucun résultat dans cette section.",
   "search_no_results": "Aucun résultat pour « {query} ».",

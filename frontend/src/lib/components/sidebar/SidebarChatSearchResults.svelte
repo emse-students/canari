@@ -1,0 +1,57 @@
+<script lang="ts">
+  /**
+   * THE RESULTS OF THE CHAT LIST'S FILTER FIELD, drawn in place of the conversation tiles while
+   * words are typed: conversation names first, then message contents (the order the shared
+   * Discussions provider answers in). A row is the universal search's own `SearchHitRow`.
+   */
+  import { MessageSquare, Search } from '@lucide/svelte';
+  import { resolve } from '$app/paths';
+  import { m } from '$lib/paraglide/messages';
+  import SearchHitRow from '$lib/components/search/SearchHitRow.svelte';
+  import type { ChatListSearch } from '$lib/search/chatListSearch.svelte';
+
+  interface Props {
+    search: ChatListSearch;
+    /** Called once a result was followed (the drawer closes behind it). */
+    onFollowed?: () => void;
+  }
+
+  let { search, onFollowed }: Props = $props();
+</script>
+
+<div data-chat-search-results>
+  {#if search.failed}
+    <p class="text-text-muted px-4 py-8 text-center text-sm">{m.search_section_failed()}</p>
+  {:else if search.hits.length === 0 && !search.partial}
+    <p class="text-text-muted px-4 py-8 text-center text-sm font-medium">
+      {m.search_no_results({ query: search.query.trim() })}
+    </p>
+  {:else}
+    <ul class="flex flex-col gap-0.5">
+      {#each search.hits as hit (hit.key)}
+        <SearchHitRow {hit} icon={MessageSquare} {onFollowed} />
+      {/each}
+    </ul>
+    {#if search.partial}
+      <p class="text-text-muted px-4 py-3 text-center text-xs" aria-live="polite">
+        {m.search_discussions_reading()}
+      </p>
+    {/if}
+  {/if}
+  <!-- The last row of every answer, even an empty one: the same words in the whole app. -->
+  <a
+    href={resolve(`/posts?q=${encodeURIComponent(search.query.trim())}`)}
+    onclick={() => onFollowed?.()}
+    class="hover:bg-cn-surface-alt text-text-main mt-1 flex min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-sm font-semibold"
+    data-chat-search-everywhere
+  >
+    <span
+      class="bg-cn-surface-alt flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+    >
+      <Search size={18} />
+    </span>
+    <span class="min-w-0 truncate"
+      >{m.chat_list_search_everywhere({ query: search.query.trim() })}</span
+    >
+  </a>
+</div>
