@@ -37,7 +37,12 @@
     windowReadVerdict,
   } from '$lib/utils/windowAttention.svelte';
   import { Log } from '$lib/utils/Log';
-  import { readMarkTarget, watermarkFor, withOwnReadAdvanced } from '$lib/utils/chat/readState';
+  import {
+    readMarkTarget,
+    watermarkFor,
+    withOwnReadAdvanced,
+    withUndatedRowsRead,
+  } from '$lib/utils/chat/readState';
   import { serverTimeSeen } from '$lib/utils/chat/serverClock';
   import { createReadMarkDebounce } from '$lib/utils/chat/readMarkDebounce';
   import { createOpenedConversationDismissal } from '$lib/utils/chat/openedConversationDismissal';
@@ -935,6 +940,24 @@
         // the next run of this effect retries it. Off Android there is nothing to hand over.
         if (!queued) openedDismissal.unspend(currentSelection);
       });
+    }
+    // A ROW WITH NO SERVER TIME is bounded out of the mark above (`serverMarkCeiling`), so reading it
+    // is recorded LOCALLY instead (`withUndatedRowsRead`), BEFORE the `target <= held` return: that
+    // return is exactly the stranded case. Never for an idle window, which reads nothing.
+    if (!isSelectedChannel && verdict !== 'idle') {
+      const covered = withUndatedRowsRead(convo, meNorm, serverTimeSeen(session.userId));
+      if (covered !== convo) {
+        Log.d(
+          'READ',
+          `${currentSelection.slice(0, 12)} read: undated foreign row(s) covered locally up to ` +
+            `${covered.localReadSeed}, unread ${convo.unreadCount ?? 0} -> ${covered.unreadCount ?? 0}`
+        );
+        untrack(() => {
+          if (!convs.conversations.has(currentSelection)) return;
+          convs.conversations.set(currentSelection, covered);
+          void convs.saveConversation(currentSelection, convCtx());
+        });
+      }
     }
     if (target <= held) return;
     // NOBODY AT THE WINDOW, NO READ (owner, 2026-11-11). A window left in front stays visible and

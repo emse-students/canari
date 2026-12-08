@@ -8140,10 +8140,23 @@ frame, `pm.serverTimestamp` for a batch) and the upgrade writes `frame ?? row`. 
 without it). The boot census now lists the short ids of the conversations that carry a badge, so the next
 report names its conversation.
 
-**Not fixed, owed:** rows already stored undated
-([backlog](../../backlog.d/a-direct-badge-stranded-by-an-undated-preview-needs-a-repair.md)). Meanwhile a
-newer DATED row in that conversation (the peer's next message, or one the reader sends) lets the next open
-cover it. The Android entry is not affected (its cache entry carries the server time).
+**The repair of a row already stored undated (2026-12-07).** Nothing durable can tell a stranded undated
+row that was read from one that was not (the marks are identical either way), so the repair rides the
+NEXT reading: `withUndatedRowsRead` (readState.ts) raises the count-only `localReadSeed` to the newest
+counted foreign row that has no server time, and the open conversation's effect (MainChatPage) persists it
+before its `target <= held` return, which is exactly the stranded case. The next boot derives 0.
+Chosen over the alternatives because:
+- the mark and `serverMarkCeiling` are untouched: the mark is sent, merged by `max` and trusted by every
+  device, so it stays bounded by dated rows only;
+- dating the row from `serverLastMessageAt` was refused: it cannot be told apart from a NEWER frame not yet
+  received, and the mark would then cover a message before it arrives;
+- the seed is local (never a mark, never sent), set only by a real reading (not an idle window) of rows this
+  device HOLDS, and only for a row whose author-clock key the server has already reached (`serverTimeSeen`);
+  a later message has a server time above that, so a genuinely unseen message still counts.
+Residual: a row whose key is above everything the server has said (a fast author clock) is left counted and
+waits for a dated row, as before. Pinned by `readState.test.ts` and `restoreUnreadCount.test.ts` (the
+stranded row derives 0 after the reading, a newer unseen message still counts, and the census's `badged:`
+list). The Android entry was never affected (its cache entry carries the server time).
 
 ### A DM's unread count is derived from its read point at every load (2026-11-11)
 

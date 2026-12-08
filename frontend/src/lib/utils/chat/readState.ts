@@ -455,6 +455,69 @@ export function withOwnReadAdvanced<
 }
 
 /**
+ * THE REPAIR OF A BADGE STRANDED BY AN UNDATED ROW (2026-12-07): reading an open DM or group covers
+ * the foreign rows it holds that carry NO server time, LOCALLY, by raising the count-only
+ * `localReadSeed` to the newest of them.
+ *
+ * WHY NOT THE MARK. {@link serverMarkCeiling} bounds the server-clock mark by the newest DATED row
+ * held, so a foreign row with no server time (an iOS push preview stored before its frame dated it)
+ * newer than every dated row can never be marked read, and `derivedUnreadCount` re-counts it at every
+ * boot. The ceiling is right and stays: the mark is sent, merged as `max` and read by every device,
+ * so it must never be a clock the author chose.
+ *
+ * WHY THE SEED IS SAFE ENOUGH. It is local (never a mark, never sent, never in a bundle), read by the
+ * count alone, and raised only here - on a real reading (the caller refuses an idle window) of rows
+ * this device HOLDS. The row's key is its author's clock, so it is accepted only when the server has
+ * already said a time at or above it (`serverSeen`): a key the server has not reached (a fast author
+ * clock) covers nothing, and the row waits for a dated row. A later message has a server time above
+ * `serverSeen`, hence above the seed: a genuinely unseen message still counts.
+ *
+ * WHAT IT DOES NOT PROMISE, STATED. A message that arrives LATE with a server time BELOW the seed
+ * (the row's author clock 2000, its real server time 3000, a catch-up message dated 2500 arriving
+ * after the reading) is covered, not counted. Bounding the key by the newest DATED foreign row held
+ * would remove that, but also the repair: a stranded row is by definition newer than every dated row.
+ * The existing mark has the same property, by construction: a mark is a watermark, and every row at
+ * or below it is read, whenever it arrives (`readState.test.ts`, "a watermark covers a row that
+ * arrives later below it"). The seed adds no weaker guarantee than the mark gives.
+ *
+ * @returns `convo` itself when no counted undated foreign row qualifies (the common case), else the
+ *          row with the raised seed and the count recounted (it only ever falls, like
+ *          {@link withOwnReadAdvanced}).
+ */
+export function withUndatedRowsRead<
+  C extends {
+    messages: Array<
+      Pick<ChatMessage, 'isOwn' | 'isSystem' | 'senderId' | 'timestamp' | 'serverTimestamp'>
+    >;
+    readWatermarks?: ReadWatermarks;
+    serverReadWatermarks?: ReadWatermarks;
+    localReadSeed?: number | null;
+    unreadCount?: number;
+  },
+>(convo: C, userId: string, serverSeen: number): C {
+  if (serverSeen <= 0) return convo;
+  const point = countingReadPoint(convo, userId);
+  let cover = 0;
+  for (const msg of convo.messages) {
+    const dated = typeof msg.serverTimestamp === 'number' && Number.isFinite(msg.serverTimestamp);
+    if (dated || !isUnreadForUser(msg, point.stamped, point.server)) continue;
+    const key = readOrderKey(msg);
+    if (key <= serverSeen && key > cover) cover = key;
+  }
+  if (cover <= 0) return convo;
+  const next = {
+    ...convo,
+    localReadSeed: Math.max(cover, parseLocalReadSeed(convo.localReadSeed) ?? 0),
+  };
+  const after = countingReadPoint(next, userId);
+  const count = Math.min(
+    convo.unreadCount ?? 0,
+    countUnreadForUser(convo.messages, after.stamped, after.server)
+  );
+  return { ...next, unreadCount: count };
+}
+
+/**
  * Which map a mark belongs to: `server` is compared against the server's time of a row, `stamped`
  * against the row's own `timestamp`. See the top of this file.
  */
