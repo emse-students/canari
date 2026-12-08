@@ -25,7 +25,7 @@ describe('ChannelService - unread counts', () => {
     channels: object[],
     rows: { channelId: string; n: string }[],
     members: object[] = [member],
-    lastRows: { channelId: string; at: string }[] = []
+    lastRows: { channelId: string; at: string; messageId?: string }[] = []
   ) {
     const memberRepo = { find: jest.fn().mockResolvedValue(members) };
     const channelRepo = { find: jest.fn().mockResolvedValue(channels) };
