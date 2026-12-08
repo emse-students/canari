@@ -136,3 +136,10 @@ describe('ProfileSummaryLine', () => {
     );
   });
 });
+
+describe('ProfileHeader action row never lets two buttons overlap', () => {
+  it('wraps its buttons when the row is too narrow, instead of squeezing their labels together', () => {
+    const el = render();
+    expect(el.querySelector('[data-profile-actions]')!.className).toContain('flex-wrap');
+  });
+});

@@ -44,8 +44,9 @@ export interface LydiaFluxMeasure {
   refundedCents: number;
   refundCount: number;
   fluxCents: number;
-  excludedCents: number;
-  excludedCount: number;
+  /** Of the payments, those on a historical account: counted, informational. */
+  historicalCents: number;
+  historicalCount: number;
   untraceableCents: number;
   untraceableCount: number;
   /** The same, per association (or list), sorted by flux descending; the totals are their sums. */
@@ -61,8 +62,9 @@ interface LydiaFluxShareFields {
   refundedCents: number;
   refundCount: number;
   fluxCents: number;
-  excludedCents: number;
-  excludedCount: number;
+  /** Of the payments, those on a historical account: counted, informational. */
+  historicalCents: number;
+  historicalCount: number;
   untraceableCents: number;
   untraceableCount: number;
 }

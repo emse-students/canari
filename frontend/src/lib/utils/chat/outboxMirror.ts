@@ -34,6 +34,7 @@
  * at login AND whenever the page returns to the front (`OutboxController.adoptNativeEntries`), so the
  * ordinary flusher owns it from then on. It is the symmetric twin of `reconcileOutboxSent`.
  */
+import { invoke } from '@tauri-apps/api/core';
 
 import type { IStorage, OutboxEntry, StoredMessage } from '$lib/db';
 import type { NativeRefusal } from '$lib/db/types';
@@ -205,7 +206,6 @@ export function syncOutboxMirror(entries: OutboxEntry[]): Promise<boolean> {
   const held = [...entries.map((e) => e.id), ...settled];
   const write = mirrorWrites.then(async () => {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       const unreadable = await invoke<number>('store_outbox_mirror', { entries: mirror, held });
       for (const id of settled) sentNativeLines.delete(id);
       reportUnreadableLines(unreadable, 'mirror write');
@@ -253,7 +253,6 @@ export async function reconcileOutboxSent(
   if (!isTauriRuntime()) return;
   let lines: string[];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     lines = await invoke<string[]>('read_and_clear_outbox_sent');
   } catch (e) {
     appendLog(`[OUTBOX_MIRROR] outbox_sent read failed: ${String(e)}`);
@@ -473,7 +472,6 @@ export async function adoptOrphanedMirrorEntries(
   const stillWaiting = new Map<string, string>();
   let mirror: OutboxMirrorEntry[];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     // The read FOLDS first: the native journal and every file moved aside unreadable are taken into
     // the mirror before it is read, and what still cannot be read is counted (`outbox_mirror.rs`).
     const read = await invoke<{ entries: OutboxMirrorEntry[]; unreadable: number }>(

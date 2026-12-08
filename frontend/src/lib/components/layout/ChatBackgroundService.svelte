@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -2458,11 +2459,9 @@
      */
     const invokeNative = (cmd: string): void => {
       if (!isTauriRuntime()) return;
-      void import('@tauri-apps/api/core')
-        .then(({ invoke }) => invoke(cmd))
-        .catch((e: unknown) => {
-          console.error(`[MLS] native ${cmd} failed:`, e);
-        });
+      void invoke(cmd).catch((e: unknown) => {
+        console.error(`[MLS] native ${cmd} failed:`, e);
+      });
     };
 
     // Foreground heartbeat (Android + iOS): keeps the native guard fresh while the app is visible so

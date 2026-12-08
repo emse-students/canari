@@ -644,6 +644,34 @@ describe('CallsService', () => {
     expect(afterClear).toEqual({ active: false });
   });
 
+  it('does not believe a presence whose call has no live room binding, and clears it', async () => {
+    await service.reportCallPresence('user-1', 'device-a', {
+      active: true,
+      callId: 'call-gone',
+      groupId: 'group-1',
+    });
+    expect(redisStore.has('call:user_active:user-1')).toBe(true);
+
+    expect(await service.getSiblingCallStatus('user-1', 'device-b')).toEqual({ active: false });
+    expect(redisStore.has('call:user_active:user-1')).toBe(false);
+  });
+
+  it('does not believe a presence that names no call at all', async () => {
+    await service.reportCallPresence('user-1', 'device-a', { active: true });
+    expect(await service.getSiblingCallStatus('user-1', 'device-b')).toEqual({ active: false });
+    expect(redisStore.has('call:user_active:user-1')).toBe(false);
+  });
+
+  it('keeps a presence while its call binding lives', async () => {
+    await service.reportCallPresence('user-1', 'device-a', {
+      active: true,
+      callId: 'call-1',
+      groupId: 'group-1',
+    });
+    expect((await service.getSiblingCallStatus('user-1', 'device-b')).active).toBe(true);
+    expect(redisStore.has('call:user_active:user-1')).toBe(true);
+  });
+
   describe('ring fan-out (WP-XP-5)', () => {
     beforeEach(() => {
       groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'caller' });

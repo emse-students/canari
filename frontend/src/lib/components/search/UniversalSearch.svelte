@@ -169,6 +169,27 @@
     ensureSearch().setQuery(words);
   }
 
+  /**
+   * Svelte action: calls `onReach` each time the node ENTERS the viewport. Placed at the end of a
+   * focused section, it resumes the section's scan when the reader scrolls to the end ("afficher au
+   * fur et a mesure", owner, 2026-12-08). An IntersectionObserver, never a scroll position or a
+   * timer; none in this engine is logged and the "Afficher plus" button still works.
+   */
+  function reachEnd(node: HTMLElement, onReach: () => void) {
+    if (typeof IntersectionObserver === 'undefined') {
+      console.warn('[SEARCH] no IntersectionObserver - only the "show more" button reads on');
+      return {};
+    }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        console.debug('[SEARCH] the end of the section is on screen - reading on');
+        onReach();
+      }
+    });
+    io.observe(node);
+    return { destroy: () => io.disconnect() };
+  }
+
   function hitElements(): HTMLElement[] {
     return resultsEl ? [...resultsEl.querySelectorAll<HTMLElement>('[data-search-hit]')] : [];
   }
@@ -407,7 +428,13 @@
           </p>
         {/if}
 
-        {#if search.focus === null && (state.total > state.hits.length || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
+        {#if id === 'discussions' && state.complete && !state.partial && state.hits.length > 0}
+          <p class="text-text-muted px-2 py-1 text-xs" data-search-complete>
+            {m.search_discussions_all_read()}
+          </p>
+        {/if}
+
+        {#if search.focus === null && (state.total > state.hits.length || state.more || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
           <div class="mt-1 px-2">
             <Button
               variant="link"
@@ -415,17 +442,18 @@
               data-search-show-all={id}
               onclick={() => search?.setFocus(id)}
             >
-              {UNCOUNTED.has(id)
+              {UNCOUNTED.has(id) || state.more
                 ? m.search_show_all()
                 : m.search_show_all_count({ count: state.total })}
             </Button>
           </div>
-        {:else if search.focus === id && (state.total > state.hits.length || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
+        {:else if search.focus === id && (state.total > state.hits.length || state.more || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
           <div class="mt-1 px-2">
             <Button variant="secondary" size="compact" onclick={() => search?.showMore(id)}>
               {m.search_show_more()}
             </Button>
           </div>
+          <div data-search-end use:reachEnd={() => search?.showMore(id)}></div>
         {/if}
         {#if id === 'people' && search.focus === 'people'}
           <div class="mt-1 px-2">

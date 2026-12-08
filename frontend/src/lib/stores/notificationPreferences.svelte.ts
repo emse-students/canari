@@ -78,6 +78,12 @@ const channelKey = (id: string): string => id.replace(/^channel_/, '');
 let loaded = $state(false);
 /** Where the set in memory comes from - see {@link PreferencesSource}. */
 let source = $state<PreferencesSource>('default');
+/**
+ * Whether the LAST read of the set failed, and nothing has answered since. State, not a return value:
+ * a screen that kept the failure of one `load()` call kept its banner after the lifted latch read the
+ * set fine, and a read dropped by a sign-out was told apart from a failure by nobody.
+ */
+let readFailed = $state(false);
 /** The one read in flight: every caller that asks while it runs shares its answer. */
 let loadInFlight: Promise<boolean> | null = null;
 /** Names the read {@link loadInFlight} holds, so only that read clears it when it settles. */
@@ -294,6 +300,7 @@ export const notificationPreferences = {
     account = userId;
     offline = options.offline;
     loaded = false;
+    readFailed = false;
     // Defensive: `reset` already emptied it, and a salon level is read again per session anyway.
     channelLevels = {};
     channelReads.clear();
@@ -319,6 +326,8 @@ export const notificationPreferences = {
     }
     offline = false;
     clearLatch();
+    // A read has started: the last failure is no longer the current word (no banner while it runs).
+    readFailed = false;
     const started = generation;
     const seq = ++loadSeq;
     // Started on the next microtask, so `loadInFlight` is set before the read can settle - even when
@@ -332,11 +341,13 @@ export const notificationPreferences = {
         }
         apply(snapshot);
         loaded = true;
+        readFailed = false;
         source = 'answered';
         persist();
         return true;
       } catch (e) {
         if (started !== generation) return false;
+        readFailed = true;
         console.warn(
           `[NOTIF_PREF] the settings read failed - deciding on the ${source} set, no read again until connectivity returns or the app comes back on screen`,
           e
@@ -349,6 +360,11 @@ export const notificationPreferences = {
     });
     loadInFlight = read;
     return read;
+  },
+
+  /** True when the last read of the set failed and no read has answered since (the settings banner). */
+  get readFailed(): boolean {
+    return readFailed;
   },
 
   /** Where the set in memory comes from (see {@link PreferencesSource}). */
@@ -598,6 +614,7 @@ export const notificationPreferences = {
     channelReads.clear();
     channelReadFailed.clear();
     loaded = false;
+    readFailed = false;
     loadInFlight = null;
     generation++;
   },

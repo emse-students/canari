@@ -2,11 +2,8 @@
   import { onMount } from 'svelte';
   import { Trash2, LoaderCircle } from '@lucide/svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
-  import {
-    getDeviceStorageUsage,
-    clearMediaCache,
-    formatStorageBytes,
-  } from '$lib/utils/deviceStorage';
+  import { getDeviceStorageUsage, clearMediaCache } from '$lib/utils/deviceStorage';
+  import { formatFileSize } from '$lib/utils/fileSize';
   import type { DeviceStorageUsage } from '$lib/utils/deviceStorage';
   import { m } from '$lib/paraglide/messages';
   import Select from '$lib/components/ui/Select.svelte';
@@ -91,23 +88,21 @@
     <div class="space-y-3">
       <div class="flex items-center justify-between text-sm">
         <span class="text-text-muted">{m.settings_storage_media_cache_label()}</span>
-        <span class="text-text-main font-bold">{formatStorageBytes(usage.mediaCacheBytes)}</span>
+        <span class="text-text-main font-bold">{formatFileSize(usage.mediaCacheBytes)}</span>
       </div>
       <div class="flex items-center justify-between text-sm">
         <span class="text-text-muted">{m.settings_storage_messages_label()}</span>
-        <span class="text-text-main font-bold">{formatStorageBytes(usage.messagesBytes)}</span>
+        <span class="text-text-main font-bold">{formatFileSize(usage.messagesBytes)}</span>
       </div>
       {#if usage.encryptionStateBytes !== null}
         <div class="flex items-center justify-between text-sm">
           <span class="text-text-muted">{m.settings_storage_encryption_label()}</span>
-          <span class="text-text-main font-bold"
-            >{formatStorageBytes(usage.encryptionStateBytes)}</span
-          >
+          <span class="text-text-main font-bold">{formatFileSize(usage.encryptionStateBytes)}</span>
         </div>
       {/if}
       <div class="border-cn-border flex items-center justify-between border-t pt-3 text-sm">
         <span class="text-text-main font-bold">{m.settings_storage_total_label()}</span>
-        <span class="text-text-main font-bold">{formatStorageBytes(usage.totalBytes)}</span>
+        <span class="text-text-main font-bold">{formatFileSize(usage.totalBytes)}</span>
       </div>
     </div>
 

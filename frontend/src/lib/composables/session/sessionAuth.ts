@@ -5,6 +5,7 @@
  * Each function receives `ctx: SessionContext` instead of the closure,
  * and `cb: ChatSessionCallbacks` to interact with conversations / UI.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
@@ -2529,7 +2530,6 @@ export async function loginImpl(
           cb.log('[PUSH] Push token registration complete.');
           if (!isTauriRuntime()) return;
           try {
-            const { invoke } = await import('@tauri-apps/api/core');
             const health = await invoke<{ ok: boolean; reason?: string }>(
               'check_push_secret_health'
             );

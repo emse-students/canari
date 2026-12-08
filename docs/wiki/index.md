@@ -172,6 +172,7 @@
 ### Development & operations
 
 - [Durable rules](durable-rules.md) - the constraints, grouped by area, each linked to the page carrying its reasoning
+- [Build warnings](build-warnings.md) - the build prints ZERO warnings: the dynamic-import policy, the Tauri core import style, the chunk-size limit and why lines print twice
 - [Plan](plan.md) - every open backlog entry under the version it is planned for, GENERATED in every checkout from each entry's `target:` line and never committed (generated: `bun tools/backlog-plan/plan.mjs`); the readings owed are its checklist
 - [Roadmap](roadmap.md) - how the plan is ordered, the dated commitments, and the log of every replanning and milestone
 - [Backlog](backlog.md) - the rules every entry follows, and the table of what only the user can do
