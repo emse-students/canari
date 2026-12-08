@@ -2212,7 +2212,7 @@ export class CallService {
       groupId: active ? (this.currentGroupId ?? undefined) : undefined,
     }).catch((e: unknown) => {
       // A presence write that never landed is what leaves a sibling believing this device is in a call.
-      const message = e instanceof Error ? e.message : String(e);
+      const message = String(e);
       appendLog(`[Call] WARN call presence (active=${active}) not published - ${message}`);
       Log.w('CallService', `call presence (active=${active}) not published: ${message}`);
     });
