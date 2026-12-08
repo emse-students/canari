@@ -203,6 +203,60 @@ describe('ChannelService - unread counts', () => {
     expect(sql).toMatch(/m\.metadata ->> 'mentionsEveryone' = 'true'/);
   });
 
+  // THE SEND'S LOCK ORDER AND FRESH READ (review of 2026-12-08): the salon row is share-locked FIRST
+  // (the row an access edit locks first), the members after it in id order, and readability is
+  // judged on the FRESH row, never on the copy loaded before the transaction.
+  describe('namedReaders', () => {
+    type Probe = (
+      tx: unknown,
+      channel: object,
+      senderId: string,
+      input: { mentionedUserIds?: unknown[] }
+    ) => Promise<string[]>;
+
+    function run(fresh: object | null, memberRows: { userId: string }[]) {
+      const order: string[] = [];
+      const tx = {
+        getRepository: () => ({
+          findOne: jest.fn(async (opts: { lock?: { mode: string } }) => {
+            order.push(`channel:${opts.lock?.mode}`);
+            return fresh;
+          }),
+        }),
+        query: jest.fn(async (sql: string) => {
+          order.push(`members:${/ORDER BY id FOR SHARE/.test(sql) ? 'ordered-share' : 'other'}`);
+          return memberRows;
+        }),
+      };
+      const { service } = makeService([], []);
+      const call = (service as unknown as { namedReaders: Probe }).namedReaders.bind(service);
+      const stale = { id: 'c1', workspaceId: 'ws', isPrivate: true, allowedUsers: ['a', 'b'] };
+      return { order, result: call(tx, stale, 'sender', { mentionedUserIds: ['a', 'b'] }) };
+    }
+
+    it('locks the salon row before the members, in id order', async () => {
+      const { order, result } = run(
+        { id: 'c1', workspaceId: 'ws', isPrivate: true, allowedUsers: ['a', 'b'] },
+        [{ userId: 'a' }, { userId: 'b' }]
+      );
+      await expect(result).resolves.toEqual(['a', 'b']);
+      expect(order).toEqual(['channel:pessimistic_read', 'members:ordered-share']);
+    });
+
+    it('drops a name the FRESH row no longer allows, whatever the stale copy says', async () => {
+      const { result } = run(
+        { id: 'c1', workspaceId: 'ws', isPrivate: true, allowedUsers: ['a'] },
+        [{ userId: 'a' }, { userId: 'b' }]
+      );
+      await expect(result).resolves.toEqual(['a']);
+    });
+
+    it('records nobody when the salon is gone', async () => {
+      const { result } = run(null, [{ userId: 'a' }]);
+      await expect(result).resolves.toEqual([]);
+    });
+  });
+
   it('cleans the sender mention list: lowercased, de-duplicated and bounded', () => {
     expect(cleanMentionIds(undefined)).toEqual([]);
     expect(cleanMentionIds([' AbC ', 'abc', '', 7, 'def'])).toEqual(['abc', 'def']);

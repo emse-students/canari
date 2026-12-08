@@ -4331,7 +4331,7 @@ export class ChannelService implements OnApplicationBootstrap {
           if (isPrivate) {
             const dropped = await m.query(
               `DELETE FROM channel_unread_mentions
-                WHERE "channelId" = $1 AND NOT ("userId" = ANY($2::text[]))`,
+                WHERE "channelId" = $1 AND NOT (lower("userId") = ANY($2::text[]))`,
               [channelId, nextAllowed]
             );
             this.logger.debug(
@@ -6006,14 +6006,28 @@ export class ChannelService implements OnApplicationBootstrap {
     const named = new Set(cleanMentionIds(input.mentionedUserIds));
     named.delete(senderId.trim().toLowerCase());
     if (named.size === 0) return [];
+    // THE SALON ROW FIRST, SHARE-LOCKED: the row `updateChannelAccess` locks first, so the two meet
+    // here in the same order and cannot deadlock, and an access edit that removes a name either
+    // committed before this read (the fresh row below shows it) or waits for this send. The
+    // `channel` argument was loaded before the transaction and is never trusted for readability.
+    const fresh = await tx.getRepository(Channel).findOne({
+      where: { id: channel.id },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (!fresh) {
+      this.logger.debug(`[UNREAD] mentions skipped channel=${channel.id}: the salon is gone`);
+      return [];
+    }
+    // Then the members, in id order after the channel lock (the access edit's order).
     const rows: { userId: string }[] = await tx.query(
       `SELECT "userId" FROM channel_members
-        WHERE "workspaceId" = $1 AND lower("userId") = ANY($2::text[]) FOR SHARE`,
-      [channel.workspaceId, [...named]]
+        WHERE "workspaceId" = $1 AND lower("userId") = ANY($2::text[])
+        ORDER BY id FOR SHARE`,
+      [fresh.workspaceId, [...named]]
     );
     const readers = rows
       .map((r) => r.userId)
-      .filter((userId) => channelIsReadableBy(channel, userId));
+      .filter((userId) => channelIsReadableBy(fresh, userId));
     this.logger.debug(
       `[UNREAD] mentions resolved channel=${channel.id} named=${named.size} readers=${readers.length}`
     );
