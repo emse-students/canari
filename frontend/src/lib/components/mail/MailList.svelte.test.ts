@@ -42,6 +42,7 @@ function render(kind: string, onActivate = vi.fn(async () => {})): HTMLElement {
       onRowAction: vi.fn(),
       onRefresh: vi.fn(async () => {}),
       onActivate,
+      onRowAction: vi.fn(),
     },
   });
   mounted.push(() => void unmount(app));
