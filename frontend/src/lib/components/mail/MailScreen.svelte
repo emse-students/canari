@@ -42,7 +42,8 @@
   import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
   import { mailKeyAction, nextConversationId, shortcutTargets } from '$lib/mail/mailShortcuts';
   import { neighbourId } from '$lib/mail/mailSelection';
-  import { undoPlan, type UndoPlan } from '$lib/mail/mailUndo';
+  import { moveDestination, undoPlan } from '$lib/mail/mailUndo';
+  import type { MovedMessage } from '$lib/mail/mailMovedMessages';
   import type { MailRowMenuKey } from '$lib/mail/mailRowMenu';
   import MailActionBar from './MailActionBar.svelte';
   import MailCompose from './MailCompose.svelte';
@@ -512,7 +513,7 @@
     action: MailUiAction,
     listedFolderId: string | null,
     moveTo: string | undefined,
-    moved: string[] | null
+    moved: MovedMessage[] | null
   ) {
     const plan = undoPlan(action, listedFolderId, folders, moveTo);
     const text = UNDO_TEXT[action];
@@ -520,7 +521,7 @@
       Log.d('MAIL-UI', `no undo offered after ${action}`);
       return;
     }
-    showUndoToast(text(), () => void undo(plan, moved));
+    showUndoToast(text(), () => void undo(moved));
   }
 
   /**
@@ -531,17 +532,18 @@
   function messagesBefore(
     action: MailUiAction,
     ids: string[],
-    listedFolderId: string | null
-  ): Promise<string[] | null> {
+    listedFolderId: string | null,
+    moveTo?: string
+  ): Promise<MovedMessage[] | null> {
     if (!UNDO_TEXT[action] || listedFolderId === null) return Promise.resolve(null);
-    return store.messagesToMove(ids);
+    return store.messagesToMove(ids, undefined, moveDestination(action, folders, moveTo));
   }
 
   /** "Annuler": the inverse move of exactly the messages that moved, said when it fails. */
-  async function undo(plan: UndoPlan, messageIds: string[]) {
-    Log.d('MAIL-UI', `undo a move of ${messageIds.length} messages`);
+  async function undo(moved: MovedMessage[]) {
+    Log.d('MAIL-UI', `undo a move of ${moved.length} messages`);
     try {
-      if ((await store.undoMove(messageIds, plan.toFolderId)) === 'queued') {
+      if ((await store.undoMove(moved)) === 'queued') {
         showToast(m.mail_action_queued(), 'info');
       }
     } catch (err) {
@@ -561,7 +563,7 @@
     sheet = null;
     Log.d('MAIL-UI', `move ${ids.length}`);
     const listedFolderId = store.currentFolderId;
-    const moved = await messagesBefore('move', ids, listedFolderId);
+    const moved = await messagesBefore('move', ids, listedFolderId, folderId);
     try {
       if ((await store.act('move', ids, folderId)) === 'queued') {
         showToast(m.mail_action_queued(), 'info');

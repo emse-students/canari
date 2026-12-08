@@ -202,13 +202,14 @@ function waitIsTheItems(kind: MailErrorKind): boolean {
 }
 
 /**
- * What an entry touches, for the per-item order: a send only itself, an action its conversations.
+ * What an entry touches, for the per-item order: a send only itself, an action its conversations, or its messages (`msg:<id>`,
+ * keyed apart from the conversations).
  * Two entries that share nothing do not wait for each other.
  */
 function touched(entry: OutboxEntry): string[] {
-  return entry.kind === 'send'
-    ? [`send:${entry.message.suid}`]
-    : entry.ids.map((id) => `conv:${id}`);
+  if (entry.kind === 'send') return [`send:${entry.message.suid}`];
+  const prefix = entry.target === 'message' ? 'msg' : 'conv';
+  return entry.ids.map((id) => `${prefix}:${id}`);
 }
 
 /**

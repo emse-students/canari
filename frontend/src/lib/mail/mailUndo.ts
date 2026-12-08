@@ -9,6 +9,29 @@ export interface UndoPlan {
   toFolderId: string;
 }
 
+/** Where `action` puts the conversations it moves (`undefined` when it moves nothing or the folder is missing). */
+export function moveDestination(
+  action: MailUiAction,
+  folders: readonly MailFolder[],
+  moveTo?: string
+): string | undefined {
+  const all = flattenFolders(folders);
+  switch (action) {
+    case 'archive':
+      return all.find(isArchiveFolder)?.id;
+    case 'trash':
+      return all.find((f) => f.role === 'trash')?.id;
+    case 'spam':
+      return all.find((f) => f.role === 'junk')?.id;
+    case 'not_spam':
+      return all.find((f) => f.role === 'inbox')?.id;
+    case 'move':
+      return moveTo;
+    default:
+      return undefined;
+  }
+}
+
 /**
  * The inverse of a move, or `null` when none is offered. `action` is what moved the conversations
  * out of `listedFolderId`: archive (to the archive folder), trash, spam (to Junk), not spam (to the
@@ -24,27 +47,16 @@ export function undoPlan(
   moveTo?: string
 ): UndoPlan | null {
   if (listedFolderId === null) return null;
-  const all = flattenFolders(folders);
-  let destination: string | undefined;
-  switch (action) {
-    case 'archive':
-      destination = all.find(isArchiveFolder)?.id;
-      break;
-    case 'trash':
-      destination = all.find((f) => f.role === 'trash')?.id;
-      break;
-    case 'spam':
-      destination = all.find((f) => f.role === 'junk')?.id;
-      break;
-    case 'not_spam':
-      destination = all.find((f) => f.role === 'inbox')?.id;
-      break;
-    case 'move':
-      destination = moveTo;
-      break;
-    default:
-      return null;
+  if (
+    action !== 'archive' &&
+    action !== 'trash' &&
+    action !== 'spam' &&
+    action !== 'not_spam' &&
+    action !== 'move'
+  ) {
+    return null;
   }
+  const destination = moveDestination(action, folders, moveTo);
   if (!destination || destination === listedFolderId) return null;
   return { fromFolderId: destination, toFolderId: listedFolderId };
 }

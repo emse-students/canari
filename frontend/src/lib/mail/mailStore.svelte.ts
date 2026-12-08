@@ -12,8 +12,9 @@ import type {
   MailActionOp,
   MailConversation,
   MailFolder,
+  MessageSummary,
 } from './mailTypes';
-import { movedMessageIds } from './mailMovedMessages';
+import { groupByOrigin, movedMessages, type MovedMessage } from './mailMovedMessages';
 import { rangeBetween } from './mailSelection';
 import { flattenFolders } from './zimbraParse';
 import type { ActionTarget } from './zimbraRequests';
@@ -109,6 +110,9 @@ export function conversationAfter(
 
 /** Told of an action the server DID apply: its op and the conversations it touched. */
 export type MailActedListener = (op: MailActionOp, ids: readonly string[]) => void;
+
+/** How many conversations' messages are read at once before an action (the undo capture). */
+const MESSAGE_READS_AT_ONCE = 6;
 
 /** The eligibility of what a session state names (D1). */
 export function eligibilityOf(state: MailSessionState): MailEligibility {
@@ -731,22 +735,31 @@ export class MailStore {
   }
 
   /**
-   * The messages a conversation action from the folder listed (or `listedRole`'s) is about to take
-   * along (`movedMessageIds`), read from the server BEFORE the action: an undo moves back exactly
-   * these, by message id. Resolves `null` when they could not be read (the caller then offers no
-   * undo: a guess would move other messages).
+   * The messages a conversation action from the folder listed (or `listedRole`'s) is about to move
+   * (`movedMessages`: each with its ORIGIN folder, those already in `destinationFolderId` left out),
+   * read from the server BEFORE the action: an undo moves back exactly these. Resolves `null` when
+   * no undo will be offered anyway (offline: the action is only queued) or when they could not be
+   * read (a guess would move other messages). The reads run a few at a time, never one per
+   * conversation at once, so a select-all does not flood the server.
    */
   async messagesToMove(
     conversationIds: readonly string[],
-    listedRole?: string | null
-  ): Promise<string[] | null> {
+    listedRole?: string | null,
+    destinationFolderId?: string
+  ): Promise<MovedMessage[] | null> {
     Log.d('MAIL-STORE', `messages to move: ${conversationIds.length} conversations`);
+    if (this.offline) {
+      Log.d('MAIL-STORE', 'offline: the action is queued, no undo is offered, nothing is read');
+      return null;
+    }
     const role = listedRole !== undefined ? listedRole : (this.currentFolder?.role ?? null);
     try {
-      const lists = await Promise.all(
-        conversationIds.map((id) => this.api.conversationMessages(id))
-      );
-      return movedMessageIds(lists.flat(), this.folders, role);
+      const lists: MessageSummary[][] = [];
+      for (let i = 0; i < conversationIds.length; i += MESSAGE_READS_AT_ONCE) {
+        const chunk = conversationIds.slice(i, i + MESSAGE_READS_AT_ONCE);
+        lists.push(...(await Promise.all(chunk.map((id) => this.api.conversationMessages(id)))));
+      }
+      return movedMessages(lists.flat(), this.folders, role, destinationFolderId);
     } catch (err) {
       Log.w(
         'MAIL-STORE',
@@ -757,16 +770,24 @@ export class MailStore {
   }
 
   /**
-   * "Annuler" after a move (archive, trash, spam, "Deplacer vers"): moves `messageIds` - exactly the
-   * messages that move took (`messagesToMove`), never the whole conversations - back to the folder
-   * they were listed in (`toFolderId`), as a message-level {@link act}: through the same queue and
-   * the same outbox, so the undo is as durable as the move and nothing was held back waiting for it.
-   * The list is read again when it is the folder they return to.
+   * "Annuler" after a move (archive, trash, spam, "Deplacer vers"): moves each of `moved` - exactly
+   * the messages that move took (`messagesToMove`), never the whole conversations - back to its OWN
+   * origin folder, one message-level {@link act} per origin: through the same queue and the same
+   * outbox, so the undo is as durable as the move. The list is read again when it is one of the
+   * folders they return to.
    */
-  async undoMove(messageIds: readonly string[], toFolderId: string): Promise<'applied' | 'queued'> {
-    Log.d('MAIL-STORE', `undo a move of ${messageIds.length} messages`);
-    const outcome = await this.act('move', messageIds, toFolderId, undefined, 'message');
-    if (outcome === 'applied' && this.currentFolderId === toFolderId) await this.reloadListed();
+  async undoMove(moved: readonly MovedMessage[]): Promise<'applied' | 'queued'> {
+    Log.d('MAIL-STORE', `undo a move of ${moved.length} messages`);
+    let outcome: 'applied' | 'queued' = 'applied';
+    let reload = false;
+    for (const [folderId, ids] of groupByOrigin(moved)) {
+      Log.d('MAIL-STORE', `undo: ${ids.length} messages back to folder ${folderId}`);
+      if ((await this.act('move', ids, folderId, undefined, 'message')) === 'queued') {
+        outcome = 'queued';
+      }
+      if (this.currentFolderId === folderId) reload = true;
+    }
+    if (outcome === 'applied' && reload) await this.reloadListed();
     return outcome;
   }
 
