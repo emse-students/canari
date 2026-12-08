@@ -24,6 +24,11 @@ it('declares every guide under a listed id, once', () => {
   expect(new Set(ids).size).toBe(ids.length);
 });
 
+it('keeps a retired news id listed: clients of that version still POST it', () => {
+  expect(isHelpId('whats-new-1-9-0')).toBe(true);
+  expect(isHelpId('whats-new-1-9-0-mail')).toBe(true);
+});
+
 it('refuses anything that is not a listed id', () => {
   expect(isHelpId('welcome-tour')).toBe(true);
   for (const junk of ['', 'WELCOME-TOUR', 'welcome-tour ', 42, null, undefined]) {
