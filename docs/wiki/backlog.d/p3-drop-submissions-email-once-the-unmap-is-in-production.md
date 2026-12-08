@@ -27,4 +27,11 @@ SET lock_timeout = '5s';
 ALTER TABLE submissions DROP COLUMN IF EXISTS email;
 ```
 
+**The places the later PR must change** (all of them name the column on purpose, so none is stale until the DROP lands):
+
+- `apps/social-service/src/forms/anonymous-answer-batches.ts`: remove `'email'` from `SUBMISSION_COLUMNS_A_RELEASE_LEAVES_UNSET`, and in its integration spec (`anonymous-answer-batches.integration.spec.ts`) the test that compares the live `submissions` columns to `SUBMISSION_COLUMNS_A_RELEASE_WRITES` plus that list, which fails the moment the column is gone while the list still names it.
+- `apps/social-service/src/forms/dto/submit-form.legacy-email.spec.ts` stays: old clients keep sending `email: ''`, and the field is still ignored, not refused.
+- The wiki lines saying `email` is "unmapped and no longer written": `docs/wiki/account-erasure.md` (two places), `docs/wiki/compliance/data-subject-requests.md`, `docs/wiki/frontend/modules/forms.md`.
+- The register's C8 wording, and the new migration classified with `bun infrastructure/local/migration-class.mjs --write` plus its approval line.
+
 Delete this entry in the pull request that ships the migration, and move the register's C8 wording to "dropped by migration N".
