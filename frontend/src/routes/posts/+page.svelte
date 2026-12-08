@@ -69,6 +69,7 @@
   import LiveFeedCard from '$lib/components/live/LiveFeedCard.svelte';
   import BirthdayFeedCard from '$lib/components/posts/BirthdayFeedCard.svelte';
   import AlumniLinkCard from '$lib/components/posts/AlumniLinkCard.svelte';
+  import SchoolMailActivationCard from '$lib/components/posts/SchoolMailActivationCard.svelte';
   import LiveViewer from '$lib/components/live/LiveViewer.svelte';
   import { livesAvailable } from '$lib/utils/livesAvailability';
   import { serverLivesMode } from '$lib/stores/appVersionCheck.svelte';
@@ -1007,6 +1008,7 @@
   {#if userId && !searchActive}
     <BirthdayFeedCard />
     <AlumniLinkCard />
+    <SchoolMailActivationCard />
   {/if}
   <!-- THE SCHEDULED POSTS, above the first post of EVERY tab (owner, 2026-11-13), only for those who may
        edit them (the server hands nobody else one): the same cards, dimmed and dashed like a proposed
