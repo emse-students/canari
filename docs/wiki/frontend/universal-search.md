@@ -4,7 +4,7 @@
 > l'application"* - the owner, 2026-11-26. The model is LinkedIn's search page: one field, the
 > results grouped by kind, the top of each kind first, and a chip per kind to narrow to it.
 
-ONE search replaces the post search field and the chat sidebar's conversation filter. It answers
+ONE search replaces the post search field (and, until 2026-12-08, the chat sidebar's conversation filter, which came back: see [the chat list's own filter field](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)). It answers
 ten sections from one query. Where each section answers is chosen by one rule: **what the device
 already holds is searched on the device** (owner: *"je veux que tout se fasse localement"*), and
 only what it does not hold goes to the server.
@@ -18,12 +18,14 @@ state) and `frontend/src/lib/components/search/` (the page). The decisions of th
 - **On the home page (`/posts`), in place of the old post search field.** Focusing it, or typing
   into it, replaces the feed with the results; closing it (the cross, or Escape on an empty field)
   gives the feed back where it was.
-- **On a phone, the header's magnifier opens the same search** from every tab (it was on `/posts`
-  only). It links `/posts?search=1`, the command the feed already strips before acting
+- **On a phone, the header's magnifier opens the same search**, on the home page only (owner,
+  2026-12-08: it is drawn by the `onPosts` predicate of the `+` and the bell; for a short time, from
+  2026-11-26, it was on every tab). It links `/posts?search=1`, the command the feed already strips before acting
   ([posts](modules/posts.md#the-headers-publish-and-search-are-commands-stripped-before-they-act-2026-10-28)).
   The `+` and the bell stay on the home tab only.
-- **On a desktop, the chat sidebar's filter is gone**; its header carries a magnifier that links
-  the same page. `/` or Ctrl/Cmd+K focuses the field from anywhere on the home page.
+- **On a desktop, the chat sidebar's header has its OWN filter field again** (owner, 2026-12-08,
+  [below](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)); it is no longer a magnifier
+  linking this page. `/` or Ctrl/Cmd+K focuses the field from anywhere on the home page.
 - **`/posts?q=words` opens it prefilled** - the URL the SEO `SearchAction` already advertises, so a
   search engine's sitelinks box lands on a real search instead of a feed. The effect that hands the
   words over tracks `initialQuery` ALONE (`untrack` around the run): it used to track the search's own
@@ -246,6 +248,7 @@ closed and reopened. A phone has one realm, so this is a web-only gap; closing i
   Posts section is the same endpoint with the same two filters;
 - the chat sidebar's conversation filter (`conversationMatchesQuery`,
   `selfConversationMatchesQuery`) - replaced by Discussions, which also searches the messages;
+  **reversed 2026-12-08** for the chat list only, now fed by the Discussions provider (below);
 - the strings only they used (`chat_search_placeholder`, `posts_search_placeholder`,
   `posts_no_results`, `posts_no_results_filtered`).
 
@@ -313,3 +316,32 @@ reaches them over real HTTP, `comment-search.integration.spec.ts` proves the aud
 ## What is left
 
 - **The phone reading**: on [the entry](../backlog.d/universal-search.md) (a reading may only target the earliest tier, so it lives in the `1.9.0` entry itself).
+
+## The chat list's own filter field is back (owner, 2026-12-08)
+
+Owner, 2026-12-08: *"Avoir un outil de recherche globale n'est pas une raison de supprimer tous les
+outils de recherche d'avant."* This reverses the 2026-11-26 removal for the chat list (item 6 of
+[the 2026-11-26 decisions](../decisions/owner-decisions-of-2026-11-26.md)); the universal search
+itself is unchanged and the phone header's magnifier still opens it.
+
+- **Where:** the header of the sidebar (desktop and the phone's chat list / drawer), Discussions tab.
+  A field with a clear button; Escape clears, the down arrow moves to the first result.
+- **What it does:** it filters on the spot, without leaving the messaging page. While words are in
+  the field the conversation tiles give way to the results: conversation NAMES first (best match,
+  then most recent), then message CONTENTS read on this device, with the typed words marked.
+  A row opens its conversation (a message row at that message). Clearing brings the tiles back.
+- **No second matcher:** `ChatListSearch` (`search/chatListSearch.svelte.ts`) runs the universal
+  search's own `discussionsProvider`, wired by `wireDiscussionsSearch` in `wiring.ts` (the same
+  function `wireUniversalSearch` calls), and the rows are `SearchHitRow`. The wiring is imported
+  on the first typed word; the in-memory message index is opened then and dropped on clear and on
+  unmount, exactly as for the universal search (charter principle 1: nothing leaves the device).
+- **Communities tab:** no field (owner, 2026-12-08: there is none there, only inside a salon, the
+  in-conversation search). The pre-2026-11-26 field only ever filtered the conversation list.
+- **Last row, "Chercher « ... » partout":** every answer, even an empty one, ends with a link to
+  `/posts?q=<words>`, the global search prefilled (the route the SEO `SearchAction` advertises).
+- **The home page gets no posts field back:** the global search is enough (owner, 2026-12-08). The
+  desktop sidebar's magnifier link to `/posts?search=1` is gone, the field replaces it.
+- Held also by `MobileHeader.magnifier.svelte.test.ts` (magnifier on `/posts` only).
+- **Held by:** `chatListSearch.svelte.test.ts` (names before contents, filter per keystroke, clear
+  drops the index, failure is shown), `Sidebar.chatSearch.svelte.test.ts` (typing swaps the tiles,
+  clear and Escape bring them back).
