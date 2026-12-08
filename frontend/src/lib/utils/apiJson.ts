@@ -37,10 +37,19 @@ import { TransportFailureError } from './transportFailure';
  */
 export type ResponseOrigin = 'gateway' | 'edge';
 
-/** See {@link ResponseOrigin}. A response with no JSON content type was not written by the gateway. */
+/**
+ * The header a service of ours puts on an answer whose body is not JSON (an image), the one
+ * mechanism proving its origin there (server: `utils/api-answer.ts`).
+ */
+export const API_ANSWER_HEADER = 'x-canari-api';
+
+/**
+ * See {@link ResponseOrigin}. A response with neither a JSON content type nor
+ * {@link API_ANSWER_HEADER} was not written by the gateway.
+ */
 export function responseOrigin(res: Pick<Response, 'headers'>): ResponseOrigin {
   const type = res.headers.get('content-type') ?? '';
-  return /json/i.test(type) ? 'gateway' : 'edge';
+  return /json/i.test(type) || res.headers.get(API_ANSWER_HEADER) !== null ? 'gateway' : 'edge';
 }
 
 /**

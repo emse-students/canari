@@ -2,7 +2,7 @@
 
 /**
  * THE GRAVATAR RELAY (docs/wiki/mail-client.md, D14): only a SHA-256 is accepted; Gravatar is asked
- * once per hash per TTL, its "none" (404) cached as well as its faces; only an allowlisted image whose
+ * once per hash per TTL, its "none" (200 JSON) cached as well as its faces; only an allowlisted image whose
  * BYTES are what it declares, under the size cap, is served; a failure to answer is not cached and is
  * said once; no log line carries a hash in full; and the per-account throttle runs after the guard
  * that proves the account.
@@ -106,12 +106,16 @@ describe('MailGravatarController', () => {
       join(__dirname, '../../../../frontend/src/lib/mail/mailGravatarFaces.svelte.ts'),
       'utf8'
     );
-    expect(client).toContain(`\${deliveryUrl()}/api/${route}?h=`);
+    const prefix = /setGlobalPrefix\('([^']+)'\)/.exec(
+      readFileSync(join(__dirname, '../main.ts'), 'utf8')
+    )?.[1];
+    expect(prefix).toBeTruthy();
+    expect(client).toContain(`\${deliveryUrl()}/${prefix}/${route}?h=`);
     const nginx = readFileSync(
       join(__dirname, '../../../../infrastructure/local/Dockerfile.frontend'),
       'utf8'
     );
-    expect(nginx).toContain(`location ~* ^/api/${route}/?$ {`);
+    expect(nginx).toContain(`location ~* ^/${prefix}/${route}/?$ {`);
   });
 
   it('is guarded by the session, then counted per account', () => {
@@ -166,6 +170,8 @@ describe('MailGravatarController', () => {
     expect(rec.headers['Content-Type']).toBe('image/png');
     expect(rec.headers['Cache-Control']).toBe(GRAVATAR_CACHE_CONTROL);
     expect(rec.headers['X-Content-Type-Options']).toBe('nosniff');
+    // The image carries no JSON type, so the client reads WHO answered from this mark.
+    expect(rec.headers['X-Canari-Api']).toBe('1');
   });
 
   it('a miss asks once, then a hit is served from the cache', async () => {
@@ -179,7 +185,7 @@ describe('MailGravatarController', () => {
     expect(logged.some((l) => l.includes('cache hit (image)'))).toBe(true);
   });
 
-  it('caches a 404 too: the address is asked once, and answered 404 with the long header', async () => {
+  it('caches a none too: the address is asked once, and answered 200 { found: false } with the long header', async () => {
     fetchMock.mockResolvedValueOnce(upstream(404, Buffer.from('Not Found')));
     const first = makeRes();
     await controller.face(HASH, 'me', first.res);
@@ -187,7 +193,9 @@ describe('MailGravatarController', () => {
     await controller.face(HASH, 'me', second.res);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     for (const { rec } of [first, second]) {
-      expect(rec.statusCode).toBe(404);
+      expect(rec.statusCode).toBe(200);
+      expect(rec.headers['Content-Type']).toMatch(/json/);
+      expect(JSON.parse(String(rec.body))).toEqual({ found: false });
       // JSON, so the client reads WHO answered: bodyless it looked like the edge's (2026-12-08).
       expect(rec.headers['Content-Type']).toMatch(/json/);
       expect(rec.headers['Cache-Control']).toBe(GRAVATAR_CACHE_CONTROL);
@@ -218,7 +226,9 @@ describe('MailGravatarController', () => {
     fetchMock.mockResolvedValueOnce(answer);
     const { rec, res } = makeRes();
     await controller.face(HASH, 'me', res);
-    expect(rec.statusCode).toBe(404);
+    expect(rec.statusCode).toBe(200);
+    expect(rec.headers['Content-Type']).toMatch(/json/);
+    expect(JSON.parse(String(rec.body))).toEqual({ found: false });
     await controller.face(HASH, 'me', makeRes().res);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -241,12 +251,12 @@ describe('MailGravatarController', () => {
     );
     const declared = makeRes();
     await controller.face(HASH, 'me', declared.res);
-    expect(declared.rec.statusCode).toBe(404);
+    expect(declared.rec.statusCode).toBe(200);
 
     fetchMock.mockResolvedValueOnce(upstream(200, big, { 'content-type': 'image/png' }));
     const streamed = makeRes();
     await controller.face(OTHER, 'me', streamed.res);
-    expect(streamed.rec.statusCode).toBe(404);
+    expect(streamed.rec.statusCode).toBe(200);
   });
 
   it('a failure to answer is NOT cached, answers 502, and is said once, not per request', async () => {
