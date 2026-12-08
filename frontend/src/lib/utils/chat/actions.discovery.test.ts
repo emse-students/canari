@@ -1194,8 +1194,21 @@ describe('discoverMissingGroups - removed rows', () => {
       await run(conversations, makeMls(), log);
     }
     const lines = log.mock.calls.map((c) => String(c[0]));
-    expect(lines.filter((l) => l.includes('awaiting a manual deletion'))).toHaveLength(1);
+    expect(lines.filter((l) => l.includes('manual deletion'))).toHaveLength(1);
     expect(conversations.has('r1')).toBe(true);
+  });
+
+  it('names six removed rows on ONE line, and says what the person owes', async () => {
+    const ids = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'];
+    const conversations = new Map(ids.map((id) => [id, removedRow(id)]));
+    const log = vi.fn();
+    await run(conversations, makeMls(), log);
+    const lines = log.mock.calls
+      .map((c) => String(c[0]))
+      .filter((l) => l.includes('manual deletion'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('6 removed conversation(s)');
+    expect(lines[0]).toContain('the person deletes each from the list');
   });
 
   it('drops the removed row of a registered key-distribution group - it is no conversation', async () => {
