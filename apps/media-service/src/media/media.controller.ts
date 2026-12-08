@@ -14,6 +14,7 @@
  *   POST /media/touch   - Refresh the retention clock for media the client had cached locally
  *   DELETE /media/:id   - Remove a blob (server-to-server only: valid JWT + X-Internal-Secret)
  *   POST /media/internal/retention-class - set an object's retention class (X-Internal-Secret)
+ *   GET  /media/internal/unclassified - one page of entries with no class (X-Internal-Secret)
  *   POST /media/internal/reel-claim - claim a CanaReel's blob for its author (X-Internal-Secret)
  *   POST /media/internal/reel-purge - end reels' blobs, per owner, with the reason (X-Internal-Secret)
  *   POST /media/internal/chat-reel-purge - a salon moderator's purge of a sent reel (X-Internal-Secret)
@@ -55,6 +56,7 @@ import {
   Res,
   Req,
   Headers,
+  Query,
   UseInterceptors,
   UploadedFile,
   NotFoundException,
@@ -668,7 +670,7 @@ export class MediaController {
    */
   @Post('internal/retention-class')
   async setRetentionClass(
-    @Body() body: { mediaIds?: unknown; retentionClass?: unknown },
+    @Body() body: { mediaIds?: unknown; retentionClass?: unknown; onlyIfUnclassified?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ changed: number }> {
     assertInternalSecret(internalSecret);
@@ -721,12 +723,35 @@ export class MediaController {
 
     const changed = await this.mediaService.setRetentionClass(
       ids.filter((id): id is string => typeof id === 'string'),
-      retentionClass
+      retentionClass,
+      body?.onlyIfUnclassified === true
     );
     if (changed > 0) {
       this.logger.log(`Retention class ${retentionClass} applied to ${changed} object(s)`);
     }
     return { changed };
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET /media/internal/unclassified - the entries that carry no retention class
+  // ---------------------------------------------------------------------------
+  /**
+   * One page of live, non-public entries with NO retention class, ordered by id (`after` is the
+   * last id of the previous page). Sole consumer: social-service's one-off classification pass,
+   * which owns the references and so decides, per id, what class the rules give. Read-only.
+   */
+  @Get('internal/unclassified')
+  async listUnclassified(
+    @Query('after') after: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ items: Array<{ mediaId: string; createdAt: number; lastAccessAt: number }> }> {
+    assertInternalSecret(internalSecret);
+    const parsed = Number(limit ?? RETENTION_CLASS_MAX_IDS);
+    const bounded = Number.isInteger(parsed)
+      ? Math.min(Math.max(parsed, 1), RETENTION_CLASS_MAX_IDS)
+      : RETENTION_CLASS_MAX_IDS;
+    return { items: await this.mediaService.listUnclassified(after, bounded) };
   }
 
   // ---------------------------------------------------------------------------

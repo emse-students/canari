@@ -885,9 +885,18 @@ function reservedBytes(rows: ReadonlyArray<{ bytes: number }>): number {
 /** The owner written on an object that outlives the account that uploaded it. */
 const DELETED_OWNER = '[deleted]';
 
+/** Cap of the once-per-id "served with no index entry" memo (see `MediaService.unindexedLogged`). */
+const UNINDEXED_LOGGED_MAX = 1000;
+
 @Injectable()
 export class MediaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MediaService.name);
+  /**
+   * Ids already reported as served without an index entry (the ERROR is logged once per id).
+   * BOUNDED: past UNINDEXED_LOGGED_MAX ids it is cleared, so a long-lived process cannot grow it
+   * without limit; the cost of a clear is one repeated line per id, never a lost one.
+   */
+  private readonly unindexedLogged = new Set<string>();
   // The bytes reserved and not yet registered, and the uploads running now, are rows of the upload
   // LEDGER in Postgres since slice 2 (media-index.ts, `reserve` / `ledgerRows`): every replica's,
   // read and written in the section that checks them. See {@link reserveChatReelBudget}.
@@ -1571,13 +1580,59 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    *
    * @returns how many entries actually changed, so a no-op backfill logs distinctly from a repair.
    */
-  setRetentionClass(mediaIds: string[], retentionClass: RetentionClass): Promise<number> {
-    return this.meta.section(() => this.setRetentionClassOf(mediaIds, retentionClass));
+  setRetentionClass(
+    mediaIds: string[],
+    retentionClass: RetentionClass,
+    onlyIfUnclassified = false
+  ): Promise<number> {
+    return this.meta.section(() =>
+      this.setRetentionClassOf(mediaIds, retentionClass, onlyIfUnclassified)
+    );
+  }
+
+  /**
+   * One page of the UNCLASSIFIED entries, for the one-off classification pass (register C6): live,
+   * not a public asset, no class, no hold, no pending delete. Ordered by id so the caller pages with
+   * `after` and a re-run starts from the same place. Read-only - it classifies nothing itself.
+   */
+  listUnclassified(
+    after: string | undefined,
+    limit: number
+  ): Promise<Array<{ mediaId: string; createdAt: number; lastAccessAt: number }>> {
+    this.logger.log(`listUnclassified after ${after ?? 'start'}, limit ${limit}`);
+    return this.meta.section(() =>
+      Object.entries(this.meta.items)
+        .filter(
+          ([mediaId, entry]) =>
+            (after === undefined || mediaId > after) &&
+            !entry.purgedAt &&
+            // Only the entries a read re-created (no size: every upload records one). An old
+            // client's upload with no class is left unclassified ON PURPOSE (a feed photo a
+            // backfill has not claimed yet), and is not this pass's to touch.
+            entry.size === undefined &&
+            !entry.retentionClass &&
+            !entry.holds &&
+            !entry.deletePending &&
+            !this.isPublicAssetEntry(entry)
+        )
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .slice(0, limit)
+        .map(([mediaId, entry]) => ({
+          mediaId,
+          createdAt: entry.createdAt,
+          lastAccessAt: entry.lastAccessAt,
+        }))
+    );
   }
 
   /** The body of {@link setRetentionClass}, one section. */
-  private setRetentionClassOf(mediaIds: string[], retentionClass: RetentionClass): number {
+  private setRetentionClassOf(
+    mediaIds: string[],
+    retentionClass: RetentionClass,
+    onlyIfUnclassified: boolean
+  ): number {
     let changed = 0;
+    let skippedClassified = 0;
 
     for (const mediaId of mediaIds) {
       if (!UUID_REGEX.test(mediaId)) continue;
@@ -1585,6 +1640,12 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       if (!entry || entry.purgedAt) continue;
       if (this.isPublicAssetEntry(entry)) continue;
       if (entry.retentionClass === retentionClass) continue;
+      // The classification pass decided on a LISTING that may be minutes old: an entry classified
+      // since (an upload's claim, a post's backfill) keeps the class it was given meanwhile.
+      if (onlyIfUnclassified && entry.retentionClass) {
+        skippedClassified += 1;
+        continue;
+      }
       // A form file keeps its class: moving it out would put a plaintext CV on the member route.
       if (isServerReadOnly(entry)) {
         this.logger.warn(
@@ -1627,6 +1688,11 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       changed += 1;
     }
 
+    if (onlyIfUnclassified && skippedClassified > 0) {
+      this.logger.log(
+        `retention class ${retentionClass}: ${skippedClassified} entr(ies) classified since the listing were left alone`
+      );
+    }
     return changed;
   }
 
@@ -3522,6 +3588,18 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       await this.meta.section(() => {
         const current = this.meta.items[mediaId];
         if (judged && (!current || current.purgedAt)) return;
+        if (!judged && !current) {
+          // Once per id per process: a hot unindexed object is read many times.
+          if (this.unindexedLogged.has(mediaId)) return;
+          if (this.unindexedLogged.size >= UNINDEXED_LOGGED_MAX) this.unindexedLogged.clear();
+          this.unindexedLogged.add(mediaId);
+          // Never mint an index entry from a read: it would carry no class, no owner and no size,
+          // so it could never be swept and never be told apart from a claimed object (register C6).
+          this.logger.error(
+            `[INDEX] media ${mediaId}: served from storage with NO index entry - not re-created (it would be unclassified); the index lost it or an upload never recorded it`
+          );
+          return;
+        }
         this.setAccess(mediaId, Date.now());
       });
     } catch (err) {
