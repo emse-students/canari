@@ -43,6 +43,11 @@ describe('activeView - the filter chips on a list this screen did not open', () 
     expect(activeView(null, null)).toBeNull();
   });
 
+  it('a search with no folder yet is the Suivis view warming up, not nothing', () => {
+    expect(activeView(null, null, 'is:flagged')).toEqual({ kind: 'flagged' });
+    expect(activeView(null, '2', 'is:flagged')).toEqual({ kind: 'folder', folderId: '2' });
+  });
+
   it.each([
     ['all', 'inid:"2"'],
     ['unread', 'inid:"2" (is:unread)'],

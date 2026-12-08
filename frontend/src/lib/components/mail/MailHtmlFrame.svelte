@@ -104,7 +104,12 @@
     originalColours,
     textColour,
   });
-  const frameDocument = $derived(settled ? mailFrameDocument(html, frameOptions) : null);
+  // In dark the theme's text colour is read first, so the frame is built once and not rebuilt at open.
+  const frameDocument = $derived(
+    settled && (theme === 'light' || textColour !== undefined)
+      ? mailFrameDocument(html, frameOptions)
+      : null
+  );
   /** Dark theme and a mail that sets its own colours: the adaptation, and its way back, are offered. */
   const adaptable = $derived(
     theme === 'dark' &&

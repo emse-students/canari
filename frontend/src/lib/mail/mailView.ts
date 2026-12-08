@@ -56,7 +56,13 @@ export interface MailComposeState {
  * badge's warm-up, a resume) it is `null`, and a chip then did nothing. The store's folder is the
  * truth of what is listed, so the view is derived from it (`null` folder with no view: nothing).
  */
-export function activeView(view: MailView | null, folderId: string | null): MailView | null {
+export function activeView(
+  view: MailView | null,
+  folderId: string | null,
+  query = ''
+): MailView | null {
   if (view) return view;
-  return folderId === null ? null : { kind: 'folder', folderId };
+  if (folderId !== null) return { kind: 'folder', folderId };
+  // No folder but a query: the mailbox-wide "Suivis" listing opened by a warm-up.
+  return query.trim() !== '' ? { kind: 'flagged' } : null;
 }

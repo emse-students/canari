@@ -150,6 +150,13 @@
     }
   }
 
+  // The phone has no header on /mail, so the status strip takes the mail surface (see app.css).
+  $effect(() => {
+    if (wide) return;
+    document.documentElement.setAttribute('data-mail-phone', '');
+    return () => document.documentElement.removeAttribute('data-mail-phone');
+  });
+
   onMount(() => {
     void client.outbox.refresh();
     return client.outbox.onEvent(onOutboxEvent);
@@ -263,7 +270,7 @@
     // A refresh over a failure is a retry: it starts on a new connection (`restartConnection`).
     if (store.error) client.session.restartConnection('a retry after a failure');
     await store.refreshFolders();
-    const current = activeView(view, store.currentFolderId);
+    const current = activeView(view, store.currentFolderId, store.query);
     if (current) await openView(current);
   }
 
@@ -278,7 +285,7 @@
     search = nextSearch;
     filter = nextFilter;
     // The store's folder when this screen did not open the list itself (a chip did nothing then).
-    const current = activeView(view, store.currentFolderId);
+    const current = activeView(view, store.currentFolderId, store.query);
     if (current) void openView(current);
   }
 
@@ -299,7 +306,7 @@
    * button, then opens the next mail. Wide layout only; ignored while a field has focus.
    */
   async function onDeleteKey(event: KeyboardEvent) {
-    if (!wide || composer || sheet) return;
+    if (!wide || composer || compose !== null || sheet || event.repeat) return;
     const ids = deleteShortcutIds(event, { selected: store.selected, openId: conversationId });
     if (ids.length === 0) return;
     event.preventDefault();

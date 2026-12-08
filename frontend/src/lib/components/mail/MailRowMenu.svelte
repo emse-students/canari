@@ -99,6 +99,15 @@
   style:z-index={layer.z}
   class="glass-chrome border-cn-border fixed w-64 overflow-auto rounded-xl p-1.5"
   onkeydown={(e) => {
+    // The window's Delete shortcut never fires through an open menu.
+    if (e.key === 'Delete' || e.key === 'Backspace') e.stopPropagation();
+    if (e.key === 'Tab') {
+      // Focus never leaves a menu that stays open behind it: Tab closes it, back on its row.
+      e.preventDefault();
+      const opener = anchor;
+      onClose();
+      opener.focus?.();
+    }
     if (e.key === 'Escape') {
       e.stopPropagation();
       const opener = anchor;

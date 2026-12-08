@@ -55,6 +55,9 @@ export type FrameLook = 'light' | 'theme' | 'smart-dark';
 /** A colour the theme hands over, accepted only in a shape that cannot carry other CSS. */
 const SAFE_COLOUR = /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}(\s*,\s*\d{1,3}){2}(\s*,\s*[\d.]+)?\s*\))$/i;
 
+/** The fallback for an unusable theme colour is said once, not at every frame. */
+let warnedColour = false;
+
 /** A colour declaration (a background, or a text colour) in a style attribute or sheet. */
 const COLOUR_DECLARATION = /(^|[;{\s])(background(-color|-image)?|color)\s*:/i;
 
@@ -65,7 +68,11 @@ const COLOUR_DECLARATION = /(^|[;{\s])(background(-color|-image)?|color)\s*:/i;
 function mailSetsColours(html: string): boolean {
   const doc = parse(html);
   for (const el of doc.querySelectorAll('*')) {
-    if (el.hasAttribute('bgcolor') || el.hasAttribute('text')) return true;
+    if (
+      ['bgcolor', 'text', 'background', 'link', 'vlink', 'alink'].some((a) => el.hasAttribute(a))
+    ) {
+      return true;
+    }
     if (el.localName === 'font' && el.hasAttribute('color')) return true;
     if (el.localName === 'style' && COLOUR_DECLARATION.test(el.textContent ?? '')) return true;
     if (COLOUR_DECLARATION.test(el.getAttribute('style') ?? '')) return true;
@@ -364,8 +371,12 @@ export function mailFrameDocument(html: string, options: MailFrameOptions): stri
   // is written for a light page (its colours assume one), so it stays light in the app's dark theme,
   // as every mail client draws it. A link made inert (`data-mail-href`) keeps the look of a link.
   const look = frameLook(html, options);
-  const text =
-    options.textColour && SAFE_COLOUR.test(options.textColour) ? options.textColour : '#f3f4f6';
+  const wanted = options.textColour;
+  if (wanted && !SAFE_COLOUR.test(wanted) && !warnedColour) {
+    warnedColour = true;
+    Log.w('MAIL-HTML', 'the theme text colour is not a plain colour - the default is used');
+  }
+  const text = wanted && SAFE_COLOUR.test(wanted) ? wanted : '#f3f4f6';
   const common =
     'html,body{margin:0;overflow-wrap:anywhere;font-family:system-ui,sans-serif;font-size:15px;line-height:1.5}img{max-width:100%;height:auto}table{max-width:100%}[data-mail-href]{text-decoration:underline;cursor:pointer}';
   // `theme`: no panel, the text inherits the app's colour, so no padding (it aligns with the reader).

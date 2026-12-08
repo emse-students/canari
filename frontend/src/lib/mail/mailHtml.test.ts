@@ -291,6 +291,15 @@ describe('the dark theme of a mail body', () => {
     expect(doc).not.toContain('display:none');
   });
 
+  it.each([
+    '<table background="x.png"><tr><td>a</td></tr></table>',
+    '<body link="#00f"><p>a</p></body>',
+    '<body vlink="#808"><p>a</p></body>',
+    '<body text="#000"><p>a</p></body>',
+  ])('a legacy colour attribute counts as setting colours: %s', (html) => {
+    expect(frameLook(html, dark)).toBe('smart-dark');
+  });
+
   it('a mail that sets colours gets the adaptation CSS, images kept as they are', () => {
     expect(frameLook(coloured, dark)).toBe('smart-dark');
     const doc = mailFrameDocument(coloured, dark);
