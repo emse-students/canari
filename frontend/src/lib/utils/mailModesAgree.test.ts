@@ -32,7 +32,7 @@ describe('the five copies of the mail modes', () => {
 
   it.each([
     ['core-service', 'apps/core-service/src/platform/entities/platform-config.entity.ts'],
-    ['the frontend', 'frontend/src/lib/utils/appVersion.ts'],
+    ['the frontend', 'frontend/src/lib/mail/mailModes.ts'],
     ['chat-delivery-service', 'apps/chat-delivery-service/src/utils/mail-check.ts'],
   ])('the MailMode type and MAIL_MODES list of %s', (_service, path) => {
     const source = read(path);
