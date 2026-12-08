@@ -4,15 +4,18 @@
   import { controlClass } from '$lib/components/ui/controlClasses';
   import type { ListedSpace } from '$lib/bookings/api';
   import { resourcesLabel } from '$lib/bookings/bookingRow';
+  import { groupSpaces } from '$lib/bookings/groupSpaces';
+  import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { spaceHref } from '$lib/bookings/routes';
   import { m } from '$lib/paraglide/messages';
 
   /**
-   * THE SPACES ONE MAY BOOK (D16, D45): ONE card of divider-separated rows, as the mockup draws it.
+   * THE SPACES ONE MAY BOOK (D16, D45): ONE card PER OWNING ENTITY (owner, 2026-12-08), each a header (initials + name) over
+   * divider-separated rows, as the mockup draws it.
    * Each row is a 48px tile - the poster when the space has one (decrypted only when near the
    * viewport, `SpacePoster cover`), the calendar glyph in the same box otherwise - then the name and
-   * a muted "association - N resources" line (one column says nothing, D44), then a chevron. The
-   * whole row is one real link. A search narrows the list once it is long enough to need one.
+   * a muted "N resources" line from two columns (one says nothing, D44; the entity is the header's), then a chevron. The
+   * whole row is one real link. A search narrows every section and hides the emptied ones, once the list is long enough to need one.
    */
   interface Props {
     spaces: ListedSpace[];
@@ -27,17 +30,7 @@
 
   let query = $state('');
 
-  const shown = $derived.by(() => {
-    const q = query.trim().toLocaleLowerCase();
-    if (!q) return spaces;
-    return spaces.filter((s) =>
-      `${s.name} ${s.associationName ?? ''}`.toLocaleLowerCase().includes(q)
-    );
-  });
-
-  /** The muted line under the name: who runs it, and how many columns from two. */
-  const subline = (s: ListedSpace) =>
-    [s.associationName, resourcesLabel(s.resourceCount)].filter(Boolean).join(' · ');
+  const groups = $derived(groupSpaces(spaces, query));
 </script>
 
 <div class="space-y-3">
@@ -57,39 +50,55 @@
       />
     </div>
   {/if}
-  {#if shown.length === 0}
+  {#if groups.length === 0}
     <p class="text-text-muted py-4 text-center text-sm">{m.bookings_spaces_no_match()}</p>
   {:else}
-    <ul
-      aria-label={label}
-      class="border-cn-border bg-cn-surface divide-cn-border divide-y overflow-hidden rounded-2xl border shadow-sm"
-    >
-      {#each shown as space (space.id)}
-        <li>
-          <a
-            href={spaceHref(space.id)}
-            data-hub-row={space.id}
-            class="text-text-main hover:bg-cn-border/20 flex items-center gap-3 p-4 transition-colors"
+    <div role="list" aria-label={label} class="space-y-4">
+      {#each groups as group (group.key)}
+        <section role="listitem" data-space-group={group.key} class="space-y-2">
+          <h3 class="text-text-muted flex items-center gap-2 px-1 text-sm font-semibold">
+            {#if group.name}
+              <AssociationAvatar id={group.key} name={group.name} size="sm" />
+              <span class="truncate">{group.name}</span>
+            {:else}
+              <CalendarClock size={16} aria-hidden="true" />
+              <span class="truncate">{m.bookings_spaces_group_personal()}</span>
+            {/if}
+          </h3>
+          <ul
+            class="border-cn-border bg-cn-surface divide-cn-border divide-y overflow-hidden rounded-2xl border shadow-sm"
           >
-            <div
-              class="bg-accent/15 text-text-muted relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl"
-            >
-              {#if space.poster}
-                <SpacePoster poster={space.poster} alt="" cover />
-              {:else}
-                <CalendarClock size={22} aria-hidden="true" />
-              {/if}
-            </div>
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-base font-semibold">{space.name}</p>
-              {#if subline(space)}
-                <p class="text-text-muted truncate text-sm">{subline(space)}</p>
-              {/if}
-            </div>
-            <ChevronRight size={18} class="text-text-muted shrink-0" aria-hidden="true" />
-          </a>
-        </li>
+            {#each group.spaces as space (space.id)}
+              <li>
+                <a
+                  href={spaceHref(space.id)}
+                  data-hub-row={space.id}
+                  class="text-text-main hover:bg-cn-border/20 flex items-center gap-3 p-4 transition-colors"
+                >
+                  <div
+                    class="bg-accent/15 text-text-muted relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl"
+                  >
+                    {#if space.poster}
+                      <SpacePoster poster={space.poster} alt="" cover />
+                    {:else}
+                      <CalendarClock size={22} aria-hidden="true" />
+                    {/if}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-base font-semibold">{space.name}</p>
+                    {#if resourcesLabel(space.resourceCount)}
+                      <p class="text-text-muted truncate text-sm">
+                        {resourcesLabel(space.resourceCount)}
+                      </p>
+                    {/if}
+                  </div>
+                  <ChevronRight size={18} class="text-text-muted shrink-0" aria-hidden="true" />
+                </a>
+              </li>
+            {/each}
+          </ul>
+        </section>
       {/each}
-    </ul>
+    </div>
   {/if}
 </div>
