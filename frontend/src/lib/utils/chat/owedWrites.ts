@@ -45,6 +45,7 @@ import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { MutedError } from '$lib/moderation/muteCheck';
 import { SalonNotLoadableError } from '$lib/utils/graine/salonSendGate';
 
 /** One owed write as it is kept on the device. */
@@ -80,6 +81,8 @@ export type OwedHandler = (entry: OwedWrite, userId: string) => Promise<void>;
  */
 export function isTerminalRefusal(error: unknown): boolean {
   if (error instanceof SalonNotLoadableError) return true;
+  // Moderation said no (`assertNotMuted`): repeating would be refused again until a moderator lifts it.
+  if (error instanceof MutedError) return true;
   if (!(error instanceof ApiRefusalError)) return false;
   const status = error.status;
   return status < 500 && status !== 401 && status !== 408 && status !== 429;
@@ -100,7 +103,8 @@ const handlers = new Map<string, OwedHandler>();
  * write, and the older one's answer must never reach it (it would revert an edit still owed).
  */
 const listeners = new Map<string, (outcome: OwedOutcome) => void>();
-const inFlight = new Set<string>();
+/** The deliveries this page is running, by `user|key`: a tap on the same key waits for them. */
+const inFlight = new Map<string, Promise<void>>();
 /** The entries of an account whose storage refused the write: kept in memory, loudly. */
 const memoryOnly = new Map<string, Map<string, OwedWrite>>();
 
@@ -291,27 +295,40 @@ export async function flushOwedWrites(
     console.debug(`[OWED] flush (${why}) skipped: the device is offline`);
     return;
   }
+  // A tap on a key whose older write is being delivered waits for that delivery (and for the
+  // replacement it re-flushes), so the tap reports ITS OWN outcome and never a guess.
+  if (onlyKey !== undefined) {
+    for (let running = inFlight.get(`${userId}|${onlyKey}`); running;) {
+      console.debug(`[OWED] flush (${why}): ${onlyKey} is being delivered, waiting for it`);
+      await running;
+      const next = inFlight.get(`${userId}|${onlyKey}`);
+      running = next === running ? undefined : next;
+    }
+  }
   const entries = readAll(userId).filter(
     (e) => (onlyKey === undefined || e.key === onlyKey) && !inFlight.has(`${userId}|${e.key}`)
   );
   if (entries.length === 0) return;
   console.log(`[OWED] flush (${why}): ${entries.length} owed write(s) of this account`);
   await Promise.all(
-    entries.map(async (entry) => {
+    entries.map((entry) => {
       const flight = `${userId}|${entry.key}`;
-      inFlight.add(flight);
-      try {
-        await deliverOne(userId, entry);
-      } catch (e) {
-        console.error(`[OWED] ${entry.key} threw on delivery:`, e);
-      } finally {
-        inFlight.delete(flight);
-        // A write that replaced this one while it was in flight was skipped as "in flight": it goes now.
-        const replacement = readAll(userId).find(
-          (e) => e.key === entry.key && e.clientId !== entry.clientId
-        );
-        if (replacement) void flushOwedWrites(userId, 'replaced during a delivery');
-      }
+      const run = (async () => {
+        try {
+          await deliverOne(userId, entry);
+        } catch (e) {
+          console.error(`[OWED] ${entry.key} threw on delivery:`, e);
+        } finally {
+          inFlight.delete(flight);
+          // A write that replaced this one while it was in flight was skipped as "in flight": it goes now.
+          const replacement = readAll(userId).find(
+            (e) => e.key === entry.key && e.clientId !== entry.clientId
+          );
+          if (replacement) void flushOwedWrites(userId, 'replaced during a delivery');
+        }
+      })();
+      inFlight.set(flight, run);
+      return run;
     })
   );
 }

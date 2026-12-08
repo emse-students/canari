@@ -15,6 +15,7 @@
  */
 import { addReaction, getPost, removeReaction, votePoll, type PostEntity } from '$lib/posts/api';
 import { m } from '$lib/paraglide/messages';
+import { MutedError, assertNotMuted } from '$lib/moderation/muteCheck';
 import { showToast } from '$lib/stores/toast.svelte';
 import {
   flushOwedWrites,
@@ -93,7 +94,8 @@ async function deliverTelling(
   } catch (error) {
     if (isTerminalRefusal(error) && isOwedEntryCurrent(userId, entry)) {
       console.warn(`[POST-OWED] ${entry.key} refused, the server's answer wins: ${String(error)}`);
-      showToast(notApplied, 'error');
+      // Moderation has its own sentence; any other refusal is "not applied".
+      showToast(error instanceof MutedError ? m.post_action_not_allowed() : notApplied, 'error');
       void publishServedState(postId); // best effort and logged inside: the tap does not wait for a re-read
     }
     throw error;
@@ -105,6 +107,8 @@ export async function deliverPostReaction(entry: OwedWrite, userId: string): Pro
   const p = entry.payload as PostReactionPayload;
   console.log(`[POST-OWED] reaction on ${p.postId.slice(0, 8)}: ${p.reactionType ?? 'removed'}`);
   await deliverTelling(userId, entry, p.postId, m.post_reaction_not_applied(), async () => {
+    // The mute pre-ask the direct path used to make: a muted account's entry is dropped, never replayed.
+    await assertNotMuted();
     const served =
       p.reactionType === null
         ? await removeReaction(p.postId)
@@ -125,6 +129,7 @@ export async function deliverPostVote(entry: OwedWrite, userId: string): Promise
   const p = entry.payload as PostVotePayload;
   console.log(`[POST-OWED] vote on poll ${p.pollId.slice(0, 8)}: ${p.optionIds.length} option(s)`);
   await deliverTelling(userId, entry, p.postId, m.post_vote_not_applied(), async () => {
+    await assertNotMuted();
     const served = await votePoll(p.postId, p.pollId, { optionIds: p.optionIds });
     if (!isOwedEntryCurrent(userId, entry)) {
       console.debug(`[POST-OWED] ${entry.key}: a newer write stands, its answer is not drawn`);

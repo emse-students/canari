@@ -42,6 +42,7 @@
     tapPostReaction,
     tapPostVote,
   } from '$lib/posts/postSetWritesOwed';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { doubleTapLike } from '$lib/actions/doubleTapLike';
   import { shownPost } from '$lib/actions/shownPost';
   import { seenPostsStore } from '$lib/posts/seenPosts.svelte';
@@ -531,9 +532,13 @@
       if (owed.length === 0) return;
       Log.d('PostCard.owed', `${id}: ${owed.length} owed write(s) laid over the copy`);
       localPost = applyOwedToPost(localPost, currentUserId, owed);
-      actionMessage = owed.some((e) => e.kind === 'post-vote')
-        ? m.post_vote_owed()
-        : m.post_reaction_owed();
+      // The STATE is always the reader's. The "kept" note only when nothing can deliver it now: online
+      // the session-start flush is already sending it, and saying "pending" would be a guess.
+      if (connectivity.isOffline) {
+        actionMessage = owed.some((e) => e.kind === 'post-vote')
+          ? m.post_vote_owed()
+          : m.post_reaction_owed();
+      }
     });
   });
 

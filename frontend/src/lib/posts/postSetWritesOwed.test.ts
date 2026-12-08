@@ -15,6 +15,8 @@ import {
   resetOwedWritesForTest,
 } from '$lib/utils/chat/owedWrites';
 import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
+import { m } from '$lib/paraglide/messages';
+import { MutedError } from '$lib/moderation/muteCheck';
 import { onPostReactions } from '$lib/posts/postReaction';
 import type { PostEntity } from '$lib/posts/api';
 import {
@@ -31,6 +33,7 @@ const h = vi.hoisted(() => ({
   votePoll: vi.fn(),
   getPost: vi.fn(),
   showToast: vi.fn(),
+  assertNotMuted: vi.fn(),
 }));
 
 vi.mock('$lib/posts/api', async (orig) => ({
@@ -39,6 +42,10 @@ vi.mock('$lib/posts/api', async (orig) => ({
   removeReaction: h.removeReaction,
   votePoll: h.votePoll,
   getPost: h.getPost,
+}));
+vi.mock('$lib/moderation/muteCheck', async (orig) => ({
+  ...(await orig<typeof import('$lib/moderation/muteCheck')>()),
+  assertNotMuted: h.assertNotMuted,
 }));
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast: h.showToast }));
 
@@ -49,6 +56,7 @@ const LIKE = "J'aime";
 beforeEach(() => {
   localStorage.clear();
   for (const f of Object.values(h)) f.mockReset();
+  h.assertNotMuted.mockResolvedValue(undefined);
   h.getPost.mockResolvedValue({ reactions: { [USER]: 'served' }, polls: [] });
   resetOwedWritesForTest({ handlers: true });
   registerOwedWriteHandlers();
@@ -99,11 +107,12 @@ describe('a reaction tap', () => {
     h.addReaction.mockReturnValueOnce(new Promise((r) => (releaseReplay = r)));
     const replay = flushOwedWrites(USER, 'reconnect');
     // The newer tap lands while the older delivery is in flight.
-    const newer = tapPostReaction(USER, 'p1', null);
     h.removeReaction.mockResolvedValueOnce({ ok: true, reactions: {} });
-    await newer;
+    const newer = tapPostReaction(USER, 'p1', null);
     releaseReplay({ ok: true, reactions: { [USER]: LIKE } });
     await replay;
+    // The second tap waits for the delivery in flight and reports ITS OWN outcome, not a guess.
+    await expect(newer).resolves.toBe('sent');
     // The replacement is delivered by the base right after the stale delivery settles.
     await vi.waitFor(() => expect(listOwedWrites(USER)).toEqual([]));
     off();
@@ -111,6 +120,19 @@ describe('a reaction tap', () => {
     expect(drawn).toEqual([{}]);
     expect(h.removeReaction).toHaveBeenCalledTimes(1);
     expect(listOwedWrites(USER)).toEqual([]);
+  });
+
+  it('a muted account: dropped and told with the moderation sentence, never replayed', async () => {
+    h.assertNotMuted.mockRejectedValue(new MutedError(null));
+    await expect(tapPostReaction(USER, 'p1', LIKE)).resolves.toBe('dropped');
+    expect(h.addReaction).not.toHaveBeenCalled();
+    expect(h.showToast).toHaveBeenCalledWith(
+      expect.stringContaining(m.post_action_not_allowed()),
+      'error'
+    );
+    expect(listOwedWrites(USER)).toEqual([]);
+    await flushOwedWrites(USER, 'reconnect');
+    expect(h.addReaction).not.toHaveBeenCalled();
   });
 
   it('a refusal is told, the served state shown, and the entry dropped', async () => {
