@@ -21,6 +21,7 @@ import { MailOutbox, mailFailureWaits } from './mailOutbox.svelte';
 import { endShownMailNotices } from './mailShownNotices';
 import { MailStore } from './mailStore.svelte';
 import { hasRememberedMailPassword, readRememberedMailPassword } from './sealedMailPassword';
+import { onSchoolMailWritten } from '$lib/stores/auth';
 import { ZimbraSoapClient } from './soapClient';
 
 /**
@@ -360,6 +361,11 @@ export function watchMailTab(): void {
       // writes as it opens is not, or every state change would open it again.
       untrack(() => followMailSwitch(userId, on));
     });
+    // A MiConnect sign-in WROTE THE SCHOOL ADDRESS: the same user id keeps the same client, so its
+    // eligibility, read once, would stay `unknown` (the card kept, the tab hidden) until a restart.
+    // The adoption is the event; the eligibility is read again, no timer. Native deep-link callback
+    // and web alike.
+    onSchoolMailWritten(() => void rereadEligibility());
     // THE KEY'S ARRIVAL IS THE EVENT: a cold start opens the mailbox before the Canari unlock has
     // put the device key in memory, which reads `device_locked`. Its only dependency is whether the
     // key is held, so the remembered mailbox resumes the moment it is - no timer, no retry loop.
@@ -368,6 +374,26 @@ export function watchMailTab(): void {
       untrack(() => resumeOnDeviceKey(keyHeld));
     });
   });
+}
+
+/**
+ * Reads the current client's eligibility again after a MiConnect sign-in stored (or cleared) the
+ * school address, and opens a remembered mailbox when it is now eligible, as {@link openTabOf} does.
+ * Exported for its test.
+ */
+export async function rereadEligibility(): Promise<void> {
+  const client = current;
+  if (!client) return;
+  Log.d('MAIL', 'the school address was written: the eligibility is read again');
+  try {
+    await client.readEligibility();
+    if (current !== client) return;
+    if (client.store.eligibility !== 'not_eligible' && client.session.state.kind === 'signed_out') {
+      await client.warmUp();
+    }
+  } catch (err) {
+    Log.w('MAIL', `ERROR: the eligibility could not be read again (${String(err)})`);
+  }
 }
 
 /**

@@ -184,6 +184,12 @@ describe('MailSession.signIn', () => {
     expect(states.at(-1)).toBe('ready');
   });
 
+  it('a remembered mailbox off the school domains is not a known school address', async () => {
+    await rememberMailPassword(USER, KEY, { account: 'jane@example.org', password: GOOD });
+    const { s } = session(mailbox(), { address: null });
+    expect(await s.eligibility()).toBe('unknown');
+  });
+
   it('nothing remembered: unknown stays unknown and no resume is owed (the form may be drawn)', async () => {
     const { s } = session(mailbox(), { address: null });
     expect(await s.eligibility()).toBe('unknown');

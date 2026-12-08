@@ -1,7 +1,12 @@
 <script lang="ts">
   import { seenHelps } from '$lib/guidance/seenHelps.svelte';
   import { mailActivationDue } from '$lib/mail/mailClient.svelte';
-  import { startSchoolMailActivation } from '$lib/stores/auth';
+  import { onMount } from 'svelte';
+  import {
+    onSchoolMailWritten,
+    schoolMailActivationEmpty,
+    startSchoolMailActivation,
+  } from '$lib/stores/auth';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
   import FeedPromptCard from './FeedPromptCard.svelte';
@@ -21,15 +26,43 @@
     seenHelps.ready && !seenHelps.has('prompt-school-mail') && mailActivationDue()
   );
 
+  /** The last "Activer" came back and MiConnect still sent no address (durable, read on each write). */
+  let empty = $state(false);
+  /** The sign-in could not even start: said to the person, not only logged. */
+  let failed = $state(false);
+
+  async function readEmpty() {
+    try {
+      empty = await schoolMailActivationEmpty();
+    } catch (err) {
+      Log.w('MAIL-UI', 'ERROR: the activation outcome could not be read', err);
+    }
+  }
+
+  onMount(() => {
+    void readEmpty();
+    return onSchoolMailWritten(() => void readEmpty());
+  });
+
+  const title = $derived(
+    failed
+      ? m.mail_activation_card_failed()
+      : empty
+        ? m.mail_activation_card_empty()
+        : m.mail_activation_card_text()
+  );
+
   $effect(() => {
     if (visible) Log.d('MAIL-UI', 'activation card shown: no school address on this device');
   });
 
   async function activate() {
     Log.d('MAIL-UI', 'activation card: MiConnect sign-in pressed');
+    failed = false;
     try {
       await startSchoolMailActivation('/posts');
     } catch (err) {
+      failed = true;
       Log.w('MAIL-UI', 'ERROR: the MiConnect sign-in did not start from the card', err);
     }
   }
@@ -43,7 +76,7 @@
 {#if visible}
   <FeedPromptCard
     testid="school-mail-activation-card"
-    title={m.mail_activation_card_text()}
+    {title}
     actionLabel={m.mail_activation_card_action()}
     onaction={() => void activate()}
     ondismiss={dismiss}

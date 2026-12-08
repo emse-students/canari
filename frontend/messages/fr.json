@@ -7711,6 +7711,8 @@
   "mail_privacy_line": "Les serveurs de Canari ne peuvent lire ni tes mails ni ton mot de passe.",
   "mail_activation_card_text": "Ton mail de l'école arrive dans Canari",
   "mail_activation_card_action": "Activer",
+  "mail_activation_card_empty": "Ton mail de l'école n'est pas encore prêt côté MiConnect. Réessaie plus tard.",
+  "mail_activation_card_failed": "L'activation n'a pas pu démarrer. Réessaie.",
   "mail_activate_miconnect": "Se reconnecter avec MiConnect",
   "mail_signin_again": "Se reconnecter",
   "mail_error_bad_credentials": "Ce mot de passe n'ouvre pas la boîte mail.",

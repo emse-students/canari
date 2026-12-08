@@ -177,6 +177,24 @@ export class MailSession {
   }
 
   /**
+   * Whether a mailbox is remembered on this device AND it is a school address. The seal holds the
+   * address, so it can be checked only while the device key is held; with the key not held yet (a
+   * cold start before the unlock) a sealed entry counts: sign-in seals only an eligible address (D1)
+   * and the renewal removes one that is not.
+   */
+  private async rememberedMailboxIsSchool(): Promise<boolean> {
+    if (!hasRememberedMailPassword(this.context.userId, this.store)) return false;
+    const key = this.context.deviceKey();
+    if (!key) return true;
+    const read = await readRememberedMailPassword(this.context.userId, key, this.store);
+    if (read.kind !== 'opened') return false;
+    const school = mailClassOf(read.remembered.account) !== null;
+    if (!school)
+      Log.w('MAIL', 'ERROR: the remembered mailbox is not on a school domain - not eligible');
+    return school;
+  }
+
+  /**
    * D1 for the signed-in Canari account, from its own address ({@link MailContext.mailAddress}):
    * `unknown` when the identity carries none. What the tab is shown on, before any mail sign-in.
    */
@@ -188,8 +206,7 @@ export class MailSession {
     else if (await this.context.noSchoolAddress()) verdict = 'not_eligible';
     // A mailbox remembered on this device IS a known address: the member signed in to it, and the
     // renewal checks its domain (owner, 2026-12-08: a reload never loses the tab).
-    else
-      verdict = hasRememberedMailPassword(this.context.userId, this.store) ? 'eligible' : 'unknown';
+    else verdict = (await this.rememberedMailboxIsSchool()) ? 'eligible' : 'unknown';
     Log.d('MAIL', `eligibility from the account's own address: ${verdict}`);
     return verdict;
   }

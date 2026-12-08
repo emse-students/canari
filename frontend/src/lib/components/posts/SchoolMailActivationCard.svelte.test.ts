@@ -8,9 +8,17 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, unmount, tick } from 'svelte';
 import type { SvelteSet } from 'svelte/reactivity';
 
-vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {}, w: () => {} } }));
-const auth = vi.hoisted(() => ({ start: vi.fn(async (_to: string) => ({})) }));
-vi.mock('$lib/stores/auth', () => ({ startSchoolMailActivation: auth.start }));
+const logged = vi.hoisted(() => ({ w: vi.fn() }));
+vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {}, w: logged.w } }));
+const auth = vi.hoisted(() => ({
+  start: vi.fn(async (_to: string) => ({})),
+  empty: false,
+}));
+vi.mock('$lib/stores/auth', () => ({
+  startSchoolMailActivation: auth.start,
+  schoolMailActivationEmpty: async () => auth.empty,
+  onSchoolMailWritten: () => () => {},
+}));
 const mail = vi.hoisted(() => ({ due: false }));
 vi.mock('$lib/mail/mailClient.svelte', () => ({ mailActivationDue: () => mail.due }));
 vi.mock('$lib/guidance/seenHelps.svelte', async () => {
@@ -41,7 +49,8 @@ async function render() {
 }
 
 beforeEach(() => {
-  auth.start.mockClear();
+  auth.start.mockReset().mockResolvedValue({});
+  auth.empty = false;
   seen.clear();
   mail.due = true;
 });
@@ -68,6 +77,24 @@ describe('the school mail activation card', () => {
     (card()!.querySelector('button') as HTMLButtonElement).click();
     expect(auth.start).toHaveBeenCalledWith('/posts');
     expect(seen.has('prompt-school-mail')).toBe(false);
+  });
+
+  it('says so when the sign-in could not even start, and logs it', async () => {
+    auth.start.mockRejectedValueOnce(new Error('not configured'));
+    await render();
+    (card()!.querySelector('button') as HTMLButtonElement).click();
+    await tick();
+    flushSync();
+    expect(card()?.textContent).toContain(m.mail_activation_card_failed());
+    expect(logged.w).toHaveBeenCalled();
+  });
+
+  it('says so when MiConnect still sent no address after "Activer"', async () => {
+    auth.empty = true;
+    await render();
+    await tick();
+    flushSync();
+    expect(card()?.textContent).toContain(m.mail_activation_card_empty());
   });
 
   it('the cross records the help for good', async () => {

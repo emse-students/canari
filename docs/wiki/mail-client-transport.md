@@ -371,7 +371,7 @@ same way.
 sign-in was granted the scope, carried no address, and the upsert's returned row holds `none`; a
 refused write leaves "not known". The client keeps it in the OIDC store beside the address
 (`canari_school_mail_none`), set or removed by every MiConnect sign-in exactly as the address is,
-removed by a restore and by every sign-out (`forgetSchoolMail`); `accountHasNoSchoolMail()` reads it
+removed by every sign-out (`forgetSchoolMail`; a restore leaves it alone); `accountHasNoSchoolMail()` reads it
 for `MailContext.noSchoolAddress`. `MailSession.eligibility()` then answers `not_eligible` with no
 address held and that fact set, `unknown` with neither - so `mailTabVisible` hides the tab on the
 fact, never on a refusal learnt by trying (the relay's 4005). A device that signed in before the
@@ -385,12 +385,21 @@ OTHER claim joins the returned row whatever the write did, exactly as before the
 (lead, 2026-11-28, the review's F1-9: the sign-in answer's other fields keep their behaviour;
 `users.service.spec.ts` pins both halves). The logs
 name the class only, never the address.
-A restore (account-restore) carries no MiConnect claim: it removes the device's copy, and the class
-on the row stays as the last MiConnect sign-in left it.
+A restore (account-restore) carries no MiConnect claim and KEEPS the device's copy (address or
+"never"): erasing it would hide the tab of a member who restores on the phone they already used. The
+server stores only the class, so a restore on a NEW phone holds no address and shows the activation card.
+
+**The tab follows the adoption, not a restart (review of #4612).** The mail client reads its
+eligibility once per account, and "Activer" re-signs in with the SAME user id, so `adoptSignedInSession`
+tells it (`onSchoolMailWritten`) and the client re-reads (`rereadEligibility`): the tab appears and the
+card leaves with no timer. When that re-sign-in still brings no address and no "never", the card says
+so (`mail_activation_card_empty`) and the adoption logs a warning; a sign-in that cannot even start
+says `mail_activation_card_failed`. A remembered mailbox counts as a known address only on a school
+domain.
 
 **The device's copy.** `adoptSignedInSession` keeps the address in the OIDC store
 (`canari_school_mail`, the same store as the id_token), set or removed by every MiConnect sign-in,
-removed by a restore and by every sign-out that revokes the session. The documented accessor for
+removed by every sign-out that revokes the session (a restore keeps it). The documented accessor for
 lot 2 is `schoolMailAddress()` in `frontend/src/lib/stores/auth.ts`: it PREFILLS the mail sign-in,
 and the person still types their password.
 
