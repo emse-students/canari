@@ -2707,6 +2707,46 @@ their streams (the SFU drops them, `drop_publisher_tracks`; the browser fires `r
 the track, never `ended`).
 (5) Only then `groupCallVersion` 2 is declared on `initiate`/`room-token`/push registration.
 
+### The Cloudflare leg of the app (WP-GC4 client, `cloudflare` flavour, 2026-12-08)
+
+**Built as a module and its HTTP client, NOT wired into `CallService`, `groupCallVersion` still 1.**
+`services/callCloudflareLeg.ts` (`CallCloudflareLeg`) is the sibling of `CallSfuLeg` for a room whose
+token says `mode: "cloudflare"` ([the proxy](#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)); it
+shares `CallSfuLegHooks` (minus the socket), so the transform attach, the VP8 hold and the camera
+refusal stay `CallService`'s one implementation. `utils/callCloudflareApi.ts` is the HTTP side
+(`createCallCloudflareApi(roomId, roomToken)`, a refusal thrown as `ApiRefusalError`, its code from the
+body).
+
+- **Seat, push, pull.** `join()`: `session` (the seat; `others` goes to `onJoined`), one offer with the
+  send-only transceivers pushed as `<kind>-<n>` (`tracks`, `location: local`), the answer applied, then
+  a pull of what `roster` lists. `syncRoster()` pulls what is not held and reports gone the tracks of a
+  seat that left or was replaced (a new session id for the same user). It never runs on a timer: the
+  owner calls it on a join or an announcement.
+- **Attribution is a fact held before the track exists.** The leg asks for (session, track name);
+  Cloudflare's answer names each pulled track's `mid`; `ontrack` fires inside `setRemoteDescription`
+  and the transceiver's `mid` names the sender whose frames the RECEIVER transform opens. Two
+  participants push the same names (`audio-0`), so the answer's tracks are matched to the request BY
+  POSITION and the name is checked: a mismatch ends the leg (`CallCloudflareStepError`, step `pull`).
+  A pulled transceiver no request named ends it (`CallCloudflareTrackUnattributedError`). **Owed: a dev
+  reading that Cloudflare lists a pull's tracks in request order** (the check turns a wrong guess into
+  a loud failure, never a mis-keyed track).
+- **Failure ends the leg, once, through `onFailed`**: a refused seat (full room, relay unconfigured), a
+  pushed track Cloudflare refused, a `failed` connection, a refused renegotiation. A pulled track
+  Cloudflare refuses is logged at ERROR and asked for again at the owner's next `syncRoster`
+  (deliberate and bounded: no timer, the owner decides when). A departure is a SEAT replaced or
+  released (a new session id, or the seat gone from the roster), never a track retracted: the leg
+  reports gone every pulled track of a session no longer on the roster.
+- **The mute contract is the owner's to keep**: `track.enabled = false`, never `replaceTrack(null)`
+  (the seat would be pruned after 30 s, [above](#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)).
+
+Pinned by `callCloudflareLeg.test.ts` (the transform in the creating task, seat then push, the pull and
+its attribution, two participants with the same names, no double pull, a replaced device, the
+unattributed track, the position check - FAILS without it - a refused push or seat, a failed
+connection, leave) and `callCloudflareApi.test.ts`. **What still stands between this and a five-way
+call on dev** is the list in [the backlog entry](../../backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md):
+the `CallService` wiring and the announcement, `groupCallVersion` 2, the scheduled probe through the
+proxy, the bench reading.
+
 ### The Cloudflare relay (WP-GC3, server half, 2026-11-16)
 
 **Built on the server, behind the same setting, `none` in production.** `call_relay` gains its third

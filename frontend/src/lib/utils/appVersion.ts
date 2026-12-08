@@ -1,4 +1,5 @@
 import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
+import { MAIL_MODES, type MailMode } from '$lib/mail/mailModes';
 import { compareSemver } from '$lib/utils/semverCompare';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { APP_STORE_URL, PLAY_STORE_URL } from '$lib/mobile/storeUrls';
@@ -101,19 +102,7 @@ export type LiveReplaysMode = 'off' | 'on';
  */
 export const LIVE_REPLAYS_MODES: readonly LiveReplaysMode[] = ['off', 'on'];
 
-/**
- * The server's switch for the Mail tab (`platform_config.mail_mode`, published by `/api/version` as
- * `mail.mode`): `off` - the tab is hidden; `on` - it is shown to eligible accounts (an address on
- * etu.emse.fr or emse.fr). A DISPLAY switch only: the web relay is gated by chat-gateway's own
- * `MAIL_RELAY_ENABLED`, not by this.
- */
-export type MailMode = 'off' | 'on';
-
-/**
- * Every value of {@link MailMode}. Copies of these two strings exist (the SQL CHECK, core's entity,
- * this, the admin page through this) and `mailModesAgree.test.ts` fails the day one drifts.
- */
-export const MAIL_MODES: readonly MailMode[] = ['off', 'on'];
+export { MAIL_MODES, type MailMode };
 
 /**
  * The server's switch for group calls (`platform_config.group_calls_mode`, published by
