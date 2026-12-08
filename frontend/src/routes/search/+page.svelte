@@ -20,6 +20,7 @@
   import { Log } from '$lib/utils/Log';
   import { backLinkTaken } from '$lib/navigation/backToOrigin';
   import { currentUserId } from '$lib/stores/user';
+  import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import UniversalSearch from '$lib/components/search/UniversalSearch.svelte';
   import PostCard from '$lib/components/posts/PostCard.svelte';
   import type { PostEntity } from '$lib/posts/api';
@@ -71,6 +72,6 @@
   </svelte:boundary>
 {/snippet}
 
-<div class="bg-cn-bg mx-auto min-h-full w-full max-w-2xl">
+<PageContainer still class="bg-cn-bg min-h-full">
   <UniversalSearch {initialQuery} onClose={leave} leading={backArrow} post={resultPost} />
-</div>
+</PageContainer>

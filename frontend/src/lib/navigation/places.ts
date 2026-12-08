@@ -170,7 +170,7 @@ const FULL_SCREEN_GAME_PATHS = ['/games/play', '/games/replay'] as const;
  * replaced lost the header the moment the keyboard rose and the layout jumped. Not an `AppPlace`: no
  * bar names it, and it is reached from the feed's row and the header's magnifier.
  */
-export const SEARCH_PLACE = { id: 'search', href: '/search' } as const satisfies Pick<
+const SEARCH_PLACE = { id: 'search', href: '/search' } as const satisfies Pick<
   AppPlace,
   'id' | 'href'
 >;
