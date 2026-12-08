@@ -77,11 +77,14 @@
   /** Reads started and not yet answered; an entry read is skipped while one is out (its answer is as fresh). */
   let inFlight = 0;
   /**
-   * Whether the place has been watched at least once. The mount read (and every feed refresh) is the
-   * read the FIRST watch is shown; only a watch AFTER the place was left (scrolled away, page
-   * hidden) owes an entry read. This is what removes the overlap of the two triggers: no clock.
+   * Whether the list on screen is NOT known to be what the reader is about to see. Durable state,
+   * no clock: it is set at mount, whenever a read answers while the place is not watched (the list
+   * may be hours old when it is first shown), whenever a read fails or is dropped, and whenever the
+   * place stops being watched; it is cleared by a read that answers WHILE watched. A mount that is
+   * already on screen therefore reads once (its answer arrives watched), and a hidden mount, a
+   * failed read or a return to the place owes one entry read.
    */
-  let everWatched = false;
+  let needsEntryRead = true;
 
   /** The default watcher: an IntersectionObserver on the card. None in this engine is a signal. */
   function observeOnScreen(el: HTMLElement, report: (onScreen: boolean) => void): () => void {
@@ -102,11 +105,21 @@
     console.debug(`[LIVE] feed card: reading the list (${why})`);
     inFlight++;
     const outcome = await load(viewerId).finally(() => inFlight--);
-    if (mine !== generation) return;
+    if (mine !== generation) {
+      needsEntryRead = true;
+      console.debug('[LIVE] feed card: a newer read superseded this one - an entry read is owed');
+      return;
+    }
     if (outcome.kind === 'answered') {
       lives = outcome.lives;
       forgetLivePostersExcept(outcome.lives.map((l) => l.id));
     } else if (outcome.kind === 'hidden') lives = [];
+    // A refusal is an answer; a lost answer (kept) is neither: the list shown is still unknown.
+    const known = outcome.kind === 'answered' || outcome.kind === 'hidden';
+    needsEntryRead = !known || !watching;
+    console.debug(
+      `[LIVE] feed card: read ${outcome.kind} while ${watching ? 'watched' : 'not watched'} (entry read owed: ${needsEntryRead})`
+    );
   }
 
   $effect(() => {
@@ -150,15 +163,17 @@
   // The ENTRY read: what happened while the place was not watched (a live ended, another started)
   // is read the moment it is watched again, not one period later.
   $effect(() => {
-    if (!watching) return;
-    if (!everWatched) {
-      // The FIRST watch: the read of the mount (or of the last feed refresh) is the one it shows.
-      everWatched = true;
-      console.debug('[LIVE] feed card: first watch, the mount read stands - no second read');
+    if (!watching) {
+      needsEntryRead = true;
       return;
     }
+    if (!needsEntryRead) {
+      console.debug('[LIVE] feed card: watched, the list was read while watched - no second read');
+      return;
+    }
+    // A read already out answers as fresh as a new one would, and clears the flag if watched then.
     if (inFlight > 0) return;
-    void refresh('watched again');
+    void refresh('watched, entry read');
   });
 
   // The on-screen refresh: one timer, armed only while the place is watched, re-armed after each answer.

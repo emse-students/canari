@@ -140,6 +140,76 @@ describe('UniversalSearch', () => {
     }
   });
 
+  describe('the end sentinel', () => {
+    type Entry = { isIntersecting: boolean };
+    let observers: { cb: (e: Entry[]) => void; disconnect: ReturnType<typeof vi.fn> }[];
+
+    beforeEach(() => {
+      observers = [];
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          disconnect = vi.fn();
+          constructor(cb: (e: Entry[]) => void) {
+            observers.push({ cb, disconnect: this.disconnect });
+          }
+          observe() {}
+        }
+      );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    const settleUi = async () => {
+      await new Promise((r) => setTimeout(r, 0));
+      flushSync();
+    };
+    const spied = (total: number) => {
+      const provider = fakeProvider('people', 'server', total);
+      const search = vi.spyOn(provider, 'search');
+      return { provider, search };
+    };
+
+    it('reads on once per crossing, and a sentinel leaving the screen reads nothing', async () => {
+      const { provider, search } = spied(500);
+      const root = render([provider]);
+      await type('gala');
+      (root.querySelector('[data-search-show-all="people"]') as HTMLElement).click();
+      await settleUi();
+      const calls = search.mock.calls.length;
+      const live = observers[observers.length - 1];
+      live.cb([{ isIntersecting: false }]);
+      await settleUi();
+      expect(search.mock.calls.length).toBe(calls);
+      live.cb([{ isIntersecting: true }]);
+      await settleUi();
+      expect(search.mock.calls.length).toBe(calls + 1);
+    });
+
+    it('disconnects the observer when the search is destroyed', async () => {
+      const { provider } = spied(500);
+      const root = render([provider]);
+      await type('gala');
+      (root.querySelector('[data-search-show-all="people"]') as HTMLElement).click();
+      await settleUi();
+      const live = observers[observers.length - 1];
+      expect(live.disconnect).not.toHaveBeenCalled();
+      unmount(mounted!);
+      mounted = null;
+      expect(live.disconnect).toHaveBeenCalled();
+    });
+
+    it('is gone once the section has nothing more to read', async () => {
+      const { provider } = spied(8);
+      const root = render([provider]);
+      await type('gala');
+      (root.querySelector('[data-search-show-all="people"]') as HTMLElement).click();
+      await settleUi();
+      expect(root.querySelectorAll('[data-search-hit]')).toHaveLength(8);
+      expect(root.querySelector('[data-search-end]')).toBeNull();
+      expect(observers.every((o) => o.disconnect.mock.calls.length > 0)).toBe(true);
+    });
+  });
+
   it('draws the top 3 of each section that found something, and a chip per section', async () => {
     const root = render([
       fakeProvider('people', 'server', 8),
