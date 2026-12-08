@@ -1,9 +1,7 @@
 <script lang="ts">
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
-  import { Hash } from '@lucide/svelte';
   import type { ConversationType } from '$lib/types';
-  import Avatar from '../shared/Avatar.svelte';
-  import GroupAvatar from '../shared/GroupAvatar.svelte';
+  import ConversationAvatar from './ConversationAvatar.svelte';
   import { getPreviewText, parseEnvelope } from '$lib/envelope';
   import { presenceMap, watchUsers, unwatchUsers } from '$lib/stores/presenceStore';
   import { extractMentionUserIds } from '$lib/utils/mentions';
@@ -243,30 +241,18 @@
 >
   <!-- Avatar / group icon zone -->
   <div class="relative shrink-0">
-    {#if isDirect}
-      <Avatar userId={contactName} size="xl" fallbackLabel={effectiveDisplayName} />
-      {#if isOnline}
-        <span
-          class="absolute right-0 bottom-0 block h-3.5 w-3.5 rounded-full bg-green-500 shadow-sm ring-2 ring-white dark:ring-zinc-900"
-        ></span>
-      {/if}
-    {:else if conversationType === 'channel' && communityAvatar}
-      <GroupAvatar
-        id={communityAvatar.id}
-        imageMediaId={communityAvatar.imageMediaId}
-        name={communityAvatar.name}
-        size="xl"
-      />
-    {:else if conversationType === 'channel'}
-      <div class="text-text-muted flex h-14 w-14 items-center justify-center">
-        <Hash size={22} strokeWidth={2.5} />
-      </div>
-    {:else if conversationType === 'self'}
-      <div data-self-conversation-icon>
-        <Avatar userId={contactName} size="xl" fallbackLabel={displayName} />
-      </div>
-    {:else}
-      <GroupAvatar id={conversationId} {imageMediaId} name={displayName} size="xl" />
+    <ConversationAvatar
+      {conversationId}
+      {contactName}
+      displayName={isDirect ? effectiveDisplayName : displayName}
+      {conversationType}
+      {imageMediaId}
+      {communityAvatar}
+    />
+    {#if isDirect && isOnline}
+      <span
+        class="absolute right-0 bottom-0 block h-3.5 w-3.5 rounded-full bg-green-500 shadow-sm ring-2 ring-white dark:ring-zinc-900"
+      ></span>
     {/if}
   </div>
 

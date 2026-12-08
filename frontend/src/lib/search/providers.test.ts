@@ -129,6 +129,33 @@ describe('Discussions', () => {
     index.discard();
   });
 
+  it('hands every conversation hit the input the chat list tile draws its avatar from', async () => {
+    const group = { ...held('g-2', 'Canari x BDE', 'group'), imageMediaId: 'media-9' };
+    const conversations = [held('g-1', 'Canari Lea', 'direct'), group];
+    const store = new Map([['g-2', [message('g-2', 'm-1', 'canari demain', 5)]]]);
+    const { p, index } = provider(conversations, store);
+    await index.refresh();
+    const answer = await p.search({ query: 'canari', limit: 10 });
+    const byKey = new Map(answer.hits.map((h) => [h.key, h]));
+    expect(byKey.get('conversation/g-1')?.conversation).toEqual({
+      conversationId: 'g-1',
+      contactName: 'peer-g-1',
+      displayName: 'Canari Lea',
+      conversationType: 'direct',
+      imageMediaId: null,
+    });
+    const named = byKey.get('conversation/g-2')?.conversation;
+    expect(named).toMatchObject({
+      conversationId: 'g-2',
+      conversationType: 'group',
+      imageMediaId: 'media-9',
+    });
+    // A message hit wears the same face as its conversation's name row, never the sender's.
+    expect(byKey.get('message/g-2/m-1')?.conversation).toEqual(named);
+    expect(byKey.get('message/g-2/m-1')?.avatarUserId).toBeUndefined();
+    index.discard();
+  });
+
   it('finds "Mes notes" by the own name and by its old words', async () => {
     const { p, index } = provider([held('g-self', '', 'self')], new Map());
     const answer = await p.search({ query: 'notes', limit: 3 });

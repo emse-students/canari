@@ -48,6 +48,17 @@ export interface SearchHit {
   open?: () => void;
   /** A user id whose avatar the row draws (a person, a direct conversation). */
   avatarUserId?: string;
+  /**
+   * The conversation the row stands for: it wears the face the chat list draws for it
+   * (`ConversationAvatar`, the one component), never the section's icon.
+   */
+  conversation?: {
+    conversationId: string;
+    contactName: string;
+    displayName: string;
+    conversationType: 'direct' | 'group' | 'self';
+    imageMediaId: string | null;
+  };
   /** An image the row draws instead (an association logo, a community cover). */
   imageUrl?: string | null;
   /** Whose logo {@link SearchHit.imageUrl} is (its fallback colour); the row's key when absent. */

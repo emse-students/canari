@@ -236,8 +236,10 @@ closed and reopened. A phone has one realm, so this is a web-only gap; closing i
 - The decrypted index is never persisted, and is gone at sign-out and at any account change.
 - **A message row shows its conversation's face, never its sender's**: a sender's face is a request
   for that member's avatar and name, which would tell the server which members wrote the messages that
-  matched. The conversation's face is one the chat list already loaded; a group shows the section's
-  icon.
+  matched. The conversation's face is one the chat list already loaded, **drawn by the same
+  `ConversationAvatar` the chat list's tile uses** (hit field `conversation`, 2026-12-08): a group its
+  photo or coloured initials, a direct conversation its peer, "Mes notes" the account's own, never the
+  grey section icon. A new kind of conversation face is added in that component, not beside it.
 - Checked fetch by fetch (review of 2026-11-27): Discussions, Communautés and Paramètres make no
   request; Associations, Événements, Salles and Formulaires make one each per opening, carrying no word
   (`listAssociationDirectory()`, `listAggregatedCalendarFeed(window)`, `listSpaces()`, `getForms()`); only Personnes

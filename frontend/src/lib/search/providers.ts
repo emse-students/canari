@@ -86,7 +86,7 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
         key: `conversation/${c.meta.id}`,
         title: c.conversationType === 'self' ? deps.selfLabels()[0] : c.displayName,
         subtitle: c.lastActivityAt ? timeAgo(new Date(c.lastActivityAt).toISOString()) : undefined,
-        avatarUserId: conversationAvatar(c),
+        conversation: conversationFace(c),
         open: () => deps.open(c.meta.id),
       }));
       const index = deps.index();
@@ -117,7 +117,7 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
               title,
               subtitle: timeAgo(new Date(hit.at).toISOString()),
               snippet: snippetAround(hit.text, q),
-              avatarUserId: conversationAvatar(conv),
+              conversation: conversationFace(conv),
               open: () => deps.open(hit.conversationId, hit.id),
             },
           ];
@@ -136,10 +136,16 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
  * A message row shows its CONVERSATION's face, the one its name row and the chat list show - never
  * the sender's. A sender's face is a request for that member's avatar (and name), so drawing it
  * would tell the server which members wrote the messages that matched (charter principle 1); the
- * conversation's face is one the chat list already loaded. A group shows the section's icon.
+ * conversation's face is one the chat list already loaded.
  */
-function conversationAvatar(conv: HeldConversation): string | undefined {
-  return conv.conversationType === 'group' ? undefined : conv.contactId || undefined;
+function conversationFace(conv: HeldConversation): NonNullable<SearchHit['conversation']> {
+  return {
+    conversationId: conv.meta.id,
+    contactName: conv.contactId,
+    displayName: conv.displayName,
+    conversationType: conv.conversationType,
+    imageMediaId: conv.imageMediaId,
+  };
 }
 
 /** Communautés: the communities the reader belongs to and their salons, as the device holds them. */
