@@ -13,6 +13,7 @@ import {
   noteUncountedSalonArrival,
   applySalonLastActivity,
   applySalonLastMessageIds,
+  noteSalonStreamState,
   withdrawAllSalonLastMessageProofs,
   withdrawSalonLastMessageProof,
   parseSalonUnreadAnswer,
@@ -692,7 +693,31 @@ describe('the proof of a salon last message is withdrawn', () => {
       fetchCounts,
     });
 
-  beforeEach(() => resetSalonUnread());
+  beforeEach(() => {
+    resetSalonUnread();
+    noteSalonStreamState(true);
+  });
+
+  // The residual of the first connect: an answer asked while the stream was not up cannot know of a
+  // delete made after it, so its proof is not trusted; the answer the stream coming up asks is.
+  it('trusts no proof from an answer asked before the stream was up, nor one it dropped under', async () => {
+    const map = new Map([[SALON, convo()]]);
+    noteSalonStreamState(false);
+    await run(map, async () => ({ asOf: 1, counts: {}, lastId: { [RAW]: 'm5' } }));
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+
+    noteSalonStreamState(true);
+    await run(map, async () => ({ asOf: 2, counts: {}, lastId: { [RAW]: 'm5' } }));
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m5');
+
+    // Dropped and back while the request was on the wire: the answer predates the gap.
+    await run(map, async () => {
+      noteSalonStreamState(false);
+      noteSalonStreamState(true);
+      return { asOf: 3, counts: {}, lastId: { [RAW]: 'm6' } };
+    });
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m5');
+  });
 
   it('only for the row it names, and a removal leaves the ledger of pages alone', () => {
     const map = new Map([[SALON, convo({ serverLastMessageId: 'm1' })]]);

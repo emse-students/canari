@@ -8,6 +8,7 @@
  */
 import type { Conversation } from '$lib/types';
 import { flushMacrotask } from '../../test/flush';
+import { noteSalonStreamState } from '$lib/utils/chat/salonUnread';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 
 const listMessages = vi.hoisted(() => vi.fn());
@@ -160,9 +161,12 @@ describe('salon history cache - stale by event, never by clock', () => {
       lastId: { [SALON.replace('channel_', '')]: 'm2' },
     });
 
+    noteSalonStreamState(true);
     await convs.noteLiveStreamTransition(false, ctx);
+    noteSalonStreamState(false);
     expect(convs.conversations.get(SALON)?.serverLastMessageId).toBeUndefined();
 
+    noteSalonStreamState(true);
     await convs.noteLiveStreamTransition(true, ctx);
     expect(listUnreadCounts).toHaveBeenCalledTimes(1);
     expect(convs.conversations.get(SALON)?.serverLastMessageId).toBe('m2');

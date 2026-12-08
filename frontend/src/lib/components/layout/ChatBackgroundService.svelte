@@ -3,6 +3,7 @@
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
+  import { noteSalonStreamState } from '$lib/utils/chat/salonUnread';
   import { createLiveStreamGapEdge } from '$lib/utils/chat/liveStreamGapEdge';
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { drainNseOutcomes } from '$lib/mobile/nseOutcomes';
@@ -1981,6 +1982,8 @@
   $effect(() => {
     const up = globalSession.isWsConnected;
     const loggedIn = globalSession.isLoggedIn;
+    // Every reading, the first included: a last-message proof is trusted only while the stream is up.
+    noteSalonStreamState(up && loggedIn);
     untrack(() => {
       const previous = lastLiveStreamUp;
       lastLiveStreamUp = up;

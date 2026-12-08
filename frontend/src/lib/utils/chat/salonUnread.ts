@@ -208,6 +208,29 @@ export function applySalonLastActivity<C extends { serverLastMessageAt?: number 
 }
 
 /**
+ * WHETHER THE LIVE STREAM IS UP, as the layer holding the socket last said (`noteSalonStreamState`),
+ * and how many times it went down. A last-message proof (`lastId`) is TRUSTED only when its answer
+ * was asked while the stream was up AND the stream did not drop before it landed: a delete or edit
+ * made between that answer and the first connect, or during a gap, reaches this device by no path.
+ * An answer asked without the stream is applied for everything else; the proof waits for the answer
+ * that the stream coming up asks for. A flag and a counter, no clock. Starts down: nothing is proven
+ * before the stream is known to be up.
+ */
+let streamUp = false;
+let streamDrops = 0;
+
+/**
+ * Records the live stream coming up or going down. Called by the layer holding the socket on every
+ * reading, the first one included.
+ */
+export function noteSalonStreamState(up: boolean): void {
+  if (!up) streamDrops++;
+  if (up !== streamUp)
+    Log.d('UNREAD', `live stream ${up ? 'up' : 'down'} - last-message proofs follow it`);
+  streamUp = up;
+}
+
+/**
  * The salon rows edited live this session: an answer counted before the edit still names the row as
  * current, and its stored copy holds the text from before. Same shape as the removals ledger, kept
  * apart because an edit is NOT a removal (pages in hand must keep the row). Bounded by the edits one
@@ -429,6 +452,8 @@ export async function reconcileSalonUnreadFromServer(opts: {
   }
   const token = beginUnreadReconcile();
   const startedIn = generation;
+  const streamUpAtStart = streamUp;
+  const dropsAtStart = streamDrops;
   try {
     const raw = await countsRequest(
       opts.fetchCounts,
@@ -458,7 +483,15 @@ export async function reconcileSalonUnreadFromServer(opts: {
     );
     lastAppliedAsOf = Math.max(lastAppliedAsOf, answer.asOf);
     const activityMoved = applySalonLastActivity(opts.conversations, answer.lastAt);
-    const idsMoved = applySalonLastMessageIds(opts.conversations, answer.lastId);
+    const proofTrusted = streamUpAtStart && streamUp && dropsAtStart === streamDrops;
+    if (!proofTrusted) {
+      opts.log(
+        `[UNREAD] ${opts.reason}: the live stream was not up for the whole request - last-message proofs left unproven`
+      );
+    }
+    const idsMoved = proofTrusted
+      ? applySalonLastMessageIds(opts.conversations, answer.lastId)
+      : [];
     if (idsMoved.length > 0) Log.d('UNREAD', `${idsMoved.length} salon last-message id(s) moved`);
     const movedAt = Object.fromEntries(
       activityMoved.map((key) => [
