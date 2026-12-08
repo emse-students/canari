@@ -68,14 +68,18 @@ describe('ChannelService - clearing a community unread', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('clears every salon the caller may read, in ONE statement, bounded by upTo and the newest row', async () => {
+  it('clears every salon the caller may read, in ONE statement (plus the entry sweep), bounded by upTo and the newest row', async () => {
     const { service, messageRepo, memberRepo } = makeService({
       next: { open: UP_TO - 5, mine: UP_TO },
     });
 
     await service.clearWorkspaceUnread(WS, ME, UP_TO);
 
-    expect(messageRepo.query).toHaveBeenCalledTimes(1);
+    // The clear itself, then the sweep of the "named you" entries it just read past (migration 202).
+    expect(messageRepo.query).toHaveBeenCalledTimes(2);
+    const [sweepSql, sweepParams] = messageRepo.query.mock.calls[1] as [string, unknown[]];
+    expect(sweepSql).toContain('DELETE FROM channel_unread_mentions');
+    expect(sweepParams).toEqual(['me', ['open', 'mine']]);
     const [sql, params] = messageRepo.query.mock.calls[0] as [string, unknown[]];
     // The private salon the caller is not in is never named, so its traffic is never touched.
     expect(params).toEqual(['m-me', ['open', 'mine'], UP_TO]);

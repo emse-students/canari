@@ -1732,7 +1732,7 @@ export function useMessaging() {
    * a salon at `mentions` still chimed for every message (owner, 2026-12-08), because only the
    * banner asked the level. A salon's level is read once (shared with the banner's read); the tone
    * of the first frame waits for it and re-enters with `salonLevelRead`. A failed read plays as
-   * `all` and says so at warn, like the banner.
+   * `all`; the read warns once per failure episode, not once per frame.
    */
   function playArrivalTone(
     ctx: MessagingContext,
@@ -1759,8 +1759,10 @@ export function useMessaging() {
         return;
       }
       if (level === undefined) {
-        console.warn(
-          `[NOTIF] Tone in ${conversationKey} - the salon's level read failed; played as "all".`
+        // The failure itself was warned ONCE per episode by `loadChannelLevel` (which now remembers it
+        // until the next counts answer), so this per-frame line is the decision, not a new alarm.
+        console.log(
+          `[NOTIF] Tone in ${conversationKey} - the salon's level is unreadable (warned once); played as "all".`
         );
       }
     }

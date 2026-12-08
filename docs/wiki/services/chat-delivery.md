@@ -3553,7 +3553,7 @@ reads the server file so the two cannot drift.
 - **Unverified on hardware**: native delivery with a category off is covered by unit tests on what
   reaches FCM, not by a phone.
 
-## A conversation's notification level - the server applies `none`, the device decides `mentions`
+## A conversation's notification level - the server applies `none` and counts at `mentions`, the device decides the banner
 
 Decided 2026-10-14 (user: the salon's three levels for private groups, DMs included). A member sets
 `all` / `mentions` / `none` on ONE private conversation, with the same control a salon uses
@@ -3703,7 +3703,7 @@ to Mentions and still got the tone, the community dot and the "1" badge for a me
 mention them. Three causes, one rule: the level decides the SOUND and the COUNT, not only the banner.
 (1) `playArrivalTone` (`useMessaging.svelte.ts`) played the tone before any level was read; it now
 reads the salon or group level and applies `conversationLevelRefusal` first (a failed read plays as
-`all` and warns). (2) The live tally (`salonArrivalCounts`, `salonUnread.ts`) counted every row; a
+`all`; it is warned ONCE per failure episode and not re-asked on every frame - `loadChannelLevel` remembers the failure until the next unread-counts answer or a level change). (2) The live tally (`salonArrivalCounts`, `salonUnread.ts`) counted every row; a
 salon at `mentions` now counts only a row whose plaintext names the member. (3) The server count
 (`listUnreadCounts`) could not tell which rows mention the member, so it counted all. The sender's
 cleartext `mentionedUserIds` (already used by the push filter) is NOT kept on the message (principle 1,
@@ -3714,12 +3714,13 @@ excluded) gets one row in `channel_unread_mentions(messageId, userId, channelId,
 `metadata.mentionsTracked`. For the salons at `mentions` (returned as `mentionsOnly`) the count keeps a
 row if the member has an entry for it, or `metadata.mentionsEveryone` is true (a vouched @tous, no ids),
 or the row has no `mentionsTracked` flag. **A row without the flag predates this change and is
-counted** (principle 2, the essential is never lost). An edit that adds a mention adds the new
-member's entry. **An entry lives until read, with no clock**: it is deleted when the member's read mark
+counted** (principle 2, the essential is never lost). An edit carries no mention list (like the push), so it adds no entry. Entries are written for
+the named members **at every level**, not only those at `mentions` now: a member who switches a salon to
+Mentions later must be counted correctly for what already arrived. **An entry lives until read, with no clock**: it is deleted when the member's read mark
 passes it (`advanceChannelReadMark`, `clearWorkspaceUnread`: `sweepReadMentions`, best-effort and
 logged), when the message is deleted or the salon goes (cascade), when the member leaves the community
 or loses the salon (`dropMentionsOfLeaver`, `stripFromChannels`), and at account erasure
-(`ERASURE_STATEMENTS`, by `userId`). The index `(userId, channelId, createdAt)` serves the count. The
+(`ERASURE_STATEMENTS`, by `userId`). The primary key serves the count (one message, one member); the index `(userId, channelId, createdAt)` serves the sweep and the departure delete, and one on `channelId` the cascade of a salon's deletion. A save that narrows a private salon's roster drops the removed members' entries in the same transaction (`updateChannelAccess`). The roster is read inside the send transaction, the named members' rows share-locked, so a departure cannot slip between the read and the insert. The
 dot and the row badge derive from the count, so they follow with no change. Register row C4. Tests: `channel-unread-counts.spec.ts`, `channel-unread-mentions.integration.spec.ts` (real PostgreSQL, CI), `salonUnread.test.ts`,
 `useMessaging.salonLevelTone.svelte.test.ts`.
 

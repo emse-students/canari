@@ -124,7 +124,26 @@ describe("a salon's level gates the arrival tone and the live unread tally", () 
     const { ctx, playReceiveTone } = makeContext();
     await useMessaging().addMessageToChat(PEER, 'hello', SALON, ctx, { messageId: 't5' });
     await vi.waitFor(() => expect(playReceiveTone).toHaveBeenCalledTimes(1));
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('level read failed'))).toBe(true);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('loadChannelLevel'))).toBe(true);
+  });
+
+  it('a level read that keeps failing is asked and warned ONCE per episode, not once per frame', async () => {
+    api.fetchChannelNotificationLevel.mockRejectedValue(new Error('boom'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { ctx, playReceiveTone } = makeContext();
+    for (const id of ['f1', 'f2', 'f3']) {
+      await useMessaging().addMessageToChat(PEER, 'hello', SALON, ctx, { messageId: id });
+      await flushMacrotask();
+    }
+    await vi.waitFor(() => expect(playReceiveTone).toHaveBeenCalledTimes(3));
+    expect(api.fetchChannelNotificationLevel).toHaveBeenCalledTimes(1);
+    const failures = () => warn.mock.calls.filter((c) => String(c[0]).includes('loadChannelLevel'));
+    expect(failures()).toHaveLength(1);
+
+    // The counts answered (the server is back): the next frame asks again.
+    notificationPreferences.forgetChannelReadFailures();
+    await useMessaging().addMessageToChat(PEER, 'hello', SALON, ctx, { messageId: 'f4' });
+    await vi.waitFor(() => expect(api.fetchChannelNotificationLevel).toHaveBeenCalledTimes(2));
   });
 
   it('at mentions, a message naming nobody raises no badge; one naming me raises one', async () => {

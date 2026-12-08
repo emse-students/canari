@@ -25,6 +25,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { Conversation } from '$lib/types';
 import { salonMarksDeliveredCount } from '$lib/utils/chat/salonReadMarkQueue';
 import { Log } from '$lib/utils/Log';
+import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
 import { everyoneMentionOf, mentionsUser } from '$lib/notifications/conversationLevel';
 import { publishUnreadCounts } from '$lib/mls-client/tabMessageSync';
 import {
@@ -279,6 +280,8 @@ export function reconcileSalonUnread(
   const changed: string[] = [];
   replaceMuted(mergeMuted(answer.muted ?? [], token));
   replaceMentionsOnly(mergeMentionsOnly(answer.mentionsOnly ?? [], token));
+  // The server answered: a salon level read that failed may be asked again (one warning per episode).
+  notificationPreferences.forgetChannelReadFailures();
   for (const [key, convo] of conversations.entries()) {
     if (!isSalonKey(key) || key === selectedId) continue;
     if ((openedAtTick.get(key) ?? 0) > token) continue;

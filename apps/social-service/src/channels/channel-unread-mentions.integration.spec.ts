@@ -62,6 +62,15 @@ maybe('the unread count of a salon at mentions, against PostgreSQL (migration 20
         ])
       )[0].n
     );
+  const entriesOf = async (messageId: string, userId: string): Promise<number> =>
+    Number(
+      (
+        await q(
+          `SELECT count(*)::int AS n FROM channel_unread_mentions WHERE "messageId" = $1 AND "userId" = $2`,
+          [messageId, userId]
+        )
+      )[0].n
+    );
   const counted = async (userId: string, channelId = SALON) =>
     (await service.listUnreadCounts(userId)).counts[channelId] ?? 0;
   /** One send as the AUTHOR's client makes it, naming `mentioned` in the clear. */
@@ -147,7 +156,8 @@ maybe('the unread count of a salon at mentions, against PostgreSQL (migration 20
     );
     // A flag says the row is tracked; no id of who it names is on the message.
     expect(row.metadata).toMatchObject({ mentionsTracked: true });
-    expect(JSON.stringify(row.metadata)).not.toMatch(/me|nobody/i);
+    // QUOTED ids: the flag's own name contains "me", so a bare substring would match it.
+    expect(JSON.stringify(row.metadata)).not.toMatch(/"(me|nobody-here)"/i);
     const stored: { userId: string }[] = await q(
       `SELECT "userId" FROM channel_unread_mentions WHERE "messageId" = $1`,
       [id]
@@ -230,20 +240,18 @@ maybe('the unread count of a salon at mentions, against PostgreSQL (migration 20
     expect(await entries(OTHER)).toBe(0);
     expect(await counted(OTHER)).toBe(0);
     // No push transport in the spec: the mark-all path logs its notify failure, as in the clear spec.
-    takeLogged('warn', '[CHANNEL_PUSH] notify failed for user=other: unknown error', {
-      min: 0,
-      max: 1,
-    });
+    takeLogged('warn', '[CHANNEL_PUSH] notify failed for user=other: unknown error');
   });
 
   it('goes with its message, and with the member who leaves', async () => {
+    // By message id: an earlier test may leave an entry of ME that this one must not count.
     const id = await send([ME]);
-    expect(await entries(ME)).toBe(1);
+    expect(await entriesOf(id, ME)).toBe(1);
     await q(`DELETE FROM channel_messages WHERE id = $1`, [id]);
-    expect(await entries(ME)).toBe(0);
+    expect(await entriesOf(id, ME)).toBe(0);
 
-    await send([ME]);
-    expect(await entries(ME)).toBe(1);
+    const kept = await send([ME]);
+    expect(await entriesOf(kept, ME)).toBe(1);
     await ds.transaction((m) =>
       (service as never as { dropMentionsOfLeaver: Function }).dropMentionsOfLeaver(m, WS, ME)
     );
@@ -251,11 +259,12 @@ maybe('the unread count of a salon at mentions, against PostgreSQL (migration 20
   });
 
   it('goes at account erasure, by the account id', async () => {
-    await send([ME]);
-    expect(await entries(ME)).toBe(1);
+    const id = await send([ME]);
+    expect(await entriesOf(id, ME)).toBe(1);
     const statement = ERASURE_STATEMENTS.find((s) => s.label === 'channel_unread_mentions');
     expect(statement).toBeDefined();
     await q(statement!.sql, [ME]);
+    expect(await entriesOf(id, ME)).toBe(0);
     expect(await entries(ME)).toBe(0);
   });
 });

@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS channel_unread_mentions (
   PRIMARY KEY ("messageId", "userId")
 );
 
--- The count reads one member's rows per salon since their mark; the sweep deletes by the same keys.
+-- The sweep deletes one member's rows per salon up to their mark, and the departure delete reads the
+-- same keys. (The count itself probes the primary key: one message, one member.)
 CREATE INDEX IF NOT EXISTS "IDX_channel_unread_mentions_user_channel_created"
   ON channel_unread_mentions ("userId", "channelId", "createdAt");
+
+-- A salon or community delete cascades into this table by "channelId"; without an index each cascade
+-- would scan the whole table.
+CREATE INDEX IF NOT EXISTS "IDX_channel_unread_mentions_channel"
+  ON channel_unread_mentions ("channelId");

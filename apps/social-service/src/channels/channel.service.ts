@@ -4325,6 +4325,19 @@ export class ChannelService implements OnApplicationBootstrap {
           locked.accessRevision += 1;
           await m.getRepository(Channel).save(locked);
           channel.accessRevision = locked.accessRevision;
+          // Whoever no longer reads the salon keeps no "named you" entry in it: the same departure
+          // as a removal ({@link stripFromChannels}), in THIS transaction, so the register's "loses
+          // the salon" holds. A salon going public takes sight from nobody.
+          if (isPrivate) {
+            const dropped = await m.query(
+              `DELETE FROM channel_unread_mentions
+                WHERE "channelId" = $1 AND NOT ("userId" = ANY($2::text[]))`,
+              [channelId, nextAllowed]
+            );
+            this.logger.debug(
+              `[CHANNEL_MENTIONS] access rewrite channel=${channelId} dropped=${Array.isArray(dropped) ? (dropped[1] ?? 0) : 0}`
+            );
+          }
           if (anyoneGains) {
             await this.floorUnreadAtGrant(
               m,
@@ -5929,14 +5942,18 @@ export class ChannelService implements OnApplicationBootstrap {
 
     // WHO THIS ROW NAMES, among the members who can read the salon: the only thing the count of a
     // salon at `mentions` needs, written in the send's transaction and deleted once read. A silent
-    // row is never counted, so it names nobody here.
-    const namedMembers =
-      input.silent === true ? [] : await this.namedReaders(channel, input.senderId, input);
+    // row is never counted, so it names nobody here. The roster is read INSIDE that transaction
+    // (the resolver below), with the named members' rows share-locked: a departure that committed
+    // first is seen, one that comes after waits for this insert and then deletes it.
+    const resolveNamed =
+      input.silent === true
+        ? undefined
+        : (tx: EntityManager) => this.namedReaders(tx, channel, input.senderId, input);
     const saved = await this.saveUnderUnusedKey(
       msg,
       input,
       this.fanoutPayloadOf(input),
-      namedMembers
+      resolveNamed
     );
     // Two repeats racing: the other one wrote the row, this one is answered with it.
     if (saved.replayed) {
@@ -5974,12 +5991,14 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
-   * The members this send names AND who can read the salon, as their stored user ids: one `find` for
-   * the roster (`channelAudience`), then a set intersection. A name that is no member, a member who
-   * cannot read a private salon, and the author themselves are dropped - none of them could ever be
-   * counted, so nothing is kept about them.
+   * The members this send names AND who can read the salon, as their stored user ids, read through
+   * the SEND'S transaction `tx`: one `find` of the named members' rows (share-locked, so a departure
+   * cannot slip between this read and the insert that uses it), then `channelIsReadableBy`. A name
+   * that is no member, a member who cannot read a private salon, and the author themselves are
+   * dropped - none of them could ever be counted, so nothing is kept about them.
    */
   private async namedReaders(
+    tx: EntityManager,
     channel: Channel,
     senderId: string,
     input: Pick<SendChannelMessageDto, 'mentionedUserIds'>
@@ -5987,8 +6006,14 @@ export class ChannelService implements OnApplicationBootstrap {
     const named = new Set(cleanMentionIds(input.mentionedUserIds));
     named.delete(senderId.trim().toLowerCase());
     if (named.size === 0) return [];
-    const audience = await this.channelAudience(channel);
-    const readers = audience.filter((u) => named.has(u.trim().toLowerCase()));
+    const rows: { userId: string }[] = await tx.query(
+      `SELECT "userId" FROM channel_members
+        WHERE "workspaceId" = $1 AND lower("userId") = ANY($2::text[]) FOR SHARE`,
+      [channel.workspaceId, [...named]]
+    );
+    const readers = rows
+      .map((r) => r.userId)
+      .filter((userId) => channelIsReadableBy(channel, userId));
     this.logger.debug(
       `[UNREAD] mentions resolved channel=${channel.id} named=${named.size} readers=${readers.length}`
     );
@@ -6263,10 +6288,10 @@ export class ChannelService implements OnApplicationBootstrap {
     msg: ChannelMessage,
     input: SendChannelMessageDto,
     fanout: ChannelFanoutPayload,
-    namedMembers: readonly string[] = []
+    resolveNamed?: (tx: EntityManager) => Promise<string[]>
   ): Promise<{ row: ChannelMessage; replayed: boolean }> {
     try {
-      const row = await this.saveUnlessDeleted(msg, msg.clientMessageId, fanout, namedMembers);
+      const row = await this.saveUnlessDeleted(msg, msg.clientMessageId, fanout, resolveNamed);
       return { row, replayed: false };
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -6384,7 +6409,7 @@ export class ChannelService implements OnApplicationBootstrap {
     msg: ChannelMessage,
     clientMessageId: string | null,
     fanout: ChannelFanoutPayload,
-    namedMembers: readonly string[] = []
+    resolveNamed?: (tx: EntityManager) => Promise<string[]>
   ): Promise<ChannelMessage> {
     return this.messageRepo.manager.transaction(async (tx) => {
       if (clientMessageId) {
@@ -6409,6 +6434,7 @@ export class ChannelService implements OnApplicationBootstrap {
       );
       // WHO THE ROW NAMES commits with it (migration 202): a mention that was not written is a
       // message the count of a salon at `mentions` would hide.
+      const namedMembers = resolveNamed ? await resolveNamed(tx) : [];
       if (namedMembers.length > 0) {
         await tx.query(
           `INSERT INTO channel_unread_mentions ("messageId", "userId", "channelId", "createdAt")
