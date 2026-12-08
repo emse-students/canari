@@ -43,6 +43,7 @@
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
   import MailList from './MailList.svelte';
+  import MailNotifPrompt from './MailNotifPrompt.svelte';
   import MailSignIn from './MailSignIn.svelte';
   import MailStatePanel from './MailStatePanel.svelte';
   import MailThread from './MailThread.svelte';
@@ -53,6 +54,7 @@
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
+  import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import type { MailMessage, MailActionOp, OutgoingMessage } from '$lib/mail/mailTypes';
@@ -146,6 +148,9 @@
         break;
     }
   }
+
+  // The open Mail tab: the live list follows the watch while this is mounted.
+  onMount(() => markMailScreenOpen());
 
   onMount(() => {
     void client.outbox.refresh();
@@ -358,14 +363,6 @@
   }
 
   /**
-   * The address the sign-in prefills: the mailbox whose password is asked again, else the account's
-   * own school address (MiConnect's claim), else none - the member types it (owner, 2026-11-29).
-   */
-  const prefill = $derived(
-    session.kind === 'needs_password' && session.account ? session.account : address
-  );
-
-  /**
    * After the relay refused the account (4005): lot 1's re-run of the MiConnect sign-in, which
    * writes the account's mail class and comes back here. It leaves the page.
    */
@@ -504,6 +501,9 @@
       </Button>
     </div>
   {/if}
+  {#if session.kind === 'ready'}
+    <MailNotifPrompt userId={client.userId} remembered={session.remembered} />
+  {/if}
   {#each heldItems as item (item.slot)}
     {@const hold = item.held!}
     {@const subject = item.subject || m.mail_no_subject()}
@@ -555,6 +555,7 @@
     onOpen={(id) => onNavigate(id)}
     onSwipe={swiped}
     onRefresh={refresh}
+    onActivate={activate}
     fabClearance={!wide}
   />
 {/snippet}
@@ -626,9 +627,21 @@
     >
       <Button variant="link" onclick={() => (signInAsked = true)}>{m.mail_signin_again()}</Button>
     </MailStatePanel>
+  {:else if session.kind === 'signed_out' && client.session.resumeOwed}
+    <!-- A reload with a remembered password: the resume decides, the form never flashes. -->
+    {#if store.error}
+      <MailStatePanel
+        Icon={Wrench}
+        tone="error"
+        title={mailErrorText(store.error.kind)}
+        onRetry={() => void client.warmUp()}
+      />
+    {:else}
+      <MailStatePanel Icon={Mail} title={m.mail_loading()} />
+    {/if}
   {:else if addressRead}
     <MailSignIn
-      address={prefill}
+      {address}
       reason={session.kind === 'needs_password' ? session.reason : null}
       onSignIn={signIn}
       onActivate={activate}
