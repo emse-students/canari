@@ -2,8 +2,7 @@
   import { resolve } from '$app/paths';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import Breadcrumb from '$lib/components/navigation/Breadcrumb.svelte';
-  import { onMount, setContext } from 'svelte';
-  import { ADMIN_NAV_OWNED } from '$lib/admin/adminNavContext';
+  import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
@@ -18,9 +17,6 @@
   import { m } from '$lib/paraglide/messages';
 
   let { children } = $props();
-
-  // Every page below draws no back link or crumbs of its own: this layout owns the path.
-  setContext(ADMIN_NAV_OWNED, true);
 
   let ready = $state(false);
   // Whether the reader holds ANY tier; without one nothing renders and the dashboard redirect is

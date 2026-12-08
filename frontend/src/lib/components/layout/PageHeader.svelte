@@ -3,7 +3,6 @@
   import type { Snippet } from 'svelte';
   import Breadcrumb from '$lib/components/navigation/Breadcrumb.svelte';
   import type { Crumb } from '$lib/components/navigation/breadcrumb';
-  import { adminNavOwned, headerNavVisible } from '$lib/admin/adminNavContext';
 
   interface Props {
     /** The page title. Already localized by the caller. */
@@ -33,12 +32,6 @@
   }
 
   let { title, subtitle, backHref, backLabel, crumbs, actions, children }: Props = $props();
-
-  // Under the admin layout the path is drawn once, by the layout: no second bar here.
-  const owned = adminNavOwned();
-  const showNav = $derived(
-    headerNavVisible(owned, !!(crumbs?.length ? crumbs.length > 1 : backHref && backLabel))
-  );
 </script>
 
 <!--
@@ -58,9 +51,7 @@
   that made one page look deliberate and the rest accidental.
 -->
 <header class="mb-6">
-  {#if !showNav}
-    <!-- the layout owns the path -->
-  {:else if crumbs && crumbs.length > 1}
+  {#if crumbs && crumbs.length > 1}
     <Breadcrumb {crumbs} />
   {:else if backHref && backLabel}
     <a
