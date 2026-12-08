@@ -15,6 +15,7 @@ vi.mock('$lib/db', () => ({
 
 import { bindLocalCopies } from '$lib/localCopies/localCopyStore.svelte';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import { readAgendaWindow } from './agendaCopy';
 
@@ -38,7 +39,7 @@ describe('readAgendaWindow', () => {
   it('draws the saved window when the server cannot be reached, and says so', async () => {
     await readAgendaWindow('feed|grid|2026-12', async () => [ev('e1')]);
     const offline = await readAgendaWindow('feed|grid|2026-12', async () => {
-      throw new TypeError('Failed to fetch');
+      throw new TransportFailureError(new TypeError('Failed to fetch'));
     });
     expect(offline).toEqual({ events: [ev('e1')], fromCopy: true });
   });
@@ -52,11 +53,29 @@ describe('readAgendaWindow', () => {
     ).rejects.toBeInstanceOf(ApiRefusalError);
   });
 
+  it('shows the error, not the copy, when the server ANSWERED 500', async () => {
+    await readAgendaWindow('k', async () => [ev('e1')]);
+    await expect(
+      readAgendaWindow('k', async () => {
+        throw new ApiRefusalError(500, null, 'boom');
+      })
+    ).rejects.toBeInstanceOf(ApiRefusalError);
+  });
+
+  it('does not take a bare TypeError for a transport failure', async () => {
+    await readAgendaWindow('k', async () => [ev('e1')]);
+    await expect(
+      readAgendaWindow('k', async () => {
+        throw new TypeError('x is undefined');
+      })
+    ).rejects.toThrow('x is undefined');
+  });
+
   it('keeps the failure when nothing is stored for that window', async () => {
     await readAgendaWindow('k', async () => [ev('e1')]);
     await expect(
       readAgendaWindow('another', async () => {
-        throw new TypeError('Failed to fetch');
+        throw new TransportFailureError(new TypeError('Failed to fetch'));
       })
     ).rejects.toThrow('Failed to fetch');
   });
@@ -65,7 +84,7 @@ describe('readAgendaWindow', () => {
     await readAgendaWindow('a|grid|2026-12', async () => [ev('dec')]);
     await expect(
       readAgendaWindow('a|grid|2027-1', async () => {
-        throw new TypeError('x');
+        throw new TransportFailureError(new TypeError('x'));
       })
     ).rejects.toThrow();
   });

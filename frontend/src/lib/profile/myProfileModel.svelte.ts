@@ -9,7 +9,8 @@ import {
   type UserMembershipRow,
   type UserRoleHistoryRow,
 } from '$lib/profile/api';
-import { createLastAnswerCache, isTransportFailure } from '$lib/localCopies/lastAnswerCache';
+import { createLastAnswerCache } from '$lib/localCopies/lastAnswerCache';
+import { isTransportFailure } from '$lib/utils/transportFailure';
 import { storableProfileCopy, type ProfileCopy } from '$lib/profile/profileCopies';
 
 /** The slot of the reader's own profile. */
@@ -96,7 +97,7 @@ export class MyProfileModel {
       if (isTransportFailure(err)) {
         const copy = await ownCopies.recall(OWN_KEY);
         if (copy) {
-          Log.d('profile.load: unreachable - drawing the saved copy');
+          Log.w('PROFILE', 'own profile unreachable - drawing the saved copy');
           this.profile = copy.profile;
           this.memberships = copy.memberships;
           this.roleHistory = copy.roleHistory;

@@ -6,7 +6,6 @@ import {
 } from '$lib/localCopies/localCopyStore.svelte';
 import type { FeedStoreAccess } from '$lib/posts/feedStore';
 import { onPeerNamesEnded } from '$lib/utils/users/peerNameDirectory';
-import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 
 /**
  * THE LAST GOOD ANSWER OF A SCREEN, KEPT ON THE DEVICE - the one shared primitive (offline audit,
@@ -20,7 +19,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
  * was already shown, and gone with the account).
  *
  * THE CALLER'S CONTRACT, which is what keeps a copy from becoming a path: `remember` after every
- * ANSWER, `recall` only after a TRANSPORT failure ({@link isTransportFailure}), and the screen says
+ * ANSWER, `recall` only after a TRANSPORT failure (`isTransportFailure` of `$lib/utils/transportFailure`, the repo's one classifier: no answer came, typed at the throw; a 5xx the app sent is an answer too), and the screen says
  * it is showing a saved copy. A status is an answer and is never covered by a copy.
  *
  * One cache per slot, created once at module level by the screen's own model.
@@ -42,18 +41,6 @@ export interface LastAnswerCacheOptions<T> {
   max: number;
   /** Narrows a stored value to what this build draws; a value it refuses is deleted unread. */
   parse: (value: unknown) => T | null;
-}
-
-/**
- * Whether a failed request says NOTHING about the data: no answer came (a dead network, a captive
- * portal) or the edge answered in the app's place. A status the app itself chose below 500 is an
- * answer (401/403 included) and must reach the reader as such, never be covered by a copy.
- */
-export function isTransportFailure(error: unknown): boolean {
-  if (error instanceof ApiRefusalError) return error.origin === 'edge' || error.status >= 500;
-  const status = (error as { status?: unknown } | null)?.status;
-  if (typeof status === 'number') return status >= 500;
-  return true;
 }
 
 /** Creates the cache of one slot. */

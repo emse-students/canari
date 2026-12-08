@@ -15,8 +15,7 @@ vi.mock('$lib/db', () => ({
 
 import { bindLocalCopies } from '$lib/localCopies/localCopyStore.svelte';
 import { endPeerNames } from '$lib/utils/users/peerNameDirectory';
-import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import { createLastAnswerCache, isTransportFailure } from './lastAnswerCache';
+import { createLastAnswerCache } from './lastAnswerCache';
 
 const ME = { userId: 'me', deviceKeyB64: 'KEY' };
 const settle = async () => {
@@ -91,14 +90,5 @@ describe('createLastAnswerCache', () => {
     await cache.remember('k', 'v');
     cache.forget('k');
     expect(await cache.recall('k')).toBeNull();
-  });
-});
-
-describe('isTransportFailure', () => {
-  it('treats an answered refusal as an answer and a missing answer as transport', () => {
-    expect(isTransportFailure(new TypeError('Failed to fetch'))).toBe(true);
-    expect(isTransportFailure(new ApiRefusalError(403, null, 'no'))).toBe(false);
-    expect(isTransportFailure(new ApiRefusalError(401, null, 'no'))).toBe(false);
-    expect(isTransportFailure(new ApiRefusalError(503, null, 'down'))).toBe(true);
   });
 });

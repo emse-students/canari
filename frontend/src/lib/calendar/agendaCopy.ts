@@ -1,5 +1,6 @@
 import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
-import { createLastAnswerCache, isTransportFailure } from '$lib/localCopies/lastAnswerCache';
+import { createLastAnswerCache } from '$lib/localCopies/lastAnswerCache';
+import { isTransportFailure } from '$lib/utils/transportFailure';
 
 /** The slot of the agenda windows this device displayed. */
 export const AGENDA_SLOT = 'copy:agenda';
@@ -28,7 +29,7 @@ export interface AgendaWindowRead {
 /**
  * Reads one agenda window and keeps its answer: the server's when it answers (remembered), the
  * device's last answer for the SAME window when the request could not reach it at all. A refusal the
- * server chose (a 401, a 403) is an answer and is rethrown, never covered by a copy; so is a
+ * server chose (a 401, a 403, a 500) is an answer and is rethrown, never covered by a copy; so is a
  * transport failure with nothing stored. The caller says `fromCopy` to the reader.
  *
  * @param key identifies the window: the surface, its filters and the window's position.

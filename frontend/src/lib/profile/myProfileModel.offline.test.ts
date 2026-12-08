@@ -27,10 +27,11 @@ vi.mock('$lib/profile/api', () => ({
   fetchUserRoleHistory: async () => [],
   fetchUserParrainage: async () => null,
 }));
-vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn() } }));
+vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), w: vi.fn() } }));
 
 import { bindLocalCopies } from '$lib/localCopies/localCopyStore.svelte';
 import { UserProfileFetchError } from '$lib/stores/user';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import { MyProfileModel } from './myProfileModel.svelte';
 
 const settle = async () => {
@@ -54,7 +55,7 @@ describe('MyProfileModel offline', () => {
     await new MyProfileModel().load();
     await settle();
 
-    fetchMyProfile.mockRejectedValue(new TypeError('Failed to fetch'));
+    fetchMyProfile.mockRejectedValue(new TransportFailureError(new TypeError('Failed to fetch')));
     const offline = new MyProfileModel();
     expect(await offline.load()).toBe('loaded');
     expect(offline.fromCopy).toBe(true);
@@ -63,8 +64,22 @@ describe('MyProfileModel offline', () => {
     expect(offline.profile).not.toHaveProperty('posts');
   });
 
+  it('shows the error, not the copy, when the server ANSWERED 500 or the throw is a bare TypeError', async () => {
+    fetchMyProfile.mockResolvedValue({ id: 'me', displayName: 'Ada' });
+    await new MyProfileModel().load();
+    await settle();
+    fetchMyProfile.mockRejectedValue(new UserProfileFetchError(500));
+    const answered = new MyProfileModel();
+    expect(await answered.load()).toBe('failed');
+    expect(answered.fromCopy).toBe(false);
+    fetchMyProfile.mockRejectedValue(new TypeError('x is undefined'));
+    const bug = new MyProfileModel();
+    expect(await bug.load()).toBe('failed');
+    expect(bug.fromCopy).toBe(false);
+  });
+
   it('keeps the failure visible when nothing is stored', async () => {
-    fetchMyProfile.mockRejectedValue(new TypeError('Failed to fetch'));
+    fetchMyProfile.mockRejectedValue(new TransportFailureError(new TypeError('Failed to fetch')));
     const model = new MyProfileModel();
     expect(await model.load()).toBe('failed');
     expect(model.fromCopy).toBe(false);
