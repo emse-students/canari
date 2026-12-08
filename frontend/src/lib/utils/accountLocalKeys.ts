@@ -297,6 +297,13 @@ export const ACCOUNT_KEY = {
    */
   mailGravatar: (userId: string) => `canari_mail_gravatar:v1:${userId}`,
   /**
+   * `services/promptDeclinePolicy.ts`: how many times this account answered "later" to one of the
+   * app's asking prompts on THIS device (`prompt` is its id, e.g. `push`) - a bare count, or the
+   * limit once the person acted on it. Erased with the account's local data.
+   */
+  promptDeclines: (userId: string, prompt: string) =>
+    `canari_prompt_declines:v1:${userId}:${prompt}`,
+  /**
    * `guidance/seenHelps.svelte.ts`: the first-time helps this account has seen, and those whose
    * record the server has not acknowledged yet - help ids only. The server's `help_seen` is the
    * truth; this is the optimistic copy that keeps a help from replaying offline.
@@ -467,6 +474,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.mailLocalDraft(userId, ''),
     ACCOUNT_KEY.mailLocalCopy(userId, ''),
     ACCOUNT_KEY.mailOutbox(userId, ''),
+    ACCOUNT_KEY.promptDeclines(userId, ''),
   ];
 }
 
