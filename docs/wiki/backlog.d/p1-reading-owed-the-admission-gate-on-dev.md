@@ -1,6 +1,8 @@
 ## P1 - Reading owed - The admission commit gate's disarmed reading on dev (slice 4)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Split off on 2026-12-07 (owner: "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md))
 from [slices 4 and 5](p1-admission-fix-forward-unfreeze-and-never-drop.md). The gate's reading is BUILT

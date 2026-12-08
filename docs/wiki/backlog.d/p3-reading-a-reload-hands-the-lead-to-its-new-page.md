@@ -1,6 +1,8 @@
 ## P3 - Reading owed - The tab leader and its socket stay through a cancelled unload, and a reload hands the lead to its new page
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 _2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

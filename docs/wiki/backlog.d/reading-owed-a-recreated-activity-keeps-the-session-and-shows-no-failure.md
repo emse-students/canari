@@ -1,6 +1,8 @@
 ## P1 - Reading owed - A recreated Android activity keeps the session and draws no sign-in failure
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built** (this pull request, [mobile](../frontend/mobile.md#a-recreated-activity-replayed-the-consumed-sign-in-callback-2026-12-07)):
 the launch-URL claim is now scoped to the PROCESS (a native bridge, not `sessionStorage`), a callback

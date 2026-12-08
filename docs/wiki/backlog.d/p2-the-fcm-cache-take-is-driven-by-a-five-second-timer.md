@@ -1,6 +1,8 @@
 ## Reading owed - the FCM cache take runs on the native signal, the five-second timer is gone
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built (1.9.0):** the 5 s `setInterval` in `ChatBackgroundService.svelte` that ran `take_fcm_cache`
 while the app was on screen is deleted. The native writers tell the live page once an entry is on
