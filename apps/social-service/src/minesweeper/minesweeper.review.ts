@@ -13,11 +13,19 @@ export const REVIEW_ODDS_FLOOR = 1e-3;
 /** Refused submits of one account, in the window, from which the account is worth a look (a forger probing the thresholds). */
 export const REPEATED_REJECTIONS = 3;
 
+/** A game whose time follows the distance of its moves LESS than this is worth a read: no human game measured came near it (lowest 0.27). */
+export const REVIEW_TRAVEL_RHO_FLOOR = 0.15;
+
 /** The window those refusals are counted in. */
 export const REJECTION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Why a score is on the review list; each reason is a key a client translates. */
-export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections' | 'dom_tampered';
+export type ReviewReason =
+  | 'unwitnessed'
+  | 'low_odds'
+  | 'repeated_rejections'
+  | 'dom_tampered'
+  | 'no_travel_time';
 
 export interface ReviewInput {
   rank: number;
@@ -27,6 +35,8 @@ export interface ReviewInput {
   honestOdds: number | null;
   /** Whether the client saw the board drawn on by something else; null for a build that did not say. */
   domTampered: boolean | null;
+  /** How the time between moves follows their distance (`travelRho`); null for a score that predates it or a short game. */
+  travelRho: number | null;
   /** Refused submits of this account inside `REJECTION_WINDOW_MS`. */
   rejections: number;
 }
@@ -40,6 +50,7 @@ export function reviewReasons({
   witnessed,
   honestOdds,
   domTampered,
+  travelRho,
   rejections,
 }: ReviewInput): ReviewReason[] {
   if (rank > REVIEW_TOP_RANKS) return [];
@@ -47,6 +58,7 @@ export function reviewReasons({
   if (witnessed === false) reasons.push('unwitnessed');
   if (honestOdds !== null && honestOdds < REVIEW_ODDS_FLOOR) reasons.push('low_odds');
   if (domTampered === true) reasons.push('dom_tampered');
+  if (travelRho !== null && travelRho < REVIEW_TRAVEL_RHO_FLOOR) reasons.push('no_travel_time');
   if (rejections >= REPEATED_REJECTIONS) reasons.push('repeated_rejections');
   return reasons;
 }
