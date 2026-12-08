@@ -63,6 +63,11 @@
     /** Pull to refresh and "Réessayer": the folders and the list again. */
     onRefresh: () => Promise<void>;
     /**
+     * Runs the MiConnect sign-in again (writes the account's mail class): offered under a relay
+     * refusal (4005), the only message whose remedy is not a retry.
+     */
+    onActivate: () => Promise<void>;
+    /**
      * The floating "Écrire" button sits over the bottom of the list (narrow layout): the list ends
      * clear of it, so the last row and the line under it are never covered.
      */
@@ -84,6 +89,7 @@
     onOpen,
     onSwipe,
     onRefresh,
+    onActivate,
     fabClearance = false,
   }: Props = $props();
 
@@ -173,6 +179,12 @@
   const empty = $derived(!store.loading && !store.error && store.conversations.length === 0);
 </script>
 
+{#snippet activateLink()}
+  <Button variant="link" onclick={() => void onActivate()} data-mail-activate>
+    {m.mail_activate_miconnect()}
+  </Button>
+{/snippet}
+
 <div class="flex min-h-0 flex-1 flex-col" data-mail-list>
   <form class="px-4 pb-2" role="search" onsubmit={submitSearch}>
     <label class="sr-only" for="mail-search">{m.mail_search_label()}</label>
@@ -240,7 +252,11 @@
         title={mailErrorText(store.error.kind)}
         onRetry={mailErrorRetryable(store.error.kind) ? () => void onRefresh() : undefined}
         busy={store.loading}
-      />
+      >
+        {#if store.error.kind === 'relay_not_eligible'}
+          {@render activateLink()}
+        {/if}
+      </MailStatePanel>
     {:else if empty}
       <MailStatePanel
         Icon={Inbox}
@@ -285,6 +301,9 @@
       {/if}
       {#if store.error}
         <p class="text-red-err px-4 py-2 text-sm" role="alert">{mailErrorText(store.error.kind)}</p>
+        {#if store.error.kind === 'relay_not_eligible'}
+          <div class="px-4 pb-2">{@render activateLink()}</div>
+        {/if}
       {/if}
     {/if}
   </div>
