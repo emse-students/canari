@@ -114,6 +114,17 @@ describe('mailKeyAction', () => {
     expect(key('Delete', { shiftKey: true })).toBeNull();
   });
 
+  it('a HELD key acts once: only J and K repeat', () => {
+    for (const k of ['Delete', 'e', 'r', 'a', 'f', 'c']) {
+      expect(key(k, { repeat: true })).toBeNull();
+      expect(key(k)).not.toBeNull();
+    }
+    expect(key('U', { shiftKey: true, repeat: true })).toBeNull();
+    expect(key('I', { shiftKey: true, repeat: true })).toBeNull();
+    expect(key('j', { repeat: true })).toBe('next');
+    expect(key('k', { repeat: true })).toBe('previous');
+  });
+
   it('Backspace trashes on a Mac only', () => {
     expect(mailKeyAction({ key: 'Backspace', target: body }, true)).toBe('trash');
     expect(mailKeyAction({ key: 'Backspace', target: body }, false)).toBeNull();

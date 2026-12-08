@@ -61,6 +61,7 @@
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
+  import { emptyConfirmText } from '$lib/mail/mailEmpty';
   import type { MailMessage, MailActionOp, OutgoingMessage } from '$lib/mail/mailTypes';
   import {
     activeView,
@@ -297,19 +298,24 @@
    * it was in the folder.
    */
   async function emptyFolder() {
-    const trash = currentFolder?.role === 'trash';
+    const folder = currentFolder;
+    if (!folder || !canEmpty(folder)) {
+      Log.d('MAIL-UI', 'empty the folder: not emptiable - nothing asked');
+      return;
+    }
+    const trash = folder.role === 'trash';
     Log.d('MAIL-UI', `empty the ${trash ? 'trash' : 'spam'}: asked`);
-    const confirmed = await showConfirm(
-      trash ? m.mail_empty_trash_confirm() : m.mail_empty_junk_confirm(),
-      { danger: true, confirmLabel: m.mail_empty_confirm_label() }
-    );
+    const confirmed = await showConfirm(emptyConfirmText(folder), {
+      danger: true,
+      confirmLabel: m.mail_empty_confirm_label(),
+    });
     if (!confirmed) {
       Log.d('MAIL-UI', 'empty the folder: declined');
       return;
     }
     const listed = store.conversations.map((c) => c.id);
     try {
-      if (await store.emptyFolder()) {
+      if (await store.emptyFolder(folder.id)) {
         showToast(trash ? m.mail_emptied_trash() : m.mail_emptied_junk(), 'info');
         if (conversationId && listed.includes(conversationId)) onNavigate(null);
       }
@@ -393,6 +399,10 @@
         return;
       case 'trash':
         if (ids.length === 0) return;
+        if (currentFolder?.role === 'trash') {
+          Log.d('MAIL-UI', 'delete key in the trash: nothing (no permanent delete by key)');
+          return;
+        }
         event.preventDefault();
         void applyAndAdvance('trash', ids);
         return;

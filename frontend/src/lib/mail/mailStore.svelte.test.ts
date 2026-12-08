@@ -628,7 +628,7 @@ describe('MailStore - the usual tools (select all, ranges, empty, undo)', () => 
     await session.signIn(ADDRESS, 'pw', false);
     await store.refreshFolders();
     await store.openFolder('3');
-    expect(await store.emptyFolder()).toBe(true);
+    expect(await store.emptyFolder('3')).toBe(true);
     const folderActions = zimbra.requests.filter((r) => r.soap?.name === 'FolderActionRequest');
     expect(folderActions).toHaveLength(1);
     expect(folderActions[0].soap!.element.action).toEqual({
@@ -644,9 +644,20 @@ describe('MailStore - the usual tools (select all, ranges, empty, undo)', () => 
     await session.signIn(ADDRESS, 'pw', false);
     await store.refreshFolders();
     await store.openFolder('2');
-    expect(await store.emptyFolder()).toBe(false);
+    expect(await store.emptyFolder('2')).toBe(false);
     await store.openFolder('3', 'gala');
-    expect(await store.emptyFolder()).toBe(false);
+    expect(await store.emptyFolder('3')).toBe(false);
+    expect(zimbra.soapNames).not.toContain('FolderActionRequest');
+  });
+
+  it('emptyFolder sends nothing when the folder confirmed is no longer the one listed', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    // The member confirmed the Trash, then the screen moved on to the inbox.
+    await store.openFolder('2');
+    expect(await store.emptyFolder('3')).toBe(false);
     expect(zimbra.soapNames).not.toContain('FolderActionRequest');
   });
 
@@ -656,7 +667,7 @@ describe('MailStore - the usual tools (select all, ranges, empty, undo)', () => 
     await store.refreshFolders();
     await store.openFolder('3');
     refuseFolderRead();
-    await expect(store.emptyFolder()).rejects.toBeInstanceOf(MailError);
+    await expect(store.emptyFolder('3')).rejects.toBeInstanceOf(MailError);
     expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2']);
   });
 

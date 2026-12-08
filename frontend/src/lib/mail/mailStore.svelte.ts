@@ -66,6 +66,15 @@ export function canEmpty(folder: Pick<MailFolder, 'role'>): boolean {
   return folder.role === 'trash' || folder.role === 'junk';
 }
 
+/**
+ * How many folders lie under `folder` (children, grandchildren...): `FolderActionRequest op=empty`
+ * is sent with `recursive`, so they are emptied and their mails deleted too, and the confirmation
+ * names that count.
+ */
+export function subfolderCount(folder: Pick<MailFolder, 'children'>): number {
+  return flattenFolders(folder.children).length;
+}
+
 /** Whether `folder` is the archive folder: a root-level user folder named {@link ARCHIVE_FOLDER_NAME}. */
 export function isArchiveFolder(folder: Pick<MailFolder, 'name' | 'parentId' | 'role'>): boolean {
   return (
@@ -621,11 +630,16 @@ export class MailStore {
    * pages. Only the Trash and the Junk folder may be emptied (an allowlist, {@link canEmpty}: any
    * other folder resolves `false` and sends nothing), never a search of one, and not offline (it
    * cannot be replayed as ids: refused as `transport`, nothing applied). The list is read again from
-   * the server and the counts follow. Rethrows the typed failure, logged.
+   * the server and the counts follow. `folderId` is the folder the caller CONFIRMED: when it is no
+   * longer the one listed nothing is sent. Rethrows the typed failure, logged.
    */
-  async emptyFolder(): Promise<boolean> {
+  async emptyFolder(folderId: string): Promise<boolean> {
     const folder = this.currentFolder;
-    Log.d('MAIL-STORE', 'empty the folder');
+    Log.d('MAIL-STORE', `empty the folder ${folderId}`);
+    if (folder?.id !== folderId) {
+      Log.w('MAIL-STORE', 'empty the folder refused: no longer the folder listed - nothing sent');
+      return false;
+    }
     if (!folder || !canEmpty(folder) || this.query.trim() !== '') {
       Log.d('MAIL-STORE', 'empty the folder: not an emptiable folder as a whole - nothing sent');
       return false;

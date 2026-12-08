@@ -7809,6 +7809,8 @@
   "mail_empty_junk": "Vider le spam",
   "mail_empty_trash_confirm": "Supprimer définitivement tous les mails de la corbeille ? Cette action est irréversible.",
   "mail_empty_junk_confirm": "Supprimer définitivement tous les mails du spam ? Cette action est irréversible.",
+  "mail_empty_trash_confirm_subfolders": "Supprimer définitivement tous les mails de la corbeille, ET ses {count} sous-dossier(s) avec tous leurs mails ? Cette action est irréversible.",
+  "mail_empty_junk_confirm_subfolders": "Supprimer définitivement tous les mails du spam, ET ses {count} sous-dossier(s) avec tous leurs mails ? Cette action est irréversible.",
   "mail_empty_confirm_label": "Tout supprimer",
   "mail_emptied_trash": "Corbeille vidée",
   "mail_emptied_junk": "Spam vidé",

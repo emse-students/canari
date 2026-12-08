@@ -7,6 +7,8 @@ export interface ShortcutEvent {
   altKey?: boolean;
   shiftKey?: boolean;
   defaultPrevented?: boolean;
+  /** The key is HELD down: an auto-repeat, not a new press. */
+  repeat?: boolean;
 }
 
 /** Whether the machine is a Mac (where the key labelled "delete" sends `Backspace`). */
@@ -74,11 +76,20 @@ function inOverlay(target: EventTarget | null): boolean {
 /**
  * The action `event` asks of the Mail screen, or `null`: Ctrl/Cmd+A select all, Escape, Delete (or
  * Backspace on a Mac) trash, E archive, Shift+U unread, Shift+I read, R reply, A reply all, F
- * forward, C compose, / search, J next, K previous, ? help. Nothing while a field has focus (a
+ * forward, C compose, / search, J next, K previous, ? help. A held key (`repeat`) acts once: only J and K repeat. Nothing while a field has focus (a
  * letter there is typed text: Backspace must never trash a mail), inside a dialog or a menu, after
  * the event was handled, or with a modifier a shortcut does not use.
  */
 export function mailKeyAction(event: ShortcutEvent, mac = isMacPlatform()): MailKeyAction | null {
+  const action = rawKeyAction(event, mac);
+  if (action !== null && event.repeat && !REPEATABLE.has(action)) return null;
+  return action;
+}
+
+/** Only moving and the harmless ones may auto-repeat: a held Delete or E must not act on a whole run of mails. */
+const REPEATABLE: ReadonlySet<MailKeyAction> = new Set(['next', 'previous']);
+
+function rawKeyAction(event: ShortcutEvent, mac: boolean): MailKeyAction | null {
   if (event.defaultPrevented || isTypingTarget(event.target) || inOverlay(event.target))
     return null;
   const key = event.key;

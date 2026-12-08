@@ -7809,6 +7809,8 @@
   "mail_empty_junk": "Empty spam",
   "mail_empty_trash_confirm": "Permanently delete every mail in the trash? This cannot be undone.",
   "mail_empty_junk_confirm": "Permanently delete every mail in spam? This cannot be undone.",
+  "mail_empty_trash_confirm_subfolders": "Permanently delete every mail in the trash, AND its {count} subfolder(s) with all their mails? This cannot be undone.",
+  "mail_empty_junk_confirm_subfolders": "Permanently delete every mail in spam, AND its {count} subfolder(s) with all their mails? This cannot be undone.",
   "mail_empty_confirm_label": "Delete all",
   "mail_emptied_trash": "Trash emptied",
   "mail_emptied_junk": "Spam emptied",
