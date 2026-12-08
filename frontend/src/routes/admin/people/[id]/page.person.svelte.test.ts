@@ -83,6 +83,15 @@ describe('the admin person page', () => {
     expect(urls.every((u) => /\/api\/users\/(admin\/list|u-ana)$/.test(u))).toBe(true);
   });
 
+  it('has ONE h1 (the name) and no profile heading: the layout breadcrumb is the only bar', async () => {
+    const target = await render();
+    expect([...target.querySelectorAll('h1')].map((h) => h.textContent)).toEqual(['Ana Dupont']);
+    expect([...target.querySelectorAll('h2')].map((h) => h.textContent?.trim())).toEqual([
+      m.admin_person_rights_title(),
+    ]);
+    expect(target.querySelector('[data-back-link]')).toBeNull();
+  });
+
   it('sends a non-admin away and reads nothing', async () => {
     state.admin = false;
     await render();
