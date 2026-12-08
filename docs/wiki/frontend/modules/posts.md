@@ -802,6 +802,8 @@ uploads itself and sends one request, as it always did - `EditPostForm.uploadNew
 `uploadCommentPicture`). This is capability gating, decided before anything is sent, never a fallback
 after a failure; the direct code goes the day every estate advertises the capability.
 
+**An estate whose capability is not KNOWN counts as absent** (a cold install that never was online): `serverQueuedWrites()` is not `true`, so a text comment is sent live with no client id and, with no answer, handed back as before - the queue path opens only on a served `queuedWrites`. A comment tapped offline empties its box only once the queue holds it.
+
 **The comment's picture is prepared where the member sees it.** `CommentComposer` still compresses
 at pick time (a failure is said beside the box with a Retry that re-prepares the same file), but
 uploads NOTHING: it hands a `PreparedPicture` to `onSubmit`, and `PostCommentThread.send` queues it

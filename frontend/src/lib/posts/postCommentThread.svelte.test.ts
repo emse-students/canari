@@ -549,6 +549,26 @@ describe('a comment of text tapped offline, or that got no answer, is owed - nev
     expect(state.failures).toEqual([]);
   });
 
+  it('known offline: the box is emptied only AFTER the queue holds the record, and kept if it cannot', async () => {
+    estate.queuedWrites = true;
+    const offline = vi.spyOn(connectivity, 'isOffline', 'get').mockReturnValue(true);
+    const order: string[] = [];
+    vi.mocked(queueComment)
+      .mockReset()
+      .mockImplementation(async () => {
+        order.push('queued');
+        return 'id';
+      });
+    const { thread } = threadOn(post());
+    await thread.add('hi', undefined, () => order.push('cleared'));
+    expect(order).toEqual(['queued', 'cleared']);
+    vi.mocked(queueComment).mockReset().mockRejectedValue(new Error('disk'));
+    const clear = vi.fn();
+    expect(await threadOn(post()).thread.add('hi', undefined, clear)).toBe('failed');
+    offline.mockRestore();
+    expect(clear).not.toHaveBeenCalled();
+  });
+
   it('no answer (a transport failure): queued under the SAME id the request carried', async () => {
     estate.queuedWrites = true;
     vi.mocked(queueComment).mockReset().mockResolvedValue('id');

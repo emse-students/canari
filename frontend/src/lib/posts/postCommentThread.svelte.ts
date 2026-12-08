@@ -209,12 +209,16 @@ export class PostCommentThread {
     this.host.write(
       withCommentCountDelta({ ...before, comments: [...(before.comments ?? []), row] }, 1)
     );
-    clear();
+    // A comment owed at once (the link is known down) empties the box only AFTER the queue holds it
+    // (`handToQueue`): a kill in between must not lose the text. Every other path is shown and sent,
+    // and the box is empty from here.
+    const offline = owable && connectivity.isOffline;
+    if (!offline) clear();
     this.submitting = true;
 
     this.host.begin();
     try {
-      if (owable && connectivity.isOffline) {
+      if (offline) {
         // The link is known to be down: nothing is asked of it, the comment is owed at once.
         Log.d('PostCommentThread.add', 'the device is offline: the comment is queued, not sent');
         return await this.handToQueue(
@@ -224,7 +228,8 @@ export class PostCommentThread {
           text,
           parentId,
           identity,
-          replyToId
+          replyToId,
+          clear
         );
       }
       await assertNotMuted();
@@ -243,7 +248,7 @@ export class PostCommentThread {
       if (owable && isTransportFailure(err)) {
         // NO ANSWER is not a refusal: the request may even have landed, which the client id makes
         // harmless. The text is kept on the device as a queued comment, never handed back.
-        console.warn(`[post-comments] a comment got no answer - queued: ${String(err)}`);
+        Log.w('PostCommentThread.add', `a comment got no answer - queued: ${String(err)}`);
         return await this.handToQueue(
           userId,
           pendingId,
@@ -251,7 +256,8 @@ export class PostCommentThread {
           text,
           parentId,
           identity,
-          replyToId
+          replyToId,
+          clear
         );
       }
       // Two causes wear this sentence: moderation refusing, and `addComment` failing. Only the row
@@ -272,7 +278,7 @@ export class PostCommentThread {
    * provisional row off the thread: the queue's banner is its progress line and the comment arrives
    * in the thread, under the same id, when it lands (`publishPostComments`), as a picture comment's
    * does. A device that cannot hold it (a full disk) keeps nothing queued: the row goes and the
-   * caller is told 'failed', which hands the text back to the box.
+   * caller is told 'failed', which hands the text back to the box. `clear` runs only once it is held.
    */
   private async handToQueue(
     userId: string,
@@ -281,8 +287,10 @@ export class PostCommentThread {
     text: string,
     parentId: string | undefined,
     identity: CommentIdentity,
-    replyToId: string | undefined
+    replyToId: string | undefined,
+    clear: () => void
   ): Promise<CommentOutcome> {
+    Log.d('PostCommentThread.handToQueue', `queueing comment ${clientId}`);
     this.host.write(withCommentCountDelta(withComment(this.host.read(), pendingId, null), -1));
     try {
       await queueComment(userId, {
@@ -295,6 +303,8 @@ export class PostCommentThread {
           ...commentIdentityFields(identity),
         },
       });
+      // On the device now: only here is the caller's box emptied.
+      clear();
       return 'queued';
     } catch (err) {
       console.error('[post-comments] a comment could not be queued', err);
