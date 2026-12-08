@@ -17,6 +17,8 @@
   import GroupAvatar from '../shared/GroupAvatar.svelte';
   import ConversationTile from '../chat/ConversationTile.svelte';
   import SidebarHeaderControls from './SidebarHeaderControls.svelte';
+  import SidebarChatSearchResults from './SidebarChatSearchResults.svelte';
+  import { ChatListSearch } from '$lib/search/chatListSearch.svelte';
 
   import SidebarNewChatModal from './SidebarNewChatModal.svelte';
   import { groupDraft } from '$lib/stores/groupDraft.svelte';
@@ -284,6 +286,15 @@
   let channelName = $state('');
   let channelVisibility = $state<'public' | 'private'>('public');
   let communityName = $state('');
+
+  /**
+   * The conversation filter field (owner, 2026-12-08): the universal search's Discussions provider,
+   * wired on the first typed word so a sidebar that is never searched loads none of it.
+   */
+  const chatSearch = new ChatListSearch(async (onStoreChanged) =>
+    (await import('$lib/search/wiring')).wireDiscussionsSearch(onStoreChanged)
+  );
+  $effect(() => () => chatSearch.destroy());
 
   let selectedCommunityWorkspaceId = $state('');
   const selectedCommunityWorkspace = $derived(
@@ -725,6 +736,8 @@
     {#if viewMode === 'chat'}
       <SidebarHeaderControls
         {activeSidebarTab}
+        searchQuery={chatSearch.query}
+        onSearchQueryChange={(value) => chatSearch.setQuery(value)}
         {drawerMode}
         {onCloseDrawer}
         onOpenNewChat={() => openNewChatModal('discussion')}
@@ -786,7 +799,15 @@
         enabled: canRefresh ?? (() => false),
       }}
     >
-      {#if activeSidebarTab === 'discussions'}
+      {#if activeSidebarTab === 'discussions' && chatSearch.active}
+        <SidebarChatSearchResults
+          search={chatSearch}
+          onFollowed={() => {
+            chatSearch.clear();
+            onCloseDrawer?.();
+          }}
+        />
+      {:else if activeSidebarTab === 'discussions'}
         {#each filteredConversationEntries as { name, convo, resolved } (name)}
           {#if convo.conversationType === 'self'}
             <div class="relative" data-self-conversation-row>

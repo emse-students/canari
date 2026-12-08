@@ -49,8 +49,8 @@
   THE `+` AND THE MAGNIFIER ARE WHY IT CHANGED. Publishing and searching were reachable only from
   the feed's own page heading, as a labelled button and a permanent 66 px field that cost two rows
   THERE. Here they cost no page height at all - which is the whole of what the feed reclaimed - and
-  the `+` and the bell are drawn on the `/posts` area only, because that is the only place they mean
-  anything (see `onPosts`). Every other tab has the brand, the magnifier, the app launcher
+  the `+`, the bell and the magnifier are drawn on the `/posts` area only, because that is the only place they mean
+  anything (see `onPosts`). Every other tab has the brand, the app launcher
   (`EcosystemLauncher`, the other student sites) and the avatar.
 
   THE BOX IS `.ui-icon-button`'S, NOT THIS FILE'S. The three controls used to type `h-11 w-11` each,
@@ -64,10 +64,9 @@
   and a page, and it is right-clickable, middle-clickable and reloadable because it is a real
   destination.
 
-  THE MAGNIFIER IS ON EVERY TAB SINCE THE SEARCH COVERS THE WHOLE APP (owner, 2026-11-26: ONE search,
-  its bar on the home page). It used to be drawn on `/posts` only because it searched posts only; it
-  now opens the universal search - people, conversations, communities, associations, posts, events,
-  forms, settings - so it means the same thing from every tab
+  THE MAGNIFIER IS DRAWN WITH THE `+` AND THE BELL, ON `/posts` ONLY (owner, 2026-12-08, reversing the
+  2026-11-26 "every tab"): the chat list has its own filter field again, so the global search is
+  opened from the home page, one `onPosts` predicate for the three controls
   (`docs/wiki/frontend/universal-search.md`).
 -->
 <header
@@ -97,15 +96,15 @@
           <Plus size={24} strokeWidth={2.5} />
         </a>
         <PostNotificationBell />
+        <a
+          href={resolve('/posts?search=1')}
+          title={m.search_label()}
+          aria-label={m.search_label()}
+          class="ui-icon-button text-text-muted hover:text-text-main hover:bg-text-main/10 rounded-full"
+        >
+          <Search size={24} strokeWidth={2.5} />
+        </a>
       {/if}
-      <a
-        href={resolve('/posts?search=1')}
-        title={m.search_label()}
-        aria-label={m.search_label()}
-        class="ui-icon-button text-text-muted hover:text-text-main hover:bg-text-main/10 rounded-full"
-      >
-        <Search size={24} strokeWidth={2.5} />
-      </a>
       <EcosystemLauncher />
       {#if globalSession.userId}
         <button
