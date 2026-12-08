@@ -91,17 +91,20 @@ describe('fetchAdminPeople', () => {
 
 describe('fetchPersonNames', () => {
   it('asks once for the distinct ids, leaves the erased marker out, and sends nothing when none is left', async () => {
-    expect(await fetchPersonNames(['[deleted]'])).toEqual([]);
+    expect(await fetchPersonNames(['[deleted]'])).toEqual({ names: [], failed: false });
     expect(api.apiFetch).not.toHaveBeenCalled();
     api.apiFetch.mockResolvedValue(new Response('[{"id":"a","displayName":"A"}]', { status: 200 }));
-    expect(await fetchPersonNames(['a', 'a', '[deleted]'])).toEqual([
-      { id: 'a', displayName: 'A' },
-    ]);
+    expect(await fetchPersonNames(['a', 'a', '[deleted]'])).toEqual({
+      names: [{ id: 'a', displayName: 'A' }],
+      failed: false,
+    });
     expect(JSON.parse(api.apiFetch.mock.calls[0][1].body)).toEqual({ ids: ['a'] });
   });
 
-  it('answers an empty list, not an error, when the names cannot be read', async () => {
+  it('reports failed, not an error, when the names cannot be read, and the label says so', async () => {
     api.apiFetch.mockRejectedValue(new Error('offline'));
-    expect(await fetchPersonNames(['a'])).toEqual([]);
+    expect(await fetchPersonNames(['a'])).toEqual({ names: [], failed: true });
+    expect(journalPersonName('a', [], true)).toBe(m.admin_people_names_unavailable());
+    expect(journalPersonName('a', [], false)).toBe(m.admin_users_journal_erased_person());
   });
 });

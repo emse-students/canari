@@ -49,10 +49,13 @@ export interface AdminPeopleSummary {
   admins: number;
 }
 
-/** The position of a page's last row, and the source it was read from. */
+/**
+ * The position of a page's last row, and the source it was read from. It carries the ACCOUNT ID
+ * ONLY: the sort key (the display name, unbounded in the column) is re-read from that row by the
+ * server, so no stored name, however long or accented, can make a cursor too big to be accepted.
+ */
 export interface AdminPeoplePosition {
   source: PeopleSource;
-  name: string;
   id: string;
 }
 
@@ -79,12 +82,11 @@ export function decodePeopleCursor(cursor: unknown, source: PeopleSource): Admin
     return refuse(`does not parse (${cursor.length} chars)`);
   }
   if (typeof value !== 'object' || value === null) return refuse('not an object');
-  const { source: s, name, id } = value as Record<string, unknown>;
+  const { source: s, id } = value as Record<string, unknown>;
   if (!isPeopleSource(s)) return refuse('unknown source');
   if (s !== source) return refuse(`written for source ${String(s)}, read for ${String(source)}`);
-  if (typeof name !== 'string' || name.length > 300) return refuse('bad name');
   if (typeof id !== 'string' || id.length === 0 || id.length > 255) return refuse('bad id');
-  return { source: s, name, id };
+  return { source: s, id };
 }
 
 /** Escapes the three characters a LIKE pattern treats as its own (default escape: backslash). */

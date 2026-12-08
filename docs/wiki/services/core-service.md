@@ -518,7 +518,7 @@ ordered by `(COALESCE(displayName, ''), id)` - the exact expression of the index
 `IDX_users_name_key_id` (migration 046) - with the search (`q`: every whitespace term is a
 case- and accent-folded substring of the name OR a prefix of the id; at most 8 terms), the
 administrators filter (`admins=true`) and the cursor all applied by the server. The `next` cursor is
-opaque (base64url JSON of the last row's `(name, id)` and its **source**); a cursor this server did not
+opaque (base64url JSON of the last row's `id` and its **source**; the sort key is re-read from that row, so a display name of any length never outgrows the cursor, and a cursor whose row has since been deleted is a logged 400); a cursor this server did not
 write, or one written for another source, is a 400 (`decodePeopleCursor`), never a query.
 
 **The `source` key is the extension point.** `PEOPLE_SOURCES` (`users/admin-people.ts`) maps a source
@@ -528,8 +528,7 @@ there, and the route, the cursor and the paging stay as they are.
 
 No fuzzy ranking: a ranking by closeness cannot be a keyset, so the search narrows while the ordered index
 is walked, bounded by `limit` (1 to 200, 50 by default). The unaccented name match cannot use a btree or
-trigram index, so a search with few matches scans on; at the size of the school this is milliseconds, and
-the cost is measured before any further index is added.
+trigram index, and the `%term%` leading wildcard makes the search a sequential scan of `users` filtered row by row. Size assumption: a few thousand accounts, where this is milliseconds; revisit (a trigram index on the folded name) near ~100k accounts, after measuring.
 
 `GET /api/users/admin/people-summary` answers `{ total, admins }` over every account (not the filtered
 page). `POST /api/users/admin/people/names` resolves at most 100 ids to names, for the journals that name

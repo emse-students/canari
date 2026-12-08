@@ -1643,6 +1643,7 @@
   "admin_users_journal_more": "Afficher plus",
   "admin_people_summary": "{total} comptes · {admins} administrateurs",
   "admin_people_search_button": "Rechercher",
+  "admin_people_names_unavailable": "noms indisponibles",
   "admin_people_load_more": "Afficher plus de personnes",
   "admin_person_changes_title": "Modifications du profil",
   "admin_person_changes_empty": "Aucune modification enregistrée.",

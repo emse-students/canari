@@ -26,6 +26,7 @@
   let rows = $state<PlatformConfigJournalRow[]>([]);
   let users = $state<{ id: string; displayName?: string | null }[]>([]);
   let failed = $state(false);
+  let namesFailed = $state(false);
   let next = $state<string | null>(null);
   let moreBusy = $state(false);
 
@@ -34,7 +35,9 @@
     const known = new Set(users.map((u) => u.id));
     const missing = shown.map((r) => r.actorId).filter((id) => !known.has(id));
     if (missing.length === 0) return;
-    users = [...users, ...(await fetchPersonNames(missing))];
+    const found = await fetchPersonNames(missing);
+    users = [...users, ...found.names];
+    namesFailed = found.failed;
   }
 
   async function loadNewest() {
@@ -85,7 +88,7 @@
       {#each rows as row (row.id)}
         <li class="text-text-main text-sm" data-testid="platform-config-journal-row">
           {m.admin_platform_journal_change({
-            actor: journalPersonName(row.actorId, users),
+            actor: journalPersonName(row.actorId, users, namesFailed),
             field: row.field,
             from: journalValueText(row.oldValue),
             to: journalValueText(row.newValue),

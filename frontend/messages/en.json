@@ -1616,6 +1616,7 @@
   "admin_users_journal_more": "Show more",
   "admin_people_summary": "{total} accounts · {admins} administrators",
   "admin_people_search_button": "Search",
+  "admin_people_names_unavailable": "names unavailable",
   "admin_people_load_more": "Show more people",
   "admin_person_changes_title": "Profile changes",
   "admin_person_changes_empty": "No change recorded.",

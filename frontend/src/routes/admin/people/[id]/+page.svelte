@@ -50,6 +50,7 @@
   let changesError = $state(false);
   let changesMoreBusy = $state(false);
   let names = $state<{ id: string; displayName: string | null }[]>([]);
+  let namesFailed = $state(false);
 
   const own = $derived(id === getSavedUserId());
   const name = $derived(person?.displayName?.trim() || id);
@@ -84,7 +85,9 @@
     const known = new Set(names.map((n) => n.id));
     const missing = rows.map((r) => r.actorId).filter((a) => !known.has(a));
     if (missing.length === 0) return;
-    names = [...names, ...(await fetchPersonNames(missing))];
+    const found = await fetchPersonNames(missing);
+    names = [...names, ...found.names];
+    namesFailed = found.failed;
   }
 
   /** The newest page of the profile history, replacing what is shown. */
@@ -225,7 +228,7 @@
           {#each changes as row (row.id)}
             <li class="text-text-main text-sm" data-testid="admin-person-change-row">
               {m.admin_person_changes_line({
-                actor: journalPersonName(row.actorId, names),
+                actor: journalPersonName(row.actorId, names, namesFailed),
                 fields: fieldsText(row.fields),
               })}
               <span class="text-text-muted text-xs">· {exactDate(row.at)}</span>

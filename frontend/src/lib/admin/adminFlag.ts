@@ -100,11 +100,16 @@ const DELETED_ACCOUNT = '[deleted]';
  */
 export function journalPersonName(
   id: string,
-  users: readonly { id: string; displayName?: string | null }[]
+  users: readonly { id: string; displayName?: string | null }[],
+  namesUnavailable = false
 ): string {
   if (id === DELETED_ACCOUNT) return m.admin_users_journal_erased_person();
   const user = users.find((u) => u.id === id);
-  if (!user) return m.admin_users_journal_erased_person();
+  if (!user) {
+    return namesUnavailable
+      ? m.admin_people_names_unavailable()
+      : m.admin_users_journal_erased_person();
+  }
   return user.displayName?.trim() || m.admin_users_journal_unnamed_person();
 }
 
@@ -159,27 +164,36 @@ export async function fetchAdminPeopleSummary(): Promise<AdminPeopleSummary> {
   return (await res.json()) as AdminPeopleSummary;
 }
 
+export interface PersonName {
+  id: string;
+  displayName: string | null;
+}
+
+/** The names read, and whether the read failed (the caller then says so rather than guessing). */
+export interface PersonNamesResult {
+  names: PersonName[];
+  failed: boolean;
+}
+
 /**
  * The names of the accounts a journal mentions, resolved by id on the server (at most 100 per
- * call), so a journal never needs the whole list. A failure returns an empty list after logging:
- * names are a courtesy and the journal reads "a deleted account" without them.
+ * call), so a journal never needs the whole list. A failure is logged as a warning and reported
+ * as `failed`: the journal then reads "names unavailable", never a wrong "a deleted account".
  */
-export async function fetchPersonNames(
-  ids: readonly string[]
-): Promise<{ id: string; displayName: string | null }[]> {
+export async function fetchPersonNames(ids: readonly string[]): Promise<PersonNamesResult> {
   const unique = [...new Set(ids)].filter((id) => id && id !== DELETED_ACCOUNT).slice(0, 100);
   Log.d(`admin.people names fetch asked=${ids.length} used=${unique.length}`);
-  if (unique.length === 0) return [];
+  if (unique.length === 0) return { names: [], failed: false };
   try {
     const res = await apiFetch(`${coreUrl()}/api/users/admin/people/names`, {
       method: 'POST',
       body: JSON.stringify({ ids: unique }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { id: string; displayName: string | null }[];
+    return { names: (await res.json()) as PersonName[], failed: false };
   } catch (e) {
-    Log.d('admin.people names failed', e);
-    return [];
+    Log.w('admin.people names failed, the journal shows "names unavailable"', e);
+    return { names: [], failed: true };
   }
 }
 

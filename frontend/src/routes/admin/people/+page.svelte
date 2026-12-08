@@ -58,7 +58,8 @@
 
   const selfId = getSavedUserId();
 
-  const nameOf = (id: string) => journalPersonName(id, names);
+  let namesFailed = $state(false);
+  const nameOf = (id: string) => journalPersonName(id, names, namesFailed);
 
   /** Resolves the names a journal page mentions that are not known yet. */
   async function resolveJournalNames(rows: AdminFlagJournalRow[]) {
@@ -66,7 +67,8 @@
     const missing = rows.flatMap((r) => [r.actorId, r.targetId]).filter((id) => !known.has(id));
     if (missing.length === 0) return;
     const found = await fetchPersonNames(missing);
-    names = [...names, ...found];
+    names = [...names, ...found.names];
+    namesFailed = found.failed;
   }
 
   /** The newest page, replacing what is shown (after a change, a refresh). */

@@ -770,8 +770,17 @@ export class UsersService implements OnModuleInit {
     const terms = applyPeopleSearch(qb, opts.q ?? '');
     if (opts.adminsOnly) qb.andWhere('user.admin = true');
     if (after) {
+      const anchor = await this.userRepository
+        .createQueryBuilder('user')
+        .select(PEOPLE_NAME_KEY, 'name')
+        .where('user.id = :id', { id: after.id })
+        .getRawOne<{ name: string }>();
+      if (!anchor) {
+        this.logger.warn(`[ADMIN] people cursor refused: its row ${after.id.slice(0, 8)} is gone`);
+        throw new BadRequestException('This people cursor points at an account that is gone.');
+      }
       qb.andWhere(`(${PEOPLE_NAME_KEY}, user.id) > (:afterName, :afterId)`, {
-        afterName: after.name,
+        afterName: anchor.name,
         afterId: after.id,
       });
     }
@@ -787,10 +796,7 @@ export class UsersService implements OnModuleInit {
     const last = rows[rows.length - 1];
     return {
       rows,
-      next:
-        found.length > take && last
-          ? encodePeopleCursor({ source, name: last.displayName ?? '', id: last.id })
-          : null,
+      next: found.length > take && last ? encodePeopleCursor({ source, id: last.id }) : null,
     };
   }
 

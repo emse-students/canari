@@ -2286,3 +2286,7 @@ it - `history_bundle` with no `to` and `history_request` with no `withDigest` on
 ## Rolling production back below the bio-erasure notice (1.9.0)
 
 A production rollback below the release that carries `reasonShown` (core migration `042`), while `1.9.x` native builds are in the stores, makes a bio erasure answer `400 BIO_ERASURE_TAKES_NO_TEXT`: the older core refuses the unknown `reasonShown` field. It fails closed - nothing is erased and no reason is shown - until production rolls forward ([the notice](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06)).
+
+## `GET /api/users/admin/list` removed with no shim (1.9.1, admin people S5)
+
+The unpaged admin list was replaced by the keyset page `GET /api/users/admin/people` ([core-service](services/core-service.md)). An installed build up to `1.9.0` still calls `admin/list`, so its `/admin/people` screen answers 404 and shows its error state. Decision: **no shim** - the screen is for global administrators only (a handful of accounts that update with the app), the old route returned every account in one body, which is what the paging exists to stop, and nothing else calls it. Nothing to retire later: the entry only records why an old admin build shows an error until it is updated.
