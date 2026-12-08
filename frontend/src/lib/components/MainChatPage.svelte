@@ -21,7 +21,7 @@
   import { fade } from 'svelte/transition';
   import { m } from '$lib/paraglide/messages';
   import { showToast } from '$lib/stores/toast.svelte';
-  import { flushOwedDmReadMarks, runInSalonTurn } from '$lib/utils/chat/messaging';
+  import { flushOwedDmReadMarks } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
   import { registerLeavingFlush } from '$lib/utils/backgroundFlush';
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
@@ -52,7 +52,6 @@
   import {
     CHANNEL_CONVERSATION_PREFIX,
     isChannelConversationId,
-    sendChannelPoll,
     type ChannelPollDraft,
   } from '$lib/utils/chat/channelCrypto';
   import { channelService } from '$lib/services/ChannelService';
@@ -1690,10 +1689,10 @@
 
   /** Encrypts and sends a community poll in the currently selected channel. */
   async function handleCreatePoll(draft: ChannelPollDraft) {
-    const channelId = convs.selectedContact;
-    if (!channelId) return;
-    // In the salon's lane: a poll is received after every text written before it.
-    await runInSalonTurn(channelId, 'poll', () => sendChannelPoll(channelId, draft));
+    if (!convs.selectedContact) return;
+    // Drawn as a pending row and queued like a salon text: with the link down it waits for the
+    // reconnect (same client id, so a retry never makes two polls) instead of being refused.
+    await messaging.sendPoll(msgCtx(), draft);
   }
 
   /**

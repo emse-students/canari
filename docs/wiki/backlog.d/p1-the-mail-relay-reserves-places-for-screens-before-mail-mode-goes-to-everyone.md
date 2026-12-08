@@ -1,6 +1,8 @@
 ## Reading owed - the mail relay keeps places for screens: the watcher's tag read on dev before `mail_mode` goes to everyone (review of #4212, lead, 2026-11-29)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 

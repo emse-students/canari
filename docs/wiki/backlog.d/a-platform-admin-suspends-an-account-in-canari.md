@@ -1,6 +1,8 @@
 ## A platform admin suspends an account, in Canari only (owner, 2026-11-19)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Decided by the owner on 2026-11-19** ([decisions](../decisions/owner-decisions-of-2026-11-19.md)), answering the
 question parked on 2026-11-15: Canari gains a sanction stronger than the mute - a SUSPENSION.

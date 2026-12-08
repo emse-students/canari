@@ -13,8 +13,13 @@
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { createReport, ModerationApiError } from '$lib/moderation/api';
 import { whenSalonSendable, SalonNotLoadableError } from '$lib/utils/graine/salonSendGate';
-import { sendChannelEdit, sendChannelReaction } from './channelCrypto';
+import { sendChannelEdit, sendChannelPoll, sendChannelReaction } from './channelCrypto';
+import { m } from '$lib/paraglide/messages';
+import { showToast } from '$lib/stores/toast.svelte';
+import { liveSalonSendIds } from './messaging';
+import { OWED_SALON_POLL, type SalonPollPayload } from './salonPollOwed';
 import {
+  isTerminalRefusal,
   OwedWriteNotReadyError,
   registerOwedHandler,
   type OwedHandler,
@@ -124,9 +129,43 @@ const report: OwedHandler = async (entry: OwedWrite, userId: string) => {
   }
 };
 
+/**
+ * A community poll created while the link was down (`queueSalonPoll`). While THIS page life still
+ * holds the poll as a live salon send, its own retry delivers it and this entry only waits (it is
+ * cleared with the send); in a page life that did not draw it - after a kill - this delivers it under
+ * the entry's client id, the poll's message id, so a poll that did land is never created twice.
+ */
+const salonPoll: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  if (liveSalonSendIds().has(entry.clientId)) {
+    throw new OwedWriteNotReadyError('this page life still holds the poll as a live send');
+  }
+  const p = entry.payload as SalonPollPayload;
+  await awaitSalonFor(p.channelId, userId);
+  try {
+    await sendChannelPoll(p.channelId, p.draft, entry.clientId, p.sentAt);
+  } catch (error) {
+    if (isTerminalRefusal(error)) {
+      // No row of this page life shows it: the ledger drops the entry, so the author is told here
+      // (charter 2, the essential is never lost) with what they need to make it again.
+      console.warn(
+        `[OWED] poll ${entry.clientId.slice(0, 8)}... refused after a restart: telling the author`
+      );
+      showToast(
+        m.salon_poll_dropped_toast({
+          question: p.draft.question,
+          salon: p.salonName ?? m.salon_poll_dropped_salon_fallback(),
+        }),
+        'error'
+      );
+    }
+    throw error;
+  }
+};
+
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_EDIT, salonEdit);
   registerOwedHandler(OWED_SALON_REACTION, salonReaction);
   registerOwedHandler(OWED_REPORT, report);
+  registerOwedHandler(OWED_SALON_POLL, salonPoll);
 }

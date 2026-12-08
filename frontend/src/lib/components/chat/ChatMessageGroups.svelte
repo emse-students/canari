@@ -388,8 +388,8 @@
               onForward={onForward && !msg.awaitingServerId ? () => onForward?.(msg) : undefined}
               {onNavigateToMessage}
               onReact={msg.awaitingServerId ? undefined : onReact}
-              {onVotePoll}
-              {onClosePoll}
+              onVotePoll={msg.awaitingServerId ? undefined : onVotePoll}
+              onClosePoll={msg.awaitingServerId ? undefined : onClosePoll}
               onDelete={msg.awaitingServerId ? undefined : onDelete}
               onDeleteReelEverywhere={msg.awaitingServerId ? undefined : onDeleteReelEverywhere}
               {canModerate}

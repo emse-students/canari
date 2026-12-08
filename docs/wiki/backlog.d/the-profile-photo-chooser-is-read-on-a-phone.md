@@ -1,6 +1,8 @@
 ## P2 - Reading owed - The profile-photo screen: "Aucune photo" and the return from MiGallery, read on dev and a phone
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-12-06 ([core-service](../services/core-service.md#the-avatar-choice-owner-2026-12-06)): the
 camera on the own profile opens "Choisir sur MiGallery" (MiGallery's own picker) and "Aucune photo".

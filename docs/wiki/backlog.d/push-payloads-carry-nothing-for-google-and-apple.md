@@ -1,6 +1,8 @@
 ## P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 _2026-12-07: **G6 and step 2 are HANDED OVER** (owner, "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md)) to [their own entry](p1-content-free-push-the-production-week-and-the-internal-pushes.md), `1.9.1`: `1.9.0` ships on 2026-12-09 without them. The 1.9.0 push work finishes with production still on `full` if the readings before `wake` are not through; G6 starts only once the switch is on `wake`._
 

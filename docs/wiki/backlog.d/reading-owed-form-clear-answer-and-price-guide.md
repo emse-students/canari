@@ -1,6 +1,8 @@
 ## P2 - Reading owed - Clearing an optional answer, and pricing by answer in the form builder
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built in [#4506](https://github.com/emse-students/canari/pull/4506) (owner, 2026-12-06), mechanism in
 [forms](../frontend/modules/forms.md#an-optional-single-answer-can-be-cleared-and-a-price-by-answer-can-be-found-owner-2026-12-06).

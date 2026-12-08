@@ -1,6 +1,8 @@
 ## P1 - Reading owed - Read the Alumni passing leave on dev: the claim, the stamp and the Alumni logout hop
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built (owner, 2026-12-07, [decisions](../decisions/owner-decisions-of-2026-12-07.md)): the passing leave
 picks its last hop by the source of THIS sign-in. The discriminator is stamped by authentik on the

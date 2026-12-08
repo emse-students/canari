@@ -1,6 +1,8 @@
 ## The MiConnect profile reform - WP5 is next (decided 2026-09-29, re-read 2026-11-11)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Owner, 2026-11-19:** WP5 is built in `1.9.0`, behind the lives and the security work, with an adversarial review ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
 

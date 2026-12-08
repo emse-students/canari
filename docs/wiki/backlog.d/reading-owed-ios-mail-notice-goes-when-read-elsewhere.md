@@ -1,6 +1,8 @@
 ## Reading owed - an iPhone school-mail notice goes when the mail is read elsewhere (2026-12-05)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built, tested against `FakeZimbra`, compiled in CI, never seen on a device** ([iOS: the same list and recheck, in the page](../mail-client-transport.md#a-notice-goes-when-its-mail-is-read-2026-12-01)). The page's watcher now lists the ids of the notices it posts in `mail_watch/page_shown_<id>.json` (before posting) and rechecks exactly those, in one `SearchRequest` (`inid:"2" item:{...}`, Android's query), before every read of the delta: a run's start, each wake that reports a change, each background refresh. A listed mail no longer unread in the inbox has its notice removed through the plugin's `removeActive`, by the id it was posted under.
 
