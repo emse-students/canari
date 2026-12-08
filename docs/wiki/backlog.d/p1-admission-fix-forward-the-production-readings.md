@@ -3,7 +3,7 @@
 target: 1.9.1
 
 Split off on 2026-12-07 (owner: "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md))
-from [the admission rule's fix-forward](p1-the-admission-rule-fix-forward.md) and
+from [the admission rule's fix-forward](../protocols/admission-fix-forward.md) and
 [slices 4 and 5](p1-admission-fix-forward-unfreeze-and-never-drop.md): everything built is on `main`,
 and what is left is READINGS on production, each behind a wait of two weeks of production that cannot
 end before `1.9.0` ships on 2026-12-09. Read-only, by the lead; the queries are on

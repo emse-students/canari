@@ -1,4 +1,4 @@
-## Product grids: the shared size columns, built - what is still owed is a reading on dev
+## Reading owed - Product grids: the shared size columns, built - what is still owed is a reading on dev
 
 target: 1.9.0
 
