@@ -76,6 +76,7 @@
   } from '$lib/calendar/eventForm';
   import { daySquareDate } from '$lib/calendar/feedEvents';
   import { createAgendaMonth } from '$lib/calendar/agendaMonth.svelte';
+  import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
   import {
     ChevronLeft,
     ChevronRight,
@@ -110,6 +111,7 @@
    * submitters, BDE admins and global admins.
    */
   const agenda = createAgendaMonth({
+    copyKey: () => `feed:${filterAssociationId || ''}:${filterAssociationId ? '' : spaceValue}`,
     load: ({ from, to }) => {
       // A deep-linked association is asked for whole: the remembered space is ignored meanwhile.
       const { campus, formation } = narrowingOf(filterAssociationId ? '' : spaceValue);
@@ -797,6 +799,9 @@
         </div>
       </Card>
 
+      {#if agenda.fromCopy}
+        <SavedCopyNotice />
+      {/if}
       {#if agenda.loadError}
         {@render loadErrorBox()}
       {/if}
@@ -859,6 +864,9 @@
         </div>
 
         <div class="min-w-0 space-y-4">
+          {#if agenda.fromCopy}
+            <SavedCopyNotice />
+          {/if}
           {#if agenda.loadError}
             {@render loadErrorBox()}
           {:else}

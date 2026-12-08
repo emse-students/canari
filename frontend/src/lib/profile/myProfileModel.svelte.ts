@@ -9,6 +9,29 @@ import {
   type UserMembershipRow,
   type UserRoleHistoryRow,
 } from '$lib/profile/api';
+import { createLastAnswerCache, isTransportFailure } from '$lib/localCopies/lastAnswerCache';
+import { storableProfileCopy, type ProfileCopy } from '$lib/profile/profileCopies';
+
+/** The slot of the reader's own profile. */
+export const OWN_PROFILE_SLOT = 'copy:own-profile';
+const OWN_KEY = 'me';
+
+/** Same shape as a stored opened profile: the public fields, the memberships, the role history. */
+const ownCopies = createLastAnswerCache<ProfileCopy>({
+  slot: OWN_PROFILE_SLOT,
+  max: 1,
+  parse: (v) => {
+    const c = v as Partial<ProfileCopy> | null;
+    return c &&
+      typeof c === 'object' &&
+      !!c.profile &&
+      typeof c.profile.id === 'string' &&
+      Array.isArray(c.memberships) &&
+      Array.isArray(c.roleHistory)
+      ? (c as ProfileCopy)
+      : null;
+  },
+});
 
 const CONTEXT_KEY = Symbol('myProfileModel');
 
@@ -44,6 +67,8 @@ export class MyProfileModel {
   profile = $state<UserProfile | null>(null);
   loading = $state(true);
   error = $state<'failed' | null>(null);
+  /** The identity drawn is the device's saved copy: the server could not be reached. */
+  fromCopy = $state(false);
   memberships = $state<UserMembershipRow[]>([]);
   membershipsLoading = $state(false);
   roleHistory = $state<UserRoleHistoryRow[]>([]);
@@ -60,12 +85,25 @@ export class MyProfileModel {
   async load(): Promise<MyProfileOutcome> {
     this.loading = true;
     this.error = null;
+    this.fromCopy = false;
     try {
       this.profile = await fetchMyProfile();
       void this.loadExtras(this.profile.id);
       return 'loaded';
     } catch (err) {
       Log.d('profile.load failed', err);
+      // Only a request that never got an answer is covered by the saved copy; a status is an answer.
+      if (isTransportFailure(err)) {
+        const copy = await ownCopies.recall(OWN_KEY);
+        if (copy) {
+          Log.d('profile.load: unreachable - drawing the saved copy');
+          this.profile = copy.profile;
+          this.memberships = copy.memberships;
+          this.roleHistory = copy.roleHistory;
+          this.fromCopy = true;
+          return 'loaded';
+        }
+      }
       // A STATUS CODE IS AN ANSWER: only a 401 sends the reader to sign in, and it is read from the
       // typed error, never from the sentence the server wrote.
       if (err instanceof UserProfileFetchError && err.status === 401) return 'unauthenticated';
@@ -88,6 +126,16 @@ export class MyProfileModel {
     this.membershipsLoading = false;
     this.roleHistoryLoading = false;
     this.parrainageLoading = false;
+    if (this.profile?.id === userId) {
+      void ownCopies.remember(
+        OWN_KEY,
+        storableProfileCopy({
+          profile: this.profile,
+          memberships: this.memberships,
+          roleHistory: this.roleHistory,
+        })
+      );
+    }
   }
 
   /** One extra's fetch: store the answer, or log and store the empty value (isolation per extra). */
