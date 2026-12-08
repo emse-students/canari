@@ -14,6 +14,32 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-08
+
+### Changed - a big file sent in a community resumes after a cut or a restart
+
+A community attachment over 8 MiB went up again from byte 0 after every cut, stall or kill. It now uses a resumable session recorded in its unsent entry, so only the parts the server lacks are sent, the bar never goes back, and a cancel releases the session ([the rule](docs/wiki/frontend/offline-and-weak-network.md#a-salon-attachment-over-one-request-body-resumes-2026-12-07)).
+
+### Added - a poll created in a community with the link down is queued, not refused
+
+The poll is drawn at once as a pending card, sent when the link returns under its own message id (so a retry never makes two polls), kept across an app kill, and a refusal shows the same failed row and Retry as a message ([the rule](docs/wiki/frontend/offline-and-weak-network.md#a-community-poll-created-offline-is-queued-2026-12-07)).
+
+### Added - an admin person page at /admin/people/[id]
+
+The admin people list moved from `/admin/users` (which now redirects) to `/admin/people`, and each person opens a page with the profile, the edit form and the administrator switch behind its confirmation. A platform administrator sees "Ouvrir dans l'admin" on a profile. No message, session or sign-in time is shown ([the page](docs/wiki/frontend/modules/admin.md)).
+
+### Changed - the 1.9.1 store notes, the owner's decisions of 2026-12-07/08 and the plan after 1.9.0
+
+`1.9.0` leaves the plan, its open entries move to `1.9.1`, and the notes of `1.9.1` are written ([decisions](docs/wiki/decisions/owner-decisions-of-2026-12-07.md), [roadmap](docs/wiki/roadmap.md)).
+
+### Changed - the mail relay is on in production
+
+The mail relay is switched on in production (`MAIL_RELAY_ENABLED` computed `true` on both estates), per the owner's decision of 2026-12-05; the web Mail tab can now reach the school server. See [mail-client](docs/wiki/mail-client.md).
+
+### Changed - the slow bell read is closed as fixed (JIT off, 1.6.10); only its dev reading is owed
+
+`GET /api/posts/notifications` was slow because PostgreSQL JIT-compiled the bell's statement, not because of the per-row walk the backlog entry suspected; the entry now records that and the timing to take on dev ([posts](docs/wiki/frontend/modules/posts.md#the-bell-re-checks-the-post-review-of-2965-2026-11-03)).
+
 ## [1.9.0] - 2026-12-08
 
 ### Fixed - a direct badge held by a push preview stored undated is cleared by the next open
