@@ -478,6 +478,15 @@ Owner feedback on the Mail tab, from the Mi 9T:
 
 "Tout marquer comme lu" shows only when a whole folder is listed (no query, a folder open, something unread: `canMarkFolderRead`). The action takes the same `actTurn` as `act` and `decide`, waits for the outbox to drain and is refused (`behind-owed-actions`) if it still owes, so it never overtakes an older queued `unread`. A failed read restores only the rows it changed, and a live `reloadListed` mid-flight keeps the rows the optimistic read cleared (`clearedByFolderRead`). The Delete key ignores key repeat and an open compose; the row menu traps Tab. On the phone the status strip above `/mail` takes the mail surface (`data-mail-phone`, app.css).
 
+## The search belongs to the list, and a new list starts clean (owner, 2026-12-08)
+
+A member searched, left the Mail tab, came back: the field was empty ("Rechercher dans les mails", filter "Tous") under a list of the two hits. The field and the pills were screen state, the query was store state, and a remount parted them. Emptying the field with its native clear button fired no submit either, so the list stayed filtered.
+
+- **One source of truth.** `MailStore.searchText` and `MailStore.filter` (set by `openFolder(folderId, query, { search, filter })`, cleared by `reset`) hold what the reader typed and picked; `query` stays the two ANDed, as the server is asked. `MailScreen` draws the field from the store, so a remount shows the search the list is filtered by.
+- **Emptying the field, by any means, lists again without the search** (`MailList.clearedSearch`, on `input`).
+- **Owner's rule:** changing folder, view or quick filter (Tous, Non lus, Suivis, Pieces jointes) CLEARS the search: the field empties and the full list of the new folder or filter is shown. A search stays only on the same folder and filter, and always shows in the field. Pressing the filter already picked keeps the search.
+- Tests: `MailScreen.searchField.svelte.test.ts` (remount, emptied field, folder change, filter change, field vs list), `mailStore.svelte.test.ts`.
+
 ## The usual tools (2026-12-08)
 
 - **Select all.** The selection bar has a "Tout selectionner / Tout deselectionner" button (`store.selectAll()`): it selects the conversations LOADED, and a line says so while more are still to load. The whole folder is NOT selectable: Zimbra's `ConvActionRequest` takes ids only, and `FolderActionRequest` offers only `read` and `empty`, so "select the N conversations of the folder" would be a paging loop, which is refused ([backlog](backlog.d/p3-mail-select-whole-folder.md)).
