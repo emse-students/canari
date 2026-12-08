@@ -241,6 +241,7 @@ export class GuideEngine {
         this.#run = { ...run, index: i, shown: run.shown + 1 };
         this.#shownThisVisit = true;
         Log.d('guide', `${run.guide.id}: step ${step.id} (${i + 1}/${run.steps.length})`);
+        this.#recordOnShow(run.guide, run.steps.length);
         return;
       }
       Log.i('guide', `${run.guide.id}: step ${step.id} skipped - ${anchor} is no longer rendered`);
@@ -253,6 +254,18 @@ export class GuideEngine {
       return;
     }
     this.end('finished');
+  }
+
+  /**
+   * A ONE-STEP HINT IS READ BY BEING SHOWN. It is not modal and nothing ends it but the reader's
+   * own gesture or a navigation, so a reload, a closed tab or a killed app leaves the run open and
+   * recorded nothing - the hint then came back on every load (CanaReels, 2026-12-08). Recording at
+   * the first showing makes "once" durable; a multi-step hint or a tour still records at its end.
+   */
+  #recordOnShow(guide: GuideDefinition, stepCount: number): void {
+    if (guide.kind !== 'hint' || stepCount !== 1 || this.env.isSeen(guide.id)) return;
+    Log.i('guide', `${guide.id}: one-step hint recorded as seen when shown`);
+    this.env.markSeen(guide.id);
   }
 
   /** The reader's "Next" (or the last step's "Done"). */
