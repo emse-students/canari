@@ -3,8 +3,9 @@
    * ONE CONVERSATION OF THE LIST (mockups "Boîte de réception", "Sélection multiple").
    *
    * The avatar, the senders, the date, the subject with the message count, the fragment, the clip
-   * and the star - bold while unread. A press opens it; a hold, or a press on the avatar, selects it
-   * (then every press toggles). The swipe is the LIST's (`MailList` hears the touch once for every
+   * and the star - bold while unread. A press opens it; a press on the avatar (a circle appears over it
+   * on hover, desktop) selects it, and so does Ctrl/Cmd+click anywhere on the row; Shift+click selects
+   * the range from the row last toggled. Once selecting, every press toggles. The swipe is the LIST's (`MailList` hears the touch once for every
    * row, `mailGestures.ts` decides); the row only paints the offset it is handed and the action
    * revealed under it.
    */
@@ -34,6 +35,8 @@
     armed: MailSwipeAction | null;
     onOpen: (id: string) => void;
     onToggle: (id: string) => void;
+    /** Shift+click: the range from the row last toggled to this one (a plain toggle when omitted). */
+    onRange?: (id: string) => void;
     /** The star: flips the flag through the screen's shared handler. */
     onFlag: (id: string) => void;
     /** The row's menu was asked (right click, long press, Menu key, Shift+F10). */
@@ -51,6 +54,7 @@
     armed,
     onOpen,
     onToggle,
+    onRange = onToggle,
     onFlag,
     onMenu,
   }: Props = $props();
@@ -61,9 +65,23 @@
   const senders = $derived(sendersLine(conversation.senders, self));
   const subject = $derived(conversation.subject || m.mail_no_subject());
 
-  function press() {
-    if (selecting) onToggle(conversation.id);
+  /** A press on the row: Ctrl/Cmd toggles, Shift selects a range, else it toggles while selecting, or opens. */
+  function press(event: MouseEvent) {
+    if (event.ctrlKey || event.metaKey) onToggle(conversation.id);
+    else if (event.shiftKey) onRange(conversation.id);
+    else if (selecting) onToggle(conversation.id);
     else onOpen(conversation.id);
+  }
+
+  /** The avatar: Shift+click is the range, a plain click toggles. */
+  function pressAvatar(event: MouseEvent) {
+    if (event.shiftKey) onRange(conversation.id);
+    else onToggle(conversation.id);
+  }
+
+  /** Shift+mousedown would select text across the rows: the range is the gesture, not the text. */
+  function keepTextUnselected(event: MouseEvent) {
+    if (event.shiftKey) event.preventDefault();
   }
 </script>
 
@@ -110,7 +128,8 @@
       class="shrink-0 rounded-full"
       aria-label={selected ? m.mail_unselect() : m.mail_select()}
       aria-pressed={selected}
-      onclick={() => onToggle(conversation.id)}
+      onclick={pressAvatar}
+      onmousedown={keepTextUnselected}
       data-mail-row-avatar
     >
       {#if selected}
@@ -120,18 +139,27 @@
           <Check size={22} strokeWidth={3} aria-hidden="true" />
         </span>
       {:else}
-        <MailSenderAvatar
-          address={firstSender?.address ?? null}
-          name={firstSenderName}
-          seed={conversation.id}
-          class="h-11 w-11 rounded-full text-base"
-        />
+        <span class="relative block">
+          <MailSenderAvatar
+            address={firstSender?.address ?? null}
+            name={firstSenderName}
+            seed={conversation.id}
+            class="h-11 w-11 rounded-full text-base"
+          />
+          <!-- Desktop: the circle that says "this selects" appears over the avatar on hover. -->
+          <span
+            class="border-cn-border bg-cn-surface absolute inset-0 hidden rounded-full border-2 md:group-hover:block"
+            aria-hidden="true"
+            data-mail-row-check
+          ></span>
+        </span>
       {/if}
     </Button>
     <Button
       variant="bare"
       class="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
       onclick={press}
+      onmousedown={keepTextUnselected}
       data-mail-row-open
     >
       <span class="flex items-baseline gap-2">

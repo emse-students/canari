@@ -7812,6 +7812,48 @@
   "mail_back": "Retour",
   "mail_select": "Sélectionner",
   "mail_unselect": "Désélectionner",
+  "mail_select_all": "Tout sélectionner",
+  "mail_unselect_all": "Tout désélectionner",
+  "mail_select_all_loaded_only": "Seules les conversations déjà chargées sont sélectionnées.",
+  "mail_empty_trash": "Vider la corbeille",
+  "mail_empty_junk": "Vider le spam",
+  "mail_empty_trash_confirm": "Supprimer définitivement tous les mails de la corbeille ? Cette action est irréversible.",
+  "mail_empty_junk_confirm": "Supprimer définitivement tous les mails du spam ? Cette action est irréversible.",
+  "mail_empty_trash_confirm_subfolders": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Supprimer définitivement tous les mails de la corbeille, ET {count} sous-dossier avec tous ses mails ? Cette action est irréversible.",
+        "countPlural=other": "Supprimer définitivement tous les mails de la corbeille, ET ses {count} sous-dossiers avec tous leurs mails ? Cette action est irréversible."
+      }
+    }
+  ],
+  "mail_empty_junk_confirm_subfolders": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Supprimer définitivement tous les mails du spam, ET {count} sous-dossier avec tous ses mails ? Cette action est irréversible.",
+        "countPlural=other": "Supprimer définitivement tous les mails du spam, ET ses {count} sous-dossiers avec tous leurs mails ? Cette action est irréversible."
+      }
+    }
+  ],
+  "mail_empty_confirm_label": "Tout supprimer",
+  "mail_emptied_trash": "Corbeille vidée",
+  "mail_emptied_junk": "Spam vidé",
+  "mail_undo_archived": "Archivé",
+  "mail_undo_trashed": "Mis à la corbeille",
+  "mail_undo_spam": "Signalé comme spam",
+  "mail_undo_not_spam": "Remis dans la boîte de réception",
+  "mail_undo_moved": "Déplacé",
+  "mail_shortcuts_title": "Raccourcis clavier",
+  "mail_shortcuts_open": "Afficher les raccourcis clavier",
+  "mail_shortcut_select_all": "Tout sélectionner",
+  "mail_shortcut_escape": "Quitter la sélection ou fermer la conversation",
+  "mail_shortcut_next": "Conversation suivante",
+  "mail_shortcut_previous": "Conversation précédente",
+  "mail_shortcut_help": "Afficher cette aide",
   "mail_has_attachment": "Pièce jointe",
   "mail_unread": "Non lu",
   "mail_search_placeholder": "Rechercher dans les mails",
