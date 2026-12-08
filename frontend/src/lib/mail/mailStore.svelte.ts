@@ -13,8 +13,10 @@ import type {
   MailConversation,
   MailFolder,
 } from './mailTypes';
+import { movedMessageIds } from './mailMovedMessages';
 import { rangeBetween } from './mailSelection';
 import { flattenFolders } from './zimbraParse';
+import type { ActionTarget } from './zimbraRequests';
 
 /**
  * THE MAIL SCREENS' STATE, IN MEMORY (docs/wiki/mail-client-transport.md#as-built---lot-2).
@@ -507,9 +509,12 @@ export class MailStore {
     op: MailActionOp,
     ids: readonly string[] = this.selected,
     folderId?: string,
-    listedRole?: string | null
+    listedRole?: string | null,
+    target: ActionTarget = 'conversation'
   ): Promise<'applied' | 'queued'> {
-    const decided = this.actTurn.then(() => this.decide(op, [...ids], folderId, listedRole));
+    const decided = this.actTurn.then(() =>
+      this.decide(op, [...ids], folderId, listedRole, target)
+    );
     this.actTurn = decided.then(
       () => undefined,
       () => undefined
@@ -529,19 +534,20 @@ export class MailStore {
     op: MailActionOp,
     targets: string[],
     folderId: string | undefined,
-    roleOverride: string | null | undefined
+    roleOverride: string | null | undefined,
+    target: ActionTarget
   ): Promise<'applied' | { slot: string }> {
-    Log.d('MAIL-STORE', `act ${op} on ${targets.length}`);
+    Log.d('MAIL-STORE', `act ${op} on ${targets.length} (${target})`);
     if (targets.length === 0) return 'applied';
     const generation = this.generation;
     const listedRole =
       roleOverride !== undefined ? roleOverride : (this.currentFolder?.role ?? null);
-    if (this.offline) return this.owe(op, targets, folderId, listedRole);
+    if (this.offline) return this.owe(op, targets, folderId, listedRole, target);
     const outbox = this.local?.outbox;
     if (outbox?.owesActions()) {
       if (outbox.canQueue()) {
         Log.d('MAIL-STORE', `act ${op}: actions are owed - it goes behind them`);
-        return this.owe(op, targets, folderId, listedRole);
+        return this.owe(op, targets, folderId, listedRole, target);
       }
       // Nothing may be queued now (the password no longer remembered): what is owed is replayed
       // FIRST, then this one is made directly - unless something is STILL owed, which it would
@@ -554,14 +560,22 @@ export class MailStore {
       }
     }
     try {
-      await this.api.act('conversation', op, targets, { folderId, listedRole });
+      await this.api.act(target, op, targets, { folderId, listedRole });
     } catch (err) {
       const failure = classifyMailFailure(err);
       Log.w('MAIL-STORE', `act ${op} failed (${failure.kind})`);
       if (mailFailureWaits(failure.kind) && this.local?.outbox.canQueue()) {
-        return this.owe(op, targets, folderId, listedRole);
+        return this.owe(op, targets, folderId, listedRole, target);
       }
       throw failure;
+    }
+    if (target === 'message') {
+      // Message ids are no row of the list: nothing of the list is rewritten by id (the caller reads
+      // it again when the messages came back to the folder shown).
+      Log.d('MAIL-STORE', `act ${op} by message: the list is not rewritten locally`);
+      this.keepListCopy();
+      await this.refreshFolders();
+      return 'applied';
     }
     this.tellActed(op, targets);
     if (generation !== this.generation) {
@@ -666,21 +680,41 @@ export class MailStore {
   }
 
   /**
-   * "Annuler" after a move (archive, trash, spam, "Deplacer vers"): moves `ids` from the folder they
-   * were sent to (`fromFolderId`) back to the one they were listed in (`toFolderId`) - a second
-   * ordinary {@link act}, through the same queue and the same outbox, so the undo is as durable as
-   * the move and nothing was ever held back waiting for it. The messages taken along are those of
-   * the folder they are in now (its role is the constraint), and the list is read again when it is
-   * the folder they return to.
+   * The messages a conversation action from the folder listed (or `listedRole`'s) is about to take
+   * along (`movedMessageIds`), read from the server BEFORE the action: an undo moves back exactly
+   * these, by message id. Resolves `null` when they could not be read (the caller then offers no
+   * undo: a guess would move other messages).
    */
-  async undoMove(
-    ids: readonly string[],
-    fromFolderId: string,
-    toFolderId: string
-  ): Promise<'applied' | 'queued'> {
-    Log.d('MAIL-STORE', `undo a move of ${ids.length}`);
-    const fromRole = flattenFolders(this.folders).find((f) => f.id === fromFolderId)?.role ?? null;
-    const outcome = await this.act('move', ids, toFolderId, fromRole);
+  async messagesToMove(
+    conversationIds: readonly string[],
+    listedRole?: string | null
+  ): Promise<string[] | null> {
+    Log.d('MAIL-STORE', `messages to move: ${conversationIds.length} conversations`);
+    const role = listedRole !== undefined ? listedRole : (this.currentFolder?.role ?? null);
+    try {
+      const lists = await Promise.all(
+        conversationIds.map((id) => this.api.conversationMessages(id))
+      );
+      return movedMessageIds(lists.flat(), this.folders, role);
+    } catch (err) {
+      Log.w(
+        'MAIL-STORE',
+        `the messages of the move could not be read (${classifyMailFailure(err).kind})`
+      );
+      return null;
+    }
+  }
+
+  /**
+   * "Annuler" after a move (archive, trash, spam, "Deplacer vers"): moves `messageIds` - exactly the
+   * messages that move took (`messagesToMove`), never the whole conversations - back to the folder
+   * they were listed in (`toFolderId`), as a message-level {@link act}: through the same queue and
+   * the same outbox, so the undo is as durable as the move and nothing was held back waiting for it.
+   * The list is read again when it is the folder they return to.
+   */
+  async undoMove(messageIds: readonly string[], toFolderId: string): Promise<'applied' | 'queued'> {
+    Log.d('MAIL-STORE', `undo a move of ${messageIds.length} messages`);
+    const outcome = await this.act('move', messageIds, toFolderId, undefined, 'message');
     if (outcome === 'applied' && this.currentFolderId === toFolderId) await this.reloadListed();
     return outcome;
   }
@@ -694,11 +728,16 @@ export class MailStore {
     op: MailActionOp,
     targets: string[],
     folderId: string | undefined,
-    listedRole: string | null
+    listedRole: string | null,
+    target: ActionTarget
   ): Promise<{ slot: string }> {
     const outbox = this.local?.outbox;
     if (!outbox) throw new MailError('not_signed_in', 'no-outbox');
-    const slot = await outbox.queueAction(op, targets, folderId ?? null, listedRole);
+    const slot = await outbox.queueAction(op, targets, folderId ?? null, listedRole, target);
+    if (target === 'message') {
+      Log.d('MAIL-STORE', `act ${op} by message: owed, the list is not rewritten locally`);
+      return { slot };
+    }
     this.tellActed(op, targets);
     this.selected = this.selected.filter((id) => !targets.includes(id));
     this.keepActedThreads(op, targets);

@@ -474,13 +474,14 @@
     sheet = null;
     Log.d('MAIL-UI', `action ${action} on ${ids.length}`);
     const listedFolderId = store.currentFolderId;
+    const moved = await messagesBefore(action, ids, listedFolderId);
     try {
       const outcome =
         action === 'archive'
           ? await store.archive(ids)
           : await store.act(action as MailActionOp, ids, spamDestination(action));
       if (outcome === 'queued') showToast(m.mail_action_queued(), 'info');
-      else offerUndo(action, ids, listedFolderId);
+      else offerUndo(action, listedFolderId, undefined, moved);
       if (conversationId && ids.includes(conversationId) && LEAVES.has(action)) onNavigate(null);
     } catch (err) {
       showToast(mailErrorText(classifyMailFailure(err).kind));
@@ -502,24 +503,38 @@
    */
   function offerUndo(
     action: MailUiAction,
-    ids: string[],
     listedFolderId: string | null,
-    moveTo?: string
+    moveTo: string | undefined,
+    moved: string[] | null
   ) {
     const plan = undoPlan(action, listedFolderId, folders, moveTo);
     const text = UNDO_TEXT[action];
-    if (!plan || !text) {
+    if (!plan || !text || !moved || moved.length === 0) {
       Log.d('MAIL-UI', `no undo offered after ${action}`);
       return;
     }
-    showUndoToast(text(), () => void undo(plan, ids));
+    showUndoToast(text(), () => void undo(plan, moved));
   }
 
-  /** "Annuler": the inverse move, said when it fails. */
-  async function undo(plan: UndoPlan, ids: string[]) {
-    Log.d('MAIL-UI', `undo a move of ${ids.length}`);
+  /**
+   * The messages `action` is about to move, read BEFORE it (an undo moves exactly these back, never
+   * the whole conversation: a message trashed earlier stays in the Trash). `null` when the action
+   * moves nothing, the view has no single origin, or they could not be read - no undo then.
+   */
+  function messagesBefore(
+    action: MailUiAction,
+    ids: string[],
+    listedFolderId: string | null
+  ): Promise<string[] | null> {
+    if (!UNDO_TEXT[action] || listedFolderId === null) return Promise.resolve(null);
+    return store.messagesToMove(ids);
+  }
+
+  /** "Annuler": the inverse move of exactly the messages that moved, said when it fails. */
+  async function undo(plan: UndoPlan, messageIds: string[]) {
+    Log.d('MAIL-UI', `undo a move of ${messageIds.length} messages`);
     try {
-      if ((await store.undoMove(ids, plan.fromFolderId, plan.toFolderId)) === 'queued') {
+      if ((await store.undoMove(messageIds, plan.toFolderId)) === 'queued') {
         showToast(m.mail_action_queued(), 'info');
       }
     } catch (err) {
@@ -539,10 +554,11 @@
     sheet = null;
     Log.d('MAIL-UI', `move ${ids.length}`);
     const listedFolderId = store.currentFolderId;
+    const moved = await messagesBefore('move', ids, listedFolderId);
     try {
       if ((await store.act('move', ids, folderId)) === 'queued') {
         showToast(m.mail_action_queued(), 'info');
-      } else offerUndo('move', ids, listedFolderId, folderId);
+      } else offerUndo('move', listedFolderId, folderId, moved);
       if (conversationId && ids.includes(conversationId)) onNavigate(null);
     } catch (err) {
       showToast(mailErrorText(classifyMailFailure(err).kind));

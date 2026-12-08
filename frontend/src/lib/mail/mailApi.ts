@@ -35,6 +35,7 @@ import {
   createFolderRequest,
   folderEmptyRequest,
   folderReadRequest,
+  getConvMessagesRequest,
   getConvRequest,
   getFolderRequest,
   getInfoRequest,
@@ -147,6 +148,12 @@ export class MailApi {
   async conversation(id: string): Promise<MailConversation> {
     Log.d('MAIL-API', 'conversation');
     return parseConversation(await this.session.call(getConvRequest(id)));
+  }
+
+  /** The messages of conversation `id` and the folder each is in, without their bodies. */
+  async conversationMessages(id: string): Promise<MessageSummary[]> {
+    Log.d('MAIL-API', 'conversation messages');
+    return parseConversation(await this.session.call(getConvMessagesRequest(id))).messages;
   }
 
   /** One message, whole. */

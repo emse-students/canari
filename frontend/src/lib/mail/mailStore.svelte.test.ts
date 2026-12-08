@@ -39,6 +39,13 @@ function setup(options: { archiveExists?: boolean } = {}) {
   /** Conversations deleted elsewhere (no longer listed) and a switch failing every search. */
   const gone: string[] = [];
   const failing = { search: false };
+  /** The messages each conversation holds and the folder each is in (GetConvRequest). */
+  const messages: Record<string, { id: string; l: string }[]> = {
+    c1: [
+      { id: 'm1', l: '3' },
+      { id: 'm2', l: '2' },
+    ],
+  };
   const zimbra = new FakeZimbra((r) => {
     const name = r.soap!.name;
     // An account the school deleted: its token stops working, and its own sign-in names it gone.
@@ -94,6 +101,12 @@ function setup(options: { archiveExists?: boolean } = {}) {
       inboxUnread = 0;
       return zimbraBody({ FolderActionResponse: {} });
     }
+    if (name === 'GetConvRequest') {
+      const id = (r.soap!.element.c as { id: string }).id;
+      const m = (messages[id] ?? [{ id: `m-${id}`, l: '2' }]).map((x, i) => ({ ...x, d: i + 1 }));
+      return zimbraBody({ GetConvResponse: { c: [{ id, su: 's', m }] } });
+    }
+    if (name === 'MsgActionRequest') return zimbraBody({ MsgActionResponse: {} });
     if (name === 'ConvActionRequest') {
       const action = r.soap!.element.action as { op: string; id: string };
       if (action.op === 'read') read.push(...action.id.split(','));
@@ -120,6 +133,7 @@ function setup(options: { archiveExists?: boolean } = {}) {
     read,
     gone,
     failing,
+    messages,
     setInboxUnread: (n: number) => (inboxUnread = n),
   };
 }
@@ -681,21 +695,44 @@ describe('MailStore - the usual tools (select all, ranges, empty, undo)', () => 
     expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2']);
   });
 
-  it('undoMove moves back from where they went, taking the messages of THAT folder along', async () => {
+  it('the undo of a trash moves back ONLY the messages that trash moved, by message id', async () => {
     const { session, store, zimbra } = setup();
     await session.signIn(ADDRESS, 'pw', false);
     await store.refreshFolders();
     await store.openFolder('2');
+    // c1 holds m1, trashed on an earlier day (still in the Trash), and m2, in the inbox now.
+    const moved = await store.messagesToMove(['c1']);
+    expect(moved).toEqual(['m2']);
     await store.act('trash', ['c1']);
-    expect(store.conversations.map((c) => c.id)).toEqual(['c2']);
-    expect(await store.undoMove(['c1'], '3', '2')).toBe('applied');
-    const actions = zimbra.requests
-      .filter((r) => r.soap?.name === 'ConvActionRequest')
-      .map((r) => r.soap!.element.action);
-    // Out of the Trash (role t is NOT excluded: its messages are the ones to bring back).
-    expect(actions.at(-1)).toEqual({ op: 'move', id: 'c1', l: '2', tcon: '-jsd' });
+    expect(await store.undoMove(moved!, '2')).toBe('applied');
+    const convActions = zimbra.requests.filter((r) => r.soap?.name === 'ConvActionRequest');
+    // The trash is the only conversation-level action: the undo never names the conversation.
+    expect(convActions).toHaveLength(1);
+    const undo = zimbra.requests.filter((r) => r.soap?.name === 'MsgActionRequest');
+    expect(undo.map((r) => r.soap!.element.action)).toEqual([{ op: 'move', id: 'm2', l: '2' }]);
     // The folder it returned to is read again from the server.
     expect(store.conversations.length).toBeGreaterThan(0);
+  });
+
+  it('messagesToMove: a conversation listed from the Trash takes its trashed messages along', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    expect(await store.messagesToMove(['c1'])).toEqual(['m2', 'm1']);
+  });
+
+  it('messagesToMove resolves null when the messages cannot be read: no undo is guessed', async () => {
+    const { session, store, zimbra } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    vi.spyOn(zimbra, 'openStream');
+    const failing = vi
+      .spyOn(store['api'], 'conversationMessages')
+      .mockRejectedValueOnce(new MailError('transport', 'down'));
+    expect(await store.messagesToMove(['c1'])).toBeNull();
+    expect(failing).toHaveBeenCalledOnce();
   });
 });
 
