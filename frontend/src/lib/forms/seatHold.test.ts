@@ -3,6 +3,7 @@ import {
   holdCountdownText,
   holdEndsAt,
   holdSecondsLeft,
+  seatHoldDue,
   seatHoldOffered,
   type SeatHoldOfferState,
 } from './seatHold';
@@ -63,5 +64,19 @@ describe('the countdown', () => {
     expect(holdCountdownText(59)).toBe('0:59');
     expect(holdCountdownText(0)).toBe('0:00');
     expect(holdCountdownText(-3)).toBe('0:00');
+  });
+});
+
+describe('seatHoldDue', () => {
+  const due = { offered: true, busy: false, taken: false };
+  it('is due at an input when a hold is available, idle and not yet taken', () => {
+    expect(seatHoldDue(due)).toBe(true);
+  });
+  it.each<[string, Partial<typeof due>]>([
+    ['no hold available', { offered: false }],
+    ['a request in flight', { busy: true }],
+    ['a hold already taken on this visit (or given back)', { taken: true }],
+  ])('is not due with %s', (_label, over) => {
+    expect(seatHoldDue({ ...due, ...over })).toBe(false);
   });
 });

@@ -103,6 +103,37 @@
         <PaymentHandedNotice href={paymentReturnHref} />
       {/if}
 
+      {#if showStoreBadges}
+        <!-- A phone-sized web visit is pushed to the app: the badges come FIRST, large and stacked,
+             above the web sign-in. Never rendered inside the native app (`showStoreBadges`). -->
+        <section
+          data-store-badges
+          class="border-accent/40 bg-accent/10 rounded-2xl border p-4"
+          transition:slide
+        >
+          <p class="text-text-main mb-3 text-base font-bold">{m.auth_get_app_prompt()}</p>
+          <div class="flex flex-col items-center gap-3">
+            <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">
+              <img
+                src="/google-play-badge.png"
+                alt={m.auth_play_store_button()}
+                class="h-14 w-auto"
+              />
+            </a>
+            <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer">
+              <img src="/app-store-badge.svg" alt={m.auth_app_store_button()} class="h-14 w-auto" />
+            </a>
+          </div>
+          {#if openInAppHref}
+            <a
+              href={openInAppHref}
+              class="text-accent-text mt-3 inline-block text-sm font-semibold underline"
+              >{m.auth_open_in_app()}</a
+            >
+          {/if}
+        </section>
+      {/if}
+
       <button
         onclick={onLogin}
         disabled={isLoggingIn || loginDisabled}
@@ -136,11 +167,6 @@
           <span>
             <span class="text-text-main block text-sm font-medium">{m.auth_visitor_label()}</span>
             <span class="text-text-muted block text-xs">{m.auth_visitor_hint()}</span>
-            <!-- The Alumni site's session is not ended by a passing sign-out (no single logout is
-                 wired, docs/wiki/visitor-sign-in.md): said, so the person closes the browser. -->
-            <span class="text-text-muted mt-1 block text-xs" data-visitor-alumni-hint
-              >{m.auth_visitor_alumni_hint()}</span
-            >
           </span>
         </label>
       {/if}
@@ -171,31 +197,6 @@
           {m.auth_test_login_password()}
         </button>
       </div>
-
-      {#if showStoreBadges}
-        <div class="border-cn-border mt-8 border-t pt-6" transition:slide>
-          <p class="text-text-muted mb-3 text-xs font-medium">{m.auth_get_app_prompt()}</p>
-          {#if openInAppHref}
-            <a
-              href={openInAppHref}
-              class="text-accent-text mb-4 inline-block text-sm font-semibold underline"
-              >{m.auth_open_in_app()}</a
-            >
-          {/if}
-          <div class="flex items-center justify-center gap-3">
-            <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer">
-              <img src="/app-store-badge.svg" alt={m.auth_app_store_button()} class="h-10 w-auto" />
-            </a>
-            <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">
-              <img
-                src="/google-play-badge.png"
-                alt={m.auth_play_store_button()}
-                class="h-10 w-auto"
-              />
-            </a>
-          </div>
-        </div>
-      {/if}
 
       <div class="text-text-muted mt-6 flex justify-center gap-4 text-xs">
         <a href="/legal/privacy" class="hover:text-accent-text transition-colors"

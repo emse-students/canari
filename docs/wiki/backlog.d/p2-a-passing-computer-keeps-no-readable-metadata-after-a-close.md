@@ -34,5 +34,7 @@ tab would re-fetch on every reload. That cost is out of proportion to the leak.
    its rate is believed.
 
 Done when a closed passing browser's disk holds nothing readable of the account (the reading: close the
-browser, inspect IndexedDB with the profile offline). The `auth_visitor_hint` text and
-[visitor-sign-in](../visitor-sign-in.md) then say so again.
+browser, inspect IndexedDB with the profile offline). The `auth_visitor_hint` card promises ONLY the
+messages ("Vos messages sont effacés de cet ordinateur à la déconnexion"), because the conversation list
+metadata, the passing mark, the log and the HTTP cache stay until the next visit; "nothing stays" may be
+written on the card once this entry ships, and [visitor-sign-in](../visitor-sign-in.md) then says so again.

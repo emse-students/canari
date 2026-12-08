@@ -35,6 +35,7 @@ vi.mock('./history', async (importOriginal) => ({
 
 import { loadExistingConversations } from './conversations';
 import { mergeFcmMessagesIntoConversations } from './fcmMemoryMerge';
+import { withUndatedRowsRead } from './readState';
 
 const ME = 'u1';
 
@@ -430,5 +431,76 @@ describe("the upgrade's local read seed, read by the restore", () => {
 
     await coldStart(store);
     expect(await coldStart(store)).toBe(2);
+  });
+});
+
+/**
+ * The boot census names WHICH conversations carry a badge (`badged:`), and a row stranded by an
+ * undated foreign row is cleared by the local seed the reading leaves (`withUndatedRowsRead`).
+ */
+describe('the census badged list, and a stranded undated row', () => {
+  let debug: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    replay.mockReset();
+    replay.mockImplementation(async () => undefined);
+    connectivity.reset();
+    debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+  });
+  afterEach(() => debug.mockRestore());
+
+  /** An iOS push preview stored before its frame dated it: foreign, no server time. */
+  const undated = (id: string, stamp: number): StoredMessage =>
+    ({
+      id,
+      conversationId: 'g-1',
+      senderId: 'bob',
+      content: id,
+      timestamp: stamp,
+    }) as StoredMessage;
+
+  const stranded = (initial: Partial<ConversationMeta> = {}) => {
+    const store = durableStore({ serverReadWatermarks: { [ME]: 1_000 }, ...initial });
+    store.messages.push(row('own', ME, 1_000), undated('p1', 2_000));
+    return store;
+  };
+
+  it('lists the short id of each badged conversation, and only a badged one', async () => {
+    const log = vi.fn();
+    expect(await coldStart(stranded(), { log })).toBe(1);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringMatching(/1 with a badge, 1 unread in all, .*, badged: g-1 - /)
+    );
+
+    const quiet = vi.fn();
+    expect(await coldStart(stranded({ localReadSeed: 2_000 }), { log: quiet })).toBe(0);
+    const census = quiet.mock.calls
+      .map((c) => String(c[0]))
+      .find((l) => l.includes('unread census'));
+    expect(census).toBeDefined();
+    expect(census).not.toContain('badged:');
+  });
+
+  it('a conversation holding one undated foreign row, read, derives 0 at the next boot', async () => {
+    const store = stranded();
+    expect(await coldStart(store)).toBe(1);
+    // The reading, as the open conversation's effect applies it, then persists it.
+    const held = {
+      messages: [
+        { id: 'own', senderId: ME, isOwn: true, timestamp: new Date(995), serverTimestamp: 1_000 },
+        { id: 'p1', senderId: 'bob', isOwn: false, timestamp: new Date(2_000) },
+      ],
+      serverReadWatermarks: { [ME]: 1_000 },
+      localReadSeed: 0,
+      unreadCount: 1,
+    };
+    const read = withUndatedRowsRead(held as never, ME, 2_500) as typeof held;
+    store.rows.set('g-1', { ...store.rows.get('g-1')!, localReadSeed: read.localReadSeed });
+    expect(await coldStart(store)).toBe(0);
+  });
+
+  it('a genuinely unseen message still counts after that reading', async () => {
+    const store = stranded({ localReadSeed: 2_000 });
+    store.messages.push(row('m2', 'bob', 3_000));
+    expect(await coldStart(store)).toBe(1);
   });
 });
