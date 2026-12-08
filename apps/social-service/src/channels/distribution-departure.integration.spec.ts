@@ -17,8 +17,6 @@
  * Everything happens in a throwaway schema, created BEFORE the DataSource initializes (see
  * `channel-unread-clear.integration.spec.ts` for why) and dropped at the end.
  */
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
@@ -31,16 +29,12 @@ import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { RECORD_CANCELLED_SQL, RECORD_DEPARTED_SQL } from './distribution-departures';
 import type { RedisService } from '../common/redis';
+import { applyChannelSideTables } from '../common/testing/channel-schema.it-fixture';
 import { ACTIVITY_DUMP_SQL, settledFlag, untilWaiting } from '../common/lock-wait.it-fixture';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
-
-const migration = readFileSync(
-  join(__dirname, '..', 'migrations', '108_distribution_departures.sql'),
-  'utf8'
-);
 
 const WS = '00000000-0000-4000-8000-0000000000d1';
 const SALON = '00000000-0000-4000-8000-0000000000d2';
@@ -150,7 +144,7 @@ maybe('a key-group departure against the drain asking how it ended (PostgreSQL)'
     await ds.initialize();
     await ds.synchronize();
     // The table as production gets it: the migration, primary key and CHECK included.
-    await q(migration);
+    await applyChannelSideTables(q);
     service = new ChannelService(
       ds.getRepository(Workspace),
       ds.getRepository(Channel),

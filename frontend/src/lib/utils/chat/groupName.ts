@@ -1059,11 +1059,32 @@ export function ownNameStatementOutcome(
   if (outcome.sent.receivedAt === null) {
     return withNameSync(current, { ...rest, statement: { ...minted, answered: true } });
   }
+  // LANDING IS THE ONLY EVENT THAT REPLACES A PENDING MINT. A creator's row is dated at the mint's
+  // own `sentAt` (`createNewGroup`) so its chosen name is never read as a stale member name; that
+  // local date must never outlive the statement, whatever the clock said - a clock running ahead
+  // would otherwise win `withDatedGroupName`'s order and the server time would be dropped. A row a
+  // frame has renamed since is no longer that mint (its name, date or rank differ) and goes the
+  // ordinary way: renames and answers outrank a statement whatever the dates.
+  if (
+    current.name === minted.name &&
+    current.nameAt === minted.sentAt &&
+    current.nameFromStatement === true
+  ) {
+    return withNameSync(
+      namedRow(current, { name: minted.name, at: outcome.sent.receivedAt, statement: true }),
+      rest
+    );
+  }
   const dated = withDatedGroupName(current, {
     name: minted.name,
     at: outcome.sent.receivedAt,
     statement: true,
   });
+  if (!('row' in dated)) {
+    console.info(
+      `[GROUP_NAME] own statement in ${current.id.slice(0, 8)}... not applied to the row: ${dated.skipped}`
+    );
+  }
   return withNameSync('row' in dated ? dated.row : current, rest);
 }
 

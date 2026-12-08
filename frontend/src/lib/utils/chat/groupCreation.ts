@@ -12,6 +12,7 @@ import {
   claimNameStatementSend,
   ownNameStatementOutcome,
   releaseNameStatementSend,
+  withDatedGroupName,
   withNameSync,
   type OwnNameStatement,
 } from './groupName';
@@ -294,7 +295,7 @@ async function stateCreatedGroupName(params: {
     releaseNameStatementSend(conversationKey);
   }
   log(
-    `[GROUP_NAME] creation's name statement for ${conversationKey.slice(0, 8)}…: ${Object.keys(outcome)[0]} - the row ${next?.nameAt !== undefined ? 'dated' : 'undated, settled by the next connection'}`
+    `[GROUP_NAME] creation's name statement for ${conversationKey.slice(0, 8)}…: ${Object.keys(outcome)[0]} - the row ${next?.nameSync?.statement === undefined ? 'settled' : 'still owes it, re-sent by the next connection'}`
   );
 }
 
@@ -578,7 +579,7 @@ async function createOwnedGroup(
     const createdStatement: Omit<OwnNameStatement, 'answered'> | null = groupDisplayName
       ? { name: groupDisplayName, messageId: crypto.randomUUID(), sentAt: Date.now() }
       : null;
-    const createdRow = buildConversationRow({
+    const undatedRow = buildConversationRow({
       id: groupId,
       lifecycle: 'active',
       identity:
@@ -594,6 +595,20 @@ async function createOwnedGroup(
       // server's write-once fact and a local clock would pre-empt it.
       lastMessageAt: Date.now(),
     });
+    // THE CREATOR'S CHOSEN NAME IS DELIBERATE, SO IT IS DATED FROM THE MOMENT IT IS CHOSEN, at the
+    // statement's own minted time: an undated row reads as a stored member's name an older build
+    // wrote (`isStaleMemberName`), and a creator who named the group after a member would see the
+    // tree label on their own new group until the statement landed (never, if the send fails). The
+    // statement stays the source of truth for the others: its server time replaces this date when it
+    // lands (`ownNameStatementOutcome`), at the same rank.
+    const dated = createdStatement
+      ? withDatedGroupName(undatedRow, {
+          name: createdStatement.name,
+          at: createdStatement.sentAt,
+          statement: true,
+        })
+      : null;
+    const createdRow = dated && 'row' in dated ? dated.row : undatedRow;
     // ITS SEND IS CLAIMED BEFORE THE RECORD IS VISIBLE: a connection sweep reading the row in the gap
     // before `stateCreatedGroupName` sends would otherwise send the same `messageId` too. Released
     // by that send once handed to it, or here if anything from the claim to the hand-off throws -

@@ -41,7 +41,7 @@ export function memberUserIdsOfTree(leafIdentities: readonly string[]): string[]
  * `libs/contracts/unnamed-group-label.cases.json`, which Rust's `label_collation_key` (the push
  * drawn while the app is dead) answers too.
  */
-function labelCollationKey(name: string): string {
+export function labelCollationKey(name: string): string {
   return name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 }
 
