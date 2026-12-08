@@ -6606,6 +6606,7 @@
   "bookings_row_reminder_today": "Today {time}",
   "bookings_row_reminder_tomorrow": "Tmrw {time}",
   "bookings_row_reminder_day": "{day} {time}",
+  "bookings_spaces_group_personal": "Personal spaces",
   "bookings_spaces_no_match": "No space matches this search.",
   "bookings_upcoming_cancel_message_label": "Message for {name} (optional)",
   "bookings_upcoming_cancel_notified": "{name} and their participants will be notified.",
