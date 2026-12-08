@@ -1366,7 +1366,7 @@ class NotificationService: UNNotificationServiceExtension {
       isGroup == nil ? heldGroupName(groupId, tag: "[GROUP_KIND]", cacheKey: cacheKey) : nil
     let kindIsGroup: Bool? = isGroup ?? (heldName != nil ? true : nil)
     if isGroup == nil, kindIsGroup == nil {
-      NseLog.log.error("[CanariNSE] [GROUP_KIND] group=\(groupId.prefix(8), privacy: .public) the push declared no kind and the device holds no group name - titled as a direct message")
+      NseLog.log.warning("[CanariNSE] [GROUP_KIND] group=\(groupId.prefix(8), privacy: .public) the push declared no kind and the device holds no group name - titled as a direct message")
     }
     let body =
       decrypted?.text
@@ -1395,7 +1395,7 @@ class NotificationService: UNNotificationServiceExtension {
       kindIsGroup == true
       ? (heldName ?? Self.groupTitle(
         groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
-        cacheKey: cacheKey) ?? groupName)
+        cacheKey: cacheKey, senderName: shownName) ?? groupName)
       : groupName
     applyMessageContent(
       content: content, senderName: shownName, groupName: titleName, declaredGroup: kindIsGroup,
@@ -1443,8 +1443,18 @@ class NotificationService: UNNotificationServiceExtension {
       return label
     }
     let nameReason = answer["nameReason"] as? String ?? ""
-    NseLog.log.notice("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) no name held (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    // The kind probe says its own, louder line when nothing is held ([GROUP_KIND]).
+    if tag == "[JOIN_ASK]" {
+      NseLog.log.notice("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) no name held (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    }
     return nil
+  }
+
+  /// Whether a members' label is the sender's name once case and padding are set aside - the
+  /// twin of `ConversationShape.labelNamesSender` (Android).
+  private static func titledBySender(label: String, senderName: String) -> Bool {
+    let l = label.trimmingCharacters(in: .whitespaces)
+    return !l.isEmpty && l.caseInsensitiveCompare(senderName.trimmingCharacters(in: .whitespaces)) == .orderedSame
   }
 
   /// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the
@@ -1459,7 +1469,7 @@ class NotificationService: UNNotificationServiceExtension {
   /// `CanariFirebaseMessagingService.groupTitle`.
   private static func groupTitle(
     groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String,
-    cacheKey: String
+    cacheKey: String, senderName: String
   ) -> String? {
     var members = ""
     if let decrypted = decrypted {
@@ -1502,6 +1512,12 @@ class NotificationService: UNNotificationServiceExtension {
       return serverName
     }
     if let label = label {
+      if titledBySender(label: label, senderName: senderName) {
+        // A group the device holds no name for, whose only other member is the sender: the members'
+        // label IS the sender's name and reads as a direct message (backlog p2).
+        NseLog.log.warning("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) the members' label is the sender's name - the device holds no name for this group (\(nameReason, privacy: .public)) - the generic title") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+        return nil
+      }
       NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) titled by its members' first names (chars=\(label.count, privacy: .public))")
       return label
     }

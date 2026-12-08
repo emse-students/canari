@@ -646,8 +646,16 @@ or leaves it toward a client, Google or Apple.
   The three composers now ask the device first when `isGroup` is absent (`heldGroupName` with the
   `[GROUP_KIND]` tag), and a held sealed name makes the kind a group (`ConversationShape.resolveDeclared`,
   twins `kindIsGroup` in the extension and `canari_push.mm`); the held name is also the title. Neither
-  declared nor held is said at warn (Android) or error (iOS) under `[GROUP_KIND]`, and the banner then
-  keeps the DM title: nothing says it is a group. Tests: `ConversationShapeTest` (JVM, mutation proven),
+  declared nor held is said at warn on every platform under `[GROUP_KIND]`, and the banner then
+  keeps the DM title: nothing says it is a group. The server cannot classify it itself: a uuid names
+  every MLS conversation, DM or group (`isGroupUuid`), so a missing or unreadable row leaves the kind
+  unknowable there, and the server already warns. **The case with `isGroup` present** (the server always sends it when the row is read): with no held
+  name the title is the members' label, and a group whose only other member is the sender gets a label
+  that IS the sender's name. That is the one route to a sender title for a declared group (the title
+  chain otherwise ends at "Conversation de groupe"), so `ConversationShape.labelNamesSender` drops
+  such a label for the generic title, said at warn under `[GROUP_LABEL]` (a SEALED name equal to a
+  member's stays). It is the likeliest reading of the 2026-12-03 observation but was not reproduced.
+  Tests: `ConversationShapeTest` (JVM, mutation proven),
   `messageNotificationShape.test.ts` (the three sources). **Not covered:** a rename made while the app
   was closed leaves the mirror stale until the app opens (the native path applies no rename frame).
 - **The client's legacy readers of the server's name go:**

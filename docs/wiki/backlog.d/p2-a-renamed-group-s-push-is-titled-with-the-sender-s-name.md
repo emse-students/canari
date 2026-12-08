@@ -13,6 +13,10 @@ name; every native composer asks the device first and says `[GROUP_KIND]` when n
 2026-12-03 reading (that build predates slice C), so this is the structural cause found, not a proven
 match for that observation.
 
+Second path (declared `isGroup`, no held name): the members' label of a group whose only other member
+is the sender is the sender's name; it is now dropped for the generic title, with a warn. The
+server cannot send the kind itself when the row is unreadable (a uuid names DMs and groups alike).
+
 **What remains:** a rename made while the app was closed leaves `group_names.json` stale until the app
 opens (the native path applies no rename frame), so the title would be the old name, not the sender's.
 Readings owed (Mi 9T AND iPhone, app killed): rename a group, including once while the app is closed,

@@ -120,4 +120,15 @@ class ConversationShapeTest {
         assertEquals(true, ConversationShape.resolveDeclared(true, deviceHoldsGroupName = false))
         assertEquals(null, ConversationShape.resolveDeclared(null, deviceHoldsGroupName = false))
     }
+
+    @Test
+    fun `a members label that is the sender's name is dropped, any other label is kept`() {
+        // A group the device holds no name for, whose only other member is the sender: the label the
+        // device composes IS the sender and the banner would read as a direct message.
+        assertTrue(ConversationShape.labelNamesSender("Alice", "Alice"))
+        assertTrue(ConversationShape.labelNamesSender(" alice ", "Alice"))
+        assertFalse(ConversationShape.labelNamesSender("Alice, Bob", "Alice"))
+        assertFalse(ConversationShape.labelNamesSender("Bob", "Alice"))
+        assertFalse(ConversationShape.labelNamesSender("", ""))
+    }
 }

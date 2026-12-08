@@ -61,6 +61,16 @@ object ConversationShape {
         declared ?: if (deviceHoldsGroupName) true else null
 
     /**
+     * Whether the members' label the device composed for a group IS the sender's name (case and
+     * padding aside). That happens when the device holds no name for the group and the sender is its
+     * only other member: the label then reads as a direct message with them, which a group post must
+     * never be (backlog p2). The caller drops the label for the generic unnamed-group title and says
+     * so. Only a members' label is asked - a SEALED name equal to a member's is a real name.
+     */
+    fun labelNamesSender(label: String, senderName: String): Boolean =
+        label.trim().isNotEmpty() && label.trim().equals(senderName.trim(), ignoreCase = true)
+
+    /**
      * The title a group post carries: its name, else [unnamedGroup] ("Conversation de groupe").
      * Never the sender's name: a group titled with its first speaker reads as a direct message with
      * them, which is what the payload's `isGroup` was introduced to stop (2026-09-21).
