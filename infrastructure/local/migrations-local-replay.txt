@@ -308,3 +308,4 @@ replay apps/social-service/src/migrations/198_minesweeper_honest_odds.sql SET ti
 skip apps/social-service/src/migrations/199_queued_write_ids.sql CREATE OR REPLACE is not schema-only
 replay apps/social-service/src/migrations/200_post_notifications_erasure_unique.sql transaction wrapper, SET timeout, CREATE INDEX
 replay apps/social-service/src/migrations/201_minesweeper_dom_tampered.sql SET timeout, ADD COLUMN IF NOT EXISTS
+skip apps/social-service/src/migrations/202_drop_submissions_email.sql ALTER TABLE submissions is not schema-only
