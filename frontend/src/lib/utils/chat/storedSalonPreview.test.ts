@@ -1,19 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readStoredSalonPreview } from './storedSalonPreview';
+import { readStoredSalonPreviewLines } from './storedSalonPreview';
 import type { StoredMessage } from '$lib/db';
 
-const row = (id: string, content: string, at: number): StoredMessage =>
+const row = (id: string, content: string, extra: Partial<StoredMessage> = {}): StoredMessage =>
   ({
     id,
     conversationId: 'channel_x',
     senderId: 'other',
     content,
-    timestamp: at,
-    serverTimestamp: at,
+    timestamp: 1,
+    serverTimestamp: 1,
+    ...extra,
   }) as StoredMessage;
 
-const read = (pages: StoredMessage[] | Error, serverLastMessageAt?: number) =>
-  readStoredSalonPreview({
+const read = (pages: StoredMessage[] | Error) =>
+  readStoredSalonPreviewLines({
     storage: {
       getMessagesPage: vi.fn(async () => {
         if (pages instanceof Error) throw pages;
@@ -23,26 +24,26 @@ const read = (pages: StoredMessage[] | Error, serverLastMessageAt?: number) =>
     deviceKeyB64: 'k',
     userId: 'me',
     salonId: 'channel_x',
-    serverLastMessageAt,
     log: () => {},
   });
 
-describe('readStoredSalonPreview', () => {
-  it('gives the newest stored row when it is as new as the salon', async () => {
-    expect(await read([row('a', 'old', 1), row('b', 'latest', 5)], 5)).toBe('latest');
+describe('readStoredSalonPreviewLines', () => {
+  it('names every stored row by id, so the caller can pick the proven last one', async () => {
+    const lines = await read([row('a', 'old'), row('b', 'latest')]);
+    expect(lines.get('b')).toBe('latest');
+    expect(lines.get('a')).toBe('old');
   });
-  it('gives it when the server time is unknown', async () => {
-    expect(await read([row('b', 'latest', 5)])).toBe('latest');
+  it('never offers a stored tombstone', async () => {
+    const lines = await read([row('a', 'secret', { isDeleted: true }), row('b', 'kept')]);
+    expect(lines.has('a')).toBe(false);
+    expect(lines.get('b')).toBe('kept');
   });
-  it('gives nothing when the copy is older than the salon', async () => {
-    expect(await read([row('b', 'latest', 5)], 9)).toBeUndefined();
+  it('offers nothing for an empty copy', async () => {
+    expect((await read([])).size).toBe(0);
   });
-  it('gives nothing for an empty copy', async () => {
-    expect(await read([], 9)).toBeUndefined();
-  });
-  it('gives nothing, and does not throw, when the store cannot be read', async () => {
+  it('offers nothing, and does not throw, when the store cannot be read', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await read(new Error('boom'))).toBeUndefined();
+    expect((await read(new Error('boom'))).size).toBe(0);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });

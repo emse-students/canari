@@ -50,6 +50,7 @@ import { createLoadGenerations } from '$lib/utils/chat/loadGenerations';
 import { whenSalonEntryDecided } from '$lib/utils/graine/salonSendGate';
 import { salonKeysNow } from '$lib/utils/graine/salonReadGate';
 import { watchSalonRemovals } from '$lib/utils/chat/salonRemovals';
+import { readStoredSalonPage } from '$lib/utils/chat/storedSalonPage';
 import type { ChannelPollMeta } from '$lib/services/ChannelService';
 import { applyChannelReactionFrame } from '$lib/stores/reactionStore.svelte';
 import { takeOwedLiveDecision } from '$lib/utils/chat/owedLiveFrames';
@@ -938,19 +939,15 @@ export function useConversations() {
       Log.d('CHANNEL', `${salonTag} stored page not drawn - rows already on screen`);
       return;
     }
-    let stored: Awaited<ReturnType<NonNullable<ConversationContext['storage']>['getMessagesPage']>>;
-    try {
-      stored = await ctx.storage.getMessagesPage(
-        channelConversationId,
-        ctx.deviceKeyB64,
-        INITIAL_MESSAGES_PAGE
-      );
-    } catch (e) {
-      ctx.log(
-        `[CHANNEL] stored page of ${salonTag} not read - the server page draws it: ${String(e)}`
-      );
-      return;
-    }
+    const stored = await readStoredSalonPage({
+      storage: ctx.storage,
+      salonId: channelConversationId,
+      deviceKeyB64: ctx.deviceKeyB64,
+      limit: INITIAL_MESSAGES_PAGE,
+      log: ctx.log,
+    });
+    // A store that cannot be read costs the early draw (said by the helper): the server page draws.
+    if (!stored) return;
     // An empty stored page is every first open of a salon: nothing to draw is no event, and the
     // server page that follows is what draws (and logs) the salon.
     if (stored.length === 0) return;

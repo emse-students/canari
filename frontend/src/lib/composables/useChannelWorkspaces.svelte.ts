@@ -2411,8 +2411,15 @@ export function useChannelWorkspaces() {
     ctx: WorkspacePurgeContext
   ) {
     noteSalonRowRemoved(messageId);
-    const convo = ctx.conversations.get(channelConversationId);
+    let convo = ctx.conversations.get(channelConversationId);
     if (!convo) return;
+    // A DELETED MESSAGE IS NEVER A PREVIEW: the home card draws a stored row only while its id is the
+    // salon's proven last one, and the removed row is that no more.
+    if (convo.serverLastMessageId === messageId) {
+      const { serverLastMessageId: _gone, ...rest } = convo;
+      convo = rest;
+      ctx.conversations.set(channelConversationId, convo);
+    }
     const idx = convo.messages.findIndex((msg) => msg.id === messageId);
     if (idx === -1) return;
     const messages = [...convo.messages];

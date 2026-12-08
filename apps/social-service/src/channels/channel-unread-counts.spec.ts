@@ -150,16 +150,19 @@ describe('ChannelService - unread counts', () => {
       channels,
       [],
       [{ ...member, notifLevels: { quiet: 'none' } }],
-      [{ channelId: 'busy', at: '1790000000000' }]
+      [{ channelId: 'busy', at: '1790000000000', messageId: 'msg-9' }]
     );
 
     const answer = await service.listUnreadCounts(ME);
 
     expect(answer.lastAt).toEqual({ busy: 1790000000000 });
+    // The id of that row rides with its time, so a client can prove a stored copy is current.
+    expect(answer.lastId).toEqual({ busy: 'msg-9' });
     const [sql, params] = messageRepo.query.mock.calls[1] as [string, unknown[]];
     expect(params[1]).toEqual(['busy']);
     expect(sql).toMatch(/m\.silent = false/);
     expect(sql).toMatch(/LIMIT 1/);
+    expect(sql).toMatch(/ORDER BY m."createdAt" DESC, m.id DESC/);
     // The caller's membership is joined again, so the ids alone never decide who may be named.
     expect(sql).toMatch(/WHERE cm\."userId" = \$1/);
     expect(params[0]).toBe(ME);

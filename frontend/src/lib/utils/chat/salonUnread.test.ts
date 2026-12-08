@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { noteSalonRowRemoved } from './salonRemovals';
 import type { Conversation } from '$lib/types';
 import { flushSalonReadMarks, recordSalonReadMark } from './salonReadMarkQueue';
 import {
@@ -11,6 +12,7 @@ import {
   noteSalonOpened,
   noteUncountedSalonArrival,
   applySalonLastActivity,
+  applySalonLastMessageIds,
   parseSalonUnreadAnswer,
   reconcileSalonUnread,
   reconcileSalonUnreadFromServer,
@@ -256,6 +258,7 @@ describe('parseSalonUnreadAnswer', () => {
       counts: { abc: 2 },
       muted: [],
       lastAt: {},
+      lastId: {},
     });
   });
   it('reads the newest-row time of each salon, dropping what is not a positive time', () => {
@@ -643,5 +646,33 @@ describe('applySalonLastActivity', () => {
     expect(applySalonLastActivity(map, undefined)).toEqual([]);
     expect(applySalonLastActivity(map, { 'plain-group': 5 })).toEqual([]);
     expect(map.get('plain-group')?.serverLastMessageAt).toBeUndefined();
+  });
+});
+
+/** 2026-12-08: the proof a stored row is the salon's current last message (a deleted one never is). */
+describe('applySalonLastMessageIds', () => {
+  const RAW = 'aaaaaaaa-0000-0000-0000-000000000001';
+
+  it('sets the id the server names, replaces a changed one, and clears a salon it no longer names', () => {
+    const map = new Map([[SALON, convo()]]);
+    expect(applySalonLastMessageIds(map, { [RAW]: 'm1' })).toEqual([SALON]);
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m1');
+    expect(applySalonLastMessageIds(map, { [RAW]: 'm2' })).toEqual([SALON]);
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m2');
+    expect(applySalonLastMessageIds(map, {})).toEqual([SALON]);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+  });
+
+  it('never applies an id this session saw removed live', () => {
+    noteSalonRowRemoved('m-gone');
+    const map = new Map([[SALON, convo()]]);
+    expect(applySalonLastMessageIds(map, { [RAW]: 'm-gone' })).toEqual([]);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+  });
+
+  it('leaves everything alone when the answer carries no ids at all', () => {
+    const map = new Map([[SALON, convo({ serverLastMessageId: 'm1' })]]);
+    expect(applySalonLastMessageIds(map, undefined)).toEqual([]);
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m1');
   });
 });

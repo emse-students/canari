@@ -6738,18 +6738,25 @@ export class ChannelService implements OnApplicationBootstrap {
    * rows are opaque to the server, so it cannot tell a notice from a message; the client's own
    * recency (`isNoticeRow`) wins as soon as the salon's rows are loaded.
    *
+   * `lastId` (2026-12-08) is the ID of that same newest visible row, nothing else of it (charter,
+   * principle 1). It lets a device PROVE a stored copy of the salon's last page still holds the
+   * current last message before drawing it as a preview: a hard-deleted row is gone from the server,
+   * so the id the next answer names is another one and the copy's stale row is never shown.
+   *
    * @returns `asOf`, the server clock the counts were taken at, `counts` keyed by channel id,
    *          absent when the count is zero, `muted`, the readable salons at level `none`, and
-   *          `lastAt`, the newest visible row's time per countable salon.
+   *          `lastAt` and `lastId`, the newest visible row's time and id per countable salon.
    */
   async listUnreadCounts(userId: string): Promise<{
     asOf: number;
     counts: Record<string, number>;
     muted: string[];
     lastAt: Record<string, number>;
+    lastId: Record<string, string>;
   }> {
     const members = await this.memberRepo.find({ where: { userId } });
-    if (members.length === 0) return { asOf: Date.now(), counts: {}, muted: [], lastAt: {} };
+    if (members.length === 0)
+      return { asOf: Date.now(), counts: {}, muted: [], lastAt: {}, lastId: {} };
     const memberOf = new Map(members.map((m) => [m.workspaceId, m]));
     const channels = await this.channelRepo.find({
       where: { workspaceId: In([...memberOf.keys()]) },
@@ -6758,14 +6765,16 @@ export class ChannelService implements OnApplicationBootstrap {
       const member = memberOf.get(c.workspaceId);
       return !!member && this.canAccessChannel(c, member, userId);
     });
-    if (readable.length === 0) return { asOf: Date.now(), counts: {}, muted: [], lastAt: {} };
+    if (readable.length === 0)
+      return { asOf: Date.now(), counts: {}, muted: [], lastAt: {}, lastId: {} };
     const muted: string[] = [];
     const countable: string[] = [];
     for (const c of readable) {
       if (memberOf.get(c.workspaceId)?.notifLevels?.[c.id] === 'none') muted.push(c.id);
       else countable.push(c.id);
     }
-    if (countable.length === 0) return { asOf: Date.now(), counts: {}, muted, lastAt: {} };
+    if (countable.length === 0)
+      return { asOf: Date.now(), counts: {}, muted, lastAt: {}, lastId: {} };
 
     // asOf is taken HERE, right before the count, not at the top of the method: the client adds
     // every live message newer than it, so each millisecond between the two is a window in which a
@@ -6807,31 +6816,36 @@ export class ChannelService implements OnApplicationBootstrap {
     for (const r of rows) counts[r.channelId] = Number(r.n);
     // ONE index probe per salon (migration 079's (channelId, createdAt) index, newest first, LIMIT 1):
     // the newest visible row's time, whole milliseconds like the count's own comparison.
-    const lastRows: { channelId: string; at: string | number }[] = await this.messageRepo.query(
-      `SELECT ch.id AS "channelId", floor(extract(epoch from l."createdAt") * 1000)::bigint AS at
+    const lastRows: { channelId: string; at: string | number; messageId: string }[] =
+      await this.messageRepo.query(
+        `SELECT ch.id AS "channelId", floor(extract(epoch from l."createdAt") * 1000)::bigint AS at, l.id AS "messageId"
          FROM channel_members cm
          JOIN channels ch ON ch."workspaceId" = cm."workspaceId" AND ch.id = ANY($2::uuid[])
         CROSS JOIN LATERAL (
-          SELECT m."createdAt"
+          SELECT m."createdAt", m.id
             FROM channel_messages m
            WHERE m."channelId" = ch.id AND m.silent = false
-           ORDER BY m."createdAt" DESC
+           ORDER BY m."createdAt" DESC, m.id DESC
            LIMIT 1
         ) l
         -- The caller's own membership again, as the count does: the property "only a salon of a
         -- community the caller belongs to" must not rest on the id list alone.
         WHERE cm."userId" = $1`,
-      [userId, countable]
-    );
+        [userId, countable]
+      );
     const lastAt: Record<string, number> = {};
+    const lastId: Record<string, string> = {};
     for (const r of lastRows) {
       const at = Number(r.at);
-      if (Number.isFinite(at) && at > 0) lastAt[r.channelId] = at;
+      if (Number.isFinite(at) && at > 0) {
+        lastAt[r.channelId] = at;
+        if (r.messageId) lastId[r.channelId] = r.messageId;
+      }
     }
     this.logger.debug(
       `[UNREAD] user=${userId.slice(0, 8)} salons=${countable.length} unread=${Object.keys(counts).length} active=${Object.keys(lastAt).length} muted=${muted.length}`
     );
-    return { asOf, counts, muted, lastAt };
+    return { asOf, counts, muted, lastAt, lastId };
   }
 
   /**

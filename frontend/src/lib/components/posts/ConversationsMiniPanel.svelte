@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { getSavedUserId } from '$lib/stores/user';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
@@ -21,7 +21,7 @@
   import { previewContentOf } from '$lib/utils/chat/listPreview';
   import { recentSalonRows, type RecentSalonRow } from '$lib/utils/chat/recentSalonRows';
   import { isSalonMuted } from '$lib/utils/chat/salonUnread';
-  import { readStoredSalonPreview } from '$lib/utils/chat/storedSalonPreview';
+  import { readStoredSalonPreviewLines } from '$lib/utils/chat/storedSalonPreview';
   import { getStorage } from '$lib/db';
   import { m } from '$lib/paraglide/messages';
 
@@ -37,15 +37,16 @@
 
   let idbItems = $state<HeldConversation[]>([]);
   let idbLoading = $state(true);
-  /** Preview lines read from the stored copy of a salon's last page, by salon key (see the effect). */
-  const storedSalonPreviews = new SvelteMap<string, string>();
+  /** Candidate lines of each salon's stored copy: salon key, then row id (see the effect). */
+  const storedSalonPreviews = new SvelteMap<string, Map<string, string>>();
   /** Salons whose stored copy was already asked for, so a re-render never reads one twice. */
   const salonPreviewsAsked = new SvelteSet<string>();
 
   /**
    * A salon's row: the salon beside its community, the community's avatar, and the preview from a
-   * row already decrypted in memory, else from the copy of the salon's last page this device keeps
-   * (F4, `storedSalonPreviews`), else none: the line stays empty rather than inventing one.
+   * row already decrypted in memory, else the stored row (F4) whose id is PROVEN to be the salon's
+   * current last message (`serverLastMessageId`), else none. The proof is evaluated HERE, live, so a
+   * newer or deleted last message hides the line at once: a deleted message is never a preview.
    */
   function buildItemFromSalon(row: RecentSalonRow): PanelItem {
     const { conv } = row;
@@ -70,7 +71,9 @@
       imageMediaId: null,
       lastMessageContent:
         (conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined) ??
-        storedSalonPreviews.get(row.key),
+        (conv.serverLastMessageId
+          ? storedSalonPreviews.get(row.key)?.get(conv.serverLastMessageId)
+          : undefined),
       lastActivityAt: conversationRecency(conv),
       order: conv,
       salon: row,
@@ -108,36 +111,43 @@
   /**
    * THE SALON ROWS' PREVIEW COMES FROM THE STORE, never from opening the salon: each listed salon
    * with no row in memory has its stored copy read once, as soon as the device key is held (it seals
-   * the copy). No history request is made; `readStoredSalonPreview` says why a copy is not shown.
+   * the copy). No history request is made; the proof that a stored row is current is checked live in `buildItemFromSalon`.
    */
   $effect(() => {
     const uid = globalSession.userId ?? getSavedUserId() ?? '';
     const deviceKey = globalSession.deviceKeyB64;
     if (!uid || !deviceKey) return;
     const wanted = displayItems.flatMap((item) =>
-      item.salon &&
-      !(item.salon.conv.messages?.length > 0) &&
-      !salonPreviewsAsked.has(item.salon.key)
-        ? [item.salon]
-        : []
+      item.salon && !(item.salon.conv.messages?.length > 0) ? [item.salon] : []
     );
-    if (wanted.length === 0) return;
-    for (const salon of wanted) salonPreviewsAsked.add(salon.key);
+    // The bookkeeping is not a dependency: only the listed salons are.
+    const fresh = untrack(() => wanted.filter((salon) => !salonPreviewsAsked.has(salon.key)));
+    if (fresh.length === 0) return;
+    untrack(() => {
+      for (const salon of fresh) salonPreviewsAsked.add(salon.key);
+    });
     void (async () => {
+      let storage;
       try {
-        const storage = await getStorage(uid);
-        for (const salon of wanted) {
-          const line = await readStoredSalonPreview({
+        storage = await getStorage(uid);
+      } catch (e) {
+        console.warn('[POSTS] could not open the store for the salon previews:', e);
+        return;
+      }
+      for (const salon of fresh) {
+        try {
+          const lines = await readStoredSalonPreviewLines({
             storage,
             deviceKeyB64: deviceKey,
             userId: uid,
             salonId: salon.key,
-            serverLastMessageAt: salon.conv.serverLastMessageAt,
           });
-          if (line !== undefined) storedSalonPreviews.set(salon.key, line);
+          // A late answer after an account switch belongs to nobody now.
+          if ((globalSession.userId ?? getSavedUserId() ?? '') !== uid) continue;
+          storedSalonPreviews.set(salon.key, lines);
+        } catch (e) {
+          console.warn(`[POSTS] stored preview of ${salon.key.slice(0, 16)} not read:`, e);
         }
-      } catch (e) {
-        console.warn('[POSTS] could not read the stored salon previews for the mini panel:', e);
       }
     })();
   });

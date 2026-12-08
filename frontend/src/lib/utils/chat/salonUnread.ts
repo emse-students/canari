@@ -25,6 +25,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { Conversation } from '$lib/types';
 import { salonMarksDeliveredCount } from '$lib/utils/chat/salonReadMarkQueue';
 import { Log } from '$lib/utils/Log';
+import { wasSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import { publishUnreadCounts } from '$lib/mls-client/tabMessageSync';
 import {
   countUnreadForUser,
@@ -47,6 +48,11 @@ export interface SalonUnreadAnswer {
    * Orders the home "Discussions" card; applied to a salon's `serverLastMessageAt`.
    */
   lastAt?: Record<string, number>;
+  /**
+   * The id of each countable salon's newest visible row, keyed like `lastAt`: the proof a stored
+   * copy of that row is current. Absent from an older server: no stored copy is then proven.
+   */
+  lastId?: Record<string, string>;
 }
 
 /** A monotonic counter: every reconcile start and every salon opening takes the next value. */
@@ -166,7 +172,14 @@ export function parseSalonUnreadAnswer(raw: unknown): SalonUnreadAnswer | null {
       if (typeof at === 'number' && Number.isFinite(at) && at > 0) lastAt[id.toLowerCase()] = at;
     }
   }
-  return { asOf, counts: clean, muted, lastAt };
+  const lastId: Record<string, string> = {};
+  const rawId = (raw as { lastId?: unknown }).lastId;
+  if (rawId && typeof rawId === 'object') {
+    for (const [id, row] of Object.entries(rawId as Record<string, unknown>)) {
+      if (typeof row === 'string' && row) lastId[id.toLowerCase()] = row;
+    }
+  }
+  return { asOf, counts: clean, muted, lastAt, lastId };
 }
 
 /**
@@ -191,6 +204,32 @@ export function applySalonLastActivity<C extends { serverLastMessageAt?: number 
     moved.push(key);
   }
   return moved;
+}
+
+/**
+ * Applies the server's newest-row ids (`lastId`) to the salon conversations: the proof the home card
+ * needs before it draws a stored row as a preview. A salon the answer does not name has no proven
+ * last message (an empty salon, or an older server), so its id is CLEARED. An id this session saw
+ * removed live is never applied: an answer counted before the removal must not bring it back.
+ *
+ * @returns the keys whose id changed, for logging.
+ */
+export function applySalonLastMessageIds<C extends { serverLastMessageId?: string }>(
+  conversations: Map<string, C>,
+  lastId: Record<string, string> | undefined
+): string[] {
+  const changed: string[] = [];
+  if (!lastId) return changed;
+  for (const [key, convo] of conversations.entries()) {
+    if (!isSalonKey(key)) continue;
+    const proposed = lastId[key.replace(/^channel_/, '').toLowerCase()];
+    const next = proposed && !wasSalonRowRemoved(proposed) ? proposed : undefined;
+    if (next === convo.serverLastMessageId) continue;
+    const { serverLastMessageId: _old, ...rest } = convo;
+    conversations.set(key, (next ? { ...rest, serverLastMessageId: next } : rest) as C);
+    changed.push(key);
+  }
+  return changed;
 }
 
 /**
@@ -357,6 +396,8 @@ export async function reconcileSalonUnreadFromServer(opts: {
     );
     lastAppliedAsOf = Math.max(lastAppliedAsOf, answer.asOf);
     const activityMoved = applySalonLastActivity(opts.conversations, answer.lastAt);
+    const idsMoved = applySalonLastMessageIds(opts.conversations, answer.lastId);
+    if (idsMoved.length > 0) Log.d('UNREAD', `${idsMoved.length} salon last-message id(s) moved`);
     const movedAt = Object.fromEntries(
       activityMoved.map((key) => [
         key.replace(/^channel_/, '').toLowerCase(),
