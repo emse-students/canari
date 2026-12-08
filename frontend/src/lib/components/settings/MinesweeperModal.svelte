@@ -63,6 +63,7 @@
     HAPTIC_WIN,
     haptic,
   } from '$lib/minesweeper/haptics';
+  import { LongPress } from '$lib/minesweeper/longPress';
   import type { Insets } from '$lib/minesweeper/view';
   import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
@@ -131,8 +132,15 @@
   let board = $state.raw<MinesweeperBoard>(createBoard(DEFAULT_CONFIG));
   /** One view object per cell, replaced only when that cell changed (see `cellViews.ts`). */
   let cellViews = $state.raw(EMPTY_CELL_VIEWS);
-  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-  let longPressed = false;
+  /** The one long-press implementation (`longPress.ts`), shared with the lesson grid. */
+  const longPress = new LongPress({
+    delayMs: () => settings.longPressMs,
+    onFire: (cell) => {
+      pressRing = null;
+      buzz(HAPTIC_LONG_PRESS);
+      secondaryAction(cell % board.width, Math.floor(cell / board.width));
+    },
+  });
   /** Where the long-press progress ring is drawn (viewport coordinates), null when none is pending. */
   let pressRing = $state<{ x: number; y: number } | null>(null);
 
@@ -295,16 +303,13 @@
     transitionMs: () => viewTransitionMs,
     onViewGesture: (kind) => {
       clearLongPressTimer();
-      if (kind === 'pan') longPressed = false;
+      if (kind === 'pan') longPress.fired = false;
     },
     onRelease: () => {
       // A finger lifted before the long press fired is a tap, not a hold.
-      if (!longPressed) clearLongPressTimer();
+      if (!longPress.fired) clearLongPressTimer();
     },
   });
-
-  /** Cell under the pointer that is being held for a long press. */
-  let pressedCell: number | null = null;
 
   function stopTimer() {
     if (timerHandle) {
@@ -651,12 +656,8 @@
   }
 
   function clearLongPressTimer() {
-    if (longPressTimer) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
+    longPress.cancel();
     pressRing = null;
-    pressedCell = null;
   }
 
   /**
@@ -748,9 +749,8 @@
       vp.justPanned = false;
       return;
     }
-    if (longPressed) {
-      // The long-press timer already ran secondary action; swallow the trailing click/pointerup.
-      longPressed = false;
+    if (longPress.consumeFired()) {
+      // The long press already ran the secondary action; swallow the trailing click.
       return;
     }
     if (settings.doubleTapZoom && vp.lastPointerType === 'touch' && !shortPressFlags(i)) {
@@ -765,33 +765,34 @@
     e.preventDefault();
     // A touch long press already ran the secondary action (its flag is cleared by the next
     // pointerdown or the swallowed click), and the synthetic contextmenu it raises must not run it twice.
-    if (longPressed || vp.lastPointerType === 'touch') return;
+    if (longPress.fired || vp.lastPointerType === 'touch') return;
     const i = cellIndexOf(e);
     if (i === null) return;
     clearLongPressTimer();
     secondaryAction(i % board.width, Math.floor(i / board.width));
   }
 
-  /** Touch only: arms the long press on the cell under the finger and shows its progress ring. */
+  /** The shared leave rule (`LongPress.leave`), plus the ring this board draws. */
+  function handleGridPointerLeave() {
+    longPress.leave();
+    pressRing = null;
+  }
+
+  /**
+   * Arms the long press on the cell under a finger, a pen or the mouse's left button and shows its
+   * progress ring. Any press first forgets a previous hold's fired flag, so a hold released off the
+   * grid (no click) cannot swallow the next click or right-click.
+   */
   function handleGridPointerDown(e: PointerEvent) {
-    if (e.pointerType !== 'touch' || vp.pointerCount > 0) return;
+    if (vp.pointerCount > 0) return;
+    longPress.fired = false;
+    if (!LongPress.arms(e)) return;
     const i = cellIndexOf(e);
     if (i === null) return;
-    longPressed = false;
     clearLongPressTimer();
-    pressedCell = i;
     const rect = vp.viewportEl?.getBoundingClientRect();
     if (rect) pressRing = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    longPressTimer = setTimeout(() => {
-      longPressTimer = null;
-      pressRing = null;
-      const cell = pressedCell;
-      pressedCell = null;
-      if (cell === null) return;
-      longPressed = true;
-      buzz(HAPTIC_LONG_PRESS);
-      secondaryAction(cell % board.width, Math.floor(cell / board.width));
-    }, settings.longPressMs);
+    longPress.arm(i);
   }
 </script>
 
@@ -857,6 +858,7 @@
           onclick={handleGridClick}
           oncontextmenu={handleGridContextMenu}
           onpointerdown={handleGridPointerDown}
+          onpointerleave={handleGridPointerLeave}
         >
           {#each cellViews.views as cell, i (i)}
             <MinesweeperCell

@@ -201,9 +201,9 @@ describe('SHOP_CARD_GRID', () => {
     expect(parseFloat(SHOP_CARD_GRID_MIN)).toBeGreaterThan(parseFloat(CARD_GRID_MIN));
   });
 
-  it('collapses empty tracks so a lone product spans the full width', () => {
-    expect(SHOP_CARD_GRID).toContain('auto-fit');
-    expect(SHOP_CARD_GRID).not.toContain('auto-fill');
+  it('keeps empty tracks so a lone product stays one tile wide (owner, 2026-12-08)', () => {
+    expect(SHOP_CARD_GRID).toContain('auto-fill');
+    expect(SHOP_CARD_GRID).not.toContain('auto-fit');
   });
 
   it('is what both shop walls use', () => {
