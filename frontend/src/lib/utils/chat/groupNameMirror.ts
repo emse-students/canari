@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
@@ -107,7 +108,6 @@ async function writeOwed(): Promise<void> {
   if (!batch) return;
   owed = null;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const answer = await invoke<GroupNamesStored>('store_group_names', {
       userId: batch.owner,
       names: batch.names,
@@ -171,7 +171,6 @@ export async function forgetGroupNameMirror(userId: string): Promise<void> {
   // A WRITE ALREADY IN FLIGHT LANDS BEFORE THE REMOVAL, never after it.
   while (inFlight) await inFlight;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const removed = await invoke<boolean>('forget_group_names', { userId: who });
     Log.d('GroupNameMirror', `sign-out: native copy ${removed ? 'removed' : 'absent'}`);
   } catch (e) {

@@ -249,7 +249,7 @@ Built 2026-11-04. All `kind: 'hint'`, once per account, listed after the tour in
 | Id | Route | Anchor(s) | Steps (fr) |
 | --- | --- | --- | --- |
 | `hint-feed-tabs` | `/posts` | `posts.tab.associations`, `.foryou`, `.all`: each tab of `FeedTabRow` | one step per tab, reusing the `posts_tabs_info_*` strings of the removed (i) button (rewritten in "vous", like every guide string); since 1.6.9 the steps are Associations, Pour toi (`posts_tabs_info_foryou_*`) and Campus (`posts_tabs_info_campus_*`) - the id is unchanged, so an account that saw the hint before 1.6.9 is not shown it again (replayable from Settings) |
-| `hint-reels` | `/posts` | `posts.reels`: the CanaReels icon (`ReelsEntryButton`), the control that OPENS the viewer | "CanaReels" - short videos, full screen, swipe for the next |
+| `hint-reels` | `/posts` | `posts.reels`: the CanaReels icon (`ReelsEntryButton`), the control that OPENS the viewer | "CanaReels" - short videos, full screen, swipe for the next; placed LEFT of the icon (below it sat on the first post) |
 | `hint-chats` | `/chat` | `chat.new`: the "+" of the list header (`SidebarHeaderControls`), which opens the new-conversation modal | "Démarrer une discussion" - the + creates a discussion (a channel in communities), touch a conversation to open it; left out (not-rendered) where the list is not drawn |
 
 **The feed tabs' (i) button is gone** (`FeedTabsInfo.svelte` and its test deleted): the explanation is
@@ -258,6 +258,8 @@ lists every hint that declares `replay` (`{ label, route }` on its `GuideDefinit
 tabs, CanaReels and chats hints. A button records the request and opens the hint's page, where it
 starts at the next quiet moment (the event and form hints are bound to a conditional or deep page and
 have no button). The welcome tour keeps its own row above.
+
+**A one-step hint is recorded the moment it is shown** (`GuideEngine.#recordOnShow`, 2026-12-08): a non-modal hint was only recorded when it ENDED, and a reload, a closed tab or a killed app never ends it, so the CanaReels hint came back on every feed load. Multi-step hints and tours keep recording at their end.
 
 **A hint left by navigation before its LAST step is put back** (offered again on a later visit),
 not recorded: nobody read it. Finished, skipped, Esc, Back and a navigation from the last step still
