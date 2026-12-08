@@ -822,22 +822,3 @@ export async function resolveUpdateTarget(serverVersion: string | null): Promise
   const installSource = platform.android ? await probeAndroidInstallSource() : 'play';
   return buildUpdateTarget(serverVersion, platform, installSource);
 }
-
-/**
- * Opens the resolved update target (Play Store or matching APK on Android, App Store on
- * iOS, release page on desktop Tauri), or reloads the web app so the browser fetches the
- * deployed bundle.
- */
-export async function openLatestAppUpdate(serverVersion: string | null): Promise<void> {
-  const target = await resolveUpdateTarget(serverVersion);
-  if (target.kind === 'reload') {
-    window.location.reload();
-    return;
-  }
-  // A DYNAMIC import, on purpose: `openExternal` reaches `appVersionCheck.svelte` (through
-  // `checkLinkSafety` -> `apiFetch` -> `auth`), which hydrates from the cache AT IMPORT and reads this
-  // file's mode lists - a static edge made that store evaluate before this file's body, so its
-  // constants were undefined in the bundle (docs/wiki/mail-client.md, the mail-mode hint).
-  const { openExternal } = await import('$lib/utils/openExternal');
-  await openExternal(target.url);
-}
