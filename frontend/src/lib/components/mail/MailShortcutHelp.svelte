@@ -22,7 +22,7 @@
     reply_all: m.mail_reply_all,
     forward: m.mail_forward,
     compose: m.mail_compose_new,
-    search: m.mail_search_label,
+    search: m.mail_search_placeholder,
     next: m.mail_shortcut_next,
     previous: m.mail_shortcut_previous,
     help: m.mail_shortcut_help,
