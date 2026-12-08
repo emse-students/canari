@@ -1530,3 +1530,7 @@ The space page shows "Responsable : <name>" and a "Contacter" button (`SpaceBann
 - **Exposure**: `GET bookings/spaces/:id` carries `contact: { userId, displayName }`, read behind the same `assertMayUse` as the rest of the space, so nobody who cannot open the space receives it. The name is the one precedence every surface uses (`formatUserDisplayName`).
 - Code: `apps/social-service/src/bookings/booking-contact.ts` (`spaceContact`, test `booking-contact.spec.ts`), `SpaceBanner.svelte.test.ts`.
 
+
+## The spaces list is grouped by owning entity (owner, 2026-12-08)
+
+Front only. `SpaceList.svelte` renders one card per entity (header: `AssociationAvatar` + name), sections sorted by name, spaces sorted by name inside, spaces with no association in a last "Espaces personnels" section. The grouping, sorting and search live in `lib/bookings/groupSpaces.ts` (`groupSpaces.test.ts`; the component keeps its thumbnail tests). The search filters across sections and drops the emptied ones. The line under a space is now only the column count from two (the entity is the header). `GET spaces` carries no logo URL, so the header looks the entity up by id in the cached `listAssociations()` directory and shows its logo (`AssociationAvatar`), initials while it loads or when unknown. A space with an id but no name joins the personal section; search ignores case and accents; section headers are `h3` under the page's `h2`. Not yet seen on a phone.
