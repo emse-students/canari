@@ -61,3 +61,54 @@ export async function updateUserColumns(
     `[${site}] user=${id.slice(0, 8)} columns=${Object.keys(changes as object).join(',')}`
   );
 }
+
+/** The jsonb and array columns need a cast on the parameter for a typed equality. */
+const GUARD_CAST: Record<string, string> = { cursus: 'jsonb', posts: 'text[]' };
+
+/**
+ * Like {@link updateUserColumns}, but ONE guarded `UPDATE ... WHERE id = :id AND <each written
+ * column> IS NOT DISTINCT FROM the value the caller READ`: a concurrent writer (a sign-in) that
+ * changed one of those columns since the read makes the guard fail and nothing is overwritten.
+ *
+ * @param was the values the columns held when the caller read the row (same keys as `changes`).
+ * @returns `written`, or `raced` when the row exists but a guarded column moved (the caller counts it
+ * and the next run retries); throws {@link UserRowGoneError} when the row is gone.
+ */
+export async function updateUserColumnsIfUnchanged(
+  repo: Pick<Repository<User>, 'createQueryBuilder' | 'count'>,
+  id: string,
+  changes: Record<string, unknown>,
+  was: Record<string, unknown>,
+  site: string,
+  logger: Logger
+): Promise<'written' | 'raced'> {
+  const columns = Object.keys(changes);
+  if (columns.length === 0) {
+    logger.debug(`[${site}] user=${id.slice(0, 8)} nothing to write`);
+    return 'written';
+  }
+  const qb = repo
+    .createQueryBuilder()
+    .update()
+    .set(changes as QueryDeepPartialEntity<User>)
+    .where('"id" = :id', { id });
+  for (const column of columns) {
+    const cast = GUARD_CAST[column];
+    const value = column === 'cursus' ? JSON.stringify(was[column] ?? []) : (was[column] ?? null);
+    const param = cast ? `CAST(:was_${column} AS ${cast})` : `:was_${column}`;
+    qb.andWhere(`"${column}" IS NOT DISTINCT FROM ${param}`, { [`was_${column}`]: value });
+  }
+  const result = await qb.execute();
+  if (result.affected === 1) {
+    logger.debug(`[${site}] user=${id.slice(0, 8)} columns=${columns.join(',')}`);
+    return 'written';
+  }
+  if ((await repo.count({ where: { id } })) === 0) {
+    logger.warn(`[${site}] user row gone since its read user=${id.slice(0, 8)} - nothing written`);
+    throw new UserRowGoneError(id);
+  }
+  logger.warn(
+    `[${site}] user=${id.slice(0, 8)} changed since its read (columns=${columns.join(',')}) - nothing written, the next run retries`
+  );
+  return 'raced';
+}

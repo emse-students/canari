@@ -6,7 +6,7 @@ import { APP_STORE_URL, PLAY_STORE_URL } from '$lib/mobile/storeUrls';
 import { parseRetention, type RetentionDays } from '$lib/legal/retention';
 import { platform } from '@tauri-apps/plugin-os';
 
-import { isTauriRuntime, openExternal } from '$lib/utils/openExternal';
+import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 
 /** Re-exported: the comparison lives in the one file copied to core-service ({@link compareSemver}). */
 export { compareSemver };
@@ -821,18 +821,4 @@ export async function resolveUpdateTarget(serverVersion: string | null): Promise
   const platform = currentUpdatePlatform();
   const installSource = platform.android ? await probeAndroidInstallSource() : 'play';
   return buildUpdateTarget(serverVersion, platform, installSource);
-}
-
-/**
- * Opens the resolved update target (Play Store or matching APK on Android, App Store on
- * iOS, release page on desktop Tauri), or reloads the web app so the browser fetches the
- * deployed bundle.
- */
-export async function openLatestAppUpdate(serverVersion: string | null): Promise<void> {
-  const target = await resolveUpdateTarget(serverVersion);
-  if (target.kind === 'reload') {
-    window.location.reload();
-    return;
-  }
-  await openExternal(target.url);
 }
