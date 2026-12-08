@@ -37,6 +37,7 @@
     sendPostReaction,
     toggledReactions,
   } from '$lib/posts/postReaction';
+  import { oweReactionOnNoAnswer, oweVoteOnNoAnswer } from '$lib/posts/postSetWritesOwed';
   import { doubleTapLike } from '$lib/actions/doubleTapLike';
   import { shownPost } from '$lib/actions/shownPost';
   import { seenPostsStore } from '$lib/posts/seenPosts.svelte';
@@ -408,6 +409,13 @@
       await votePoll(localPost.id, pollId, { optionIds });
     } catch (err) {
       Log.d('PostCard.submitVote failed', err);
+      // NO ANSWER AT ALL: the vote is owed to the device and goes when the network is back, so the
+      // tally stays as drawn and says it is pending. An ANSWER (a refusal) rolls back as before.
+      if (oweVoteOnNoAnswer(err, localPost.id, pollId, optionIds)) {
+        actionMessage = m.post_vote_owed();
+        errorMessage = '';
+        return;
+      }
       // Only the polls go back, and to the newest served tally if one arrived meanwhile.
       localPost = ledger.rollback(localPost, 'polls', previousPolls, token);
       actionMessage = '';
@@ -448,6 +456,12 @@
       // `publishFailureMessage` keeps that line for the refusal and says "could not reach the
       // server" for the transport.
       Log.d('handleReaction failed', err);
+      // NO ANSWER AT ALL: the reaction is owed to the device (its target state, latest wins) and the
+      // card keeps it, said pending; an answer (a mute, a refusal) rolls back and says why.
+      if (oweReactionOnNoAnswer(err, localPost.id, wasReacted ? null : reactionType)) {
+        actionMessage = m.post_reaction_owed();
+        return;
+      }
       localPost = ledger.rollback(localPost, 'reactions', prevReactions, token);
       errorMessage = publishFailureMessage(err, m.post_reaction_error());
     } finally {

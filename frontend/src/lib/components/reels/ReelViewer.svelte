@@ -96,6 +96,7 @@
     toggledReactions,
     type ServedReactions,
   } from '$lib/posts/postReaction';
+  import { oweReactionOnNoAnswer } from '$lib/posts/postSetWritesOwed';
   import { publishFailureMessage } from '$lib/posts/publishFailure';
   import { m } from '$lib/paraglide/messages';
   import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
@@ -464,6 +465,10 @@
         },
         (err: unknown) => {
           console.warn(`[reel-viewer] the reaction on ${post.id} was not recorded`, err);
+          if (oweReactionOnNoAnswer(err, post.id, wasReacted ? null : type)) {
+            showToast(m.post_reaction_owed(), 'info');
+            return;
+          }
           setReactions(post.id, { reactions: before, otherReactionCounts: tally });
           showToast(publishFailureMessage(err, m.post_reaction_error()), 'error');
         }
