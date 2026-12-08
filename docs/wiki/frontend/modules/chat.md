@@ -8848,6 +8848,15 @@ choose, and the label is composed from what each device already holds.
   three, two are named and the rest counted ("Alice, Bob et 3 autres"), so the count is never one.
   The viewer is never named; alone in it, the group reads
   "Groupe".
+- **The avatar is the members' faces** (owner, 2026-12-08): an unnamed group with no image of its own
+  draws TWO member faces overlapping (Messenger-like) instead of the generic icon, in the chat list
+  and in the global search rows. ONE implementation: `GroupAvatar` (`unnamed`) draws two `Avatar`s, so
+  each face keeps its initials fallback and the birthday ring (nothing around the faces clips). The two
+  are the FIRST of `otherMembersSorted`, the very list the label spells (`UNNAMED_GROUP_FACES`,
+  `unnamedGroupFaceIds`), so a face is always one of the names in the title. The flag travels as
+  `ConversationListPresentation.unnamedGroup` (tile, mini panel) and `SearchHit.unnamedGroupId` (a
+  message row shows the GROUP's faces, never the sender's: charter principle 1). Until the tree is read
+  the generic icon stands. Named groups and image groups are unchanged.
 - **Everywhere a name shows** reads `resolveConversationListPresentation`, whose last resort is now
   the members' label before "Groupe": the list and its search, the thread header, the conversation
   panel, the share sheet, a call's peers - and an in-app or Android-builder notification

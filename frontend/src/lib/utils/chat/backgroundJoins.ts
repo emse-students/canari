@@ -15,6 +15,7 @@
  * the MLS state loaded at this start holds the group (the tree is the fact - a note whose install
  * was refused names a group it does not hold).
  */
+import { invoke } from '@tauri-apps/api/core';
 
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
@@ -94,7 +95,6 @@ export function wasJoinedInBackground(groupId: string): boolean {
 export async function forgetBackgroundJoin(groupId: string): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('forget_background_join', { groupId });
   } catch (e) {
     console.error(
@@ -118,7 +118,6 @@ export async function takeBackgroundJoins(
   joinedInBackground.clear();
   let groups: string[];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     groups = await invoke<string[]>('take_background_joins');
   } catch (e) {
     console.error(

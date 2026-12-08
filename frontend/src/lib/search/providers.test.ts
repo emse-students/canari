@@ -78,6 +78,7 @@ function held(
     contactId: conversationType === 'direct' ? `peer-${id}` : '',
     displayName,
     displayNameResolved: true,
+    unnamedGroup: false,
     conversationType,
     isReady: true,
     unreadCount: 0,
@@ -86,6 +87,12 @@ function held(
   };
 }
 
+/** Reads batches until the proof that nothing is left: what a reader who asks for more does. */ async function drain(
+  index: LocalMessageIndex
+): Promise<void> {
+  for (let i = 0; i < 1000 && !index.exhausted; i++) await index.advance();
+  await Promise.resolve();
+}
 const text = (s: string) => serializeEnvelope({ kind: 'text', text: s });
 const message = (conversationId: string, id: string, s: string, timestamp: number) =>
   ({ id, conversationId, senderId: 'u-a', content: text(s), timestamp }) as StoredMessage;
@@ -96,7 +103,14 @@ describe('Discussions', () => {
     const index = new LocalMessageIndex(
       {
         conversationIds: async () => conversations.map((c) => c.meta.id),
-        readMessages: async (id) => store.get(id) ?? [],
+        readPage: async (id, limit, before) => {
+          const all = [...(store.get(id) ?? [])].sort((a, b) => a.timestamp - b.timestamp);
+          const upto = before ? all.filter((m) => m.timestamp < before.orderAt) : all;
+          return upto.slice(-limit).map((m) => ({
+            ...m,
+            pageKey: { orderAt: m.timestamp, id: m.id, provisional: false },
+          }));
+        },
         readMessagesByIds: async (id, ids) =>
           (store.get(id) ?? []).filter((msg) => ids.includes(msg.id)),
       },
@@ -117,7 +131,7 @@ describe('Discussions', () => {
     const store = new Map([['g-2', [message('g-2', 'm-1', 'on attend Renée demain', 5)]]]);
     const { p, open, index } = provider(conversations, store);
     expect(p.source).toBe('device');
-    await index.refresh();
+    await drain(index);
     const answer = await p.search({ query: 'renee', limit: 10 });
     expect(answer.hits.map((h) => h.key)).toEqual(['conversation/g-1', 'message/g-2/m-1']);
     expect(answer.total).toBe(2);
@@ -126,6 +140,21 @@ describe('Discussions', () => {
     // A message hit opens its conversation AT that message; a name hit has no message to name.
     expect(open).toHaveBeenCalledWith('g-2', 'm-1');
     expect((await p.search({ query: 'g-1', limit: 10 })).hits).toEqual([]);
+    index.discard();
+  });
+
+  it('asks for member faces on an unnamed group, on its name row AND its message rows, never on a named one', async () => {
+    const unnamed = { ...held('g-3', 'Alice, Bob', 'group'), unnamedGroup: true };
+    const store = new Map([['g-3', [message('g-3', 'm-1', 'alice parle ici', 5)]]]);
+    const { p, index } = provider([unnamed, held('g-4', 'Alice club', 'group')], store);
+    await index.refresh();
+    const answer = await p.search({ query: 'alice', limit: 10 });
+    const byKey = new Map(answer.hits.map((h) => [h.key, h]));
+    expect(byKey.get('conversation/g-3')?.unnamedGroupId).toBe('g-3');
+    expect(byKey.get('message/g-3/m-1')?.unnamedGroupId).toBe('g-3');
+    expect(byKey.get('conversation/g-4')?.unnamedGroupId).toBeUndefined();
+    // Never a person's face: a group has no single user to draw.
+    expect(byKey.get('conversation/g-3')?.avatarUserId).toBeUndefined();
     index.discard();
   });
 
@@ -142,7 +171,7 @@ describe('Discussions', () => {
       ['g-2', [message('g-2', 'a', 'le gala', 1), message('g-2', 'b', 'gala encore', 2)]],
     ]);
     const { p, index } = provider(conversations, store);
-    await index.refresh();
+    await drain(index);
     const answer = await p.search({ query: 'gala', limit: 2 });
     expect(answer.hits.map((h) => h.key)).toEqual(['conversation/g-1', 'message/g-2/b']);
     expect(answer.total).toBe(3);
@@ -157,10 +186,48 @@ describe('Discussions', () => {
     expect(first.hits.map((h) => h.key)).toEqual(['conversation/g-1']);
     expect(first.partial).toBe(true);
     // The search this answer was given to is told again once the index is full.
-    await index.refresh();
+    await drain(index);
     const second = await p.search({ query: 'gala', limit: 5 });
     expect(second.hits.map((h) => h.key)).toEqual(['conversation/g-1', 'message/g-2/a']);
     expect(second.partial).toBe(false);
+    index.discard();
+  });
+
+  it('reads the next batch only while the section is short of hits, and says so', async () => {
+    // Five conversations x 150 messages: three pages per batch, so two batches cover everything.
+    const conversations = Array.from({ length: 5 }, (_, i) =>
+      held(`g-${i}`, `Salon ${i}`, 'group')
+    );
+    const store = new Map(
+      conversations.map((c, i) => [
+        c.meta.id,
+        Array.from({ length: 150 }, (_, k) =>
+          message(c.meta.id, `m-${i}-${k}`, k === 0 ? 'gala' : 'bruit', i * 1000 + k + 1)
+        ),
+      ])
+    );
+    const { p, index } = provider(conversations, store);
+    const advance = vi.spyOn(index, 'advance');
+    // Nothing found yet and the index unread: it reads, and says results are still coming.
+    const first = await p.search({ query: 'gala', limit: 3 });
+    expect(first.partial).toBe(true);
+    expect(advance).toHaveBeenCalledTimes(1);
+    await advance.mock.results[0].value;
+    // The section is full (3 hits): the scan RESTS and offers more, instead of reading on.
+    const full = await p.search({ query: 'gala', limit: 3 });
+    expect(full.hits).toHaveLength(3);
+    expect(full.partial).toBe(false);
+    expect(full.more).toBe(true);
+    expect(full.complete).toBeFalsy();
+    const reads = advance.mock.calls.length;
+    await p.search({ query: 'gala', limit: 3 });
+    expect(advance).toHaveBeenCalledTimes(reads);
+    // A larger limit (show more) resumes the scan until the proof that nothing is left.
+    await drain(index);
+    const all = await p.search({ query: 'gala', limit: 10 });
+    expect(all.hits).toHaveLength(5);
+    expect(all.complete).toBe(true);
+    expect(all.partial).toBe(false);
     index.discard();
   });
 

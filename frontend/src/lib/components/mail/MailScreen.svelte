@@ -443,14 +443,6 @@
   }
 
   /**
-   * The address the sign-in prefills: the mailbox whose password is asked again, else the account's
-   * own school address (MiConnect's claim), else none - the member types it (owner, 2026-11-29).
-   */
-  const prefill = $derived(
-    session.kind === 'needs_password' && session.account ? session.account : address
-  );
-
-  /**
    * After the relay refused the account (4005): lot 1's re-run of the MiConnect sign-in, which
    * writes the account's mail class and comes back here. It leaves the page.
    */
@@ -561,7 +553,7 @@
       {/if}
       <h1
         class="text-text-main min-w-0 flex-1 {wide
-          ? 'truncate text-base font-bold'
+          ? 'text-base font-bold break-words'
           : 'font-display text-2xl font-semibold break-words'}"
         data-mail-list-title
       >
@@ -650,6 +642,7 @@
     onOpen={(id) => onNavigate(id)}
     onSwipe={swiped}
     onRefresh={refresh}
+    onActivate={activate}
     fabClearance={!wide}
   />
 {/snippet}
@@ -732,9 +725,21 @@
     >
       <Button variant="link" onclick={() => (signInAsked = true)}>{m.mail_signin_again()}</Button>
     </MailStatePanel>
+  {:else if session.kind === 'signed_out' && client.session.resumeOwed}
+    <!-- A reload with a remembered password: the resume decides, the form never flashes. -->
+    {#if store.error}
+      <MailStatePanel
+        Icon={Wrench}
+        tone="error"
+        title={mailErrorText(store.error.kind)}
+        onRetry={() => void client.warmUp()}
+      />
+    {:else}
+      <MailStatePanel Icon={Mail} title={m.mail_loading()} />
+    {/if}
   {:else if addressRead}
     <MailSignIn
-      address={prefill}
+      {address}
       reason={session.kind === 'needs_password' ? session.reason : null}
       onSignIn={signIn}
       onActivate={activate}

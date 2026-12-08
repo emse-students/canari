@@ -44,10 +44,25 @@ describe('an unnamed group', () => {
     expect(present(GROUP)).toBe(m.group_default_name_two({ first: 'Alice', second: 'Bob' }));
   });
 
+  it('flags the group unnamed BEFORE its tree is read, so a row built early still draws faces later', async () => {
+    bindHeld(async () => ['me:d1', 'alice:d1']);
+    const early = resolveConversationListPresentation(
+      { id: GROUP, name: '', contactName: GROUP, conversationType: 'group' },
+      'me'
+    );
+    expect(early.displayName).toBe(m.conversation_unnamed_group());
+    expect(early.unnamedGroup).toBe(true);
+  });
+
   it('never covers a name the group was given', async () => {
     bindHeld(async () => ['me:d1', 'alice:d1']);
     await refreshGroupTreeMembers(GROUP, 'test');
     expect(present('Projet Canari')).toBe('Projet Canari');
+    const named = resolveConversationListPresentation(
+      { id: GROUP, name: 'Projet Canari', contactName: GROUP, conversationType: 'group' },
+      'me'
+    );
+    expect(named.unnamedGroup).toBeUndefined();
   });
 
   it('keeps "Groupe" when the viewer is alone in it', async () => {

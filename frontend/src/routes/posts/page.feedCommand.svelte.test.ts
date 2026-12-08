@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * `?compose=1` AND `?search=1` SURVIVE THEIR OWN STRIP.
+ * `?compose=1` SURVIVES ITS OWN STRIP (`?search=1` and `?q=` are forwarded to `/search` by `+page.ts`).
  *
  * The feed performs each command and strips it with a `goto`. That `goto` is a navigation, and the
  * root layout's `beforeNavigate` closes every open overlay (`drainHistoryOverlayStack`). SvelteKit
@@ -48,6 +48,10 @@ vi.mock('$lib/stores/user', () => ({
   fetchMyProfile: () => Promise.resolve({}),
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));
+vi.mock(
+  '$lib/components/posts/SchoolMailActivationCard.svelte',
+  async () => import('../../test/stubs/EmptyStub.svelte')
+);
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
   listPosts: () => Promise.resolve([]),
@@ -130,12 +134,13 @@ describe('the feed commands of the app header', () => {
     expect(composer()).not.toBeNull();
   });
 
-  it('?search=1 opens the search field, and it stays open once the command is stripped', async () => {
-    open('search=1');
+  it('draws the search row as a LINK to the search page, with no inline field to expand', async () => {
+    open('feed=all');
     await settle();
 
-    expect(goto.mock.calls[0][0]).not.toContain('search');
-    expect(document.getElementById('posts-search')!.classList.contains('hidden')).toBe(false);
+    const field = document.querySelector('a[data-feed-search-row][data-search-row-field]');
+    expect(field?.getAttribute('href')).toBe('/search');
+    expect(document.getElementById('posts-search')).toBeNull();
   });
 
   it('drops the command, without accusing, when another navigation overtakes the strip', async () => {

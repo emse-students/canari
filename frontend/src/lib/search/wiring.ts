@@ -120,7 +120,7 @@ export function wireDiscussionsSearch(onStoreChanged: () => void): DiscussionsWi
       id,
       {
         conversationIds: async () => (await conversations()).map((c) => c.meta.id),
-        readMessages: (id) => storage.getMessages(id, key),
+        readPage: (id, limit, before) => storage.getMessagesPage(id, key, limit, before),
         readMessagesByIds: async (id, ids) => [
           ...(await storage.getMessagesByIds(id, ids, key)).rows.values(),
         ],
@@ -140,9 +140,10 @@ export function wireDiscussionsSearch(onStoreChanged: () => void): DiscussionsWi
     open: openHeldConversation,
   });
 
-  // Warm the message index as the search opens, so it is read by the time the words are typed.
+  // Warm the message index as the search opens: ONE batch of the most recent messages, so the first
+  // words typed find something already read. It reads no further until a query asks for more.
   void messageIndex()
-    ?.refresh()
+    ?.advance()
     .catch((e: unknown) => console.error(`[SEARCH] the local index did not open: ${String(e)}`));
 
   return {

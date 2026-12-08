@@ -41,11 +41,13 @@
     },
   };
 
-  let loadError = $state(false);
+  /** The store's own verdict: cleared by the next answered read, never kept by one call's result. */
+  const loadError = $derived(notificationPreferences.readFailed);
   let saveError = $state(false);
 
-  onMount(async () => {
-    loadError = !(await notificationPreferences.load());
+  onMount(() => {
+    Log.d('SETTINGS', 'notifications section opened - reading the set');
+    void notificationPreferences.load();
   });
 
   async function toggle(category: NotificationCategory) {

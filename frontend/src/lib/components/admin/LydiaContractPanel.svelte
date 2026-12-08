@@ -181,11 +181,11 @@
             refunds: counter.flux.refundCount,
           })}
         </p>
-        {#if counter.flux.excludedCount > 0}
+        {#if counter.flux.historicalCount > 0}
           <p class="text-text-muted text-xs">
-            {m.admin_lydia_counter_excluded({
-              amount: eur(counter.flux.excludedCents),
-              count: counter.flux.excludedCount,
+            {m.admin_lydia_counter_historical({
+              amount: eur(counter.flux.historicalCents),
+              count: counter.flux.historicalCount,
             })}
           </p>
         {/if}
@@ -236,9 +236,9 @@
                       refunded: eur(share.refundedCents),
                     })}
                   </p>
-                  {#if share.excludedCount > 0}
+                  {#if share.historicalCount > 0}
                     <p class="text-text-muted">
-                      {m.admin_lydia_breakdown_excluded({ amount: eur(share.excludedCents) })}
+                      {m.admin_lydia_breakdown_historical({ amount: eur(share.historicalCents) })}
                     </p>
                   {/if}
                   {#if share.untraceableCount > 0}

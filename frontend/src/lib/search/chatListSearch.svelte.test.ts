@@ -21,6 +21,7 @@ function held(id: string, displayName: string, type: 'direct' | 'group' = 'direc
     contactId: type === 'direct' ? `peer-${id}` : '',
     displayName,
     displayNameResolved: true,
+    unnamedGroup: false,
     conversationType: type,
     isReady: true,
     unreadCount: 0,
@@ -29,6 +30,12 @@ function held(id: string, displayName: string, type: 'direct' | 'group' = 'direc
   } as HeldConversation;
 }
 
+/** Reads batches until the proof that nothing is left: what a reader who asks for more does. */ async function drain(
+  index: LocalMessageIndex
+): Promise<void> {
+  for (let i = 0; i < 1000 && !index.exhausted; i++) await index.advance();
+  await Promise.resolve();
+}
 const message = (conversationId: string, id: string, s: string, timestamp: number) =>
   ({
     id,
@@ -44,7 +51,14 @@ function field() {
   const index = new LocalMessageIndex(
     {
       conversationIds: async () => conversations.map((c) => c.meta.id),
-      readMessages: async (id) => store.get(id) ?? [],
+      readPage: async (id, limit, before) => {
+        const all = [...(store.get(id) ?? [])].sort((a, b) => a.timestamp - b.timestamp);
+        const upto = before ? all.filter((m) => m.timestamp < before.orderAt) : all;
+        return upto.slice(-limit).map((m) => ({
+          ...m,
+          pageKey: { orderAt: m.timestamp, id: m.id, provisional: false },
+        }));
+      },
       readMessagesByIds: async (id, ids) =>
         (store.get(id) ?? []).filter((msg) => ids.includes(msg.id)),
     },
@@ -69,7 +83,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 describe('the chat list filter', () => {
   it('lists conversation NAMES before message contents while typing', async () => {
     const { search, index } = field();
-    await index.refresh();
+    await drain(index);
     search.setQuery('gala');
     await settle();
     expect(search.active).toBe(true);
@@ -101,7 +115,7 @@ describe('the chat list filter', () => {
 
   it('filters again at every keystroke', async () => {
     const { search, index } = field();
-    await index.refresh();
+    await drain(index);
     search.setQuery('gala');
     search.setQuery('bure');
     await settle();
@@ -112,7 +126,7 @@ describe('the chat list filter', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     let calls = 0;
     const ok = field();
-    await ok.index.refresh();
+    await drain(ok.index);
     const real = await ok.wire();
     const search = new ChatListSearch(async () => {
       if (++calls === 1) throw new Error('no store');
@@ -162,7 +176,7 @@ describe('the chat list filter', () => {
 
   it('clearing empties the results and drops the decrypted index', async () => {
     const { search, close, index } = field();
-    await index.refresh();
+    await drain(index);
     search.setQuery('gala');
     await settle();
     search.setQuery('');
