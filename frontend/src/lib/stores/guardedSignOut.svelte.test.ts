@@ -21,10 +21,28 @@ describe('createGuardedSignOut', () => {
     expect(guard.busy).toBe(false);
   });
 
-  it('clears the busy flag when the sign-out throws, so a retry is possible', async () => {
+  it('two surfaces on one screen share the guard: a tap on each sends ONE sign-out', async () => {
+    let finish: () => void = () => {};
+    signOutByChoice.mockImplementation(() => new Promise<void>((r) => (finish = r)));
+    signOutByChoice.mockClear();
+    const navbar = createGuardedSignOut('navbar');
+    const settings = createGuardedSignOut('settings');
+
+    const first = navbar.run();
+    expect(settings.busy).toBe(true);
+    await settings.run();
+    expect(signOutByChoice).toHaveBeenCalledTimes(1);
+
+    finish();
+    await first;
+    expect(navbar.busy).toBe(false);
+    expect(settings.busy).toBe(false);
+  });
+
+  it('a throwing sign-out never rejects, clears the flag, and a retry is possible', async () => {
     signOutByChoice.mockReset().mockRejectedValueOnce(new Error('boom'));
     const guard = createGuardedSignOut('test');
-    await expect(guard.run()).rejects.toThrow('boom');
+    await expect(guard.run()).resolves.toBeUndefined();
     expect(guard.busy).toBe(false);
     signOutByChoice.mockResolvedValueOnce(undefined);
     await guard.run();
