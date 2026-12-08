@@ -54,12 +54,19 @@ export class LongPress {
 
   /** Stops a pending hold (release, drag, leave); a hold that already fired keeps its flag for the click. */
   cancel(): void {
-    if (this.#timer) {
-      console.debug('[minesweeper] long press cancelled', { cell: this.#cell });
-      clearTimeout(this.#timer);
-    }
+    if (this.#timer) clearTimeout(this.#timer);
     this.#timer = null;
     this.#cell = null;
+  }
+
+  /**
+   * THE ONE LEAVE RULE: a pointer that leaves the grid ends the hold, because its release may never reach
+   * us (a mouse released outside the window sends no pointerup) and a flag must not land with the button up.
+   * Both grids bind this to `pointerleave`.
+   */
+  leave(): void {
+    if (this.#timer) console.debug('[minesweeper] long press dropped: the pointer left the grid');
+    this.cancel();
   }
 
   /** True once, right after a hold fired: the trailing click is the hold's, not a press of its own. */

@@ -61,7 +61,7 @@ mouse's left button) held on a cell for the long-press delay runs `secondaryActi
 the click that ends the hold is swallowed (`consumeFired`), so the primary action does not also run. ONE
 implementation, `minesweeper/longPress.ts` (`LongPress`), serves the game and `MinesweeperMiniGrid`. A pan or pinch
 cancels a pending hold (the viewport's `onViewGesture`); Alt + left drag, the middle button and the right button
-never arm it. EVERY pointerdown first clears the fired flag, so a hold released off the grid (no click follows)
+never arm it. A pointer leaving the grid ends the hold too (`LongPress.leave`, bound by both grids): a release outside the window sends no pointerup. EVERY pointerdown first clears the fired flag, so a hold released off the grid (no click follows)
 cannot swallow the next click or right-click. The right-click and the touch long press are unchanged; the touch
 `contextmenu` guard (`fired || lastPointerType === 'touch'`) still stops a second run. Pinned in
 `MinesweeperModal.mouseLongPress.svelte.test.ts` and the mini-grid test. Not verified: how it feels with a real mouse.

@@ -772,6 +772,12 @@
     secondaryAction(i % board.width, Math.floor(i / board.width));
   }
 
+  /** The shared leave rule (`LongPress.leave`), plus the ring this board draws. */
+  function handleGridPointerLeave() {
+    longPress.leave();
+    pressRing = null;
+  }
+
   /**
    * Arms the long press on the cell under a finger, a pen or the mouse's left button and shows its
    * progress ring. Any press first forgets a previous hold's fired flag, so a hold released off the
@@ -852,6 +858,7 @@
           onclick={handleGridClick}
           oncontextmenu={handleGridContextMenu}
           onpointerdown={handleGridPointerDown}
+          onpointerleave={handleGridPointerLeave}
         >
           {#each cellViews.views as cell, i (i)}
             <MinesweeperCell

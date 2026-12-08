@@ -120,6 +120,17 @@ describe('a long left-click with the mouse', () => {
     expect(isRevealed(target)).toBe(true);
   });
 
+  it('a press that leaves the grid before the delay places no flag', async () => {
+    const target = await startedGame();
+    vi.useFakeTimers();
+    pointer('pointerdown', target);
+    vi.advanceTimersByTime(100);
+    pointer('pointerleave', target);
+    vi.advanceTimersByTime(1000);
+    flushSync();
+    expect(hasFlag(target)).toBe(false);
+  });
+
   it('a drag cancels the hold', async () => {
     const target = await startedGame();
     Element.prototype.setPointerCapture = () => {};

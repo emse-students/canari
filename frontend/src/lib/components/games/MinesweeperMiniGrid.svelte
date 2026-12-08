@@ -258,7 +258,7 @@
         onpointerdown={handlePointerDown}
         onpointerup={clearLongPress}
         onpointercancel={clearLongPress}
-        onpointerleave={clearLongPress}
+        onpointerleave={() => longPress.leave()}
       >
         {#each views.views as cell, i (i)}
           <MinesweeperCell
