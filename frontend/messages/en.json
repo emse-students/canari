@@ -7957,6 +7957,8 @@
   "search_source_list_short": "Filtered here",
   "search_source_server_short": "Canari server",
   "search_discussions_reading": "Reading this device's messages…",
+  "chat_list_search_placeholder": "Search a conversation or a message…",
+  "chat_list_search_everywhere": "Search for \"{query}\" everywhere",
   "search_section_failed": "This section could not answer.",
   "search_section_empty": "No result in this section.",
   "search_no_results": "No result for “{query}”.",
