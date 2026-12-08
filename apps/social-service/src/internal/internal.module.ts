@@ -34,10 +34,14 @@ import { UserModeration } from '../moderation/entities/user-moderation.entity';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import { InternalRetentionController } from './internal-retention.controller';
 import { RetentionBootNotice } from './retention-boot-notice';
+import { UnclassifiedMediaPass } from './unclassified-media-pass.service';
+import { UnclassifiedMediaPassController } from './unclassified-media-pass.controller';
+import { HttpModule } from '@nestjs/axios';
 
 /** Exposes internal endpoints for account deletion and form payment callbacks. */
 @Module({
   imports: [
+    HttpModule.register({ timeout: 120_000, maxRedirects: 0 }),
     FormsModule,
     AssociationsModule,
     ChannelsModule,
@@ -76,7 +80,8 @@ import { RetentionBootNotice } from './retention-boot-notice';
     InternalLydiaCashiersController,
     InternalPaymentsController,
     InternalRetentionController,
+    UnclassifiedMediaPassController,
   ],
-  providers: [RetentionBootNotice],
+  providers: [RetentionBootNotice, UnclassifiedMediaPass],
 })
 export class InternalModule {}

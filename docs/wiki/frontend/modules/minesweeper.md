@@ -56,6 +56,16 @@ long press, a win and a loss. Cell handlers are delegated from the grid (one set
 touch `contextmenu` reset the long-press flag, letting the trailing click run the primary action on the
 cell just flagged.
 
+**The long press works with the mouse too (owner, 2026-12-08).** A primary-button press (finger, pen or the
+mouse's left button) held on a cell for the long-press delay runs `secondaryAction` once, with the same ring;
+the click that ends the hold is swallowed (`consumeFired`), so the primary action does not also run. ONE
+implementation, `minesweeper/longPress.ts` (`LongPress`), serves the game and `MinesweeperMiniGrid`. A pan or pinch
+cancels a pending hold (the viewport's `onViewGesture`); Alt + left drag, the middle button and the right button
+never arm it. A pointer leaving the grid ends the hold too (`LongPress.leave`, bound by both grids): a release outside the window sends no pointerup. EVERY pointerdown first clears the fired flag, so a hold released off the grid (no click follows)
+cannot swallow the next click or right-click. The right-click and the touch long press are unchanged; the touch
+`contextmenu` guard (`fired || lastPointerType === 'touch'`) still stops a second run. Pinned in
+`MinesweeperModal.mouseLongPress.svelte.test.ts` and the mini-grid test. Not verified: how it feels with a real mouse.
+
 Nothing here touches the engine or the move log, so the server replay and the generation fingerprint are
 unaffected. **Verified:** the geometry (`view.test.ts`), the chrome and the moderation sheet in jsdom.
 **NOT verified: how it feels** - no gate here sees a gesture; owed ONE look on the Mi 9T and the iPhone
