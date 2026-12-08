@@ -4,10 +4,10 @@
   import Button from '$lib/components/ui/Button.svelte';
   import {
     getClientAppVersion,
-    openLatestAppUpdate,
     resolveUpdateTarget,
     type UpdateTarget,
   } from '$lib/utils/appVersion';
+  import { openLatestAppUpdate } from '$lib/utils/openLatestAppUpdate';
   import { updateTargetButtonLabel, updateTargetInstruction } from '$lib/utils/updateTargetCopy';
   import {
     getAppVersionCheck,
