@@ -782,7 +782,6 @@ export interface Submission {
   userId: string | null;
   firstName: string | null;
   lastName: string | null;
-  email: string | null;
   answers: Record<string, unknown>;
   totalPaid: number;
   paymentStatus: string;
@@ -1241,7 +1240,6 @@ export interface PendingCashSubmission {
   formId: string;
   /** Null on a GUEST's answer, from a public form's link: there is no account to name. */
   userId: string | null;
-  email: string | null;
   /** The reference a paying guest was given; null on a member's row. */
   reference?: string | null;
   /** What a guest typed when the public form asked for it (migration 138); null otherwise. */
@@ -1347,7 +1345,6 @@ export async function editFormAnswer(
 export async function submitForm(
   id: string,
   payload: {
-    email?: string;
     /** Where the payment request goes when Lydia is the provider. Never stored by Canari. */
     payerEmail?: string;
     answers: any;

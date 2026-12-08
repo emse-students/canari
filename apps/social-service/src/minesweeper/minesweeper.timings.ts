@@ -59,6 +59,58 @@ export function implausiblePace(
   return reasons;
 }
 
+/** Fewer moves than this say too little about how time follows distance: the rule is silent (null). */
+export const TRAVEL_MIN_MOVES = 100;
+
+/**
+ * Whether the time a player takes depends on how far the pointer had to go (owner, 2026-12-08), as the rank
+ * correlation (Spearman) between the gap before each move and its distance, in cells, from the previous move.
+ *
+ * A hand needs time to reach a cell, so far moves are slower: on 448 ranked wins of 15 players it was 0.27 to
+ * 0.67 in EVERY game (median 0.52), none under 0.2. A log whose times were drawn without the board in mind
+ * sits near 0. Null when the log is too short to say. A measurement for the review list, never a refusal: a
+ * forger who models the distance passes it, and it is one population of players.
+ */
+export function travelRho(moves: ReadonlyArray<TimedMove>): number | null {
+  if (moves.length < TRAVEL_MIN_MOVES) return null;
+  const gaps: number[] = [];
+  const dists: number[] = [];
+  for (let i = 1; i < moves.length; i++) {
+    gaps.push(moves[i].t - moves[i - 1].t);
+    dists.push(Math.hypot(moves[i].x - moves[i - 1].x, moves[i].y - moves[i - 1].y));
+  }
+  return pearson(ranks(dists), ranks(gaps));
+}
+
+/** Ranks of `values`, ties sharing the average of the places they hold. */
+function ranks(values: readonly number[]): number[] {
+  const order = values.map((v, i) => [v, i] as const).sort((a, b) => a[0] - b[0]);
+  const out = new Array<number>(values.length);
+  for (let i = 0; i < order.length;) {
+    let j = i;
+    while (j + 1 < order.length && order[j + 1][0] === order[i][0]) j++;
+    for (let k = i; k <= j; k++) out[order[k][1]] = (i + j) / 2;
+    i = j + 1;
+  }
+  return out;
+}
+
+/** Pearson correlation; NaN-free: 0 when either side does not vary at all (every gap equal says nothing about distance). */
+function pearson(x: readonly number[], y: readonly number[]): number {
+  const n = x.length;
+  const mx = x.reduce((s, v) => s + v, 0) / n;
+  const my = y.reduce((s, v) => s + v, 0) / n;
+  let sxy = 0;
+  let sxx = 0;
+  let syy = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (x[i] - mx) * (y[i] - my);
+    sxx += (x[i] - mx) ** 2;
+    syy += (y[i] - my) ** 2;
+  }
+  return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+}
+
 /**
  * Slack between the first dig and the server hearing of it, and between the last move and the submit
  * arriving: two network latencies that differ. A forger gains at most this per game, which is a

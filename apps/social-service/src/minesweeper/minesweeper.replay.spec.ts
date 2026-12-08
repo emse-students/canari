@@ -729,6 +729,8 @@ describe('keeping what the client saw of its board (owner, 2026-12-07)', () => {
         domTampered: sent,
       });
       expect(storedScores.get('score-1')?.domTampered).toBe(kept);
+      // The fixture's log is machine-timed (one fixed gap): the correlation is stored, as a number, never NaN.
+      expect(typeof storedScores.get('score-1')?.travelRho).toBe('number');
     },
     60_000
   );

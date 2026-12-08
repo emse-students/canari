@@ -28,6 +28,7 @@ import {
 } from './cheat';
 import {
   implausiblePace,
+  travelRho,
   timingsFault,
   witnessedStart,
   type TimedMove,
@@ -470,6 +471,7 @@ export class MinesweeperService {
       witnessed,
       honestOdds: Math.exp(watch.logOdds),
       domTampered: dto.domTampered ?? null,
+      travelRho: travelRho(dto.moves),
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -610,6 +612,7 @@ export class MinesweeperService {
       witnessed: boolean | null;
       honestOdds: number | null;
       domTampered: boolean | null;
+      travelRho: number | null;
     }> = await this.scores.query(
       `
       SELECT DISTINCT ON (s."userId")
@@ -620,7 +623,8 @@ export class MinesweeperService {
         s."verifiedAt" AS "verifiedAt",
         s.witnessed AS witnessed,
         s."honestOdds" AS "honestOdds",
-        s."domTampered" AS "domTampered"
+        s."domTampered" AS "domTampered",
+        s."travelRho" AS "travelRho"
       FROM minesweeper_scores s
       WHERE NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
         AND ${sameSideAsSql(viewerId, 's."userId"')}
@@ -658,6 +662,7 @@ export class MinesweeperService {
         witnessed: r.witnessed ?? null,
         honestOdds: r.honestOdds ?? null,
         domTampered: r.domTampered ?? null,
+        travelRho: r.travelRho ?? null,
         rejections: refused.get(r.userId) ?? 0,
       });
 
