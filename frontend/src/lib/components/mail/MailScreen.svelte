@@ -298,10 +298,14 @@
     if (conversationId) onNavigate(null);
     // A new folder or view starts without the search of the last one (the field is emptied with it).
     Log.d('MAIL-UI', 'a view is picked: the search and the filter start over');
+    // Explicit: unsubmitted text leaves the store's '' unchanged, so the sync effect would not fire.
+    search = '';
     void openView(next, '', 'all');
   }
 
   function onQuery(nextSearch: string, nextFilter: MailListFilter) {
+    // Explicit for the same reason as `selectView`: the field takes what the list is searched with.
+    search = nextSearch;
     // The store's folder when this screen did not open the list itself (a chip did nothing then).
     const current = activeView(view, store.currentFolderId, store.query);
     Log.d('MAIL-UI', `the list is searched again (words: ${nextSearch.trim() ? 'yes' : 'no'})`);

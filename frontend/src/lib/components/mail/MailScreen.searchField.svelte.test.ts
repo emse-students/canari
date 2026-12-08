@@ -178,6 +178,32 @@ describe('the mail search field and the list', () => {
     expect(store.query).toBe('is:unread');
   });
 
+  it('clears text typed but never submitted when a folder or another filter is picked', async () => {
+    const { store, client } = await setup();
+    draw(client);
+    const type = (text: string) => {
+      field().value = text;
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+    };
+    const pill = (label: string) =>
+      [...document.querySelectorAll<HTMLElement>('[data-mail-filters] button')].find(
+        (b) => b.textContent?.trim() === label
+      )!;
+    type('xyz');
+    expect(store.searchText).toBe('');
+    pill('Non lus').click();
+    await settle();
+    expect(field().value).toBe('');
+    type('xyz');
+    const trash = [...document.querySelectorAll<HTMLElement>('button, a, [role]')]
+      .reverse()
+      .find((b) => b.textContent?.includes('Corbeille'));
+    trash!.click();
+    await settle();
+    expect(field().value).toBe('');
+  });
+
   it('never leaves the store query filtered under an empty field', async () => {
     const { store, client } = await setup();
     draw(client);
