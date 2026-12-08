@@ -57,14 +57,16 @@ const baseVersionId = (v: string) => v.replace(/-.*$/, '').replaceAll('.', '-');
 describe("what's new is declared for THIS version only", () => {
   it('names the base version of frontend/package.json in every declared id', () => {
     for (const g of GUIDES.filter((x) => x.news)) {
-      expect(g.id, `${g.id} is stale for app ${pkg.version}`).toBe(
+      // A version's news may be split in two ids: the general one, and `-mail` for a step that waits
+      // on a server mode (guides/whatsNew190.ts).
+      expect(g.id.replace(/-mail$/, ''), `${g.id} is stale for app ${pkg.version}`).toBe(
         `whats-new-${baseVersionId(pkg.version)}`
       );
     }
   });
 
-  it('declares at most one, and strips a pre-release suffix', () => {
-    expect(GUIDES.filter((g) => g.news).length).toBeLessThanOrEqual(1);
+  it('declares at most two (general + mail), and strips a pre-release suffix', () => {
+    expect(GUIDES.filter((g) => g.news).length).toBeLessThanOrEqual(2);
     expect(baseVersionId('1.6.4-alpha.3')).toBe('1-6-4');
     expect(baseVersionId('1.6.4')).toBe('1-6-4');
   });

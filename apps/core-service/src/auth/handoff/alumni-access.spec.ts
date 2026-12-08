@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   ALUMNI_ACCESS,
   alumniGateAdmits,
+  cursusIcmAdmits,
   alumniLinkStep,
   alumniProfileFacts,
   parisToday,
@@ -128,11 +129,48 @@ describe('the Alumni access rule', () => {
     const closed: AlumniFacts = {
       promos: [2010],
       posts: [],
+      formations: [],
       alumni: null,
       groups: ['acces-cercle'],
       linked: true,
     };
     expect(alumniGateAdmits(closed, 'migallery', '2030-01-01')).toBe(false);
     expect(alumniGateAdmits(closed, 'cercle', '2030-01-01')).toBe(true);
+  });
+});
+
+/** The WP5 table: libs/contracts/app-access.json, whose `profileValid` half only MiConnect runs. */
+interface AppCase {
+  name: string;
+  profile?: unknown;
+  groups: string[];
+  profileValid: boolean;
+  cursusIcm: boolean;
+}
+
+const appAccess = JSON.parse(
+  readFileSync(
+    join(__dirname, '..', '..', '..', '..', '..', 'libs', 'contracts', 'app-access.json'),
+    'utf8'
+  )
+) as { cases: AppCase[] };
+
+describe("Sky's cursus-icm gate (WP5)", () => {
+  it.each(appAccess.cases.map((c) => [c.name, c] as const))('%s', (_name, c) => {
+    const read = alumniProfileFacts(c.profile === undefined ? {} : { profile: c.profile });
+    expect(cursusIcmAdmits({ ...read, groups: c.groups, linked: false })).toBe(c.cursusIcm);
+  });
+
+  it('is the group of Sky only: acces-migallery opens nothing here', () => {
+    const facts: AlumniFacts = {
+      promos: [],
+      posts: [],
+      formations: [],
+      alumni: null,
+      groups: ['acces-migallery'],
+      linked: false,
+    };
+    expect(cursusIcmAdmits(facts)).toBe(false);
+    expect(cursusIcmAdmits({ ...facts, groups: ['acces-sky'] })).toBe(true);
   });
 });
