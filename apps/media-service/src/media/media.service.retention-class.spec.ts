@@ -39,6 +39,7 @@ type Entry = {
   retentionClass?: string;
   ownerId?: string;
   contentType?: string;
+  size?: number;
 };
 
 type ServiceInternals = {
@@ -55,6 +56,7 @@ type ServiceInternals = {
   };
   purgeExpiredMedia: () => Promise<void>;
   sweepIntervalMs: number;
+  unindexedLogged: Set<string>;
 };
 
 /** A readable stream of `bytes`, which is all `readStreamToBuffer` asks of storage. */
@@ -98,6 +100,7 @@ function serviceWith(items: Record<string, Entry>): {
   // The constructor is bypassed, so the Logger it would have built is not there. Silent rather
   // than piped to the console: a spec that prints teaches its reader to skip the line that matters.
   internals.logger = { log: () => {}, warn: () => {}, error: () => {} };
+  internals.unindexedLogged = new Set();
   internals.sweepIntervalMs = 60_000;
   return { service, deleted };
 }
@@ -169,6 +172,89 @@ describe('retention class: the idle sweep is an ALLOWLIST', () => {
     const { service } = serviceWith(items);
 
     expect((await service.download(UUID_UNCLASSIFIED)).status).toBe('ok');
+  });
+
+  it('a read of an object with NO index entry serves it and does not mint an unclassified entry', async () => {
+    // Register C6: a served download used to re-create a lost entry through the access clock - no
+    // class, no owner, no size - and 436 such entries were found in production. The bytes are still
+    // served (they are the member's); the index just must not grow a row nobody can classify.
+    const items: Record<string, Entry> = {};
+    const { service } = serviceWith(items);
+    (service as unknown as ServiceInternals).storage.get = () =>
+      Promise.resolve(streamOf(Buffer.from('ciphertext')));
+
+    const result = await service.download(UUID_UNCLASSIFIED);
+
+    expect(result.status).toBe('ok');
+    expect(items[UUID_UNCLASSIFIED]).toBeUndefined();
+  });
+
+  it('lists ONLY the live, non-public, classless entries, in id order, in pages', async () => {
+    const items: Record<string, Entry> = {
+      [UUID_CHAT]: idle({ retentionClass: 'ephemeral' }),
+      [UUID_ARCHIVE]: idle(),
+      [UUID_PURGED]: idle({ purgedAt: 1 }),
+      [UUID_DOCUMENT]: idle({ retentionClass: 'association' }),
+      [UUID_UNCLASSIFIED]: idle(),
+      [UUID_LOGO]: idle({ publicAsset: true, contentType: 'image/webp' }),
+    };
+    const { service } = serviceWith(items);
+
+    const first = await service.listUnclassified(undefined, 1);
+    expect(first.map((e) => e.mediaId)).toEqual([UUID_ARCHIVE]);
+    const next = await service.listUnclassified(UUID_ARCHIVE, 10);
+    expect(next.map((e) => e.mediaId)).toEqual([UUID_UNCLASSIFIED]);
+  });
+
+  it('lists only the entries a read re-created (no size): an old client upload stays out of scope', async () => {
+    const items: Record<string, Entry> = {
+      [UUID_ARCHIVE]: idle({ size: 1234 }),
+      [UUID_UNCLASSIFIED]: idle(),
+    };
+    const { service } = serviceWith(items);
+
+    const page = await service.listUnclassified(undefined, 10);
+
+    expect(page.map((e) => e.mediaId)).toEqual([UUID_UNCLASSIFIED]);
+  });
+
+  it('with onlyIfUnclassified, an entry classified since the listing keeps its class', async () => {
+    const items: Record<string, Entry> = {
+      [UUID_ARCHIVE]: idle({ retentionClass: 'archive' }),
+      [UUID_UNCLASSIFIED]: idle(),
+    };
+    const { service } = serviceWith(items);
+
+    const changed = await service.setRetentionClass(
+      [UUID_ARCHIVE, UUID_UNCLASSIFIED],
+      'ephemeral',
+      true
+    );
+
+    expect(changed).toBe(1);
+    expect(items[UUID_ARCHIVE].retentionClass).toBe('archive');
+    expect(items[UUID_UNCLASSIFIED].retentionClass).toBe('ephemeral');
+  });
+
+  it('without the guard, a class change still applies as before', async () => {
+    const items: Record<string, Entry> = { [UUID_ARCHIVE]: idle({ retentionClass: 'archive' }) };
+    const { service } = serviceWith(items);
+
+    expect(await service.setRetentionClass([UUID_ARCHIVE], 'ephemeral')).toBe(1);
+  });
+
+  it('reports a read with no index entry ONCE per id, not on every read', async () => {
+    const items: Record<string, Entry> = {};
+    const { service } = serviceWith(items);
+    const error = jest.fn();
+    (service as unknown as ServiceInternals).logger.error = error;
+    (service as unknown as ServiceInternals).storage.get = () =>
+      Promise.resolve(streamOf(Buffer.from('ciphertext')));
+
+    await service.download(UUID_UNCLASSIFIED);
+    await service.download(UUID_UNCLASSIFIED);
+
+    expect(error).toHaveBeenCalledTimes(1);
   });
 
   it('counts kept objects on their own lines, never as overdue', async () => {
