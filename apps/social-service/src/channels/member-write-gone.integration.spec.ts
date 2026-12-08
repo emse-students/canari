@@ -17,8 +17,6 @@
  * `channel-unread-clear.integration.spec.ts` for why that order), dropped at the end.
  */
 import * as crypto from 'crypto';
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import { ForbiddenException, HttpException, Logger, NotFoundException } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource, Repository } from 'typeorm';
@@ -32,16 +30,11 @@ import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import type { RedisService } from '../common/redis';
+import { applyChannelSideTables } from '../common/testing/channel-schema.it-fixture';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
-
-/** `distribution_departures`, as production gets it: every removal's roster write records into it. */
-const DEPARTURES_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '108_distribution_departures.sql'),
-  'utf8'
-);
 
 /** The `where` of a repository read, as the service passes it. */
 type ReadOptions = { where?: Record<string, unknown> } | undefined;
@@ -151,7 +144,7 @@ maybe('a member write against PostgreSQL', () => {
     });
     await ds.initialize();
     await ds.synchronize();
-    await q(DEPARTURES_MIGRATION);
+    await applyChannelSideTables(q);
     members = ds.getRepository(ChannelMember);
     workspaces = ds.getRepository(Workspace);
     service = new ChannelService(

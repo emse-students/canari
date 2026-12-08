@@ -561,6 +561,33 @@ describe('ChannelService.updateChannelAccess - a roster edit is a grant', () => 
     expect(order).toEqual(['evict', 'save', 'settle']);
   });
 
+  it('drops the "named you" entries of a member a roster edit removes, in the same save', async () => {
+    const { service } = makeService({ isPrivate: true, allowedUsers: [ADMIN, MEMBER] });
+
+    await service.updateChannelAccess(CHANNEL, ADMIN, true, [ADMIN], undefined, 0);
+
+    const { mentionDrops } = (
+      service['memberRepo'] as unknown as {
+        manager: { mentionDrops: { params: unknown[] }[] };
+      }
+    ).manager;
+    // Everyone NOT on the new roster loses their entries of this salon.
+    expect(mentionDrops).toEqual([{ params: [CHANNEL, [ADMIN]] }]);
+  });
+
+  it('a salon going public takes no entry from anybody', async () => {
+    const { service } = makeService({ isPrivate: true, allowedUsers: [ADMIN] });
+
+    await service.updateChannelAccess(CHANNEL, ADMIN, false, [], undefined, 0);
+
+    const { mentionDrops } = (
+      service['memberRepo'] as unknown as {
+        manager: { mentionDrops: { params: unknown[] }[] };
+      }
+    ).manager;
+    expect(mentionDrops).toEqual([]);
+  });
+
   it('announces a private salon to the member a roster edit just added, and to nobody else', async () => {
     const { service, redis } = makeService({ isPrivate: true, allowedUsers: [ADMIN] });
 
