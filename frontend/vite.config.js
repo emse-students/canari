@@ -160,6 +160,7 @@ export default defineConfig(async () => ({
     // The app's shared chunk measures 1,058.59 kB (2026-12-08), the largest after it is the lazy
     // mediabunny encoder at 763.69 kB. The limit is that measured size rounded up, so the warning
     // returns the day the shared chunk grows; it is not a blanket raise (docs/wiki/build-warnings.md).
+    // The split that removes the raise is planned: docs/wiki/backlog.d/split-the-shared-app-chunk-below-the-size-limit.md.
     chunkSizeWarningLimit: 1060,
   },
   define: {

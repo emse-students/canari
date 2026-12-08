@@ -79,6 +79,7 @@ describe('the record of the posts this device displayed', () => {
 
   it('seals the record and hands the native readers only what is inside the window, once', async () => {
     bindLocalCopies({ userId: 'me', deviceKeyB64: 'K' });
+    await settle();
     seenPostsStore.note('keep', fresh);
     seenPostsStore.note('old', ancient);
     await flushSeenPosts();
@@ -119,6 +120,28 @@ describe('the record of the posts this device displayed', () => {
     expect(tauri.invoke).toHaveBeenCalledTimes(2);
   });
 
+  it('never replaces the sealed copy with a partial record while it is still being opened', async () => {
+    bindLocalCopies({ userId: 'me', deviceKeyB64: 'K' });
+    await settle();
+    seenPostsStore.note('earlier', fresh);
+    await flushSeenPosts();
+    // The app restarts: memory is empty, the sealed copy holds 'earlier', and a card is displayed
+    // in the same tick the copy opens - before its merge has landed.
+    bindLocalCopies(null);
+    resetSeenPostsForTest();
+    tauri.invoke.mockClear();
+    bindLocalCopies({ userId: 'me', deviceKeyB64: 'K' });
+    seenPostsStore.note('later', fresh);
+    await settle();
+    const body = (sealed.rows.get(`me/${SEEN_POSTS_SLOT}`) as { body: { posts: object } }).body;
+    expect(Object.keys(body.posts).sort()).toEqual(['earlier', 'later']);
+    // The native file never held the partial record either.
+    for (const [, args] of tauri.invoke.mock.calls as [string, { posts: { postId: string }[] }][]) {
+      expect(args.posts.map((x) => x.postId).sort()).toEqual(['earlier', 'later']);
+    }
+    expect(seenPostsStore.size).toBe(2);
+  });
+
   it('writes no native copy off mobile', async () => {
     tauri.mobile = false;
     seenPostsStore.note('p1', fresh);
@@ -136,6 +159,8 @@ describe('the record of the posts this device displayed', () => {
 
   it('draws the sealed copy back after a restart', async () => {
     bindLocalCopies({ userId: 'me', deviceKeyB64: 'K' });
+    // Let the sealed copy open and merge first: a write before it would replace it.
+    await settle();
     seenPostsStore.note('keep', fresh);
     await flushSeenPosts();
     // A restart: memory empties, the account opens again with its key.
@@ -150,6 +175,8 @@ describe('the record of the posts this device displayed', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       bindLocalCopies({ userId: 'me', deviceKeyB64: 'K' });
+      // Let the sealed copy open and merge first: a write before it would replace it.
+      await settle();
       seenPostsStore.note('keep', new Date(Date.now() - HOUR).toISOString());
       await flushSeenPosts();
       // The app closes; 30 hours later it reopens - the trend row only appears now.
@@ -197,8 +224,7 @@ describe('the record of the posts this device displayed', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       bindLocalCopies({ userId: 'me', deviceKeyB64: 'K' });
-      // The open of the sealed copy merges in when it lands: let it land before deciding, or its
-      // (empty) answer races the decisions below.
+      // Let the sealed copy open and merge first: a write before it would replace it.
       await settle();
       seenPostsStore.note('p', fresh);
       const created = new Date().toISOString();

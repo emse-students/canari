@@ -29,6 +29,9 @@ any file names one in an `import()`, whatever the spelling (`'$lib/...'`, relati
 without `.ts`). A module that must stay static joins its list. The list is explicit on purpose:
 a textual "imported both ways" rule flags about fifty pairs that Rollup does not warn about,
 because it only warns when the dynamic importer lands in the same chunk as a static one.
+The guard is therefore a LIST of modules already fixed, a regression net, not a detector: the
+build warning stays the general detector of a new INEFFECTIVE_DYNAMIC_IMPORT, and a new one is
+fixed in the code and, if it is worth guarding, added to the list.
 
 ### `@tauri-apps/api/core`
 
@@ -51,7 +54,8 @@ The encoder is split as far as it can be. The shared chunk is the app itself and
 route-level re-architecture, not a configuration trick. `build.chunkSizeWarningLimit` in
 `vite.config.js` is therefore set to 1060 (the measured size, rounded up): the warning returns the
 day the shared chunk grows past it, which is the signal to split again. Re-measure and move the
-number with a reason here, never to a round figure.
+number with a reason here, never to a round figure. The split that removes the raise is planned
+for 1.10.0: [backlog entry](backlog.d/split-the-shared-app-chunk-below-the-size-limit.md).
 
 ## Why every line printed twice
 

@@ -171,15 +171,18 @@ onLocalCopiesOpen((access) => {
       if (added > 0 || aged > 0) revision++;
       // What the device copy held may be missing from the native file (a reinstall, a lost file, a
       // move of the data): the native readers are handed the merged record again.
-      if (added > 0) {
-        dirty = true;
-        scheduleWrite();
-      }
+      if (added > 0) dirty = true;
       console.log(
         `[SEEN_TREND] ${added} post(s) drawn from the device copy, ${aged} aged out, ${withheldRows.size} withheld and ${keptRows.size} kept row(s)`
       );
     }
     mergedFor = access.userId;
+    // A note made before this merge was held back by writeRecord (it would have replaced the sealed
+    // copy with a partial record): it is written now, merged.
+    if (dirty) {
+      console.log('[SEEN_TREND] writing the record held back until the device copy was merged');
+      scheduleWrite();
+    }
     revision++;
     if (lastAnswer) seenPostsStore.decideRows(lastAnswer.rows, lastAnswer.coversAll);
   })();
@@ -303,6 +306,11 @@ export const seenPostsStore = {
 async function writeRecord(): Promise<void> {
   const who = owner;
   if (!who || !dirty || getSavedUserId() !== who) return;
+  if (awaitingCopy(who)) {
+    // Writing now would replace the sealed copy with a partial record; the merge schedules the write.
+    console.log('[SEEN_TREND] write held back: the device copy is not merged yet');
+    return;
+  }
   dirty = false;
   if (isMobileTauriRuntime()) await mirrorToNative(who);
   await writeLocalCopy(
