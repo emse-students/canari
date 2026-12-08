@@ -160,4 +160,41 @@ describe('the unsent ledger across tabs', () => {
       vi.mocked(console.warn).mock.calls.some(([l]) => String(l).includes('no Web Locks'))
     ).toBe(true);
   });
+
+  it('an upload session recorded on a file entry is handed back, CEK included, to the next page life', async () => {
+    const { held, manager } = fakeLocks();
+    installLocks(manager);
+    const upload = {
+      keyHex: 'aa',
+      ivHex: 'bb',
+      plaintextSha256: 'cc',
+      plaintextBytes: 9,
+      uploadId: 'upload-1234',
+      partBytes: 4,
+    };
+    const first = await load();
+    first.recordUnsentSalonText('me', {
+      messageId: 'f1',
+      conversationKey: SALON,
+      text: '',
+      sentAt: 1,
+      attachment: {
+        media: { kind: 1, mimeType: 'video/mp4', size: 9, fileName: 'a.mp4' },
+        blobKeyB64: 'k',
+      },
+    });
+
+    expect(first.recordSalonAttachmentUpload('me', 'f1', upload)).toBe(true);
+    // A text entry has no file: nothing to record on, and the caller is told.
+    first.recordUnsentSalonText('me', { messageId: 't1', conversationKey: SALON, text: 'hi' });
+    expect(first.recordSalonAttachmentUpload('me', 't1', upload)).toBe(false);
+
+    // The first page life dies (its lock goes); another (a fresh module) reads the same localStorage.
+    held.clear();
+    const next = await load();
+    const taken = await next.takeOrphanedSalonTexts('me', SALON, new Set());
+    const file = taken.find((e) => e.messageId === 'f1');
+    expect(file?.attachment?.media.upload).toEqual(upload);
+    expect(file?.attachment?.blobKeyB64).toBe('k');
+  });
 });
