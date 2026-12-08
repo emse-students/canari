@@ -2,6 +2,8 @@
 
 target: 1.9.2
 
+_2026-12-08 (later): `CallService` joins a `cloudflare` room ([calls](../frontend/modules/calls.md#callservice-joins-the-cloudflare-relay-wp-gc4-client-2026-12-08)): step 1 below is done for that flavour only; the SFU flavour, a mid-call camera and the video ladder on a relay call remain._
+
 _2026-12-08: the Cloudflare leg module and its HTTP client are built ([calls](../frontend/modules/calls.md#the-cloudflare-leg-of-the-app-wp-gc4-client-cloudflare-flavour-2026-12-08)); the list below is what remains before `call_relay = cloudflare` can be read on dev._
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
@@ -12,7 +14,7 @@ The design and what was built are in [the decision record](../decisions/group-ca
 
 **Before `call_relay = cloudflare` can be read on dev (2026-12-08), in order:**
 
-1. **The `CallService` wiring, both flavours** (the one file every client package touches): at setup `roomTokenMode` picks `CallSfuLeg` (`sfu`) or `CallCloudflareLeg` (`cloudflare`, with `createCallCloudflareApi(roomId, roomToken)`); the hooks become per-call (`attachReceiverTransform` takes the peer, today it reads a `CallLeg`), `onJoined(others)` feeds WP-GC6's empty-room rule, tiles come from `onRemoteTrack`/`onRemoteTrackGone`, hangup calls `CallCloudflareLeg.leave()` and states `roomEmpty` from its `others`, the `GROUP_CALL_ROOM_FULL` and `GROUP_CALL_RELAY_UNAVAILABLE` refusals are worded.
+1. **The `CallService` wiring - the `cloudflare` flavour is DONE (2026-12-08); left: the `sfu` flavour (a socket, entangled with the resume machinery), a camera turned on mid-call and the video-quality ladder on a relay call.** Original text: at setup `roomTokenMode` picks `CallSfuLeg` (`sfu`) or `CallCloudflareLeg` (`cloudflare`, with `createCallCloudflareApi(roomId, roomToken)`); the hooks become per-call (`attachReceiverTransform` takes the peer, today it reads a `CallLeg`), `onJoined(others)` feeds WP-GC6's empty-room rule, tiles come from `onRemoteTrack`/`onRemoteTrackGone`, hangup calls `CallCloudflareLeg.leave()` and states `roomEmpty` from its `others`, the `GROUP_CALL_ROOM_FULL` and `GROUP_CALL_RELAY_UNAVAILABLE` refusals are worded.
 2. **The announcement** the proxy does not send: a participant that pushed tells the room (over the conversation's own channel, a new signal type) so the others call `syncRoster()`; a join also syncs. No timer.
 3. **`groupCallVersion` 2** (`GROUP_CALL_VERSION`), only once 1 and 2 pass their tests: the server then rings and relays for this build.
 4. **The scheduled SFU probe through the proxy** (not built): `tools/sfu-e2ee-probe` talks straight to Cloudflare with the app secret; a second mode must sign in as a caller, bind a room and run session/tracks/roster/leave against chat-delivery on dev.

@@ -125,7 +125,13 @@ export class CallCloudflareStepError extends Error {
 }
 
 /** What the leg asks of its owner: the SFU leg's hooks, minus the call socket (it has none). */
-export type CallCloudflareLegHooks = Omit<CallSfuLegHooks, 'sendSignal'>;
+export type CallCloudflareLegHooks = Omit<CallSfuLegHooks, 'sendSignal'> & {
+  /**
+   * The room's other seats as the proxy counted them at a roster read (the seat's own answer goes
+   * to `onJoined`): what the empty-room rule of a hangup reads (WP-GC6). Optional - a CI page needs no rule.
+   */
+  onOthers?(others: number): void;
+};
 
 const TAG = '[Call] [cf]';
 
@@ -273,6 +279,15 @@ export class CallCloudflareLeg {
     });
   }
 
+  /** Hands the room's seat count to the owner; a throwing owner never ends the leg. */
+  private reportOthers(others: number): void {
+    try {
+      this.hooks.onOthers?.(others);
+    } catch (err) {
+      appendLog(`${TAG} ERROR onOthers threw: ${String(err)}`);
+    }
+  }
+
   private async push(pc: RTCPeerConnection, sessionId: string): Promise<void> {
     if (this.own.length === 0) {
       appendLog(`${TAG} nothing to push (listen only)`);
@@ -306,7 +321,8 @@ export class CallCloudflareLeg {
   }
 
   private async pullMissing(pc: RTCPeerConnection, sessionId: string): Promise<void> {
-    const { participants } = await this.api.roster();
+    const { participants, others } = await this.api.roster();
+    this.reportOthers(others);
     const live = new Set(participants.map((p) => p.sessionId));
     // A seat that left the roster, or a replaced device (same user, new session): its tracks go.
     for (const [mid, p] of this.pulled) {

@@ -203,6 +203,10 @@ export function describeCallFailure(error: unknown): string {
   }
   // A group call this build does not speak (`groupCallVersion`): the reader can act - update.
   if (code === 'GROUP_CALL_CLIENT_TOO_OLD') return m.call_group_client_too_old();
+  // The relay's proxy refused (WP-GC4 client): a full room is the seat cap, an unavailable relay a
+  // call that cannot be carried now - each its own sentence, said from the code, never the message.
+  if (code === 'GROUP_CALL_ROOM_FULL') return m.call_room_full();
+  if (code === 'GROUP_CALL_RELAY_UNAVAILABLE') return m.call_group_relay_unavailable();
   const status = refusalStatus(error);
   if (status === 404) return m.chat_call_group_desynced();
   if (error instanceof CallInitiateError) {

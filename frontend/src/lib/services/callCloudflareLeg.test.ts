@@ -103,6 +103,8 @@ let failures: Error[];
 let remote: { peer: string; id: string }[];
 let gone: { peer: string; id: string }[];
 let joined: number[];
+let othersSeen: number[];
+let onOthersThrows = false;
 let api: CallCloudflareApi;
 
 function hooks(): CallCloudflareLegHooks {
@@ -117,6 +119,10 @@ function hooks(): CallCloudflareLegHooks {
     senderCreated: () => {},
     cameraRefused: () => {},
     onJoined: (n) => joined.push(n as number),
+    onOthers: (n) => {
+      othersSeen.push(n);
+      if (onOthersThrows) throw new Error('owner broke');
+    },
     onRemoteTrack: (peer, track) => remote.push({ peer, id: track.id }),
     onRemoteTrackGone: (peer, track) => gone.push({ peer, id: track.id }),
     onConnectionState: () => {},
@@ -146,6 +152,8 @@ beforeEach(() => {
   remote = [];
   gone = [];
   joined = [];
+  othersSeen = [];
+  onOthersThrows = false;
   pushAnswer = { sessionDescription: { type: 'answer', sdp: 'cf-answer' }, tracks: [] };
   pullAnswer = (names) => ({
     sessionDescription: { type: 'offer', sdp: 'cf-offer' },
@@ -245,6 +253,20 @@ describe('CallCloudflareLeg', () => {
       'pull sess-bob/audio-0',
       'pull sess-carol/audio-0',
     ]);
+  });
+
+  it('hands the seat count of each roster read to the owner at every read, and survives an owner that throws', async () => {
+    roster = [{ userId: BOB, sessionId: 'sess-bob', tracks: [] }];
+    const leg = makeLeg();
+    leg.open();
+    await leg.join();
+    expect(othersSeen).toEqual([1]);
+    roster = [];
+    onOthersThrows = true;
+    await leg.syncRoster();
+    expect(othersSeen).toEqual([1, 0]);
+    expect(failures).toEqual([]);
+    expect(logs.some((l) => l.includes('ERROR onOthers threw'))).toBe(true);
   });
 
   it('reports a participant who left gone, and pulls a replaced device anew', async () => {
