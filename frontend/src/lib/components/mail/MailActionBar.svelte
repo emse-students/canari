@@ -8,6 +8,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailUiAction } from '$lib/mail/mailView';
+  import { deleteShortcutKey } from '$lib/mail/mailShortcuts';
 
   interface Props {
     /** `selection` draws the count and a close; `thread` a back arrow. */
@@ -20,6 +21,11 @@
     canArchive: boolean;
     /** The back arrow / the close is drawn. */
     showBack?: boolean;
+    /**
+     * Only the buttons, no row of its own: the desktop reader puts them in the subject's row
+     * (Gmail), so there is no empty toolbar band above the title.
+     */
+    inline?: boolean;
     onBack: () => void;
     onAction: (action: MailUiAction) => void;
     onMore: () => void;
@@ -31,17 +37,24 @@
     anyUnread,
     canArchive,
     showBack = true,
+    inline = false,
     onBack,
     onAction,
     onMore,
   }: Props = $props();
+
+  /** The shortcut announced in the trash button's title (Delete, or Backspace on a Mac). */
+  const trashKey =
+    deleteShortcutKey() === 'Backspace' ? m.mail_key_backspace() : m.mail_key_delete();
 </script>
 
 <div
-  class="flex min-h-14 items-center gap-1 px-2 {mode === 'selection' ? 'bg-accent/20' : ''}"
+  class="flex items-center gap-1 {inline ? 'shrink-0' : 'min-h-14 px-2'} {mode === 'selection'
+    ? 'bg-accent/20'
+    : ''}"
   data-mail-action-bar={mode}
 >
-  {#if showBack}
+  {#if showBack && !inline}
     <Button
       variant="ghost"
       icon
@@ -55,7 +68,7 @@
     <span class="text-text-main flex-1 px-2 text-base font-extrabold" aria-live="polite">
       {m.mail_selection_count({ count })}
     </span>
-  {:else}
+  {:else if !inline}
     <span class="flex-1"></span>
   {/if}
   {#if canArchive}
@@ -68,7 +81,13 @@
       <Archive size={22} />
     </Button>
   {/if}
-  <Button variant="ghost" icon aria-label={m.mail_action_trash()} onclick={() => onAction('trash')}>
+  <Button
+    variant="ghost"
+    icon
+    aria-label={m.mail_action_trash()}
+    title={m.mail_action_trash_titled({ key: trashKey })}
+    onclick={() => onAction('trash')}
+  >
     <Trash2 size={22} />
   </Button>
   {#if anyUnread}

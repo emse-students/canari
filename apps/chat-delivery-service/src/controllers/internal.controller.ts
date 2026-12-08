@@ -1244,4 +1244,43 @@ export class InternalController {
     );
     return { ok: true };
   }
+
+  /**
+   * Which of the given media ids a group avatar cites (`groups.imageMediaId`), live or tombstoned.
+   *
+   * ASKED BY social-service's one-off classification pass: media-service entries with no retention
+   * class are classified by what cites them, and the avatar column lives in THIS database, which
+   * social-service cannot assume to share. An id answered here is never `ephemeral`. A tombstoned
+   * group counts as a citation on purpose: the cheap error is keeping a file, never losing one.
+   * Bounded to 500 ids per call, like the media-service side.
+   */
+  @Post('media-references')
+  @HttpCode(200)
+  async mediaReferences(
+    @Headers('x-internal-secret') headerSecret: string,
+    @Body() body: { ids?: unknown }
+  ): Promise<{ cited: string[] }> {
+    this.assertInternalSecret(headerSecret);
+    const ids = body?.ids;
+    if (!Array.isArray(ids) || ids.length > 500 || ids.some((i) => typeof i !== 'string')) {
+      this.logger.warn('[MEDIA_REFERENCES] refused: ids must be an array of at most 500 strings');
+      throw new BadRequestException('ids must be an array of at most 500 strings');
+    }
+    this.logger.debug(`[MEDIA_REFERENCES] asked for ${ids.length} id(s)`);
+    if (ids.length === 0) return { cited: [] };
+    // CASE-INSENSITIVE: `setGroupImage` stores any [A-Za-z0-9_-]{1,128}, while the pass lowercases its
+    // candidate ids. An exact match would miss an uppercase stored id and the media would be purged
+    // for good. The answer is returned in the CALLER's spelling of each id.
+    const asked = ids as string[];
+    const lowered = [...new Set(asked.map((i) => i.toLowerCase()))];
+    const rows: Array<{ id: string }> = await this.groupRepo
+      .createQueryBuilder('g')
+      .select('g."imageMediaId"', 'id')
+      .where('LOWER(g."imageMediaId") = ANY(:lowered)', { lowered })
+      .getRawMany();
+    const storedLower = new Set(rows.map((r) => r.id.toLowerCase()));
+    const cited = [...new Set(asked.filter((i) => storedLower.has(i.toLowerCase())))];
+    this.logger.log(`[MEDIA_REFERENCES] ${cited.length} of ${ids.length} cited by a group avatar`);
+    return { cited };
+  }
 }

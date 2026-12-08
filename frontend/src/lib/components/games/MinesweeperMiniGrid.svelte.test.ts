@@ -304,4 +304,22 @@ describe('MinesweeperMiniGrid', () => {
       vi.useRealTimers();
     }
   });
+
+  it('flags on a long LEFT-click of the mouse too (owner, 2026-12-08), and swallows the click that ends it', () => {
+    vi.useFakeTimers();
+    try {
+      const { onSolved, onLost } = open('flag');
+      cell(8).dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 })
+      );
+      vi.advanceTimersByTime(1000);
+      flushSync();
+      cell(8).click();
+      flushSync();
+      expect(onSolved).toHaveBeenCalledOnce();
+      expect(onLost).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
