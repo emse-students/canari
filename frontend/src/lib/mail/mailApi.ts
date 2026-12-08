@@ -33,6 +33,7 @@ import {
   autoCompleteRequest,
   conversationConstraint,
   createFolderRequest,
+  folderReadRequest,
   getConvRequest,
   getFolderRequest,
   getInfoRequest,
@@ -182,6 +183,12 @@ export class MailApi {
             : undefined,
       })
     );
+  }
+
+  /** Marks every item of the folder read, in ONE `FolderActionRequest` (not one per message). */
+  async markFolderRead(folderId: string): Promise<void> {
+    Log.d('MAIL-API', 'mark the folder read');
+    await this.session.call(folderReadRequest(folderId));
   }
 
   /** Sends `message` (and deletes its draft). Resolves with the sent message's id. */

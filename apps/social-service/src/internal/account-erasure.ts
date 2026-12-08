@@ -181,7 +181,6 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // (productId, userId), so two erased buyers' open attempts would collide on a constant.
   'product_checkouts.userId': { action: 'anonymise' },
   'submissions.userId': { action: 'anonymise' },
-  'submissions.email': { action: 'anonymise', via: 'userId' },
   'submissions.answers': { action: 'anonymise', via: 'userId' },
   // The account fields a form joined to a member's answer (migration 174): the account's own names,
   // cursus, status and campus, so they go with the account. A DECLARED identity on an answer with
@@ -826,7 +825,7 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // The answers go, the row stays: it is a seat the form counted and, when paid, a payment record.
   {
     label: 'submissions',
-    sql: `UPDATE submissions SET "userId" = NULL, email = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL WHERE "userId" = $1`,
+    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL WHERE "userId" = $1`,
   },
   {
     label: 'submissions_settled_by',

@@ -242,3 +242,12 @@ describe('SendMsg and SaveDraft', () => {
     expect(forward.m.irt).toBeUndefined();
   });
 });
+
+describe('folderReadRequest', () => {
+  it('marks a whole folder read in one FolderAction', async () => {
+    const { folderReadRequest } = await import('./zimbraRequests');
+    expect(folderReadRequest('2')).toEqual({
+      FolderActionRequest: { _jsns: 'urn:zimbraMail', action: { op: 'read', id: '2' } },
+    });
+  });
+});

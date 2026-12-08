@@ -335,7 +335,7 @@
         bind:value={draft.subject}
         placeholder={m.mail_compose_subject()}
         aria-label={m.mail_compose_subject()}
-        class="[&_input]:border-transparent [&_input]:bg-transparent [&_input]:px-0"
+        quiet
       />
     </div>
     <textarea
