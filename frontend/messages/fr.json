@@ -5021,7 +5021,7 @@
   ],
   "admin_lydia_counter_flux": "{flux} sur {target}",
   "admin_lydia_counter_detail": "Paiements {paid} ({payments}), remboursements {refunded} ({refunds}).",
-  "admin_lydia_counter_excluded": "Hors contrat (comptes Lydia historiques) : {amount} ({count}).",
+  "admin_lydia_counter_historical": "Dont comptes Lydia historiques (comptés) : {amount} ({count}).",
   "admin_lydia_counter_untraceable": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -5044,7 +5044,7 @@
   "admin_lydia_breakdown_title": "Par association",
   "admin_lydia_breakdown_flux": "{flux} - {share} % du total",
   "admin_lydia_breakdown_detail": "Paiements {paid}, remboursements {refunded}.",
-  "admin_lydia_breakdown_excluded": "Non compté : {amount} sur un compte Lydia que Canari n'a pas inscrit (compte historique).",
+  "admin_lydia_breakdown_historical": "Dont {amount} sur un compte Lydia historique (compté).",
   "admin_lydia_breakdown_untraceable": "Non compté : {amount} sans compte Lydia identifiable.",
   "admin_lydia_breakdown_deleted": "Association supprimée",
   "admin_lydia_breakdown_list": "liste",

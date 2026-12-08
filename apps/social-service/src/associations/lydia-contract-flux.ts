@@ -4,20 +4,20 @@ import { Logger } from '@nestjs/common';
  * THE PLATFORM'S LYDIA FLUX - what the Lydia partnership counts, measured from Canari's own rows
  * (docs/wiki/lydia-contract-flux.md).
  *
- * The flux of a contract year is the volume collected on the Businesses CANARI'S ENROLMENT created:
- * the payments Lydia confirmed within the year minus the refunds executed within the year, TTC,
- * across every association. A payment taken on a historical account (an association's own Lydia
- * account, collecting through a bridge, lydia-account-bridge.ts) never counts: it belongs to that
- * association's earlier Lydia contract.
+ * The flux of a contract year is every Lydia payment Canari issued and Lydia confirmed within the
+ * year minus the refunds executed within the year, TTC, across every association, WHICHEVER Business
+ * took it: Lydia confirmed to the owner on 2026-12-08 that payments on an association's HISTORICAL
+ * account count too (this reverses the 2026-11-14 rule that excluded them). The historical share is
+ * only INFORMATION, a subset of the paid figure, so the admin sees how much comes from one.
  *
  * WHICH BUSINESS TOOK A PAYMENT is the purchase record's own vendor token (migration 169), written
  * with the record at the settlement, so it survives the deletion of the answer that issued it. A
  * record written without it (an image older than 169, during a rollout) is read through the row that
  * issued it - `product_checkouts."vendorToken"` of a boutique purchase's paid attempt,
  * `submissions."lydiaVendorToken"` of a form answer (the trace a refund follows,
- * `RefundsService.targetsOf`) - and counted as `recordWithoutToken`, logged at WARN. WHETHER THAT BUSINESS IS CANARI-ENROLLED is
- * `lydia_enrolled_businesses` (migration 168), written by the link itself
- * ({@link recordEnrolledBusiness}). Neither is inferred from a date or an association's current
+ * `RefundsService.targetsOf`) - and counted as `recordWithoutToken`, logged at WARN. WHETHER THAT BUSINESS IS HISTORICAL (the breakdown only) is the
+ * absence of a `lydia_enrolled_businesses` row (migration 168, written by the link itself,
+ * {@link recordEnrolledBusiness}) or a bridge holding it as `historicalVendorToken`. Neither is inferred from a date or an association's current
  * columns, which a bridge swaps and an unlink clears.
  */
 
@@ -29,17 +29,20 @@ export const LYDIA_FLUX_LOG_TAG = '[LYDIA-FLUX]';
 
 /** What one contract-year window holds, in cents TTC. */
 export interface LydiaFluxMeasure {
-  /** Payments confirmed in the window on a Canari-enrolled Business. */
+  /** Payments confirmed in the window, on any Business. */
   paidCents: number;
   paymentCount: number;
-  /** Refunds executed in the window of payments taken on a Canari-enrolled Business. */
+  /** Refunds Lydia executed in the window, on any Business. */
   refundedCents: number;
   refundCount: number;
   /** `paidCents - refundedCents`: the flux. */
   fluxCents: number;
-  /** Payments confirmed in the window on a Business Canari did NOT enrol (a historical account). */
-  excludedCents: number;
-  excludedCount: number;
+  /**
+   * OF WHICH, informational and already inside `paidCents`: payments on a historical account (a
+   * Business Canari did not enrol, or one a bridge holds as historical).
+   */
+  historicalCents: number;
+  historicalCount: number;
   /** Lydia payments in the window whose Business no row names: counted nowhere, reported. */
   untraceableCount: number;
   untraceableCents: number;
@@ -64,9 +67,9 @@ export interface LydiaFluxShare {
   refundedCents: number;
   refundCount: number;
   fluxCents: number;
-  /** Its payments on a Business Canari did not enrol (a historical account): not counted. */
-  excludedCents: number;
-  excludedCount: number;
+  /** Of its payments, those on a historical account: counted, shown for information. */
+  historicalCents: number;
+  historicalCount: number;
   /** Its payments no row ties to a Business: counted nowhere. */
   untraceableCents: number;
   untraceableCount: number;
@@ -79,8 +82,8 @@ const SUMMED = [
   'refundedCents',
   'refundCount',
   'fluxCents',
-  'excludedCents',
-  'excludedCount',
+  'historicalCents',
+  'historicalCount',
   'untraceableCents',
   'untraceableCount',
 ] as const;
@@ -125,12 +128,12 @@ const PAYMENTS_SQL = `
      AND r."paidAt" >= ${WINDOW_SQL} AND r."paidAt" < ${WINDOW_END_SQL}`;
 
 /**
- * Whether the Business of the joined row counts: Canari's enrolment created it (`e`, migration 168)
- * AND no bridge holds it as an association's historical account (`h`, migration 167). The second
- * test is the bridge's own durable fact, so a historical account never counts even if a ledger row
- * names it by mistake (reported, see `contradictionCount`).
+ * Whether the Business of the joined row is an association's HISTORICAL account: Canari's enrolment
+ * did not create it (no ledger row `e`, migration 168) or a bridge holds it as such (`h`, migration
+ * 167; the bridge's own durable fact wins over a ledger row). Informational only: it decides what
+ * the breakdown shows, never what counts.
  */
-const ENROLLED_SQL = `e."vendorToken" IS NOT NULL AND h."historicalVendorToken" IS NULL`;
+const HISTORICAL_SQL = `(e."vendorToken" IS NULL OR h."historicalVendorToken" IS NOT NULL)`;
 
 /**
  * Measures the flux of `[from, to)` (two `YYYY-MM-DD` dates, Paris midnights), association by
@@ -147,16 +150,14 @@ export async function measureLydiaFlux(
   logger.debug(`${LYDIA_FLUX_LOG_TAG} measuring [${from}, ${to})`);
   const paymentRows = (await query(
     `SELECT p."associationId",
-       COALESCE(SUM(p.amount) FILTER (WHERE ${ENROLLED_SQL}), 0)::bigint AS "paidCents",
-       COUNT(*) FILTER (WHERE ${ENROLLED_SQL})::int AS "paymentCount",
-       COALESCE(SUM(p.amount) FILTER (WHERE p.token IS NOT NULL AND NOT (${ENROLLED_SQL})), 0)::bigint
-         AS "excludedCents",
-       COUNT(*) FILTER (WHERE p.token IS NOT NULL AND NOT (${ENROLLED_SQL}))::int AS "excludedCount",
+       COALESCE(SUM(p.amount) FILTER (WHERE p.token IS NOT NULL), 0)::bigint AS "paidCents",
+       COUNT(*) FILTER (WHERE p.token IS NOT NULL)::int AS "paymentCount",
+       COALESCE(SUM(p.amount) FILTER (WHERE p.token IS NOT NULL AND ${HISTORICAL_SQL}), 0)::bigint
+         AS "historicalCents",
+       COUNT(*) FILTER (WHERE p.token IS NOT NULL AND ${HISTORICAL_SQL})::int AS "historicalCount",
        COALESCE(SUM(p.amount) FILTER (WHERE p.token IS NULL), 0)::bigint AS "untraceableCents",
        COUNT(*) FILTER (WHERE p.token IS NULL)::int AS "untraceableCount",
-       COUNT(*) FILTER (WHERE p.token IS NOT NULL AND NOT p."onRecord")::int AS "recordWithoutToken",
-       COUNT(*) FILTER (WHERE e."vendorToken" IS NOT NULL AND h."historicalVendorToken" IS NOT NULL)::int
-         AS "contradictionCount"
+       COUNT(*) FILTER (WHERE p.token IS NOT NULL AND NOT p."onRecord")::int AS "recordWithoutToken"
        FROM (${PAYMENTS_SQL}) p
        LEFT JOIN lydia_enrolled_businesses e ON e."vendorToken" = p.token
        LEFT JOIN lydia_account_bridges h ON h."historicalVendorToken" = p.token
@@ -168,10 +169,7 @@ export async function measureLydiaFlux(
             COALESCE(SUM(f."amountCents"), 0)::bigint AS "refundedCents",
             COUNT(*)::int AS "refundCount"
        FROM lydia_refunds f
-       LEFT JOIN lydia_enrolled_businesses e ON e."vendorToken" = f."vendorToken"
-       LEFT JOIN lydia_account_bridges h ON h."historicalVendorToken" = f."vendorToken"
-      WHERE ${ENROLLED_SQL}
-        AND (f.status = 'confirmed' OR (f.status = 'pending' AND f.outcome = 'refunded-unrecorded'))
+      WHERE (f.status = 'confirmed' OR (f.status = 'pending' AND f.outcome = 'refunded-unrecorded'))
         AND COALESCE(f."answeredAt", f."resolvedAt", f."calledAt", f."requestedAt") >= ${WINDOW_SQL}
         AND COALESCE(f."answeredAt", f."resolvedAt", f."calledAt", f."requestedAt") < ${WINDOW_END_SQL}
       GROUP BY f."associationId"`,
@@ -192,8 +190,8 @@ export async function measureLydiaFlux(
     for (const k of [
       'paidCents',
       'paymentCount',
-      'excludedCents',
-      'excludedCount',
+      'historicalCents',
+      'historicalCount',
       'untraceableCents',
       'untraceableCount',
     ] as const) {
@@ -219,26 +217,13 @@ export async function measureLydiaFlux(
     .map((share) => ({ ...share, fluxCents: share.paidCents - share.refundedCents }))
     .sort((x, y) => y.fluxCents - x.fluxCents || y.paidCents - x.paidCents);
   const payments = {
-    contradictionCount: paymentRows.reduce((n, r) => n + Number(r.contradictionCount ?? 0), 0),
     recordWithoutToken: paymentRows.reduce((n, r) => n + Number(r.recordWithoutToken ?? 0), 0),
   };
-  const contradictions = payments.contradictionCount;
-  if (contradictions > 0) {
-    // Two durable facts disagree: the ledger says Canari enrolled the Business, a bridge says it is
-    // an association's historical account. The bridge wins (never counted), and this accuses the
-    // ledger row - a historical account linked through the enrolment, or backfilled before its
-    // bridge was opened (migration 168).
-    logger.error(
-      `${LYDIA_FLUX_LOG_TAG} [${from}, ${to}): ${contradictions} payment(s) on a Business recorded ` +
-        `as enrolled AND held as a bridge's historical account - excluded`
-    );
-  }
   // ONE definition of the flux: the whole is the sum of its shares, never a second query.
   const measure = { byAssociation } as LydiaFluxMeasure;
   for (const k of SUMMED) measure[k] = byAssociation.reduce((n, share) => n + share[k], 0);
   if (measure.untraceableCount > 0) {
-    // A Lydia payment no row ties to a Business is counted NOWHERE - neither in the flux nor as
-    // excluded - so the counter under-reads by exactly these. Accusing: since migration 120 every
+    // A Lydia payment no row ties to a Business is counted NOWHERE - not in the flux - so the counter under-reads by exactly these. Accusing: since migration 120 every
     // issuing call writes the token, so one in a current window is a writer that skipped it.
     logger.error(
       `${LYDIA_FLUX_LOG_TAG} [${from}, ${to}): ${measure.untraceableCount} Lydia payment(s) name no ` +
@@ -258,7 +243,7 @@ export async function measureLydiaFlux(
   logger.log(
     `${LYDIA_FLUX_LOG_TAG} [${from}, ${to}): flux=${measure.fluxCents} paid=${measure.paidCents}` +
       ` (${measure.paymentCount}) refunded=${measure.refundedCents} (${measure.refundCount})` +
-      ` excluded=${measure.excludedCents} (${measure.excludedCount}) associations=${byAssociation.length}`
+      ` historical=${measure.historicalCents} (${measure.historicalCount}) associations=${byAssociation.length}`
   );
   return measure;
 }

@@ -31,8 +31,8 @@ const COUNTER_UNSET = {
     refundedCents: 0,
     refundCount: 0,
     fluxCents: 0,
-    excludedCents: 0,
-    excludedCount: 0,
+    historicalCents: 0,
+    historicalCount: 0,
     untraceableCents: 0,
     untraceableCount: 0,
     byAssociation: [] as unknown[],
@@ -134,8 +134,8 @@ describe('LydiaContractPanel', () => {
         ...COUNTER_UNSET.flux,
         paidCents: 40_000,
         fluxCents: 40_000,
-        excludedCents: 7_000,
-        excludedCount: 1,
+        historicalCents: 7_000,
+        historicalCount: 1,
         byAssociation: [
           share({ associationId: 'a', name: 'Alpha', paidCents: 30_000, fluxCents: 30_000 }),
           share({
@@ -145,7 +145,7 @@ describe('LydiaContractPanel', () => {
             paidCents: 10_000,
             fluxCents: 10_000,
           }),
-          share({ associationId: 'c', name: 'Gamma', excludedCents: 7_000, excludedCount: 1 }),
+          share({ associationId: 'c', name: 'Gamma', historicalCents: 7_000, historicalCount: 1 }),
         ],
       },
     });
