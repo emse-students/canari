@@ -68,6 +68,18 @@ export function observePlace(
   return true;
 }
 
+/**
+ * Forgets an account's in-memory baselines once its stored copy is swept (account deletion): a copy
+ * kept in memory would be written back by the next observation.
+ */
+export function forgetPlaceSeen(userId: string): void {
+  Log.d('NAV', 'place-seen: forgetting the in-memory baselines of a wiped account');
+  if (loadedFor !== userId) return;
+  loadedFor = null;
+  data = {};
+  rev += 1;
+}
+
 /** Forgets the in-memory copy (tests, and an account switch reads its own on next access). */
 export function resetPlaceSeenForTests(): void {
   loadedFor = null;

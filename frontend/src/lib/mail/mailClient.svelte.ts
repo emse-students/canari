@@ -318,11 +318,11 @@ export function mailInboxUnread(): number {
 }
 
 /**
- * Whether {@link mailInboxUnread} is the real count: the mailbox's folders are listed. False before
+ * Whether {@link mailInboxUnread} is the real count: the mailbox's folders are listed with the inbox. False before
  * that, when a 0 means "not loaded" and not "all read" (the tab's seen baseline waits on it).
  */
 export function mailInboxKnown(): boolean {
-  return mailTabVisible() && (current?.store.folders.length ?? 0) > 0;
+  return mailTabVisible() && (current?.store.folders.some((f) => f.role === 'inbox') ?? false);
 }
 
 let watching = false;

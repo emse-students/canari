@@ -159,6 +159,7 @@
                 ? 'bg-accent'
                 : 'bg-red-500'}"
               data-badge-kind={badge.kind}
+              role="img"
               aria-label={placeBadgeLabel(place.id, badge)}
             ></span>
           {/if}
@@ -196,6 +197,7 @@
         {:else if badge.kind === 'seen'}
           <span
             data-badge-kind="seen"
+            role="img"
             aria-label={placeBadgeLabel(place.id, badge)}
             class="bg-accent ml-auto h-2.5 w-2.5 shrink-0 rounded-full transition-all duration-300
  {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"

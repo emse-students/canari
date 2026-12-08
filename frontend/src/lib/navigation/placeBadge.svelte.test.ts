@@ -5,11 +5,13 @@
  * member, whose counts are empty.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { flushSync } from 'svelte';
 
 const session = vi.hoisted(() => ({ isLoggedIn: true }));
 const admin = vi.hoisted(() => ({ total: 0, news: 0 }));
 const convs = vi.hoisted(() => ({
   conversations: new Map<string, { id: string; unreadCount: number }>(),
+  unreadCountsPublished: true,
 }));
 const posts = vi.hoisted(() => ({ unread: 0 }));
 const mailState = vi.hoisted(() => ({ unread: 0 }));
@@ -28,7 +30,7 @@ vi.mock('$lib/mail/mailClient.svelte', () => ({
 }));
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
 
-import { placeBadge, placeBadgeLabel } from './placeBadge.svelte';
+import { placeBadge, placeBadgeLabel, watchPlaceSeen } from './placeBadge.svelte';
 import { observePlace, resetPlaceSeenForTests } from './placeSeen.svelte';
 
 describe('placeBadge: the dashboard', () => {
@@ -96,6 +98,68 @@ describe('placeBadge: the seen dot (owner, 2026-12-08)', () => {
   it('does not touch the other tabs: notifications stay a plain count', () => {
     posts.unread = 2;
     expect(placeBadge('notifications', false)).toEqual({ kind: 'new', count: 2 });
+  });
+});
+
+describe('watchPlaceSeen: a cold start never reads "not counted yet" as "all read"', () => {
+  const key = 'canari_place_seen:v1:u1';
+  let tick = $state(0);
+  let stop = () => {};
+
+  /** One run of the watcher's effect after a store change (the mocked stores are not reactive). */
+  function rerun(): void {
+    tick += 1;
+    flushSync();
+  }
+
+  beforeEach(() => {
+    stop();
+    localStorage.clear();
+    resetPlaceSeenForTests();
+    session.isLoggedIn = true;
+    mailState.unread = 0;
+    // A reader who left 5 unread items, and looked at the tab before leaving.
+    localStorage.setItem(key, JSON.stringify({ chat: 5 }));
+    convs.unreadCountsPublished = false;
+    // The restore has built the rows, every one at 0: its counts have not landed.
+    convs.conversations = new Map([['c1', { id: 'c1', unreadCount: 0 }]]);
+    stop = $effect.root(() => {
+      watchPlaceSeen(() => {
+        void tick;
+        return 'dashboard';
+      });
+    });
+    flushSync();
+  });
+
+  it('keeps the baseline while the rows still hold their starting 0, then shows yellow, never red', () => {
+    rerun();
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}').chat).toBe(5);
+    // The counts land: the restore (stored page and replay) ran to its end.
+    convs.conversations = new Map([['c1', { id: 'c1', unreadCount: 5 }]]);
+    convs.unreadCountsPublished = true;
+    rerun();
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}').chat).toBe(5);
+    expect(placeBadge('chat', false)).toEqual({ kind: 'seen', count: 5 });
+  });
+
+  it('reads what the replay adds on top of the stored page as new, not as seen', () => {
+    // The stored page's count first, the replay not finished.
+    convs.conversations = new Map([['c1', { id: 'c1', unreadCount: 5 }]]);
+    rerun();
+    convs.conversations = new Map([['c1', { id: 'c1', unreadCount: 7 }]]);
+    convs.unreadCountsPublished = true;
+    rerun();
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}').chat).toBe(5);
+    expect(placeBadge('chat', false)).toEqual({ kind: 'new', count: 2 });
+  });
+
+  it('lowers the baseline once the counts are the real ones and fewer remain unread', () => {
+    convs.conversations = new Map([['c1', { id: 'c1', unreadCount: 2 }]]);
+    convs.unreadCountsPublished = true;
+    rerun();
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}').chat).toBe(2);
+    expect(placeBadge('chat', false)).toEqual({ kind: 'seen', count: 2 });
   });
 });
 

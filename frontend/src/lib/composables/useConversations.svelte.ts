@@ -274,6 +274,11 @@ export function useConversations() {
   // instead of resurrecting stale rows from their own snapshot. Reset at sign-out
   // (`invalidateRestores`), when the map is cleared.
   let conversationsRestored = $state(false);
+  // True once THIS session's restore SUCCEEDED, replay included: every row's `unreadCount` is then
+  // the derived one (`publishBootCount`), not the 0 a restored row starts at. Set false when a pass
+  // begins (its rows restart at 0) and at sign-out. The seen-dot baseline reads it: a total
+  // observed before it is "not counted yet", never "everything was read".
+  let unreadCountsPublished = $state(false);
   /**
    * How many startup/resume passes that can still ADD a conversation are running.
    *
@@ -1726,6 +1731,7 @@ export function useConversations() {
     // session's to set, and a reader asking before then (the share-sheet suggestions, a deep-link
     // landing) must wait for that session's restore rather than trust the one that left.
     conversationsRestored = false;
+    unreadCountsPublished = false;
     Log.i(
       'RESTORE',
       `generation ${retired.id} retired (running=${retired.running !== null}, queued asks=${retired.queuedAsks})`
@@ -1801,6 +1807,8 @@ export function useConversations() {
     // The restore supersedes any local preview: from here the map is the session's.
     landingPreviewKey = null;
     landingPreviewOwner = null;
+    // The rows are rebuilt at 0 below: their counts are not the real ones until the pass says so.
+    unreadCountsPublished = false;
     // THE CLIENT THIS PASS RESTORED INTO, named once: asking `ensureMls()` again at the end would
     // CREATE a client if a sign-out retired this one meanwhile.
     let mlsService: IMlsService | null = null;
@@ -1829,6 +1837,8 @@ export function useConversations() {
       // the client it would wake belongs to the account that left.
       if (!gen.retired) {
         conversationsRestored = true;
+        // Only a pass that ran to its end published every count; a failed one left rows at 0.
+        unreadCountsPublished = restored;
         // A frame that reached the handler while this map was still empty was left in the server
         // queue rather than dropped. The restore finishing is what makes it readable, so it is the
         // trigger to ask again - there is no timer waiting to notice.
@@ -3674,6 +3684,14 @@ export function useConversations() {
     /** True once the initial IndexedDB restore finished; the map is then authoritative. */
     get conversationsRestored() {
       return conversationsRestored;
+    },
+    /**
+     * True once this session's restore ran to its end and published every row's real unread count
+     * (stored page and replay). Before it a 0 means "not counted yet"; the tab's seen baseline waits
+     * on it (`navigation/placeBadge`).
+     */
+    get unreadCountsPublished() {
+      return unreadCountsPublished;
     },
     /**
      * True once every pass that can add a conversation has finished - the restore AND the FCM

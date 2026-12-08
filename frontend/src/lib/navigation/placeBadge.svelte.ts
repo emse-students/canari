@@ -15,19 +15,19 @@ export const SEEN_PLACES = ['chat', 'communities', 'mail'] as const;
 
 /**
  * A seen-able tab's unread total, and whether it is the real one yet. `known` is false while the
- * list it counts is not loaded (no conversation rows at cold start, a mailbox not opened): an
- * observation made then must not be taken for "everything was read".
+ * counts are not the real ones: a restored conversation row starts at 0 and gets its derived count
+ * when the restore publishes it (`unreadCountsPublished`, set once the restore and its replay ran
+ * to the end), and a mailbox's count waits on its folders. An observation made before then must
+ * not be taken for "everything was read". Durable state, never a timer.
  */
 function seenPlaceUnread(placeId: string): { total: number; known: boolean } {
   if (placeId === 'mail') return { total: mailInboxUnread(), known: mailInboxKnown() };
   const wantChannel = placeId === 'communities';
-  let rows = 0;
-  const total = totalUnreadMessages(globalConvs.conversations.values(), (conversation) => {
-    const inPlace = isChannelConversationId(conversation.id ?? '') === wantChannel;
-    if (inPlace) rows += 1;
-    return inPlace;
-  });
-  return { total, known: rows > 0 };
+  const total = totalUnreadMessages(
+    globalConvs.conversations.values(),
+    (conversation) => isChannelConversationId(conversation.id ?? '') === wantChannel
+  );
+  return { total, known: globalConvs.unreadCountsPublished };
 }
 
 /**

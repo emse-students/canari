@@ -156,9 +156,16 @@ is the active place (looking accounts for everything listed) and only ever LOWER
 read in between (5 seen, 2 read, 1 arrives: baseline 3, total 4, one new). Nothing is compared to a
 timestamp, so no message date or time-of-day guess is involved.
 
-**A total that is not the real one yet is ignored** (`known = false`: no conversation row of the place
-at cold start, a mailbox with no folders listed). Otherwise the empty list of a cold start would read
-as "all read" and wipe the baseline, and the loaded unread would come back red.
+**A total that is not the real one yet is ignored** (`known = false`). A restored row starts at
+`unreadCount` 0, which means "not counted yet", not "all read": the real counts arrive later from
+`publishBootCount` (stored page, then the replay, which may raise them). So `known` for the chat and
+communities tabs is `globalConvs.unreadCountsPublished` (`useConversations.svelte.ts`): a success-only fact,
+false while a restore pass runs and after sign-out, true only once a pass ran to its end replay included.
+It is not "rows exist" (the first version, a blocker: it persisted baseline min(5, 0) = 0 and showed a false
+red "5 new" at every restart). For Mail it is "the inbox folder is listed". While unknown the baseline is
+left untouched, so a replay raising the count above the stored page is compared with the baseline of the
+last session and only the genuine arrivals read as new. `forgetPlaceSeen` clears the in-memory copy in the
+account-deletion sweep. Tested by driving `watchPlaceSeen` itself (`placeBadge.svelte.test.ts`).
 
 **One function, three bars.** `placeBadge(placeId, isActive)` (`placeBadge.svelte.ts`) returns the
 `PlaceBadge` for `BottomNav`, `AppSidebar` and the native `NativeTabBar`; `placeBadgeLabel` words the
