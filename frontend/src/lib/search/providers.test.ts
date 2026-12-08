@@ -1,4 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+const nicknames = vi.hoisted(() => new Map<string, string>());
+vi.mock('$lib/utils/users/conversationNicknames.svelte', () => ({
+  visibleNickname: (scope: string, userId: string) => nicknames.get(`${scope}/${userId}`) ?? null,
+}));
+vi.mock('$lib/utils/users/displayName', async (orig) => ({
+  ...(await orig<typeof import('$lib/utils/users/displayName')>()),
+  getUserDisplayNameSync: (id: string, fallback: string) =>
+    id === 'peer-g-9' ? 'Resolved Name' : fallback,
+}));
 import { serializeEnvelope } from '$lib/envelope';
 import type { StoredMessage } from '$lib/db/types';
 import type { HeldConversation } from '$lib/utils/chat/heldConversations';
@@ -143,16 +152,56 @@ describe('Discussions', () => {
     index.discard();
   });
 
+  it('hands every conversation hit the input the chat list tile draws its avatar from', async () => {
+    const group = { ...held('g-2', 'Canari x BDE', 'group'), imageMediaId: 'media-9' };
+    const conversations = [held('g-1', 'Canari Lea', 'direct'), group];
+    const store = new Map([['g-2', [message('g-2', 'm-1', 'canari demain', 5)]]]);
+    const { p, index } = provider(conversations, store);
+    await drain(index);
+    const answer = await p.search({ query: 'canari', limit: 10 });
+    const byKey = new Map(answer.hits.map((h) => [h.key, h]));
+    expect(byKey.get('conversation/g-1')?.conversation).toEqual({
+      conversationId: 'g-1',
+      contactName: 'peer-g-1',
+      displayName: 'Canari Lea',
+      conversationType: 'direct',
+      imageMediaId: null,
+      unnamed: false,
+    });
+    const named = byKey.get('conversation/g-2')?.conversation;
+    expect(named).toMatchObject({
+      conversationId: 'g-2',
+      conversationType: 'group',
+      imageMediaId: 'media-9',
+    });
+    // A message hit wears the same face as its conversation's name row, never the sender's.
+    expect(byKey.get('message/g-2/m-1')?.conversation).toEqual(named);
+    expect(byKey.get('message/g-2/m-1')?.avatarUserId).toBeUndefined();
+    index.discard();
+  });
+
+  it('titles a direct hit as the list does: nickname first, then the resolved name', async () => {
+    nicknames.set('g-8/peer-g-8', 'Chouchou');
+    const unresolved = { ...held('g-9', 'Camille peer-g-9'), displayNameResolved: false };
+    const { p, index } = provider([held('g-8', 'Camille Real'), unresolved], new Map());
+    const hits = (await p.search({ query: 'camille', limit: 10 })).hits;
+    const faces = new Map(hits.map((h) => [h.key, h.conversation?.displayName]));
+    expect(faces.get('conversation/g-8')).toBe('Chouchou');
+    expect(faces.get('conversation/g-9')).toBe('Resolved Name');
+    nicknames.clear();
+    index.discard();
+  });
+
   it('asks for member faces on an unnamed group, on its name row AND its message rows, never on a named one', async () => {
     const unnamed = { ...held('g-3', 'Alice, Bob', 'group'), unnamedGroup: true };
     const store = new Map([['g-3', [message('g-3', 'm-1', 'alice parle ici', 5)]]]);
     const { p, index } = provider([unnamed, held('g-4', 'Alice club', 'group')], store);
-    await index.refresh();
+    await drain(index);
     const answer = await p.search({ query: 'alice', limit: 10 });
     const byKey = new Map(answer.hits.map((h) => [h.key, h]));
-    expect(byKey.get('conversation/g-3')?.unnamedGroupId).toBe('g-3');
-    expect(byKey.get('message/g-3/m-1')?.unnamedGroupId).toBe('g-3');
-    expect(byKey.get('conversation/g-4')?.unnamedGroupId).toBeUndefined();
+    expect(byKey.get('conversation/g-3')?.conversation?.unnamed).toBe(true);
+    expect(byKey.get('message/g-3/m-1')?.conversation?.unnamed).toBe(true);
+    expect(byKey.get('conversation/g-4')?.conversation?.unnamed).toBe(false);
     // Never a person's face: a group has no single user to draw.
     expect(byKey.get('conversation/g-3')?.avatarUserId).toBeUndefined();
     index.discard();

@@ -26,11 +26,17 @@ export interface ConfirmOptions {
   requireText?: string;
 }
 
+/**
+ * How a confirmation ended, as a TYPE: `replaced` is a dialog another one overwrote before the
+ * person could answer it - never a "no", so a caller that counts refusals must tell it apart.
+ */
+export type ConfirmAnswer = 'confirmed' | 'cancelled' | 'replaced';
+
 interface PendingConfirm extends Required<Omit<ConfirmOptions, 'requireText'>> {
   message: string;
   /** `null` when no typed confirmation is required - see {@link ConfirmOptions.requireText}. */
   requireText: string | null;
-  resolve: (confirmed: boolean) => void;
+  resolve: (answer: ConfirmAnswer) => void;
 }
 
 let _pending = $state<PendingConfirm | null>(null);
@@ -47,6 +53,14 @@ export const confirmStore = {
  * Returns `true` if confirmed, `false` if cancelled or dismissed.
  */
 export function showConfirm(message: string, opts: ConfirmOptions = {}): Promise<boolean> {
+  return showConfirmAnswer(message, opts).then((answer) => answer === 'confirmed');
+}
+
+/** Like {@link showConfirm}, but says HOW it ended: confirmed, cancelled, or replaced unseen. */
+export function showConfirmAnswer(
+  message: string,
+  opts: ConfirmOptions = {}
+): Promise<ConfirmAnswer> {
   return new Promise((resolve) => {
     // ONE SLOT, SO THE OUTGOING DIALOG IS ANSWERED RATHER THAN DROPPED. Opening a second
     // confirmation used to overwrite the first one's record without resolving it: the dialog
@@ -59,7 +73,7 @@ export function showConfirm(message: string, opts: ConfirmOptions = {}): Promise
       console.warn(
         '[confirm] a pending dialog was replaced before it was answered - resolving it as cancelled'
       );
-      _pending.resolve(false);
+      _pending.resolve('replaced');
     }
     _pending = {
       message,
@@ -74,6 +88,6 @@ export function showConfirm(message: string, opts: ConfirmOptions = {}): Promise
 
 /** Called by ConfirmDialog to resolve the pending promise and clear state. */
 export function resolveConfirm(confirmed: boolean): void {
-  _pending?.resolve(confirmed);
+  _pending?.resolve(confirmed ? 'confirmed' : 'cancelled');
   _pending = null;
 }

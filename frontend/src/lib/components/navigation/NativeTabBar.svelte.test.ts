@@ -523,9 +523,44 @@ describe('NativeTabBar', () => {
     }
   });
 
-  it('reserves the space the plugin measures, not the web bar’s --bottom-nav-height', async () => {
+  it('reserves the space the plugin measures, exactly', async () => {
     await mountBar({ visible: true });
     expect(document.documentElement.style.getPropertyValue('--bottom-nav-reserve')).toBe('83px');
+  });
+
+  it('a short first measure is re-taken when the safe area settles, and every consumer ends on the settled number', async () => {
+    const { currentNativeTabBarInset } = await import('$lib/navigation/nativeTabBarState.svelte');
+    const callbacks: Array<() => void> = [];
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: () => void) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      // Read before UIKit applied the home-indicator inset: 49 instead of 83.
+      plugin.getTabBarInsets.mockResolvedValue({ bottom: 49 });
+      await mountBar({ visible: true });
+      const reserve = () => document.documentElement.style.getPropertyValue('--bottom-nav-reserve');
+      expect(reserve()).toBe('49px');
+      expect(currentNativeTabBarInset()).toBe(49);
+
+      // The inset settles: the probe's box changes, the bar is measured again.
+      plugin.getTabBarInsets.mockResolvedValue({ bottom: 83 });
+      callbacks.forEach((cb) => cb());
+      for (let i = 0; i < 4; i++) {
+        await tick();
+        await Promise.resolve();
+      }
+      expect(reserve()).toBe('83px');
+      expect(nativeTabBar.inset).toBe(83);
+      expect(currentNativeTabBarInset()).toBe(83);
+    } finally {
+      globalThis.ResizeObserver = original;
+    }
   });
 
   it('publishes the band as state too, so a floating panel ends above the bar (iPhone 12, 2026-11-16)', async () => {
