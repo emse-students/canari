@@ -173,6 +173,32 @@ describe('MailSession.signIn', () => {
     expect(await held.s.eligibility()).toBe('eligible');
   });
 
+  it('a remembered mailbox counts as a known address: eligible with no claim, resume owed until decided (owner, 2026-12-08)', async () => {
+    await rememberMailPassword(USER, KEY, { account: ADDRESS, password: GOOD });
+    const { s, states } = session(mailbox(), { address: null });
+    expect(await s.eligibility()).toBe('eligible');
+    // Signed out with a password remembered: the resume is owed, so no screen draws the form.
+    expect(s.resumeOwed).toBe(true);
+    await expect(s.resume()).resolves.toBe(true);
+    expect(s.resumeOwed).toBe(false);
+    expect(states.at(-1)).toBe('ready');
+  });
+
+  it('nothing remembered: unknown stays unknown and no resume is owed (the form may be drawn)', async () => {
+    const { s } = session(mailbox(), { address: null });
+    expect(await s.eligibility()).toBe('unknown');
+    expect(s.resumeOwed).toBe(false);
+  });
+
+  it('a refused remembered password ends the owed resume: it is forgotten and the form may show', async () => {
+    await rememberMailPassword(USER, KEY, { account: ADDRESS, password: 'stale-password' });
+    const { s } = session(mailbox());
+    expect(s.resumeOwed).toBe(true);
+    await expect(s.resume()).rejects.toMatchObject({ kind: 'bad_credentials' });
+    expect(s.resumeOwed).toBe(false);
+    expect(s.state.kind).toBe('needs_password');
+  });
+
   it('types a wrong password as bad_credentials, and keeps nothing', async () => {
     const server = mailbox();
     const { s } = session(server);

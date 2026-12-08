@@ -164,6 +164,19 @@ export class MailSession {
   }
 
   /**
+   * Whether a resume from the remembered password is owed or in flight: the session is still
+   * signed out and a password is remembered. It ends in `ready`, or in a state that names why not
+   * (`needs_password` when refused, which forgets it) - so the screen never draws the sign-in form
+   * while this holds (typed state, no timer; owner, 2026-12-08).
+   */
+  get resumeOwed(): boolean {
+    return (
+      this.current.kind === 'signed_out' &&
+      hasRememberedMailPassword(this.context.userId, this.store)
+    );
+  }
+
+  /**
    * D1 for the signed-in Canari account, from its own address ({@link MailContext.mailAddress}):
    * `unknown` when the identity carries none. What the tab is shown on, before any mail sign-in.
    */
@@ -172,7 +185,11 @@ export class MailSession {
     let verdict: MailEligibility;
     if (address !== null) verdict = mailClassOf(address) !== null ? 'eligible' : 'not_eligible';
     // "Never" is a fact the sign-in stored, not the absence of an address: only it hides the tab.
-    else verdict = (await this.context.noSchoolAddress()) ? 'not_eligible' : 'unknown';
+    else if (await this.context.noSchoolAddress()) verdict = 'not_eligible';
+    // A mailbox remembered on this device IS a known address: the member signed in to it, and the
+    // renewal checks its domain (owner, 2026-12-08: a reload never loses the tab).
+    else
+      verdict = hasRememberedMailPassword(this.context.userId, this.store) ? 'eligible' : 'unknown';
     Log.d('MAIL', `eligibility from the account's own address: ${verdict}`);
     return verdict;
   }

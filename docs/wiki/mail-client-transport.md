@@ -1011,8 +1011,14 @@ passe" (ticked by default, on every platform - D6), the button, and ONE muted li
   reads whether a sealed entry EXISTS (`hasRememberedMailPassword`, no key needed), so an account with
   nothing remembered stays signed out (or is asked `not_remembered`) and never reads
   `device_locked`, a lock that would hide nothing.
-- **A remembered mailbox from before 2026-12-08 still resumes** (`openTabOf` warms up on `unknown` too,
-  and D1 then follows the READY session), so such a member keeps the tab; a new one cannot type one.
+- **A remembered mailbox is a known address, and a reload never draws the form** (owner, 2026-12-08,
+  web 1.9.1: the form flashed for ~2.4 s, then the session renewed by itself). `MailSession.eligibility()`
+  answers `eligible` when a sealed password is remembered, whatever the claim; and
+  `MailSession.resumeOwed` (signed out AND a password remembered, typed, no timer) makes `MailScreen`
+  draw a neutral loading panel - or the typed error with "Réessayer" when the warm-up failed with no
+  device copy - instead of `MailSignIn`. It ends in `ready`, or in `needs_password` when the password
+  is refused (which forgets it): only then is the form drawn. Test: `MailScreen.reload.svelte.test.ts`.
+  Such a member (a remembered mailbox from before 2026-12-08) keeps the tab; a new one cannot type one.
 
 #### The activation card (owner, 2026-12-08)
 

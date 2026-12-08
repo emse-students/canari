@@ -619,6 +619,18 @@
     >
       <Button variant="link" onclick={() => (signInAsked = true)}>{m.mail_signin_again()}</Button>
     </MailStatePanel>
+  {:else if session.kind === 'signed_out' && client.session.resumeOwed}
+    <!-- A reload with a remembered password: the resume decides, the form never flashes. -->
+    {#if store.error}
+      <MailStatePanel
+        Icon={Wrench}
+        tone="error"
+        title={mailErrorText(store.error.kind)}
+        onRetry={() => void client.warmUp()}
+      />
+    {:else}
+      <MailStatePanel Icon={Mail} title={m.mail_loading()} />
+    {/if}
   {:else if addressRead}
     <MailSignIn
       {address}
