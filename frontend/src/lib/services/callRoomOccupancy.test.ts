@@ -72,6 +72,17 @@ describe('CallRoomOccupancy - the room as the relay says it', () => {
     expect(room.count).toBe(1);
   });
 
+  it('a Cloudflare roster read restates the count, and leaves the answer of the join alone', () => {
+    const room = new CallRoomOccupancy();
+    room.joined(0);
+    room.restated(2);
+    expect(room.count).toBe(2);
+    expect(room.leavesEmpty).toBe(false);
+    expect(room.statedAtJoin).toBe(0);
+    room.restated(0);
+    expect(room.leavesEmpty).toBe(true);
+  });
+
   it('reset leaves nothing seated', () => {
     const room = new CallRoomOccupancy();
     room.joined(0);
