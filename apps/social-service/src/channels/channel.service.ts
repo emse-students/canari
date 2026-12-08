@@ -6741,7 +6741,9 @@ export class ChannelService implements OnApplicationBootstrap {
    * `lastId` (2026-12-08) is the ID of that same newest visible row, nothing else of it (charter,
    * principle 1). It lets a device PROVE a stored copy of the salon's last page still holds the
    * current last message before drawing it as a preview: a hard-deleted row is gone from the server,
-   * so the id the next answer names is another one and the copy's stale row is never shown.
+   * so the id the next answer names is another one and the copy's stale row is never shown. It is
+   * named ONLY when no silent row (an edit or a reaction: the server cannot tell them apart) is
+   * newer than that row, so an edited message is never proven current by its pre-edit copy.
    *
    * @returns `asOf`, the server clock the counts were taken at, `counts` keyed by channel id,
    *          absent when the count is zero, `muted`, the readable salons at level `none`, and
@@ -6816,9 +6818,13 @@ export class ChannelService implements OnApplicationBootstrap {
     for (const r of rows) counts[r.channelId] = Number(r.n);
     // ONE index probe per salon (migration 079's (channelId, createdAt) index, newest first, LIMIT 1):
     // the newest visible row's time, whole milliseconds like the count's own comparison.
-    const lastRows: { channelId: string; at: string | number; messageId: string }[] =
+    const lastRows: { channelId: string; at: string | number; messageId: string; tipId: string }[] =
       await this.messageRepo.query(
-        `SELECT ch.id AS "channelId", floor(extract(epoch from l."createdAt") * 1000)::bigint AS at, l.id AS "messageId"
+        `SELECT ch.id AS "channelId", floor(extract(epoch from l."createdAt") * 1000)::bigint AS at, l.id AS "messageId",
+               -- The newest row of ANY kind: a silent row (an edit, a reaction) is newer than the row it
+               -- names, and the server cannot tell an edit from a reaction (opaque frames).
+               (SELECT t.id FROM channel_messages t WHERE t."channelId" = ch.id
+                 ORDER BY t."createdAt" DESC, t.id DESC LIMIT 1) AS "tipId"
          FROM channel_members cm
          JOIN channels ch ON ch."workspaceId" = cm."workspaceId" AND ch.id = ANY($2::uuid[])
         CROSS JOIN LATERAL (
@@ -6839,7 +6845,9 @@ export class ChannelService implements OnApplicationBootstrap {
       const at = Number(r.at);
       if (Number.isFinite(at) && at > 0) {
         lastAt[r.channelId] = at;
-        if (r.messageId) lastId[r.channelId] = r.messageId;
+        // NAMED ONLY WHEN IT IS ALSO THE NEWEST ROW OF ANY KIND: a silent row after it may be an
+        // edit, and the device's stored copy would hold the text from before.
+        if (r.messageId && r.messageId === r.tipId) lastId[r.channelId] = r.messageId;
       }
     }
     this.logger.debug(

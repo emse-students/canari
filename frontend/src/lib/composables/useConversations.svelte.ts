@@ -148,7 +148,11 @@ import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { nextEchoMessages } from '$lib/utils/chat/salonEcho';
 import { clearUnsentSalonTexts } from '$lib/utils/chat/salonUnsent';
 import { conversationBeingRead } from '$lib/utils/chat/arrivalRuntime';
-import { noteSalonOpened, reconcileSalonUnreadFromServer } from '$lib/utils/chat/salonUnread';
+import {
+  noteSalonOpened,
+  reconcileSalonUnreadFromServer,
+  withdrawAllSalonLastMessageProofs,
+} from '$lib/utils/chat/salonUnread';
 import {
   flushSalonReadMarks,
   forgetDmReadMark,
@@ -441,7 +445,13 @@ export function useConversations() {
    */
   async function noteLiveStreamTransition(connected: boolean, ctx: ConversationContext) {
     invalidateChannelHistoryCache();
-    if (!connected) return;
+    if (!connected) {
+      // A delete or an edit made while the stream is down reaches this device by no path, and a
+      // stored copy would stay drawn over it: nothing is proven again until the answer that follows
+      // the return (below). Deterministic, no timer.
+      withdrawAllSalonLastMessageProofs(conversations);
+      return;
+    }
     // WHAT ARRIVED WHILE THE SOCKET WAS DOWN reached no salon row and so raised no badge. The server
     // counted it against the reader's marks; ask before anything else, for every salon.
     const { channelService } = await import('$lib/services/ChannelService');

@@ -13,6 +13,8 @@ import {
   noteUncountedSalonArrival,
   applySalonLastActivity,
   applySalonLastMessageIds,
+  withdrawAllSalonLastMessageProofs,
+  withdrawSalonLastMessageProof,
   parseSalonUnreadAnswer,
   reconcileSalonUnread,
   reconcileSalonUnreadFromServer,
@@ -674,5 +676,66 @@ describe('applySalonLastMessageIds', () => {
     const map = new Map([[SALON, convo({ serverLastMessageId: 'm1' })]]);
     expect(applySalonLastMessageIds(map, undefined)).toEqual([]);
     expect(map.get(SALON)?.serverLastMessageId).toBe('m1');
+  });
+});
+
+/** 2026-12-08: a live delete or edit, or a lost stream, withdraws the proof - and no stale answer restores it. */
+describe('the proof of a salon last message is withdrawn', () => {
+  const RAW = 'aaaaaaaa-0000-0000-0000-000000000001';
+  const run = (map: Map<string, Conversation>, fetchCounts: () => Promise<unknown>) =>
+    reconcileSalonUnreadFromServer({
+      conversations: map,
+      selectedId: null,
+      userId: ME,
+      reason: 'test',
+      log: () => {},
+      fetchCounts,
+    });
+
+  beforeEach(() => resetSalonUnread());
+
+  it('only for the row it names, and a removal leaves the ledger of pages alone', () => {
+    const map = new Map([[SALON, convo({ serverLastMessageId: 'm1' })]]);
+    expect(withdrawSalonLastMessageProof(map, SALON, 'other', 'removed')).toBe(false);
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m1');
+    expect(withdrawSalonLastMessageProof(map, SALON, 'm1', 'removed')).toBe(true);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+  });
+
+  it('survives an answer in flight: counted before a live delete, applied after it', async () => {
+    const map = new Map([[SALON, convo()]]);
+    await run(map, async () => {
+      // The delete lands while the request is on the wire (the same two calls the live path makes).
+      noteSalonRowRemoved('m1');
+      withdrawSalonLastMessageProof(map, SALON, 'm1', 'removed');
+      return { asOf: 1, counts: {}, lastAt: { [RAW]: 5000 }, lastId: { [RAW]: 'm1' } };
+    });
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+    expect(map.get(SALON)?.serverLastMessageAt).toBe(5000);
+  });
+
+  it('survives an answer in flight: counted before a live edit, applied after it', async () => {
+    const map = new Map([[SALON, convo()]]);
+    await run(map, async () => {
+      withdrawSalonLastMessageProof(map, SALON, 'm1', 'edited');
+      return { asOf: 1, counts: {}, lastId: { [RAW]: 'm1' } };
+    });
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+    // A later answer naming ANOTHER row proves that one as usual.
+    await run(map, async () => ({ asOf: 2, counts: {}, lastId: { [RAW]: 'm2' } }));
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m2');
+  });
+
+  it('for every salon at once when the stream is lost, until the next answer proves one again', async () => {
+    const map = new Map([
+      [SALON, convo({ serverLastMessageId: 'm7' })],
+      [OTHER, convo({ id: OTHER, serverLastMessageId: 'm9' })],
+      ['plain', convo({ id: 'plain' })],
+    ]);
+    expect(withdrawAllSalonLastMessageProofs(map)).toBe(2);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+    expect(map.get(OTHER)?.serverLastMessageId).toBeUndefined();
+    await run(map, async () => ({ asOf: 3, counts: {}, lastId: { [RAW]: 'm7' } }));
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m7');
   });
 });

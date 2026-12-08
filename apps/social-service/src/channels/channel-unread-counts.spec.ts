@@ -25,7 +25,7 @@ describe('ChannelService - unread counts', () => {
     channels: object[],
     rows: { channelId: string; n: string }[],
     members: object[] = [member],
-    lastRows: { channelId: string; at: string; messageId?: string }[] = []
+    lastRows: { channelId: string; at: string; messageId?: string; tipId?: string }[] = []
   ) {
     const memberRepo = { find: jest.fn().mockResolvedValue(members) };
     const channelRepo = { find: jest.fn().mockResolvedValue(channels) };
@@ -141,6 +141,22 @@ describe('ChannelService - unread counts', () => {
   });
 
   // 2026-12-05: the home card orders salons by their newest visible row, which the device does not hold.
+  // 2026-12-08: an edit is a silent row the server cannot recognise, so a visible row followed by ANY
+  // silent row is not proven current: its pre-edit copy on a device must not be drawn.
+  it('names no `lastId` for a salon whose newest row of any kind is not its newest visible row', async () => {
+    const { service } = makeService(
+      [{ id: 'busy', workspaceId: 'ws', isPrivate: false, allowedUsers: [] }],
+      [],
+      [member],
+      [{ channelId: 'busy', at: '1790000000000', messageId: 'msg-9', tipId: 'edit-10' }]
+    );
+
+    const answer = await service.listUnreadCounts(ME);
+
+    expect(answer.lastAt).toEqual({ busy: 1790000000000 });
+    expect(answer.lastId).toEqual({});
+  });
+
   it('names the newest visible row time of each countable salon in `lastAt`, never a muted one', async () => {
     const channels = [
       { id: 'busy', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
@@ -150,7 +166,7 @@ describe('ChannelService - unread counts', () => {
       channels,
       [],
       [{ ...member, notifLevels: { quiet: 'none' } }],
-      [{ channelId: 'busy', at: '1790000000000', messageId: 'msg-9' }]
+      [{ channelId: 'busy', at: '1790000000000', messageId: 'msg-9', tipId: 'msg-9' }]
     );
 
     const answer = await service.listUnreadCounts(ME);
@@ -163,6 +179,8 @@ describe('ChannelService - unread counts', () => {
     expect(sql).toMatch(/m\.silent = false/);
     expect(sql).toMatch(/LIMIT 1/);
     expect(sql).toMatch(/ORDER BY m."createdAt" DESC, m.id DESC/);
+    // The newest row of ANY kind is probed too, to tell whether a silent row follows the visible one.
+    expect(sql).toMatch(/AS "tipId"/);
     // The caller's membership is joined again, so the ids alone never decide who may be named.
     expect(sql).toMatch(/WHERE cm\."userId" = \$1/);
     expect(params[0]).toBe(ME);

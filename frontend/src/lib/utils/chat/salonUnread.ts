@@ -112,6 +112,7 @@ export function resetSalonUnread(): void {
   levelNotedAtTick.clear();
   replaceMuted([]);
   lastAppliedAsOf = 0;
+  editedLastIds.clear();
 }
 
 /** True when the member muted this salon (`channel_<uuid>` or the raw id): its arrivals raise no badge. */
@@ -207,6 +208,64 @@ export function applySalonLastActivity<C extends { serverLastMessageAt?: number 
 }
 
 /**
+ * The salon rows edited live this session: an answer counted before the edit still names the row as
+ * current, and its stored copy holds the text from before. Same shape as the removals ledger, kept
+ * apart because an edit is NOT a removal (pages in hand must keep the row). Bounded by the edits one
+ * session sees; cleared with the session.
+ */
+const editedLastIds = new Set<string>();
+
+/**
+ * Withdraws the proof of a salon's last message because that message just changed live: it was
+ * removed (`removed`) or edited, so a stored copy can no longer stand for it. Clears
+ * `serverLastMessageId` only when it names `messageId`; an edit is also noted so a stale answer
+ * cannot re-apply the id.
+ *
+ * @returns whether the proof was withdrawn.
+ */
+export function withdrawSalonLastMessageProof<C extends { serverLastMessageId?: string }>(
+  conversations: Map<string, C>,
+  key: string,
+  messageId: string,
+  why: 'removed' | 'edited'
+): boolean {
+  if (why === 'edited' && messageId) editedLastIds.add(messageId);
+  const convo = conversations.get(key);
+  if (
+    !convo ||
+    convo.serverLastMessageId === undefined ||
+    convo.serverLastMessageId !== messageId
+  ) {
+    return false;
+  }
+  const { serverLastMessageId: _gone, ...rest } = convo;
+  conversations.set(key, rest as C);
+  Log.d('UNREAD', `salon ${key.slice(0, 16)} last-message proof withdrawn: row ${why}`);
+  return true;
+}
+
+/**
+ * Withdraws EVERY salon's proof of its last message: the live stream is down, so a delete or an edit
+ * made meanwhile reaches this device by no path. Nothing is proven again until the next answer
+ * (`reconcileSalonUnreadFromServer`, run when the stream returns) - no timer.
+ *
+ * @returns how many salons lost their proof.
+ */
+export function withdrawAllSalonLastMessageProofs<C extends { serverLastMessageId?: string }>(
+  conversations: Map<string, C>
+): number {
+  let n = 0;
+  for (const [key, convo] of conversations.entries()) {
+    if (!isSalonKey(key) || convo.serverLastMessageId === undefined) continue;
+    const { serverLastMessageId: _gone, ...rest } = convo;
+    conversations.set(key, rest as C);
+    n++;
+  }
+  if (n > 0) Log.d('UNREAD', `live stream lost: ${n} salon last-message proof(s) withdrawn`);
+  return n;
+}
+
+/**
  * Applies the server's newest-row ids (`lastId`) to the salon conversations: the proof the home card
  * needs before it draws a stored row as a preview. A salon the answer does not name has no proven
  * last message (an empty salon, or an older server), so its id is CLEARED. An id this session saw
@@ -223,7 +282,10 @@ export function applySalonLastMessageIds<C extends { serverLastMessageId?: strin
   for (const [key, convo] of conversations.entries()) {
     if (!isSalonKey(key)) continue;
     const proposed = lastId[key.replace(/^channel_/, '').toLowerCase()];
-    const next = proposed && !wasSalonRowRemoved(proposed) ? proposed : undefined;
+    const next =
+      proposed && !wasSalonRowRemoved(proposed) && !editedLastIds.has(proposed)
+        ? proposed
+        : undefined;
     if (next === convo.serverLastMessageId) continue;
     const { serverLastMessageId: _old, ...rest } = convo;
     conversations.set(key, (next ? { ...rest, serverLastMessageId: next } : rest) as C);

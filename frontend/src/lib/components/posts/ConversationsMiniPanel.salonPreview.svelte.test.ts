@@ -127,12 +127,15 @@ it('shows the stored row proven to be the last, and no line for a salon with non
 
 it('hides the line at once when the salon last id moves to another row (newer or deleted last)', async () => {
   await mountAndShow();
+  // The stored copy was read once and is still in hand: only the live proof hides the line.
+  expect(getMessagesPage.mock.calls.filter(([id]) => id === STORED)).toHaveLength(1);
   const current = map().get(STORED)!;
   map().set(STORED, { ...current, serverLastMessageId: 'm-newer' });
   await vi.waitFor(async () => {
     await tick();
     expect(tile(STORED).textContent).not.toContain('see you at the stand');
   });
+  expect(getMessagesPage.mock.calls.filter(([id]) => id === STORED)).toHaveLength(1);
 });
 
 it('hides the line when a live delete clears the last id, and shows it again when proven', async () => {
