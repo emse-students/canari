@@ -49,6 +49,7 @@
   import MailFolderList from './MailFolderList.svelte';
   import MailList from './MailList.svelte';
   import MailShortcutHelp from './MailShortcutHelp.svelte';
+  import MailNotifPrompt from './MailNotifPrompt.svelte';
   import MailSignIn from './MailSignIn.svelte';
   import MailStatePanel from './MailStatePanel.svelte';
   import MailThread from './MailThread.svelte';
@@ -59,6 +60,7 @@
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
+  import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import { emptyConfirmText } from '$lib/mail/mailEmpty';
@@ -159,6 +161,9 @@
         break;
     }
   }
+
+  // The open Mail tab: the live list follows the watch while this is mounted.
+  onMount(() => markMailScreenOpen());
 
   onMount(() => {
     void client.outbox.refresh();
@@ -760,6 +765,9 @@
         {m.mail_outbox_discard()}
       </Button>
     </div>
+  {/if}
+  {#if session.kind === 'ready'}
+    <MailNotifPrompt userId={client.userId} remembered={session.remembered} />
   {/if}
   {#each heldItems as item (item.slot)}
     {@const hold = item.held!}

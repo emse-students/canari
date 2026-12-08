@@ -750,6 +750,43 @@ export class MailStore {
     await this.refreshFolders();
   }
 
+  /** The change refresh in flight, and whether another change arrived while it ran. */
+  private changeRefresh: Promise<void> | null = null;
+  private changeAgain = false;
+
+  /**
+   * THE LIVE LIST: the watch saw the mailbox change (a new mail, a flag, a deletion), so the listed
+   * rows are read again from the server in one search and the folder counts (the unread badge) with
+   * them. New mail lands at the top, a deleted one vanishes. Changes that arrive while a refresh runs
+   * collapse into ONE more refresh after it, so a burst never stacks requests and the last change is
+   * never missed. Does nothing for a mailbox not open, or one drawn from the device copy.
+   */
+  refreshAfterChange(): Promise<void> {
+    if (this.sessionState.kind !== 'ready' || !this.opened || this.offline) {
+      Log.d('MAIL-STORE', 'a mailbox change arrived with no open list - nothing refreshed');
+      return Promise.resolve();
+    }
+    if (this.changeRefresh) {
+      Log.d('MAIL-STORE', 'a mailbox change arrived during a refresh - one more follows');
+      this.changeAgain = true;
+      return this.changeRefresh;
+    }
+    const run = (async () => {
+      try {
+        do {
+          this.changeAgain = false;
+          Log.d('MAIL-STORE', 'the mailbox changed - the list and the counts are read again');
+          await this.reloadListed(true);
+          await this.refreshFolders();
+        } while (this.changeAgain);
+      } finally {
+        this.changeRefresh = null;
+      }
+    })();
+    this.changeRefresh = run;
+    return run;
+  }
+
   /**
    * "Archiver": moves `ids` (the selection by default) to the archive folder, created at the root on
    * first use when the mailbox has none ({@link ARCHIVE_FOLDER_NAME}). Rethrows the typed failure,
@@ -787,8 +824,13 @@ export class MailStore {
     }
   }
 
-  /** Re-reads every row listed so far from the server, in one search (the counts are its to say). */
-  private async reloadListed(): Promise<void> {
+  /**
+   * Re-reads every row listed so far from the server, in one search (the counts are its to say). A
+   * success clears a stale `error` and prunes `selected` to the ids still listed (a row deleted
+   * elsewhere). `background` is a live refresh no user asked for: its failure is a transport failure,
+   * not an answer, so it is logged and the good list stays, with no alert under it.
+   */
+  private async reloadListed(background = false): Promise<void> {
     const generation = this.generation;
     try {
       const page = await this.api.conversations({
@@ -801,10 +843,22 @@ export class MailStore {
       this.conversations = page.items;
       this.hasMore = page.hasMore;
       this.keepListCopy();
+      this.error = null;
+      const listed = page.items.map((c) => c.id);
+      const kept = this.selected.filter((id) => listed.includes(id));
+      if (kept.length !== this.selected.length) {
+        Log.d('MAIL-STORE', `${this.selected.length - kept.length} selected row(s) left the list`);
+        this.selected = kept;
+      }
     } catch (err) {
       if (generation !== this.generation) return;
-      this.error = classifyMailFailure(err);
-      Log.w('MAIL-STORE', `the list did not reload (${this.error.kind})`);
+      const failure = classifyMailFailure(err);
+      if (background) {
+        Log.w('MAIL-STORE', `the live refresh failed (${failure.kind}) - the list stays as it is`);
+        return;
+      }
+      this.error = failure;
+      Log.w('MAIL-STORE', `the list did not reload (${failure.kind})`);
     }
   }
 
