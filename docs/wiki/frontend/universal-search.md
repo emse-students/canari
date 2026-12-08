@@ -121,22 +121,38 @@ app draws ("X a ajouté Y"), not a media without a caption. Salons are not store
 ([community-open-budget](community-open-budget.md)), so a salon is found by its name in Communautés,
 and its history by the in-conversation search.
 
-**Built by reading the store through its own decrypting reads** (`IStorage.getMessages`), one
-conversation at a time, most recent first, yielding to the main thread between conversations
-(`yieldToMainThread`). Inside one conversation the read is one `SELECT` and one awaited AES-GCM
-decrypt per row, so even a single conversation of 50,000 messages never holds the main thread for
-one long frame. The result lives in MEMORY ONLY - see [why not on disk](#why-in-memory-and-not-on-disk-the-evidence).
+**Newest first, in bounded batches, on demand (owner, 2026-12-08: *"Il pourrait ne charger que les
+résultats récents, et afficher au fur et à mesure si nécessaire."*).** Measured on production web
+(desktop, 175 conversations, 7,669 messages), the first full read took 1.57 s and the first query
+fired 2.8 s after the feed mounted: the whole store was read before the history of any conversation
+could answer. The index now reads the store through `IStorage.getMessagesPage` (the newest rows of a
+conversation first, each with its page key), conversations ordered by most recent activity, and a
+BATCH is pages read until `BATCH_MESSAGES` (400) messages are held. A conversation of 50,000
+messages therefore gives its newest `PAGE_MESSAGES` (200) before anything else is asked of it, and
+cannot hold the first results behind its history. Nothing is read until a search asks: the warm-up
+at open reads ONE batch.
 
-**It answers while it fills** (review of 2026-11-27; it used to make Discussions wait for the
-first pass, names included). The Discussions provider NEVER awaits the index: the conversation names
-answer at once, the index answers what it holds now, and the answer carries `partial: true` while
-the index is `filling` (no pass yet, a pass under way, or a write not read yet). The page then draws
-"Lecture des messages de l'appareil..." under the rows instead of "Aucun résultat", and never says
-"nothing found" for a partial section. The index tells the search again after 1, 2, 4, 8...
-conversations read and once its passes end, so a store of N conversations costs O(log N) re-runs of
-the section, with no clock. An answer given while the index was filling is owed that last word even
-when the pass changed nothing (`answeredWhileFilling`), and an answer given once it is full is owed
-none - which is what keeps the re-run from looping.
+**Streaming, stable, and stopped by a proof.** The Discussions provider never awaits the index: the
+names answer at once and the index answers what it holds. After each batch the index tells the
+search (`onStoreChanged`), which asks the provider again, and the provider decides:
+
+- the section holds fewer hits than it shows AND something is unread: read the next batch (`partial`,
+  the line "Lecture des messages de l'appareil...");
+- the section is full and something is unread: the scan RESTS (`more`), and "Afficher plus" asks a
+  larger limit, which resumes it;
+- nothing is left unread (`index.exhausted`: the queue is empty, no conversation is mid-read, no
+  write pending): `complete`, drawn as "Tous les messages de l'appareil ont été cherchés.".
+
+No clock decides any of it: the stop is either enough hits or nothing left. Rows carry the `rank` of
+the page they were read in and a search sorts by `rank`, then recency, so a later batch APPENDS in
+place and never reshuffles what is drawn. Every batch logs `[SEARCH] local index batch: ...` (pages,
+messages, failures, conversations left, messages held, ms). Scrolling to the end of the section does
+not resume the scan yet; "Afficher plus" does. The sidebar filter (limit 50) uses the same provider
+and stops at 50 hits or when everything is searched.
+
+**Time to first result.** Owed to a reading on dev with a seeded account: the production trace above
+is the "before" (1.57 s of reading, then the query); the "after" is one batch of at most 400
+messages. The numbers go here when taken.
 
 **Kept true without a clock, at the cost of the rows written.** Every message write of the store
 crosses one seam, `observeMessageWrites` (`db/messageWrites.ts`), a proxy that `getStorage` puts
@@ -145,15 +161,14 @@ conversations AND the message ids it touches (`{ conversationId, ids }`; `ids: '
 conversation's rows are all dropped; `'all'` for a clear, a retention sweep or a re-seal); every other
 `IStorage` member is listed in `NOT_A_MESSAGE_WRITE`, and `messageWrites.test.ts` parses the
 interface and fails on a member in neither list, so a new write cannot bypass the index unseen. A
-write starts the pass that reads it, and that pass re-reads ONLY the rows named
+write applies its own rows without reading any page, by re-reading ONLY the rows named
 (`IStorage.getMessagesByIds`): an id the store no longer answers was deleted or moved away and is
 forgotten, so **a message deleted or retracted after it was indexed is never shown**. Before this, a
 write re-read its whole conversation: one new message in a 50,000-message group cost the whole
 group's decrypt again, at every message, for as long as the search stayed open. A write landing
-during a pass is read by the next one; the passes loop until one meets no new write - work
-proportional to the writes. A conversation whose read FAILS is searched by none of its messages (not
-by rows a write may have deleted meanwhile), logged, and re-read by the next pass a write starts; it
-does not keep the index "filling", so a failing conversation cannot loop the passes.
+during a batch is read by the next run - work proportional to the writes. A conversation whose read FAILS is searched by none of its messages (not
+by rows a write may have deleted meanwhile), logged, and requeued for the next batch; it does not
+keep the index unfinished forever, so a failing conversation cannot loop the batches.
 
 **Retention.** `deleteOldMessages` names no rows, so it answers `'all'` and the next pass reads the
 store again from scratch: correct, and paid once per sweep while a search is open. The device's
@@ -312,6 +327,31 @@ that is neither `/chat` nor `/communities` (`clearMessageJumpWhenLeavingChat`, `
 sign-out (`endSessionImpl`). The paging loop stops when the open conversation changes under it. The two
 search routes cap the words (200 characters) and the offset (1000): `posts.controller.search-routes.spec.ts`
 reaches them over real HTTP, `comment-search.integration.spec.ts` proves the audience on PostgreSQL.
+
+## From a message hit to a settled conversation (owner trace, production web, 2026-12-08)
+
+One trace, click to `[CHAT_VIEW] entry settled`, took about 6.2 s: 1.15 s to `[OPEN]`, 1.6 s more to
+the `backToOrigin` arrival, a window widened in four steps (`56 -> 46 -> 36 -> 26 -> 16`), the stored
+page drawn at +11.6 s, then a 1.2 s presence call and the MLS ingest before `settled`. What this
+change settled, and what it did not:
+
+- **The index was the first cost.** The old index read all 175 conversations (1.57 s of decrypting on
+  the main thread) while the feed was still mounting, and discarded them 0.6 s after the click. The
+  newest-first batches above bound that work; see [the local message index](#the-local-message-index).
+- **The live list was read twice, 70 ms apart.** The mount read and the first on-screen report of
+  the card both read; `LiveFeedCard` now skips an entry read when a read started less than a second
+  earlier (`ENTRY_FRESH_MS`; wrong costs one request, never a wrong card). Test: "the first watch
+  right behind the mount read adds no second read".
+- **The four widen steps are deliberate**, not a bug: the window start is an INDEX, so its numbers
+  fall as rows are added above the tail, ten groups per task so no task of the entry exceeds what a
+  Mi 9T mounts in about 45 ms ([chat](modules/chat.md)). The log now says how many groups each step
+  adds. One step on desktop only would be a device switch with nothing measured behind it.
+- **Not measured, so not changed:** the 1.15 s click-to-`[OPEN]` and 1.6 s to `backToOrigin` (the
+  trace shows the time, not what runs inside it), the four single-id `forms/summaries` batches (the
+  batcher coalesces cards drawn in ONE synchronous turn, so singles mean the cards mounted in
+  separate turns; the cause is not yet named), whether the stored page can be the first paint, and
+  what `settled` waits for. These need a profile of the click on a seeded dev account; they are owed
+  to a reading, with the trace above as the baseline.
 
 ## What is left
 

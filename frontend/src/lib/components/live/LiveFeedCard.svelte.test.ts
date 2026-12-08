@@ -275,6 +275,16 @@ describe('LiveFeedCard', () => {
     expect(load).toHaveBeenCalledTimes(6);
   });
 
+  it('the first watch right behind the mount read adds no second read (owner, 2026-12-08)', async () => {
+    vi.useFakeTimers();
+    const { load, onScreen } = render([{ kind: 'answered', lives: [item('l1', 'u1')] }], 15_000);
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    onScreen(true);
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it('a live that STARTS while no card is drawn appears with no relaunch (alpha.6 oddity b)', async () => {
     vi.useFakeTimers();
     const { load, onScreen } = render(
@@ -289,6 +299,8 @@ describe('LiveFeedCard', () => {
     expect(document.querySelector('[data-live-feed-card]')).toBeNull();
     // The anchor exists with nothing on air: it is what the observer watches.
     expect(document.querySelector('[data-live-feed-anchor]')).not.toBeNull();
+    // The place is watched a while after the mount read, so the entry read is owed.
+    await vi.advanceTimersByTimeAsync(2_000);
     onScreen(true);
     await settle();
     await vi.advanceTimersByTimeAsync(15_000);
@@ -324,6 +336,7 @@ describe('LiveFeedCard', () => {
     vi.useFakeTimers();
     const { load, onScreen } = render([{ kind: 'answered', lives: [item('l1', 'u1')] }]);
     await settle();
+    await vi.advanceTimersByTimeAsync(2_000);
     onScreen(true);
     await settle();
     await vi.advanceTimersByTimeAsync(120_000);

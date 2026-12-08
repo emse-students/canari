@@ -439,7 +439,13 @@
           </p>
         {/if}
 
-        {#if search.focus === null && (state.total > state.hits.length || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
+        {#if id === 'discussions' && state.complete && !state.partial && state.hits.length > 0}
+          <p class="text-text-muted px-2 py-1 text-xs" data-search-complete>
+            {m.search_discussions_all_read()}
+          </p>
+        {/if}
+
+        {#if search.focus === null && (state.total > state.hits.length || state.more || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
           <div class="mt-1 px-2">
             <Button
               variant="link"
@@ -447,12 +453,12 @@
               data-search-show-all={id}
               onclick={() => search?.setFocus(id)}
             >
-              {UNCOUNTED.has(id)
+              {UNCOUNTED.has(id) || state.more
                 ? m.search_show_all()
                 : m.search_show_all_count({ count: state.total })}
             </Button>
           </div>
-        {:else if search.focus === id && (state.total > state.hits.length || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
+        {:else if search.focus === id && (state.total > state.hits.length || state.more || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
           <div class="mt-1 px-2">
             <Button variant="secondary" size="compact" onclick={() => search?.showMore(id)}>
               {m.search_show_more()}

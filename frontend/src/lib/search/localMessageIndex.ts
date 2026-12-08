@@ -1,5 +1,5 @@
 /**
- * THE LOCAL MESSAGE INDEX: the text of every message this device holds, decrypted into MEMORY ONLY,
+ * THE LOCAL MESSAGE INDEX: the text of the messages this device holds, decrypted into MEMORY ONLY,
  * for the universal search's Discussions section (owner, 2026-11-26).
  *
  * WHY IN MEMORY AND NEVER ON DISK. The message store is sealed at rest with the device key
@@ -9,25 +9,31 @@
  * search closes and at every sign-out ({@link discardLocalMessageIndex}, called by `clearAuth`).
  * Nothing in it ever leaves the device - charter principle 1, "vos messages sont à vous".
  *
- * HOW IT STAYS TRUE WITHOUT A CLOCK. It reads each conversation once, then re-reads ONLY the rows a
- * write named since (`db/messageWrites.ts`, the seam every store write of this realm crosses), so a
- * new message in a conversation of any size costs one row, never its history again. A write landing
- * WHILE a pass runs is read by the next pass, and the passes loop until one meets no new write. No
- * timer decides anything: a pass ends when its list of conversations ends.
+ * IT READS ON DEMAND, NEWEST FIRST (owner, 2026-12-08: "il pourrait ne charger que les résultats
+ * récents, et afficher au fur et à mesure si nécessaire"). The conversations are read from the most
+ * recent activity to the oldest, and each one in PAGES from its newest message back
+ * (`IStorage.getMessagesPage`), so a conversation of any size gives its first hits after one page and
+ * never holds a first result behind its history. A BATCH is pages up to {@link BATCH_MESSAGES}
+ * decrypted messages, and the search is told after each one. The index NEVER reads on its own:
+ * {@link LocalMessageIndex.advance} reads ONE batch, and the caller (the Discussions provider) asks
+ * for the next only while the visible section is not full. The scan therefore stops by a PROOF - the
+ * section holds the hits it shows, or {@link LocalMessageIndex.exhausted} says nothing is left to
+ * read - never by a clock, and it resumes when the reader asks for more.
  *
- * IT ANSWERS WHILE IT FILLS. A search reads what the index holds NOW and says whether it is still
- * {@link LocalMessageIndex.filling}; the index tells the search again after 1, 2, 4, 8...
- * conversations and once its passes end - so the conversation names show at once, and the message
- * matches arrive as the index fills, with O(log n) re-runs and no clock.
+ * ORDER IS STABLE. Hits come back in the order the scan found them (a page is one rank, its hits
+ * newest first), so a later batch APPENDS to what the reader already sees and nothing moves under a
+ * finger.
  *
- * WHAT IT COSTS. One AES-GCM decrypt per stored message on the first refresh (the same read the
- * in-conversation search already does for one conversation), then a substring scan per query over
- * folded text (no allocation per message). Conversations are read one at a time, newest first, and
- * the work yields between them, so a store of any size is read without one long frame, and the first
- * hits come from the conversations most likely to matter. `docs/wiki/frontend/universal-search.md`
- * has the measurement and what bounds it.
+ * HOW IT STAYS TRUE WITHOUT A CLOCK. A write the store makes (`db/messageWrites.ts`, the seam every
+ * write of this realm crosses) re-reads ONLY the rows it named in a conversation the index holds, so
+ * a new message in a conversation of any size costs one row. A conversation not read yet needs
+ * nothing: it is read whole, as it stands, when the scan reaches it.
+ *
+ * WHAT IT COSTS. One AES-GCM decrypt per message read, then a substring scan per query over folded
+ * text (no allocation per message). The work yields between pages, so a store of any size is read
+ * without one long frame. `docs/wiki/frontend/universal-search.md` has the measurement.
  */
-import type { StoredMessage } from '$lib/db/types';
+import type { PageKey, StoredMessage } from '$lib/db/types';
 import { parseEnvelope } from '$lib/envelope';
 import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
 import { foldForSearch } from '$lib/utils/textFold';
@@ -36,12 +42,21 @@ import { discardLocalMessageIndex, openIndex, registerIndex } from './localIndex
 import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
 import { containsEveryToken, type FoldedQuery } from './rank';
 
+/** Messages one page of one conversation reads: the unit a single huge conversation is cut into. */
+export const PAGE_MESSAGES = 200;
+
+/** Decrypted messages one batch reads before the search is told: the cap is a COUNT, never a time. */
+export const BATCH_MESSAGES = 400;
+
 /** Where the index reads from: the device's store, for the conversations it is told to cover. */
 export interface MessageIndexSource {
   /** The direct and group conversations to cover, most recent first. Salons are not stored here. */
   conversationIds(): Promise<string[]>;
-  /** Every message of one conversation, decrypted (`IStorage.getMessages`). */
-  readMessages(conversationId: string): Promise<StoredMessage[]>;
+  /**
+   * The most recent `limit` messages of one conversation, decrypted, oldest first, each carrying its
+   * `pageKey`; those strictly below `before` when given (`IStorage.getMessagesPage`).
+   */
+  readPage(conversationId: string, limit: number, before?: PageKey): Promise<StoredMessage[]>;
   /**
    * The rows of one conversation stored under `ids` NOW, decrypted (`IStorage.getMessagesByIds`): an
    * id absent from the answer is a row no longer stored there (deleted, or moved away).
@@ -60,6 +75,8 @@ interface IndexedMessage {
   text: string;
   /** {@link IndexedMessage.text} folded, matched against. */
   folded: string;
+  /** The page this row was read in, in scan order: hits come back by it, so an append never reorders. */
+  rank: number;
 }
 
 /**
@@ -85,25 +102,32 @@ export function indexableText(msg: StoredMessage): string | null {
 /** What writes left to read again in one conversation: the message ids they named, or all of it. */
 type Pending = Set<string> | 'all';
 
-/** Whether the `n`th step of a pass tells the search: 1, 2, 4, 8... - O(log n) re-runs, no clock. */
-function isMilestone(n: number): boolean {
-  return n > 0 && (n & (n - 1)) === 0;
-}
-
 export class LocalMessageIndex {
-  /** The indexed messages of every conversation read, by message id. */
+  /** The indexed messages of every conversation read at least once, by message id. */
   private readonly byConversation = new Map<string, Map<string, IndexedMessage>>();
-  /** What writes named since each conversation was last read. */
+  /** The conversations the store covers, most recent first, as of the last read. */
+  private order: string[] = [];
+  /** Every conversation id ever queued: a new one is queued once, at the front. */
+  private readonly known = new Set<string>();
+  /** The conversations not read yet, next first. */
+  private queue: string[] = [];
+  /** The conversation being read page by page, and the position below which its next page lies. */
+  private current: { id: string; before?: PageKey } | null = null;
+  /** The next page's rank. */
+  private nextRank = 0;
+  /** The rank of the first page of each conversation: a row a write adds takes it. */
+  private readonly firstRank = new Map<string, number>();
+  /** What writes named since they were last applied. */
   private pending = new Map<string, Pending>();
   /** A write named no conversation (`clear`, a retention sweep, a re-seal): everything is read again. */
   private allDirty = false;
-  /** Conversations whose last read failed: searched by none of their messages until a pass reads them. */
+  /** Conversations whose last read failed: a write retries them. */
   private readonly failed = new Set<string>();
-  /** Whether a pass ever completed. */
-  private passed = false;
-  /** Whether the search was given an answer while the index was still filling (it is owed another). */
-  private answeredWhileFilling = false;
-  private refreshing: Promise<void> | null = null;
+  /** Whether the list of conversations was ever read. */
+  private started = false;
+  private running: Promise<void> | null = null;
+  /** Whether the run in flight reads pages (an `advance`) or only applies writes. */
+  private runScans = false;
   private discarded = false;
   private readonly unsubscribe: () => void;
 
@@ -127,32 +151,28 @@ export class LocalMessageIndex {
     return n;
   }
 
-  /** Whether a write was noted that no pass has read yet, or no pass ever completed. */
-  private get needsPass(): boolean {
-    return !this.passed || this.allDirty || this.pending.size > 0;
+  /** Whether a batch is being read now: more rows are on their way. */
+  get reading(): boolean {
+    return !this.discarded && this.running !== null;
   }
 
   /**
-   * Whether the index holds less than the store does: no pass yet, a pass under way, or a write not
-   * read yet. An answer given meanwhile is partial, and the search is told again once it is not.
+   * Whether every conversation was read to its first message and no write is left to apply: the
+   * proof that an answer with fewer hits than asked is the WHOLE answer.
    */
-  get filling(): boolean {
-    return !this.discarded && (this.refreshing !== null || this.needsPass);
+  get exhausted(): boolean {
+    return (
+      this.started &&
+      this.queue.length === 0 &&
+      this.current === null &&
+      !this.allDirty &&
+      this.pending.size === 0
+    );
   }
 
   /**
-   * Whether a pass would read something for `conversationIds`: a write not read yet, or a covered
-   * conversation never read (a new one) - but not one whose read just failed, which a write retries.
-   */
-  wants(conversationIds: readonly string[]): boolean {
-    if (this.discarded) return false;
-    if (this.needsPass) return true;
-    return conversationIds.some((id) => !this.byConversation.has(id) && !this.failed.has(id));
-  }
-
-  /**
-   * Marks what a write changed. Once the index was asked for, the write starts the pass that reads it
-   * (or is read by the passes under way, which loop until no write is left).
+   * Marks what a write changed, and applies it (no page is read for it: only the demand of a search
+   * reads further). A write before the first read needs nothing - the scan reads the store as it is.
    */
   noteWrite(touched: TouchedConversations): void {
     if (this.discarded) return;
@@ -169,130 +189,199 @@ export class LocalMessageIndex {
         this.pending.set(conversationId, next);
       }
     }
-    if (this.passed || this.refreshing) {
-      this.refresh().catch((e: unknown) =>
-        console.error(`[SEARCH] the local index could not read a write: ${String(e).slice(0, 200)}`)
-      );
-    }
+    if (!this.started) return;
+    this.run(false).catch((e: unknown) =>
+      console.error(`[SEARCH] the local index could not read a write: ${String(e).slice(0, 200)}`)
+    );
   }
 
   /**
-   * Brings the index up to date: reads every covered conversation it does not hold, re-reads the
-   * ROWS a write named since (a conversation of any size costs the rows written, never its whole
-   * history again), and forgets the conversations no longer covered. Single-flight: a second caller
-   * joins the passes under way, and they loop until a pass met no new write - work proportional to
-   * the writes, never a clock.
+   * Reads the NEXT batch: pages of the most recent conversations not read yet, up to
+   * {@link BATCH_MESSAGES} messages, after applying the writes noted. The search is told once it
+   * holds something new. Single-flight: a caller while a batch runs joins it. It resolves without
+   * reading when {@link exhausted}.
    */
-  refresh(): Promise<void> {
-    if (this.refreshing) return this.refreshing;
-    this.refreshing = this.runPasses().then(
-      (tell) => {
-        this.refreshing = null;
-        // Told once the passes are over, so the answer it asks for no longer reads as filling.
-        if (tell && !this.discarded) this.onChanged();
+  advance(): Promise<void> {
+    return this.run(true);
+  }
+
+  private run(scan: boolean): Promise<void> {
+    if (this.running) {
+      // A run that only applies writes does not answer a demand to read: the demand waits for it.
+      if (scan && !this.runScans) return this.running.then(() => this.run(true));
+      return this.running;
+    }
+    this.runScans = scan;
+    const run = this.runBatch(scan).then(
+      (changed) => {
+        this.running = null;
+        // A scan always tells: "nothing left" is an answer too (the search stops saying it reads).
+        if ((changed || scan) && !this.discarded) this.onChanged();
       },
       (e: unknown) => {
-        this.refreshing = null;
+        this.running = null;
         throw e;
       }
     );
-    return this.refreshing;
+    this.running = run;
+    return run;
   }
 
-  /** The passes, until none is owed; whether the search must be told (the last word). */
-  private async runPasses(): Promise<boolean> {
+  /** Brings the covered list up to date: forgets the conversations no longer covered, queues new ones first. */
+  private syncCoverage(ids: string[]): boolean {
     let changed = false;
-    do {
-      changed = (await this.runPass()) || changed;
-    } while (!this.discarded && (this.allDirty || this.pending.size > 0));
-    if (this.discarded) return false;
-    const tell = changed || this.answeredWhileFilling;
-    this.answeredWhileFilling = false;
-    return tell;
-  }
-
-  /** One pass; whether it changed what the index holds. */
-  private async runPass(): Promise<boolean> {
-    const ids = await this.source.conversationIds();
-    if (this.discarded) return false;
-    // Taken at the START: a write landing during the pass is in the next map, read by the next pass.
-    const noted = this.pending;
-    this.pending = new Map();
-    let changed = false;
-    if (this.allDirty) {
-      this.allDirty = false;
-      changed = this.byConversation.size > 0;
-      this.byConversation.clear();
-    }
     const covered = new Set(ids);
-    // Deleting the entry being visited is safe in a Map iteration.
     for (const id of this.byConversation.keys()) {
       if (covered.has(id)) continue;
       this.byConversation.delete(id);
+      this.firstRank.delete(id);
       changed = true;
     }
-    const work: { id: string; rows: readonly string[] | 'all' }[] = [];
-    for (const id of ids) {
-      const note = noted.get(id);
-      if (!this.byConversation.has(id) || note === 'all') work.push({ id, rows: 'all' });
-      else if (note) work.push({ id, rows: [...note] });
+    this.queue = this.queue.filter((id) => covered.has(id));
+    if (this.current && !covered.has(this.current.id)) this.current = null;
+    const fresh = ids.filter((id) => !this.known.has(id));
+    for (const id of fresh) this.known.add(id);
+    // A conversation that appeared since the last read is, by order, among the most recent.
+    this.queue = [...fresh, ...this.queue];
+    this.order = ids;
+    return changed;
+  }
+
+  /** Reads the rows the writes named; a conversation they invalidated whole is queued to be read again. */
+  private async applyWrites(): Promise<boolean> {
+    let changed = false;
+    if (this.allDirty) {
+      this.allDirty = false;
+      this.byConversation.clear();
+      this.firstRank.clear();
+      this.failed.clear();
+      this.current = null;
+      this.queue = [...this.order];
+      changed = true;
     }
-    this.passed = true;
-    if (work.length === 0) return changed;
-    const started = Date.now();
-    let failures = 0;
-    let whole = 0;
-    for (let i = 0; i < work.length; i++) {
-      const { id, rows } = work[i];
-      try {
-        if (rows === 'all') {
-          whole++;
-          const read = await this.source.readMessages(id);
-          if (this.discarded) return false;
-          this.byConversation.set(id, toIndexed(id, read));
-        } else {
-          const read = await this.source.readMessagesByIds(id, rows);
-          if (this.discarded) return false;
-          const held = this.byConversation.get(id) ?? new Map<string, IndexedMessage>();
-          // An id the store no longer answers was deleted or moved away: it is forgotten.
-          for (const row of rows) held.delete(row);
-          for (const [rowId, msg] of toIndexed(id, read)) held.set(rowId, msg);
-          this.byConversation.set(id, held);
-        }
-        this.failed.delete(id);
-      } catch (e) {
-        // NONE of its messages rather than rows a write may have deleted since; a write retries it.
-        failures++;
+    const noted = this.pending;
+    this.pending = new Map();
+    for (const [id, note] of noted) {
+      if (!this.known.has(id) || !this.order.includes(id)) continue;
+      const held = this.byConversation.get(id);
+      if (note === 'all' || (!held && this.failed.has(id))) {
         this.byConversation.delete(id);
+        this.firstRank.delete(id);
+        this.failed.delete(id);
+        if (this.current?.id === id) this.current = null;
+        this.queue = [id, ...this.queue.filter((q) => q !== id)];
+        changed = true;
+        continue;
+      }
+      // Not read yet: the scan reads it whole, as it stands then.
+      if (!held) continue;
+      try {
+        const rows = [...note];
+        const read = await this.source.readMessagesByIds(id, rows);
+        if (this.discarded) return false;
+        // An id the store no longer answers was deleted or moved away: it is forgotten.
+        for (const row of rows) held.delete(row);
+        const rank = this.firstRank.get(id) ?? 0;
+        for (const [rowId, msg] of toIndexed(id, read, rank)) held.set(rowId, msg);
+        changed = true;
+      } catch (e) {
+        // Read again whole by the scan rather than trusting rows a write may have deleted.
+        console.error(
+          `[SEARCH] the local index could not read a write in ${id.slice(0, 8)}: ${String(e).slice(0, 200)}`
+        );
+        this.byConversation.delete(id);
+        this.firstRank.delete(id);
+        this.queue = [id, ...this.queue.filter((q) => q !== id)];
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** One batch (and the writes owed); whether the index changed. */
+  private async runBatch(scan: boolean): Promise<boolean> {
+    const ids = await this.source.conversationIds();
+    if (this.discarded) return false;
+    this.started = true;
+    let changed = this.syncCoverage(ids);
+    changed = (await this.applyWrites()) || changed;
+    if (this.discarded) return false;
+    if (scan) changed = (await this.readPages()) || changed;
+    if (this.discarded) return false;
+    // A write landing while the batch ran is applied before the search is told, until none is left.
+    while (!this.discarded && (this.allDirty || this.pending.size > 0)) {
+      changed = (await this.applyWrites()) || changed;
+    }
+    return changed;
+  }
+
+  /** The pages of one batch; whether any was read. */
+  private async readPages(): Promise<boolean> {
+    if (this.exhausted) return false;
+    const started = Date.now();
+    let budget = BATCH_MESSAGES;
+    let pages = 0;
+    let messages = 0;
+    let failures = 0;
+    while (budget > 0 && !this.discarded) {
+      if (!this.current) {
+        const next = this.queue.shift();
+        if (next === undefined) break;
+        this.current = { id: next };
+      }
+      const { id, before } = this.current;
+      try {
+        const read = await this.source.readPage(id, PAGE_MESSAGES, before);
+        if (this.discarded) return false;
+        // The conversation may have been re-queued or dropped while the read was out.
+        if (this.current?.id === id && this.current.before === before) {
+          const rank = this.nextRank++;
+          if (!this.firstRank.has(id)) this.firstRank.set(id, rank);
+          const held = this.byConversation.get(id) ?? new Map<string, IndexedMessage>();
+          for (const [rowId, msg] of toIndexed(id, read, rank)) held.set(rowId, msg);
+          this.byConversation.set(id, held);
+          const oldest = read[0]?.pageKey;
+          if (read.length < PAGE_MESSAGES) this.current = null;
+          else if (oldest) this.current = { id, before: oldest };
+          else {
+            console.error(
+              `[SEARCH] a full page of ${id.slice(0, 8)} carries no page key - its older messages are not searched`
+            );
+            this.current = null;
+          }
+        }
+        pages++;
+        messages += read.length;
+        // An empty conversation still costs one unit, so a batch always ends.
+        budget -= Math.max(read.length, 1);
+      } catch (e) {
+        failures++;
         this.failed.add(id);
+        if (this.current?.id === id) this.current = null;
+        budget -= 1;
         console.error(
           `[SEARCH] the local index could not read conversation ${id.slice(0, 8)}: ${String(e).slice(0, 200)}`
         );
       }
-      changed = true;
-      if (i < work.length - 1) {
-        if (isMilestone(i + 1)) this.onChanged();
-        await yieldToMainThread();
-        if (this.discarded) return false;
-      }
+      if (budget > 0 && !this.exhausted) await yieldToMainThread();
     }
     this.log(
-      `[SEARCH] local index: ${work.length - failures}/${work.length} conversation(s) read (${whole} whole) in ${Date.now() - started} ms, ${this.size} message(s) held`
+      `[SEARCH] local index batch: ${pages} page(s) read, ${messages} message(s), ${failures} failure(s), ${this.queue.length + (this.current ? 1 : 0)} conversation(s) left, ${this.size} message(s) held, ${Date.now() - started} ms`
     );
-    return changed;
+    return pages > 0;
   }
 
   /**
-   * The messages holding every typed word, newest first, and how many there are in all. Reads what
-   * the index holds now; while it is still {@link filling}, the search is told again once it is not.
+   * The messages holding every typed word, in the order the scan found them (a page is one rank, its
+   * hits newest first), and how many there are in all among what is read. It reads what the index
+   * holds now: whether more could exist is {@link exhausted}.
    */
   search(query: FoldedQuery, limit: number): { hits: IndexedMessage[]; total: number } {
-    if (this.filling) this.answeredWhileFilling = true;
     const hits: IndexedMessage[] = [];
     for (const rows of this.byConversation.values()) {
       for (const row of rows.values()) if (containsEveryToken(row.folded, query)) hits.push(row);
     }
-    hits.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+    hits.sort((a, b) => a.rank - b.rank || b.at - a.at || a.id.localeCompare(b.id));
     return { hits: hits.slice(0, limit), total: hits.length };
   }
 
@@ -303,6 +392,8 @@ export class LocalMessageIndex {
     this.byConversation.clear();
     this.pending.clear();
     this.failed.clear();
+    this.queue = [];
+    this.current = null;
   }
 
   /** Whether {@link discard} ran. */
@@ -314,7 +405,8 @@ export class LocalMessageIndex {
 /** The indexable rows of `conversationId` among `rows`, by id (a row of another one is not its). */
 function toIndexed(
   conversationId: string,
-  rows: readonly StoredMessage[]
+  rows: readonly StoredMessage[],
+  rank: number
 ): Map<string, IndexedMessage> {
   const out = new Map<string, IndexedMessage>();
   for (const row of rows) {
@@ -328,6 +420,7 @@ function toIndexed(
       at: row.timestamp,
       text,
       folded: foldForSearch(text),
+      rank,
     });
   }
   return out;
