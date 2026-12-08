@@ -506,14 +506,21 @@ describe('a sign-in refused while the account is being erased', () => {
 describe('which sign-outs end MiConnect', () => {
   const src = (p: string) => readFileSync(resolvePath(__dirname, '..', '..', p), 'utf8');
 
-  it.each(['lib/components/navigation/Navbar.svelte', 'routes/dashboard/+page.svelte'])(
-    '%s - a sign-out somebody chose - goes through signOutByChoice',
-    (file) => {
-      const text = src(file);
-      expect(text).toContain('signOutByChoice()');
-      expect(text).not.toContain('leaveSignedOut');
-    }
-  );
+  it('the one guarded sign-out every chosen control uses goes through signOutByChoice', () => {
+    const text = src('lib/stores/guardedSignOut.svelte.ts');
+    expect(text).toContain('signOutByChoice()');
+    expect(text).not.toContain('leaveSignedOut');
+  });
+
+  it.each([
+    'lib/components/navigation/Navbar.svelte',
+    'routes/dashboard/+page.svelte',
+    'routes/settings/+page.svelte',
+  ])('%s - a sign-out somebody chose - goes through the guarded sign-out', (file) => {
+    const text = src(file);
+    expect(text).toContain('createGuardedSignOut(');
+    expect(text).not.toContain('leaveSignedOut');
+  });
 
   it.each([
     'lib/components/settings/SettingsDangerZone.svelte',
