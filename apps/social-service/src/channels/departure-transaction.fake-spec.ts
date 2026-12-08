@@ -35,11 +35,14 @@ export function fakeDepartureManager(
   floors: { channelId: string; memberIds: string[] }[];
   /** Every closure of pending nickname reports, in order (`userId` null: the whole community). */
   nicknameClosures: { workspaceId: string; userId: string | null }[];
+  /** Every deletion of a leaver's unread-mention entries, in order (`channel_unread_mentions`). */
+  mentionDrops: { params: unknown[] }[];
 } {
   const decided: DecidedDepartures = new Map();
   const locks: string[] = [];
   const floors: { channelId: string; memberIds: string[] }[] = [];
   const nicknameClosures: { workspaceId: string; userId: string | null }[] = [];
+  const mentionDrops: { params: unknown[] }[] = [];
   const keyOf = (params: unknown[]) => params.slice(0, 3).map(String).join(':');
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     const key = keyOf(params);
@@ -76,6 +79,12 @@ export function fakeDepartureManager(
       });
       return [];
     }
+    if (sql.includes('DELETE FROM channel_unread_mentions')) {
+      // The leaver's mention entries (migration 202) go in the departure's transaction; the effect
+      // is proved on PostgreSQL (channel-unread-mentions.integration.spec.ts).
+      mentionDrops.push({ params });
+      return [];
+    }
     throw new Error(`fakeDepartureManager: unexpected query ${sql}`);
   });
   const getRepository = (entity: unknown) => {
@@ -100,5 +109,5 @@ export function fakeDepartureManager(
       throw e;
     }
   });
-  return { query, transaction, decided, locks, floors, nicknameClosures };
+  return { query, transaction, decided, locks, floors, nicknameClosures, mentionDrops };
 }

@@ -8533,8 +8533,8 @@ wanted to read:
   undo it. **Unmuting brings back what arrived while muted**: the server counts against the read
   mark, which muting never moved, so those messages re-enter the badge at the next count - a mute
   silences, it does not read. **`mentions` counts only what names the member** (2026-12-08): the sender's cleartext
-  `mentionedUserIds` is stored on the row (`metadata.mentions`), the server count keeps a row at
-  `mentions` only if it names the member (or `@tous`, or predates the key), and the live tally and the
+  `mentionedUserIds` becomes one `channel_unread_mentions` entry per named member, deleted once read (never a list on the message),
+  the server count keeps a row at `mentions` only if the member has an entry (or `@tous`, or it predates the flag), and the live tally and the
   arrival tone apply the same rule on the device ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions)). An older server sends no
   `muted`, and nothing is muted then.
 

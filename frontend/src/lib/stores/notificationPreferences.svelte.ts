@@ -536,7 +536,7 @@ export const notificationPreferences = {
         channelLevels = { ...channelLevels, [key]: level };
         return 'read';
       } catch (e) {
-        Log.d(`notificationPreferences.loadChannelLevel(${key}) failed`, e);
+        Log.w(`notificationPreferences.loadChannelLevel(${key}) failed`, e);
         return 'failed';
       } finally {
         if (channelReads.get(key) === read) channelReads.delete(key);
