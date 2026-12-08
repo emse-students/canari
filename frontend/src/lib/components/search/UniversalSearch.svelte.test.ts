@@ -76,7 +76,7 @@ function render(providers: SearchProvider[], posts: PostEntity[] = []) {
   document.body.appendChild(target);
   mounted = mount(UniversalSearch, {
     target,
-    props: { open: true, onClose: closed, post: post as never, wire: wire as never },
+    props: { onClose: closed, post: post as never, wire: wire as never },
   });
   flushSync();
   return target;
@@ -308,13 +308,25 @@ describe('UniversalSearch', () => {
     expect(document.activeElement).toBe(field());
   });
 
-  it('drops the search and what it read when closed', async () => {
+  it('Escape clears the words first, and on an empty field drops the search and what it read', async () => {
     const root = render([fakeProvider('settings', 'device', 2)]);
     await type('gala');
-    (root.querySelector(`[aria-label="${m.search_close_aria()}"]`) as HTMLElement).click();
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+    expect(field().value).toBe('');
+    expect(closed).not.toHaveBeenCalled();
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     flushSync();
     expect(wiringClosed).toHaveBeenCalledOnce();
     expect(closed).toHaveBeenCalledOnce();
     expect(root.querySelector('[data-search-section]')).toBeNull();
+  });
+
+  it('the clear button empties the field', async () => {
+    render([fakeProvider('settings', 'device', 2)]);
+    await type('gala');
+    (document.querySelector('[data-search-row-clear]') as HTMLElement).click();
+    flushSync();
+    expect(field().value).toBe('');
   });
 });

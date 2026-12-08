@@ -165,14 +165,35 @@ export const CAMERA_PLACE = { id: 'camera', href: '/camera' } as const satisfies
 const FULL_SCREEN_GAME_PATHS = ['/games/play', '/games/replay'] as const;
 
 /**
+ * The search page (owner, 2026-12-08): a dedicated screen with a back arrow, as Instagram's. It draws
+ * full screen so that the keyboard opening changes NOTHING above the field - the inline search it
+ * replaced lost the header the moment the keyboard rose and the layout jumped. Not an `AppPlace`: no
+ * bar names it, and it is reached from the feed's row and the header's magnifier.
+ */
+const SEARCH_PLACE = { id: 'search', href: '/search' } as const satisfies Pick<
+  AppPlace,
+  'id' | 'href'
+>;
+
+/**
  * Whether this path draws full screen, with no header and no tab bar: the camera, whose preview IS
- * the page, and the Minesweeper's board and replay. The layout hides its chrome on it as it does for
+ * the page, the search page, and the Minesweeper's board and replay. The layout hides its chrome on it as it does for
  * an open conversation on a phone.
  */
 export function isFullScreenPlace(pathname: string): boolean {
-  return [CAMERA_PLACE.href, ...FULL_SCREEN_GAME_PATHS].some(
+  return [CAMERA_PLACE.href, SEARCH_PLACE.href, ...FULL_SCREEN_GAME_PATHS].some(
     (href) => pathname === href || pathname.startsWith(`${href}/`)
   );
+}
+
+/**
+ * Whether the phone's Canari app header is NOT drawn on this path because the screen carries its
+ * own top bar. The Mail tab is the case: its folder title IS the page header (menu, folder name,
+ * search, as Gmail draws it), and the brand bar above it made two stacked headers (owner,
+ * 2026-12-08). Chat does the same while a conversation is open. The tab bar stays.
+ */
+export function hidesPhoneHeader(pathname: string): boolean {
+  return pathname === '/mail' || pathname.startsWith('/mail/');
 }
 
 /** Returns the active place ID for the given pathname, or null if no place matches. */

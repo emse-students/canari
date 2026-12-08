@@ -5,6 +5,7 @@ import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import * as bodyParser from 'body-parser';
 import { buildAllowedOrigins, corsOptions } from './cors-origins';
+import { API_ANSWER_HEADER } from './utils/api-answer';
 import { drainOnSigterm } from './drain-on-sigterm';
 import { finishWorkOwedBeforeExit } from './work-owed-before-exit';
 
@@ -50,7 +51,7 @@ async function bootstrap() {
    * sweep bounds a re-send by (`GroupMeta.serverNow`, sealed-names.md), and a phone that cannot read
    * it never re-sends a pending rename.
    */
-  app.enableCors(corsOptions(allowedOrigins, ['X-History-Head', 'Date']));
+  app.enableCors(corsOptions(allowedOrigins, ['X-History-Head', 'Date', API_ANSWER_HEADER]));
 
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   await app.listen(process.env.PORT || 3010);

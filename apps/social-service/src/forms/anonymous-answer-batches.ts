@@ -121,7 +121,6 @@ export const SUBMISSION_COLUMNS_A_RELEASE_WRITES: readonly string[] = Object.key
  * column would lose it from every joined answer.
  */
 export const SUBMISSION_COLUMNS_A_RELEASE_LEAVES_UNSET: readonly string[] = [
-  'email',
   'stripeSessionId',
   'paymentRequestId',
   'paymentSettledBy',

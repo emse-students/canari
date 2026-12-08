@@ -11,10 +11,12 @@
    * (`claimTouchMove`), because WebKit applies the vertical drift of a horizontal stroke to the
    * scroller otherwise.
    */
-  import { Inbox, LoaderCircle, Search } from '@lucide/svelte';
+  import { Inbox, LoaderCircle } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import Input from '$lib/components/ui/Input.svelte';
+  import SearchRow from '$lib/components/search/SearchRow.svelte';
   import MailRow from './MailRow.svelte';
+  import MailRowMenu from './MailRowMenu.svelte';
+  import type { MailRowMenuKey } from '$lib/mail/mailRowMenu';
   import MailStatePanel from './MailStatePanel.svelte';
   import { nearViewport } from '$lib/actions/nearViewport';
   import { pullToRefresh } from '$lib/actions/pullToRefresh';
@@ -44,11 +46,22 @@
     filter: MailListFilter;
     /** The reader submitted a search, or picked a filter. */
     onQuery: (search: string, filter: MailListFilter) => void;
+    /** "Tout marquer comme lu": the whole folder listed (offered while it holds an unread one). */
+    onMarkAllRead?: () => void;
+    /** The folder listed is not the archive: the row menu offers "Archiver". */
+    canArchive?: boolean;
+    /** An entry of a row's menu, or its star: the screen runs its shared handler. */
+    onRowAction: (key: MailRowMenuKey, id: string) => void;
     onOpen: (id: string) => void;
     /** A completed swipe. */
     onSwipe: (action: MailSwipeAction, id: string) => void;
     /** Pull to refresh and "Réessayer": the folders and the list again. */
     onRefresh: () => Promise<void>;
+    /**
+     * Runs the MiConnect sign-in again (writes the account's mail class): offered under a relay
+     * refusal (4005), the only message whose remedy is not a retry.
+     */
+    onActivate: () => Promise<void>;
     /**
      * The floating "Écrire" button sits over the bottom of the list (narrow layout): the list ends
      * clear of it, so the last row and the line under it are never covered.
@@ -64,9 +77,13 @@
     search = $bindable(),
     filter,
     onQuery,
+    onMarkAllRead,
+    canArchive = true,
+    onRowAction,
     onOpen,
     onSwipe,
     onRefresh,
+    onActivate,
     fabClearance = false,
   }: Props = $props();
 
@@ -82,6 +99,12 @@
     flagged: m.mail_filter_flagged,
     attachment: m.mail_filter_attachment,
   };
+
+  /** The row menu open: the row it belongs to and the element it is placed against. */
+  let rowMenu = $state<{ id: string; anchor: HTMLElement } | null>(null);
+  const menuRow = $derived(
+    rowMenu ? (store.conversations.find((c) => c.id === rowMenu!.id) ?? null) : null
+  );
 
   /** The stroke under way: the row it began on, where, and what it has become. */
   let stroke: { id: string; x: number; y: number; phase: MailSwipePhase } | null = null;
@@ -150,38 +173,41 @@
   const empty = $derived(!store.loading && !store.error && store.conversations.length === 0);
 </script>
 
+{#snippet activateLink()}
+  <Button variant="link" onclick={() => void onActivate()} data-mail-activate>
+    {m.mail_activate_miconnect()}
+  </Button>
+{/snippet}
+
 <div class="flex min-h-0 flex-1 flex-col" data-mail-list>
-  <form class="px-4 pb-2" role="search" onsubmit={submitSearch}>
-    <label class="sr-only" for="mail-search">{m.mail_search_label()}</label>
-    <div class="relative">
-      <Search
-        size={18}
-        class="text-text-muted pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2"
-        aria-hidden="true"
-      />
-      <Input
-        id="mail-search"
-        type="search"
-        bind:value={search}
-        placeholder={m.mail_search_placeholder()}
-        class="[&_input]:rounded-full [&_input]:pl-10"
-        enterkeyhint="search"
-      />
-    </div>
+  <!-- THE SHARED SEARCH ROW (owner, 2026-12-08): the same field as Fil and Discussions. -->
+  <form role="search" onsubmit={submitSearch}>
+    <SearchRow bind:value={search} placeholder={m.mail_search_placeholder()} id="mail-search" />
   </form>
 
-  <div class="flex flex-wrap gap-2 px-4 pb-2" data-mail-filters>
+  <div class="flex gap-2 overflow-x-auto px-4 pb-2" data-mail-filters>
     {#each MAIL_LIST_FILTERS as option (option)}
       <Button
         size="compact"
         variant={option === filter ? 'primary' : 'secondary'}
-        class="rounded-full"
+        class="shrink-0 rounded-full"
         aria-pressed={option === filter}
         onclick={() => onQuery(search, option)}
       >
         {FILTER_LABELS[option]()}
       </Button>
     {/each}
+    {#if onMarkAllRead && store.canMarkFolderRead}
+      <Button
+        size="compact"
+        variant="ghost"
+        class="shrink-0 rounded-full"
+        onclick={onMarkAllRead}
+        data-mail-mark-all-read
+      >
+        {m.mail_mark_all_read()}
+      </Button>
+    {/if}
   </div>
 
   <div
@@ -195,7 +221,11 @@
         title={mailErrorText(store.error.kind)}
         onRetry={mailErrorRetryable(store.error.kind) ? () => void onRefresh() : undefined}
         busy={store.loading}
-      />
+      >
+        {#if store.error.kind === 'relay_not_eligible'}
+          {@render activateLink()}
+        {/if}
+      </MailStatePanel>
     {:else if empty}
       <MailStatePanel
         Icon={Inbox}
@@ -216,6 +246,8 @@
             armed={offset !== 0 ? mailSwipeAction(offset, sides) : null}
             {onOpen}
             onToggle={(id) => store.toggle(id)}
+            onFlag={(id) => onRowAction(conversation.flags.flagged ? 'unflag' : 'flag', id)}
+            onMenu={(id, anchor) => (rowMenu = { id, anchor })}
           />
         {/each}
       </ul>
@@ -237,7 +269,21 @@
       {/if}
       {#if store.error}
         <p class="text-red-err px-4 py-2 text-sm" role="alert">{mailErrorText(store.error.kind)}</p>
+        {#if store.error.kind === 'relay_not_eligible'}
+          <div class="px-4 pb-2">{@render activateLink()}</div>
+        {/if}
       {/if}
     {/if}
   </div>
 </div>
+
+{#if rowMenu && menuRow}
+  <MailRowMenu
+    anchor={rowMenu.anchor}
+    unread={menuRow.unreadCount > 0 || menuRow.flags.unread}
+    flagged={menuRow.flags.flagged}
+    {canArchive}
+    onSelect={(key) => onRowAction(key, menuRow.id)}
+    onClose={() => (rowMenu = null)}
+  />
+{/if}
