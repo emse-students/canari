@@ -1,5 +1,5 @@
 import { Repository } from 'typeorm';
-import { ChannelService, UNREAD_TRACKED_SINCE_MS } from './channel.service';
+import { ChannelService, UNREAD_TRACKED_SINCE_MS, storedMentionList } from './channel.service';
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
@@ -169,5 +169,38 @@ describe('ChannelService - unread counts', () => {
     const { service, messageRepo } = makeService([], [], []);
     await expect(service.listUnreadCounts(ME)).resolves.toMatchObject({ counts: {} });
     expect(messageRepo.query).not.toHaveBeenCalled();
+  });
+  // 2026-12-08: a salon at `mentions` counts only the rows naming the member. The row keeps the
+  // sender's cleartext list (`metadata.mentions`) the push filter already reads.
+  it('names the salons at `mentions` and hands them to the count', async () => {
+    const channels = [
+      { id: 'loud', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+      { id: 'pings', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+      { id: 'quiet', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+    ];
+    const { service, messageRepo } = makeService(
+      channels,
+      [],
+      [{ ...member, notifLevels: { pings: 'mentions', quiet: 'none' } }]
+    );
+
+    const answer = await service.listUnreadCounts(ME);
+
+    const [sql, params] = messageRepo.query.mock.calls[0] as [string, unknown[]];
+    expect(params[1]).toEqual(['loud', 'pings']);
+    expect(params[3]).toEqual(['pings']);
+    expect(answer.mentionsOnly).toEqual(['pings']);
+    // The row must name the member, or call everyone vouched; a row with no stored list is counted.
+    expect(sql).toMatch(/NOT \(ch\.id = ANY\(\$4::uuid\[\]\)\)/);
+    expect(sql).toMatch(/NOT \(m\.metadata \? 'mentions'\)/);
+    expect(sql).toMatch(/m\.metadata -> 'mentions' \? lower\(\$1::text\)/);
+    expect(sql).toMatch(/m\.metadata ->> 'mentionsEveryone' = 'true'/);
+  });
+
+  it('stores the sender mention list lowercased, de-duplicated and bounded', () => {
+    expect(storedMentionList(undefined)).toEqual([]);
+    expect(storedMentionList([' AbC ', 'abc', '', 7, 'def'])).toEqual(['abc', 'def']);
+    const many = Array.from({ length: 900 }, (_, i) => `u${i}`);
+    expect(storedMentionList(many)).toHaveLength(500);
   });
 });

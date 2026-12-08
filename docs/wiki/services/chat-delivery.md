@@ -3697,6 +3697,24 @@ neither phone has run it.
 rule, the default and the client half:
 [calls](../frontend/modules/calls.md#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18).
 
+
+**A salon at `mentions` stays quiet for a message naming nobody (2026-12-08).** The owner set a salon
+to Mentions and still got the tone, the community dot and the "1" badge for a message that did not
+mention them. Three causes, one rule: the level decides the SOUND and the COUNT, not only the banner.
+(1) `playArrivalTone` (`useMessaging.svelte.ts`) played the tone before any level was read; it now
+reads the salon or group level and applies `conversationLevelRefusal` first (a failed read plays as
+`all` and warns). (2) The live tally (`salonArrivalCounts`, `salonUnread.ts`) counted every row; a
+salon at `mentions` now counts only a row whose plaintext names the member. (3) The server count
+(`listUnreadCounts`) could not tell which rows mention the member, so it counted all. The sender's
+cleartext `mentionedUserIds` (already used by the push filter) is now also stored on the row as
+`metadata.mentions` (lowercased, deduplicated, capped at 500; `storedMentionList`), and for the salons
+at `mentions` (returned as `mentionsOnly`) the count keeps a row only if that list names the member,
+or `metadata.mentionsEveryone` is true, or the row has no `mentions` key at all. **A row without the
+key predates this change and is counted** (principle 2, the essential is never lost); a legacy client
+that sends no list stores `[]` and so is quiet at `mentions`. The dot and the row badge derive from the
+count, so they follow with no change. Tests: `channel-unread-counts.spec.ts`, `salonUnread.test.ts`,
+`useMessaging.salonLevelTone.svelte.test.ts`.
+
 ## @tous - a call to every member, and who may make it (decided 2026-11-26)
 
 Asked by the owner on 2026-11-25 (groups AND salons; in a salon admins and moderators only; it counts

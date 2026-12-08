@@ -454,6 +454,26 @@ export function rowMentionsEveryone(row: Pick<ChannelMessage, 'metadata'>): bool
   return (row.metadata as { mentionsEveryone?: boolean } | null)?.mentionsEveryone === true;
 }
 
+/** The most mentioned ids a row's stored list keeps: a bound on a client-supplied array. */
+const MAX_STORED_MENTIONS = 500;
+
+/**
+ * The sender's cleartext mention list as the row stores it (`metadata.mentions`): trimmed,
+ * lowercased, de-duplicated and bounded. Always an array once the row is written by this code, even
+ * when empty, so a row with the key says "these are the people it names" and a row WITHOUT it
+ * (written before 2026-12-08) is known to have said nothing - see {@link ChannelService.listUnreadCounts}.
+ */
+export function storedMentionList(ids: readonly unknown[] | undefined): string[] {
+  const out = new Set<string>();
+  for (const id of ids ?? []) {
+    if (typeof id !== 'string') continue;
+    const clean = id.trim().toLowerCase();
+    if (clean) out.add(clean);
+    if (out.size >= MAX_STORED_MENTIONS) break;
+  }
+  return [...out];
+}
+
 /** How far past the server's clock a `channel_read` `readAt` may be before it is clamped. */
 const READ_AT_SKEW_MS = 60_000;
 
@@ -5834,6 +5854,11 @@ export class ChannelService implements OnApplicationBootstrap {
       metadata: {
         ...(pollMeta ? { poll: pollMeta } : {}),
         ...(everyone === 'vouched' ? { mentionsEveryone: true } : {}),
+        // THE SAME CLEARTEXT LIST THE PUSH FILTER READS, kept on the row so the unread count of a
+        // salon at `mentions` can apply the same rule (see `listUnreadCounts`). The sender already
+        // discloses it to the server; the row is never served with it (`servedPoll` is the only
+        // metadata a client reads).
+        mentions: storedMentionList(input.mentionedUserIds),
       },
       pinned: autoPin,
     });
@@ -6720,10 +6745,16 @@ export class ChannelService implements OnApplicationBootstrap {
    * claim the member had read what they had not.
    *
    * A MUTED SALON COUNTS NOTHING (2026-10-18). `notifLevels[channel] = 'none'` is the member's own
-   * "do not bother me with this salon", and a badge on it contradicted that. `mentions` still counts:
-   * the row is encrypted, so the server cannot tell which rows mention the caller. The muted ids are
+   * "do not bother me with this salon", and a badge on it contradicted that. The muted ids are
    * returned beside the counts so a client's LIVE tally can stay silent for them too - the server's
    * zero alone would be re-raised by the next message that arrives while the app is open.
+   *
+   * A SALON AT `mentions` COUNTS ONLY THE ROWS THAT NAME THE CALLER (2026-12-08). This used to say the
+   * server could not tell which rows mention the member, and that was wrong: the sender's cleartext
+   * `mentionedUserIds` is what the push filter reads, and it is now kept on the row
+   * (`metadata.mentions`), with a vouched `@tous` (`metadata.mentionsEveryone`). A row without the
+   * key predates it and is counted. Those salons are returned as `mentionsOnly`, for the same reason
+   * as `muted`: the client's live tally applies the rule too.
    *
    * A MEMBERSHIP NOTICE COUNTS NOTHING because the client now sends it `silent` (the row is opaque
    * here, so the sender must say so). Notices written before that stay counted until the salon is
@@ -6746,10 +6777,13 @@ export class ChannelService implements OnApplicationBootstrap {
     asOf: number;
     counts: Record<string, number>;
     muted: string[];
+    mentionsOnly: string[];
     lastAt: Record<string, number>;
   }> {
     const members = await this.memberRepo.find({ where: { userId } });
-    if (members.length === 0) return { asOf: Date.now(), counts: {}, muted: [], lastAt: {} };
+    if (members.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted: [], mentionsOnly: [], lastAt: {} };
+    }
     const memberOf = new Map(members.map((m) => [m.workspaceId, m]));
     const channels = await this.channelRepo.find({
       where: { workspaceId: In([...memberOf.keys()]) },
@@ -6758,14 +6792,23 @@ export class ChannelService implements OnApplicationBootstrap {
       const member = memberOf.get(c.workspaceId);
       return !!member && this.canAccessChannel(c, member, userId);
     });
-    if (readable.length === 0) return { asOf: Date.now(), counts: {}, muted: [], lastAt: {} };
+    if (readable.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted: [], mentionsOnly: [], lastAt: {} };
+    }
     const muted: string[] = [];
     const countable: string[] = [];
+    const mentionsOnly: string[] = [];
     for (const c of readable) {
-      if (memberOf.get(c.workspaceId)?.notifLevels?.[c.id] === 'none') muted.push(c.id);
-      else countable.push(c.id);
+      const level = memberOf.get(c.workspaceId)?.notifLevels?.[c.id];
+      if (level === 'none') muted.push(c.id);
+      else {
+        countable.push(c.id);
+        if (level === 'mentions') mentionsOnly.push(c.id);
+      }
     }
-    if (countable.length === 0) return { asOf: Date.now(), counts: {}, muted, lastAt: {} };
+    if (countable.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted, mentionsOnly: [], lastAt: {} };
+    }
 
     // asOf is taken HERE, right before the count, not at the top of the method: the client adds
     // every live message newer than it, so each millisecond between the two is a window in which a
@@ -6792,6 +6835,15 @@ export class ChannelService implements OnApplicationBootstrap {
            WHERE m."channelId" = ch.id
              AND m.silent = false
              AND m."authorId" <> $1
+             -- A salon at 'mentions' counts only the rows that name the member (or call everyone,
+             -- vouched). A row WITHOUT the stored list predates it and is counted: unknown is never
+             -- hidden (principle 2); only a row that said it names nobody else is left out.
+             AND (
+               NOT (ch.id = ANY($4::uuid[]))
+               OR NOT (m.metadata ? 'mentions')
+               OR m.metadata -> 'mentions' ? lower($1::text)
+               OR m.metadata ->> 'mentionsEveryone' = 'true'
+             )
              -- Sargable pre-filter on migration 079's index: without it every row of the salon was
              -- read to be thrown away (300 ms on 1.5M rows, 6 ms with it). A superset of the exact
              -- test below, so it never contradicts it.
@@ -6801,7 +6853,7 @@ export class ChannelService implements OnApplicationBootstrap {
              AND floor(extract(epoch from m."createdAt") * 1000) > b.since
         ) u
         WHERE cm."userId" = $1 AND u.n > 0`,
-      [userId, countable, UNREAD_TRACKED_SINCE_MS]
+      [userId, countable, UNREAD_TRACKED_SINCE_MS, mentionsOnly]
     );
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.channelId] = Number(r.n);
@@ -6829,9 +6881,9 @@ export class ChannelService implements OnApplicationBootstrap {
       if (Number.isFinite(at) && at > 0) lastAt[r.channelId] = at;
     }
     this.logger.debug(
-      `[UNREAD] user=${userId.slice(0, 8)} salons=${countable.length} unread=${Object.keys(counts).length} active=${Object.keys(lastAt).length} muted=${muted.length}`
+      `[UNREAD] user=${userId.slice(0, 8)} salons=${countable.length} unread=${Object.keys(counts).length} active=${Object.keys(lastAt).length} muted=${muted.length} mentionsOnly=${mentionsOnly.length}`
     );
-    return { asOf, counts, muted, lastAt };
+    return { asOf, counts, muted, mentionsOnly, lastAt };
   }
 
   /**
