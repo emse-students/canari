@@ -21,6 +21,7 @@ function held(id: string, displayName: string, type: 'direct' | 'group' = 'direc
     contactId: type === 'direct' ? `peer-${id}` : '',
     displayName,
     displayNameResolved: true,
+    unnamedGroup: false,
     conversationType: type,
     isReady: true,
     unreadCount: 0,
