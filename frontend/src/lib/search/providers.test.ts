@@ -78,6 +78,7 @@ function held(
     contactId: conversationType === 'direct' ? `peer-${id}` : '',
     displayName,
     displayNameResolved: true,
+    unnamedGroup: false,
     conversationType,
     isReady: true,
     unreadCount: 0,
@@ -126,6 +127,21 @@ describe('Discussions', () => {
     // A message hit opens its conversation AT that message; a name hit has no message to name.
     expect(open).toHaveBeenCalledWith('g-2', 'm-1');
     expect((await p.search({ query: 'g-1', limit: 10 })).hits).toEqual([]);
+    index.discard();
+  });
+
+  it('asks for member faces on an unnamed group, on its name row AND its message rows, never on a named one', async () => {
+    const unnamed = { ...held('g-3', 'Alice, Bob', 'group'), unnamedGroup: true };
+    const store = new Map([['g-3', [message('g-3', 'm-1', 'alice parle ici', 5)]]]);
+    const { p, index } = provider([unnamed, held('g-4', 'Alice club', 'group')], store);
+    await index.refresh();
+    const answer = await p.search({ query: 'alice', limit: 10 });
+    const byKey = new Map(answer.hits.map((h) => [h.key, h]));
+    expect(byKey.get('conversation/g-3')?.unnamedGroupId).toBe('g-3');
+    expect(byKey.get('message/g-3/m-1')?.unnamedGroupId).toBe('g-3');
+    expect(byKey.get('conversation/g-4')?.unnamedGroupId).toBeUndefined();
+    // Never a person's face: a group has no single user to draw.
+    expect(byKey.get('conversation/g-3')?.avatarUserId).toBeUndefined();
     index.discard();
   });
 
