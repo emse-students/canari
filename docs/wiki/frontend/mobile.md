@@ -6618,3 +6618,9 @@ a statement was for). Two sources, two fixes, both leaving a SLOW statement (pas
   logger's fallback sink before the plugin attaches (`process_logger::QUIET_STATEMENT_TARGET`).
 
 The reading that proved the cause is in [device-verification](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions); the count of `sqlx::query` lines in a cold start's logcat on the next alpha is the check (expected 0).
+
+## An unresolvable host is not a held lock, and a 429 is not retried (1.9.1)
+
+The background Welcome answer (`processWelcomeRequestBackground`) asks the server for the Redis add-lock. `acquireAddLock` used to return `null` for a held lock, an HTTP refusal and a phone that could not resolve the name alike, and the caller logged all three `Redis lock not acquired` and retried three times. It now returns an `AddLockAnswer` (`push/AddLockAnswer.kt`, JVM-tested by `AddLockAnswerTest`), classified where it is thrown: `Acquired`, `Held` (201, not acquired), `Answered(code)`, `Unreachable` (an `IOException`, via `ServerFetch.ofThrowable`), `Unreadable`. Only `Held` is retried; the others abort at once (a timeout or reset is transient, but one attempt is kept on purpose: the foreground path takes over the Welcome, so a clock-driven retry would only add load) with the typed answer in the log. A non-201 body is never read, so the `IOException` of an error stream is not mistaken for a network failure.
+
+The `FCM token registration failed HTTP 429` x3 of the 1.6.8 logs was already closed on the TS side: a 4xx (429 included) is a `refused` answer in `FINAL_FAILURES`, sent once and never laddered (`PushNotificationService.refusal.test.ts`, now with a 429 case). `refreshTokenOnBackend` (native) sends once and does not retry.
