@@ -641,10 +641,6 @@ export class SubmitFormDto extends DeclaredIdentityDto {
   @IsOptional()
   userId?: string;
 
-  @IsString()
-  @IsOptional()
-  email?: string;
-
   /** Where Lydia sends the payment request. Forwarded to core-service, never persisted. */
   @IsEmail()
   @IsOptional()

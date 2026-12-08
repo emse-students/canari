@@ -1076,7 +1076,7 @@ what is displayed:
 
 | | Named form | Anonymous form |
 |---|---|---|
-| `submissions.userId` / `email` | the submitter | **NULL** |
+| `submissions.userId` | the submitter | **NULL** (`email` is unmapped and no longer written; its DROP is the 1.10.0 backlog entry) |
 | `submissions.createdAt` (and `updatedAt`, `paymentRequestedAt`) | the instant | **the ISO week its batch was released** (Monday 00:00 UTC, [below](#an-anonymous-answer-keeps-only-its-week-2026-11-22)) - a precise clock would re-join the two tables by order alone |
 | when the answer is stored | in the request | **in a batch** ([below](#an-anonymous-forms-answers-are-released-in-batches-2026-11-21)) |
 | "has this account answered" | a `submissions` row | `form_respondents (formId, userId)`, which names **no answer and no time** |

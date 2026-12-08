@@ -62,6 +62,11 @@ describe('the root layout on a full-screen place', () => {
     expect(isFullScreenPlace('/chat')).toBe(false);
   });
 
+  it('knows the search page as one, so the keyboard changes no chrome above its field', () => {
+    expect(isFullScreenPlace('/search')).toBe(true);
+    expect(isFullScreenPlace('/searches')).toBe(false);
+  });
+
   it('knows the Minesweeper board and replay as full-screen places, and nothing else of /games', () => {
     expect(isFullScreenPlace('/games/play')).toBe(true);
     expect(isFullScreenPlace('/games/replay/abc')).toBe(true);

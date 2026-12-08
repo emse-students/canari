@@ -199,7 +199,7 @@ describe('account erasure coverage (social)', () => {
           'posts.comments',
           'posts.mentions',
           'posts.reactions',
-          'submissions.email',
+          'submissions.respondentIdentity',
           'associations.isBDE',
           'read_grants.user_id',
           'read_grant_journal.actor',

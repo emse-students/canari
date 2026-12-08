@@ -39,6 +39,8 @@
 
   /** The shortest text the directory is asked about. */
   const MIN_QUERY = 2;
+  /** More than a screen holds: the list scrolls (`max-h` on the list), so a long answer stays reachable. */
+  const MAX_SUGGESTIONS = 20;
 
   async function ask(value: string) {
     const ticket = ++asked;
@@ -55,7 +57,9 @@
       const found = await api.directory(value);
       if (ticket !== asked) return;
       const chosen = new Set(recipients.map((r) => r.address.toLowerCase()));
-      suggestions = found.filter((s) => !chosen.has(s.address.toLowerCase())).slice(0, 6);
+      suggestions = found
+        .filter((s) => !chosen.has(s.address.toLowerCase()))
+        .slice(0, MAX_SUGGESTIONS);
     } catch (err) {
       if (ticket !== asked) return;
       suggestions = [];
@@ -127,8 +131,8 @@
       {id}
       type="email"
       bind:value={text}
-      density="compact"
-      class="min-w-32 flex-1 [&_input]:border-transparent [&_input]:bg-transparent"
+      quiet
+      class="min-w-32 flex-1"
       autocomplete="off"
       oninput={(e) => void ask(e.currentTarget.value)}
       {onkeydown}
@@ -144,7 +148,8 @@
       id="{id}-suggestions"
       role="listbox"
       aria-label={m.mail_directory_label()}
-      class="bg-cn-surface flex flex-col pb-1"
+      class="bg-cn-surface flex max-h-[40dvh] touch-pan-y flex-col overflow-y-auto pb-1"
+      data-mail-suggestions
     >
       <li class="text-text-muted px-4 py-1 text-xs font-bold" role="presentation">
         {m.mail_directory_title()}

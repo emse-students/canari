@@ -27,6 +27,7 @@ const ALLOWED: Record<string, string> = {
   calendar_event_coorganisers_pending: '"pending" is invariable',
   bookings_column_free_count: '"free" is invariable in English; French is plural-aware',
   bookings_stranded_more: '"more" is invariable',
+  mail_to_more: 'foldRecipients only folds from three recipients, so the count is two or more',
   post_show_comments_label: 'the button is hidden below two comments',
   post_comment_show_replies_label: 'the button is hidden below two replies',
   post_poll_max_selections_option: 'a limit option exists for two answers or more only',
