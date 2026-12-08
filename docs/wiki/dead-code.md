@@ -126,3 +126,11 @@ silencing. A new one needs the same shape.
 
 Frontend only so far: the four NestJS apps are the next measurement to bring in (knip per app,
 same ratchet). Progress is the baseline file itself.
+
+## knip 6.51 sees exports used only inside their own file (2026-12-08)
+
+knip 6.50.0 to 6.51.1 (Dependabot, the frontend development dependencies) began reporting an export
+that is read only by its own file: nine of them (eight exports, one type), measured by running both
+versions on the same tree. Each was checked: no other file imports it, the `export` was never
+needed. The fix is the deletion of the `export` keyword, not a higher baseline. The baseline is
+unchanged.
