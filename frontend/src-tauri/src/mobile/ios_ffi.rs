@@ -432,7 +432,9 @@ pub unsafe extern "C" fn canari_native_claim_device_notices(
 /// copies of `display_names.json` and `conversation_nicknames.json`, `members_json` the decrypt
 /// answer's `treeMembers` array, `locale` the tag in `push_context.json`. Answers `{"label": ...}` or
 /// `{"label": null, "reason": ...}`; free with `canari_free_string`. `cache_key_b64` is the install's
-/// native cache key, which opens the sealed `group_names.json` (`""`: the copy is not read). NULL
+/// native cache key, which opens the sealed `group_names.json` (`""`: the copy is not read).
+/// `name_statement_json` is the decrypt answer's `nameStatement` (`""`: none) and `server_at_ms` the
+/// push's server time: the sealed copy learns that name first (`learn_group_name`). NULL
 /// arguments answer `null-argument`. FFI mirror of the Android JNI `nativeUnnamedGroupTitle`.
 #[no_mangle]
 pub unsafe extern "C" fn canari_native_unnamed_group_title(
@@ -442,6 +444,8 @@ pub unsafe extern "C" fn canari_native_unnamed_group_title(
     members_json: *const c_char,
     locale: *const c_char,
     cache_key_b64: *const c_char,
+    name_statement_json: *const c_char,
+    server_at_ms: i64,
 ) -> *mut c_char {
     if data_dir.is_null()
         || user_id.is_null()
@@ -449,6 +453,7 @@ pub unsafe extern "C" fn canari_native_unnamed_group_title(
         || members_json.is_null()
         || locale.is_null()
         || cache_key_b64.is_null()
+        || name_statement_json.is_null()
     {
         return json_to_c_string(serde_json::json!({ "label": null, "reason": "null-argument" }));
     }
@@ -460,6 +465,8 @@ pub unsafe extern "C" fn canari_native_unnamed_group_title(
         &str_from_c_str(members_json),
         &str_from_c_str(locale),
         cache_key.as_ref(),
+        &str_from_c_str(name_statement_json),
+        server_at_ms,
     ))
 }
 

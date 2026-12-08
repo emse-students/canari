@@ -5129,7 +5129,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * decrypt answer's `treeMembers` array; the names are read from `display_names.json` and
      * `conversation_nicknames.json` under [dataDir], and the group's own name first from the sealed
      * `group_names.json`, opened with [cacheKeyB64] (the install's native cache key; empty: not
-     * read). Answers `{"label": ...}` or `{"label": null, "reason": ...}` - see [groupTitle].
+     * read). [nameStatementJson] is the decrypt answer's `nameStatement` (empty: none) and [serverAtMs]
+     * the push's server time: Rust teaches the sealed copy that name FIRST, by the app's own order
+     * (`commands/group_names.rs`, `learn_group_name`), and answers `nameLesson`. Answers
+     * `{"label": ...}` or `{"label": null, "reason": ...}` - see [groupTitle].
      */
     external fun nativeUnnamedGroupTitle(
         dataDir: String,
@@ -5137,7 +5140,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         groupId: String,
         membersJson: String,
         locale: String,
-        cacheKeyB64: String
+        cacheKeyB64: String,
+        nameStatementJson: String,
+        serverAtMs: Long
     ): String
 
     // Opens a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) against
@@ -5408,6 +5413,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // gave in [treeMembersError] when it could not read the tree.
         val treeMembersJson: String? = null,
         val treeMembersError: String? = null,
+        // The name statement the plaintext carried (`groupRenamed` or `groupNamed`), as Rust read it
+        // (`proto_fields::name_statement_of`), or null: the push teaches the names copy ([groupTitle]).
+        val nameStatementJson: String? = null,
     )
 
     override fun onNewToken(token: String) {
@@ -6136,7 +6144,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // still carries (a server before slice C), else the members' first names (owner, 2026-11-17).
         // The cache row above keeps the push's name: the app resolves its own label.
         val titleName = if (isGroup == true) {
-            groupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName
+            groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt) ?: groupName
         } else {
             groupName
         }
@@ -8136,6 +8144,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             mentionedUserIds = NotificationLevelGate.mentionedUserIds(text),
             treeMembersJson = json.optJSONArray("treeMembers")?.toString(),
             treeMembersError = json.optString("treeMembersError").takeIf { it.isNotEmpty() },
+            nameStatementJson = json.optJSONObject("nameStatement")?.toString(),
         ))
     }
 
@@ -9976,6 +9985,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         serverName: String,
         /** The install's cache key, read once for this push by [presentFrame]. */
         cacheKey: String,
+        /** The push's server acceptance time: the date a name statement it carried takes. */
+        serverAtMs: Long,
     ): String? {
         val tree: String? = decrypted?.treeMembersJson
         val members: String = when {
@@ -9998,10 +10009,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, members, ctx.locale,
                 cacheKey,
+                decrypted?.nameStatementJson ?: "", serverAtMs,
             ))
         } catch (e: Exception) {
             Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the title answer is unreadable: ${e.javaClass.simpleName} - the generic title")
             return null
+        }
+        // The lesson is an outcome token, never a name; `learned` is the one that changes the copy.
+        answer.optString("nameLesson").takeIf { it.isNotEmpty() }?.let {
+            Log.i(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} lesson=$it") // log-safe: nameLesson is a fixed Rust token, never a name
         }
         val label = answer.optString("label").takeIf { !answer.isNull("label") && it.isNotEmpty() }
         val source = answer.optString("source")
@@ -10050,6 +10066,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, "", ctx.locale,
                 NativeCacheKey.retrieve(this),
+                "", 0L,
             ))
         } catch (e: Exception) {
             Log.e(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} ERROR the name answer is unreadable: ${e.javaClass.simpleName} - the fixed body")

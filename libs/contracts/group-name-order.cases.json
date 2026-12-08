@@ -1,0 +1,29 @@
+{
+  "$comment": [
+    "THE ORDER OF A GROUP'S NAME, WRITTEN ONCE AND ASSERTED ON BOTH IMPLEMENTATIONS.",
+    "",
+    "A group's name is MLS state carried in frames and dated by the server's acceptance time. When two",
+    "names meet, one supersedes the other by the rule of `groupNameSupersedes` (groupName.ts) and, since",
+    "the native push decrypt learns names while the app is closed, Rust `name_supersedes`",
+    "(src-tauri/src/commands/group_names.rs): any dated name beats an undated one; a rename (rank 2)",
+    "beats an answer (rank 1, dated by the rename it restates) beats a plain statement (rank 0)",
+    "whatever the dates; within a rank the later date wins; a tie goes to the larger name, compared as",
+    "UTF-16 code units. A standing is {at, statement, renameAt}: `statement` false is a rename.",
+    "The two must agree or a device that learned a name from a push and one that learned it in the",
+    "app would disagree on which name the group has. A case added here fails in both at once."
+  ],
+  "cases": [
+    { "why": "a dated name beats an undated one", "next": { "name": "A", "standing": { "at": 5, "statement": true } }, "held": { "name": "B", "standing": null }, "supersedes": true },
+    { "why": "a rename beats a later plain statement", "next": { "name": "A", "standing": { "at": 1, "statement": false } }, "held": { "name": "B", "standing": { "at": 9, "statement": true } }, "supersedes": true },
+    { "why": "a plain statement never beats an earlier rename", "next": { "name": "A", "standing": { "at": 9, "statement": true } }, "held": { "name": "B", "standing": { "at": 1, "statement": false } }, "supersedes": false },
+    { "why": "an answer beats a later plain statement", "next": { "name": "A", "standing": { "at": 5, "statement": true, "renameAt": 2 } }, "held": { "name": "B", "standing": { "at": 9, "statement": true } }, "supersedes": true },
+    { "why": "an answer never beats a rename", "next": { "name": "A", "standing": { "at": 9, "statement": true, "renameAt": 8 } }, "held": { "name": "B", "standing": { "at": 1, "statement": false } }, "supersedes": false },
+    { "why": "between renames the later date wins", "next": { "name": "A", "standing": { "at": 6, "statement": false } }, "held": { "name": "B", "standing": { "at": 5, "statement": false } }, "supersedes": true },
+    { "why": "between renames an earlier date loses", "next": { "name": "Z", "standing": { "at": 4, "statement": false } }, "held": { "name": "B", "standing": { "at": 5, "statement": false } }, "supersedes": false },
+    { "why": "between answers the later rename wins, not the later server time", "next": { "name": "A", "standing": { "at": 5, "statement": true, "renameAt": 3 } }, "held": { "name": "B", "standing": { "at": 90, "statement": true, "renameAt": 2 } }, "supersedes": true },
+    { "why": "a tie goes to the larger name", "next": { "name": "b", "standing": { "at": 5, "statement": false } }, "held": { "name": "a", "standing": { "at": 5, "statement": false } }, "supersedes": true },
+    { "why": "a tie never goes to the smaller name", "next": { "name": "a", "standing": { "at": 5, "statement": false } }, "held": { "name": "b", "standing": { "at": 5, "statement": false } }, "supersedes": false },
+    { "why": "the same name at the same date supersedes nothing", "next": { "name": "a", "standing": { "at": 5, "statement": false } }, "held": { "name": "a", "standing": { "at": 5, "statement": false } }, "supersedes": false },
+    { "why": "names tie-break by UTF-16 code units, not code points", "next": { "name": "～", "standing": { "at": 5, "statement": false } }, "held": { "name": "😀", "standing": { "at": 5, "statement": false } }, "supersedes": true }
+  ]
+}

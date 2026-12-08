@@ -1384,7 +1384,8 @@ class NotificationService: UNNotificationServiceExtension {
       isGroup == true
       ? (Self.groupTitle(
         groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
-        cacheKey: cacheKey) ?? groupName)
+        cacheKey: cacheKey,
+        serverAtMs: Self.serverInstantMs(userInfo["createdAt"])) ?? groupName)
       : groupName
     applyMessageContent(
       content: content, senderName: shownName, groupName: titleName, declaredGroup: isGroup,
@@ -1415,7 +1416,7 @@ class NotificationService: UNNotificationServiceExtension {
     }
     guard
       let raw = canari_native_unnamed_group_title(
-        dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey())
+        dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey(), "", 0)
     else {
       NseLog.log.error("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) ERROR the name call returned nothing - the fixed body")
       return nil
@@ -1446,7 +1447,7 @@ class NotificationService: UNNotificationServiceExtension {
   /// `CanariFirebaseMessagingService.groupTitle`.
   private static func groupTitle(
     groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String,
-    cacheKey: String
+    cacheKey: String, serverAtMs: Int64
   ) -> String? {
     var members = ""
     if let decrypted = decrypted {
@@ -1464,13 +1465,18 @@ class NotificationService: UNNotificationServiceExtension {
     }
     guard
       let raw = canari_native_unnamed_group_title(
-        dir.path, ctx.userId, groupId, members, ctx.locale, cacheKey)
+        dir.path, ctx.userId, groupId, members, ctx.locale, cacheKey,
+        decrypted?.nameStatementJson ?? "", serverAtMs)
     else {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the title call returned nothing - the generic title")
       return nil
     }
     let json = String(cString: raw)
     canari_free_string(raw)
+    // The lesson is an outcome token, never a name; `learned` is the one that changes the copy.
+    if let lesson = answer["nameLesson"] as? String, !lesson.isEmpty {
+      NseLog.log.notice("[CanariNSE] [GROUP_NAME_LEARN] group=\(groupId.prefix(8), privacy: .public) lesson=\(lesson, privacy: .public)") // log-safe: nameLesson is a fixed Rust token, never a name
+    }
     let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
     let label = (answer["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     let nameReason = answer["nameReason"] as? String ?? ""
@@ -1858,6 +1864,10 @@ class NotificationService: UNNotificationServiceExtension {
     /// Rust's reason in `treeMembersError` when it could not read the tree.
     let treeMembersJson: String?
     let treeMembersError: String?
+    /// The name statement the plaintext carried (`groupRenamed` or `groupNamed`), re-serialised as a JSON
+    /// object as Rust read it (`nameStatement`): the push teaches the names copy (`groupTitle`). nil when
+    /// the frame carried none.
+    let nameStatementJson: String?
     /// True for an image/GIF message that carries everything needed to fetch + decrypt a thumbnail.
     var isImageMedia: Bool {
       mediaKind == "image" && !(mediaId ?? "").isEmpty && !(mediaKey ?? "").isEmpty
@@ -3887,7 +3897,25 @@ class NotificationService: UNNotificationServiceExtension {
       treeMembersJson: (dict["treeMembers"] as? [String]).flatMap {
         (try? JSONSerialization.data(withJSONObject: $0)).flatMap { String(data: $0, encoding: .utf8) }
       },
-      treeMembersError: nonEmpty("treeMembersError"))
+      treeMembersError: nonEmpty("treeMembersError"),
+      nameStatementJson: (dict["nameStatement"] as? [String: Any]).flatMap {
+        (try? JSONSerialization.data(withJSONObject: $0)).flatMap { String(data: $0, encoding: .utf8) }
+      })
+  }
+
+  /// A push's server `createdAt` as ms, 0 when absent or unreadable: a number of ms (the salon
+  /// payload) or ISO 8601 (the FCM data). An unreadable one is said: the name statement it dates is
+  /// then refused by Rust (`no-server-time`). Android twin: `serverInstantOf`.
+  static func serverInstantMs(_ raw: Any?) -> Int64 {
+    guard let text = string(raw), !text.isEmpty else { return 0 }
+    if let ms = Int64(text) { return max(ms, 0) }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text) {
+      return max(Int64(date.timeIntervalSince1970 * 1000), 0)
+    }
+    NseLog.log.notice("[CanariNSE] serverInstantMs: unreadable createdAt (\(text.count, privacy: .public) chars)")
+    return 0
   }
 
   /// What `mentionedUserIds(in:)` holds for a call to every member - never a user id (64 hex).

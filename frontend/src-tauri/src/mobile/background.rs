@@ -2200,7 +2200,12 @@ fn classify_plaintext(plaintext: &[u8], language: PushLanguage) -> serde_json::V
         // is the difference between a diagnosis and a mystery the next time one is added.
         Some(other) => {
             log::debug!("[PushBG] key-based: nothing to render, kind={other}");
-            refused("plaintext-not-renderable")
+            let mut out = refused("plaintext-not-renderable");
+            // A SILENT NAME STATEMENT still has something to say: the names copy learns it.
+            if let Some(statement) = info.get("nameStatement") {
+                out["nameStatement"] = statement.clone();
+            }
+            out
         }
         None => refused("plaintext-not-renderable"),
     }
@@ -2275,6 +2280,36 @@ pub fn decrypt_push_message_with_commits_with_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A SILENT NAME STATEMENT survives the classification: the decrypt answers `ok: false` (nothing
+    /// to show) yet still hands the statement over for the names copy, and a plain rename too.
+    #[test]
+    fn a_name_statement_rides_the_classified_answer() {
+        fn system(event: &str, data: &str) -> Vec<u8> {
+            let mut inner = vec![0x0A, event.len() as u8];
+            inner.extend_from_slice(event.as_bytes());
+            inner.push(0x12);
+            inner.push(data.len() as u8);
+            inner.extend_from_slice(data.as_bytes());
+            let mut msg = vec![0x2A, inner.len() as u8];
+            msg.extend(inner);
+            msg
+        }
+        let silent = classify_plaintext(
+            &system("groupNamed", r#"{"name":"N"}"#),
+            PushLanguage::French,
+        );
+        assert_eq!(silent["ok"], false);
+        assert_eq!(silent["nameStatement"]["event"], "groupNamed");
+        let visible = classify_plaintext(
+            &system("groupRenamed", r#"{"newName":"N"}"#),
+            PushLanguage::French,
+        );
+        assert_eq!(visible["ok"], true);
+        assert_eq!(visible["nameStatement"]["event"], "groupRenamed");
+        let machinery = classify_plaintext(&system("edit_message", "{}"), PushLanguage::French);
+        assert!(machinery.get("nameStatement").is_none());
+    }
 
     /// A distinct device key per test so no two tests can read the same `mls.bin`.
     fn key_b64(seed: u8) -> String {

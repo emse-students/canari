@@ -8880,7 +8880,9 @@ choose, and the label is composed from what each device already holds.
   `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls for EVERY
   push that declares a group (`isGroup`; since sealed names slice B the device's own copy of the
   group's name, `group_names.json`, answers first, then a name the push still carries, then the
-  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device)):
+  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device));
+  the same call first LEARNS a name statement the push's own decrypt read, so a rename made while the app was
+  closed titles its banner, [sealed-names](../../protocols/sealed-names.md#the-native-copy-learns-a-name-while-the-app-is-closed-2026-12-09):
   the Android FCM service (`groupTitle`, through `nativeUnnamedGroupTitle`), and on iOS both the
   extension (`groupTitle`) and the app process (`CanariGroupTitle`, `canari_push.mm`, reading the
   copies in the app's data directory) through `canari_native_unnamed_group_title`;

@@ -285,30 +285,34 @@ describe('sealed names slice B: every group push asks the device for its name fi
 
   it('the title is asked for EVERY group push, never only when the push names none', () => {
     expect(kotlin).toMatch(
-      /val titleName = if \(isGroup == true\) \{\s*groupTitle\(groupId, decrypted, groupName, cacheKey\)/
+      /val titleName = if \(isGroup == true\) \{\s*groupTitle\(groupId, decrypted, groupName, cacheKey, pushServerAt\)/
     );
     expect(nse).toMatch(/isGroup == true\s*\? \(Self\.groupTitle\(/);
     expect(app).toMatch(
-      /if \(isGroup != nil && isGroup\.boolValue\) \{\s*titleName = CanariGroupTitle\(groupId, decrypted, groupName, cacheKey\)/
+      /if \(isGroup != nil && isGroup\.boolValue\) \{\s*titleName = CanariGroupTitle\(groupId, decrypted, groupName, cacheKey,\s*CanariServerInstantMs\(data\[@"createdAt"\]\)\)/
     );
   });
 
   it('every reader hands the install cache key, read ONCE per push for the cache and the title', () => {
-    expect(kotlin).toMatch(/ctx\.locale,\s*cacheKey,\s*\)\)/);
+    expect(kotlin).toMatch(
+      /ctx\.locale,\s*cacheKey,\s*decrypted\?\.nameStatementJson \?: "",\s*serverAtMs,\s*\)\)/
+    );
     expect(kotlin).toMatch(/val cacheKey = NativeCacheKey\.retrieve\(this\)/);
     expect(kotlin).toContain('pushServerAt, cacheKey)');
-    expect(kotlin).toContain('groupTitle(groupId, decrypted, groupName, cacheKey)');
-    expect(nse).toContain('ctx.locale, cacheKey)');
+    expect(kotlin).toContain('groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt)');
+    expect(nse).toContain('decrypted?.nameStatementJson ?? "", serverAtMs)');
     expect(nse).toContain('let cacheKey = Self.retrieveNativeCacheKey()');
     expect(nse).toContain('isGroup: isGroup, result: msg, cacheKey: cacheKey)');
     expect(nse).toContain('canari_native_seal_cache_line(cacheKey, plainLine)');
-    expect(app).toMatch(/\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String\);/);
+    expect(app).toMatch(
+      /\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String,\s*\(decrypted\.nameStatementJson \?: @""\)\.UTF8String,\s*serverAtMs\);/
+    );
     expect(app).toContain('NSString *cacheKey = CanariRetrieveNativeCacheKey();');
     expect(app).toContain('isGroup, decrypted, cacheKey);');
-    expect(app).toContain('CanariGroupTitle(groupId, decrypted, groupName, cacheKey)');
+    expect(app).toContain('CanariGroupTitle(groupId, decrypted, groupName, cacheKey,');
     for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
       expect(readFileSync(join(APPLE, header), 'utf8'), header).toContain(
-        'const char *locale, const char *cache_key_b64);'
+        'const char *name_statement_json, int64_t server_at_ms);'
       );
     }
   });
@@ -319,6 +323,16 @@ describe('sealed names slice B: every group push asks the device for its name fi
     expect(app).toMatch(
       /if \(firstTime\)\s*NSLog\(@"\[CanariPush\] \[GROUP_LABEL\] group=%@ \[LEGACY\]/
     );
+  });
+
+  it('every reader hands the plaintext name statement and the server time, and logs the lesson', () => {
+    // The names copy learns a rename while the app is closed: the statement the decrypt already
+    // read rides the per-push title call, and the reader says what Rust did with it.
+    for (const source of [kotlin, nse, app]) {
+      expect(source).toContain('nameStatement');
+      expect(source).toContain('[GROUP_NAME_LEARN]');
+      expect(source).toContain('nameLesson');
+    }
   });
 
   it('the device copy wins, then a name the push still carries, then the members', () => {
@@ -379,10 +393,10 @@ describe('sealed names slice C: the join-request push is named by the device', (
     );
     expect(held).toContain('answer.optString("source") == "sealed"');
     expect(nse).toContain(
-      'dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey())'
+      'dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey(), "", 0)'
     );
     expect(app).toMatch(
-      /groupId\.UTF8String, "",\s*\(ctx\.locale \?: @""\)\.UTF8String,\s*CanariRetrieveNativeCacheKey\(\)\.UTF8String\);/
+      /groupId\.UTF8String, "",\s*\(ctx\.locale \?: @""\)\.UTF8String,\s*CanariRetrieveNativeCacheKey\(\)\.UTF8String,\s*"",\s*0\);/
     );
     for (const source of [nse, app]) {
       expect(source).toContain('[JOIN_ASK]');

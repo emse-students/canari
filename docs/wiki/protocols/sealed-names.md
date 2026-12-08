@@ -683,6 +683,46 @@ join-request notification names the group; `GET /api/mls/users/:id/groups` answe
 every group (web rig); a group created and renamed on a phone keeps its name on the other members'
 devices.
 
+## The native copy learns a name while the app is closed (2026-12-09)
+
+Owner, 2026-12-09 ([decisions](../decisions/owner-decisions-of-2026-12-09.md)). Charter principles 1 and 2.
+**The gap:** `group_names.json` was written only by the WebView, so a group named or renamed while the app
+was dead left a missing or stale copy, and its banner fell back to the members' first names.
+
+- **What learns.** The native push decrypt already opens the frame to title the banner and is
+  READ-ONLY on MLS state. When that plaintext is a name statement (`groupRenamed {newName}` or the
+  silent `groupNamed {name, answers?, renameAt?}`), `mobile/proto_fields.rs` exposes it as
+  `nameStatement {event, data, sentAt}` in the decrypt answer, and the per-push title call
+  (`unnamed_group_title_from_json`, one extra string and the push's server time) learns it FIRST, then
+  titles from the copy it just wrote. The answer carries a `nameLesson` token (`learned`,
+  `not-newer`, `refused-*`, `skipped-*`, `write-failed`) which the three natives log as
+  `[GROUP_NAME_LEARN]`. No key handling, no MLS state change, no new key material: the copy is sealed
+  under the cache key the call already receives.
+- **One rule, written once.** `commands/group_names.rs` ports `groupName.ts` (`groupNameSupersedes`):
+  rank rename 2 over answer 1 (dated by its `renameAt`) over statement 0, the later date wins, a tie
+  goes to the larger name by UTF-16 code units; the server date must lie within 24 h of the signed
+  `sentAt`, and an answer needs a positive `renameAt` no later than its server time. Both sides assert
+  `libs/contracts/group-name-order.cases.json` (`groupNameOrder.contract.test.ts`, the Rust test
+  `the_order_matches_the_shared_contract_cases`), so the two cannot drift.
+- **Dates live in the copy.** The sealed inner gains `standing: {id: {at, statement, renameAt}}`. The
+  WebView now restates each name WITH its standing (`heldGroupStandings`, `store_group_names`'s
+  `standings`), and a restatement whose standing does not supersede the one held (a name learned
+  natively while the WebView was away) is kept out: a stale restatement cannot undo a learned rename.
+- **No torn file.** Every read-merge-write of the copy (`replace_group_names`, `learn_group_name`,
+  `remove_group_names_of`) holds `group_names.lock` (`commands::push::lock_exclusive`) and writes by tmp
+  file and rename, so the WebView and a native push never interleave.
+- **Scope.** iOS decrypts visible and silent frames, so it learns both statements. Android decrypts
+  visible frames only: a visible `groupRenamed` is learned, a silent `groupNamed` is not (a backlog
+  follow-up, [entry](../backlog.d/native-names-copy-learns-renames-while-closed.md)).
+
+Tests: `group_names.rs` (the order, the contract cases, a stale restatement, a learned rename, a silent
+statement never over a rename), `proto_fields.rs` (a rename carries its statement),
+`background.rs` (it rides the classified answer), `unnamed_group_label.rs`, `groupNameMirror.test.ts`
+(the standings), `messageNotificationShape.test.ts` (the three natives hand the statement and the server
+time and log the lesson). **Mutation:** making `name_supersedes` always true fails five Rust tests.
+**Unverified:** Swift, Objective-C, Kotlin and the JNI shim are not compiled locally (the Android
+target does not build on the authoring machine); the phone reading is owed.
+
 ## The remaining steps, in order - the slicing (2026-12-01)
 
 Each slice is its own draft pull request, safe alone. A, B and C close step 3; D is step 4; E is
