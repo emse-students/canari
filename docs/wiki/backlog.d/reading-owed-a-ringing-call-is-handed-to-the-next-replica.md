@@ -1,6 +1,8 @@
 ## Reading owed - a call still ringing across a release is handed to the next call-service replica (2026-12-06)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-12-06 (was the P2 "a call still ringing while a release moves call-service fails", found
 2026-12-02). At SIGTERM the retiring replica hands every p2p room that never paired to the next one

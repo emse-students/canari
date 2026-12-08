@@ -1,6 +1,8 @@
 ## P3 - Reading owed - the solved Minesweeper summary row at text 130 % on a phone
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 The row broke on the Mi 9T at `font_scale 1.3` (the lesson-name pill took the row, the title was clipped,
 the count overprinted it; read on `1.8.5-alpha.5`, [readings](../device-verification.md#the-phone-readings-of-2026-12-02-morning-185-alpha5-video-metadata-the-admin-dot-the-solved-minesweeper-summary-the-iphone-push)).

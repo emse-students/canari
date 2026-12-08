@@ -1,6 +1,8 @@
 ## Reading owed - the MLS snapshot guard compares versions only within one document (a second tab's write is no longer dropped or won by counter)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **What is built (2026-12-05):** the snapshot version is a per-document counter, and the guard used to compare it across documents: two tabs seeded from one stored version both tagged the next number, the second was dropped as a collision (TAB-4, 2026-09-05; one staged commit lost on 2026-11-08), and its next, higher number landed over a state it never loaded. Across documents the guard is now a compare-and-swap on a writer record (`mls_autosave_writer`): a write lands only on the stored state its client loaded, and `collision` is gone as an outcome. A refusal as `stale` is permanent, so it ends the document and a live session reloads from the stored state; a login's rotation adopts the record of the state it replaces, and no read writes the legacy copy ([mls-desync-prevention](../protocols/mls-desync-prevention.md#the-checkpoint-window-and-the-per-document-snapshot-counter-moved-from-the-backlog-2026-10-08)). Pinned by `hex.mlsVersion.test.ts` with two module instances over one store.
 

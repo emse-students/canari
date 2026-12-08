@@ -1,6 +1,8 @@
 ## Reading owed - The admin queue badges and notices, owed on both phones (a reading for 1.7.1; owner, 2026-11-18)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 

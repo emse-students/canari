@@ -1,6 +1,8 @@
 ## Reading owed - media load priority: scroll back through a conversation with several videos on a phone
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-12-06 ([media-service](../services/media-service.md#loading-order-what-the-gate-decides-when-a-conversation-scrolls-2026-12-06)): the media gate orders by visibility, distance, class and size, holds a slot to the end of the body, and a video over 6 MB waits for a tap. The numbers in the pull request come from a synthetic link; what is owed is the real one.
 

@@ -1,6 +1,8 @@
 ## Reading owed - the iPhone is woken every ten minutes to check the school mailbox (iOS path A, lot 4c)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built by #4265 (owner, 2026-11-29, [decisions](../decisions/owner-decisions-of-2026-11-29.md) items 8 and 9):
 chat-delivery sends each iPhone whose member turned "Notifications de nouveaux mails" on a silent push
