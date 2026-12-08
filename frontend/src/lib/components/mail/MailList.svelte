@@ -44,7 +44,7 @@
     activeId: string | null;
     search: string;
     filter: MailListFilter;
-    /** The reader submitted a search, or picked a filter. */
+    /** The reader submitted a search, or picked another filter (which clears the search). */
     onQuery: (search: string, filter: MailListFilter) => void;
     /** "Tout marquer comme lu": the whole folder listed (offered while it holds an unread one). */
     onMarkAllRead?: () => void;
@@ -164,6 +164,13 @@
     onQuery(search, filter);
   }
 
+  /** The field emptied (the native clear button, or the text deleted): the list is not left filtered. */
+  function clearedSearch() {
+    if (search.trim() !== '' || store.searchText === '') return;
+    Log.d('MAIL-UI', 'the search field was emptied: the list is listed without it');
+    onQuery('', filter);
+  }
+
   const empty = $derived(!store.loading && !store.error && store.conversations.length === 0);
 </script>
 
@@ -180,6 +187,7 @@
         id="mail-search"
         type="search"
         bind:value={search}
+        oninput={clearedSearch}
         placeholder={m.mail_search_placeholder()}
         class="[&_input]:rounded-full [&_input]:pl-10"
         enterkeyhint="search"
@@ -194,7 +202,7 @@
         variant={option === filter ? 'primary' : 'secondary'}
         class="shrink-0 rounded-full"
         aria-pressed={option === filter}
-        onclick={() => onQuery(search, option)}
+        onclick={() => onQuery(option === filter ? search : '', option)}
       >
         {FILTER_LABELS[option]()}
       </Button>

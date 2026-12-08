@@ -2,6 +2,7 @@ import { Log } from '$lib/utils/Log';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { classifyMailFailure, MailError } from './mailErrors';
 import type { MailApi } from './mailApi';
+import type { MailListFilter } from './mailFormat';
 import { MAIL_COPY_LIST_SIZE, type MailCopy } from './mailLocalCopy';
 import { mailFailureWaits, type MailOutbox } from './mailOutbox.svelte';
 import type { MailEligibility, MailSession, MailSessionState } from './mailSession';
@@ -116,6 +117,13 @@ export class MailStore {
   opened = $state(false);
   /** The search typed for the list, in Zimbra's query syntax. */
   query = $state('');
+  /**
+   * What the reader typed in the search field, and the quick filter picked: the ONE source of what
+   * the field and the pills show (`query` is the two ANDed, as the server is asked). Held here, not
+   * in the screen, so a remount (leaving the Mail tab) cannot draw an empty field over a filtered list.
+   */
+  searchText = $state('');
+  filter = $state<MailListFilter>('all');
   /** The conversations listed, newest first, every page loaded so far. */
   conversations = $state<ConversationSummary[]>([]);
   /** Whether the server holds more conversations after the last page. */
@@ -181,7 +189,12 @@ export class MailStore {
     this.deviceAccount = null;
     this.foldersLoad = null;
     void this.refreshFolders();
-    if (this.opened) void this.openFolder(this.currentFolderId, this.query);
+    if (this.opened) {
+      void this.openFolder(this.currentFolderId, this.query, {
+        search: this.searchText,
+        filter: this.filter,
+      });
+    }
   }
 
   /** Whether the lists come from the device copy alone (no session to ask). */
@@ -275,6 +288,8 @@ export class MailStore {
     this.currentFolderId = null;
     this.opened = false;
     this.query = '';
+    this.searchText = '';
+    this.filter = 'all';
     this.conversations = [];
     this.hasMore = false;
     this.loading = false;
@@ -344,9 +359,14 @@ export class MailStore {
 
   /**
    * Lists `folderId` (with the search `query`) from its first page; the selection is cleared.
-   * `null` lists the whole mailbox (the "Suivis" view, a search everywhere).
+   * `null` lists the whole mailbox (the "Suivis" view, a search everywhere). `reader` is what the
+   * query was made of (the typed words and the filter), kept so the field and the pills show it.
    */
-  async openFolder(folderId: string | null, query = ''): Promise<void> {
+  async openFolder(
+    folderId: string | null,
+    query = '',
+    reader: { search: string; filter: MailListFilter } = { search: '', filter: 'all' }
+  ): Promise<void> {
     Log.d(
       'MAIL-STORE',
       `open ${folderId === null ? 'the whole mailbox' : 'a folder'} (search: ${query.trim() ? 'yes' : 'no'})`
@@ -355,6 +375,8 @@ export class MailStore {
     this.currentFolderId = folderId;
     this.opened = true;
     this.query = query;
+    this.searchText = reader.search;
+    this.filter = reader.filter;
     this.conversations = [];
     this.hasMore = false;
     this.selected = [];

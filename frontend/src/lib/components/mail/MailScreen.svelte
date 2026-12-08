@@ -98,8 +98,13 @@
   let address = $state<string | null>(null);
   let addressRead = $state(false);
   let view = $state<MailView | null>(null);
-  let search = $state('');
-  let filter = $state<MailListFilter>('all');
+  /**
+   * The search field's text while it is typed. The list's own search and filter live in the store
+   * (`searchText`, `filter`) so a remount cannot part the field from the list; the field is drawn
+   * from the store again whenever the store changes them.
+   */
+  let search = $state(untrack(() => client.store.searchText));
+  const filter = $derived(store.filter);
   /** The ids a "Plus d'actions" or "Déplacer vers" sheet acts on, and whether they are flagged. */
   let sheet = $state<{ kind: 'more' | 'move'; ids: string[]; flagged: boolean } | null>(null);
   /** "Se reconnecter" pressed on a closed or unavailable account: the sign-in form is drawn. */
@@ -226,12 +231,25 @@
     }
   });
 
-  /** Lists `next` with the current search and filter. */
-  async function openView(next: MailView) {
+  $effect(() => {
+    const listed = store.searchText;
+    untrack(() => {
+      if (search !== listed)
+        Log.d('MAIL-UI', 'the search field follows the list it is parted from');
+      search = listed;
+    });
+  });
+
+  /** Lists `next` with the search and filter given (the store's own by default). */
+  async function openView(
+    next: MailView,
+    words = store.searchText,
+    picked: MailListFilter = store.filter
+  ) {
     view = next;
     let scope: { folderId: string | null; query: string };
     try {
-      scope = viewSearch(next, mailListQuery(search, filter));
+      scope = viewSearch(next, mailListQuery(words, picked));
     } catch (err) {
       // A search the mailbox cannot run (unbalanced parentheses): said, and the list stays as it is.
       const kind = classifyMailFailure(err).kind;
@@ -239,7 +257,7 @@
       showToast(mailErrorText(kind));
       return;
     }
-    await store.openFolder(scope.folderId, scope.query);
+    await store.openFolder(scope.folderId, scope.query, { search: words, filter: picked });
   }
 
   /**
@@ -278,15 +296,16 @@
     drawerOpen = false;
     store.clearSelection();
     if (conversationId) onNavigate(null);
-    void openView(next);
+    // A new folder or view starts without the search of the last one (the field is emptied with it).
+    Log.d('MAIL-UI', 'a view is picked: the search and the filter start over');
+    void openView(next, '', 'all');
   }
 
   function onQuery(nextSearch: string, nextFilter: MailListFilter) {
-    search = nextSearch;
-    filter = nextFilter;
     // The store's folder when this screen did not open the list itself (a chip did nothing then).
     const current = activeView(view, store.currentFolderId, store.query);
-    if (current) void openView(current);
+    Log.d('MAIL-UI', `the list is searched again (words: ${nextSearch.trim() ? 'yes' : 'no'})`);
+    if (current) void openView(current, nextSearch, nextFilter);
   }
 
   /** "Tout marquer comme lu": the whole folder listed, in one request; a failure is said. */

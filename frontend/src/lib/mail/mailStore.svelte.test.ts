@@ -117,6 +117,22 @@ function setup(options: { archiveExists?: boolean } = {}) {
 beforeEach(() => localStorage.clear());
 
 describe('MailStore', () => {
+  it('keeps what the reader typed and the filter picked, and forgets them on a reset', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2', '(gala) is:unread', { search: 'gala', filter: 'unread' });
+    expect(store.searchText).toBe('gala');
+    expect(store.filter).toBe('unread');
+    // A list opened without a search shows an empty field and the "all" pill.
+    await store.openFolder('2');
+    expect(store.searchText).toBe('');
+    expect(store.filter).toBe('all');
+    await store.openFolder('2', 'gala', { search: 'gala', filter: 'all' });
+    store.reset();
+    expect(store.searchText).toBe('');
+    expect(store.filter).toBe('all');
+  });
+
   it('follows the session, and reads D1 from the address it names', async () => {
     const { session, store } = setup();
     expect(store.sessionState.kind).toBe('signed_out');
