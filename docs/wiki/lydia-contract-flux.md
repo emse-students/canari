@@ -160,7 +160,7 @@ What remains of the two durable facts is INFORMATION, never a filter:
 **What happened to `excluded`.** The category is gone, renamed `historical` and counted. A Business
 that is neither enrolled nor any bridge's historical account CAN exist (a linked account that predates
 the ledger and carries no dashboard URL, with no bridge opened yet: the backfill left it out on
-purpose), and it is a historical account in fact, so it falls under `historical` with no second
+purpose); it is shown as historical, a presumption the figure only informs on, with no second
 category and no fallback. Its refunds count like any other: a refund is no longer filtered by its
 Business. The ledger-vs-bridge contradiction ERROR is deleted: with no filter, a Business both
 recorded as enrolled and held by a bridge changes nothing in the total and is simply shown as
