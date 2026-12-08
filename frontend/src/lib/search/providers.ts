@@ -67,9 +67,10 @@ export interface DiscussionsDeps {
 
 /**
  * Discussions: conversation NAMES first (ranked, then most recent), then the MESSAGES holding every
- * typed word, newest first. Both read only what the device holds; the query never leaves it. The
- * names never wait for the message index: what it holds is answered now, flagged `partial` while it
- * fills.
+ * typed word, in the order the newest-first scan found them (an append never reorders). Both read
+ * only what the device holds; the query never leaves it. The names never wait for the message index:
+ * what it holds is answered now, flagged `partial` while a batch is being read, `more` while the scan
+ * rests with unread history, `complete` once everything was searched.
  */
 export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
   return {
@@ -94,20 +95,34 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
       let messageHits: SearchHit[] = [];
       let messageTotal = 0;
       let partial = false;
+      let more = false;
+      let complete = false;
       if (index) {
-        // NEVER AWAITED: the names answer now, and the messages arrive as the index fills - it tells
-        // the search again as it reads (`LocalMessageIndex.filling`).
-        if (index.wants(conversations.map((c) => c.meta.id))) {
-          index
-            .refresh()
-            .catch((e: unknown) =>
-              console.error(`[SEARCH] the local index did not fill: ${String(e).slice(0, 200)}`)
-            );
-        }
-        partial = index.filling;
         const room = Math.max(0, limit - nameHits.length);
         const found = index.search(q, room);
         messageTotal = found.total;
+        // THE SCAN STOPS BY A PROOF, NEVER BY A CLOCK: the index reads one more batch only while the
+        // section holds fewer hits than it shows AND something is left unread. Each batch tells the
+        // search again (`onStoreChanged`), which lands here and decides again; a section that is full
+        // stops the scan, and "show more" (a larger `limit`) resumes it. NEVER AWAITED: the names
+        // and what is read answer now.
+        const exhausted = index.exhausted;
+        if (!exhausted && found.total < room) {
+          console.debug(
+            `[SEARCH] discussions: ${found.total}/${room} hit(s), reading the next batch`
+          );
+          index
+            .advance()
+            .catch((e: unknown) =>
+              console.error(`[SEARCH] the local index did not fill: ${String(e).slice(0, 200)}`)
+            );
+          partial = true;
+        } else if (!exhausted) {
+          console.debug(`[SEARCH] discussions: ${found.total}/${room} hit(s), the scan rests`);
+          more = true;
+        } else {
+          complete = true;
+        }
         messageHits = found.hits.flatMap((hit) => {
           const conv = byId.get(hit.conversationId);
           if (!conv) return [];
@@ -129,6 +144,8 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
         hits: [...nameHits, ...messageHits].slice(0, limit),
         total: nameHits.length + messageTotal,
         partial,
+        more,
+        complete,
       };
     },
   };

@@ -993,7 +993,10 @@
         }
         const next = widenStepStart(renderWindow.start, target, ENTRY_WIDEN_STEP);
         if (next === null) return;
-        Log.d('chat.entry', `widening window ${renderWindow.start} -> ${next} (target ${target})`);
+        Log.d(
+          'chat.entry',
+          `widening window: ${renderWindow.start - next} more group(s) above (window start index ${renderWindow.start} -> ${next}, target ${target})`
+        );
         windowStart = next;
         await tick();
         if (epoch !== entryEpoch || !chatContainer) return;

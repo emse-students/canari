@@ -7965,6 +7965,7 @@
   "search_source_list_short": "Filtered here",
   "search_source_server_short": "Canari server",
   "search_discussions_reading": "Reading this device's messages…",
+  "search_discussions_all_read": "Every message on this device has been searched.",
   "chat_list_search_placeholder": "Search a conversation or a message…",
   "chat_list_search_everywhere": "Search for \"{query}\" everywhere",
   "search_section_failed": "This section could not answer.",
