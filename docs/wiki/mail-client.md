@@ -473,6 +473,10 @@ Owner feedback on the Mail tab, from the Mi 9T:
 - **Swipes (fixed, no setting).** Right = toggle lu / non lu (the row stays, its weight changes), left = Archiver (not in the archive folder). Same shared `apply` as the buttons. Archive, trash and move offer an undo toast (see below); the colours are `bg-accent` and `bg-green-solid`.
 - **HTML body in dark mode** (`mailHtml.ts`, `MailHtmlFrame`). A mail that sets no colours is drawn on a transparent frame in the theme's text colour, padded 12 px. One that sets colours is adapted in dark by an injected CSS inversion (`invert + hue-rotate`, images re-inverted; no script, sandbox and CSP unchanged) and the control "Afficher les couleurs d'origine" above the body renders it untouched on a light panel. Light mode is unchanged except the padding.
 
+### Review follow-ups (2026-12-08)
+
+"Tout marquer comme lu" shows only when a whole folder is listed (no query, a folder open, something unread: `canMarkFolderRead`). The action takes the same `actTurn` as `act` and `decide`, waits for the outbox to drain and is refused (`behind-owed-actions`) if it still owes, so it never overtakes an older queued `unread`. A failed read restores only the rows it changed, and a live `reloadListed` mid-flight keeps the rows the optimistic read cleared (`clearedByFolderRead`). The Delete key ignores key repeat and an open compose; the row menu traps Tab. On the phone the status strip above `/mail` takes the mail surface (`data-mail-phone`, app.css).
+
 ## The usual tools (2026-12-08)
 
 - **Select all.** The selection bar has a "Tout selectionner / Tout deselectionner" button (`store.selectAll()`): it selects the conversations LOADED, and a line says so while more are still to load. The whole folder is NOT selectable: Zimbra's `ConvActionRequest` takes ids only, and `FolderActionRequest` offers only `read` and `empty`, so "select the N conversations of the folder" would be a paging loop, which is refused ([backlog](backlog.d/p3-mail-select-whole-folder.md)).

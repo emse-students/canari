@@ -20,7 +20,9 @@ describe('the empty confirmation and the request scope agree', () => {
     expect(JSON.stringify(folderEmptyRequest('3'))).toContain('"recursive":true');
     expect(emptyConfirmText(tree)).toContain('3');
     expect(emptyConfirmText(tree)).not.toBe(emptyConfirmText(folder('trash')));
-    expect(emptyConfirmText(folder('junk', [leaf()]))).toContain('1');
+    // One subfolder reads as a singular sentence (no digit), still different from the plain text.
+    expect(emptyConfirmText(folder('junk', [leaf()]))).toContain('sous-dossier');
+    expect(emptyConfirmText(folder('junk', [leaf()]))).not.toBe(emptyConfirmText(folder('junk')));
   });
 
   it('a folder without subfolders keeps the plain text', () => {

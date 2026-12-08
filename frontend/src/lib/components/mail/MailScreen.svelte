@@ -48,8 +48,8 @@
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
   import MailList from './MailList.svelte';
-  import MailShortcutHelp from './MailShortcutHelp.svelte';
   import MailNotifPrompt from './MailNotifPrompt.svelte';
+  import MailShortcutHelp from './MailShortcutHelp.svelte';
   import MailSignIn from './MailSignIn.svelte';
   import MailStatePanel from './MailStatePanel.svelte';
   import MailThread from './MailThread.svelte';
@@ -161,6 +161,13 @@
         break;
     }
   }
+
+  // The phone has no header on /mail, so the status strip takes the mail surface (see app.css).
+  $effect(() => {
+    if (wide) return;
+    document.documentElement.setAttribute('data-mail-phone', '');
+    return () => document.documentElement.removeAttribute('data-mail-phone');
+  });
 
   // The open Mail tab: the live list follows the watch while this is mounted.
   onMount(() => markMailScreenOpen());
@@ -278,7 +285,7 @@
     // A refresh over a failure is a retry: it starts on a new connection (`restartConnection`).
     if (store.error) client.session.restartConnection('a retry after a failure');
     await store.refreshFolders();
-    const current = activeView(view, store.currentFolderId);
+    const current = activeView(view, store.currentFolderId, store.query);
     if (current) await openView(current);
   }
 
@@ -293,7 +300,7 @@
     search = nextSearch;
     filter = nextFilter;
     // The store's folder when this screen did not open the list itself (a chip did nothing then).
-    const current = activeView(view, store.currentFolderId);
+    const current = activeView(view, store.currentFolderId, store.query);
     if (current) void openView(current);
   }
 
@@ -730,7 +737,7 @@
       {/if}
       <h1
         class="text-text-main min-w-0 flex-1 {wide
-          ? 'truncate text-base font-bold'
+          ? 'text-base font-bold break-words'
           : 'font-display text-2xl font-semibold break-words'}"
         data-mail-list-title
       >

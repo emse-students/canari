@@ -602,6 +602,28 @@ export class MailStore {
    * with nothing applied. Resolves `false` when there was nothing to mark.
    */
   async markFolderRead(): Promise<boolean> {
+    // The same turn as `act`: one decision at a time, so an owed older action is never overtaken.
+    const run = this.actTurn.then(() => this.decideFolderRead());
+    this.actTurn = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  /** True while the folder-wide read is offered: a WHOLE folder is listed (no search, no filter). */
+  get canMarkFolderRead(): boolean {
+    return (
+      this.currentFolderId !== null &&
+      this.query.trim() === '' &&
+      this.conversations.some((c) => c.unreadCount > 0)
+    );
+  }
+
+  /** The ids the optimistic folder read cleared, while its request is out: a reload keeps them read. */
+  private clearedByFolderRead: Set<string> | null = null;
+
+  private async decideFolderRead(): Promise<boolean> {
     const folderId = this.currentFolderId;
     Log.d('MAIL-STORE', 'mark the folder read');
     if (folderId === null || this.query.trim() !== '') {
@@ -612,32 +634,61 @@ export class MailStore {
       Log.w('MAIL-STORE', 'mark the folder read refused: offline');
       throw new MailError('transport', 'offline-folder-read');
     }
+    const outbox = this.local?.outbox;
+    if (outbox?.owesActions()) {
+      // A folder-wide read cannot be queued as ids: what is owed is replayed FIRST, else refused.
+      Log.d('MAIL-STORE', 'mark the folder read: actions are owed - they are replayed first');
+      await outbox.drain();
+      if (outbox.owesActions()) {
+        Log.w('MAIL-STORE', 'mark the folder read: actions are still owed - not sent');
+        throw new MailError('not_sent', 'behind-owed-actions');
+      }
+    }
     const folder = this.currentFolder;
-    const before = this.conversations;
+    const changed = this.conversations.filter((c) => c.unreadCount > 0);
     const unreadBefore = folder?.unread ?? 0;
-    if (!before.some((c) => c.unreadCount > 0) && unreadBefore === 0) return false;
+    if (changed.length === 0 && unreadBefore === 0) return false;
+    const ids = changed.map((c) => c.id);
     const generation = this.generation;
-    this.conversations = before.map((c) =>
-      c.unreadCount > 0 ? { ...c, unreadCount: 0, flags: { ...c.flags, unread: false } } : c
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a guard read by reloadListed, never by a template
+    this.clearedByFolderRead = new Set(ids);
+    this.conversations = this.conversations.map((c) =>
+      ids.includes(c.id) ? { ...c, unreadCount: 0, flags: { ...c.flags, unread: false } } : c
     );
     if (folder) folder.unread = 0;
     try {
       await this.api.markFolderRead(folderId);
     } catch (err) {
+      this.clearedByFolderRead = null;
       const failure = classifyMailFailure(err);
       Log.w('MAIL-STORE', `mark the folder read failed (${failure.kind}) - rolled back`);
-      if (generation === this.generation) this.conversations = before;
-      if (folder) folder.unread = unreadBefore;
+      if (generation === this.generation) {
+        // Only what THIS action changed goes back; a row touched meanwhile keeps its newer state.
+        this.conversations = this.conversations.map((c) => {
+          const was = changed.find((o) => o.id === c.id);
+          return was && c.unreadCount === 0 && !c.flags.unread
+            ? {
+                ...c,
+                unreadCount: was.unreadCount,
+                flags: { ...c.flags, unread: was.flags.unread },
+              }
+            : c;
+        });
+      }
+      if (folder) folder.unread += unreadBefore;
       throw failure;
     }
-    this.tellActed(
-      'read',
-      before.filter((c) => c.unreadCount > 0).map((c) => c.id)
-    );
-    if (generation === this.generation) await this.reloadListed();
+    this.tellActed('read', ids);
+    this.keepActedThreads('read', ids);
+    try {
+      if (generation === this.generation) await this.reloadListed();
+    } finally {
+      this.clearedByFolderRead = null;
+    }
     await this.refreshFolders();
     return true;
   }
+
   /**
    * "Vider la corbeille" / "Vider les indesirables": deletes every item of the folder listed for
    * good, with ONE `FolderActionRequest` (`op=empty`) - the server's own, never a loop over the
@@ -863,6 +914,15 @@ export class MailStore {
     }
   }
 
+  /** A reload answered while the folder read is out must not re-show the rows it cleared. */
+  private keepFolderReadCleared(items: ConversationSummary[]): ConversationSummary[] {
+    const cleared = this.clearedByFolderRead;
+    if (!cleared) return items;
+    return items.map((c) =>
+      cleared.has(c.id) ? { ...c, unreadCount: 0, flags: { ...c.flags, unread: false } } : c
+    );
+  }
+
   /**
    * Re-reads every row listed so far from the server, in one search (the counts are its to say). A
    * success clears a stale `error` and prunes `selected` to the ids still listed (a row deleted
@@ -879,7 +939,7 @@ export class MailStore {
         limit: Math.max(this.pageSize, this.conversations.length),
       });
       if (generation !== this.generation) return;
-      this.conversations = page.items;
+      this.conversations = this.keepFolderReadCleared(page.items);
       this.hasMore = page.hasMore;
       this.keepListCopy();
       this.error = null;

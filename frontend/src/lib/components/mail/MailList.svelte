@@ -217,7 +217,7 @@
         {FILTER_LABELS[option]()}
       </Button>
     {/each}
-    {#if onMarkAllRead && store.conversations.some((c) => c.unreadCount > 0)}
+    {#if onMarkAllRead && store.canMarkFolderRead}
       <Button
         size="compact"
         variant="ghost"
