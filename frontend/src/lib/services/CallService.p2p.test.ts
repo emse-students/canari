@@ -17,7 +17,7 @@ import { canari } from '$lib/proto/canari.js';
 import { decodeAppMessage, mkCallBusy, mkCallHangup, mkCallInvite } from '$lib/proto/codec';
 import { appMessageSentAtMs } from '$lib/utils/chat/messageUtils';
 import { cappedReconnectDelayMs } from '$lib/utils/reconnectBackoff';
-import { CallE2eUnsupportedError } from '$lib/utils/callFailure';
+import { CallE2eSetupError, CallE2eUnsupportedError } from '$lib/utils/callFailure';
 import { m } from '$lib/paraglide/messages';
 import { flushMacrotask } from '../../test/flush';
 import { callHoldsAppSound, resetCallSoundGateForTest } from '$lib/utils/callSoundGate';
@@ -94,6 +94,8 @@ const server = {
   tokenHold: null as Promise<void> | null,
   /** The `max_seats` claim the room tokens carry: set = a GROUP call (WP-GC2). */
   seats: null as number | null,
+  /** The `mode` claim the room tokens carry (WP-GC4 client); null = none, the mesh. */
+  mode: null as string | null,
   /** The successive `waitMs` answers of `answered-on-ring` (late-answer fix); empty = nobody. */
   answeredOnRing: [] as (number | null)[],
   answeredOnRingStatus: 200,
@@ -112,14 +114,30 @@ vi.mock('$lib/utils/apiFetch', () => ({
       return json(
         {
           roomId: 'room-1',
-          roomToken: server.seats ? roomJwt({ room: 'rt-1', max_seats: server.seats }) : RT1,
+          roomToken:
+            server.seats || server.mode
+              ? roomJwt({
+                  room: 'rt-1',
+                  max_seats: server.seats ?? undefined,
+                  mode: server.mode ?? undefined,
+                })
+              : RT1,
           ringTimeoutMs: server.ringTimeoutMs,
         },
         server.initiateStatus
       );
     if (url.includes('/api/calls/room-token'))
       return json(
-        { roomToken: server.seats ? roomJwt({ room: 'rt-2', max_seats: server.seats }) : RT2 },
+        {
+          roomToken:
+            server.seats || server.mode
+              ? roomJwt({
+                  room: 'rt-2',
+                  max_seats: server.seats ?? undefined,
+                  mode: server.mode ?? undefined,
+                })
+              : RT2,
+        },
         server.roomTokenStatus
       );
     if (url.includes('/api/calls/ice-servers'))
@@ -673,6 +691,7 @@ beforeEach(() => {
   server.ringHold = null;
   server.tokenHold = null;
   server.seats = null;
+  server.mode = null;
   server.answeredOnRing = [];
   server.answeredOnRingStatus = 200;
   workerAnswers.groupKeys = null;
@@ -6042,6 +6061,25 @@ describe('a group call, client side (WP-GC2)', () => {
       .mock.calls.map((c) => decodeAppMessage((c as unknown as [string, Uint8Array])[1]))
       .filter((msg) => !!msg?.groupCall);
   const answerSdp = JSON.stringify({ type: 'answer', sdp: 'v=0 answer' });
+
+  it('refuses a token that signs the SFU relay, typed, before any socket opens (this build carries no such leg)', async () => {
+    server.seats = 8;
+    server.mode = 'sfu';
+    const service = new CallService(fakeMls);
+    await expect(service.startCall('group-1', false)).rejects.toBeInstanceOf(CallE2eSetupError);
+    expect(FakeSocket.instances).toHaveLength(0);
+  });
+
+  it.each([
+    ['a relay mode signed into a call with no seat cap', null, 'cloudflare'],
+    ['a room mode this build cannot read', 8, 'quic-relay'],
+  ])('refuses %s, typed, before any socket opens', async (_name, seats, mode) => {
+    server.seats = seats;
+    server.mode = mode;
+    const service = new CallService(fakeMls);
+    await expect(service.startCall('group-1', false)).rejects.toBeInstanceOf(CallE2eSetupError);
+    expect(FakeSocket.instances).toHaveLength(0);
+  });
 
   /** The caller of a 4-seat audio group call, joined, nobody paired yet. */
   async function groupCaller(service: CallService) {
