@@ -11,7 +11,7 @@ import { NO_BADGE, badgeFor, type PlaceBadge } from './placeSeenState';
 import { observePlace, seenBaseline } from './placeSeen.svelte';
 
 /** The tabs that can be looked at while their unread items stay: what the yellow dot applies to. */
-export const SEEN_PLACES = ['chat', 'communities', 'mail'] as const;
+const SEEN_PLACES = ['chat', 'communities', 'mail'] as const;
 
 /**
  * A seen-able tab's unread total, and whether it is the real one yet. `known` is false while the
