@@ -261,6 +261,13 @@ export interface MailWatcherDeps {
    * before a notice is posted, so a switch turned off while a delta was read posts nothing.
    */
   wanted(): boolean;
+  /**
+   * THE LIVE LIST: told once a change the wait set reported has been read (and its notices handled).
+   * The open Mail tab reloads its listed folder from it, wherever the mail went (a new mail, a flag, a
+   * deletion). Never throws into the loop. The wait set is the only event source - nothing here is a
+   * timer.
+   */
+  onChanged?(): void;
   /** Resolves after `ms`, or earlier when `signal` aborts or the controller's events say "retry now". */
   pause(ms: number, signal: AbortSignal): Promise<void>;
   /**
@@ -418,6 +425,12 @@ export class MailWatcher {
     const generation = session.generation;
     const current = () => session.generation === generation && readyAccount(session) === account;
     const next = this.delta.then(async () => {
+      // THE CURSOR AND THE NOTICES BELONG TO THE SWITCH: with it off (a run that only feeds the live
+      // list) nothing is read or written, so turned on later the watch takes its baseline as ever.
+      if (!this.deps.wanted()) {
+        Log.d('MAIL-WATCH', 'notifications are off - the delta is not read (the live list only)');
+        return;
+      }
       if (this.deps.shown) await this.recheckShown(call, this.deps.shown, current);
       const read = await readNewInboxMail(call, this.deps.userId, account, this.store, current);
       if (read.fresh.length === 0) return;
@@ -499,6 +512,8 @@ export class MailWatcher {
     let healthy = false;
     // Empty answers in a row (no change, the same `seq`): their own short ladder, see emptyWaitDelayMs.
     let emptyStreak = 0;
+    // A change the wait reported, whose delta is not yet read: the live list is told after it is.
+    let changePending = false;
     try {
       while (!signal.aborted) {
         const account = readyAccount(session);
@@ -516,6 +531,10 @@ export class MailWatcher {
           if (readDelta) {
             await this.readAndNotify(call, account);
             readDelta = false;
+            if (changePending) {
+              changePending = false;
+              this.tellChanged();
+            }
           }
           if (signal.aborted) break;
           const answer = parseWaitSetAnswer(
@@ -535,6 +554,7 @@ export class MailWatcher {
           if (answer.changed) {
             Log.d('MAIL-WATCH', 'the mailbox changed - reading the delta');
             readDelta = true;
+            changePending = true;
           }
           if (!empty) {
             emptyStreak = 0;
@@ -580,6 +600,15 @@ export class MailWatcher {
       return 'stopped';
     } finally {
       await this.release(channel, handle);
+    }
+  }
+
+  /** Tells the live list a change was read; its failure is logged, never the run's. */
+  private tellChanged(): void {
+    try {
+      this.deps.onChanged?.();
+    } catch (err) {
+      Log.w('MAIL-WATCH', `ERROR: the live list's change handler threw (${String(err)})`);
     }
   }
 
