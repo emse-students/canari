@@ -13,7 +13,6 @@
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { Copy, ExternalLink, UserPen } from '@lucide/svelte';
-  import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import ProfileHeader from '$lib/components/profile/ProfileHeader.svelte';
   import ProfileSummaryLine from '$lib/components/profile/ProfileSummaryLine.svelte';
   import ProfileEditForm from '$lib/components/profile/ProfileEditForm.svelte';
@@ -91,13 +90,6 @@
   });
 </script>
 
-<PageHeader
-  title={name}
-  subtitle={m.admin_person_subtitle()}
-  backHref="/admin/people"
-  backLabel={m.admin_card_users_label()}
-/>
-
 <div class="space-y-6">
   {#if loading}
     <div class="text-text-muted text-sm">{m.common_loading_label()}</div>
@@ -110,8 +102,7 @@
     </div>
   {:else if person}
     {@const p = person}
-    <section class="space-y-4" data-testid="admin-person-profile">
-      <h2 class="text-text-main text-sm font-bold">{m.admin_person_profile_title()}</h2>
+    <section data-testid="admin-person-profile">
       <ProfileHeader userId={p.id} {name}>
         {#snippet details()}
           <ProfileSummaryLine userId={p.id} profile={p} />
