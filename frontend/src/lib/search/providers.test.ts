@@ -147,7 +147,7 @@ describe('Discussions', () => {
     const unnamed = { ...held('g-3', 'Alice, Bob', 'group'), unnamedGroup: true };
     const store = new Map([['g-3', [message('g-3', 'm-1', 'alice parle ici', 5)]]]);
     const { p, index } = provider([unnamed, held('g-4', 'Alice club', 'group')], store);
-    await index.refresh();
+    await drain(index);
     const answer = await p.search({ query: 'alice', limit: 10 });
     const byKey = new Map(answer.hits.map((h) => [h.key, h]));
     expect(byKey.get('conversation/g-3')?.unnamedGroupId).toBe('g-3');
