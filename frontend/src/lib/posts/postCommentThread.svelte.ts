@@ -47,6 +47,8 @@ import {
   commentIdentityFields,
   type CommentIdentity,
 } from '$lib/posts/postIdentity';
+import { isTransportFailure } from '$lib/utils/transportFailure';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
 
@@ -69,8 +71,9 @@ export interface CommentThreadHost {
 }
 
 /**
- * How a new comment ended: sent, QUEUED (a comment with a picture: it is on the device and the publish
- * queue sends it), refused before anything was written, or failed after.
+ * How a new comment ended: sent, QUEUED (it is on the device and the publish queue sends it: a comment
+ * with a picture always, a comment of text when the link is down or got no answer), refused before
+ * anything was written, or failed after.
  */
 export type CommentOutcome = 'sent' | 'queued' | 'refused' | 'failed';
 
@@ -182,6 +185,11 @@ export class PostCommentThread {
     }
 
     const pendingId = `pending-${crypto.randomUUID()}`;
+    // THE COMMENT'S OWN ID, minted before anything leaves: the request carries it, and the queue
+    // holds it if the request gets no answer, so a repeat is one comment (`comment-client-id.ts`).
+    // Only an estate that stores it is sent it; an older one would drop it and double a replay.
+    const owable = serverQueuedWrites() === true && !media;
+    const clientId = crypto.randomUUID();
     const row: PostComment = {
       id: pendingId,
       // The account is withheld from an anonymous or association row, as the server withholds it.
@@ -206,8 +214,22 @@ export class PostCommentThread {
 
     this.host.begin();
     try {
+      if (owable && connectivity.isOffline) {
+        // The link is known to be down: nothing is asked of it, the comment is owed at once.
+        Log.d('PostCommentThread.add', 'the device is offline: the comment is queued, not sent');
+        return await this.handToQueue(
+          userId,
+          pendingId,
+          clientId,
+          text,
+          parentId,
+          identity,
+          replyToId
+        );
+      }
       await assertNotMuted();
       const result = await addComment(this.host.read().id, {
+        ...(owable ? { id: clientId } : {}),
         text,
         parentId,
         ...(replyToId ? { replyToId } : {}),
@@ -218,6 +240,20 @@ export class PostCommentThread {
       this.announce({ kind: 'upsert', comment: result.comment });
       return 'sent';
     } catch (err) {
+      if (owable && isTransportFailure(err)) {
+        // NO ANSWER is not a refusal: the request may even have landed, which the client id makes
+        // harmless. The text is kept on the device as a queued comment, never handed back.
+        console.warn(`[post-comments] a comment got no answer - queued: ${String(err)}`);
+        return await this.handToQueue(
+          userId,
+          pendingId,
+          clientId,
+          text,
+          parentId,
+          identity,
+          replyToId
+        );
+      }
       // Two causes wear this sentence: moderation refusing, and `addComment` failing. Only the row
       // this write added goes; the list carries the reader's other writes, which this says nothing about.
       console.error('[post-comments] comment refused', err);
@@ -228,6 +264,44 @@ export class PostCommentThread {
       this.host.end();
       this.pending.delete(pendingId);
       this.submitting = false;
+    }
+  }
+
+  /**
+   * Hands a comment that could not be sent to the publish queue under its client id, and takes its
+   * provisional row off the thread: the queue's banner is its progress line and the comment arrives
+   * in the thread, under the same id, when it lands (`publishPostComments`), as a picture comment's
+   * does. A device that cannot hold it (a full disk) keeps nothing queued: the row goes and the
+   * caller is told 'failed', which hands the text back to the box.
+   */
+  private async handToQueue(
+    userId: string,
+    pendingId: string,
+    clientId: string,
+    text: string,
+    parentId: string | undefined,
+    identity: CommentIdentity,
+    replyToId: string | undefined
+  ): Promise<CommentOutcome> {
+    this.host.write(withCommentCountDelta(withComment(this.host.read(), pendingId, null), -1));
+    try {
+      await queueComment(userId, {
+        postId: this.host.read().id,
+        id: clientId,
+        payload: {
+          text,
+          ...(parentId ? { parentId } : {}),
+          ...(replyToId ? { replyToId } : {}),
+          ...commentIdentityFields(identity),
+        },
+      });
+      return 'queued';
+    } catch (err) {
+      console.error('[post-comments] a comment could not be queued', err);
+      this.host.fail(
+        isQuotaError(err) ? m.publish_queue_enqueue_storage_full() : m.publish_queue_enqueue_error()
+      );
+      return 'failed';
     }
   }
 

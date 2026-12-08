@@ -14,10 +14,12 @@ import {
   restoreComment,
 } from '$lib/posts/api';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import { m } from '$lib/paraglide/messages';
 import { PostCommentThread } from './postCommentThread.svelte';
 import { queueComment } from '$lib/posts/publishQueue/queueWrites';
 import { uploadCommentPicture } from '$lib/posts/commentPicture';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
 vi.mock('$lib/moderation/muteCheck', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/moderation/muteCheck')>()),
@@ -87,6 +89,7 @@ it('an anonymous comment is drawn without the writer account, and sent as anonym
   expect(pendingRow.anonymous).toBe(true);
   expect(pendingRow.userId).toBeUndefined();
   expect(addComment).toHaveBeenLastCalledWith('p', {
+    id: expect.any(String),
     text: 'hello',
     parentId: undefined,
     media: undefined,
@@ -108,6 +111,7 @@ it('an association comment carries its card on the row and its id in the request
   expect(state.rows[0][0].association).toEqual(association);
   expect(state.rows[0][0].userId).toBeUndefined();
   expect(addComment).toHaveBeenLastCalledWith('p', {
+    id: expect.any(String),
     text: 'hello',
     parentId: 'parent',
     media: undefined,
@@ -128,6 +132,7 @@ it('a personal comment (the default) is drawn under the reader and sends no iden
   expect(state.rows[0][0].userId).toBe('alice');
   expect(state.rows[0][0].anonymous).toBeUndefined();
   expect(addComment).toHaveBeenLastCalledWith('p', {
+    id: expect.any(String),
     text: 'hello',
     parentId: undefined,
     media: undefined,
@@ -502,9 +507,95 @@ it('a reply to a reply carries the comment answered, on the row and in the reque
 
   expect(state.rows[0][0].replyToId).toBe('reply-1');
   expect(addComment).toHaveBeenLastCalledWith('p', {
+    id: expect.any(String),
     text: 'hi',
     parentId: 'root',
     replyToId: 'reply-1',
     media: undefined,
+  });
+});
+
+describe('a comment of text tapped offline, or that got no answer, is owed - never handed back', () => {
+  const post = () => ({ id: 'p', comments: [], commentCount: 0 }) as unknown as PostEntity;
+
+  it('is sent under a client id the queue would reuse', async () => {
+    estate.queuedWrites = true;
+    vi.mocked(addComment).mockResolvedValue({ ok: true, comment: served({}) });
+    const { thread } = threadOn(post());
+    await thread.add('hi', undefined, () => {});
+    expect(vi.mocked(addComment).mock.calls.at(-1)![1].id).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('known offline: nothing is asked of the network, it is queued with the same shape and draws no row', async () => {
+    estate.queuedWrites = true;
+    vi.mocked(addComment).mockClear();
+    vi.mocked(queueComment).mockReset().mockResolvedValue('id');
+    const offline = vi.spyOn(connectivity, 'isOffline', 'get').mockReturnValue(true);
+    const { thread, state } = threadOn(post());
+    const clear = vi.fn();
+    expect(await thread.add('hi', 'parent', clear, { kind: 'anonymous' }, undefined, 'r1')).toBe(
+      'queued'
+    );
+    offline.mockRestore();
+    expect(addComment).not.toHaveBeenCalled();
+    expect(queueComment).toHaveBeenCalledWith('alice', {
+      postId: 'p',
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      payload: { text: 'hi', parentId: 'parent', replyToId: 'r1', anonymous: true },
+    });
+    expect(clear).toHaveBeenCalledOnce();
+    expect(state.held.comments).toEqual([]);
+    expect(state.held.commentCount).toBe(0);
+    expect(state.failures).toEqual([]);
+  });
+
+  it('no answer (a transport failure): queued under the SAME id the request carried', async () => {
+    estate.queuedWrites = true;
+    vi.mocked(queueComment).mockReset().mockResolvedValue('id');
+    vi.mocked(addComment).mockRejectedValue(
+      new TransportFailureError(new TypeError('Failed to fetch'))
+    );
+    const { thread, state } = threadOn(post());
+    expect(await thread.add('hi', undefined, () => {})).toBe('queued');
+    const sent = vi.mocked(addComment).mock.calls.at(-1)![1].id;
+    expect(vi.mocked(queueComment).mock.calls.at(-1)![1].id).toBe(sent);
+    expect(state.held.comments).toEqual([]);
+    expect(state.failures).toEqual([]);
+  });
+
+  it('a refusal (an answer) is still rolled back and said, never queued', async () => {
+    estate.queuedWrites = true;
+    vi.mocked(queueComment).mockReset();
+    vi.mocked(addComment).mockRejectedValue(new ApiRefusalError(403, 'FORBIDDEN', 'no'));
+    const { thread, state } = threadOn(post());
+    expect(await thread.add('hi', undefined, () => {})).toBe('failed');
+    expect(queueComment).not.toHaveBeenCalled();
+    expect(state.failures).toHaveLength(1);
+  });
+
+  it('a device that cannot hold it hands the text back and says why', async () => {
+    estate.queuedWrites = true;
+    vi.mocked(queueComment).mockReset().mockRejectedValue(new Error('disk'));
+    vi.mocked(addComment).mockRejectedValue(
+      new TransportFailureError(new TypeError('Failed to fetch'))
+    );
+    const { thread, state } = threadOn(post());
+    expect(await thread.add('hi', undefined, () => {})).toBe('failed');
+    expect(state.held.comments).toEqual([]);
+    expect(state.failures).toEqual([m.publish_queue_enqueue_error()]);
+  });
+
+  it('an estate that does not serve queuedWrites keeps the old behaviour: no id, rolled back and said', async () => {
+    estate.queuedWrites = false;
+    vi.mocked(queueComment).mockReset();
+    vi.mocked(addComment).mockRejectedValue(
+      new TransportFailureError(new TypeError('Failed to fetch'))
+    );
+    const { thread, state } = threadOn(post());
+    expect(await thread.add('hi', undefined, () => {})).toBe('failed');
+    expect(vi.mocked(addComment).mock.calls.at(-1)![1]).not.toHaveProperty('id');
+    expect(queueComment).not.toHaveBeenCalled();
+    expect(state.failures).toHaveLength(1);
+    estate.queuedWrites = true;
   });
 });
