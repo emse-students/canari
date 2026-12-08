@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { viewSearch } from './mailView';
+import { mailListQuery, type MailListFilter } from './mailFormat';
+import { searchQuery } from './zimbraRequests';
+import { activeView, viewSearch } from './mailView';
 
 /** What a list view searches: its folder, and the reader's query kept inside the view's own term. */
 
@@ -30,5 +32,26 @@ describe('viewSearch', () => {
     expect(() => viewSearch({ kind: 'flagged' }, 'a ) or ( b')).toThrow(
       expect.objectContaining({ kind: 'invalid_query' })
     );
+  });
+});
+
+describe('activeView - the filter chips on a list this screen did not open', () => {
+  it('keeps the screen view, else derives it from the store folder, else nothing', () => {
+    const own = { kind: 'flagged' } as const;
+    expect(activeView(own, '2')).toBe(own);
+    expect(activeView(null, '2')).toEqual({ kind: 'folder', folderId: '2' });
+    expect(activeView(null, null)).toBeNull();
+  });
+
+  it.each([
+    ['all', 'inid:"2"'],
+    ['unread', 'inid:"2" (is:unread)'],
+    ['flagged', 'inid:"2" (is:flagged)'],
+    ['attachment', 'inid:"2" (has:attachment)'],
+  ] as [MailListFilter, string][])('the %s chip asks the server for %s', (filter, expected) => {
+    // The store was opened by the badge warm-up: the screen's own view is null.
+    const view = activeView(null, '2')!;
+    const scope = viewSearch(view, mailListQuery('', filter));
+    expect(searchQuery(scope)).toBe(expected);
   });
 });

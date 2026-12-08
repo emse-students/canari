@@ -41,6 +41,42 @@ export interface MailFrameOptions {
   showRemoteImages: boolean;
   /** The message's own inline images: `Content-ID` (no angle brackets) to a `data:` URL. */
   inlineImages: ReadonlyMap<string, string>;
+  /** The app's resolved theme: `dark` adapts the body (see {@link frameLook}). Default `light`. */
+  theme?: 'light' | 'dark';
+  /** Dark theme only: draw the mail with its own colours on a light panel ("couleurs d'origine"). */
+  originalColours?: boolean;
+  /** The theme's text colour (`#rrggbb` or `rgb(...)`) a plain mail inherits in dark mode. */
+  textColour?: string;
+}
+
+/** How a body is drawn: untouched on a light panel, on the theme (no panel), or colour-adapted. */
+export type FrameLook = 'light' | 'theme' | 'smart-dark';
+
+/** A colour the theme hands over, accepted only in a shape that cannot carry other CSS. */
+const SAFE_COLOUR = /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}(\s*,\s*\d{1,3}){2}(\s*,\s*[\d.]+)?\s*\))$/i;
+
+/** A colour declaration (a background, or a text colour) in a style attribute or sheet. */
+const COLOUR_DECLARATION = /(^|[;{\s])(background(-color|-image)?|color)\s*:/i;
+
+/**
+ * Whether the mail sets its own colours (a `style`, a sheet, `bgcolor`, `<font color>`): such a mail
+ * is written for a light page and is adapted, while a plain one simply inherits the theme.
+ */
+function mailSetsColours(html: string): boolean {
+  const doc = parse(html);
+  for (const el of doc.querySelectorAll('*')) {
+    if (el.hasAttribute('bgcolor') || el.hasAttribute('text')) return true;
+    if (el.localName === 'font' && el.hasAttribute('color')) return true;
+    if (el.localName === 'style' && COLOUR_DECLARATION.test(el.textContent ?? '')) return true;
+    if (COLOUR_DECLARATION.test(el.getAttribute('style') ?? '')) return true;
+  }
+  return false;
+}
+
+/** The look of a body for `options` (light mode, and the original colours, are always `light`). */
+export function frameLook(html: string, options: MailFrameOptions): FrameLook {
+  if (options.theme !== 'dark' || options.originalColours) return 'light';
+  return mailSetsColours(html) ? 'smart-dark' : 'theme';
 }
 
 /** Elements removed whole, with what they hold. */
@@ -327,8 +363,21 @@ export function mailFrameDocument(html: string, options: MailFrameOptions): stri
   // document (an opaque origin), so `app.css` and its custom properties never reach it - and a mail
   // is written for a light page (its colours assume one), so it stays light in the app's dark theme,
   // as every mail client draws it. A link made inert (`data-mail-href`) keeps the look of a link.
+  const look = frameLook(html, options);
+  const text =
+    options.textColour && SAFE_COLOUR.test(options.textColour) ? options.textColour : '#f3f4f6';
+  const common =
+    'html,body{margin:0;overflow-wrap:anywhere;font-family:system-ui,sans-serif;font-size:15px;line-height:1.5}img{max-width:100%;height:auto}table{max-width:100%}[data-mail-href]{text-decoration:underline;cursor:pointer}';
+  // `theme`: no panel, the text inherits the app's colour, so no padding (it aligns with the reader).
+  // `light` / `smart-dark`: a panel, and the body never touches its edges. `smart-dark` inverts the
+  // whole page and then the images back (CSS only, no script): light backgrounds go dark and dark
+  // text light with the contrast kept, images and video untouched.
   style.textContent =
-    ':root{color-scheme:light}body{background:white;color:black}html,body{margin:0;padding:0;overflow-wrap:anywhere;font-family:system-ui,sans-serif;font-size:15px;line-height:1.5}img{max-width:100%;height:auto}table{max-width:100%}[data-mail-href]{color:#1a56db;text-decoration:underline;cursor:pointer}';
+    look === 'theme'
+      ? `:root{color-scheme:dark}body{background:transparent;color:${text}}html,body{padding:0}${common}[data-mail-href]{color:#8ab4f8}`
+      : look === 'smart-dark'
+        ? `:root{color-scheme:light}html{background:#fff;filter:invert(1) hue-rotate(180deg)}body{background:white;color:black;padding:12px}img,video,picture{filter:invert(1) hue-rotate(180deg)}${common}[data-mail-href]{color:#1a56db}`
+        : `:root{color-scheme:light}body{background:white;color:black;padding:12px}${common}[data-mail-href]{color:#1a56db}`;
   head.prepend(charset, policy, style);
   // OUR one script, last in the body so the body exists when it measures; allowed by its hash.
   const script = doc.createElement('script');

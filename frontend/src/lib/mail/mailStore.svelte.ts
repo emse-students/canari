@@ -521,13 +521,60 @@ export class MailStore {
     }
     this.selected = this.selected.filter((id) => !targets.includes(id));
     this.keepActedThreads(op, targets);
-    if (op === 'read' || op === 'unread') await this.reloadListed();
+    // A flag changes what a FLAGGED search lists ("Suivis"): the server re-answers it, a local flip
+    // would leave an unflagged row in that view.
+    const filtered = (op === 'flag' || op === 'unflag') && this.query.trim() !== '';
+    if (op === 'read' || op === 'unread' || filtered) await this.reloadListed();
     else this.applyLocally(op, targets, folderId);
     this.keepListCopy();
     await this.refreshFolders();
     return 'applied';
   }
 
+  /**
+   * Marks every conversation of the folder listed read, with ONE `FolderActionRequest` (`op=read`).
+   * OPTIMISTIC: the rows and the folder's unread count go to read at once, and are put back when the
+   * server refuses (the typed failure is logged and rethrown for the screen to say). Not owed offline:
+   * a folder-wide read cannot be replayed as a set of ids, so offline it is refused as `transport`
+   * with nothing applied. Resolves `false` when there was nothing to mark.
+   */
+  async markFolderRead(): Promise<boolean> {
+    const folderId = this.currentFolderId;
+    Log.d('MAIL-STORE', 'mark the folder read');
+    if (folderId === null || this.query.trim() !== '') {
+      Log.d('MAIL-STORE', 'mark the folder read: no whole folder is listed - nothing sent');
+      return false;
+    }
+    if (this.offline) {
+      Log.w('MAIL-STORE', 'mark the folder read refused: offline');
+      throw new MailError('transport', 'offline-folder-read');
+    }
+    const folder = this.currentFolder;
+    const before = this.conversations;
+    const unreadBefore = folder?.unread ?? 0;
+    if (!before.some((c) => c.unreadCount > 0) && unreadBefore === 0) return false;
+    const generation = this.generation;
+    this.conversations = before.map((c) =>
+      c.unreadCount > 0 ? { ...c, unreadCount: 0, flags: { ...c.flags, unread: false } } : c
+    );
+    if (folder) folder.unread = 0;
+    try {
+      await this.api.markFolderRead(folderId);
+    } catch (err) {
+      const failure = classifyMailFailure(err);
+      Log.w('MAIL-STORE', `mark the folder read failed (${failure.kind}) - rolled back`);
+      if (generation === this.generation) this.conversations = before;
+      if (folder) folder.unread = unreadBefore;
+      throw failure;
+    }
+    this.tellActed(
+      'read',
+      before.filter((c) => c.unreadCount > 0).map((c) => c.id)
+    );
+    if (generation === this.generation) await this.reloadListed();
+    await this.refreshFolders();
+    return true;
+  }
   /**
    * Writes `op` to the outbox and applies it to the list now - the read state too, which the server
    * would otherwise count. Resolves the slot, which {@link settleOwed} drains. Throws the typed failure

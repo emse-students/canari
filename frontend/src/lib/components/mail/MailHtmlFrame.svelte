@@ -38,12 +38,14 @@
   import {
     bytesToDataUrl,
     isInlineImagePart,
+    frameLook,
     mailFrameDocument,
     remoteImageCount,
   } from '$lib/mail/mailHtml';
   import { cappedFrameHeight, readMailFrameMessage } from '$lib/mail/mailFrameMessages';
   import { mailtoMessage } from '$lib/mail/mailCompose';
   import type { AttachmentRef, OutgoingMessage } from '$lib/mail/mailTypes';
+  import { themeStore } from '$lib/stores/themeStore.svelte';
   import { openExternal } from '$lib/utils/openExternal';
   import { Log } from '$lib/utils/Log';
 
@@ -71,6 +73,16 @@
   const SLOW_INLINE_LOG_MS = 15000;
 
   let showRemote = $state(false);
+  /** Dark theme: this mail is shown with its own colours, on a light panel ("couleurs d'origine"). */
+  let originalColours = $state(false);
+  let host = $state<HTMLElement | null>(null);
+  /** The theme's text colour a plain mail inherits in dark mode, read from the reader itself. */
+  let textColour = $state<string | undefined>(undefined);
+  const theme = $derived(themeStore.isDark ? 'dark' : 'light');
+  $effect(() => {
+    void theme;
+    if (host) textColour = getComputedStyle(host).color;
+  });
   let inlineImages = $state<ReadonlyMap<string, string>>(new Map());
   /** The `inlineKey` `inlineImages` was resolved for: another message's images are never used. */
   let inlineFor = $state('');
@@ -85,14 +97,25 @@
   const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 
   const remoteCount = $derived(remoteImageCount(html));
-  const frameDocument = $derived(
-    settled
-      ? mailFrameDocument(html, {
-          showRemoteImages: showRemote,
-          inlineImages: inlineKey === '' ? NO_IMAGES : inlineImages,
-        })
-      : null
+  const frameOptions = $derived({
+    showRemoteImages: showRemote,
+    inlineImages: inlineKey === '' ? NO_IMAGES : inlineImages,
+    theme: theme as 'light' | 'dark',
+    originalColours,
+    textColour,
+  });
+  const frameDocument = $derived(settled ? mailFrameDocument(html, frameOptions) : null);
+  /** Dark theme and a mail that sets its own colours: the adaptation, and its way back, are offered. */
+  const adaptable = $derived(
+    theme === 'dark' &&
+      frameLook(html, { ...frameOptions, originalColours: false }) === 'smart-dark'
   );
+  const look = $derived(frameLook(html, frameOptions));
+
+  function toggleColours() {
+    originalColours = !originalColours;
+    Log.d('MAIL-UI', `mail colours: ${originalColours ? 'original' : 'adapted'}`);
+  }
 
   $effect(() => {
     const key = inlineKey;
@@ -172,7 +195,7 @@
   }
 </script>
 
-<div class="flex flex-col gap-2" data-mail-html>
+<div class="flex flex-col gap-2" data-mail-html bind:this={host}>
   {#if remoteCount > 0 && !showRemote}
     <div
       class="bg-cn-surface-alt text-text-muted flex items-center gap-2 rounded-lg px-3 py-2 text-sm"
@@ -182,6 +205,11 @@
       <span class="flex-1">{m.mail_images_blocked()}</span>
       <Button variant="link" onclick={allowImages}>{m.mail_images_show()}</Button>
     </div>
+  {/if}
+  {#if adaptable}
+    <Button variant="link" class="self-start" onclick={toggleColours} data-mail-colours>
+      {originalColours ? m.mail_colours_adapt() : m.mail_colours_original()}
+    </Button>
   {/if}
   {#if frameDocument === null}
     <div class="h-40 w-full rounded-lg bg-white" aria-busy="true" data-mail-frame-pending></div>
@@ -193,7 +221,8 @@
         srcdoc={frameDocument}
         sandbox={SANDBOX}
         referrerpolicy="no-referrer"
-        class="w-full rounded-lg border-0 bg-white"
+        class="w-full rounded-lg border-0 {look === 'light' ? 'bg-white' : 'bg-transparent'}"
+        data-mail-look={look}
         style="height: {frameHeight}px"
       ></iframe>
     {/key}
