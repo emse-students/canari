@@ -21,6 +21,24 @@ const list = [
 ];
 
 describe('groupSpaces', () => {
+  it('puts a nameless association in the ONE personal section', () => {
+    const nameless = { ...sp('7', 'Orphelin', null), associationId: 'x' } as ListedSpace;
+    const g = groupSpaces([nameless, sp('6', 'Mon espace', null)]);
+    expect(g).toHaveLength(1);
+    expect(g[0].key).toBe('personal');
+  });
+
+  it('keeps two associations with the same name apart, by id', () => {
+    const a = { ...sp('1', 'A', 'BDA'), associationId: 'one' } as ListedSpace;
+    const b = { ...sp('2', 'B', 'BDA'), associationId: 'two' } as ListedSpace;
+    expect(groupSpaces([a, b]).map((x) => x.key)).toEqual(['one', 'two']);
+  });
+
+  it('searches without accents or case', () => {
+    expect(groupSpaces([sp('1', 'Salle Été', 'BDA')], 'ete')).toHaveLength(1);
+    expect(groupSpaces([sp('1', 'Salle Ete', 'BDA')], 'ÉTÉ')).toHaveLength(1);
+  });
+
   it('makes one section per entity, sorted by name, personal last', () => {
     expect(groupSpaces(list).map((g) => g.name)).toEqual(['BDA', 'BDS', "Mines'ramax", null]);
   });

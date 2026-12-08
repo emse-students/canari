@@ -5,12 +5,14 @@
   import type { ListedSpace } from '$lib/bookings/api';
   import { resourcesLabel } from '$lib/bookings/bookingRow';
   import { groupSpaces } from '$lib/bookings/groupSpaces';
+  import { listAssociations } from '$lib/associations/api';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { spaceHref } from '$lib/bookings/routes';
+  import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
 
   /**
-   * THE SPACES ONE MAY BOOK (D16, D45): ONE card PER OWNING ENTITY (owner, 2026-12-08), each a header (initials + name) over
+   * THE SPACES ONE MAY BOOK (D16, D45): ONE card PER OWNING ENTITY (owner, 2026-12-08), each a header (logo or initials + name) over
    * divider-separated rows, as the mockup draws it.
    * Each row is a 48px tile - the poster when the space has one (decrypted only when near the
    * viewport, `SpacePoster cover`), the calendar glyph in the same box otherwise - then the name and
@@ -29,6 +31,22 @@
   const SEARCH_FROM = 4;
 
   let query = $state('');
+  /** Association id -> logo URL, from the cached directory; empty (initials) until it arrives. */
+  let logos = $state<Record<string, string | null>>({});
+
+  $effect(() => {
+    let cancelled = false;
+    listAssociations()
+      .then((all) => {
+        if (!cancelled) logos = Object.fromEntries(all.map((a) => [a.id, a.logoUrl]));
+      })
+      .catch((err) =>
+        Log.w('BOOKINGS', 'SpaceList: logo directory unavailable, initials kept', err)
+      );
+    return () => {
+      cancelled = true;
+    };
+  });
 
   const groups = $derived(groupSpaces(spaces, query));
 </script>
@@ -53,12 +71,24 @@
   {#if groups.length === 0}
     <p class="text-text-muted py-4 text-center text-sm">{m.bookings_spaces_no_match()}</p>
   {:else}
-    <div role="list" aria-label={label} class="space-y-4">
+    <div role="group" aria-label={label} class="space-y-4">
       {#each groups as group (group.key)}
-        <section role="listitem" data-space-group={group.key} class="space-y-2">
-          <h3 class="text-text-muted flex items-center gap-2 px-1 text-sm font-semibold">
+        <section
+          data-space-group={group.key}
+          aria-labelledby="space-group-{group.key}"
+          class="space-y-2"
+        >
+          <h3
+            id="space-group-{group.key}"
+            class="text-text-muted flex items-center gap-2 px-1 text-sm font-semibold"
+          >
             {#if group.name}
-              <AssociationAvatar id={group.key} name={group.name} size="sm" />
+              <AssociationAvatar
+                id={group.key}
+                name={group.name}
+                logoUrl={logos[group.key] ?? null}
+                size="sm"
+              />
               <span class="truncate">{group.name}</span>
             {:else}
               <CalendarClock size={16} aria-hidden="true" />

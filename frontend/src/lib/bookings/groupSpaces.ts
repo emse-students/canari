@@ -1,14 +1,16 @@
 import type { ListedSpace } from '$lib/bookings/api';
-import { Log } from '$lib/utils/Log';
 
 /** One section of the spaces list: the entity that owns the spaces, and its spaces by name. */
 export interface SpaceGroup {
-  /** Stable key: the association id, or `personal` for spaces with no owning entity. */
+  /** Stable key: the association id (or its name when there is no id), or `personal` for spaces with no owning entity. */
   key: string;
   /** The entity's name, or null for the personal section (the caller words it). */
   name: string | null;
   spaces: ListedSpace[];
 }
+
+/** Case and accent folding, so "ete" finds "Été" as the sort already treats them alike. */
+const fold = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase().trim();
 
 const collator = new Intl.Collator('fr', { sensitivity: 'base', numeric: true });
 
@@ -18,12 +20,12 @@ const collator = new Intl.Collator('fr', { sensitivity: 'base', numeric: true })
  * the spaces whose name or entity matches and DROPS the sections left empty.
  */
 export function groupSpaces(spaces: ListedSpace[], query = ''): SpaceGroup[] {
-  const q = query.trim().toLocaleLowerCase();
-  Log.d('BOOKINGS', `groupSpaces: ${spaces.length} spaces, query length ${q.length}`);
+  const q = fold(query);
   const byKey = new Map<string, SpaceGroup>();
   for (const s of spaces) {
-    if (q && !`${s.name} ${s.associationName ?? ''}`.toLocaleLowerCase().includes(q)) continue;
-    const key = s.associationId ?? (s.associationName ? `name:${s.associationName}` : 'personal');
+    if (q && !fold(`${s.name} ${s.associationName ?? ''}`).includes(q)) continue;
+    // No name means no section of its own: it joins the personal one, whatever its id.
+    const key = s.associationName ? (s.associationId ?? `name:${s.associationName}`) : 'personal';
     let group = byKey.get(key);
     if (!group) {
       group = { key, name: s.associationName ?? null, spaces: [] };

@@ -17,6 +17,12 @@ vi.mock('$lib/media', () => ({
 }));
 vi.mock('$lib/utils/mediaBlobCache', () => ({ releaseDecryptedMediaBlobUrl: vi.fn() }));
 
+const listAssociations = vi.hoisted(() => vi.fn());
+vi.mock('$lib/associations/api', () => ({
+  listAssociations,
+  associationLogoSrc: (u?: string) => u,
+}));
+
 import SpaceList from './SpaceList.svelte';
 
 /** Keeps each observer so a test can scroll one list row into range on its own. */
@@ -60,6 +66,8 @@ async function open(spaces: ListedSpace[]) {
 beforeEach(() => {
   FakeObserver.all = [];
   download.mockReset();
+  listAssociations.mockReset();
+  listAssociations.mockResolvedValue([]);
   download.mockResolvedValue('blob:thumb');
   vi.stubGlobal('IntersectionObserver', FakeObserver);
   vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -138,5 +146,10 @@ describe('SpaceList - the poster as a thumbnail', () => {
     expect(document.querySelector('input[type="search"]')).toBeNull();
     expect(document.querySelector('a[data-hub-row="a"]')!.textContent).not.toContain('BDA');
     expect(document.querySelector('[data-space-group] h3')!.textContent).toContain('BDA');
+  });
+
+  it('looks each section up in the association directory for its logo', async () => {
+    await open([{ ...space('a', false), associationId: 'asso-1' }]);
+    expect(listAssociations).toHaveBeenCalledTimes(1);
   });
 });
