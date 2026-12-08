@@ -156,6 +156,24 @@ storage at all) - it needs a read-all-users MiConnect key on DEV, which the lead
 the only estate the Mail tab runs on (D12); and it would put the IdP on a shared host in the path of
 every inbox page.
 
+**2026-12-08 - the digest is ALSO written by the MiConnect sync (every 24 h from boot)** (owner, same day; charter 1).
+Measured on production: 132 accounts held a class and only 10 a digest, because the digest is written
+at a sign-in carrying `school_mail`, which shipped with 1.9.0, so every account not signed in since
+had no Canari face on its mail. The fix is the general one: `MiconnectProfileSyncService` (core-service,
+a boot run then every 24 h, no workflow) reads every account linked to MiConnect and overwrites
+Canari's copy of each field MiConnect holds, the digest among them ([profiles-and-access](profiles-and-access.md#the-miconnect-profile-sync-every-24-h-from-boot-owner-2026-12-08)).
+The address is read server-side and read-only (`MiconnectAccountClient`, the handoff reader's grants:
+no new secret, the repository being at GitHub's 100-secret cap), turned into the claim the sign-in
+would carry (`school_mail`, by the same rule as the `miconnect-claim-school-mail` mapping: a CAS-created
+account on a school domain), read by the same `parseProfileClaims` / `readSchoolMail`, digested and
+DROPPED - Canari still stores none. **It never erases a digest because the address is missing** (a
+departed member's photo still shows on the mail they sent) and changes the class only from an address
+MiConnect states positively, never to `none`: MiConnect has no "left the school" signal today, and none
+is invented. One `[MICONNECT_SYNC]` line per run (counts only, never an address or a name). **Production
+only** like the token: dev holds none, says so once at warn and syncs nothing, so a dev account gets its
+digest at its next sign-in. This is not the refused per-lookup resolution above: one read per account,
+every 24 h, off the inbox path.
+
 **The lookup, minimal.** `POST /api/users/mail-senders` `{ addresses }` -> `{ senders: { address:
 userId } }` (`UsersService.mailSendersOf`):
 
