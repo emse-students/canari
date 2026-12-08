@@ -1,13 +1,10 @@
-import { Clapperboard, Mail, Sparkles } from '@lucide/svelte';
+import { Mail, Sparkles } from '@lucide/svelte';
 import { m } from '$lib/paraglide/messages';
-import { mailTabMode } from '$lib/stores/appVersionCheck.svelte';
 import type { GuideDefinition } from '../guideTypes';
-
-/** The mail tab is switched on by the server: the ONE predicate the news and the tour both read. */
-export const mailTabIsOn = (): boolean => mailTabMode() === 'on';
+import { mailTabIsOn } from './mailGate';
 
 /**
- * WHAT'S NEW IN 1.9.0 (docs/wiki/frontend/guided-help.md#whats-new-in-190). It says what
+ * WHAT'S NEW IN 1.9.1 (docs/wiki/frontend/guided-help.md#whats-new-in-191). It says what
  * `store/whats-new.txt` says, no more.
  *
  * TWO news ids, because the school-mail tab is switched on by a SERVER mode (`mail.mode`) AFTER the
@@ -18,8 +15,8 @@ export const mailTabIsOn = (): boolean => mailTabMode() === 'on';
  * tab is drawn, so an ineligible address leaves it out (not-rendered, put back, never recorded).
  * Until both hold it is never offered, hence never recorded.
  */
-export const whatsNew190Mail: GuideDefinition = {
-  id: 'whats-new-1-9-0-mail',
+export const whatsNew191Mail: GuideDefinition = {
+  id: 'whats-new-1-9-1-mail',
   kind: 'hint',
   news: true,
   appliesTo: (pathname) => pathname === '/posts',
@@ -30,32 +27,25 @@ export const whatsNew190Mail: GuideDefinition = {
       id: 'mail',
       anchor: 'nav.mail',
       icon: Mail,
-      title: m.guide_news_190_mail_title,
-      body: m.guide_news_190_mail_body,
+      title: m.guide_news_191_mail_title,
+      body: m.guide_news_191_mail_body,
     },
   ],
 };
 
-/** The rest of the 1.9.0 notes: the viewer opened by a publication, then a centred summary. */
-export const whatsNew190: GuideDefinition = {
-  id: 'whats-new-1-9-0',
+/** The rest of the 1.9.1 notes: one centred summary. */
+export const whatsNew191: GuideDefinition = {
+  id: 'whats-new-1-9-1',
   kind: 'hint',
   news: true,
   appliesTo: (pathname) => pathname === '/posts',
   steps: [
     {
-      id: 'reels',
-      anchor: 'posts.reels',
-      icon: Clapperboard,
-      title: m.guide_news_190_reels_title,
-      body: m.guide_news_190_reels_body,
-    },
-    {
       id: 'more',
       anchor: null,
       icon: Sparkles,
-      title: m.guide_news_190_more_title,
-      body: m.guide_news_190_more_body,
+      title: m.guide_news_191_more_title,
+      body: m.guide_news_191_more_body,
     },
   ],
 };
