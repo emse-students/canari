@@ -197,6 +197,9 @@ describe('the record of the posts this device displayed', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       bindLocalCopies({ userId: 'me', deviceKeyB64: 'K' });
+      // The open of the sealed copy merges in when it lands: let it land before deciding, or its
+      // (empty) answer races the decisions below.
+      await settle();
       seenPostsStore.note('p', fresh);
       const created = new Date().toISOString();
       const a = { id: 'a', type: 'campus_trend', postId: 'p', createdAt: created };

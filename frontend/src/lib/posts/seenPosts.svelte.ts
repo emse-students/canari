@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import {
   isSeenTrend,
   noteSeen,
@@ -313,7 +314,6 @@ async function writeRecord(): Promise<void> {
 /** Hands the record to the native readers; a failure keeps the record dirty for the next write. */
 async function mirrorToNative(who: string): Promise<void> {
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     // The native file prunes by AGE, always: a push reads it, and a post past the trend window can
     // never be announced again. (The in-memory record waits for a full bell answer: `ageRecord`.)
     const now = Date.now();
@@ -356,7 +356,6 @@ export async function forgetSeenPosts(userId: string): Promise<void> {
   while (inFlight) await inFlight;
   if (!isMobileTauriRuntime()) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const removed = await invoke<boolean>('forget_seen_posts', { userId: who });
     console.log(`[SEEN_TREND] sign-out: native copy ${removed ? 'removed' : 'absent'}`);
   } catch (e) {

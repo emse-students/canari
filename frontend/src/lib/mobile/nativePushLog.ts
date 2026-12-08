@@ -16,6 +16,7 @@
  * Called at login, at every resume and before an export. Off Android the command answers an empty
  * list.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 
 /** The prefix every carried line is written under - what a reader of an exported log greps. */
@@ -51,7 +52,6 @@ export async function drainNativePushLog(log: (line: string) => void): Promise<n
   if (!isTauriRuntime()) return 0;
   let lines: string[];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     lines = await invoke<string[]>('take_native_push_log');
   } catch (e) {
     log(`${NATIVE_PUSH_TAG} the push service's log could not be taken: ${String(e)}`);

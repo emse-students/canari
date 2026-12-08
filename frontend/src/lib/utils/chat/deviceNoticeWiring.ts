@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import type { AddMessageToChatOptions, Conversation, ConversationLifecycle } from '$lib/types';
 import type { SvelteMap } from 'svelte/reactivity';
@@ -117,7 +118,6 @@ export interface DeviceNoticeSession {
  * `mobile/device_notice.rs`). Phones only: elsewhere there is no background engine to agree with.
  */
 async function claimNativeDeviceNotices(keys: string[]): Promise<void> {
-  const { invoke } = await import('@tauri-apps/api/core');
   const fresh = await invoke<string[]>('claim_device_notices', { keys });
   console.debug(
     `[DEVICE_NOTICE] native ledger: ${fresh.length} of ${keys.length} key(s) were not yet announced`
@@ -274,7 +274,6 @@ async function preclaimOldOwnDevices(mls: IMlsService, userId: string, deviceId:
     }
     // Even with nothing to record: the call also writes the account's pre-claim marker, without
     // which the background engines announce nothing for it (`preclaim_device_notices`).
-    const { invoke } = await import('@tauri-apps/api/core');
     const marked = await invoke<boolean>('preclaim_device_notices', {
       userId,
       keys: old,

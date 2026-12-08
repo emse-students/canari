@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
@@ -78,7 +79,6 @@ export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<
 /** One write through the native command; true when it landed. */
 async function storeMirror(userId: string, bytes: Uint8Array): Promise<boolean> {
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('store_avatar_mirror', { userId, dataB64: toBase64(bytes) });
     Log.d('AvatarMirror', `mirrored ${userId.slice(0, 8)} (${bytes.length} bytes)`);
     return true;
