@@ -97,8 +97,16 @@
   const plateClass = $derived(
     phoneFullScreen
       ? `items-stretch sm:items-center sm:p-4 sm:pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] ${scrim ? 'sm:bg-black/40' : ''}`
-      : `items-end p-4 pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] sm:items-center ${scrim ? 'bg-black/40' : ''}`
+      : `items-end pb-[var(--keyboard-occlusion-bottom,0px)] sm:items-center sm:p-4 sm:pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] ${scrim ? 'bg-black/40' : ''}`
   );
+  /**
+   * THE PHONE BOTTOM SHEET IS FLUSH WITH THE SCREEN'S EDGE (lead, 2026-12-08; the iOS and Material
+   * pattern): full width, square bottom corners, and the home-indicator inset is INNER padding, so the
+   * content clears the indicator and no strip of page shows under the sheet. A margin plus the inset
+   * floated the card above the edge. From `sm` up the centred dialog is unchanged.
+   */
+  const bottomSheetPanelClass =
+    'max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none max-sm:pb-[max(1rem,var(--safe-area-inset-bottom,0px))]';
   /** Below `sm`, a full-screen panel keeps its content clear of the notch, the home bar and the keyboard. */
   const fullScreenPanelClass =
     'pt-[var(--safe-area-inset-top,0px)] pb-[calc(var(--safe-area-inset-bottom,0px)+var(--keyboard-occlusion-bottom,0px))] sm:pt-0 sm:pb-0';
@@ -159,7 +167,7 @@
         tabindex="-1"
         use:focusTrap
         onkeydown={handleKeydown}
-        class="{panelClass} {phoneFullScreen ? fullScreenPanelClass : ''}"
+        class="{panelClass} {phoneFullScreen ? fullScreenPanelClass : bottomSheetPanelClass}"
         in:fly={{ duration: 200, y: 16 }}
       >
         {@render children()}
