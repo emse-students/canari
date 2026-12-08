@@ -1128,7 +1128,6 @@
     try {
       const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
       const res = await submitFormService(form.id, {
-        email: '',
         ...(payerEmail ? { payerEmail } : {}),
         answers: visibleAnswers(visibleItems, selections),
         ...declaredPayload(askedDeclared, declared),
