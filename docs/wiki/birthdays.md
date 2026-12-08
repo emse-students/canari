@@ -38,13 +38,13 @@ owed are an entry of [the readings owed](plan.md#readings-owed); the GDPR row is
    `SettingsBlockedSection`, `ProfileHeader`, `CallGroupTile`. **Still clipping, deliberately**:
    `CallBanner` (a rounded-lg thumbnail swapped with the video), `SuggestionCard` (its 64 px
    identity box shared with association logos, and the 16 px overlapping facepile) and
-   An unnamed group's two-face avatar (`GroupAvatar`) draws each face as an `Avatar`, so the ring holds
-   on a celebrating member's face there too.
    `CallGroupTile`'s OUTER tile (its avatar box no longer clips, but the tile around it still does, so
    the confetti is cut in a dense call grid) - none is a place a celebrating member's face is read
    at a glance; lift the clip there the day one needs it. Removing `overflow-hidden` from the five
    wrappers also shows the face's own `shadow-sm` there, which the clip used to cut: accepted. The
    notification row, the chat header pill and the message gutter do not clip.
+   An unnamed group's two-face avatar (`GroupAvatar`) draws each face as an `Avatar`, so the ring holds
+   on a celebrating member's face there too.
 4. **On the morning of the day**, "C'est l'anniversaire de X" goes to the member's followers who may
    see the date. The reader can switch it off (notification category `birthdays`).
 

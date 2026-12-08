@@ -934,7 +934,11 @@ export function resolveConversationListPresentation(
     // reader's screen - a `.ts` util is not an exemption, it is just where nothing reminds you.
     displayName: membersLabel ?? (fb && !isRawId(fb) ? fb : m.conversation_unnamed_group()),
     displayNameResolved: true,
-    ...(membersLabel !== null ? { unnamedGroup: true } : {}),
+    // TRUE WHETHER OR NOT THE TREE IS READ YET: the flag says "this group has no name of its own",
+    // never "its label already exists" - a row built before the read (a held list, a search hit)
+    // would otherwise keep the generic icon until the next rebuild. `GroupAvatar` derives the faces
+    // reactively and draws the icon while there are none.
+    unnamedGroup: !isChannelConversationId(input.id),
   };
 }
 
