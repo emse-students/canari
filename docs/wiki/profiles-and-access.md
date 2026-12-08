@@ -4060,3 +4060,17 @@ always true, 11 of 11; with the selection exemption put back in the anonymous cl
 selection-feed test fails. The readings owed on a phone are in
 the readings were all read on 2026-11-14 (the entry is deleted).
 
+
+## The own profile is the same view with pencils
+
+(owner, 2026-12-08) `/profile` and `/profile/<id>` draw ONE body, `ProfileView.svelte`: about,
+associations, career, sponsorship, information, publications, in that order. The own page passes
+`editHrefs` (`lib/profile/ownProfileView.ts`): a ghost icon `Button` with a pencil beside a card's
+heading links to the existing editor `/profile/me/<section>`; without `editHrefs` no pencil is
+drawn, so someone else's profile cannot offer an edit. The header's action slot holds one
+"Modifier le profil" button instead of "Suivre" / "Message" (there is no share action for others,
+so none here). What the view does not draw (birthday, followers, subscriptions, settings) stays a
+row below (`ownHubRows`). Publications use the same endpoint (`GET /api/posts/published-by`,
+`authorId`): its author door already lets an author read all their own personal posts whatever the
+audience (`published-by.integration.spec.ts`, reader `au` on `au`'s profile); an own anonymous post
+is withheld there by design (`personalPostsOfSql`) and so is not listed.

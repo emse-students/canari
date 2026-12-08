@@ -6150,6 +6150,7 @@
   "profile_edit_add_cursus": "Ajouter un cursus",
   "profile_edit_posts": "Postes",
   "profile_edit_save_and_answer": "Enregistrer et répondre",
+  "profile_own_edit_section": "Modifier : {section}",
   "profile_edit_action": "Modifier le profil",
   "profile_edit_error_invalid": "Ce profil n'est pas valide. Vérifiez les champs.",
   "profile_edit_error_dev_estate": "Le profil ne peut être modifié que sur la production : cet environnement partage MiConnect avec elle.",

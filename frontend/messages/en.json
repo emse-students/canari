@@ -6159,6 +6159,7 @@
   "profile_edit_add_cursus": "Add a programme",
   "profile_edit_posts": "Posts",
   "profile_edit_save_and_answer": "Save and answer",
+  "profile_own_edit_section": "Edit: {section}",
   "profile_edit_action": "Edit profile",
   "profile_edit_error_invalid": "This profile is not valid. Check the fields.",
   "profile_edit_error_dev_estate": "A profile can only be edited on production: this environment shares MiConnect with it.",
