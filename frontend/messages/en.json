@@ -8038,7 +8038,6 @@
   "avatar_choice_saved_none": "Profile photo removed",
   "avatar_choice_saved_auto": "MiGallery photo restored",
   "avatar_choice_save_error": "Your choice could not be saved. Try again.",
-  "settings_push_permission_hint": "Notifications are off on this device. Turn them on to be told about new messages, even when the app is closed.",
-  "settings_push_permission_button": "Turn on",
-  "settings_push_permission_open_settings_button": "Open settings"
+  "settings_push_permission_hint": "Notifications are off on this phone.",
+  "settings_push_permission_button": "Turn on"
 }
