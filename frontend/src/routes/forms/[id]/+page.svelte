@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { navigateExternal } from '$lib/utils/openExternal';
   import { safeInternalPath } from '$lib/utils/internalPath';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
   import { resolve } from '$app/paths';
@@ -956,7 +957,6 @@
     const url = pendingCheckout?.checkoutUrl;
     Log.d('FormView', `reopen checkout: ${url ? 'yes' : 'no address kept'}`);
     if (!url) return;
-    const { navigateExternal } = await import('$lib/utils/openExternal');
     await navigateExternal(url).catch((err: unknown) =>
       console.error('[FormView] reopening the payer page failed:', err)
     );
@@ -1128,7 +1128,6 @@
     try {
       const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
       const res = await submitFormService(form.id, {
-        email: '',
         ...(payerEmail ? { payerEmail } : {}),
         answers: visibleAnswers(visibleItems, selections),
         ...declaredPayload(askedDeclared, declared),
@@ -1166,7 +1165,6 @@
         } else {
           console.warn('[FormView] a checkout came back without its submission id');
         }
-        const { navigateExternal } = await import('$lib/utils/openExternal');
         await navigateExternal(res.checkoutUrl);
       } else {
         submitted = true;
@@ -1463,7 +1461,6 @@
         paymentPending = true;
         ownStatus = null;
         watchCheckout(res.submissionId, res.checkoutUrl);
-        const { navigateExternal } = await import('$lib/utils/openExternal');
         await navigateExternal(res.checkoutUrl);
       } else {
         // The previous request was found PAID while settling it: no new one was issued.

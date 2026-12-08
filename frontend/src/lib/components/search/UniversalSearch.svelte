@@ -1,16 +1,18 @@
 <script lang="ts">
   /**
-   * THE ONE SEARCH OF THE APP (owner, 2026-11-26): a single bar on the home page, results grouped by
-   * section like LinkedIn's - the top 3 of each with "Tout afficher", a chip per section, and inside
-   * Posts the person and association filters of 1.8.2. Where each section answers from, and why a
-   * message never leaves the device, is on `docs/wiki/frontend/universal-search.md`.
+   * THE ONE SEARCH OF THE APP (owner, 2026-11-26), drawn by the `/search` PAGE since 2026-12-08: a
+   * field and results grouped by section like LinkedIn's - the top 3 of each with "Tout afficher", a
+   * chip per section, and inside Posts the person and association filters of 1.8.2. Where each
+   * section answers from, and why a message never leaves the device, is on
+   * `docs/wiki/frontend/universal-search.md`.
    *
-   * The search's state lives while the bar is in use: it is built on the first focus, and dropped -
-   * the decrypted message index with it - when the reader closes the search.
+   * The search's state lives while the page is open: it is built on the first focus, and dropped -
+   * the decrypted message index with it - when the page is left (Escape on an empty field, or any
+   * navigation: `onDestroy`).
    *
-   * KEYBOARD. Enter asks every section at once; Escape clears the words, then closes; the down arrow
-   * leaves the field for the first result and the arrows walk the results (`rovingTarget`); "/" or
-   * Ctrl/Cmd+K reaches the field from anywhere on the page (desktop).
+   * KEYBOARD. Enter asks every section at once; Escape clears the words, then leaves the page; the
+   * down arrow leaves the field for the first result and the arrows walk the results
+   * (`rovingTarget`); "/" or Ctrl/Cmd+K reaches the field (desktop).
    */
   import { onDestroy, untrack, type Snippet, type Component } from 'svelte';
   import {
@@ -24,18 +26,17 @@
     MessageCircle,
     MessageSquareText,
     Newspaper,
-    Search,
     Settings,
     Smartphone,
     Users,
     UsersRound,
-    X,
   } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
   import Button from '$lib/components/ui/Button.svelte';
-  import Input from '$lib/components/ui/Input.svelte';
+  import SearchRow from './SearchRow.svelte';
+  import { isSearchShortcut } from '$lib/search/shortcut';
   import PostSearchFilters from '$lib/components/posts/PostSearchFilters.svelte';
   import CalendarEventDetailModal from '$lib/components/calendar/CalendarEventDetailModal.svelte';
   import SearchHitRow from './SearchHitRow.svelte';
@@ -48,28 +49,19 @@
   import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 
   interface Props {
-    /** Whether the bar is shown on a phone (always from `md` up); the magnifier opens it. */
-    open: boolean;
-    /** The bar's words, given by the page when it arrives with `?q=`. */
+    /** The field's words, given by the page when it arrives with `?q=`. */
     initialQuery?: string;
-    /** Whether a search replaces the feed now. */
-    active?: boolean;
-    /** The phone's close, and Escape on an empty field. */
+    /** Leaves the page: Escape on an empty field. */
     onClose: () => void;
+    /** The page's back arrow, drawn left of the field. */
+    leading?: Snippet;
     /** Draws one post exactly as the feed does; `onRemoved` drops it from the answer. */
     post: Snippet<[PostEntity, () => void]>;
     /** Builds the sections' sources; the real ones unless a test hands its own. */
     wire?: typeof wireUniversalSearch;
   }
 
-  let {
-    open,
-    initialQuery = '',
-    active = $bindable(false),
-    onClose,
-    post,
-    wire = wireUniversalSearch,
-  }: Props = $props();
+  let { initialQuery = '', onClose, leading, post, wire = wireUniversalSearch }: Props = $props();
 
   const INPUT_ID = 'universal-search-input';
 
@@ -157,11 +149,7 @@
     wiring?.close();
   });
 
-  $effect(() => {
-    active = search?.active ?? false;
-  });
-
-  // `?q=` (the site's declared search URL) arrives once, as a command the page already stripped.
+  // `?q=` (the site's declared search URL) arrives once, handed down by the search page.
   // ONLY `initialQuery` IS TRACKED: the run reads the search's state (the sections, the words), and
   // an effect tracking it re-ran at every answer that landed - asking every section again, the
   // server ones included, for as long as the page stayed open.
@@ -174,11 +162,6 @@
       s.setQuery(asked);
       s.submit();
     });
-  });
-
-  // The phone's magnifier opens the bar: the field takes the focus, which is the gesture's purpose.
-  $effect(() => {
-    if (open) queueMicrotask(() => document.getElementById(INPUT_ID)?.focus());
   });
 
   function onInput(e: Event & { currentTarget: HTMLInputElement }) {
@@ -229,18 +212,11 @@
     hits[next].focus();
   }
 
-  /** "/" or Ctrl/Cmd+K reaches the bar, unless the reader is typing somewhere else. */
+  /** "/" or Ctrl/Cmd+K reaches the field, unless the reader is typing somewhere else. */
   function onWindowKeydown(e: KeyboardEvent) {
-    const target = e.target as HTMLElement | null;
-    const typing =
-      !!target &&
-      (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
-    const shortcut = (e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing);
-    if (!shortcut) return;
-    const field = document.getElementById(INPUT_ID);
-    if (!field || field.offsetParent === null) return;
+    if (!isSearchShortcut(e)) return;
     e.preventDefault();
-    field.focus();
+    document.getElementById(INPUT_ID)?.focus();
   }
 
   /** The sections drawn now: the chip's alone, else each one that has or may have something. */
@@ -280,41 +256,33 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-<div id="posts-search" class="mb-5 {open || active ? '' : 'hidden md:block'}" role="search">
-  <div class="relative">
-    <Search
-      size={16}
-      class="text-text-muted pointer-events-none absolute top-1/2 left-3.5 z-10 -translate-y-1/2"
-    />
-    <Input
-      id={INPUT_ID}
-      type="search"
-      enterkeyhint="search"
-      autocomplete="off"
-      aria-label={m.search_label()}
-      aria-controls="universal-search-results"
-      placeholder={m.search_placeholder()}
-      value={words}
-      oninput={onInput}
-      onkeydown={onFieldKeydown}
-      onfocus={() => ensureSearch()}
-      class="ui-search-own-clear [&_input]:pr-10 [&_input]:pl-10"
-    />
-    {#if words || open || active}
-      <Button
-        variant="bare"
-        class="tap-target text-text-muted hover:text-text-main absolute top-1/2 right-3 -translate-y-1/2"
-        aria-label={m.search_close_aria()}
-        onclick={closeSearch}
-      >
-        <X size={16} />
-      </Button>
-    {/if}
-  </div>
+<!-- THE FIELD AND ITS CHIPS STAY PUT WHILE THE RESULTS SCROLL UNDER THEM: the header is sticky to the
+     page's scroller, so opening the keyboard never moves it (owner, 2026-12-08: the inline search made
+     the layout jump). The back arrow is the page's own, handed in as `leading`. -->
+<div
+  id="universal-search-header"
+  class="bg-cn-bg sticky top-0 z-20 pt-(--safe-area-inset-top,0px)"
+  role="search"
+>
+  <SearchRow
+    placeholder={m.search_placeholder()}
+    value={words}
+    {leading}
+    oninput={onInput}
+    onkeydown={onFieldKeydown}
+    onfocus={() => ensureSearch()}
+    onclear={() => {
+      words = '';
+      search?.setQuery('');
+    }}
+    id={INPUT_ID}
+    aria-controls="universal-search-results"
+    focusOnOpen
+  />
 
   {#if search && search.active}
     <div
-      class="mt-3 flex gap-2 overflow-x-auto pb-1"
+      class="flex gap-2 overflow-x-auto px-4 pb-2"
       role="group"
       aria-label={m.search_chips_label()}
       data-search-chips
@@ -338,7 +306,7 @@
       {/each}
     </div>
   {:else if search && words.trim().length > 0}
-    <p class="text-text-muted mt-2 px-1 text-xs">{m.search_type_more()}</p>
+    <p class="text-text-muted px-5 pb-2 text-xs">{m.search_type_more()}</p>
   {/if}
 </div>
 
@@ -353,7 +321,7 @@
       const st = stateOf(id);
       return st.status === 'loading' || st.partial;
     })}
-    class="space-y-4"
+    class="space-y-4 px-4 pt-2 pb-8"
     onkeydown={onResultsKeydown}
   >
     {#if nothingFound}

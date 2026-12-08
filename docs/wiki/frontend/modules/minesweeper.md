@@ -944,6 +944,16 @@ is read by a person. Three additions make that read cheap and the lazy script co
   with `pointer-events: none` added outside the layer, or drawn in another window or on a phone, is out of reach;
   a patched client drops the observer. A solver overlay of deduced-safe cells plays like a good player: only the
   rhythm and the odds say anything about it.
+- **Time that follows distance** (`travelRho`, `minesweeper.timings.ts`, owner, 2026-12-08). A hand needs time to
+  reach a cell: the rank correlation between the gap before a move and its distance from the previous move, over
+  ALL moves (chords included, they are 84% of them), was 0.27 to 0.67 in every one of 448 ranked wins of 15 players
+  (median 0.52, none under 0.2; the three most active players make 73% of the sample). The server computes it
+  from the log on every win of 100 moves or more (`TRAVEL_MIN_MOVES`), keeps it per score (migration 202,
+  nullable) and puts `no_travel_time` on the review list below 0.15. A measurement, never a refusal: a forger who
+  models the distance passes it, and the population is narrow (one phone or trackpad profile could differ).
+  What the same data says of how a hand plays: the difficulty of a move barely moves its time (rho 0.16, a deep
+  deduction takes about 2.2 times the player's usual gap), distance does (a move over 12 cells is about 5 times
+  slower than a neighbouring one).
 
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`

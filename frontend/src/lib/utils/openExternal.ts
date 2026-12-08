@@ -28,7 +28,7 @@ export const ECOSYSTEM_SITE_ATTRIBUTE = 'data-ecosystem-site';
 export const OWNS_CLICK_ATTRIBUTE = 'data-owns-click';
 
 /** True when the href should leave the WebView and open in the OS browser / default app. */
-export function shouldOpenExternalHref(
+function shouldOpenExternalHref(
   href: string,
   base: string = typeof window !== 'undefined' ? window.location.href : 'http://localhost/'
 ): boolean {

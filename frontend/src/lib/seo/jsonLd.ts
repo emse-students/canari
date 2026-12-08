@@ -91,7 +91,7 @@ export function buildSiteJsonLd(): JsonLdNode[] {
         '@type': 'SearchAction',
         target: {
           '@type': 'EntryPoint',
-          urlTemplate: `${origin}/posts?q={search_term_string}`,
+          urlTemplate: `${origin}/search?q={search_term_string}`,
         },
         'query-input': 'required name=search_term_string',
       },
