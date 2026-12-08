@@ -27,6 +27,7 @@ vi.mock(
   async () => import('../../../test/stubs/MountCounter.svelte')
 );
 
+import { m } from '$lib/paraglide/messages';
 import ProfileView from './ProfileView.svelte';
 import { OWN_PROFILE_EDIT_HREFS, ownHubRows } from '$lib/profile/ownProfileView';
 
@@ -82,6 +83,20 @@ describe('ProfileView', () => {
     expect(bio.getAttribute('href')).toBe('/profile/me/bio');
   });
 
+  it('draws the associations and career cards with pencils for an owner with empty lists', async () => {
+    const t = await render(OWN_PROFILE_EDIT_HREFS);
+    for (const f of ['associations', 'career']) {
+      const a = t.querySelector(`[data-edit-field="${f}"]`) as HTMLAnchorElement;
+      expect(a.getAttribute('href')).toBe(`/profile/me/${f}`);
+    }
+  });
+
+  it("hides the empty associations and career cards on someone else's profile", async () => {
+    const t = await render(undefined);
+    expect(t.textContent).not.toContain(m.assoc_list_heading());
+    expect(t.textContent).not.toContain(m.profile_public_career_heading());
+  });
+
   it("draws no edit pencil on someone else's profile", async () => {
     const t = await render(undefined);
     expect(t.querySelectorAll('[data-edit-field]').length).toBe(0);
@@ -93,6 +108,17 @@ describe('ProfileView', () => {
     expect(
       [...t.querySelectorAll('[data-stub="mount-counter"]')].map((e) => e.textContent)
     ).toEqual(['p1', 'p2']);
+  });
+});
+
+describe('the /profile/[id] route', () => {
+  it('never passes editHrefs to the shared view', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync('src/routes/profile/[id]/+page.svelte', 'utf8');
+    const start = src.indexOf('<ProfileView');
+    const use = start < 0 ? '' : src.slice(start, src.indexOf('/>', start));
+    expect(use).not.toBe('');
+    expect(use).not.toContain('editHrefs');
   });
 });
 

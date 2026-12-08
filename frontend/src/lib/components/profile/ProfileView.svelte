@@ -9,7 +9,8 @@
    * pencil is drawn, so another person's profile can never offer an edit.
    *
    * Publications come from the same endpoint for both (`ProfilePostsSection`): the server's author
-   * door lets an author read all their own personal posts, whatever audience they were given.
+   * door lets an author read their own personal, non-anonymous, published, visible posts, whatever
+   * audience they were given (anonymous, scheduled and moderation-hidden posts are not listed).
    */
   import { Building2, CalendarDays, GraduationCap, Pencil, Users } from '@lucide/svelte';
   import type { Component, Snippet } from 'svelte';
@@ -158,16 +159,20 @@
   </div>
 {/snippet}
 
-<!-- About: always on one's own profile (the pencil is how a bio is first written), only when set on another's. -->
+<!--
+  About, associations and career: always on one's own profile (the pencil and the section's own
+  empty-state line are how a first entry is added, their hub rows being dropped), only when filled
+  on another's.
+-->
 {#if profile.bio || own}
   {@render card(m.profile_public_about_heading(), null, 'bio', bioBody)}
 {/if}
 
-{#if memberships.length > 0 || extrasLoading}
+{#if own || memberships.length > 0 || extrasLoading}
   {@render card(m.assoc_list_heading(), Building2, 'associations', associationsBody)}
 {/if}
 
-{#if roleHistory.length > 0 || extrasLoading}
+{#if own || roleHistory.length > 0 || extrasLoading}
   {@render card(m.profile_public_career_heading(), null, 'career', careerBody)}
 {/if}
 

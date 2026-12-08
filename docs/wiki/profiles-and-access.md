@@ -4071,6 +4071,10 @@ drawn, so someone else's profile cannot offer an edit. The header's action slot 
 "Modifier le profil" button instead of "Suivre" / "Message" (there is no share action for others,
 so none here). What the view does not draw (birthday, followers, subscriptions, settings) stays a
 row below (`ownHubRows`). Publications use the same endpoint (`GET /api/posts/published-by`,
-`authorId`): its author door already lets an author read all their own personal posts whatever the
-audience (`published-by.integration.spec.ts`, reader `au` on `au`'s profile); an own anonymous post
-is withheld there by design (`personalPostsOfSql`) and so is not listed.
+`authorId`): its author door already lets an author read their own personal, non-anonymous, published,
+visible posts whatever the audience (`published-by.integration.spec.ts`, reader `au` on `au`'s profile); an own anonymous post
+is withheld there by design (`personalPostsOfSql`), as are scheduled and moderation-hidden posts,
+and so is not listed. On one's own profile the about, associations and career cards are always drawn
+(empty-state line plus pencil), because their hub rows are dropped and a first entry needs a door.
+The sponsorship hub row is dropped with no loss: its section page is read-only and the card shows
+the same data.
