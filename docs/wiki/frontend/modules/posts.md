@@ -812,9 +812,8 @@ entry of its own.
 
 ## The header's Publish and search are commands, stripped BEFORE they act (2026-10-28)
 
-The phone's app header reaches the feed with a link: `/posts?compose=1` (Publish) or
-`/posts?search=1`. The feed strips the parameter with a `goto(..., { replace: true })`, so no
-history entry carries it, and only then opens the composer or the search field (the universal search since 2026-11-26, which the phone header's magnifier now links from every tab, [universal-search](../universal-search.md)).
+The phone's app header reaches the feed with a link: `/posts?compose=1` (Publish). The feed strips the parameter with a `goto(..., { replace: true })`, so no
+history entry carries it, and only then opens the composer. (`?search=1` and `?q=` were commands of the same kind until 2026-12-08; the search is the `/search` page now and `+page.ts` forwards both to it, [universal-search](../universal-search.md).)
 
 The order is the whole fix. The strip is a navigation, and the root layout's `beforeNavigate`
 closes every open overlay first (`drainHistoryOverlayStack`). Kit 2 kept the arriving navigation

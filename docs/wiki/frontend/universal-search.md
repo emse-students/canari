@@ -15,22 +15,37 @@ state) and `frontend/src/lib/components/search/` (the page). The decisions of th
 
 ## Where it sits
 
-- **On the home page (`/posts`), in place of the old post search field.** Focusing it, or typing
-  into it, replaces the feed with the results; closing it (the cross, or Escape on an empty field)
-  gives the feed back where it was.
-- **On a phone, the header's magnifier opens the same search**, on the home page only (owner,
-  2026-12-08: it is drawn by the `onPosts` predicate of the `+` and the bell; for a short time, from
-  2026-11-26, it was on every tab). It links `/posts?search=1`, the command the feed already strips before acting
-  ([posts](modules/posts.md#the-headers-publish-and-search-are-commands-stripped-before-they-act-2026-10-28)).
-  The `+` and the bell stay on the home tab only.
-- **On a desktop, the chat sidebar's header has its OWN filter field again** (owner, 2026-12-08,
-  [below](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)); it is no longer a magnifier
-  linking this page. `/` or Ctrl/Cmd+K focuses the field from anywhere on the home page.
-- **`/posts?q=words` opens it prefilled** - the URL the SEO `SearchAction` already advertises, so a
-  search engine's sitelinks box lands on a real search instead of a feed. The effect that hands the
-  words over tracks `initialQuery` ALONE (`untrack` around the run): it used to track the search's own
-  state, so every answer that landed re-ran it and asked every section again, the server ones
-  included, for as long as the page stayed open (`UniversalSearch.initialQuery.svelte.test.ts`).
+**A PAGE OF ITS OWN: `/search` (owner, 2026-12-08).** It was an inline bar of the feed that expanded
+with a yellow border, hid the header and made the layout jump when the keyboard opened; it is now a
+full-screen page with a back arrow, as Instagram's.
+
+- **`routes/search/+page.svelte`** hosts `UniversalSearch` as the page body. It is a FULL-SCREEN PLACE
+  (`SEARCH_PLACE` in `navigation/places.ts`, read by `isFullScreenPlace`): the root layout draws no
+  header, bar or sidebar there, so the keyboard resizing the webview changes nothing above the field
+  (the old jump came from the layout's `!isKeyboardOpen` chrome hiding). The page pads the safe area
+  itself and its sticky header holds the shared `SearchRow` (back arrow + field) and the chips.
+  The field takes the focus as the page opens (`SearchRow focusOnOpen`).
+- **Back** is the app's standard arrow (`data-back-link`, href `/posts`), decided by
+  `backLinkTaken`: it walks history when the reader came from the feed, which puts the feed back at its
+  scroll position (`scrollMemory`); a cold open goes up to `/posts`. Escape on an empty field makes the
+  same decision (`leave()`). No new mechanism: `search/page.svelte.test.ts`.
+- **Three ways in, all to the same page:** the feed's search row (`SearchRow href="/search"`, a LINK,
+  so nothing expands in place), the phone header's magnifier (on `/posts` only, owner 2026-12-08), and
+  `/` or Ctrl/Cmd+K on the feed (`isSearchShortcut`, `search/shortcut.ts`, one predicate read by the
+  feed and by the page).
+- **`/search?q=words` opens it prefilled** - the URL the SEO `SearchAction` advertises (`seo/jsonLd.ts`).
+  The OLD places are forwarded before anything of the feed is asked for: `routes/posts/+page.ts` throws a
+  307 to `/search[?q=]` for `/posts?q=words` and `/posts?search=1` (`searchPagePath`), so an indexed
+  link or a 1.9.0-1.9.1 magnifier link lands on the page directly (`page.load.test.ts`). The effect that
+  hands the words over tracks `initialQuery` ALONE (`untrack` around the run): it used to track the
+  search's own state, so every answer that landed re-ran it and asked every section again
+  (`UniversalSearch.initialQuery.svelte.test.ts`).
+- **ONE ROW, three tabs (owner, 2026-12-08):** `components/search/SearchRow.svelte` is the rounded grey
+  field of Fil (link to this page), Discussions (the filter, with the "+" beside it, no "Discussions"
+  title row, no separate magnifier) and Mail (search mail). One height, one spacing, one field style;
+  Communautes keeps no row. A per-tab copy is a defect (`SearchRow.svelte.test.ts` holds the link and the
+  input to the same box).
+- **On a desktop, the chat sidebar's header has the Discussions row** ([below](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)).
 
 ## The sections, their sources, and their ranking
 
@@ -338,9 +353,10 @@ itself is unchanged and the phone header's magnifier still opens it.
 - **Communities tab:** no field (owner, 2026-12-08: there is none there, only inside a salon, the
   in-conversation search). The pre-2026-11-26 field only ever filtered the conversation list.
 - **Last row, "Chercher « ... » partout":** every answer, even an empty one, ends with a link to
-  `/posts?q=<words>`, the global search prefilled (the route the SEO `SearchAction` advertises).
+  `/search?q=<words>`, the global search prefilled (the page the SEO `SearchAction` advertises).
 - **The home page gets no posts field back:** the global search is enough (owner, 2026-12-08). The
-  desktop sidebar's magnifier link to `/posts?search=1` is gone, the field replaces it.
+  desktop sidebar's magnifier link is gone, the field replaces it. The field is the shared `SearchRow`
+  (see "Where it sits"), with the "+" as its trailing button.
 - Held also by `MobileHeader.magnifier.svelte.test.ts` (magnifier on `/posts` only).
 - **Held by:** `chatListSearch.svelte.test.ts` (names before contents, filter per keystroke, clear
   drops the index, failure is shown), `Sidebar.chatSearch.svelte.test.ts` (typing swaps the tiles,

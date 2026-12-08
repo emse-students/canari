@@ -316,8 +316,9 @@ URL, never as an `<img src>`.
 
 - answers only while `platform_config.mail_mode` is `on` and only to an account whose stored mail
   class admits it (`student`/`staff`; not NULL, not `none`), read from `auth_db` per request
-  (`mail-access.ts`, review of #4323): anyone else gets a bodyless 403 before the hash is read, and
+  (`mail-access.ts`, review of #4323): anyone else gets a 403 before the hash is read, and
   the client holds that refusal for the page;
+- EVERY non-image answer (403, 400, 502/504, and "no face" as 200 `{"found":false}`; a 404 is reserved for no such route) carries a JSON body (`refuse`), and a face carries `X-Canari-Api` (`api-answer.ts`, exposed in CORS, read by `responseOrigin`): the client reads WHO answered from the `Content-Type` alone (`responseOrigin`), and a bodyless 404 was logged as "not proven to be the API" on every face (production 1.9.1, 2026-12-08). The route itself was never missing; a spec pins the client path to the controller route and the nginx location;
 - asks `https://gravatar.com/avatar/<sha256>?d=404&s=128`; ONE size, so one cache entry per address
   (the largest face drawn is 44 CSS px, 132 device px at 3x); redirects refused, 5 s for the whole
   request. `gravatar.com` answers that URL itself, with no redirect (measured 2026-12-05: 404 for
