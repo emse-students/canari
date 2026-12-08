@@ -80,3 +80,9 @@ the owner declares done is not kept open.
 
 15. **Full autonomy to the lead (2026-12-07): no more questions.** A choice is taken on the
     recommended option and written to the wiki.
+
+16. **Tab badge: "seen" yellow dot (owner, 2026-12-08).** Users leave items unread on purpose. On
+    Messagerie, Communautes and Mail, once the tab has been visited and nothing new arrived since,
+    the red badge becomes a small yellow dot ("non lus deja vus"); a new item brings the red badge
+    back with the count NEW since the visit; the lists keep their bold and per-conversation counts.
+    Per device, no server state ([the seen dot](../frontend/section-navigation.md#the-seen-dot-2026-12-08)).

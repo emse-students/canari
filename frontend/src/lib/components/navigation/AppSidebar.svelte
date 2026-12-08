@@ -5,13 +5,10 @@
   import { preloadRouteOnView } from '$lib/actions/preloadRouteOnView';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
   import { APP_PLACES, resolveActivePlaceId, shownPlaces } from '$lib/navigation/places';
-  import { mailInboxUnread, mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
+  import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
-  import { globalConvs, globalSession } from '$lib/stores/globalChatSingleton.svelte';
-  import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
-  import { adminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
-  import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
-  import { totalUnreadMessages } from '$lib/utils/unreadTotal';
+  import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
+  import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
   import { page } from '$app/state';
   import { fade } from 'svelte/transition';
 
@@ -25,22 +22,6 @@
   function getIcon(icon: keyof typeof PLACE_ICONS) {
     return PLACE_ICONS[icon];
   }
-
-  const totalUnread = $derived(
-    globalSession.isLoggedIn
-      ? totalUnreadMessages(
-          globalConvs.conversations.values(),
-          (conversation) => !isChannelConversationId(conversation.id ?? '')
-        )
-      : 0
-  );
-  const totalUnreadCommunities = $derived(
-    globalSession.isLoggedIn
-      ? totalUnreadMessages(globalConvs.conversations.values(), (conversation) =>
-          isChannelConversationId(conversation.id ?? '')
-        )
-      : 0
-  );
 
   // Hover intent: short delay before expanding to avoid accidental opens when the cursor crosses the bar.
   function handleMouseEnter() {
@@ -143,15 +124,7 @@
     {#each sidebarPlaces as place (place.id)}
       {@const PlaceIcon = getIcon(place.icon)}
       {@const isActive = place.id === activePlaceId}
-      {@const unread = (() => {
-        if (isActive) return 0;
-        if (place.id === 'chat') return totalUnread;
-        if (place.id === 'communities') return totalUnreadCommunities;
-        if (place.id === 'notifications' && globalSession.isLoggedIn) return postNotifStore.unread;
-        if (place.id === 'dashboard' && globalSession.isLoggedIn) return adminQueueCounts.news;
-        if (place.id === 'mail') return mailInboxUnread();
-        return 0;
-      })()}
+      {@const badge = placeBadge(place.id, isActive)}
 
       <a
         href={place.href}
@@ -179,9 +152,14 @@
           <PlaceIcon size={22} strokeWidth={isActive ? 2.5 : 2} />
 
           <!-- Red dot mini-badge shown when the sidebar is collapsed. -->
-          {#if unread > 0 && !isExpanded}
+          {#if badge.kind !== 'none' && !isExpanded}
             <span
-              class="dark:ring-cn-ink absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-(--surface-elevated)"
+              class="dark:ring-cn-ink absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full ring-2 ring-(--surface-elevated) {badge.kind ===
+              'seen'
+                ? 'bg-accent'
+                : 'bg-red-500'}"
+              data-badge-kind={badge.kind}
+              aria-label={placeBadgeLabel(place.id, badge)}
             ></span>
           {/if}
         </span>
@@ -207,13 +185,21 @@
         </span>
 
         <!-- Full count badge, visible only when the sidebar is expanded. -->
-        {#if unread > 0}
+        {#if badge.kind === 'new'}
           <span
+            data-badge-kind="new"
             class="text-2xs ml-auto inline-flex shrink-0 items-center justify-center rounded-full bg-red-500 px-2 py-0.5 leading-none font-bold text-white shadow-sm shadow-red-500/30 transition-all duration-300
  {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
           >
-            {unread > 99 ? '99+' : unread}
+            {badge.count > 99 ? '99+' : badge.count}
           </span>
+        {:else if badge.kind === 'seen'}
+          <span
+            data-badge-kind="seen"
+            aria-label={placeBadgeLabel(place.id, badge)}
+            class="bg-accent ml-auto h-2.5 w-2.5 shrink-0 rounded-full transition-all duration-300
+ {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
+          ></span>
         {/if}
       </a>
     {/each}

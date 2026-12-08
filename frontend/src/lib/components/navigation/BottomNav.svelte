@@ -2,7 +2,7 @@
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { mobileNavPlaces, resolveActivePlaceId } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
-  import { placeBadge } from '$lib/navigation/placeBadge.svelte';
+  import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
   import { m } from '$lib/paraglide/messages';
   import { page } from '$app/state';
   import { preloadRouteOnView } from '$lib/actions/preloadRouteOnView';
@@ -86,16 +86,14 @@
         >
           <PlaceIcon size={24} strokeWidth={isActive ? 2.5 : 2} />
 
-          {#if badge > 0}
+          {#if badge.kind !== 'none'}
             <span
-              class="absolute -bottom-2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-red-500"
-              aria-label={place.id === 'dashboard'
-                ? m.admin_hub_pending_count({ count: badge })
-                : place.id === 'notifications'
-                  ? m.dashboard_unread_notifications_label({ count: badge })
-                  : place.id === 'mail'
-                    ? m.mail_unread_count_label({ count: badge })
-                    : m.chat_unread_messages_label({ count: badge })}
+              class="absolute -bottom-2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full {badge.kind ===
+              'seen'
+                ? 'bg-accent'
+                : 'bg-red-500'}"
+              data-badge-kind={badge.kind}
+              aria-label={placeBadgeLabel(place.id, badge)}
             ></span>
           {/if}
         </span>

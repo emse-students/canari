@@ -482,7 +482,8 @@
     // badge by the effect run that the configuration's own answer triggers.
     for (const place of places) {
       if (!configuredIds.includes(place.id)) continue;
-      const value = placeBadge(place.id, place.id === activePlaceId) > 0 ? '' : undefined;
+      const value =
+        placeBadge(place.id, place.id === activePlaceId).kind === 'new' ? '' : undefined;
       if (place.id in sentBadges && sentBadges[place.id] === value) continue;
       sentBadges[place.id] = value;
       void setBadge(place.id, value).catch(logFailure('badge'));

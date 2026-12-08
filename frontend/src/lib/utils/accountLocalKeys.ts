@@ -297,6 +297,11 @@ export const ACCOUNT_KEY = {
    */
   seenHelps: (userId: string) => `canari_seen_helps:v1:${userId}`,
   /**
+   * `navigation/placeSeen.svelte.ts`: per tab (chat, communities, mail), the unread total the reader
+   * last accounted for - what turns the tab's red badge yellow once looked at. Numbers only.
+   */
+  placeSeen: (userId: string) => `canari_place_seen:v1:${userId}`,
+  /**
    * `birthdays/birthdaysToday.svelte.ts`: whether the account has entered a birthday - one boolean
    * about the account itself, never the date - so the feed's prompt card is decided before the
    * session refresh answers (slow-link chantier, gap 1).
@@ -424,6 +429,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.legacyMlsAutosave(userId),
     ACCOUNT_KEY.syncGuideSeen(userId),
     ACCOUNT_KEY.seenHelps(userId),
+    ACCOUNT_KEY.placeSeen(userId),
     ACCOUNT_KEY.ownBirthdayKnown(userId),
     ACCOUNT_KEY.pendingAnnouncement(userId),
     ACCOUNT_KEY.lastActive(userId),

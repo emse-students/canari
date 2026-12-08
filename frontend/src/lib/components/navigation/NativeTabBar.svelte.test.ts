@@ -103,7 +103,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation((cls: string) => `${cls}@${themeStore.isDark ? 'dark' : 'light'}`);
   themeStore.setPreference('light');
-  badges.placeBadge.mockReset().mockReturnValue(0);
+  badges.placeBadge.mockReset().mockReturnValue({ kind: 'none', count: 0 });
   nativeTabBar.status = 'pending';
   core.invoke.mockReset().mockResolvedValue(undefined);
   core.addPluginListener
@@ -166,7 +166,9 @@ describe('NativeTabBar', () => {
   });
 
   it('redraws for the dark theme, and sends the badges again - a reconfiguration clears them', async () => {
-    badges.placeBadge.mockImplementation((id: string) => (id === 'chat' ? 1 : 0));
+    badges.placeBadge.mockImplementation((id: string) =>
+      id === 'chat' ? { kind: 'new', count: 1 } : { kind: 'none', count: 0 }
+    );
     await mountBar({ visible: true });
     plugin.setBadge.mockClear();
 
@@ -183,8 +185,17 @@ describe('NativeTabBar', () => {
     expect(plugin.setBadge).toHaveBeenCalledWith('chat', '');
   });
 
+  it('draws the native dot only for a NEW badge: a seen (yellow) one has no native colour', async () => {
+    badges.placeBadge.mockImplementation((id: string) =>
+      id === 'chat' ? { kind: 'seen', count: 4 } : { kind: 'none', count: 0 }
+    );
+    await mountBar({ visible: true });
+    expect(plugin.setBadge).toHaveBeenCalledWith('chat', undefined);
+    expect(plugin.setBadge).not.toHaveBeenCalledWith('chat', '');
+  });
+
   it('sends no badge for the Mail tab before the plugin holds it (unknown tab id)', async () => {
-    badges.placeBadge.mockReturnValue(1);
+    badges.placeBadge.mockReturnValue({ kind: 'new', count: 1 });
     await mountBar({ visible: true });
     // The reconfiguration for the 5th tab is held in flight: places already lead the bar.
     let release!: () => void;
@@ -547,7 +558,9 @@ describe('NativeTabBar', () => {
   });
 
   it('draws the unread dot as an empty badge, and sends nothing that did not change', async () => {
-    badges.placeBadge.mockImplementation((id: string) => (id === 'chat' ? 3 : 0));
+    badges.placeBadge.mockImplementation((id: string) =>
+      id === 'chat' ? { kind: 'new', count: 3 } : { kind: 'none', count: 0 }
+    );
     await mountBar({ visible: true });
 
     expect(plugin.setBadge).toHaveBeenCalledWith('chat', '');
@@ -579,7 +592,7 @@ describe('NativeTabBar', () => {
     plugin.configureTabBar.mockReturnValue(new Promise<void>((r) => (answerConfigure = r)));
     core.invoke.mockClear();
     plugin.setBadge.mockClear();
-    badges.placeBadge.mockReturnValue(1);
+    badges.placeBadge.mockReturnValue({ kind: 'new', count: 1 });
     await mountBar({ visible: false });
 
     expect(callsOf(HIDE)).toHaveLength(0);
