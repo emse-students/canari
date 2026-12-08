@@ -24,6 +24,7 @@
  * were other conversations' frames - calls.md, "The answer joins on its own group").
  * {@link whenNextCatchUp} is one of the EVENTS that wait re-reads its facts on - never a proof.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { appendLog } from '$lib/utils/sessionLog';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
@@ -334,7 +335,6 @@ async function drainOnce(): Promise<void> {
   }
   let raw: string | null;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     raw = await invoke<string | null>('read_and_clear_pending_call_accept');
   } catch (e) {
     console.error('[CallAccept] the native accept file could not be read:', e);

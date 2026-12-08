@@ -2,6 +2,7 @@ import { m } from '$lib/paraglide/messages';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
+import { showConfirm } from '$lib/stores/confirm.svelte';
 
 /**
  * Client side of WP-SAFELINK-1: asks `chat-delivery-service`'s `mls/link-safety` endpoint
@@ -65,7 +66,6 @@ export async function confirmUnsafeLinkIfNeeded(href: string): Promise<boolean> 
   const unsafe = await checkLinkSafety(href);
   if (!unsafe) return true;
 
-  const { showConfirm } = await import('$lib/stores/confirm.svelte');
   return showConfirm(m.link_safety_warning_message(), {
     confirmLabel: m.link_safety_continue_button(),
     danger: true,

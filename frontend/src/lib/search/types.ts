@@ -73,6 +73,13 @@ interface SearchSectionAnswer<H = SearchHit> {
    * answer is partial, and the section is asked again when it is not.
    */
   partial?: boolean;
+  /**
+   * The device stopped reading because the section holds what it shows, with history still unread:
+   * "show more" resumes it, and the total is a floor, not a count.
+   */
+  more?: boolean;
+  /** Everything this device holds was searched: the answer is the whole one. */
+  complete?: boolean;
 }
 
 /** What a provider is asked: the words, and how many rows the section wants this time. */

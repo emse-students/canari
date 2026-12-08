@@ -4,7 +4,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import { m } from '$lib/paraglide/messages';
-import { composeUnnamedGroupLabel, memberUserIdsOfTree } from './unnamedGroupLabel';
+import {
+  composeUnnamedGroupLabel,
+  memberUserIdsOfTree,
+  otherMembersSorted,
+  UNNAMED_GROUP_FACES,
+} from './unnamedGroupLabel';
 
 const FIRST: Record<string, string> = {
   alice: 'Alice',
@@ -66,5 +71,26 @@ describe('composeUnnamedGroupLabel', () => {
 
   it('compares the viewer canonically', () => {
     expect(composeUnnamedGroupLabel(['me', 'alice'], 'ME', firstNameOf)).toBe('Alice');
+  });
+});
+
+describe('otherMembersSorted', () => {
+  it('lists the others in the order the label names them, never the viewer', () => {
+    const others = otherMembersSorted(['chloe', 'me', 'bob', 'alice', 'alice'], 'me', firstNameOf);
+    expect(others.map((o) => o.id)).toEqual(['alice', 'bob', 'chloe']);
+    expect(others.map((o) => o.name)).toEqual(['Alice', 'Bob', 'Chloé']);
+  });
+
+  it('is the order of the label: the faces are the first of the names', () => {
+    const others = otherMembersSorted(['david', 'emma', 'bob', 'alice'], 'me', firstNameOf);
+    expect(others.slice(0, UNNAMED_GROUP_FACES).map((o) => o.name)).toEqual(['Alice', 'Bob']);
+    expect(composeUnnamedGroupLabel(['david', 'emma', 'bob', 'alice'], 'me', firstNameOf)).toBe(
+      m.group_default_name_more({ first: 'Alice', second: 'Bob', count: 2 })
+    );
+  });
+
+  it('breaks a tie of first names by id, so every device picks the same faces', () => {
+    const same = () => 'Sam';
+    expect(otherMembersSorted(['s2', 's1'], 'me', same).map((o) => o.id)).toEqual(['s1', 's2']);
   });
 });

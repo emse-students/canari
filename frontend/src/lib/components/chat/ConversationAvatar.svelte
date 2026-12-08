@@ -8,6 +8,8 @@
     conversationType: 'direct' | 'group' | 'channel' | 'self';
     /** Media id of a group's photo. */
     imageMediaId?: string | null;
+    /** An unnamed group draws its members' faces instead of an initials disc. */
+    unnamed?: boolean;
     /** A salon draws its community's avatar instead of the bare `#`. */
     communityAvatar?: { id: string; imageMediaId: string | null; name: string };
   }
@@ -40,6 +42,7 @@
     displayName,
     conversationType,
     imageMediaId = null,
+    unnamed = false,
     communityAvatar,
     size = 'xl',
     fill = false,
@@ -72,5 +75,5 @@
     <Avatar userId={contactName} {size} {fill} fallbackLabel={displayName} />
   </div>
 {:else}
-  <GroupAvatar id={conversationId} {imageMediaId} name={displayName} {size} {fill} />
+  <GroupAvatar id={conversationId} {imageMediaId} name={displayName} {size} {fill} {unnamed} />
 {/if}

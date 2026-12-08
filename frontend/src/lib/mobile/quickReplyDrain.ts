@@ -40,6 +40,7 @@
  * send's durable write loses the replies of that take - on Android it is SAID, by that settlement.
  * See `docs/wiki/frontend/mobile.md` ("One notification delegate").
  */
+import { invoke } from '@tauri-apps/api/core';
 import { appendLog } from '$lib/utils/sessionLog';
 import { MessageWrittenError } from '$lib/utils/chat/messageWrittenError';
 import { onAppForegroundChange } from '$lib/utils/appForeground';
@@ -122,19 +123,15 @@ export interface QuickReplyStore {
 
 const tauriStore: QuickReplyStore = {
   async take(accountId) {
-    const { invoke } = await import('@tauri-apps/api/core');
     return invoke<string[]>(TAKE_QUICK_REPLIES_COMMAND, { accountId });
   },
   async putBack(lines) {
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke(RETURN_QUICK_REPLIES_COMMAND, { lines });
   },
   async acknowledge(replyId, outcome) {
-    const { invoke } = await import('@tauri-apps/api/core');
     return invoke<boolean>(ACKNOWLEDGE_QUICK_REPLY_COMMAND, { replyId, outcome });
   },
   async unclaimed(accountId) {
-    const { invoke } = await import('@tauri-apps/api/core');
     return invoke<string[]>(UNCLAIMED_QUICK_REPLIES_COMMAND, { accountId });
   },
 };

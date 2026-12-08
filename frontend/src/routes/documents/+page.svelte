@@ -21,7 +21,7 @@
   import { isMediaPurgedError } from '$lib/utils/mediaErrors';
   import { ChevronDown, Download, FileText, Building2 } from '@lucide/svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { getLocale } from '$lib/paraglide/runtime';
+  import { formatFileSize } from '$lib/utils/fileSize';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import { m } from '$lib/paraglide/messages';
 
@@ -60,15 +60,6 @@
     if (/\.[^./\\]+$/.test(doc.name)) return doc.name;
     const ext = doc.originalFilename?.match(/\.[^./\\]+$/)?.[0];
     return ext ? `${doc.name}${ext}` : doc.name;
-  }
-
-  function formatBytes(bytes: number): string {
-    const en = getLocale() === 'en';
-    if (bytes < 1024) return `${bytes} ${en ? 'B' : 'o'}`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${en ? 'KB' : 'Ko'}`;
-    if (bytes < 1024 * 1024 * 1024)
-      return `${(bytes / 1024 / 1024).toFixed(1)} ${en ? 'MB' : 'Mo'}`;
-    return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} ${en ? 'GB' : 'Go'}`;
   }
 
   async function handleDownload(doc: ReviewerDocument) {
@@ -226,7 +217,7 @@
                       <div class="min-w-0 flex-1">
                         <p class="text-text-main truncate text-sm font-semibold">{doc.name}</p>
                         <p class="text-text-muted text-xs">
-                          {formatBytes(doc.size)} · {doc.mimeType}
+                          {formatFileSize(doc.size)} · {doc.mimeType}
                         </p>
                       </div>
                       <button

@@ -64,6 +64,8 @@
     unreadCount?: number;
     /** Optional media ID for the group avatar image. Ignored for channels (name only, no avatar). */
     imageMediaId?: string | null;
+    /** True for a group with no name of its own: its avatar draws member faces, not the group icon. */
+    unnamedGroup?: boolean;
     /**
      * When the newest message was sent (ms epoch, `conversationRecency`), shown right-aligned on the
      * name line through `timeAgo`. Absent or 0 for a conversation with no message: no time is drawn.
@@ -96,6 +98,7 @@
     isSelected,
     unreadCount = 0,
     imageMediaId = null,
+    unnamedGroup = false,
     lastActivityAt = 0,
     communityAvatar,
     previewFallback,
@@ -249,6 +252,7 @@
       displayName={isDirect ? effectiveDisplayName : displayName}
       {conversationType}
       {imageMediaId}
+      unnamed={unnamedGroup}
       {communityAvatar}
     />
     {#if isDirect && isOnline}

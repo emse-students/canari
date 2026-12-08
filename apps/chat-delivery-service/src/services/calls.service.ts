@@ -1033,18 +1033,34 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Returns whether another device of the same user is currently in a call.
+   *
+   * A presence is a CLAIM about a call, believed only while the call it names still has its room
+   * binding (`callRoomKey`): a presence naming no call, or a call whose room is gone, is not a call
+   * in progress, and its key is deleted here instead of waiting for its own 2h lease. The binding
+   * is itself a lease (ring window plus the longest call), so this bounds a stale claim by the
+   * call's own life; it cannot prove a killed app's call over inside that life (the seats live in
+   * call-service's memory, see the wiki).
    */
   async getSiblingCallStatus(userId: string, deviceId: string): Promise<SiblingCallStatusResponse> {
     if (!deviceId?.trim()) {
       throw new BadRequestException('deviceId is required');
     }
 
-    const raw = await this.redis.get(userCallPresenceKey(userId));
+    const key = userCallPresenceKey(userId);
+    const raw = await this.redis.get(key);
     if (!raw) return { active: false };
 
     try {
       const parsed = JSON.parse(raw) as UserCallPresence;
       if (!parsed.deviceId || parsed.deviceId === deviceId) {
+        return { active: false };
+      }
+      const bound = parsed.callId ? await this.readRoomBinding(parsed.callId) : null;
+      if (!bound) {
+        this.logger.warn(
+          `[calls] presence user=${userId} device=${parsed.deviceId} names call=${parsed.callId ?? '?'} with no live room binding - stale, cleared`
+        );
+        await this.redis.del(key);
         return { active: false };
       }
       return {

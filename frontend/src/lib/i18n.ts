@@ -7,6 +7,7 @@
  * language → base locale `fr`); there is no SSR (ssr=false), so all detection is
  * client-side.
  */
+import { invoke } from '@tauri-apps/api/core';
 
 import { getLocale, setLocale, locales, baseLocale, type Locale } from '$lib/paraglide/runtime';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
@@ -38,7 +39,6 @@ export const LOCALE_LABELS: Record<Locale, string> = {
 async function mirrorLocaleToNative(locale: Locale): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('set_push_context_locale', { locale });
   } catch (e) {
     // Best-effort: the cost of failing is a notification in the previous language, never a lost
