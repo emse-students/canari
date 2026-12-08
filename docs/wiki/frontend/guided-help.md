@@ -303,7 +303,7 @@ for the mode, holding back everything else, or be seen while the tab is hidden a
 
 | Id | Route | Steps (fr) | Offered when |
 | --- | --- | --- | --- |
-| `whats-new-1-9-0-mail` | `/posts` | "Votre mail de l'école, dans Canari" on `nav.mail`: read your EMSE mail in the Mail tab, it resumes by itself when the network is back and sends the waiting messages | `mailTabMode() === 'on'` (the accessor the tab itself draws by) AND `nav.mail` is drawn (an ineligible address leaves it out, not-rendered) |
+| `whats-new-1-9-0-mail` | `/posts` | "Votre mail de l'ecole, dans Canari" on `nav.mail`: read your EMSE mail in the Mail tab, it resumes by itself when the network is back and sends the waiting messages | `mailTabMode() === 'on'` (the accessor the tab itself draws by) AND `nav.mail` is drawn (an ineligible address leaves it out, not-rendered) |
 | `whats-new-1-9-0` | `/posts` | "Chaque publication dans CanaReels" on `posts.reels`; then a centred "Aussi dans cette version" (search covers comments and rooms, JPEG or PNG save, compact directory, profile photo chosen in MiGallery) | always |
 
 Deterministic: the mail help is listed first, so once the mode is on it is the visit's help and the
@@ -312,6 +312,12 @@ hence never recorded, and the general news shows alone; the mail step then appea
 once the mode reads `on`. Both ids are allowlisted (JSON and both `HELP_IDS`); `guideNews.test.ts`
 accepts the `-mail` suffix on the version's id, and `guides/whatsNew190.test.ts` pins the order, the
 mode gate and that the mail step is never burnt. The next version's news replaces both in `GUIDES`.
+
+**A NEW account meets the mail tab through the welcome tour**, not the news (the tour supersedes the
+news, so a new account never sees `whats-new-1-9-0-mail`): the tour's `mail` step, after the chats
+step, on `nav.mail`, `when: mailTabIsOn` - the SAME predicate the mail news reads, so both appear
+together once the mode reads `on`, and an ineligible address (no tab, anchor not drawn) leaves the step
+out. Pinned in `guides/whatsNew190.test.ts`.
 
 ## Batch 3 - associations and the campus space
 
