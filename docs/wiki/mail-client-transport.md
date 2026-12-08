@@ -1934,6 +1934,35 @@ mAh read 0 and is NOT a measurement. What the readings compare is the app's acti
   (the same caveat as chat's, `useNotifications.svelte.ts`).
 - **The battery numbers** above.
 
+### The live list (owner, 2026-12-08)
+
+The open Mail tab refreshes itself when new mail lands, with notifications on or off. It is the SAME
+WaitSet loop as the notice (`MailWatcher`), not a second mechanism and never a timer.
+
+- Two run purposes (`WatchMode` in `mailWatch.svelte.ts`). `watch` is the notifying run: delta read, cursor
+  (`mailWatchCursor`), Web Lock per account on the web, Android claim. `live` is the same loop owned by the
+  open screen when the switch is off, or beside the Android native watcher: no delta read, no notices, no
+  cursor, no lock, no claim. `watchModeOf(facts, nativeOwns)` picks it.
+- A change the wait reports calls `onChanged` once its delta is read (always, with notifications off, since
+  `readAndNotify` returns early when `wanted()` is false). The controller refreshes the store only when the
+  Mail screen is mounted (`mailScreenOpen.svelte.ts`) and the app is on screen: `refreshAfterChange` reloads
+  the listed folder and the folder counters; a burst collapses into the run in flight plus one more.
+- A live refresh is background work, so its failure is a transport failure, not an answer: `refreshAfterChange`
+  logs it (`Log.w`) and leaves the good list in place, with no red alert under it. Any successful reload clears
+  `error` and prunes `selected` to the ids still listed (a row deleted elsewhere cannot stay selected).
+- If `readAndNotify` throws or rejects (a notify defect, a dropped call), the change is NOT lost: the loop's
+  catch sets `readDelta = true` and `changePending` stays set (it is cleared only after a delta read
+  succeeds), so the retry on the ladder reads the delta again and then tells the list, once. The cursor is
+  written BEFORE the notice, so the notice that failed is not posted twice. Only a run that ENDS (session
+  gone) drops the flag; the screen's own rising edge then reads what was missed. `mailWatcher.test.ts` proves it.
+- The screen opening is a rising edge of `liveList`: one `refreshAfterChange` reads what it missed.
+- Limits: with two web tabs and notifications on, the live list is in the tab holding the watch lock. On
+  Android with the native watcher owning the watch, the open screen runs its own `live` wait beside it. The
+  relay place caps and the 4008 retry ladder apply to both runs unchanged.
+- First opening: `MailNotifPrompt.svelte` offers "Activer" (the settings toggle's own gesture,
+  `turnOnMailNotifications`) or "Plus tard" (recorded per account and device in
+  `canari_mail_notif_prompt:v1:<id>`, erased with the mailbox, D8; never re-shown, the Settings row stays).
+
 ## As built - lot 4b: the native Android watcher
 
 **The decision (owner, 2026-11-28): "un maximum pratique pour l'utilisateur".** On Android the
