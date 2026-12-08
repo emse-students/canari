@@ -16,7 +16,8 @@ export const load: PageLoad = async ({ url }) => {
   // THE SEARCH HAS A PAGE OF ITS OWN (owner, 2026-12-08). `/posts?q=words` is the URL the SEO
   // `SearchAction` advertised and `/posts?search=1` the header's old magnifier: both are forwarded to
   // `/search` BEFORE anything of the feed is asked for, so a deep link lands on the page directly, with
-  // no feed drawn first and no request wasted.
+  // no feed drawn first and no request wasted. A legacy shim with a removal condition:
+  // docs/wiki/legacy-compatibility.md#the-feed-address-forwards-a-search-link-to-search-2026-12-08
   const searchTarget = searchPagePath(url);
   if (searchTarget) {
     Log.d('POSTS', 'a search link on the feed address is forwarded to the search page');
