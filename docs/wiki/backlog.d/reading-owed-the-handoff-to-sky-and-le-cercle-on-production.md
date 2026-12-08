@@ -1,4 +1,4 @@
-## P2 - Reading owed - one tap from Canari signs the user into Sky and Le Cercle, on production (2026-12-03)
+## P2 - One tap from Canari signs the user into Sky and Le Cercle: the production reading, after the first stable (2026-12-03)
 
 target: 1.9.2
 
