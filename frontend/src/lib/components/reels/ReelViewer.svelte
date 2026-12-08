@@ -90,13 +90,12 @@
   import { claimTouchMove } from '$lib/utils/touchClaim';
   import {
     DOUBLE_TAP_REACTION,
-    publishPostReactions,
+    onPostReactions,
     reactionRefusedLocally,
-    sendPostReaction,
     toggledReactions,
     type ServedReactions,
   } from '$lib/posts/postReaction';
-  import { oweReactionOnNoAnswer } from '$lib/posts/postSetWritesOwed';
+  import { tapPostReaction } from '$lib/posts/postSetWritesOwed';
   import { publishFailureMessage } from '$lib/posts/publishFailure';
   import { m } from '$lib/paraglide/messages';
   import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
@@ -436,6 +435,17 @@
     list.reels = list.reels.map((r) => (r.id === postId ? { ...r, ...served } : r));
   }
 
+  // The server's answer to a reaction given here (or replayed after a reconnect) is announced by the
+  // owed-write path; the viewer takes it for every reel it holds.
+  const reelIds = $derived(list.reels.map((r) => r.id).join(','));
+  $effect(() => {
+    const offs = reelIds
+      .split(',')
+      .filter(Boolean)
+      .map((id) => onPostReactions(id, (served) => setReactions(id, served)));
+    return () => offs.forEach((off) => off());
+  });
+
   /**
    * The posts whose reaction is on its way to the server. ONE AT A TIME PER POST: a second tap
    * while the first is in flight is ignored (logged), so two answers can never land out of order,
@@ -457,18 +467,18 @@
       reactions: toggledReactions(before, me, type).next,
       otherReactionCounts: tally,
     });
-    sendPostReaction(post.id, type, wasReacted)
+    tapPostReaction(me, post.id, wasReacted ? null : type)
       .then(
-        (served) => {
-          setReactions(post.id, served);
-          publishPostReactions(post.id, served);
+        (result) => {
+          // 'sent': the server's tally arrives through `onPostReactions` (below); 'dropped': it was
+          // refused and told, so the reel goes back to what it showed before the tap.
+          if (result === 'pending') showToast(m.post_reaction_owed(), 'info');
+          else if (result === 'dropped') {
+            setReactions(post.id, { reactions: before, otherReactionCounts: tally });
+          }
         },
         (err: unknown) => {
           console.warn(`[reel-viewer] the reaction on ${post.id} was not recorded`, err);
-          if (oweReactionOnNoAnswer(err, post.id, wasReacted ? null : type)) {
-            showToast(m.post_reaction_owed(), 'info');
-            return;
-          }
           setReactions(post.id, { reactions: before, otherReactionCounts: tally });
           showToast(publishFailureMessage(err, m.post_reaction_error()), 'error');
         }

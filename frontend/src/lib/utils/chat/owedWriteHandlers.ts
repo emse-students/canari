@@ -31,8 +31,6 @@ import {
   deliverPostVote,
   OWED_POST_REACTION,
   OWED_POST_VOTE,
-  type PostReactionPayload,
-  type PostVotePayload,
 } from '$lib/posts/postSetWritesOwed';
 
 /** Owed kind of a salon edit; target is the edited message id. */
@@ -179,12 +177,12 @@ function assertSessionIs(userId: string): void {
 
 const postReaction: OwedHandler = async (entry: OwedWrite, userId: string) => {
   assertSessionIs(userId);
-  await deliverPostReaction(entry.payload as PostReactionPayload);
+  await deliverPostReaction(entry, userId);
 };
 
 const postVote: OwedHandler = async (entry: OwedWrite, userId: string) => {
   assertSessionIs(userId);
-  await deliverPostVote(entry.payload as PostVotePayload);
+  await deliverPostVote(entry, userId);
 };
 
 /** Binds every kind to its handler. Idempotent. */

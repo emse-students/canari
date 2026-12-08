@@ -185,6 +185,14 @@ export function isWriteOwed(userId: string, kind: string, target: string): boole
   return readAll(userId).some((e) => e.key === key);
 }
 
+/**
+ * Whether `entry` is STILL the write owed under its key: a later write replaces it, and a delivery
+ * of the older one must then neither settle nor draw anything over the newer state.
+ */
+export function isOwedEntryCurrent(userId: string, entry: OwedWrite): boolean {
+  return readAll(userId).some((e) => e.key === entry.key && e.clientId === entry.clientId);
+}
+
 /** The writes owed by `userId`, in the order they were owed. */
 export function listOwedWrites(userId: string): OwedWrite[] {
   return readAll(userId);
@@ -270,15 +278,22 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
 
 /**
  * One attempt at every owed write of `userId`, independent of each other. An entry already being
- * delivered by this page is skipped. `why` names the trigger in the log.
+ * delivered by this page is skipped. `why` names the trigger in the log; `onlyKey` limits the
+ * attempt to one entry (a tap settling its own write must not wait for another's salon to load).
  */
-export async function flushOwedWrites(userId: string, why: string): Promise<void> {
+export async function flushOwedWrites(
+  userId: string,
+  why: string,
+  onlyKey?: string
+): Promise<void> {
   // Offline nothing can be answered: the reconnect is the trigger that matters, so say nothing.
   if (connectivity.isOffline) {
     console.debug(`[OWED] flush (${why}) skipped: the device is offline`);
     return;
   }
-  const entries = readAll(userId).filter((e) => !inFlight.has(`${userId}|${e.key}`));
+  const entries = readAll(userId).filter(
+    (e) => (onlyKey === undefined || e.key === onlyKey) && !inFlight.has(`${userId}|${e.key}`)
+  );
   if (entries.length === 0) return;
   console.log(`[OWED] flush (${why}): ${entries.length} owed write(s) of this account`);
   await Promise.all(
