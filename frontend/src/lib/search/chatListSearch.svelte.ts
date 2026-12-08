@@ -56,7 +56,11 @@ export class ChatListSearch {
     this.hits = [];
     this.partial = false;
     this.failed = false;
-    void this.wiring?.then((w) => w.close());
+    this.wiring
+      ?.then((w) => w.close())
+      .catch((e: unknown) =>
+        console.error(`[CHAT-SEARCH] closing the search failed: ${String(e).slice(0, 200)}`)
+      );
     this.wiring = null;
   }
 
@@ -67,16 +71,22 @@ export class ChatListSearch {
 
   private async run(): Promise<void> {
     const mine = ++this.generation;
-    this.wiring ??= Promise.resolve(
+    const wiring = (this.wiring ??= (async () =>
       this.wire(() => {
         // The index read further: ask again for the words still in the field.
         if (this.active) void this.run();
-      })
-    );
+      }))());
+    let ready: DiscussionsWiring;
     try {
-      const answer = await (
-        await this.wiring
-      ).provider.search({
+      ready = await wiring;
+    } catch (e) {
+      // A wiring that failed is never kept: the next keystroke wires again.
+      if (this.wiring === wiring) this.wiring = null;
+      this.fail(mine, e);
+      return;
+    }
+    try {
+      const answer = await ready.provider.search({
         query: this.query,
         limit: CHAT_SEARCH_LIMIT,
       });
@@ -85,10 +95,15 @@ export class ChatListSearch {
       this.partial = answer.partial ?? false;
       this.failed = false;
     } catch (e) {
-      if (mine !== this.generation) return;
-      console.error(`[CHAT-SEARCH] the search failed: ${String(e).slice(0, 200)}`);
-      this.hits = [];
-      this.failed = true;
+      this.fail(mine, e);
     }
+  }
+
+  /** Shows a failure, unless a newer run already replaced this one. */
+  private fail(mine: number, e: unknown): void {
+    if (mine !== this.generation) return;
+    console.error(`[CHAT-SEARCH] the search failed: ${String(e).slice(0, 200)}`);
+    this.hits = [];
+    this.failed = true;
   }
 }

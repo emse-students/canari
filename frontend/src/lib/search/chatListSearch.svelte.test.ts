@@ -6,6 +6,7 @@ import { LocalMessageIndex, discardLocalMessageIndex } from './localMessageIndex
 import { discussionsProvider } from './providers';
 import { ChatListSearch } from './chatListSearch.svelte';
 import type { DiscussionsWiring } from './wiring';
+import type { SearchHit } from './types';
 
 /**
  * THE CHAT LIST'S FILTER FIELD runs the universal search's own Discussions provider: names first,
@@ -75,13 +76,88 @@ describe('the chat list filter', () => {
     expect(search.hits.map((h) => h.key)).toEqual(['conversation/g-1', 'message/g-2/m-1']);
   });
 
-  it('filters again at every keystroke and keeps only the latest answer', async () => {
+  it('keeps only the latest answer when an older one lands last', async () => {
+    const answers: ((hits: SearchHit[]) => void)[] = [];
+    const search = new ChatListSearch(async () => ({
+      provider: {
+        section: 'discussions',
+        source: 'device',
+        search: () => new Promise((resolve) => answers.push((hits) => resolve({ hits }))),
+      },
+      close: () => {},
+    }));
+    const hit = (title: string) => ({ key: title, title }) as SearchHit;
+    search.setQuery('ga');
+    await settle();
+    search.setQuery('gal');
+    await settle();
+    expect(answers).toHaveLength(2);
+    answers[1]([hit('second')]);
+    await settle();
+    answers[0]([hit('first')]);
+    await settle();
+    expect(search.hits.map((h) => h.title)).toEqual(['second']);
+  });
+
+  it('filters again at every keystroke', async () => {
     const { search, index } = field();
     await index.refresh();
     search.setQuery('gala');
     search.setQuery('bure');
     await settle();
     expect(search.hits.map((h) => h.title)).toEqual(['Bureau']);
+  });
+
+  it('wires again on the next keystroke after a wiring that failed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let calls = 0;
+    const ok = field();
+    await ok.index.refresh();
+    const real = await ok.wire();
+    const search = new ChatListSearch(async () => {
+      if (++calls === 1) throw new Error('no store');
+      return real;
+    });
+    search.setQuery('ga');
+    await settle();
+    expect(search.failed).toBe(true);
+    search.setQuery('gala');
+    await settle();
+    expect(calls).toBe(2);
+    expect(search.failed).toBe(false);
+    expect(search.hits.length).toBeGreaterThan(0);
+    search.clear();
+    await settle();
+    error.mockRestore();
+  });
+
+  it('re-asks when the index reads further, and does nothing after a clear', async () => {
+    const calls: string[] = [];
+    let notify = () => {};
+    const search = new ChatListSearch(async (cb) => {
+      notify = cb;
+      return {
+        provider: {
+          section: 'discussions',
+          source: 'device',
+          search: async ({ query }) => {
+            calls.push(query);
+            return { hits: [] };
+          },
+        },
+        close: () => {},
+      };
+    });
+    search.setQuery('gala');
+    await settle();
+    expect(calls).toEqual(['gala']);
+    notify();
+    await settle();
+    expect(calls).toEqual(['gala', 'gala']);
+    search.clear();
+    notify();
+    await settle();
+    expect(calls).toHaveLength(2);
   });
 
   it('clearing empties the results and drops the decrypted index', async () => {
