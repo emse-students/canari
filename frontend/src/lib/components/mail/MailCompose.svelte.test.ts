@@ -239,3 +239,26 @@ describe('MailCompose with the mailbox out of reach', () => {
     expect(texts).not.toContain('session mail a expiré');
   });
 });
+
+describe('MailCompose directory suggestions and flat fields', () => {
+  it('lists every suggestion in a scrollable box and keeps the fields flat', async () => {
+    const { api, target } = render(emptyMessage());
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      address: `person${i}@etu.emse.fr`,
+      name: `Person ${i}`,
+    }));
+    (api.directory as ReturnType<typeof vi.fn>).mockResolvedValue(many);
+    const input = target.querySelector<HTMLInputElement>('#mail-to')!;
+    input.value = 'per';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() =>
+      expect(target.querySelectorAll('[data-mail-suggestions] [role=option]')).toHaveLength(12)
+    );
+    const list = target.querySelector('[data-mail-suggestions]')!;
+    expect(list.className).toContain('overflow-y-auto');
+    expect(list.className).toContain('max-h-');
+    expect(input.className).toContain('ui-control--quiet');
+    expect(input.className).not.toContain('focus:shadow');
+    expect(target.querySelector('#mail-subject')!.className).toContain('ui-control--quiet');
+  });
+});

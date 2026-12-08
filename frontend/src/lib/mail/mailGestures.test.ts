@@ -12,15 +12,12 @@ import {
 /** The row swipe as arithmetic: what is drawn before letting go is what letting go does. */
 
 describe('mailSwipeSides', () => {
-  it('right archives and left trashes, in an ordinary folder', () => {
-    expect(mailSwipeSides('inbox', false)).toEqual({ right: 'archive', left: 'trash' });
-    expect(mailSwipeSides(null, false)).toEqual({ right: 'archive', left: 'trash' });
+  it('right toggles read and left archives, in an ordinary folder', () => {
+    expect(mailSwipeSides(false)).toEqual({ right: 'toggle_read', left: 'archive' });
   });
 
-  it('nothing to archive in the archive folder, nothing to trash in the trash or spam', () => {
-    expect(mailSwipeSides(null, true)).toEqual({ right: null, left: 'trash' });
-    expect(mailSwipeSides('trash', false)).toEqual({ right: 'archive', left: null });
-    expect(mailSwipeSides('junk', false)).toEqual({ right: 'archive', left: null });
+  it('nothing to archive in the archive folder, read state still toggles', () => {
+    expect(mailSwipeSides(true)).toEqual({ right: 'toggle_read', left: null });
   });
 });
 
@@ -37,21 +34,19 @@ describe('mailSwipePhase', () => {
 });
 
 describe('mailSwipeOffset and mailSwipeAction', () => {
-  const sides = mailSwipeSides('inbox', false);
+  const sides = mailSwipeSides(false);
 
   it('clamps the drawn travel, and arms each side past the trigger only', () => {
     expect(mailSwipeOffset(500, sides)).toBe(MAIL_SWIPE_MAX_DRAG_PX);
     expect(mailSwipeOffset(-500, sides)).toBe(-MAIL_SWIPE_MAX_DRAG_PX);
     expect(mailSwipeAction(MAIL_SWIPE_TRIGGER_PX - 1, sides)).toBeNull();
-    expect(mailSwipeAction(MAIL_SWIPE_TRIGGER_PX, sides)).toBe('archive');
-    expect(mailSwipeAction(-MAIL_SWIPE_TRIGGER_PX, sides)).toBe('trash');
+    expect(mailSwipeAction(MAIL_SWIPE_TRIGGER_PX, sides)).toBe('toggle_read');
+    expect(mailSwipeAction(-MAIL_SWIPE_TRIGGER_PX, sides)).toBe('archive');
   });
 
   it('a side with no action does not move the row, so it can never arm', () => {
-    const inTrash = mailSwipeSides('trash', false);
-    expect(mailSwipeOffset(-300, inTrash)).toBe(0);
-    expect(mailSwipeAction(mailSwipeOffset(-300, inTrash), inTrash)).toBeNull();
-    const inArchive = mailSwipeSides(null, true);
-    expect(mailSwipeOffset(300, inArchive)).toBe(0);
+    const inArchive = mailSwipeSides(true);
+    expect(mailSwipeOffset(-300, inArchive)).toBe(0);
+    expect(mailSwipeAction(mailSwipeOffset(-300, inArchive), inArchive)).toBeNull();
   });
 });

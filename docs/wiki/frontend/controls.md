@@ -61,7 +61,7 @@ padding or a corner on a control: that is the drift this page exists to stop.
   `outline` variant (a 2 px black edge, the one in the screenshot) is gone: its three users are
   `secondary`.
 - **`Input.svelte`** - THE text field (there is no separate `Field`; a parallel one would be the
-  drift again). `density="compact"` for the dense case.
+  drift again). `density="compact"` for the dense case, `quiet` for a flat line in a hairline-separated form (the mail composer).
 - **`Select.svelte`** - a labelled `Picker` (the app's own sheet/popover, never the system's
   native select on Android). `Picker variant="field"` is the same box when no label is wanted.
   `Picker`'s field density now defaults to `default` (it used to default to compact, a 38 px box

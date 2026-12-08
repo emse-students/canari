@@ -142,3 +142,31 @@ export function attachmentFileName(name: string): string {
     .replace(/[\s.]+$/, '');
   return cleaned || m.mail_attachment_unnamed();
 }
+
+/**
+ * The recipients line of an opened message, folded: the first `shown` names and how many are left,
+ * so "to me, A and 12 others" never runs off the end of a one-line cut (Gmail's collapsed line).
+ * A single name beyond `shown` is not worth a fold: it is named, so `others` is 0 or at least 2.
+ */
+export function foldRecipients(
+  names: readonly string[],
+  shown = 2
+): { shown: string[]; others: number } {
+  if (names.length <= shown + 1) return { shown: [...names], others: 0 };
+  return { shown: names.slice(0, shown), others: names.length - shown };
+}
+
+/**
+ * Which messages of an opened conversation start OPEN (Gmail's rule): a lone message is open, and
+ * in a thread the newest (the list is newest first) and every unread one are, while earlier read
+ * ones fold to one line, clickable. Pure: the thread draws what this returns.
+ */
+export function initiallyExpanded(
+  messages: readonly { id: string; flags: { unread: boolean } }[]
+): Set<string> {
+  const open = new Set<string>();
+  messages.forEach((msg, i) => {
+    if (i === 0 || msg.flags.unread) open.add(msg.id);
+  });
+  return open;
+}

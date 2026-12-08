@@ -84,7 +84,7 @@ wrote in the answers (a reference they quote, `guestReference` = the first eight
 `id`), and the requester proves the answer is theirs - say so in the reply rather than guess.
 
 **Erasure is an ANONYMISATION of the row, never its deletion** - the same choice the account
-erasure makes for a member's answer (`submissions`: `"userId"`, `email` NULL, `answers = '{}'`):
+erasure makes for a member's answer (`submissions`: `"userId"` NULL, `answers = '{}'`; `email` is unmapped and no longer written, its DROP is the 1.10.0 backlog entry):
 
 ```sql
 UPDATE submissions

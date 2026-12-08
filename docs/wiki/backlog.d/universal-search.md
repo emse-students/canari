@@ -15,3 +15,5 @@ _2026-12-05: taken over from its draft by the lead (owner decision) and retarget
 _2026-12-06: post comments, booking rooms and the message jump built (merged, #4511 and #4179); the entry stays open for the phone reading._
 
 _2026-12-08: the chat list's own filter field is back ([design](../frontend/universal-search.md#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)); add to the reading: type a name and a message word in the sidebar field on both phones, then clear it._
+
+_2026-12-08 (later): the search is now a page, `/search` ([design](../frontend/universal-search.md#where-it-sits)). The reading starts from the Fil tab's search row or the header's magnifier (on the home page only), not from "each tab"; add: the page opens with the keyboard up and nothing above the field moves, Back returns to the feed at the same scroll position, a `/posts?q=gala` link lands on the page with the words, and Fil, Discussions (filter + "+") and Mail show the same row on both phones._
