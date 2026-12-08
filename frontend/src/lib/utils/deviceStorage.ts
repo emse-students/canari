@@ -1,5 +1,3 @@
-import { formatFileSize } from '$lib/utils/fileSize';
-
 /**
  * WP-DEVICESTORAGE-1: measures and manages how much of the device Canari is using.
  *
@@ -132,13 +130,4 @@ export async function getDeviceStorageUsage(): Promise<DeviceStorageUsage> {
     encryptionStateBytes: null,
     totalBytes: mediaCacheBytes + messagesBytes,
   };
-}
-
-/**
- * Formats a byte count for display. Kept as the storage screens' name for {@link formatFileSize}, the
- * app's ONE size formatter: it was a second one with the French unit letters hard-coded, so the same
- * screen read "Mo" in English beside the "MB" of every other size.
- */
-export function formatStorageBytes(bytes: number): string {
-  return formatFileSize(bytes);
 }

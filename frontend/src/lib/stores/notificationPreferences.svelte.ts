@@ -319,6 +319,8 @@ export const notificationPreferences = {
     }
     offline = false;
     clearLatch();
+    // A read has started: the last failure is no longer the current word (no banner while it runs).
+    readFailed = false;
     const started = generation;
     const seq = ++loadSeq;
     // Started on the next microtask, so `loadInFlight` is set before the read can settle - even when

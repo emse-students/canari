@@ -1,7 +1,5 @@
 // @vitest-environment happy-dom
-import { setLocale } from '$lib/paraglide/runtime';
-import { formatFileSize } from './fileSize';
-import { getDeviceStorageUsage, clearMediaCache, formatStorageBytes } from './deviceStorage';
+import { getDeviceStorageUsage, clearMediaCache } from './deviceStorage';
 import { CIPHER_CACHE_NAME, LEDGER_CACHE_NAME } from './mediaCacheLedger';
 import { CACHE_NAME as ASSOCIATION_LOGO_CACHE_NAME } from './associationLogoCache';
 
@@ -156,27 +154,6 @@ describe('deviceStorage', () => {
       expect(deleteSpy).toHaveBeenCalledWith(ASSOCIATION_LOGO_CACHE_NAME);
       expect(deleteSpy).toHaveBeenCalledWith(LEDGER_CACHE_NAME);
       expect(deleteSpy).toHaveBeenCalledTimes(3);
-    });
-  });
-
-  describe('formatStorageBytes', () => {
-    afterEach(() => setLocale('fr', { reload: false }));
-
-    it.each([
-      [0, '0 o'],
-      [512, '512 o'],
-      [1536, '1,5 Ko'],
-      [5 * 1024 * 1024, '5 Mo'],
-      [2 * 1024 * 1024 * 1024, '2 Go'],
-    ])('formats %i bytes as %s in French', (bytes, expected) => {
-      setLocale('fr', { reload: false });
-      expect(formatStorageBytes(bytes)).toBe(expected);
-    });
-
-    it('speaks the same unit as every other size in English (MB, never Mo)', () => {
-      setLocale('en', { reload: false });
-      expect(formatStorageBytes(5 * 1024 * 1024)).toBe('5 MB');
-      expect(formatStorageBytes(5 * 1024 * 1024)).toBe(formatFileSize(5 * 1024 * 1024));
     });
   });
 });

@@ -446,3 +446,25 @@ describe("readFailed - the settings banner is the store's verdict, not one call'
     expect(notificationPreferences.readFailed).toBe(false);
   });
 });
+
+describe('readFailed while a retry is in flight', () => {
+  it('is lowered the moment a new read starts, so a screen shows no stale banner during it', async () => {
+    api.fetchNotificationPreferences.mockRejectedValueOnce(new Error('503'));
+    await notificationPreferences.load();
+    expect(notificationPreferences.readFailed).toBe(true);
+
+    let resolve!: (v: unknown) => void;
+    api.fetchNotificationPreferences.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const retry = notificationPreferences.load();
+    expect(notificationPreferences.readFailed).toBe(false);
+    resolve({
+      disabled: [],
+      unknownDisabled: [],
+      pushEnabled: [],
+      groupLevels: {},
+      groupCalls: {},
+    });
+    expect(await retry).toBe(true);
+    expect(notificationPreferences.readFailed).toBe(false);
+  });
+});

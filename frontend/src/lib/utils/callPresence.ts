@@ -24,7 +24,7 @@ export async function fetchSiblingCallStatus(deviceId: string): Promise<SiblingC
 
   const res = await apiFetch(url.toString(), { method: 'GET', credentials: 'include' });
   if (!res.ok) {
-    Log.i('callPresence', `sibling-status answered ${res.status} - read as no sibling in a call`);
+    Log.w('callPresence', `sibling-status answered ${res.status} - read as no sibling in a call`);
     return { active: false };
   }
   return (await res.json()) as SiblingCallStatus;

@@ -436,4 +436,12 @@ describe('a one-step hint is recorded when it is shown (CanaReels, 2026-12-08)',
     t.engine.consider(true, '/posts');
     expect(t.markSeen).not.toHaveBeenCalled();
   });
+
+  it('leaves a one-step hint whose anchor is absent unseen: nothing was shown, nothing is recorded', () => {
+    const h = harness([tour([step('only', 'missing')], 'hint')]);
+    h.engine.consider(true, '/posts');
+    expect(h.engine.view).toBeNull();
+    expect(h.markSeen).not.toHaveBeenCalled();
+    expect(h.seen.has('welcome-tour')).toBe(false);
+  });
 });

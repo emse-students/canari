@@ -158,3 +158,15 @@ describe('the load banner follows the store', () => {
     expect(document.body.textContent).not.toContain(m.settings_notifications_load_error());
   });
 });
+
+describe('the load banner while the opening read is in flight', () => {
+  it('is not drawn from an earlier failure while the retry the screen starts is still running', async () => {
+    api.fetchNotificationPreferences.mockRejectedValueOnce(new Error('503'));
+    await notificationPreferences.load();
+    expect(notificationPreferences.readFailed).toBe(true);
+
+    api.fetchNotificationPreferences.mockReturnValueOnce(new Promise(() => {}));
+    await render();
+    expect(document.body.textContent).not.toContain(m.settings_notifications_load_error());
+  });
+});

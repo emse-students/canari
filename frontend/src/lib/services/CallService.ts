@@ -22,6 +22,7 @@ import {
 } from '../proto/codec';
 import EncryptionWorker from '../workers/encryption.worker?worker';
 import { appendLog } from '$lib/utils/sessionLog';
+import { Log } from '$lib/utils/Log';
 import { flushAppLogAtMilestone } from '$lib/utils/appLog';
 import { resolveMlsPublicUrls } from '$lib/mls-client/mlsDeliveryHttp';
 import { apiFetch } from '$lib/utils/apiFetch';
@@ -2169,7 +2170,12 @@ export class CallService {
       active,
       callId: active ? (this.currentCallId ?? undefined) : undefined,
       groupId: active ? (this.currentGroupId ?? undefined) : undefined,
-    }).catch(() => {});
+    }).catch((e: unknown) => {
+      // A presence write that never landed is what leaves a sibling believing this device is in a call.
+      const message = e instanceof Error ? e.message : String(e);
+      appendLog(`[Call] WARN call presence (active=${active}) not published - ${message}`);
+      Log.w('CallService', `call presence (active=${active}) not published: ${message}`);
+    });
   }
 
   /** The pending close of the ended summary; cleared by `cleanup` so it cannot cut a LATER call's summary short. */
