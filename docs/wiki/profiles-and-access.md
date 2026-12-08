@@ -593,7 +593,7 @@ filters.
   stack's `.env` AND in the GitHub secret `MICONNECT_EDITOR_TOKEN`; the next stable applies the
   blueprint (creating the account and token) and deploys core-service with it.
 
-### The nightly MiConnect profile sync (owner, 2026-12-08)
+### The MiConnect profile sync, every 24 h from boot (owner, 2026-12-08)
 
 **MiConnect is the single truth for every field it holds**: display, first and last name, promo and
 formation (the first cursus entry), campus, cursus, posts, the Alumni link, the class of the school
@@ -614,19 +614,23 @@ two cannot disagree for long.
 - **Token: the handoff reader's, `MICONNECT_READER_TOKEN`** (`view_user` and `view_usersourceconnection`,
   no write grant, production only). It already reads both the user and the connections the sync needs;
   the editor token (the profile-correction writer) would also read, but carries the write path, so the
-  read-only account is the right one. Dev holds no reader token: the job says so once at warn and does
-  nothing there.
+  read-only account is the right one. **Dev holds no reader token**: the job says so once at warn and
+  does nothing there, so dev accounts drift between sign-ins (nothing is wrong, nothing is synced).
+- **Load**: about 3 authentik calls per account (the user, the CAS connection, the Alumni connection), run
+  one account after the next with no timer between them; the job runs once at boot and then every 24 h
+  of process life (not at a fixed night hour - a restart re-runs it, which is harmless because it is
+  idempotent). A page loads only the columns the diff reads.
 - **What it never does.** It never erases an existing `schoolMailDigest` because the address is missing
   (a departed member's photo still shows on the mail they sent), and it changes `mailClass` only from an
   address MiConnect states positively - never to `none` (an account with no positive address says
-  nothing about its class). A missing name never blanks a stored one (the sign-in's rule). **MiConnect
+  nothing about its class). **A value MiConnect does not hold never erases a stored one** (the names rule, extended to campus, cursus with promo and formation, and posts): an account whose MiConnect record carries no profile attributes (Alumni-only, legacy rows) keeps what Canari has, and only a POSITIVE value that differs is written. Charter principle 2. **MiConnect
   has no "left the school" signal today and none is invented**: an account MiConnect no longer finds is
-  counted and left exactly as it is. A campus or cursus MiConnect takes away IS applied (as at a
-  sign-in) and accused (`[MICONNECT_SYNC_SHRANK]`).
+  counted and left exactly as it is. A campus or cursus a wholesale replace would have taken away is
+  COUNTED and logged (`[MICONNECT_SYNC_SHRANK]`, the rows that WOULD have shrunk) and nothing is written; the sign-in alone replaces wholesale.
 - **The log**: one `[MICONNECT_SYNC]` line per run - scanned, unchanged, changed rows with the count per
-  field, not found in MiConnect, shrank, row gone (deleted meanwhile), errors - at warn when anything
-  failed or shrank. Never an address or a name; accounts are named by their first 8 characters. Three
-  failed reads in a row stop the run (token revoked, MiConnect down); the next run retries.
+  field, not found in MiConnect, shrank, row gone (deleted meanwhile), raced (a sign-in changed the row between the read and the write), errors - at warn when anything
+  failed or shrank. Never an address or a name; accounts are named by their first 8 characters. The write is ONE guarded `UPDATE ... WHERE` the written columns still hold the values read at page load; 0 rows with the row present is `raced` (nothing written, the next run retries), never an overwrite of a concurrent sign-in. Three
+  consecutive TRANSPORT or auth failures (network, 401/403/429, 5xx) stop the run (token revoked, MiConnect down); a deterministic answer about one account (not found, an unexpected shape) is counted and skipped, so bad accounts never starve the ones after them.
 - **Idempotent from durable state**: a row that already says what MiConnect says writes nothing; the
   timer only decides how late a change is noticed. The same sync for Sky, MiGallery, Portail-etu and Le
   Cercle is [its own entry](backlog.d/the-miconnect-sync-in-every-service.md).

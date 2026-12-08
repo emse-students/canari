@@ -6,7 +6,7 @@ export const CAS_SOURCE_SLUG = 'cas-emse';
 /** The slug of the Alumni source: a connection of it is the `alumni_linked` claim (D44). */
 export const ALUMNI_SOURCE_SLUG = 'alumni';
 
-/** One MiConnect account as the nightly sync reads it: the raw facts the sign-in claims are built from. */
+/** One MiConnect account as the profile sync reads it: the raw facts the sign-in claims are built from. */
 export interface MiconnectAccount {
   uuid: string;
   pk: number;
@@ -28,10 +28,24 @@ export type MiconnectAccountRead =
   | { kind: 'found'; account: MiconnectAccount }
   /** MiConnect knows no account with this uuid (deleted, or never this one). */
   | { kind: 'not_found' }
-  /** No usable answer: nothing is known, retried next run. */
-  | { kind: 'failed'; reason: string }
+  /**
+   * No usable answer: nothing is known, retried next run. `cause` is what the run decides on:
+   * `transport` (network, 401/403/429, 5xx) means the token or MiConnect is down and counts toward
+   * the run's abort; `answer` is a deterministic answer about THIS account (an unexpected shape, a
+   * 404 on a connection list) that is counted and skipped, so a few bad accounts never starve the rest.
+   */
+  | { kind: 'failed'; reason: string; cause: 'transport' | 'answer' }
   /** The token or the URL is missing on this estate: nothing was asked. */
   | { kind: 'not_configured' };
+
+/** Whether a non-ok authentik answer says the service is unreachable or refusing (the run's abort) or just no for this account. */
+function causeOf(answer: { kind: string; status?: number }): 'transport' | 'answer' {
+  if (answer.kind !== 'status') return 'transport';
+  const status = answer.status ?? 0;
+  return status === 401 || status === 403 || status === 429 || status >= 500
+    ? 'transport'
+    : 'answer';
+}
 
 interface ListedUser {
   uuid?: string;
@@ -48,7 +62,7 @@ interface Connections {
 }
 
 /**
- * Reads ONE account from MiConnect (authentik), read-only, for the nightly profile sync
+ * Reads ONE account from MiConnect (authentik), read-only, for the profile sync
  * (`miconnect-profile-sync.service.ts`). It uses the handoff reader's token
  * (`MICONNECT_READER_TOKEN`: `view_user` and `view_usersourceconnection`, no write grant,
  * production only) - the same service account the sign-in handoff already asks, so no new secret.
@@ -84,6 +98,7 @@ export class MiconnectAccountClient {
       return {
         kind: 'failed',
         reason: user.kind === 'status' ? `status ${user.status}` : 'transport',
+        cause: causeOf(user),
       };
     }
     const results = user.body.results ?? [];
@@ -99,8 +114,9 @@ export class MiconnectAccountClient {
       this.logger.error(
         `[MICONNECT_SYNC] ${who}: MiConnect answered ${results.length} user(s), not exactly this one`
       );
-      return { kind: 'failed', reason: 'unexpected answer' };
+      return { kind: 'failed', reason: 'unexpected answer', cause: 'answer' };
     }
+    let connectionsCause: 'transport' | 'answer' = 'answer';
     const connections = async (slug: string): Promise<Connections | null> => {
       const answer = await authentikRequest<Connections>(
         'GET',
@@ -111,6 +127,7 @@ export class MiconnectAccountClient {
         this.logger.warn(
           `[MICONNECT_SYNC] ${who}: ${slug} connections ${answer.kind === 'status' ? `answered ${answer.status}` : 'got no answer'}`
         );
+        if (causeOf(answer) === 'transport') connectionsCause = 'transport';
         return null;
       }
       return answer.body;
@@ -122,7 +139,7 @@ export class MiconnectAccountClient {
     // Without the count a missing grant reads as "not linked" (the sign-in's own rule): refused.
     if (!cas || !alumni || typeof alumni.pagination?.count !== 'number') {
       this.logger.error(`[MICONNECT_SYNC] ${who}: the source connections answer is unusable`);
-      return { kind: 'failed', reason: 'connections' };
+      return { kind: 'failed', reason: 'connections', cause: connectionsCause };
     }
     const casIdentifier = cas.results?.[0]?.identifier;
     return {

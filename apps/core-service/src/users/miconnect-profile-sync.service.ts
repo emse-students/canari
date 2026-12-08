@@ -1,12 +1,11 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DataSource, IsNull, MoreThan, Not, type Repository } from 'typeorm';
-import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { User } from './entities/user.entity';
 import { MiconnectAccountClient } from './miconnect-account.client';
 import { profileOfAccount } from './miconnect-account-claims';
 import { profileChanges } from './miconnect-profile';
 import { schoolMailDigestKey } from './school-mail-digest';
-import { updateUserColumns, UserRowGoneError } from './user-write';
+import { updateUserColumnsIfUnchanged, UserRowGoneError } from './user-write';
 
 /** The sync runs at boot and then every 24 h of process life: it is idempotent, so a late run is harmless. */
 export const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -17,6 +16,25 @@ export const SYNC_PAGE = 100;
 /** This many failed reads in a row end the run: the token or MiConnect is down, not one account. */
 export const SYNC_MAX_CONSECUTIVE_FAILURES = 3;
 
+/** The only columns a page loads: the id, and what the diff reads. */
+const SYNC_COLUMNS_LIST: (keyof User)[] = [
+  'id',
+  'miconnectUuid',
+  'displayName',
+  'firstName',
+  'lastName',
+  'campus',
+  'cursus',
+  'posts',
+  'alumniLinked',
+  'mailClass',
+  'schoolMailDigest',
+  'promo',
+  'formation',
+];
+
+const SYNC_COLUMNS = Object.fromEntries(SYNC_COLUMNS_LIST.map((c) => [c, true]));
+
 /** What one run did - the summary line, and what a test reads. Counts only: never an address or a name. */
 export interface SyncSummary {
   scanned: number;
@@ -25,10 +43,12 @@ export interface SyncSummary {
   changedRows: number;
   changedFields: Record<string, number>;
   notFoundInMiconnect: number;
-  /** Rows whose read took the whole campus or cursus away (applied, and accused). */
+  /** Rows whose campus or whole cursus a wholesale replace WOULD have taken away: logged, nothing written. */
   shrank: number;
   /** Rows deleted (account erasure) between the read and the write. */
   rowGone: number;
+  /** Rows a concurrent sign-in changed between the read and the guarded write: nothing written, next run retries. */
+  raced: number;
   errors: number;
   aborted: boolean;
 }
@@ -41,12 +61,13 @@ const emptySummary = (): SyncSummary => ({
   notFoundInMiconnect: 0,
   shrank: 0,
   rowGone: 0,
+  raced: 0,
   errors: 0,
   aborted: false,
 });
 
 /**
- * THE NIGHTLY MICONNECT PROFILE SYNC (owner, 2026-12-08; docs/wiki/profiles-and-access.md).
+ * THE MICONNECT PROFILE SYNC, at boot and every 24 h (owner, 2026-12-08; docs/wiki/profiles-and-access.md).
  * MiConnect is the single truth for every field it holds - names, campus, cursus (so promo and
  * formation), posts, the Alumni link, the class of the school address and its digest - and this job
  * reads each linked account from it, server-side and read-only, and OVERWRITES Canari's copy when it
@@ -132,6 +153,7 @@ export class MiconnectProfileSyncService implements OnModuleInit, OnModuleDestro
     let consecutiveFailures = 0;
     for (;;) {
       const page = await repo.find({
+        select: SYNC_COLUMNS,
         where: { miconnectUuid: Not(IsNull()), id: MoreThan(after) },
         order: { id: 'ASC' },
         take: SYNC_PAGE,
@@ -158,9 +180,15 @@ export class MiconnectProfileSyncService implements OnModuleInit, OnModuleDestro
     const who = row.id.slice(0, 8);
     try {
       const read = await this.accounts.read(row.miconnectUuid as string);
-      if (read.kind === 'not_configured' || read.kind === 'failed') {
+      if (read.kind === 'not_configured') {
         summary.errors++;
         return true;
+      }
+      if (read.kind === 'failed') {
+        summary.errors++;
+        // Only transport/auth failures (network, 401/403/429, 5xx) say the service is down; a
+        // deterministic answer about THIS account is counted and skipped, never a reason to stop.
+        return read.cause === 'transport';
       }
       if (read.kind === 'not_found') {
         // No signal is invented: the row stays exactly as it is.
@@ -169,24 +197,30 @@ export class MiconnectProfileSyncService implements OnModuleInit, OnModuleDestro
         return false;
       }
       const { profile, names } = profileOfAccount(read.account, who);
-      const diff = profileChanges(row, names, profile);
+      // positiveOnly: a value MiConnect does not hold never erases a stored one.
+      const diff = profileChanges(row, names, profile, { positiveOnly: true });
+      if (diff.lostCampus || diff.lostCursus) {
+        summary.shrank++;
+        this.logger.warn(
+          `[MICONNECT_SYNC_SHRANK] ${who} MiConnect holds no ${[diff.lostCampus && 'campus', diff.lostCursus && 'cursus'].filter(Boolean).join(' nor ')} for a row that has one: kept, nothing erased`
+        );
+      }
       if (diff.changed.length === 0) {
         summary.unchanged++;
         return false;
       }
-      if (diff.lostCampus || diff.lostCursus) {
-        summary.shrank++;
-        this.logger.warn(
-          `[MICONNECT_SYNC_SHRANK] ${who} lost ${[diff.lostCampus && 'its campus', diff.lostCursus && 'its whole cursus'].filter(Boolean).join(' and ')} to MiConnect: the profile now opens no space`
-        );
-      }
-      await updateUserColumns(
+      const outcome = await updateUserColumnsIfUnchanged(
         repo,
         row.id,
-        diff.columns as QueryDeepPartialEntity<User>,
+        diff.columns,
+        row as unknown as Record<string, unknown>,
         'miconnect.sync',
         this.logger
       );
+      if (outcome === 'raced') {
+        summary.raced++;
+        return false;
+      }
       summary.changedRows++;
       for (const field of diff.changed) {
         summary.changedFields[field] = (summary.changedFields[field] ?? 0) + 1;
@@ -218,7 +252,7 @@ export class MiconnectProfileSyncService implements OnModuleInit, OnModuleDestro
     const line =
       `[MICONNECT_SYNC] scanned=${s.scanned} unchanged=${s.unchanged} changed=${s.changedRows}` +
       ` (${fields || 'none'}) not-found-in-miconnect=${s.notFoundInMiconnect} shrank=${s.shrank}` +
-      ` row-gone=${s.rowGone} errors=${s.errors}${s.aborted ? ' ABORTED' : ''}`;
+      ` row-gone=${s.rowGone} raced=${s.raced} errors=${s.errors}${s.aborted ? ' ABORTED' : ''}`;
     if (s.errors > 0 || s.aborted || s.shrank > 0) this.logger.warn(line);
     else this.logger.log(line);
   }

@@ -19,7 +19,7 @@ function str(value: unknown): string | null {
  *
  * `school_mail` follows the mapping: sent only when the account holds the CAS link and was created
  * from it (the link's identifier is the username). A campus that MiConnect holds as null is sent as
- * ABSENT (the parser reads both as no campus; absent does not warn on every nightly pass).
+ * ABSENT (the parser reads both as no campus; absent does not warn on every pass).
  *
  * @returns the claims, the names, and whether the school mail is POSITIVELY stated. Only then is the
  * class (and its digest) read: an account with no positive address says nothing about its class, so

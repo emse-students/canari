@@ -442,21 +442,56 @@ function sameValue(key: string, a: unknown, b: unknown): boolean {
 
 /**
  * THE ONE DIFF OF A MICONNECT READ AGAINST A STORED ROW, shared by the sign-in upsert
- * (`UsersService.findOrCreateFromOidc`) and the nightly sync (`miconnect-profile-sync.service.ts`),
+ * (`UsersService.findOrCreateFromOidc`) and the sync (`miconnect-profile-sync.service.ts`),
  * so both produce the same row from the same claims (owner, 2026-12-08).
  *
  * The profile is REPLACED wholesale (a claim that vanished at the provider clears here), except what
  * a read does not carry: a missing name never blanks a stored one, and a profile without `mailClass`
  * or `schoolMailDigest` (an ungranted sign-in, a sync with no positive school address, a process
  * with no digest key) leaves both columns alone. `promo` / `formation` are the first cursus entry.
+ *
+ * `positiveOnly` (the sync): a value MiConnect does not hold never erases a stored one - the rule the
+ * names already follow, extended to campus, cursus (with promo and formation) and posts. An account
+ * whose MiConnect record carries no profile attributes (Alumni-only, legacy rows) keeps what Canari
+ * has; only a POSITIVE value that differs is written, column by column. `lostCampus` / `lostCursus`
+ * still say what a wholesale replace WOULD have taken away, so the caller can count and accuse it.
  */
 export function profileChanges(
   row: Partial<ProfileColumns>,
   names: MiconnectNames,
-  profile: MiconnectProfile
+  profile: MiconnectProfile,
+  opts: { positiveOnly?: boolean } = {}
 ): ProfileChanges {
   const { promo, formation } = legacyColumns(profile.cursus);
   const columns: Partial<ProfileColumns> = {};
+  if (opts.positiveOnly) {
+    const wanted: Partial<ProfileColumns> = {};
+    if (names.displayName) wanted.displayName = names.displayName;
+    if (names.firstName) wanted.firstName = names.firstName;
+    if (names.lastName) wanted.lastName = names.lastName;
+    if (profile.miconnectUuid) wanted.miconnectUuid = profile.miconnectUuid;
+    if (profile.campus) wanted.campus = profile.campus;
+    if (profile.cursus.length > 0) {
+      wanted.cursus = profile.cursus;
+      wanted.promo = promo;
+      wanted.formation = formation;
+    }
+    if (profile.posts.length > 0) wanted.posts = profile.posts;
+    if (profile.alumniLinked !== null && profile.alumniLinked !== undefined) {
+      wanted.alumniLinked = profile.alumniLinked;
+    }
+    if (profile.mailClass !== undefined) wanted.mailClass = profile.mailClass;
+    if (profile.schoolMailDigest !== undefined) wanted.schoolMailDigest = profile.schoolMailDigest;
+    for (const key of Object.keys(wanted) as (keyof ProfileColumns)[]) {
+      if (!sameValue(key, row[key], wanted[key])) Object.assign(columns, { [key]: wanted[key] });
+    }
+    return {
+      columns,
+      changed: Object.keys(columns),
+      lostCampus: !!row.campus && !profile.campus,
+      lostCursus: (row.cursus ?? []).length > 0 && profile.cursus.length === 0,
+    };
+  }
   if (names.displayName && row.displayName !== names.displayName) {
     columns.displayName = names.displayName;
   }

@@ -1,5 +1,8 @@
 import { Logger } from '@nestjs/common';
-import type { DataSource } from 'typeorm';
+import type { DataSource, Repository } from 'typeorm';
+import { User } from './entities/user.entity';
+import { UsersService } from './users.service';
+import type { UserBlocksService } from './user-blocks.service';
 import {
   MiconnectProfileSyncService,
   SYNC_MAX_CONSECUTIVE_FAILURES,
@@ -10,7 +13,7 @@ import {
   type MiconnectAccountRead,
 } from './miconnect-account.client';
 import { claimsOfAccount } from './miconnect-account-claims';
-import { parseProfileClaims, profileChanges } from './miconnect-profile';
+import { parseProfileClaims } from './miconnect-profile';
 import { schoolMailDigestOf } from './school-mail-digest';
 
 const KEY = 'k'.repeat(40);
@@ -34,23 +37,76 @@ const base = (id: string, uuid: string | null, extra: Partial<Row> = {}): Row =>
   ...extra,
 });
 
-/** A DataSource whose users repository is an in-memory table (find with a keyset, update by id). */
-function fakeDb(rows: Row[]) {
+/**
+ * An in-memory users table behind the repository calls BOTH the sign-in (`findOne`, `update`) and the
+ * sync (`find`, a guarded `createQueryBuilder` update, `count`) make. The guarded update is honoured
+ * the way PostgreSQL would: every `was_<column>` parameter must equal what the row holds NOW.
+ */
+function fakeRepo(rows: Row[]) {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const update = jest.fn(async (where: { id: string }, changes: Record<string, unknown>) => {
     const row = rows.find((r) => r.id === where.id);
     if (!row) return { affected: 0 };
     Object.assign(row, changes);
     return { affected: 1 };
   });
-  const find = jest.fn(async (opts: { where: { id: { value: string } }; take: number }) =>
-    rows
-      .filter((r) => r.miconnectUuid !== null && r.id > opts.where.id.value)
-      .sort((a, b) => (a.id < b.id ? -1 : 1))
-      .slice(0, opts.take)
-      .map((r) => ({ ...r }))
+  const find = jest.fn(
+    async (opts: { select?: string[]; where: { id: { value: string } }; take: number }) =>
+      rows
+        .filter((r) => r.miconnectUuid !== null && r.id > opts.where.id.value)
+        .sort((a, b) => (a.id < b.id ? -1 : 1))
+        .slice(0, opts.take)
+        .map((r) => ({ ...r }))
   );
-  const getRepository = jest.fn(() => ({ find, update }));
-  return { dataSource: { getRepository } as unknown as DataSource, update, find };
+  const findOne = jest.fn(async (opts: { where: { id: string } }) => {
+    const row = rows.find((r) => r.id === opts.where.id);
+    return row ? { ...row } : null;
+  });
+  const count = jest.fn(
+    async (opts: { where: { id: string } }) => rows.filter((r) => r.id === opts.where.id).length
+  );
+  const createQueryBuilder = jest.fn(() => {
+    let changes: Record<string, unknown> = {};
+    const params: Record<string, unknown> = {};
+    const qb = {
+      update: () => qb,
+      set: (c: Record<string, unknown>) => {
+        changes = c;
+        return qb;
+      },
+      where: (_sql: string, p: Record<string, unknown>) => {
+        Object.assign(params, p);
+        return qb;
+      },
+      andWhere: (_sql: string, p: Record<string, unknown>) => {
+        Object.assign(params, p);
+        return qb;
+      },
+      execute: async () => {
+        const row = rows.find((r) => r.id === params.id);
+        if (!row) return { affected: 0 };
+        for (const [k, v] of Object.entries(params)) {
+          if (!k.startsWith('was_')) continue;
+          const column = k.slice(4);
+          // The cursus guard is a jsonb cast of a JSON string.
+          const was = column === 'cursus' ? JSON.parse(v as string) : v;
+          if (!same(row[column], was)) return { affected: 0 };
+        }
+        Object.assign(row, changes);
+        return { affected: 1 };
+      },
+    };
+    return qb;
+  });
+  const repo = { find, findOne, update, count, createQueryBuilder };
+  const getRepository = jest.fn(() => repo);
+  return {
+    dataSource: { getRepository } as unknown as DataSource,
+    repo: repo as unknown as Repository<User>,
+    update,
+    find,
+    createQueryBuilder,
+  };
 }
 
 const account = (uuid: string, extra: Partial<MiconnectAccount> = {}): MiconnectAccount => ({
@@ -100,7 +156,7 @@ describe('MiconnectProfileSyncService', () => {
 
   it('overwrites every field MiConnect holds, counts them, and logs no address or name', async () => {
     const table = [base('a1', 'u1'), base('a2', 'u2')];
-    const { dataSource } = fakeDb(table);
+    const { dataSource } = fakeRepo(table);
     const { c } = client({
       u1: { kind: 'found', account: account('u1') },
       u2: { kind: 'not_found' },
@@ -132,32 +188,139 @@ describe('MiconnectProfileSyncService', () => {
     expect(JSON.stringify(logs)).not.toMatch(/jane|doe|@emse|@etu/i);
   });
 
-  it('a sign-in and the sync produce the same row from the same claims (one implementation)', () => {
+  it('a sign-in and the sync leave the SAME stored row from the same MiConnect account', async () => {
     const a = account('u1');
     const { claims, names, schoolMailGranted } = claimsOfAccount(a);
-    const row = base('a1', 'u1');
-    const viaSync = profileChanges(row, names, parseProfileClaims(claims, 'x', schoolMailGranted));
-    // The sign-in is the same two calls on the claims authentik sends: the parity is the shared pair.
-    const viaSignIn = profileChanges(row, names, parseProfileClaims(claims, 'x', true));
-    expect(viaSync.columns).toEqual(viaSignIn.columns);
+    // Sign-in: UsersService.findOrCreateFromOidc on the claims authentik would send.
+    const signInTable = [base('a1', 'u1')];
+    const signIn = new UsersService(
+      fakeRepo(signInTable).repo,
+      {} as DataSource,
+      {} as UserBlocksService
+    );
+    await signIn.findOrCreateFromOidc(
+      'a1',
+      names.displayName,
+      names.firstName,
+      names.lastName,
+      parseProfileClaims(claims, 'x', schoolMailGranted)
+    );
+    // Sync: the same account, the same starting row.
+    const syncTable = [base('a1', 'u1')];
+    const { dataSource } = fakeRepo(syncTable);
+    const { c } = client({ u1: { kind: 'found', account: a } });
+    await new MiconnectProfileSyncService(dataSource, c).run();
+    expect(syncTable[0]).toEqual(signInTable[0]);
+    expect(syncTable[0].schoolMailDigest).toBe(schoolMailDigestOf('jane.doe@etu.emse.fr'));
   });
 
   it('is idempotent: a second run writes nothing', async () => {
     const table = [base('a1', 'u1')];
-    const { dataSource, update } = fakeDb(table);
+    const { dataSource, createQueryBuilder } = fakeRepo(table);
     const { c } = client({ u1: { kind: 'found', account: account('u1') } });
     const service = new MiconnectProfileSyncService(dataSource, c);
     await service.run();
-    update.mockClear();
+    createQueryBuilder.mockClear();
     const second = await service.run();
-    expect(update).not.toHaveBeenCalled();
+    expect(createQueryBuilder).not.toHaveBeenCalled();
     expect(second).toMatchObject({ scanned: 1, unchanged: 1, changedRows: 0 });
+  });
+
+  it('NO BLANKING from absence: an account MiConnect holds no profile for keeps campus, cursus, posts, promo, formation', async () => {
+    const table = [base('a1', 'u1', { posts: ['EMSE'] })];
+    const { dataSource } = fakeRepo(table);
+    // Alumni-only record: no `attributes.profile` at all.
+    const { c } = client({
+      u1: { kind: 'found', account: account('u1', { attributes: {}, alumniLinked: true }) },
+    });
+    const summary = await new MiconnectProfileSyncService(dataSource, c).run();
+    expect(table[0]).toMatchObject({
+      campus: 'gardanne',
+      cursus: [{ formation: 'ISMIN', promo: 2020 }],
+      posts: ['EMSE'],
+      promo: 2020,
+      formation: 'ISMIN',
+      // A POSITIVE differing value still overwrites.
+      alumniLinked: true,
+    });
+    // What a wholesale replace would have taken is counted and accused, never written.
+    expect(summary.shrank).toBe(1);
+    expect(logs.some((l) => l.includes('[MICONNECT_SYNC_SHRANK]'))).toBe(true);
+  });
+
+  it('a concurrent sign-in between the read and the write is not overwritten (raced, retried next run)', async () => {
+    const table = [base('a1', 'u1')];
+    const { dataSource } = fakeRepo(table);
+    const { c, read } = client({});
+    read.mockImplementation(async () => {
+      // The sign-in lands after the page was loaded and before the sync writes.
+      table[0].campus = 'provence';
+      return { kind: 'found', account: account('u1') };
+    });
+    const service = new MiconnectProfileSyncService(dataSource, c);
+    const first = await service.run();
+    expect(first).toMatchObject({ raced: 1, changedRows: 0 });
+    expect(table[0].campus).toBe('provence');
+    expect(table[0].cursus).toEqual([{ formation: 'ISMIN', promo: 2020 }]);
+    // The next run reads the new row and converges.
+    read.mockImplementation(async () => ({ kind: 'found', account: account('u1') }));
+    const second = await service.run();
+    expect(second).toMatchObject({ raced: 0, changedRows: 1 });
+    expect(table[0].campus).toBe('saint-etienne');
+  });
+
+  it('a row erased between the read and the write is counted and not re-created', async () => {
+    const table = [base('a1', 'u1')];
+    const { dataSource } = fakeRepo(table);
+    const { c, read } = client({});
+    read.mockImplementation(async () => {
+      table.splice(0, 1);
+      return { kind: 'found', account: account('u1') };
+    });
+    const summary = await new MiconnectProfileSyncService(dataSource, c).run();
+    expect(summary).toMatchObject({ rowGone: 1, changedRows: 0, errors: 0 });
+    expect(table).toHaveLength(0);
+  });
+
+  it('without the digest key it says so ONCE, still syncs the profile and writes no digest', async () => {
+    delete process.env.SCHOOL_MAIL_DIGEST_KEY;
+    const table = [base('a1', 'u1')];
+    const { dataSource } = fakeRepo(table);
+    const { c } = client({ u1: { kind: 'found', account: account('u1') } });
+    const service = new MiconnectProfileSyncService(dataSource, c);
+    await service.run();
+    await service.run();
+    expect(
+      logs.filter((l) => l.startsWith('[MICONNECT_SYNC]') && l.includes('SCHOOL_MAIL_DIGEST_KEY'))
+    ).toHaveLength(1);
+    expect(table[0].campus).toBe('saint-etienne');
+    expect(table[0].schoolMailDigest).toBeNull();
+  });
+
+  it('a deterministic answer about one account is skipped; only transport failures abort the run', async () => {
+    const table = ['a1', 'a2', 'a3', 'a4', 'a5'].map((id, i) => base(id, `u${i + 1}`));
+    const { dataSource } = fakeRepo(table);
+    const answer: MiconnectAccountRead = {
+      kind: 'failed',
+      reason: 'unexpected answer',
+      cause: 'answer',
+    };
+    const { c } = client({
+      u1: answer,
+      u2: answer,
+      u3: answer,
+      u4: answer,
+      u5: { kind: 'found', account: account('u5') },
+    });
+    const summary = await new MiconnectProfileSyncService(dataSource, c).run();
+    expect(summary).toMatchObject({ scanned: 5, errors: 4, aborted: false, changedRows: 1 });
+    expect(table[4].campus).toBe('saint-etienne');
   });
 
   it('NEVER erases a digest or the class because the address is missing', async () => {
     const digest = schoolMailDigestOf('kept@etu.emse.fr') as string;
     const table = [base('a1', 'u1', { schoolMailDigest: digest, mailClass: 'student' })];
-    const { dataSource } = fakeDb(table);
+    const { dataSource } = fakeRepo(table);
     // No CAS link and a foreign address: MiConnect states no school address at all.
     const { c } = client({
       u1: {
@@ -174,7 +337,7 @@ describe('MiconnectProfileSyncService', () => {
 
   it('changes the class only from a positive address', async () => {
     const table = [base('a1', 'u1', { mailClass: 'student' })];
-    const { dataSource } = fakeDb(table);
+    const { dataSource } = fakeRepo(table);
     const { c } = client({
       u1: { kind: 'found', account: account('u1', { email: 'jane@emse.fr' }) },
     });
@@ -185,7 +348,7 @@ describe('MiconnectProfileSyncService', () => {
 
   it('a missing name never blanks a stored one', async () => {
     const table = [base('a1', 'u1')];
-    const { dataSource } = fakeDb(table);
+    const { dataSource } = fakeRepo(table);
     const a = account('u1', { name: '' });
     a.attributes = {
       profile: { campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2020 }] },
@@ -195,20 +358,20 @@ describe('MiconnectProfileSyncService', () => {
     expect(table[0]).toMatchObject({ displayName: 'Old Name', firstName: 'Old', lastName: 'Name' });
   });
 
-  it('applies and accuses a lost cursus', async () => {
+  it('keeps a cursus MiConnect no longer holds, and accuses it', async () => {
     const table = [base('a1', 'u1')];
-    const { dataSource } = fakeDb(table);
+    const { dataSource } = fakeRepo(table);
     const a = account('u1');
     a.attributes = { profile: { campus: 'gardanne', cursus: [], posts: ['EMSE'] } };
     const { c } = client({ u1: { kind: 'found', account: a } });
     const summary = await new MiconnectProfileSyncService(dataSource, c).run();
     expect(summary.shrank).toBe(1);
-    expect(table[0].cursus).toEqual([]);
+    expect(table[0].cursus).toEqual([{ formation: 'ISMIN', promo: 2020 }]);
     expect(logs.some((l) => l.includes('[MICONNECT_SYNC_SHRANK]'))).toBe(true);
   });
 
   it('without the token it says so ONCE at warn and asks nobody', async () => {
-    const { dataSource, find } = fakeDb([base('a1', 'u1')]);
+    const { dataSource, find } = fakeRepo([base('a1', 'u1')]);
     const { c, read } = client({}, false);
     const service = new MiconnectProfileSyncService(dataSource, c);
     await service.run();
@@ -220,9 +383,9 @@ describe('MiconnectProfileSyncService', () => {
 
   it('stops after consecutive failed reads and says it', async () => {
     const table = [base('a1', 'u1'), base('a2', 'u2'), base('a3', 'u3'), base('a4', 'u4')];
-    const { dataSource } = fakeDb(table);
+    const { dataSource } = fakeRepo(table);
     const { c, read } = client({});
-    read.mockResolvedValue({ kind: 'failed', reason: 'status 403' });
+    read.mockResolvedValue({ kind: 'failed', reason: 'status 403', cause: 'transport' });
     const summary = await new MiconnectProfileSyncService(dataSource, c).run();
     expect(summary.aborted).toBe(true);
     expect(summary.errors).toBe(SYNC_MAX_CONSECUTIVE_FAILURES);
@@ -231,7 +394,7 @@ describe('MiconnectProfileSyncService', () => {
 
   it('one account throwing does not stop the others', async () => {
     const table = [base('a1', 'u1'), base('a2', 'u2')];
-    const { dataSource } = fakeDb(table);
+    const { dataSource } = fakeRepo(table);
     const { c, read } = client({ u2: { kind: 'found', account: account('u2') } });
     read.mockImplementationOnce(async () => {
       throw new Error('boom');
@@ -309,15 +472,27 @@ describe('MiconnectAccountClient', () => {
     jest
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(json({ results: [{ uuid: 'other', pk: 1, username: 'x' }] }));
-    await expect(c.read('u1')).resolves.toEqual({ kind: 'failed', reason: 'unexpected answer' });
+    await expect(c.read('u1')).resolves.toEqual({
+      kind: 'failed',
+      reason: 'unexpected answer',
+      cause: 'answer',
+    });
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({}, 403));
-    await expect(c.read('u1')).resolves.toEqual({ kind: 'failed', reason: 'status 403' });
+    await expect(c.read('u1')).resolves.toEqual({
+      kind: 'failed',
+      reason: 'status 403',
+      cause: 'transport',
+    });
     jest
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(json({ results: [{ uuid: 'u1', pk: 1, username: 'x' }] }))
       .mockResolvedValueOnce(json({}, 403))
       .mockResolvedValueOnce(json({ pagination: { count: 0 } }));
-    await expect(c.read('u1')).resolves.toEqual({ kind: 'failed', reason: 'connections' });
+    await expect(c.read('u1')).resolves.toEqual({
+      kind: 'failed',
+      reason: 'connections',
+      cause: 'transport',
+    });
     delete process.env.MICONNECT_READER_TOKEN;
     await expect(c.read('u1')).resolves.toEqual({ kind: 'not_configured' });
   });
