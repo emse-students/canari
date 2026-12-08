@@ -7,11 +7,14 @@ _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-
 Seen on the Mi 9T reading of `1.8.6-alpha.1` (2026-12-03): after a test group was renamed, the push
 notification of a message in it carried the SENDER's name as its title instead of the group's name.
 
-The cause is not investigated. Candidates are the sealed group name not reaching the push path after a
-rename, and the title falling back to the sender when the name is stale or absent on the device; neither
-is verified.
+**Built (2026-12-08):** a push that declares no `isGroup` is a group when the device holds its sealed
+name; every native composer asks the device first and says `[GROUP_KIND]` when neither is known
+([sealed names](../protocols/sealed-names.md)). Static analysis did not reproduce the exact path of the
+2026-12-03 reading (that build predates slice C), so this is the structural cause found, not a proven
+match for that observation.
 
-What a fix must test, on Android AND on iOS: the notification title of a message in a group that was
-renamed (both a rename seen while the app is running and one that happened while it was closed) is the
-group's current name, never the sender's. A fallback to the sender is a signal, not a path: if the name
-is unknown, that is logged at a level that accuses.
+**What remains:** a rename made while the app was closed leaves `group_names.json` stale until the app
+opens (the native path applies no rename frame), so the title would be the old name, not the sender's.
+Readings owed (Mi 9T AND iPhone, app killed): rename a group, including once while the app is closed,
+send a message; the title is the group's current name, never the sender's, and no `[GROUP_KIND]` error
+appears in logcat or the syslog. Delete this entry when both readings pass.

@@ -639,6 +639,17 @@ or leaves it toward a client, Google or Apple.
   with no members, and take only its `"source": "sealed"` answer - the name `group_names.json` holds
   for the push's `groupId`; then a `contentArg` a server before slice C still carries; then the fixed
   phrase. Each reason there is none is said, under `[JOIN_ASK]`.
+- **A push that declares no kind is a group when the device holds its name** (2026-12-08, backlog
+  p2 "a renamed group's push is titled with the sender's name"): the server sends `groupName: ''`
+  and, when it could not read the group row, no `isGroup`; the name rule (`declared ?: name nonempty
+  && name != sender`) then read the group as a direct message and the banner took the SENDER's name.
+  The three composers now ask the device first when `isGroup` is absent (`heldGroupName` with the
+  `[GROUP_KIND]` tag), and a held sealed name makes the kind a group (`ConversationShape.resolveDeclared`,
+  twins `kindIsGroup` in the extension and `canari_push.mm`); the held name is also the title. Neither
+  declared nor held is said at warn (Android) or error (iOS) under `[GROUP_KIND]`, and the banner then
+  keeps the DM title: nothing says it is a group. Tests: `ConversationShapeTest` (JVM, mutation proven),
+  `messageNotificationShape.test.ts` (the three sources). **Not covered:** a rename made while the app
+  was closed leaves the mirror stale until the app opens (the native path applies no rename frame).
 - **The client's legacy readers of the server's name go:**
   - the invite card reads the fragment alone (`inviteCardName`), so a link with none names no group;
   - `repairGroupLabel` and its once-per-name disagreement line are deleted: the list relabels no
