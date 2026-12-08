@@ -719,6 +719,21 @@ describe('the proof of a salon last message is withdrawn', () => {
     expect(map.get(SALON)?.serverLastMessageId).toBe('m5');
   });
 
+  it('a call that JOINS a request sent while the stream was down inherits that, not its own state', async () => {
+    const map = new Map([[SALON, convo()]]);
+    noteSalonStreamState(false);
+    let release: (v: unknown) => void = () => {};
+    const gate = new Promise((resolve) => (release = resolve));
+    const first = run(map, () => gate);
+    await Promise.resolve();
+    // The stream comes up while the request is on the wire; the "stream back" reconcile joins it.
+    noteSalonStreamState(true);
+    const joined = run(map, async () => ({ asOf: 9, counts: {}, lastId: { [RAW]: 'm8' } }));
+    release({ asOf: 1, counts: {}, lastId: { [RAW]: 'm8' } });
+    await Promise.all([first, joined]);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+  });
+
   it('only for the row it names, and a removal leaves the ledger of pages alone', () => {
     const map = new Map([[SALON, convo({ serverLastMessageId: 'm1' })]]);
     expect(withdrawSalonLastMessageProof(map, SALON, 'other', 'removed')).toBe(false);

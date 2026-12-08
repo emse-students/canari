@@ -376,14 +376,24 @@ let countsInFlight: {
   generation: number;
   deliveredAtStart: number;
   promise: Promise<unknown>;
+  /** The stream state when the request was SENT: a joiner inherits it, never its own (see below). */
+  streamUpAtSend: boolean;
+  dropsAtSend: number;
 } | null = null;
+
+/** The one request on the wire and the stream state it was sent under. */
+interface CountsRequest {
+  promise: Promise<unknown>;
+  streamUpAtSend: boolean;
+  dropsAtSend: number;
+}
 
 function countsRequest(
   fetchCounts: () => Promise<unknown>,
   startedIn: number,
   mayJoin: boolean,
   opts: { reason: string; log: (message: string) => void }
-): Promise<unknown> {
+): CountsRequest {
   // A request on the wire may be joined only if no salon mark reached the server after it was sent -
   // whoever delivered it (another caller's flush may still be running). A mark still owed at this
   // caller's own flush was resent by it, so a joiner owing nothing saw every earlier mark delivered
@@ -396,19 +406,21 @@ function countsRequest(
     countsInFlight.deliveredAtStart === salonMarksDeliveredCount()
   ) {
     opts.log(`[UNREAD] ${opts.reason}: joined the counts request already in flight`);
-    return countsInFlight.promise;
+    return countsInFlight;
   }
   const entry = {
     generation: startedIn,
     deliveredAtStart: salonMarksDeliveredCount(),
     promise: Promise.resolve().then(fetchCounts),
+    streamUpAtSend: streamUp,
+    dropsAtSend: streamDrops,
   };
   countsInFlight = entry;
   const release = () => {
     if (countsInFlight === entry) countsInFlight = null;
   };
   entry.promise.then(release, release);
-  return entry.promise;
+  return entry;
 }
 
 /**
@@ -452,15 +464,16 @@ export async function reconcileSalonUnreadFromServer(opts: {
   }
   const token = beginUnreadReconcile();
   const startedIn = generation;
-  const streamUpAtStart = streamUp;
-  const dropsAtStart = streamDrops;
   try {
-    const raw = await countsRequest(
+    // THE TRUST BELONGS TO THE REQUEST, NOT TO ITS CALLER: a caller that joins a request sent while
+    // the stream was down must not trust its answer because the stream is up by now.
+    const request = countsRequest(
       opts.fetchCounts,
       startedIn,
       nothingOwed && opts.joinInFlight !== false,
       opts
     );
+    const raw = await request.promise;
     if (startedIn !== generation) {
       opts.log(
         `[UNREAD] ${opts.reason}: the session ended while the counts were in flight - dropped`
@@ -483,7 +496,7 @@ export async function reconcileSalonUnreadFromServer(opts: {
     );
     lastAppliedAsOf = Math.max(lastAppliedAsOf, answer.asOf);
     const activityMoved = applySalonLastActivity(opts.conversations, answer.lastAt);
-    const proofTrusted = streamUpAtStart && streamUp && dropsAtStart === streamDrops;
+    const proofTrusted = request.streamUpAtSend && streamUp && request.dropsAtSend === streamDrops;
     if (!proofTrusted) {
       opts.log(
         `[UNREAD] ${opts.reason}: the live stream was not up for the whole request - last-message proofs left unproven`
