@@ -320,6 +320,7 @@
         contactName: c.contactName ?? c.id,
         conversationType: c.conversationType,
         directPeerId: c.directPeerId,
+        nameAt: c.nameAt ?? null,
       },
       session.userId ?? ''
     );
