@@ -18,7 +18,7 @@
 import type * as PreferencesApi from '$lib/notifications/preferencesApi';
 
 /** What the server answers for an account that never changed a setting. */
-export const ACCOUNT_DEFAULT_PREFERENCES = {
+const ACCOUNT_DEFAULT_PREFERENCES = {
   disabled: [],
   pushEnabled: [],
   unknownDisabled: [],
@@ -39,7 +39,7 @@ export async function answeringTheDefault(orig: () => Promise<unknown>) {
 }
 
 /** The account {@link answerPreferences} binds: no decision compares it with a frame's recipient. */
-export const ANSWERED_TEST_ACCOUNT = 'answered-test-account';
+const ANSWERED_TEST_ACCOUNT = 'answered-test-account';
 
 /** Binds a test account and runs its sign-in read once, so every decision of the file finds the set answered. */
 export async function answerPreferences(): Promise<void> {
