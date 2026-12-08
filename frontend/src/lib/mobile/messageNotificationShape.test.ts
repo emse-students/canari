@@ -286,11 +286,11 @@ describe('sealed names slice B: every group push asks the device for its name fi
 
   it('the title is asked for EVERY group push, never only when the push names none', () => {
     expect(kotlin).toMatch(
-      /val titleName = if \(kindIsGroup == true\) \{\s*heldName \?: groupTitle\(groupId, decrypted, groupName, cacheKey, shownName\)/
+      /val titleName = if \(kindIsGroup == true\) \{\s*heldName \?: groupTitle\(groupId, decrypted, groupName, cacheKey\)/
     );
     expect(nse).toMatch(/kindIsGroup == true\s*\? \(heldName \?\? Self\.groupTitle\(/);
     expect(app).toMatch(
-      /if \(kindIsGroup != nil && kindIsGroup\.boolValue\) \{\s*titleName = heldName \?: CanariGroupTitle\(groupId, decrypted, groupName, cacheKey, shownName\)/
+      /if \(kindIsGroup != nil && kindIsGroup\.boolValue\) \{\s*titleName = heldName \?: CanariGroupTitle\(groupId, decrypted, groupName, cacheKey\)/
     );
   });
 
@@ -298,7 +298,7 @@ describe('sealed names slice B: every group push asks the device for its name fi
     expect(kotlin).toMatch(/ctx\.locale,\s*cacheKey,\s*\)\)/);
     expect(kotlin).toMatch(/val cacheKey = NativeCacheKey\.retrieve\(this\)/);
     expect(kotlin).toContain('pushServerAt, cacheKey)');
-    expect(kotlin).toContain('groupTitle(groupId, decrypted, groupName, cacheKey, shownName)');
+    expect(kotlin).toContain('groupTitle(groupId, decrypted, groupName, cacheKey)');
     expect(nse).toContain('ctx.locale, cacheKey)');
     expect(nse).toContain('let cacheKey = Self.retrieveNativeCacheKey()');
     expect(nse).toContain('isGroup: isGroup, result: msg, cacheKey: cacheKey)');
@@ -306,7 +306,7 @@ describe('sealed names slice B: every group push asks the device for its name fi
     expect(app).toMatch(/\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String\);/);
     expect(app).toContain('NSString *cacheKey = CanariRetrieveNativeCacheKey();');
     expect(app).toContain('isGroup, decrypted, cacheKey);');
-    expect(app).toContain('CanariGroupTitle(groupId, decrypted, groupName, cacheKey, shownName)');
+    expect(app).toContain('CanariGroupTitle(groupId, decrypted, groupName, cacheKey)');
     for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
       expect(readFileSync(join(APPLE, header), 'utf8'), header).toContain(
         'const char *locale, const char *cache_key_b64);'
@@ -405,20 +405,5 @@ describe('sealed names slice C: the join-request push is named by the device', (
     expect(app).toContain('NSNumber *kindIsGroup = isGroup ?: (heldName != nil ? @YES : nil);');
     expect(app).toContain('CanariHeldGroupName(groupId, @"[GROUP_KIND]", cacheKey)');
     expect(app).toMatch(/\[GROUP_KIND\] group=%@ WARN the push declared no kind/);
-  });
-
-  it("a members' label that is the sender's name is never the title (2026-12-08)", () => {
-    // isGroup declared and no held name: the label of a group whose only other member is the sender
-    // IS the sender's name. Every platform drops it for the generic title and says so.
-    expect(kotlin).toContain('ConversationShape.labelNamesSender(label, senderName)');
-    expect(kotlin).toMatch(
-      /Log\.w\(TAG, "\[GROUP_LABEL\][^\n]*members' label is the sender's name/
-    );
-    expect(nse).toContain('titledBySender(label: label, senderName: senderName)');
-    expect(nse).toMatch(
-      /log\.warning\("\[CanariNSE\] \[GROUP_LABEL\][^\n]*members' label is the sender's name/
-    );
-    expect(app).toContain('caseInsensitiveCompare:trimmedSender');
-    expect(app).toMatch(/\[GROUP_LABEL\] group=%@ WARN the members' label is the sender's name/);
   });
 });

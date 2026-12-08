@@ -650,11 +650,15 @@ or leaves it toward a client, Google or Apple.
   keeps the DM title: nothing says it is a group. The server cannot classify it itself: a uuid names
   every MLS conversation, DM or group (`isGroupUuid`), so a missing or unreadable row leaves the kind
   unknowable there, and the server already warns. **The case with `isGroup` present** (the server always sends it when the row is read): with no held
-  name the title is the members' label, and a group whose only other member is the sender gets a label
-  that IS the sender's name. That is the one route to a sender title for a declared group (the title
-  chain otherwise ends at "Conversation de groupe"), so `ConversationShape.labelNamesSender` drops
-  such a label for the generic title, said at warn under `[GROUP_LABEL]` (a SEALED name equal to a
-  member's stays). It is the likeliest reading of the 2026-12-03 observation but was not reproduced.
+  name the title is the members' label, and for a group whose only other member is the sender that
+  label IS the sender's name. It is kept on purpose: it is the very label the app list draws for an
+  unnamed group, and the banner and the list draw a conversation the same way. THE cause candidate
+  for the 2026-12-03 reading is therefore upstream: the native copy (`group_names.json`) is written
+  only by the WebView (`store_group_names`), so a group named or renamed while the app is closed has
+  no copy or a stale one. Closing it needs the native push decrypt (Rust, in the MLS decrypt path,
+  under the engine lock) to read a name-statement frame and write the sealed copy: plaintext it
+  already holds and no key handling, but it is MLS-engine code, so it is its own reviewed entry and
+  is NOT built here. Not reproduced.
   Tests: `ConversationShapeTest` (JVM, mutation proven),
   `messageNotificationShape.test.ts` (the three sources). **Not covered:** a rename made while the app
   was closed leaves the mirror stale until the app opens (the native path applies no rename frame).

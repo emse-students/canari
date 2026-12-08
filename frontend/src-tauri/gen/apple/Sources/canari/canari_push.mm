@@ -5048,8 +5048,7 @@ static void CanariCallKitSetup(void) {
 // Android's `CanariFirebaseMessagingService.groupTitle`.
 static NSString *_Nullable CanariGroupTitle(NSString *groupId,
                                             CanariDecryptedMessage *_Nullable decrypted,
-                                            NSString *serverName, NSString *cacheKey,
-                                            NSString *senderName) {
+                                            NSString *serverName, NSString *cacheKey) {
   NSString *members = @"";
   if (decrypted == nil) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ unreadable message - no tree to name, only a name the device holds",
@@ -5111,15 +5110,6 @@ static NSString *_Nullable CanariGroupTitle(NSString *groupId,
     return serverName;
   }
   if (hasLabel) {
-    NSString *trimmedLabel = [(NSString *)label stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    NSString *trimmedSender = [senderName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    if ([trimmedLabel caseInsensitiveCompare:trimmedSender] == NSOrderedSame) {
-      // A group the device holds no name for, whose only other member is the sender: the members'
-      // label IS the sender's name and reads as a direct message (backlog p2). Twin of
-      // `ConversationShape.labelNamesSender`.
-      NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ WARN the members' label is the sender's name - the device holds no name for this group (%@) - the generic title", groupId, nameReason); // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
-      return nil;
-    }
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ titled by its members' first names", groupId);
     return label;
   }
@@ -5226,7 +5216,7 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
     // else the members' first names (owner, 2026-11-17).
     NSString *titleName = groupName;
     if (kindIsGroup != nil && kindIsGroup.boolValue) {
-      titleName = heldName ?: CanariGroupTitle(groupId, decrypted, groupName, cacheKey, shownName) ?: groupName;
+      titleName = heldName ?: CanariGroupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{

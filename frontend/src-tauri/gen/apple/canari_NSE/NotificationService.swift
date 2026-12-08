@@ -1395,7 +1395,7 @@ class NotificationService: UNNotificationServiceExtension {
       kindIsGroup == true
       ? (heldName ?? Self.groupTitle(
         groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
-        cacheKey: cacheKey, senderName: shownName) ?? groupName)
+        cacheKey: cacheKey) ?? groupName)
       : groupName
     applyMessageContent(
       content: content, senderName: shownName, groupName: titleName, declaredGroup: kindIsGroup,
@@ -1450,13 +1450,6 @@ class NotificationService: UNNotificationServiceExtension {
     return nil
   }
 
-  /// Whether a members' label is the sender's name once case and padding are set aside - the
-  /// twin of `ConversationShape.labelNamesSender` (Android).
-  private static func titledBySender(label: String, senderName: String) -> Bool {
-    let l = label.trimmingCharacters(in: .whitespaces)
-    return !l.isEmpty && l.caseInsensitiveCompare(senderName.trimmingCharacters(in: .whitespaces)) == .orderedSame
-  }
-
   /// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the
   /// name the device holds for it, else `serverName` when the push still carries one (a server
   /// before sealed names slice C), else its other members' first names.
@@ -1469,7 +1462,7 @@ class NotificationService: UNNotificationServiceExtension {
   /// `CanariFirebaseMessagingService.groupTitle`.
   private static func groupTitle(
     groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String,
-    cacheKey: String, senderName: String
+    cacheKey: String
   ) -> String? {
     var members = ""
     if let decrypted = decrypted {
@@ -1512,12 +1505,6 @@ class NotificationService: UNNotificationServiceExtension {
       return serverName
     }
     if let label = label {
-      if titledBySender(label: label, senderName: senderName) {
-        // A group the device holds no name for, whose only other member is the sender: the members'
-        // label IS the sender's name and reads as a direct message (backlog p2).
-        NseLog.log.warning("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) the members' label is the sender's name - the device holds no name for this group (\(nameReason, privacy: .public)) - the generic title") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
-        return nil
-      }
       NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) titled by its members' first names (chars=\(label.count, privacy: .public))")
       return label
     }

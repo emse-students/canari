@@ -6146,7 +6146,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // still carries (a server before slice C), else the members' first names (owner, 2026-11-17).
         // The cache row above keeps the push's name: the app resolves its own label.
         val titleName = if (kindIsGroup == true) {
-            heldName ?: groupTitle(groupId, decrypted, groupName, cacheKey, shownName) ?: groupName
+            heldName ?: groupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName
         } else {
             groupName
         }
@@ -9986,8 +9986,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         serverName: String,
         /** The install's cache key, read once for this push by [presentFrame]. */
         cacheKey: String,
-        /** The name the banner gives the sender, so a members' label cannot BE it. */
-        senderName: String,
     ): String? {
         val tree: String? = decrypted?.treeMembersJson
         val members: String = when {
@@ -10026,12 +10024,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             return serverName
         }
         if (label != null) {
-            if (ConversationShape.labelNamesSender(label, senderName)) {
-                // A group the device holds no name for, whose only other member is the sender: the
-                // members' label IS the sender's name and reads as a direct message (backlog p2).
-                Log.w(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} the members' label is the sender's name - the device holds no name for this group (${answer.optString("nameReason")}) - the generic title") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
-                return null
-            }
             Log.d(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} titled by its members' first names (chars=${label.length})")
             return label
         }
