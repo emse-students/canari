@@ -970,7 +970,7 @@ and `/mail` says the mailbox is not open yet.
 `NativeTabBar`, `AppSidebar`) draw from them, so they cannot disagree. The gate is
 `mailTabVisible()` (`mail/mailClient.svelte.ts`): the switch is `on`, AND the account's eligibility
 has been READ (`MailClient.eligibilityRead`, so the tab is never drawn and then withdrawn), AND it is
-not `not_eligible` - an eligible address, or no address yet (see below); an account whose last
+`eligible` - a known school address (owner, 2026-12-08, reversing 2026-11-29: no address yet no longer shows the tab, [the card](#the-activation-card-owner-2026-12-08) offers the MiConnect sign-in); an account whose last
 MiConnect sign-in said it can never have one is `not_eligible`
 ([the three states](#eligibility)). Its badge is
 `MailStore.inboxUnread` (`placeBadge.svelte.ts`). `/mail` is not in `MOBILE_SWIPE_PLACES`, so the
@@ -984,44 +984,51 @@ remembered password so the badge has a count.
 
 ### The sign-in screen
 
-**Two fields, nothing else to read** (owner, 2026-11-29: *"je ne veux pas autant de texte, juste deux
-champs mail et mdp (avec le mail automatiquement rempli si deja connu via MiConnect)"*).
-`MailSignIn.svelte` is a title, an ADDRESS field (`type=email`, `autocomplete=username`), a PASSWORD
-field (`autocomplete=current-password`, so a password manager fills both), "Se souvenir du mot de
+**Nothing else to read** (owner, 2026-11-29: *"je ne veux pas autant de texte"*; 2026-12-08: the address is no longer a field).
+`MailSignIn.svelte` is a title, the account's ADDRESS as fixed text, a PASSWORD
+field (`autocomplete=current-password`), "Se souvenir du mot de
 passe" (ticked by default, on every platform - D6), the button, and ONE muted line under the card,
 "Les serveurs de Canari ne peuvent lire ni tes mails ni ton mot de passe" (the relay carries TLS ciphertext it cannot read, and the password is sealed on the device only; "never goes through Canari's servers" was refused as untrue of the relay).
 
-- **The address is prefilled, and editable**: the mailbox whose password is asked again
-  (`needs_password`'s `account`), else lot 1's `schoolMailAddress()`, else empty - the member types
-  it. **No MiConnect sign-in is forced to obtain it.** The session is built with lot 2's
-  `canariMailContext(userId, deviceKey)` (`mail/mailContext.ts`).
-- **A typed address is checked before the session is asked**: `mailClassOf` (the D1 contract) - off
-  the school domains, the field says *"Utilise ton adresse de l'ecole (@etu.emse.fr, @emse.fr)"*
-  (the domains read from `MAIL_CLASS_BY_DOMAIN`), and nothing is sent. The session refuses it again
-  (`not_eligible`), and `authenticate` checks the CANONICAL address.
-- **Why a typed address is safe.** It widens nothing the relay admits: the relay admits on the
-  Canari account's stored CLASS ([eligibility](#eligibility)), and Partage still demands that
-  mailbox's own password - the same reasoning as "What the class does NOT follow": the relay lets
-  nobody read a mailbox they could not already open. The password is never logged; the logs name
-  `prefilled` or `typed`, never the address.
-- **The MiConnect sign-in is offered only after the relay refused the account** (`relay_not_eligible`,
-  4005): the class it admits on is written only by a MiConnect sign-in granted `school_mail`, so a
-  link "Se reconnecter avec MiConnect" (`startSchoolMailActivation('/mail')`) appears under the
-  error, and nowhere else. A 4005 met by the badge's warm-up (a resume from the remembered password)
-  shows the same refusal and link at once (`relayRefused`, from the store's typed `error`), not only
-  after a press, and is HIDDEN from the moment the member presses "Se connecter" (`submitted`): from
-  then on that sign-in's own outcome is what the screen says (review of #4279). Before the 1.8.4
-  stable that link still loops (the live MiConnect lacks `school_mail`, below).
+- **NO ADDRESS IS EVER TYPED (owner, 2026-12-08, reversing 2026-11-29's "prefilled, and editable")**:
+  the address is the account's own, `schoolMailAddress()` (`canariMailContext`, `mail/mailContext.ts`),
+  drawn as FIXED TEXT with a lock and "L'adresse de ton compte MiConnect"; only the password is typed
+  (the sign-in still sends that address; the logs never name it). The domain check, the typed-address
+  field and the "why a typed address is safe" argument are gone: nothing typed can reach the relay.
+  One rule on every platform, web and native.
+- **No address on the device = no form and no tab.** `MailSignIn` with `address === null` (reachable
+  only by a deep link to `/mail`) draws one line and the MiConnect sign-in. The way in is the feed's
+  card ([below](#the-activation-card-owner-2026-12-08)).
+- **The MiConnect link after a 4005 stays as the typed handling** of a class that changed
+  (`relay_not_eligible`): under the password in the sign-in, AND - since 2026-12-08 - under the
+  sentence of the LIST's error state (`MailList`, `onActivate`). **Why the owner saw the sentence with
+  no link (2026-12-08):** the link existed only inside the sign-in form; a 4005 met by the badge's
+  warm-up, or by the inbox load after a resume from a sealed password, lands in `store.error`, drawn by
+  `MailList` - a bare sentence nothing could act on. Re-signing in with MiConnect stored the class,
+  which is why it then worked. A 4005 met by the warm-up still shows the sign-in's link at once
+  (`relayRefused`) and is HIDDEN from the moment the member presses "Se connecter" (`submitted`).
 - **Nothing remembered is said before the device key is asked** (review of #4279): a renewal first
   reads whether a sealed entry EXISTS (`hasRememberedMailPassword`, no key needed), so an account with
   nothing remembered stays signed out (or is asked `not_remembered`) and never reads
   `device_locked`, a lock that would hide nothing.
-- **A typed, remembered mailbox resumes at every start** (review of #4279, P2-1): the tab's opening
-  (`openTabOf`) warms up on `unknown` too - a no-op with nothing remembered - and D1 then follows the
-  READY session (`MailStore.eligibility` reads the session's mailbox before the identity's), so the
-  badge, the new-mail watch and the notification setting see it. The sealed entry and the renewal name
-  the server's CANONICAL address, never a typed alias. **The tab is still shown with no address** (eligibility `unknown`): it is
-  how the member reaches the two fields.
+- **A remembered mailbox from before 2026-12-08 still resumes** (`openTabOf` warms up on `unknown` too,
+  and D1 then follows the READY session), so such a member keeps the tab; a new one cannot type one.
+
+#### The activation card (owner, 2026-12-08)
+
+**The tab is shown for a KNOWN eligible address only** (`mailTabVisible`: `eligibility === 'eligible'`).
+Three states, one rule each: an address on the device = tab, locked address, password; `unknown` (an
+account signed in before the claim: no address, no "never" stored) = tab HIDDEN and
+`SchoolMailActivationCard` on the feed (`mailActivationDue`: switch on and eligibility `unknown`) -
+*"Ton mail de l'école arrive dans Canari"* / "Activer", `startSchoolMailActivation('/posts')`, after
+which the sign-in stores the address and the tab appears; `not_eligible` (`NO_SCHOOL_MAIL`: Alumni-only,
+or a claim without an address) = no tab, no card, no mention. The card is `FeedPromptCard`, the Alumni
+link card's pattern: the cross records the help `prompt-school-mail` in `help_seen` (durable, per
+account, never a timer; [register](compliance/register-of-processing.md) C25); the action records
+nothing. The client cannot tell a CAS account from another before asking, so an Alumni-only account
+signed in before the claim sees the card once: its re-sign-in stores `NO_SCHOOL_MAIL` and the card
+leaves.
+
 - **The privacy line.** The charter asks that every kept datum be declared ([principes](../principes.md),
   principle 1) - which the privacy policy and the register do, not this screen - and that things stay
   simple (principle 7). The former card ("Ce que Canari voit de tes mails - Rien...") and the
