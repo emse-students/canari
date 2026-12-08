@@ -282,6 +282,12 @@ export const ACCOUNT_KEY = {
    */
   mailNotifications: (userId: string) => `canari_mail_notifications:v1:${userId}`,
   /**
+   * `mail/mailWatchSwitch.svelte.ts`: `'1'` once the first-opening card asking to be told of new mail
+   * was answered, or the switch was ever set, on THIS device - the card is never shown again. Erased
+   * with the mail data (D8): a closed mailbox opened anew is a first opening.
+   */
+  mailNotifPrompt: (userId: string) => `canari_mail_notif_prompt:v1:${userId}`,
+  /**
    * `mail/mailGravatarSwitch.svelte.ts`: `'0'` when this account turned OFF the Gravatar of non-member
    * mail senders on THIS device (on by default, so absent = on). DELIBERATELY KEPT by the D8 erasure of
    * a closed mailbox and by a sign-out (review of #4323): it names one account and reveals nothing to
@@ -439,6 +445,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailSealedPassword(userId),
     ACCOUNT_KEY.mailWatchCursor(userId),
     ACCOUNT_KEY.mailNotifications(userId),
+    ACCOUNT_KEY.mailNotifPrompt(userId),
     ACCOUNT_KEY.mailGravatar(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),

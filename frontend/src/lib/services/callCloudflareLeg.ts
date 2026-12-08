@@ -125,7 +125,13 @@ export class CallCloudflareStepError extends Error {
 }
 
 /** What the leg asks of its owner: the SFU leg's hooks, minus the call socket (it has none). */
-export type CallCloudflareLegHooks = Omit<CallSfuLegHooks, 'sendSignal'>;
+export type CallCloudflareLegHooks = Omit<CallSfuLegHooks, 'sendSignal'> & {
+  /**
+   * The room's other seats as the proxy counted them at a roster read (the seat's own answer goes
+   * to `onJoined`): what the empty-room rule of a hangup reads (WP-GC6). Optional - a CI page needs no rule.
+   */
+  onOthers?(others: number): void;
+};
 
 const TAG = '[Call] [cf]';
 
@@ -161,6 +167,12 @@ export class CallCloudflareLeg {
   /** Roster syncs and joins, one at a time, in call order. */
   private chain: Promise<void> = Promise.resolve();
   private ended = false;
+  /**
+   * The seat claim in flight (`openSession`), or null: settled either way, never rejecting.
+   * {@link leave} awaits it, so a hang-up that lands while the seat is being taken releases the
+   * session id that arrives late - deterministically, with no timer and no proxy prune.
+   */
+  private opening: Promise<void> | null = null;
   private readonly self: string;
 
   /** @param self This device's user id (a roster entry naming it is never pulled). */
@@ -245,8 +257,20 @@ export class CallCloudflareLeg {
    */
   join(): Promise<void> {
     return this.enqueue('join', async (pc) => {
-      const { sessionId, others } = await this.api.openSession();
+      const opened = this.api.openSession();
+      this.opening = opened.then(
+        () => undefined,
+        () => undefined
+      );
+      const { sessionId, others } = await opened;
+      // Kept even when the leg ended meanwhile: `leave()` awaits the claim and reads it here.
       this.sessionId = sessionId;
+      if (this.ended) {
+        appendLog(
+          `${TAG} seated after the leg ended: session=${sessionId.slice(0, 8)} - released by leave`
+        );
+        return;
+      }
       appendLog(`${TAG} seated: session=${sessionId.slice(0, 8)} others=${others}`);
       try {
         this.hooks.onJoined(others);
@@ -271,6 +295,15 @@ export class CallCloudflareLeg {
       }
       await this.pullMissing(pc, this.sessionId);
     });
+  }
+
+  /** Hands the room's seat count to the owner; a throwing owner never ends the leg. */
+  private reportOthers(others: number): void {
+    try {
+      this.hooks.onOthers?.(others);
+    } catch (err) {
+      appendLog(`${TAG} ERROR onOthers threw: ${String(err)}`);
+    }
   }
 
   private async push(pc: RTCPeerConnection, sessionId: string): Promise<void> {
@@ -306,7 +339,8 @@ export class CallCloudflareLeg {
   }
 
   private async pullMissing(pc: RTCPeerConnection, sessionId: string): Promise<void> {
-    const { participants } = await this.api.roster();
+    const { participants, others } = await this.api.roster();
+    this.reportOthers(others);
     const live = new Set(participants.map((p) => p.sessionId));
     // A seat that left the roster, or a replaced device (same user, new session): its tracks go.
     for (const [mid, p] of this.pulled) {
@@ -471,9 +505,15 @@ export class CallCloudflareLeg {
    */
   async leave(): Promise<number | null> {
     appendLog(`${TAG} leave`);
+    // Closed FIRST so no later step runs; then the seat claim in flight is awaited, so a session id
+    // that arrives late is read below and released instead of staying seated until the proxy prunes it.
+    this.close();
+    if (this.opening) {
+      appendLog(`${TAG} leave waits for the seat claim in flight`);
+      await this.opening;
+    }
     const sessionId = this.sessionId;
     this.sessionId = null;
-    this.close();
     if (!sessionId) return null;
     try {
       return (await this.api.leave(sessionId)).others;

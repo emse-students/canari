@@ -28,6 +28,16 @@ export class CallRoomOccupancy {
     this.unnamed = this.stated ?? 0;
   }
 
+  /**
+   * A roster read of the Cloudflare relay stated `others` seats of other users NOW (it has no
+   * `Peer*` frames, so no seat is ever named): the count follows the read, `statedAtJoin` stays the
+   * join's own answer.
+   */
+  restated(others: number): void {
+    this.others.clear();
+    this.unnamed = Math.max(0, others);
+  }
+
   /** `PeerReady` / `PeerAway` named the seat of `user` (lowercased by the caller). */
   named(user: string): void {
     if (this.others.has(user)) return;
