@@ -1,4 +1,4 @@
-# The owner's decisions of 2026-12-08: a historical Lydia account counts towards the flux
+# The owner's decisions of 2026-12-08: a historical Lydia account counts towards the flux, and the MiConnect console
 
 Recorded so no question answered here is asked again. Charter principle 7, simplicity
 ([principes](../../principes.md)): one flux, one definition, no filter on which Business took a payment.
@@ -17,3 +17,20 @@ Recorded so no question answered here is asked again. Charter principle 7, simpl
    Migration 168's ledger and the enrolment are untouched.
 
 The contract itself stays confidential: no value of it is written in this repository.
+
+## The MiConnect console in Canari (owner, 2026-12-08)
+
+Owner (French): *"Il faut que tout ce qui est dans MiConnect soit gerable via Canari, groupes, edition
+d'user etc. Meme s'ils ne se sont jamais connectes sur Canari."* Charter principles 1, 2, 4 and 7
+([principes](../../principes.md)); the design is [miconnect-console](../miconnect-console.md).
+
+5. **Who: Canari admins only.** No BDE-moderator reach.
+6. **MiConnect stays the source of truth.** Canari is a console writing through MiConnect's API, every
+   write audited; no second copy. Changes reach the apps at their next sign-in and the nightly sync.
+7. **Scope**: profile (names, promo and cursus, formation, campus, status), groups (create, add or
+   remove members, never-signed-in people included), account activation and deactivation, CAS and
+   Alumni links and merges.
+8. **Version: 1.10.0.** Entry: [miconnect-console-in-canari](../backlog.d/miconnect-console-in-canari.md).
+   Trigger: an alumni account enrolled with a mistyped promo had to be fixed by hand on MiConnect and
+   Sky; [profiles-and-access](../profiles-and-access.md) said "nothing can be corrected after
+   enrolment".
