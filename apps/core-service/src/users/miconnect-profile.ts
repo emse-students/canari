@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { NO_SCHOOL_MAIL, readSchoolMail, type StoredMailClass } from './mail-class';
 import { schoolMailDigestOf } from './school-mail-digest';
+import type { User } from './entities/user.entity';
 
 /** The campuses MiConnect enrols a person on (D6: the person's own choice, never deduced). */
 export const CAMPUSES = ['saint-etienne', 'gardanne'] as const;
@@ -394,6 +395,92 @@ export function validateProfileEdit(
     ok: true,
     profile: { version: 1, campus, cursus, posts, ...names },
   };
+}
+
+/** The names a MiConnect read carries beside the profile (display name, then the explicit two). */
+export interface MiconnectNames {
+  displayName: string | null;
+  firstName: string | null;
+  lastName: string | null;
+}
+
+/** The columns of a user row the MiConnect profile writes. */
+export type ProfileColumns = Pick<
+  User,
+  | 'displayName'
+  | 'firstName'
+  | 'lastName'
+  | 'miconnectUuid'
+  | 'campus'
+  | 'cursus'
+  | 'posts'
+  | 'alumniLinked'
+  | 'mailClass'
+  | 'schoolMailDigest'
+  | 'promo'
+  | 'formation'
+>;
+
+/** What applying a MiConnect read to a stored row would do - see {@link profileChanges}. */
+export interface ProfileChanges {
+  /** The columns to write (empty: the row already says what MiConnect says). */
+  columns: Partial<ProfileColumns>;
+  /** The columns of {@link columns} whose VALUE differs from the stored one - what a sync counts. */
+  changed: string[];
+  /** The read takes the whole campus away from the row. */
+  lostCampus: boolean;
+  /** The read takes the whole cursus away from the row. */
+  lostCursus: boolean;
+}
+
+function sameValue(key: string, a: unknown, b: unknown): boolean {
+  if (key === 'cursus')
+    return sameCursus((a as CursusEntry[] | null) ?? [], (b as CursusEntry[]) ?? []);
+  if (key === 'posts') return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+  return (a ?? null) === (b ?? null);
+}
+
+/**
+ * THE ONE DIFF OF A MICONNECT READ AGAINST A STORED ROW, shared by the sign-in upsert
+ * (`UsersService.findOrCreateFromOidc`) and the nightly sync (`miconnect-profile-sync.service.ts`),
+ * so both produce the same row from the same claims (owner, 2026-12-08).
+ *
+ * The profile is REPLACED wholesale (a claim that vanished at the provider clears here), except what
+ * a read does not carry: a missing name never blanks a stored one, and a profile without `mailClass`
+ * or `schoolMailDigest` (an ungranted sign-in, a sync with no positive school address, a process
+ * with no digest key) leaves both columns alone. `promo` / `formation` are the first cursus entry.
+ */
+export function profileChanges(
+  row: Partial<ProfileColumns>,
+  names: MiconnectNames,
+  profile: MiconnectProfile
+): ProfileChanges {
+  const { promo, formation } = legacyColumns(profile.cursus);
+  const columns: Partial<ProfileColumns> = {};
+  if (names.displayName && row.displayName !== names.displayName) {
+    columns.displayName = names.displayName;
+  }
+  // A claim the provider did not send may not ERASE what is stored (optional custom claims).
+  if (names.firstName && row.firstName !== names.firstName) columns.firstName = names.firstName;
+  if (names.lastName && row.lastName !== names.lastName) columns.lastName = names.lastName;
+  const { mailClass, schoolMailDigest, ...claimed } = profile;
+  const wanted: Partial<ProfileColumns> = { ...claimed, promo, formation };
+  if (mailClass !== undefined) wanted.mailClass = mailClass;
+  if (schoolMailDigest !== undefined) wanted.schoolMailDigest = schoolMailDigest;
+  const profileDiffers = (Object.keys(wanted) as (keyof ProfileColumns)[]).some(
+    (k) => !sameValue(k, row[k], wanted[k])
+  );
+  let lostCampus = false;
+  let lostCursus = false;
+  if (profileDiffers) {
+    lostCampus = !!row.campus && !profile.campus;
+    lostCursus = (row.cursus ?? []).length > 0 && profile.cursus.length === 0;
+    Object.assign(columns, wanted);
+  }
+  const changed = (Object.keys(columns) as (keyof ProfileColumns)[]).filter(
+    (k) => !sameValue(k, row[k], columns[k])
+  );
+  return { columns, changed: changed as string[], lostCampus, lostCursus };
 }
 
 /** The profile of an account MiConnect told us nothing about: every column empty. */

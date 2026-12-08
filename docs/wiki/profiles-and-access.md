@@ -593,6 +593,44 @@ filters.
   stack's `.env` AND in the GitHub secret `MICONNECT_EDITOR_TOKEN`; the next stable applies the
   blueprint (creating the account and token) and deploys core-service with it.
 
+### The nightly MiConnect profile sync (owner, 2026-12-08)
+
+**MiConnect is the single truth for every field it holds**: display, first and last name, promo and
+formation (the first cursus entry), campus, cursus, posts, the Alumni link, the class of the school
+address and its digest ([mail-client D13](mail-client.md)). A sign-in already replaced them; an account
+that does not sign in kept a stale copy, which is how 122 of 132 accounts with a class had no digest.
+`MiconnectProfileSyncService` (core-service, a boot run then every 24 h of process life, no workflow,
+no new secret) reads each account with a `miconnectUuid` from MiConnect and **overwrites Canari's copy
+when it differs. MiConnect wins; there is no conflict rule**, because an admin-validated correction
+already writes INTO MiConnect (`ProfileCorrectionService.apply`, `[PROFILE_WRITE]`, section 4b) - the
+two cannot disagree for long.
+
+- **One implementation with the sign-in.** `MiconnectAccountClient` reads the account (`/core/users/?uuid=`)
+  and its CAS and Alumni connections; `claimsOfAccount` rebuilds the claims authentik would send
+  (`10-mappings.yaml`: `attributes.profile`, the Alumni connection, the `school_mail` rule - a CAS-created
+  account on a school domain); `parseProfileClaims` reads them and `profileChanges` diffs them against
+  the row. `UsersService.findOrCreateFromOidc` runs the same two functions, so a sign-in and the sync
+  write the same row from the same claims.
+- **Token: the handoff reader's, `MICONNECT_READER_TOKEN`** (`view_user` and `view_usersourceconnection`,
+  no write grant, production only). It already reads both the user and the connections the sync needs;
+  the editor token (the profile-correction writer) would also read, but carries the write path, so the
+  read-only account is the right one. Dev holds no reader token: the job says so once at warn and does
+  nothing there.
+- **What it never does.** It never erases an existing `schoolMailDigest` because the address is missing
+  (a departed member's photo still shows on the mail they sent), and it changes `mailClass` only from an
+  address MiConnect states positively - never to `none` (an account with no positive address says
+  nothing about its class). A missing name never blanks a stored one (the sign-in's rule). **MiConnect
+  has no "left the school" signal today and none is invented**: an account MiConnect no longer finds is
+  counted and left exactly as it is. A campus or cursus MiConnect takes away IS applied (as at a
+  sign-in) and accused (`[MICONNECT_SYNC_SHRANK]`).
+- **The log**: one `[MICONNECT_SYNC]` line per run - scanned, unchanged, changed rows with the count per
+  field, not found in MiConnect, shrank, row gone (deleted meanwhile), errors - at warn when anything
+  failed or shrank. Never an address or a name; accounts are named by their first 8 characters. Three
+  failed reads in a row stop the run (token revoked, MiConnect down); the next run retries.
+- **Idempotent from durable state**: a row that already says what MiConnect says writes nothing; the
+  timer only decides how late a change is noticed. The same sync for Sky, MiGallery, Portail-etu and Le
+  Cercle is [its own entry](backlog.d/the-miconnect-sync-in-every-service.md).
+
 **4b - the correction request (D10), as built 2026-10-05.**
 
 - **Request**: a person with no open one asks from their profile (`ProfileCorrectionRequest.svelte`,

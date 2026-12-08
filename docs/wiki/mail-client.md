@@ -156,23 +156,23 @@ storage at all) - it needs a read-all-users MiConnect key on DEV, which the lead
 the only estate the Mail tab runs on (D12); and it would put the IdP on a shared host in the path of
 every inbox page.
 
-**2026-12-08 - the digest is ALSO written by a MiConnect backfill** (owner, same day; charter 1).
+**2026-12-08 - the digest is ALSO written by the nightly MiConnect sync** (owner, same day; charter 1).
 Measured on production: 132 accounts held a class and only 10 a digest, because the digest is written
 at a sign-in carrying `school_mail`, which shipped with 1.9.0, so every account not signed in since
-had no Canari face on its mail. `SchoolMailBackfillService` (core-service, a boot run then every 6 h,
-no workflow) pages the accounts with a school class (`student` / `staff`) and `schoolMailDigest IS
-NULL`, asks MiConnect for each one's address by its stored `miconnectUuid` (read-only,
-`SchoolMailLookupClient`, the handoff reader's `view_user` grant: no new secret, the repository being
-at GitHub's 100-secret cap), applies `readSchoolMail` (the same normalisation and school-domain rule
-as the sign-in: an Alumni address is skipped and counted), digests it and DROPS the address - Canari
-still stores none. It never writes the class, and the UPDATE repeats the predicate, so a second run
-(or a sign-in that wrote the digest first) changes nothing: idempotent from durable state, the timer
-only decides how late a missing digest is noticed. The run logs one `[MAIL_BACKFILL]` line (scanned,
-written, no-school-address, not-found-in-miconnect, no-miconnect-uuid, errors), never an address, and
-stops after 3 failed reads in a row (token revoked, MiConnect down). **Production only** like the
-token: dev holds none, says so once at warn and backfills nothing, so a dev account gets its digest at
-its next sign-in. This is not the refused per-lookup resolution above: one read per account, once,
-off the inbox path.
+had no Canari face on its mail. The fix is the general one: `MiconnectProfileSyncService` (core-service,
+a boot run then every 24 h, no workflow) reads every account linked to MiConnect and overwrites
+Canari's copy of each field MiConnect holds, the digest among them ([profiles-and-access](profiles-and-access.md#the-nightly-miconnect-profile-sync-owner-2026-12-08)).
+The address is read server-side and read-only (`MiconnectAccountClient`, the handoff reader's grants:
+no new secret, the repository being at GitHub's 100-secret cap), turned into the claim the sign-in
+would carry (`school_mail`, by the same rule as the `miconnect-claim-school-mail` mapping: a CAS-created
+account on a school domain), read by the same `parseProfileClaims` / `readSchoolMail`, digested and
+DROPPED - Canari still stores none. **It never erases a digest because the address is missing** (a
+departed member's photo still shows on the mail they sent) and changes the class only from an address
+MiConnect states positively, never to `none`: MiConnect has no "left the school" signal today, and none
+is invented. One `[MICONNECT_SYNC]` line per run (counts only, never an address or a name). **Production
+only** like the token: dev holds none, says so once at warn and syncs nothing, so a dev account gets its
+digest at its next sign-in. This is not the refused per-lookup resolution above: one read per account,
+nightly, off the inbox path.
 
 **The lookup, minimal.** `POST /api/users/mail-senders` `{ addresses }` -> `{ senders: { address:
 userId } }` (`UsersService.mailSendersOf`):

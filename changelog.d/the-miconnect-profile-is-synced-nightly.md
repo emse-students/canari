@@ -1,0 +1,3 @@
+### Added - MiConnect is read nightly, so a profile no longer goes stale between sign-ins
+
+A core-service job now reads every MiConnect-linked account (read-only) each night and overwrites Canari's copy of the names, campus, cursus, posts, Alumni link and school-mail class when MiConnect says otherwise; it never erases a digest or a class because an address is missing. It also writes the school-mail digest of the 122 of 132 accounts that had none, so a school sender's Canari photo shows ([profiles-and-access](docs/wiki/profiles-and-access.md#the-nightly-miconnect-profile-sync-owner-2026-12-08), [mail-client D13](docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)).
