@@ -43,13 +43,25 @@ const NONE_WEIGHT = 64;
  * - AUTHENTICATED AND COUNTED PER ACCOUNT (`HeaderAuthGuard`, then `UserThrottlerGuard`): the route
  *   is not a free Gravatar oracle. The client fetches it with its Bearer, never as an `<img src>`.
  * - OPEN ONLY WHILE THE MAIL SWITCH IS ON, AND ONLY TO AN ACCOUNT WITH A MAIL CLASS (review of #4323,
- *   `mail-access.ts`): the population register C33 declares. Anyone else is a bodyless 403, read
+ *   `mail-access.ts`): the population register C33 declares. Anyone else is a 403 (JSON, {@link refuse}), read
  *   BEFORE the hash, so a closed estate asks Gravatar nothing.
  * - NO HASH IN ANY LOG, NOT EVEN A PREFIX: the lines count outcomes (`RepeatCounter`); nginx drops
  *   the query from its access line and keeps this route out of its error log (`Dockerfile.frontend`).
  * - A FAILURE IS A SIGNAL, SAID ONCE: per reason, then at each power of ten; the reader gets the
  *   initials. So is an ANOMALOUS answer (not an image, over the cap): cached like a "none", but said.
  */
+/**
+ * Every non-image answer of the relay: its status with a small JSON body. The body is the PROOF OF
+ * ORIGIN, not information: the client reads who answered from the `Content-Type` alone
+ * (`responseOrigin`), and a bodyless answer looks like the edge's, so each "no Gravatar" 404 was
+ * logged as "not proven to be the API" (production 1.9.1, 2026-12-08). `reason` is a fixed word,
+ * never a hash.
+ */
+function refuse(res: ExpressResponse, status: number, reason: string): void {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.status(status).end(JSON.stringify({ statusCode: status, message: reason }));
+}
+
 @Controller()
 export class MailGravatarController {
   private readonly logger = new Logger(MailGravatarController.name);
@@ -89,12 +101,12 @@ export class MailGravatarController {
     const access = await readMailAccess(this.dataSource.manager, userId);
     if (access !== 'open') {
       this.say('warn', `closed:${access}`, `refused (403): ${access}`);
-      res.status(403).end();
+      refuse(res, 403, `mail_${access}`);
       return;
     }
     if (!isSha256Hex(rawHash)) {
       this.say('warn', 'refused', 'refused (400): not a lowercase SHA-256');
-      res.status(400).end();
+      refuse(res, 400, 'bad_hash');
       return;
     }
     const hash = rawHash;
@@ -113,7 +125,7 @@ export class MailGravatarController {
         `failure:${error.reason}`,
         `FALLBACK to initials: Gravatar did not answer (${error.message})`
       );
-      res.status(error.status).end();
+      refuse(res, error.status, `gravatar_${error.reason}`);
       return;
     }
     this.answer(res, face);
@@ -159,10 +171,10 @@ export class MailGravatarController {
     );
   }
 
-  /** A face is served with its sniffed type; a "none" is a bodyless 404 the browser may keep too. */
+  /** A face is served with its sniffed type; a "none" is a 404 with a JSON body (see {@link refuse}). */
   private answer(res: ExpressResponse, face: GravatarFace): void {
     if (face.kind === 'none') {
-      res.status(404).end();
+      refuse(res, 404, 'no_gravatar');
       return;
     }
     writeRelayedImageHeaders(res, {

@@ -8,6 +8,8 @@
  * that proves the account.
  */
 import 'reflect-metadata';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { ExecutionContext, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
@@ -64,9 +66,9 @@ function makeRes() {
       rec.statusCode = code;
       return res;
     },
-    end(body?: Buffer) {
+    end(body?: Buffer | string) {
       rec.ended = true;
-      rec.body = body ?? null;
+      rec.body = body === undefined ? null : Buffer.from(body);
     },
   };
   return { rec, res: res as never };
@@ -96,6 +98,22 @@ describe('MailGravatarController', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  it('serves the exact path the client asks, under the nginx location (route contract)', () => {
+    const handler = Object.getOwnPropertyDescriptor(MailGravatarController.prototype, 'face')
+      ?.value as object;
+    const route = Reflect.getMetadata('path', handler) as string;
+    const client = readFileSync(
+      join(__dirname, '../../../../frontend/src/lib/mail/mailGravatarFaces.svelte.ts'),
+      'utf8'
+    );
+    expect(client).toContain(`\${deliveryUrl()}/api/${route}?h=`);
+    const nginx = readFileSync(
+      join(__dirname, '../../../../infrastructure/local/Dockerfile.frontend'),
+      'utf8'
+    );
+    expect(nginx).toContain(`location ~* ^/api/${route}/?$ {`);
+  });
+
   it('is guarded by the session, then counted per account', () => {
     const handler = Object.getOwnPropertyDescriptor(MailGravatarController.prototype, 'face')
       ?.value as object;
@@ -109,12 +127,12 @@ describe('MailGravatarController', () => {
     [{ mailMode: 'off', mailClass: 'student' }, 'the Mail switch is off'],
     [{ mailMode: 'on', mailClass: null }, 'the account has no class'],
     [{ mailMode: 'on', mailClass: 'none' }, 'the account can never have a school address'],
-  ])('refuses %p with a bodyless no-store 403 and asks Gravatar nothing (%s)', async (row) => {
+  ])('refuses %p with a JSON no-store 403 and asks Gravatar nothing (%s)', async (row) => {
     accessRow = row;
     const { rec, res } = makeRes();
     await controller.face(HASH, 'me', res);
     expect(rec.statusCode).toBe(403);
-    expect(rec.body).toBeNull();
+    expect(rec.headers['Content-Type']).toMatch(/json/);
     expect(rec.headers['Cache-Control']).toBe('no-store');
     expect(fetchMock).not.toHaveBeenCalled();
     expect((query.mock.calls as unknown[][])[query.mock.calls.length - 1]?.[1]).toEqual(['me']);
@@ -170,7 +188,8 @@ describe('MailGravatarController', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     for (const { rec } of [first, second]) {
       expect(rec.statusCode).toBe(404);
-      expect(rec.body).toBeNull();
+      // JSON, so the client reads WHO answered: bodyless it looked like the edge's (2026-12-08).
+      expect(rec.headers['Content-Type']).toMatch(/json/);
       expect(rec.headers['Cache-Control']).toBe(GRAVATAR_CACHE_CONTROL);
     }
   });

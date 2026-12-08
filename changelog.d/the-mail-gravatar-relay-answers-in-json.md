@@ -1,0 +1,3 @@
+### Fixed - the Gravatar relay's "no face" answer no longer reads as "not proven to be the API"
+
+`GET /api/mls/mail/gravatar` answered its 404 (a sender with no Gravatar, the common case) and its refusals with no body, so the client could not tell our gateway from the edge and logged `answered 404 with no content type - not proven to be the API` for every face. The route exists and is routed; its answers now carry a small JSON body, and a test pins the client path to the controller route and the nginx location ([the relay](docs/wiki/mail-client.md#d14---a-non-members-gravatar-through-canaris-server-owner-2026-11-30)).
