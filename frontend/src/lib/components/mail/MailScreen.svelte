@@ -650,6 +650,7 @@
     open={drawerOpen}
     onClose={() => (drawerOpen = false)}
     label={m.mail_folders_label()}
+    flushSheet={false}
     panelClass="bg-cn-surface max-h-full w-full max-w-sm overflow-y-auto rounded-2xl p-3"
   >
     {@render folderColumn()}
@@ -694,6 +695,7 @@
   open={sheet !== null}
   onClose={() => (sheet = null)}
   label={sheet?.kind === 'move' ? m.mail_action_move() : m.mail_action_more()}
+  flushSheet={false}
   panelClass="bg-cn-surface max-h-full w-full max-w-sm overflow-y-auto rounded-2xl p-2"
 >
   {#if sheet?.kind === 'move'}

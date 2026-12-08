@@ -77,6 +77,12 @@
      * The plate stays the click target from `sm` up; below it the panel covers it entirely.
      */
     phoneFullScreen?: boolean;
+    /**
+     * Whether the default phone presentation is the flush, full-width bottom sheet (default). False
+     * for a panel that is NOT a sheet - a compact menu or popover that keeps its own width and
+     * corners (the mail menus), or a panel that is itself `fixed inset-0` (the boot gate).
+     */
+    flushSheet?: boolean;
     children: Snippet;
   }
 
@@ -90,6 +96,7 @@
     panelClass = '',
     gate,
     phoneFullScreen = false,
+    flushSheet = true,
     children,
   }: Props = $props();
 
@@ -97,7 +104,9 @@
   const plateClass = $derived(
     phoneFullScreen
       ? `items-stretch sm:items-center sm:p-4 sm:pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] ${scrim ? 'sm:bg-black/40' : ''}`
-      : `items-end pb-[var(--keyboard-occlusion-bottom,0px)] sm:items-center sm:p-4 sm:pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] ${scrim ? 'bg-black/40' : ''}`
+      : flushSheet
+        ? `items-end pb-[var(--keyboard-occlusion-bottom,0px)] sm:items-center sm:p-4 sm:pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] ${scrim ? 'bg-black/40' : ''}`
+        : `items-end p-4 pb-[calc(max(1rem,var(--safe-area-inset-bottom,0px))+var(--keyboard-occlusion-bottom,0px))] sm:items-center ${scrim ? 'bg-black/40' : ''}`
   );
   /**
    * THE PHONE BOTTOM SHEET IS FLUSH WITH THE SCREEN'S EDGE (lead, 2026-12-08; the iOS and Material
@@ -167,7 +176,11 @@
         tabindex="-1"
         use:focusTrap
         onkeydown={handleKeydown}
-        class="{panelClass} {phoneFullScreen ? fullScreenPanelClass : bottomSheetPanelClass}"
+        class="{panelClass} {phoneFullScreen
+          ? fullScreenPanelClass
+          : flushSheet
+            ? bottomSheetPanelClass
+            : ''}"
         in:fly={{ duration: 200, y: 16 }}
       >
         {@render children()}

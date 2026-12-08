@@ -24,10 +24,10 @@ afterEach(() => {
 
 const body = createRawSnippet(() => ({ render: () => '<div><button>Go</button></div>' }));
 
-async function open(phoneFullScreen: boolean, onClose = vi.fn()) {
+async function open(phoneFullScreen: boolean, onClose = vi.fn(), flushSheet = true) {
   const app = mount(ModalOverlay, {
     target: document.body,
-    props: { open: true, label: 'T', onClose, phoneFullScreen, children: body },
+    props: { open: true, label: 'T', onClose, phoneFullScreen, flushSheet, children: body },
   });
   flushSync();
   await tick();
@@ -58,6 +58,13 @@ describe('ModalOverlay phoneFullScreen', () => {
     );
     expect([...plate.classList]).toEqual(expect.arrayContaining(['sm:items-center', 'sm:p-4']));
     expect(phoneClasses(panel).some((c) => c.startsWith('pt-'))).toBe(false);
+    unmount(app);
+  });
+
+  it('flushSheet={false} keeps the margined, rounded panel (compact menus, the boot gate)', async () => {
+    const { app, plate, panel } = await open(false, vi.fn(), false);
+    expect(phoneClasses(plate)).toContain('p-4');
+    expect([...panel.classList].some((c) => c.startsWith('max-sm:'))).toBe(false);
     unmount(app);
   });
 

@@ -22,6 +22,8 @@ const { isPermissionGranted, requestPermission } = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/plugin-notification', () => ({ isPermissionGranted, requestPermission }));
 
+const { openAppSettings } = vi.hoisted(() => ({ openAppSettings: vi.fn(async () => {}) }));
+vi.mock('$lib/reels/gallery', () => ({ openAppSettings }));
 vi.mock('$lib/stores/user', () => ({ currentUserId: vi.fn(() => 'user-1') }));
 vi.mock('$lib/utils/openExternal', () => ({ isTauriRuntime: vi.fn(() => true) }));
 
@@ -221,5 +223,31 @@ describe('startPushService and the notification permission rationale', () => {
       'canari_prompt_declines:v1:user-1:push'
     );
     expect(accountLocalStorageKeysIn(localStorage, 'user-2')).toEqual([]);
+  });
+
+  it('a dialog replaced before it was seen is not a decline', async () => {
+    const { startPushService, confirmStore, showConfirm } = await loadService();
+    const running = startPushService('https://api', JWT_AUTH, 'dev-perm');
+    await waitForRationale({ confirmStore } as ConfirmModule);
+    void showConfirm('another');
+    await running.catch(() => {});
+    expect(localStorage.getItem('canari_prompt_declines:v1:user-1:push')).toBeNull();
+  });
+
+  describe('askPushPermissionFromSettings', () => {
+    it('opens the system settings when the OS does not grant, and ends the prompt', async () => {
+      requestPermission.mockResolvedValue('denied' as never);
+      const { askPushPermissionFromSettings } = await loadService();
+      expect(await askPushPermissionFromSettings()).toBe(false);
+      expect(openAppSettings).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem('canari_prompt_declines:v1:user-1:push')).toBe('2');
+    });
+
+    it('does not open the settings when granted', async () => {
+      requestPermission.mockResolvedValue('granted');
+      const { askPushPermissionFromSettings } = await loadService();
+      expect(await askPushPermissionFromSettings()).toBe(true);
+      expect(openAppSettings).not.toHaveBeenCalled();
+    });
   });
 });
