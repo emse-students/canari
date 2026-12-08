@@ -543,7 +543,7 @@ The background Welcome already read the `warm-process` refusal before the add lo
 
 ### Changed - the welcome tour points a new account at the Mail tab
 
-While the server mail mode is on and the tab is drawn, the welcome tour has a Mail step, because a new account never meets the 1.9.0 mail news ([guided help](docs/wiki/frontend/guided-help.md#whats-new-in-190)).
+While the server mail mode is on and the tab is drawn, the welcome tour has a Mail step, because a new account never meets the 1.9.0 mail news ([guided help](docs/wiki/frontend/guided-help.md#whats-new-in-191)).
 
 ### Added - the universal search finds post comments and booking rooms, and a message hit opens at the message
 
@@ -569,7 +569,7 @@ A refused passing sign-in no longer logs an error on the callback page, and work
 
 ### Added - the 1.9.0 what's-new, mail first
 
-After the update, a short guided hint presents the school-mail tab (only once the server's mail mode is on, never burnt before) and then CanaReels and the other novelties of the store notes ([the rule](docs/wiki/frontend/guided-help.md#whats-new-in-190)).
+After the update, a short guided hint presents the school-mail tab (only once the server's mail mode is on, never burnt before) and then CanaReels and the other novelties of the store notes ([the rule](docs/wiki/frontend/guided-help.md#whats-new-in-191)).
 
 ### Changed - who reacted opens in a dialog with tabs, avatars and "Retirer"
 
