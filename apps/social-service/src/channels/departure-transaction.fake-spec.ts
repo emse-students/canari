@@ -80,7 +80,7 @@ export function fakeDepartureManager(
       return [];
     }
     if (sql.includes('DELETE FROM channel_unread_mentions')) {
-      // The leaver's mention entries (migration 202) go in the departure's transaction; the effect
+      // The leaver's mention entries (migration 203) go in the departure's transaction; the effect
       // is proved on PostgreSQL (channel-unread-mentions.integration.spec.ts).
       mentionDrops.push({ params });
       return [];

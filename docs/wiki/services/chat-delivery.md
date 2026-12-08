@@ -3710,7 +3710,7 @@ cleartext `mentionedUserIds` (already used by the push filter) is NOT kept on th
 data minimisation: a list on the row would keep "who named whom" for the life of the message). At
 send time, inside the send transaction, each named member who is in the salon's audience (the author
 excluded) gets one row in `channel_unread_mentions(messageId, userId, channelId, createdAt)`
-(migration 202, `ON DELETE CASCADE` on the message and the salon); the message only carries the flag
+(migration 203, `ON DELETE CASCADE` on the message and the salon); the message only carries the flag
 `metadata.mentionsTracked`. For the salons at `mentions` (returned as `mentionsOnly`) the count keeps a
 row if the member has an entry for it, or `metadata.mentionsEveryone` is true (a vouched @tous, no ids),
 or the row has no `mentionsTracked` flag. **A row without the flag predates this change and is

@@ -1,4 +1,4 @@
--- Migration 202: who a salon message names, kept ONLY until they have read it (owner report 2026-12-08:
+-- Migration 203: who a salon message names, kept ONLY until they have read it (owner report 2026-12-08:
 -- a salon set to "Mentions" still rang, raised the community dot and showed a "1" for a message that
 -- did not name the member).
 --

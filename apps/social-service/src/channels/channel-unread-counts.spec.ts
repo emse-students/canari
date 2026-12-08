@@ -171,7 +171,7 @@ describe('ChannelService - unread counts', () => {
     expect(messageRepo.query).not.toHaveBeenCalled();
   });
   // 2026-12-08: a salon at `mentions` counts only the rows naming the member, read from the
-  // `channel_unread_mentions` table (migration 202) - never from a list on the message. The SQL itself
+  // `channel_unread_mentions` table (migration 203) - never from a list on the message. The SQL itself
   // runs in channel-unread-mentions.integration.spec.ts.
   it('names the salons at `mentions` and hands them to the count', async () => {
     const channels = [

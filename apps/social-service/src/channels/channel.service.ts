@@ -460,7 +460,7 @@ const MAX_NAMED_MENTIONS = 500;
 /**
  * The sender's cleartext mention list, trimmed, lowercased, de-duplicated and bounded. It is NEVER
  * stored as a list: it feeds the push filter and ONE row per member who can read the salon in
- * `channel_unread_mentions` (migration 202), which lives until that member has read the message -
+ * `channel_unread_mentions` (migration 203), which lives until that member has read the message -
  * who mentioned whom is not kept for the lifetime of an encrypted salon's message (principle 1).
  */
 export function cleanMentionIds(ids: readonly unknown[] | undefined): string[] {
@@ -1392,7 +1392,7 @@ export class ChannelService implements OnApplicationBootstrap {
   /**
    * Deletes the mention entries of `userId` in every salon of the community they leave, through the
    * departure's transaction `m`: nothing about who named them outlives their membership
-   * (`channel_unread_mentions`, migration 202). A private salon they lose is handled by
+   * (`channel_unread_mentions`, migration 203). A private salon they lose is handled by
    * {@link stripFromChannels}.
    */
   private async dropMentionsOfLeaver(
@@ -1414,7 +1414,7 @@ export class ChannelService implements OnApplicationBootstrap {
 
   /**
    * Deletes the mention entries of `userId` whose message the member's read mark or
-   * private cleared mark has passed - the moment they stop being needed (migration 202; durable
+   * private cleared mark has passed - the moment they stop being needed (migration 203; durable
    * state, no clock). Scoped to `channelIds` when given. BEST EFFORT and never thrown: the count
    * itself ignores a row at or below the mark, so a failed sweep leaves a row that is already inert,
    * and it is swept at the next advance; it is logged because a sweep that never works keeps what it
@@ -1460,7 +1460,7 @@ export class ChannelService implements OnApplicationBootstrap {
     userId: string
   ): Promise<void> {
     const normalised = userId.trim().toLowerCase();
-    // The mentions of a salon the account can no longer read go with the access (migration 202).
+    // The mentions of a salon the account can no longer read go with the access (migration 203).
     if (channels.length > 0) {
       await m.query(
         `DELETE FROM channel_unread_mentions WHERE "userId" = $1 AND "channelId" = ANY($2::uuid[])`,
@@ -6446,7 +6446,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `INSERT INTO channel_message_fanout ("messageId", payload) VALUES ($1, $2::jsonb)`,
         [saved.id, JSON.stringify(fanout)]
       );
-      // WHO THE ROW NAMES commits with it (migration 202): a mention that was not written is a
+      // WHO THE ROW NAMES commits with it (migration 203): a mention that was not written is a
       // message the count of a salon at `mentions` would hide.
       const namedMembers = resolveNamed ? await resolveNamed(tx) : [];
       if (namedMembers.length > 0) {
@@ -6904,7 +6904,7 @@ export class ChannelService implements OnApplicationBootstrap {
    * A SALON AT `mentions` COUNTS ONLY THE ROWS THAT NAME THE CALLER (2026-12-08). This used to say the
    * server could not tell which rows mention the member, and that was wrong: the sender's cleartext
    * `mentionedUserIds` is what the push filter reads. It is NOT kept on the message: one row per named
-   * reader goes into `channel_unread_mentions` (migration 202) and is deleted once the member's mark
+   * reader goes into `channel_unread_mentions` (migration 203) and is deleted once the member's mark
    * passes it, and a vouched `@tous` is the per-message flag `metadata.mentionsEveryone` (it names
    * nobody). A row without `metadata.mentionsTracked` predates all this and is counted (principle 2).
    * Those salons are returned as `mentionsOnly`, for the same reason as `muted`: the client's live

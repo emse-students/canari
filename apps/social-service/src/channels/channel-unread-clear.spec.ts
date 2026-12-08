@@ -75,7 +75,7 @@ describe('ChannelService - clearing a community unread', () => {
 
     await service.clearWorkspaceUnread(WS, ME, UP_TO);
 
-    // The clear itself, then the sweep of the "named you" entries it just read past (migration 202).
+    // The clear itself, then the sweep of the "named you" entries it just read past (migration 203).
     expect(messageRepo.query).toHaveBeenCalledTimes(2);
     const [sweepSql, sweepParams] = messageRepo.query.mock.calls[1] as [string, unknown[]];
     expect(sweepSql).toContain('DELETE FROM channel_unread_mentions');

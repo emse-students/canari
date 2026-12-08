@@ -1,5 +1,5 @@
 /**
- * WHO A SALON MESSAGE NAMES, KEPT ONLY UNTIL IT IS READ - AGAINST A REAL POSTGRESQL (migration 202).
+ * WHO A SALON MESSAGE NAMES, KEPT ONLY UNTIL IT IS READ - AGAINST A REAL POSTGRESQL (migration 203).
  *
  * `channel-unread-counts.spec.ts` asserts the SQL's shape against a mock; this file RUNS it. A salon
  * set to "Mentions" must not count a message that names the member (owner report, 2026-12-08), and the
@@ -33,7 +33,7 @@ import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
-const migrations = ['093_channel_message_fanout.sql', '202_channel_unread_mentions.sql'].map((f) =>
+const migrations = ['093_channel_message_fanout.sql', '203_channel_unread_mentions.sql'].map((f) =>
   readFileSync(join(__dirname, '..', 'migrations', f), 'utf8')
 );
 
@@ -46,7 +46,7 @@ const OTHER = 'other';
 const INSIDER = 'insider';
 const SIGNATURE = Buffer.alloc(64, 7).toString('base64');
 
-maybe('the unread count of a salon at mentions, against PostgreSQL (migration 202)', () => {
+maybe('the unread count of a salon at mentions, against PostgreSQL (migration 203)', () => {
   const schema = `mentions_it_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
   let ds: DataSource;
