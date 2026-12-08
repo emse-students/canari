@@ -156,6 +156,24 @@ storage at all) - it needs a read-all-users MiConnect key on DEV, which the lead
 the only estate the Mail tab runs on (D12); and it would put the IdP on a shared host in the path of
 every inbox page.
 
+**2026-12-08 - the digest is ALSO written by the MiConnect sync (every 24 h from boot)** (owner, same day; charter 1).
+Measured on production: 132 accounts held a class and only 10 a digest, because the digest is written
+at a sign-in carrying `school_mail`, which shipped with 1.9.0, so every account not signed in since
+had no Canari face on its mail. The fix is the general one: `MiconnectProfileSyncService` (core-service,
+a boot run then every 24 h, no workflow) reads every account linked to MiConnect and overwrites
+Canari's copy of each field MiConnect holds, the digest among them ([profiles-and-access](profiles-and-access.md#the-miconnect-profile-sync-every-24-h-from-boot-owner-2026-12-08)).
+The address is read server-side and read-only (`MiconnectAccountClient`, the handoff reader's grants:
+no new secret, the repository being at GitHub's 100-secret cap), turned into the claim the sign-in
+would carry (`school_mail`, by the same rule as the `miconnect-claim-school-mail` mapping: a CAS-created
+account on a school domain), read by the same `parseProfileClaims` / `readSchoolMail`, digested and
+DROPPED - Canari still stores none. **It never erases a digest because the address is missing** (a
+departed member's photo still shows on the mail they sent) and changes the class only from an address
+MiConnect states positively, never to `none`: MiConnect has no "left the school" signal today, and none
+is invented. One `[MICONNECT_SYNC]` line per run (counts only, never an address or a name). **Production
+only** like the token: dev holds none, says so once at warn and syncs nothing, so a dev account gets its
+digest at its next sign-in. This is not the refused per-lookup resolution above: one read per account,
+every 24 h, off the inbox path.
+
 **The lookup, minimal.** `POST /api/users/mail-senders` `{ addresses }` -> `{ senders: { address:
 userId } }` (`UsersService.mailSendersOf`):
 
@@ -419,7 +437,7 @@ there is nothing to host. Framing the school's webmail is blocked by its own hea
 
 Read on the Mi 9T, `1.9.0-alpha.6`: cold start with the network off showed four tabs and "La boite mail de l'ecole n'est pas encore ouverte", and did not recover when the network returned. **Two causes.** (1) The tab and the screen went by `serverMailMode()`, which reads `off` until a live `/api/version` answer, and none can come offline. The eligibility is NOT a network fact (`schoolMailAddress()` is read from the device). (2) The `online` event fires before the reachability probe has restored the link, so its `refreshAppVersionCheck()` ran in the offline branch and asked nothing; nothing re-asked at the reconnect.
 
-**The fix.** Every LIVE answer writes the switch to `localStorage` (`canari.mail.mode.hint`, `{ v: 1, mode }`, `lib/mail/mailModeHint.ts`). `mailTabMode()` (`stores/appVersionCheck.svelte.ts`) reads the live answer, else the hint, else `off`; ONLY the display reads it (`mailTabVisible`, `watchMailTab`, the `/mail` route), so the sealed copy (D15) opens offline. `serverMailMode()` and `serverMailModeKnown()` stay strict: the new-mail watch and the iOS background-refresh flag never act on a hint. The root layout also refreshes at `connectivity.onReconnect` (an event, no timer); the first live answer corrects the hint, and a wrong one is logged at warn (`the persisted mail mode was wrong`), its rate to be measured against cold starts. A switch turned `off` hides the tab and ends the client once the answer is known.
+**The fix.** Every LIVE answer writes the switch to `localStorage` (`canari.mail.mode.hint`, `{ v: 1, mode }`, `lib/mail/mailModeHint.ts`). `mailTabMode()` (`stores/appVersionCheck.svelte.ts`) reads the live answer, else the hint, else `off`; ONLY the display reads it (`mailTabVisible`, `watchMailTab`, the `/mail` route), so the sealed copy (D15) opens offline. `serverMailMode()` and `serverMailModeKnown()` stay strict: the new-mail watch and the iOS background-refresh flag never act on a hint. The root layout also refreshes at `connectivity.onReconnect` (an event, no timer); the first live answer corrects the hint, and a wrong one is logged at warn (`the persisted mail mode was wrong`), its rate to be measured against cold starts. A switch turned `off` hides the tab and ends the client once the answer is known. **The hint reader imports `MAIL_MODES` from the LEAF `lib/mail/mailModes.ts` (no imports; `utils/appVersion.ts` re-exports it), never from `appVersion.ts`**: `appVersion` reaches `appVersionCheck.svelte` (`openExternal` -> `checkLinkSafety` -> `apiFetch` -> `auth`), which reads the hint at import, so in the built bundle the reader ran before `appVersion` had evaluated and saw `MAIL_MODES` undefined (1.9.1-alpha.1: `[MAIL] the stored mail-mode hint is unreadable ... reading 'find'` on every launch, and the hint never served a cold start; guarded by `mailModeHint.importCycle.test.ts`, as vitest cannot reproduce the order).
 
 ## A transport failure is not an expired session (2026-12-07)
 

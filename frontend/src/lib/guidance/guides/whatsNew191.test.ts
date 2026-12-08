@@ -4,7 +4,7 @@ import type { GuideLayout } from '../guideTypes';
 import type { HelpId } from '../helpIds';
 import { GUIDES } from './index';
 import { welcomeTour } from './welcomeTour';
-import { whatsNew190, whatsNew190Mail } from './whatsNew190';
+import { whatsNew191, whatsNew191Mail } from './whatsNew191';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {} } }));
 
@@ -23,53 +23,53 @@ function harness(rendered: string[], seen: HelpId[] = ['welcome-tour']) {
     markSeen: (id) => seenSet.add(id),
     situation: () => 's',
   };
-  return { engine: new GuideEngine([whatsNew190Mail, whatsNew190], env), seen: seenSet };
+  return { engine: new GuideEngine([whatsNew191Mail, whatsNew191], env), seen: seenSet };
 }
 
 beforeEach(() => {
   mode.value = 'off';
 });
 
-describe('the 1.9.0 news', () => {
+describe('the 1.9.1 news', () => {
   it('is declared in GUIDES, mail first, both as news', () => {
     const ids = GUIDES.filter((g) => g.news).map((g) => g.id);
-    expect(ids).toEqual(['whats-new-1-9-0-mail', 'whats-new-1-9-0']);
+    expect(ids).toEqual(['whats-new-1-9-1-mail', 'whats-new-1-9-1']);
   });
 
   it('leaves the mail step out while the server mode is off, and shows the rest', () => {
-    const v = harness(['nav.mail', 'posts.reels']);
+    const v = harness(['nav.mail']);
     v.engine.consider(true, '/posts');
-    expect(v.engine.activeId).toBe('whats-new-1-9-0');
+    expect(v.engine.activeId).toBe('whats-new-1-9-1');
   });
 
   it('never burns the mail step: seeing the general news leaves it unseen', () => {
-    const v = harness(['nav.mail', 'posts.reels']);
+    const v = harness(['nav.mail']);
     v.engine.consider(true, '/posts');
     v.engine.end('finished');
-    expect(v.seen.has('whats-new-1-9-0')).toBe(true);
-    expect(v.seen.has('whats-new-1-9-0-mail')).toBe(false);
+    expect(v.seen.has('whats-new-1-9-1')).toBe(true);
+    expect(v.seen.has('whats-new-1-9-1-mail')).toBe(false);
   });
 
   it('offers the mail step first once the mode is on, then the general one on the next visit', () => {
     mode.value = 'on';
-    const v = harness(['nav.mail', 'posts.reels']);
+    const v = harness(['nav.mail']);
     v.engine.consider(true, '/posts');
-    expect(v.engine.activeId).toBe('whats-new-1-9-0-mail');
+    expect(v.engine.activeId).toBe('whats-new-1-9-1-mail');
     v.engine.end('finished');
-    expect(v.seen.has('whats-new-1-9-0-mail')).toBe(true);
+    expect(v.seen.has('whats-new-1-9-1-mail')).toBe(true);
   });
 
   it('does not record the mail step for an account whose tab is not drawn', () => {
     mode.value = 'on';
-    const v = harness(['posts.reels']);
+    const v = harness([]);
     v.engine.consider(true, '/posts');
-    expect(v.engine.activeId).toBe('whats-new-1-9-0');
-    expect(v.seen.has('whats-new-1-9-0-mail')).toBe(false);
+    expect(v.engine.activeId).toBe('whats-new-1-9-1');
+    expect(v.seen.has('whats-new-1-9-1-mail')).toBe(false);
   });
 
   it('points the mail step at the mail tab, and the general news has a centred last step', () => {
-    expect(whatsNew190Mail.steps.map((s) => s.anchor)).toEqual(['nav.mail']);
-    expect(whatsNew190.steps.map((s) => s.anchor)).toEqual(['posts.reels', null]);
+    expect(whatsNew191Mail.steps.map((s) => s.anchor)).toEqual(['nav.mail']);
+    expect(whatsNew191.steps.map((s) => s.anchor)).toEqual([null]);
   });
 });
 
@@ -90,7 +90,7 @@ describe('a NEW account after the mail flip: the welcome tour points at the Mail
     expect(tourSteps(ALL.filter((a) => a !== 'nav.mail'))).not.toContain('mail');
   });
 
-  it('still records both 1.9.0 ids as seen when the tour is first met', () => {
+  it('still records both 1.9.1 ids as seen when the tour is first met', () => {
     mode.value = 'on';
     const seen = new Set<HelpId>();
     const env: GuideEnvironment = {
@@ -105,7 +105,7 @@ describe('a NEW account after the mail flip: the welcome tour points at the Mail
     engine.consider(true, '/posts');
     expect(engine.activeId).toBe('welcome-tour');
     engine.end('finished');
-    expect(seen.has('whats-new-1-9-0' as HelpId)).toBe(true);
-    expect(seen.has('whats-new-1-9-0-mail' as HelpId)).toBe(true);
+    expect(seen.has('whats-new-1-9-1' as HelpId)).toBe(true);
+    expect(seen.has('whats-new-1-9-1-mail' as HelpId)).toBe(true);
   });
 });
