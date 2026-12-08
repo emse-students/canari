@@ -235,7 +235,7 @@
    * RE-MEASURES WHEN THE SAFE AREA SETTLES. The plugin's measure is taken as the bar is configured and
    * can come back before the home-indicator inset is applied (49 instead of 83, owner's screenshots,
    * 2026-12-08), and nothing re-read it: `resize` does not fire when only the inset changes. A hidden
-   * probe whose height IS `env(safe-area-inset-bottom)` is observed instead: its box changes exactly
+   * probe whose height IS the unpinned safe-area variable (the one reader of env(), app.css) is observed instead: its box changes exactly
    * when the inset does, so the bar is measured again on the very event that made the first read stale.
    * Returns the release.
    */
@@ -247,7 +247,7 @@
     const probe = document.createElement('div');
     probe.setAttribute('aria-hidden', 'true');
     probe.style.cssText =
-      'position:fixed;left:0;bottom:0;width:1px;height:env(safe-area-inset-bottom,0px);' +
+      'position:fixed;left:0;bottom:0;width:1px;height:var(--safe-area-inset-bottom-unpinned,0px);' +
       'visibility:hidden;pointer-events:none';
     document.body.appendChild(probe);
     const observer = new ResizeObserver(() => {
