@@ -174,7 +174,7 @@ export function readDatedGroupName(name: unknown, at: unknown): GroupNameRead {
   if (typeof name !== 'string') return { refused: 'not-a-name' };
   const trimmed = name.trim();
   if (!trimmed) return { refused: 'empty-name' };
-  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) {
+  if (!positiveNumber(at)) {
     return { refused: 'no-server-time' };
   }
   return { kept: { name: trimmed, at } };
@@ -198,7 +198,7 @@ export function readRenameFrame(
 ): GroupNameRead {
   const read = readDatedGroupName(newName, serverAt);
   if ('refused' in read) return read;
-  if (typeof signedSentAt !== 'number' || !Number.isFinite(signedSentAt) || signedSentAt <= 0) {
+  if (!positiveNumber(signedSentAt)) {
     return { refused: 'no-signed-time' };
   }
   if (Math.abs(read.kept.at - signedSentAt) > BUNDLE_SERVER_TIME_SKEW_MS) {
@@ -307,7 +307,7 @@ export function boundedRestatedGroupName(
   };
   const read = readDatedGroupName(r.name, r.at);
   if ('refused' in read) return read;
-  if (typeof bundleServerAt !== 'number' || !Number.isFinite(bundleServerAt)) {
+  if (!positiveNumber(bundleServerAt)) {
     return { refused: 'no-server-time' };
   }
   if (read.kept.at > bundleServerAt) return { refused: 'after-the-push' };
@@ -624,8 +624,13 @@ export type OwnNameStatement = {
 };
 
 const nonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+/**
+ * A date in whole milliseconds: a positive INTEGER. The ONE reading of every time a name carries, held
+ * to the native copy's (Rust `i64` standings, `group_names.rs`): a fraction fits neither, and one that
+ * slipped through made the native side refuse the whole restated set.
+ */
 const positiveNumber = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isFinite(v) && v > 0;
+  typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 
 function parseRenameBase(raw: unknown): RenameBase | null {
   if (!raw || typeof raw !== 'object') return null;
