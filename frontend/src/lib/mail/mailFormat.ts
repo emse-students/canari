@@ -60,10 +60,10 @@ export function isSelf(address: MailAddress, self: readonly string[]): boolean {
 }
 
 /** The most names a row spells; the rest of the participants are counted ("+2"). */
-export const MAX_ROW_NAMES = 3;
+const MAX_ROW_NAMES = 3;
 
 /** The most faces a row draws: the two most recent of the others (a stack holds two). */
-export const MAX_ROW_FACES = 2;
+const MAX_ROW_FACES = 2;
 
 /**
  * Every participant of a row, in the order its names AND its faces follow: most recent first, the
@@ -76,10 +76,7 @@ export const MAX_ROW_FACES = 2;
  * conversation's own `d`), so the explicit rule is: reverse the server's list. A person who wrote
  * both first and last still stands where they FIRST wrote, the one thing the summary cannot tell.
  */
-export function rowParticipants(
-  senders: readonly MailAddress[],
-  self: readonly string[]
-): MailAddress[] {
+function rowParticipants(senders: readonly MailAddress[], self: readonly string[]): MailAddress[] {
   const others: MailAddress[] = [];
   let me: MailAddress | null = null;
   const seen = new Set<string>();
