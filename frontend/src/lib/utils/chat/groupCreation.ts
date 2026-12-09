@@ -48,6 +48,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { AddAbortedError, addDevicesRebuildingOnRace } from './commitRace';
 import {
+  DirectConversationExistsError,
   MemberNotAdmittedError,
   SELF_CONVERSATION_VERSION,
   SelfConversationExistsError,
@@ -1656,9 +1657,58 @@ export async function inviteMembersToGroup(
  * Every way this can decline is named in the answer rather than left in a log line - see
  * `ConversationOutcome`.
  */
-export async function startNewConversation(
+export function startNewConversation(
   contactName: string,
   deps: GroupCreationDeps
+): Promise<ConversationOutcome> {
+  const contact = contactName.trim().toLowerCase();
+  if (!contact || contact === deps.userId) return Promise.resolve({ ok: true, key: null });
+  // SINGLE-FLIGHT PER PEER, AT THE ONE PLACE EVERY ENTRY POINT PASSES THROUGH (profile "Message",
+  // a people tap, the pending-open landing, a salon's silent DM, a tab's delegated start). The
+  // lookup of an existing conversation and the creation are ONE critical section: a second start
+  // for the same person arriving while the first runs JOINS its promise instead of looking, finding
+  // nothing yet, and creating a second group (2026-12-09: two live 1:1s with one person, the first
+  // creation having stalled behind a slow block-status and an app hand-off). The window is not a
+  // timer: the entry is removed when the promise settles, whatever it settled to.
+  const flightKey = `${deps.userId} ${contact}`;
+  const flying = startsInFlight.get(flightKey);
+  if (flying) {
+    deps.log(`[1v1] A start for ${contact} is already running - joining it, not creating again.`);
+    return flying.promise.then((outcome) => {
+      // The joiner's own gesture still opens the conversation when the first caller was silent.
+      if (flying.silent && !(deps.silent ?? false) && outcome.ok && outcome.key) {
+        deps.selectConversation(outcome.key);
+      }
+      return outcome;
+    });
+  }
+  const promise: Promise<ConversationOutcome> = runStartNewConversation(
+    contact,
+    deps,
+    false
+  ).finally(() => {
+    if (startsInFlight.get(flightKey)?.promise === promise) startsInFlight.delete(flightKey);
+  });
+  startsInFlight.set(flightKey, { promise, silent: deps.silent ?? false });
+  return promise;
+}
+
+/** The starts running now, by (account, peer) - see {@link startNewConversation}. */
+const startsInFlight = new Map<
+  string,
+  { promise: Promise<ConversationOutcome>; silent: boolean }
+>();
+
+/**
+ * The body of {@link startNewConversation}. `afterExists` is true on the ONE re-run after the server
+ * answered that a live 1:1 with this peer already stands (`DirectConversationExistsError`): the
+ * server-group lookup below then finds it, and a second answer of that kind is a refusal, never a
+ * loop.
+ */
+async function runStartNewConversation(
+  contactName: string,
+  deps: GroupCreationDeps,
+  afterExists: boolean
 ): Promise<ConversationOutcome> {
   const { mlsService, userId, conversations, selectConversation, saveConversation, log } = deps;
   const silent = deps.silent ?? false;
@@ -1879,6 +1929,14 @@ export async function startNewConversation(
     console.log(`[DM] 1v1 conversation with ${contact} ready (groupId=${groupId})`);
     return { ok: true, key: conversationKey };
   } catch (_e: unknown) {
+    // The server already holds a live 1:1 of ours with this peer (a creation of another device won
+    // the race): nothing was written here (`groupId` is unset), so look the group up and open it.
+    if (_e instanceof DirectConversationExistsError && !groupId && !afterExists) {
+      log(
+        `[1v1] The server already holds a live 1:1 with ${contact} (${_e.groupId}) - opening it.`
+      );
+      return runStartNewConversation(contact, deps, true);
+    }
     log(`Creation error: ${String(_e)}`);
     if (groupId) conversations.delete(groupId);
 

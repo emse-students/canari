@@ -57,6 +57,10 @@ abstract class HandOffHarness extends BaseMlsService {
   protected async groupsWithPendingCommit(): Promise<string[]> {
     return [];
   }
+  createCalls = 0;
+  protected async createGroupImpl(): Promise<void> {
+    this.createCalls++;
+  }
   protected async encryptForSend(
     _groupId: string,
     _messageBytes: Uint8Array
@@ -114,6 +118,20 @@ describe('BaseMlsService.holdForHandOff - nothing advances the ratchet between t
     svc.releaseHandOff('test');
     await sending;
     expect(svc.encryptCalls).toBe(1);
+  });
+
+  it('a NEW group is not created while the state is handed off: it waits for the take-back', async () => {
+    // 2026-12-09: a DM was created in full while the state was on the background engines; the
+    // group was absent from the checkpoint they started from, and the return's reload read the page
+    // as diverged (`epoch-regression`).
+    const svc = new FakeMlsService();
+    await svc.holdForHandOff();
+    const creating = svc.createGroup('g-new');
+    await turns();
+    expect(svc.createCalls).toBe(0);
+    svc.releaseHandOff('test');
+    await creating;
+    expect(svc.createCalls).toBe(1);
   });
 
   it('an operation under the MLS mutex raised after the hand-off waits for the take-back', async () => {

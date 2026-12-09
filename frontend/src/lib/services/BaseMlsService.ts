@@ -7157,6 +7157,11 @@ export abstract class BaseMlsService implements IMlsService {
       );
       throw new FollowerTabCommitError(groupId);
     }
+    // A NEW GROUP IS NEW NATIVE STATE: created while the state is handed to the background engines,
+    // it is absent from the checkpoint they start from and the return's reload reads the page as
+    // diverged (`epoch-regression`, 2026-12-09). Parked like every other operation, resumed by the
+    // reload. Checked with no await before the call.
+    while (this.handOff) await this.handOff.takenBack;
     await this.createGroupImpl(groupId);
   }
 

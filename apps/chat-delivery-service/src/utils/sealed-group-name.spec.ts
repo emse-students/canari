@@ -60,7 +60,20 @@ describe('sealed names, slice C', () => {
 
   describe('POST mls/groups', () => {
     function controller() {
-      const groupRepo = { create: jest.fn((v: unknown) => v), save: jest.fn() };
+      const save = jest.fn(async (v: unknown) => v);
+      const tx = {
+        query: jest.fn(),
+        getRepository: () => ({
+          findOne: jest.fn(async () => null),
+          create: (v: unknown) => v,
+          save,
+        }),
+      };
+      const groupRepo = {
+        create: jest.fn((v: unknown) => v),
+        save,
+        manager: { transaction: async (run: (t: unknown) => unknown) => run(tx) },
+      };
       const messaging = { deviceAddressability: jest.fn() };
       const c = new GroupsController(
         groupRepo as never,

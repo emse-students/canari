@@ -38,6 +38,7 @@ import {
   refuseNotAMember,
 } from '../utils/group-membership';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
+import { insertDirectGroupOnce, parseDirectKey } from '../utils/direct-pair';
 import { cutUserId } from '../utils/log-repeat';
 import { countOtherSelfHolders, deviceKnowsSelfConversation } from '../utils/self-conversation';
 import {
@@ -352,14 +353,37 @@ export class GroupsController {
       );
     } else {
       const isGroup = body.isGroup ?? true;
-      newGroup = this.groupRepo.create({
+      const row = {
         id: groupId,
         // A DM's `self::peer` key; a group stores none, a blank one included (sealed names, slice C).
         name: isGroup ? undefined : (body.name ?? undefined),
         isGroup,
         createdBy: caller,
-      });
-      await this.groupRepo.save(newGroup);
+      };
+      const pair = !isGroup && caller ? parseDirectKey(body.name) : null;
+      if (pair && pair.first === caller) {
+        // ONE LIVE 1:1 PER (CREATOR, PEER), under a lock keyed by the pair (`utils/direct-pair.ts`):
+        // the check and the insert cannot interleave with a second creation for the same person.
+        const outcome = await insertDirectGroupOnce(this.groupRepo.manager, caller!, pair, (tx) =>
+          tx.getRepository(Group).save(tx.getRepository(Group).create(row))
+        );
+        if ('existingId' in outcome) {
+          this.logger.warn(
+            `[CREATE_GROUP][${traceId}] REFUSED direct caller=${cutUserId(caller!)} - a live 1:1 with this peer exists (${outcome.existingId}); no group row was written`
+          );
+          throw new ConflictException(
+            refusalBody(
+              RefusalCode.DIRECT_CONVERSATION_EXISTS,
+              'A live direct conversation with this person already exists.',
+              { groupId: outcome.existingId }
+            )
+          );
+        }
+        newGroup = outcome.created;
+      } else {
+        newGroup = this.groupRepo.create(row);
+        await this.groupRepo.save(newGroup);
+      }
     }
 
     // The creator made the group locally, so no Welcome is owed - but the row and the routing set
