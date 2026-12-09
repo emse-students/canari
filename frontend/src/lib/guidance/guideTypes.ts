@@ -65,7 +65,7 @@ export interface GuideStep {
   readonly body?: ByLayout<() => string>;
   /**
    * A "what's new" step's content: at most `NEWS_MAX_ITEMS` one-line items (icon + sentence), drawn
-   * as a compact list in place of `body` (guides/whatsNew.test.ts pins the count and the length).
+   * as a compact list in place of `body` (guideNews.test.ts pins the count and the length).
    */
   readonly items?: readonly GuideNewsItem[];
   /** Default `auto`. By layout when a control sits in a rail on one layout and a bar on another. */
@@ -107,7 +107,7 @@ export interface GuideDefinition {
   readonly eligible?: () => boolean;
   /**
    * Marks the "what's new" help of a release: id `whats-new-<major>-<minor>-<patch>`, whose version
-   * is the app's own (asserted by `guides/whatsNew.test.ts`). At most one is declared at a time. It
+   * is the app's own (asserted by `guideNews.test.ts`). At most one is declared at a time. It
    * is offered only to an account that has already seen the welcome tour: one that has not is new
    * (or not yet shown the tour) and gets the tour, never the news of the version it installed.
    */

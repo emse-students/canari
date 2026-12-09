@@ -100,6 +100,16 @@ describe("what's new is declared for THIS version only", () => {
     }
   });
 
+  it('gives every step of every guide a body or news items, never nothing', () => {
+    for (const g of GUIDES) {
+      for (const s of g.steps) {
+        expect(s.body !== undefined || (s.items?.length ?? 0) > 0, `${g.id}/${s.id} is empty`).toBe(
+          true
+        );
+      }
+    }
+  });
+
   it('keeps every news item message within the cap, in both languages, and no paragraph key', () => {
     for (const lang of ['fr', 'en']) {
       const msgs = JSON.parse(

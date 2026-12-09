@@ -490,7 +490,12 @@
             {/if}
           </div>
           {#if view.items.length > 0}
-            <ul id="guide-bubble-body" class="mt-3 flex flex-col gap-2" data-guide-news-items>
+            <ul
+              id="guide-bubble-body"
+              role="list"
+              class="mt-3 flex flex-col gap-2"
+              data-guide-news-items
+            >
               {#each view.items as item, i (i)}
                 {@const ItemIcon = item.icon}
                 <li class="text-text-main flex items-center gap-3 text-sm">

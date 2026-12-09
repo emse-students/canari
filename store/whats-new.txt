@@ -6,5 +6,5 @@ Nouveau :
 Corrigé :
 - L'en-tête en verre est de retour dans les conversations
 - La page de recherche montre tes recherches récentes
-- L'image de la carte d'invitation à une communauté
-- L'en-tête et l'espacement du Mail
+- L'image des invitations à une communauté s'affiche
+- L'en-tête et les espacements du Mail sont harmonisés
