@@ -18,7 +18,7 @@ let stop: (() => void) | null = null;
  */
 export function acquireUnreadPoll(): () => void {
   holders += 1;
-  Log.d('[unreadPoll] acquire, holders =', holders);
+  Log.d('unreadPoll: acquire, holders =', holders);
   if (stop === null)
     stop = createPausableInterval(() => void postNotifStore.load(), UNREAD_POLL_MS);
   let released = false;
@@ -26,7 +26,7 @@ export function acquireUnreadPoll(): () => void {
     if (released) return;
     released = true;
     holders -= 1;
-    Log.d('[unreadPoll] release, holders =', holders);
+    Log.d('unreadPoll: release, holders =', holders);
     if (holders === 0 && stop !== null) {
       stop();
       stop = null;
