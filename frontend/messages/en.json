@@ -8038,6 +8038,6 @@
   "avatar_choice_saved_none": "Profile photo removed",
   "avatar_choice_saved_auto": "MiGallery photo restored",
   "avatar_choice_save_error": "Your choice could not be saved. Try again.",
-  "settings_push_permission_hint": "Notifications are off on this phone.",
+  "settings_push_permission_hint": "Notifications are off on this device.",
   "settings_push_permission_button": "Turn on"
 }

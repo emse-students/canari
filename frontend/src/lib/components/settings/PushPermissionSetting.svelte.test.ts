@@ -8,6 +8,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 
 const svc = vi.hoisted(() => ({
   granted: false,
+  read: (async () => false) as () => Promise<boolean>,
   ask: vi.fn(async () => false),
 }));
 const fg = vi.hoisted(() => ({ cb: null as null | ((foreground: boolean) => void) }));
@@ -20,7 +21,7 @@ vi.mock('$lib/utils/appForeground', () => ({
   },
 }));
 vi.mock('$lib/services/PushNotificationService', () => ({
-  pushPermissionGranted: async () => svc.granted,
+  pushPermissionGranted: () => svc.read(),
   askPushPermissionFromSettings: svc.ask,
 }));
 const tauri = vi.hoisted(() => ({ on: true }));
@@ -44,6 +45,7 @@ async function show() {
 
 beforeEach(() => {
   svc.granted = false;
+  svc.read = async () => svc.granted;
   tauri.on = true;
   svc.ask.mockClear();
   fg.cb = null;
@@ -101,5 +103,27 @@ describe('PushPermissionSetting', () => {
     fg.cb?.(true);
     await settle();
     expect(root()).toBeNull();
+  });
+
+  it('lets the newest read win when an older one resolves last', async () => {
+    const pending: Array<(v: boolean) => void> = [];
+    svc.read = () => new Promise<boolean>((r) => pending.push(r));
+    await show();
+    fg.cb?.(true);
+    await settle();
+    expect(pending).toHaveLength(2);
+    pending[1](true);
+    await settle();
+    pending[0](false);
+    await settle();
+    expect(root()).toBeNull();
+  });
+
+  it('unsubscribes the foreground listener when destroyed', async () => {
+    await show();
+    expect(fg.cb).not.toBeNull();
+    unmount(component!);
+    component = null;
+    expect(fg.cb).toBeNull();
   });
 });

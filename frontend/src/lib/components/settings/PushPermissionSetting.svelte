@@ -19,9 +19,16 @@
   /** The OS already answered no (its dialog was shown and it is still off): only its settings page can turn it on. */
   let denied = $state(false);
 
-  /** Reads the OS permission; called at mount and on every return to the foreground (it can be granted from outside). */
+  /** Reads the OS permission; called at mount and on every return to the foreground (it can be granted from outside). Latest call wins: an older, slower read never overwrites a newer one. */
+  let readSeq = 0;
   async function refresh() {
-    needed = !(await pushPermissionGranted());
+    const seq = ++readSeq;
+    const granted = await pushPermissionGranted();
+    if (seq !== readSeq) {
+      Log.d('SETTINGS', 'push permission read superseded by a newer one, dropped');
+      return;
+    }
+    needed = !granted;
     denied = needed && permissionPromptShown();
     Log.d('SETTINGS', `push permission row shown: ${needed}`);
   }
