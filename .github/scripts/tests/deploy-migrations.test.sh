@@ -78,7 +78,9 @@ SENTINEL="$(printf '%s' "$sentinel_decl" | sed "s/^readonly ORM_SENTINEL_TABLE='
 # The owner's hold: its library (shared with the release preflight) and the gate `apply_migrations`
 # calls before it applies anything, verbatim, loaded by every runner below.
 HOLD_LIB="$REPO/infrastructure/lib/migration-hold.sh"
+BASELINE_LIB="$REPO/infrastructure/lib/migration-baseline.sh"
 hold_parts=". \"$HOLD_LIB\"
+. \"$BASELINE_LIB\"
 $(sed -n '/^MIGRATIONS_APPROVED_HELD=/p; /^require_owner_approvals() {/,/^}/p' "$SCRIPT")"
 
 run_with_draining_psql() {

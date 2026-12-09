@@ -1389,6 +1389,17 @@ jobs:
           DOCS_PRIVATE_DENYLIST_FILE: none
         run: make test-ci-scripts
 
+      # THE BASELINE EQUIVALENCE (docs/wiki/infrastructure/migration-baseline.md): replay the old
+      # chain on a throwaway Postgres (PGlite, in-process) and the baselines + newer files on another,
+      # and fail on any difference in the dumped schema. It needs the entities compiled, so the three
+      # ORM services install their dependencies first; minutes, hence a step of its own.
+      - name: Migration baselines equal the chain
+        run: |
+          for s in chat-delivery-service core-service social-service; do
+            (cd "apps/$s" && bun install --frozen-lockfile --silent)
+          done
+          make test-migration-baseline
+
       # The raw-controls ratchet may only go down, and only a comparison with the base can see a
       # hand edit raise it (docs/wiki/frontend/controls.md). HEAD^1 is the base of a pull request's
       # synthesised merge commit, and the previous main for a push.
