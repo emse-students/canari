@@ -54,16 +54,3 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     another session's. In [CLAUDE.md](../../../CLAUDE.md) and
     [durable-rules](../durable-rules.md#release-and-ci---cicd).
 11. **THE IN-APP "QUOI DE NEUF" IS AT MOST THREE ONE-LINE ITEMS** (owner: *"texte trop long, il faut mettre des limites, la c'est incomprehensible (plein de choses anecdotiques/techniques, pas de nouvelle fonctionnalite)"*). Each item is an icon and one sentence (60 characters at most, French and English), only what a member can SEE or DO that is new: no fix, nothing technical, no settings tweak. A version with no real novelty shows NO what's-new (`NO_NEWS_FOR` in `guides/index.ts` names it). `store/whats-new.txt` may be more detailed (visible fixes), and is no longer required to equal the in-app text; it stays short and plain. Mechanism: [guided-help](../frontend/guided-help.md#whats-new-in-1100). Principle 3 (attention is not for sale): a long notice is noise.
-12. **The photos and videos of one send show as ONE stack in the thread ("feuilles superposees").** From
-   two media sent in one gesture: the first in front, the next ones slightly offset and turned
-   behind it (two sheets at most), a count pill ("4"), a tap opening the full-screen viewer on that
-   batch and swiping between its items. Two separate sends stay two messages, whatever the gap: no
-   time-based grouping. **A send behaves like ONE message, and a reaction applies to the whole
-   group** (owner, 2026-12-09): reply, react, forward and delete target the first message of the
-   send, in the thread AND in the viewer (the viewer reacts to the whole send, never to the photo on
-   screen). The stack SHOWS the aggregate of every member's reactions, so a reaction an old client put
-   on any member stays visible. Deleting the stack (its author, or a moderator) deletes EVERY member.
-   Mechanism, edge cases and the readings owed: [media batch stack](../frontend/modules/media-batch-stack.md).
-13. **The round download button on each thumbnail is removed.** Download lives in the full-screen
-    viewer (per photo: it saves the photo on screen) and in the long-press menu (the hover menu on a
-    desktop) of the media.

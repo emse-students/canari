@@ -1,6 +1,6 @@
 # Media batch stack - the photos of one send, drawn as one item
 
-Owner, 2026-12-09 ([decisions](../../decisions/owner-decisions-of-2026-12-09.md), items 12 and 13).
+Owner, 2026-12-09 ([one stack](../../decisions/2026-12-09/media-of-one-send-show-as-one-stack.md), [no thumbnail download button](../../decisions/2026-12-09/thumbnail-download-button-removed.md)).
 Principle 2 of the [charter](../../../principes.md): nothing is lost, the grouping is display only.
 
 ## How a multi-media send travels (the finding)
