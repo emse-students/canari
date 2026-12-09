@@ -20,7 +20,6 @@ function bar(busy: boolean, onAction = vi.fn()): HTMLElement {
       anyUnread: true,
       canArchive: true,
       busy,
-      onToggleAll: () => {},
       onBack: () => {},
       onAction,
       onMore: () => {},
@@ -32,10 +31,10 @@ function bar(busy: boolean, onAction = vi.fn()): HTMLElement {
 }
 
 describe('MailActionBar during a batched run', () => {
-  it('every action and the select-all toggle are disabled while the run goes', () => {
+  it('every action is disabled while the run goes', () => {
     const buttons = [...bar(true).querySelectorAll<HTMLButtonElement>('button')];
-    // The close button stays; archive, trash, read, more and select-all are all disabled.
-    expect(buttons.filter((b) => b.disabled)).toHaveLength(5);
+    // The close button stays; archive, trash and more are disabled.
+    expect(buttons.filter((b) => b.disabled)).toHaveLength(3);
   });
 
   it('nothing is disabled when no run goes', () => {

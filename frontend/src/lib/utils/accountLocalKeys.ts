@@ -566,3 +566,38 @@ export function accountLocalStorageKeysIn(store: Storage, userId: string): strin
   found.push(...legacyConversationKeysIn(store, userId).proven);
   return found;
 }
+
+/** The builders whose key is `<prefix><id>` with nothing after the id: each names its account back. */
+const ACCOUNT_ID_SUFFIX_KEYS = [
+  ACCOUNT_KEY.deviceId,
+  ACCOUNT_KEY.sendRatchetLedger,
+  ACCOUNT_KEY.visitorAccount,
+  ACCOUNT_KEY.pinProven,
+  ACCOUNT_KEY.pinSaltSealedUnder,
+  ACCOUNT_KEY.workspaceSnapshot,
+  ACCOUNT_KEY.notificationPreferences,
+  ACCOUNT_KEY.deviceKeyEpoch,
+  ACCOUNT_KEY.seenCipherIndex,
+  ACCOUNT_KEY.owedInvitations,
+] as const;
+
+/**
+ * Every account id this store holds a per-account key for - the WIDEST answer to "who lives on this
+ * install", read from many key families and not from the device-id key alone, because an account
+ * that signed in without recording a device id still leaves a PIN, a workspace or a visitor key.
+ * Used to decide whether a device-wide cache may be emptied, so it errs towards more ids.
+ *
+ * @throws when the store cannot be enumerated (the caller must read that as "unknown", never "empty")
+ */
+export function accountIdsIn(store: Storage): Set<string> {
+  const prefixes = ACCOUNT_ID_SUFFIX_KEYS.map((build) => build(''));
+  const ids = new Set<string>();
+  for (let i = 0; i < store.length; i++) {
+    const key = store.key(i);
+    if (key === null) continue;
+    for (const prefix of prefixes) {
+      if (key.startsWith(prefix) && key.length > prefix.length) ids.add(key.slice(prefix.length));
+    }
+  }
+  return ids;
+}

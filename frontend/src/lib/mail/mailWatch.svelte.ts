@@ -343,19 +343,81 @@ export function openWatchChannel(): ZimbraSoapClient {
 }
 
 /**
- * A change the watch read: the open Mail screen refreshes its list and counts from the delta. Off
- * screen nothing is read for the list (the notice, when wanted, was posted by the watcher); the next
- * time the screen opens it refreshes ({@link watchMailNotifications}, `liveList` rising).
+ * The clients whose counts changed while the app was off screen: read once at the app's return on
+ * screen ({@link watchMailNotifications}), from the event, never from a clock.
+ */
+const changedOffScreen = new WeakSet<MailClient>();
+
+/**
+ * A change the watch read. On screen with the Mail screen open: the list and the counts are read
+ * again. On screen with another tab of the app shown: only the counts are, so the rail badge follows
+ * (it was stale until the Mail screen opened). Off screen: nothing is asked, the client is marked and
+ * the return on screen reads the counts once.
  */
 function refreshLiveList(client: MailClient): void {
-  if (!mailScreenOpen() || !isAppOnScreen()) {
-    Log.d('MAIL-WATCH', 'the mailbox changed off screen - the list is not refreshed');
+  if (!isAppOnScreen()) {
+    Log.d('MAIL-WATCH', 'the mailbox changed off screen - read again at the return on screen');
+    changedOffScreen.add(client);
+    return;
+  }
+  if (!mailScreenOpen()) {
+    Log.d('MAIL-WATCH', 'the mailbox changed with another tab shown - the counts are refreshed');
+    void client.store.refreshCountsAfterChange().catch((err: unknown) => {
+      Log.w('MAIL-WATCH', `ERROR: the counts did not refresh (${String(err)})`);
+    });
     return;
   }
   Log.d('MAIL-WATCH', 'the mailbox changed with the Mail tab open - the list is refreshed');
   void client.store.refreshAfterChange().catch((err: unknown) => {
     Log.w('MAIL-WATCH', `ERROR: the live list did not refresh (${String(err)})`);
   });
+}
+
+/** The channel the tab holding the watch tells the other tabs of the same browser profile through. */
+const CHANGE_CHANNEL = 'canari-mail-changed';
+
+let changeChannel: BroadcastChannel | null = null;
+
+/** The one channel of this document, opened on first use; `null` where the engine has none. */
+function changeChannelOf(): BroadcastChannel | null {
+  if (changeChannel) return changeChannel;
+  if (typeof BroadcastChannel === 'undefined') {
+    Log.d('MAIL-WATCH', 'no BroadcastChannel - other tabs are not told of a change');
+    return null;
+  }
+  changeChannel = new BroadcastChannel(CHANGE_CHANNEL);
+  return changeChannel;
+}
+
+/**
+ * Tells the other tabs of this browser profile that the mailbox of `userId` changed. Only the tab
+ * HOLDING the watch (the one Web Lock per account) reads the delta, so a tab showing the Mail screen
+ * without the lock would otherwise wait for a change nobody tells it: the notice came from the
+ * holder and its own list stayed as it was until a reload.
+ */
+function announceChangeToOtherTabs(userId: string): void {
+  try {
+    changeChannelOf()?.postMessage({ userId });
+    Log.d('MAIL-WATCH', 'the other tabs are told the mailbox changed');
+  } catch (err) {
+    Log.w('MAIL-WATCH', `ERROR: the other tabs were not told of the change (${String(err)})`);
+  }
+}
+
+/** Listens for the holder's announcement and refreshes this tab's list or counts, as its own change would. */
+function listenForChangeFromOtherTabs(): void {
+  const channel = changeChannelOf();
+  if (!channel) return;
+  channel.onmessage = (event: MessageEvent) => {
+    const userId = (event.data as { userId?: unknown } | null)?.userId;
+    const client = currentMailClient();
+    if (typeof userId !== 'string' || !client || client.userId !== userId) {
+      Log.d('MAIL-WATCH', 'a change told by another tab is not for this account - ignored');
+      return;
+    }
+    Log.d('MAIL-WATCH', 'another tab read a mailbox change');
+    refreshLiveList(client);
+  };
 }
 
 /** The watcher of `client`, wired to the platform. */
@@ -372,7 +434,11 @@ function watcherOf(client: MailClient): MailWatcher {
     notify: (fresh) => notifyUnlessOnScreen(client.userId, fresh, shown),
     shown,
     wanted: () => mailNotificationsWanted(client.userId) && !liveOnly.has(client),
-    onChanged: () => refreshLiveList(client),
+    onChanged: () => {
+      refreshLiveList(client);
+      // Only the delta-reading run (the lock holder) announces; a live-only run feeds its own tab.
+      if (!liveOnly.has(client)) announceChangeToOtherTabs(client.userId);
+    },
     pause: pauseUntilRetry,
     onRunEnded: (reason) => runEndedListener?.(client, reason),
   });
@@ -757,7 +823,16 @@ export function watchMailNotifications(): void {
   // On a phone the page's waiting loop runs on screen only (see WatchFacts.loopAllowed) - told by the event.
   const phone = isIosTauriRuntime() || isAndroidTauriRuntime();
   let appOnScreen = $state(isAppOnScreen());
-  onAppScreenChange((onScreen) => (appOnScreen = onScreen));
+  onAppScreenChange((onScreen) => {
+    appOnScreen = onScreen;
+    const client = currentMailClient();
+    if (onScreen && client && changedOffScreen.delete(client)) {
+      Log.d('MAIL-WATCH', 'back on screen after a mailbox change - read again');
+      // With the Mail screen open the list's own rising edge reads everything.
+      if (!mailScreenOpen()) refreshLiveList(client);
+    }
+  });
+  listenForChangeFromOtherTabs();
   if (isIosTauriRuntime()) {
     // What a launch reports - read on a COLD background launch by the system (device-verification
     // MAIL-N 3.5): `hidden` there keeps the loop off and lets only the one check run.

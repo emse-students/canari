@@ -36,11 +36,7 @@
   /** Where this space belongs: its entity's bookings tab, or the Reservations page for a personal one. */
   const ownerHref = $derived(
     owner
-      ? editSectionHref(
-          owner.slug,
-          'reservations',
-          owner.type === 'list' ? '/lists' : '/associations'
-        )
+      ? editSectionHref(owner.slug, 'bookings', owner.type === 'list' ? '/lists' : '/associations')
       : null
   );
   const crumbs = $derived.by(() => {
@@ -102,9 +98,9 @@
   /** Back to the entity's bookings tab once the space is gone, or to Reservations for a personal one. */
   async function leave() {
     if (owner?.type === 'list') {
-      await goto(resolve(internalPath(editSectionHref(owner.slug, 'reservations', '/lists'))));
+      await goto(resolve(internalPath(editSectionHref(owner.slug, 'bookings', '/lists'))));
     } else if (owner) {
-      await goto(resolve(internalPath(editSectionHref(owner.slug, 'reservations'))));
+      await goto(resolve(internalPath(editSectionHref(owner.slug, 'bookings'))));
     } else {
       await goto(resolve(BOOKINGS_HREF));
     }
