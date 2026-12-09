@@ -121,6 +121,8 @@
   "user_deleted_label": "Compte supprimé",
   "user_selector_remove_label": "Retirer cet utilisateur",
   "nav_main_landmark": "Navigation principale",
+  "nav_more_label": "Plus",
+  "nav_more_menu_label": "Autres sections",
   "nav_conversations_landmark": "Liste des conversations",
   "sidebar_community_unread_label": "messages non lus",
   "sidebar_community_menu_label": "Actions pour {name}",
@@ -780,7 +782,16 @@
   "msg_open_image_fullscreen_label": "Ouvrir l'image en plein écran",
   "msg_video_load_label": "Charger la vidéo ({size})",
   "msg_shared_image_alt": "Image partagée",
-  "msg_download_image_label": "Télécharger l'image",
+  "msg_media_stack_count_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} photo ou vidéo envoyée ensemble",
+        "countPlural=other": "{count} photos et vidéos envoyées ensemble"
+      }
+    }
+  ],
   "msg_media_expired_label": "Média expiré.",
   "msg_image_load_error": "Impossible de charger l'image.",
   "msg_video_expired_label": "Vidéo expirée.",
@@ -3911,9 +3922,9 @@
   "games_load_error": "Le classement n'a pas pu être chargé.",
   "nav_shop_label": "Boutique",
   "nav_shop_desc": "Produits et cotisations",
-  "nav_dashboard_label": "Tableau de bord",
+  "nav_dashboard_label": "Menu",
   "nav_settings_desc": "Préférences, sécurité, appareils",
-  "nav_dashboard_desc": "Vue d'ensemble de l'application",
+  "nav_dashboard_desc": "Tout le reste de l'application, au même endroit",
   "error_not_found_message": "Cette page est introuvable.",
   "error_unexpected_message": "Une erreur inattendue est survenue.",
   "error_back_home": "Retour à l'accueil",
@@ -4099,7 +4110,7 @@
   "minesweeper_profile_loading": "Chargement du profil...",
   "minesweeper_profile_missing": "Aucun rejeu n'a été gardé pour cette partie.",
   "minesweeper_profile_failed": "Le profil n'a pas pu être chargé.",
-  "minesweeper_profile_summary": "{moves} coups, {time}. Comparée à {ownGames} autre(s) partie(s) du même joueur et à {otherGames} partie(s) des autres joueurs.",
+  "minesweeper_profile_summary": "{moves} coups, {time}. Comparée aux autres parties du même joueur ({ownGames}) et aux parties des autres joueurs ({otherGames}).",
   "minesweeper_profile_too_short": "Trop peu de coups pour un profil fiable.",
   "minesweeper_profile_chart_label": "Répartition des écarts entre les coups, échelle logarithmique",
   "minesweeper_profile_legend_game": "Cette partie",
@@ -4115,13 +4126,13 @@
   "minesweeper_profile_col_others": "Autres (5 / 50 / 95 %)",
   "minesweeper_profile_col_own": "Même joueur (médiane)",
   "minesweeper_profile_col_rank": "Rang",
-  "minesweeper_profile_metric_medianGapMs": "Écart médian (ms)",
-  "minesweeper_profile_metric_p95GapMs": "Écart au 95e centile (ms)",
-  "minesweeper_profile_metric_longShare": "Part des écarts de plus de 5 fois la médiane",
-  "minesweeper_profile_metric_fastShare": "Part des écarts de moins de 150 ms",
-  "minesweeper_profile_metric_peakRate": "Rythme maximal sur 30 s (coups/s)",
-  "minesweeper_profile_metric_travelRho": "Temps suivant la distance (corrélation)",
-  "minesweeper_profile_metric_gapTail": "Longues pauses (part mémorisée)",
+  "minesweeper_profile_metric_median_gap_ms": "Écart médian (ms)",
+  "minesweeper_profile_metric_p95_gap_ms": "Écart au 95e centile (ms)",
+  "minesweeper_profile_metric_long_share": "Part des écarts de plus de 5 fois la médiane",
+  "minesweeper_profile_metric_fast_share": "Part des écarts de moins de 150 ms",
+  "minesweeper_profile_metric_peak_rate": "Rythme maximal sur 30 s (coups/s)",
+  "minesweeper_profile_metric_travel_rho": "Temps suivant la distance (corrélation)",
+  "minesweeper_profile_metric_gap_tail": "Longues pauses (part mémorisée)",
   "minesweeper_profile_evidence": "Un indice pour la relecture, jamais une preuve : un tricheur qui imite une main passe, un joueur très régulier peut sortir du lot.",
   "minesweeper_review_dom_tampered": "plateau modifié par autre chose que le jeu",
   "minesweeper_review_repeated_rejections": "soumissions refusées à répétition",
@@ -4621,7 +4632,8 @@
   "assoc_new_create_btn": "Créer l'association",
   "dashboard_subtitle": "Accès rapide à toutes les sections",
   "dashboard_account_heading": "Compte",
-  "dashboard_explore_heading": "Explorer",
+  "dashboard_campus_heading": "Vie du campus",
+  "dashboard_services_heading": "Services",
   "dashboard_identity_summary": "Voir mon profil",
   "dashboard_profile_label": "Mon profil",
   "dashboard_managed_heading": "Mes associations",
@@ -7264,7 +7276,7 @@
   "guide_camera_body": "Depuis le fil, glissez vers la droite pour filmer ou photographier un CanaReel.",
   "guide_agenda_title": "L'agenda",
   "guide_agenda_body_desktop": "Tous les événements à venir des associations, au même endroit.",
-  "guide_agenda_body_phone": "L'agenda, les formulaires et les réservations de salles sont dans le tableau de bord.",
+  "guide_agenda_body_phone": "L'agenda, les formulaires et les réservations de salles sont dans le Menu.",
   "guide_profile_title": "Votre profil",
   "guide_profile_body": "Votre profil et vos réglages. Cette visite peut être revue depuis Réglages, Préférences.",
   "guide_replay_label": "Visite guidée",
@@ -7769,6 +7781,7 @@
   "mail_date_yesterday": "Hier",
   "mail_sender_me": "moi",
   "mail_sender_unknown": "Expéditeur inconnu",
+  "mail_senders_more": "+{count}",
   "mail_no_subject": "(sans objet)",
   "mail_signin_title": "Mail de l'école",
   "mail_signin_address_label": "Adresse mail",
@@ -7882,7 +7895,80 @@
   "mail_unselect": "Désélectionner",
   "mail_select_all": "Tout sélectionner",
   "mail_unselect_all": "Tout désélectionner",
-  "mail_select_all_loaded_only": "Seules les conversations déjà chargées sont sélectionnées.",
+  "mail_select_page_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation de cette page est sélectionnée.",
+        "countPlural=other": "Les {count} conversations de cette page sont sélectionnées."
+      }
+    }
+  ],
+  "mail_select_whole_offer": "Sélectionner toutes les conversations de {folder}",
+  "mail_select_whole_reading": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Comptage des conversations : {count}...",
+        "countPlural=other": "Comptage des conversations : {count}..."
+      }
+    }
+  ],
+  "mail_select_whole_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation est sélectionnée.",
+        "countPlural=other": "Les {count} conversations sont sélectionnées."
+      }
+    }
+  ],
+  "mail_select_whole_cancel": "Annuler la sélection",
+  "mail_select_whole_progress": "{handled} / {total} conversations traitées...",
+  "mail_select_whole_partial": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation n'a pas pu être traitée. Réessayez.",
+        "countPlural=other": "{count} conversations n'ont pas pu être traitées. Réessayez."
+      }
+    }
+  ],
+  "mail_select_whole_stopped": [
+    {
+      "declarations": ["input count", "input reason", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation reste sélectionnée : {reason}",
+        "countPlural=other": "{count} conversations restent sélectionnées : {reason}"
+      }
+    }
+  ],
+  "mail_select_whole_delete_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Supprimer {count} conversation sélectionnée ? Cette action est irréversible.",
+        "countPlural=other": "Supprimer les {count} conversations sélectionnées ? Cette action est irréversible."
+      }
+    }
+  ],
+  "mail_select_whole_trash_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Mettre {count} conversation sélectionnée à la corbeille ?",
+        "countPlural=other": "Mettre les {count} conversations sélectionnées à la corbeille ?"
+      }
+    }
+  ],
+  "mail_select_whole_confirm_label": "Confirmer",
   "mail_empty_trash": "Vider la corbeille",
   "mail_empty_junk": "Vider le spam",
   "mail_empty_trash_confirm": "Supprimer définitivement tous les mails de la corbeille ? Cette action est irréversible.",

@@ -94,8 +94,8 @@ describe('MinesweeperProfile', () => {
     await open();
     expect(document.querySelectorAll('[data-testid="profile-chart"] path')).toHaveLength(3);
     expect(text('profile-summary')).toContain('500 coups');
-    expect(text('profile-summary')).toContain('12 autre(s) partie(s) du même joueur');
-    expect(text('profile-summary')).toContain('300 partie(s) des autres joueurs');
+    expect(text('profile-summary')).toContain('du même joueur (12)');
+    expect(text('profile-summary')).toContain('des autres joueurs (300)');
   });
 
   it('draws only the references that exist: a player with one game has no own line', async () => {
