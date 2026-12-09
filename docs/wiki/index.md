@@ -123,6 +123,7 @@
 - [Container logs](infrastructure/logging.md) - the bounded json-file stanza on every service, and the per-deploy archive that keeps a log past the container a deploy recreates, and the privacy policy's 90-day ceiling: what is enforced, what is only reported
 - [DSI log retention request](infrastructure/dsi-log-retention-request.md) - what the shared host logs that names a client (journald, nginx and the host's security tooling), the exact setting asked of the DSI for each, and the request in French, drafted 2026-10-16 and not sent
 - [Host WAF body limit](infrastructure/host-waf-body-limit.md) - the school-managed firewall refuses large request bodies; why every upload body stays under 8 MiB
+- [Request body ceiling](infrastructure/request-body-ceiling.md) - the host WAF refuses a JSON body of more than 1000 leaves; the counting rule, the CI guard that reads every NestJS body DTO, the baseline of debts and the audit of the Rust services
 - [Nginx routing](infrastructure/nginx.md) - Route table (source of truth), auth_request
 - [Authentik (OIDC)](infrastructure/authentik.md) - Identity provider, OIDC flow, deployment
 - [MiConnect sign-in paths](infrastructure/miconnect-sign-in-paths.md) - every way into MiConnect (CAS, Alumni, the routing page, the link step, Settings) on one diagram, what each asks before and after the 2026-11-25 fix, why each change is safe, and what remains

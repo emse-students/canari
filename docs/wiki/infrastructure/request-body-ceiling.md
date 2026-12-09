@@ -1,0 +1,65 @@
+# A JSON request body may carry at most 1000 leaves (measured 2026-12-09)
+
+**Fact.** The shared host's AppSec WAF (CrowdSec, Coraza rules) refuses with a **403**, before any
+service sees the request, a JSON body that flattens to more than **1000 arguments**
+(`SecArgumentsLimit`, rule message `too_many_args`). It appeared with the CrowdSec 1.8.2 to 1.8.3
+upgrade of the host. We conform to it and do not touch the host
+([shared-host rules](../durable-rules.md#the-shared-host-and-what-it-does-to-every-operation---estate-migration)).
+The sibling limit, on the size of a body in bytes, is [host-waf-body-limit](host-waf-body-limit.md).
+
+## The counting rule (measured with curl against the host)
+
+- **Every JSON leaf is one argument**: a number, a string, a boolean, a null. Objects and arrays
+  themselves do not count.
+- **Exactly 1000 leaves pass, 1001 are refused.**
+- Query-string arguments are counted separately from the body.
+- The refusal is silent on our side (no log line in any service) and the client answered it as a
+  retryable 403, so a refused body retried for ever.
+
+## What it broke, and the fix
+
+`POST /api/minesweeper/challenges/:id/submit` sent the move log as `[{type, x, y, t}, ...]`: four
+leaves a move, so a game of 250 moves or more was refused, and a long ranked game never reached the
+leaderboard. The submit now carries the log as ONE string, `moveLog` (one leaf): see
+[minesweeper](../frontend/modules/minesweeper.md#the-submit-wire-format-2026-12-09). The legacy
+`moves` array is still accepted for old builds ([legacy-compatibility](../legacy-compatibility.md)).
+
+## The guard (NestJS apps)
+
+`apps/<app>/src/request-body-leaves.spec.ts` (the same file in `social-service`, `core-service`,
+`media-service` and `chat-delivery-service`, kept identical by
+`.github/scripts/tests/request-body-leaves-copies.test.mjs`, run by `make test-ci-scripts`). It walks
+the app's module graph, finds every `@Body()` type and computes, from the class-validator and
+class-transformer metadata, the MOST leaves a request that passes validation may carry
+(`@ArrayMaxSize` times the leaves of the element, `@ValidateNested` and `@Type` followed down). The
+ceiling is ONE constant, `WAF_BODY_LEAF_LIMIT`, in that file.
+
+- **An array without `@ArrayMaxSize`, or an object with no declared shape, is unbounded, and unbounded
+  fails** exactly as an over-limit body does.
+- A body typed inline or as `unknown` cannot be measured (`untyped`): listed, not failed.
+- **A ratchet, not a wall** (`request-body-leaves.baseline.json` next to the spec): the debts that
+  existed the day the guard landed are recorded with the reason, a NEW one fails the build, and an entry
+  that is no longer true fails too, so the file only shrinks. `exemptProperties` names a property that is
+  deliberately beyond the ceiling and why (today only the legacy `SubmitMinesweeperDto.moves`).
+- Two controls in the spec prove the walk finds bodies at all and that it measures a hand-built DTO, so
+  a guard that silently measures nothing fails.
+
+**Found by the first run.** `SetPosterEntriesDto` (500 entries of three fields, 1500 leaves) is fixed: it
+is capped at `POSTER_ENTRIES_MAX = 330` (990 leaves). `CreateSpaceDto` (up to 1930: 200 availability
+lines plus 50 questions) is baselined as a real debt; the fix is moving the hours onto the availability
+`PUT`. The unbounded and untyped bodies are baselined too and burned down by the backlog entry
+[waf-body-ceiling-debts](../backlog.d/waf-body-ceiling-debts.md).
+
+**When you add a body DTO**: bound every array (`@ArrayMaxSize`), count the leaves of one element, and
+keep the product at or under 1000. A body that must be larger than that is split in the client, or
+carried as one compact string like the minesweeper log.
+
+## The Rust services (audit of 2026-12-09)
+
+| Service | Body extractor | Worst case | Verdict |
+| --- | --- | --- | --- |
+| `chat-gateway` `POST /api/presence` | `Json<PresenceBody>`, `users: Vec<String>` | `MAX_PRESENCE_USERS` = 1000 ids, 1000 leaves; larger is a 400 from us, and the client already splits | At the ceiling, passes. A compile-time assertion now pins the bound at 1000 or under |
+| `chat-gateway` audience tests | `Json<serde_json::Value>` | test fake only, never exposed | Not a route |
+| `call-service` | none (WebSocket and query only) | no JSON body | Nothing to bound |
+
+The chat WebSocket frames are not HTTP request bodies and the WAF does not count them.

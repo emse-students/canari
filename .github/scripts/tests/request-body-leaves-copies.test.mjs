@@ -1,0 +1,41 @@
+#!/usr/bin/env bun
+/**
+ * THE REQUEST-BODY LEAF GUARD IS ONE FILE COPIED INTO EVERY NESTJS APP THAT TAKES A JSON BODY.
+ *
+ * `request-body-leaves.spec.ts` (docs/wiki/infrastructure/request-body-ceiling.md) computes from the
+ * validation metadata the most JSON leaves a request body may carry, and fails above the shared host
+ * WAF's ceiling. Each app runs it from its own `src/` because jest only sees its own tree. Only the
+ * baseline JSON beside it differs between apps. A copy that drifted would be a guard that judges less
+ * than the others, so this fails on any byte of difference.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+
+const ROOT = join(import.meta.dirname, '..', '..', '..');
+const APPS = ['social-service', 'core-service', 'media-service', 'chat-delivery-service'];
+const digest = (app) =>
+  createHash('sha256')
+    .update(readFileSync(join(ROOT, 'apps', app, 'src', 'request-body-leaves.spec.ts')))
+    .digest('hex');
+
+const first = digest(APPS[0]);
+const drifted = APPS.slice(1).filter((app) => digest(app) !== first);
+if (drifted.length > 0) {
+  console.error(
+    `request-body-leaves.spec.ts of ${drifted.join(', ')} differs from the one of ${APPS[0]}: copy it again`
+  );
+  process.exit(1);
+}
+for (const app of APPS) {
+  const baseline = JSON.parse(
+    readFileSync(join(ROOT, 'apps', app, 'src', 'request-body-leaves.baseline.json'), 'utf8')
+  );
+  for (const key of ['exemptProperties', 'over', 'unbounded', 'untyped']) {
+    if (!(key in baseline)) {
+      console.error(`${app}: request-body-leaves.baseline.json lacks "${key}"`);
+      process.exit(1);
+    }
+  }
+}
+console.log(`request-body-leaves: ${APPS.length} identical copies`);

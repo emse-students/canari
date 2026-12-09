@@ -1,0 +1,30 @@
+{
+  "exemptProperties": {},
+  "over": {},
+  "unbounded": [],
+  "untyped": [
+    "MediaController.claimCalendarSheets",
+    "MediaController.claimPosters",
+    "MediaController.claimReels",
+    "MediaController.completeChunkedUpload",
+    "MediaController.deleteLiveSegments",
+    "MediaController.initChunkedUpload",
+    "MediaController.initUploadSession",
+    "MediaController.owned",
+    "MediaController.promotePublic",
+    "MediaController.purgeChatReels",
+    "MediaController.purgeFormFiles",
+    "MediaController.purgeLive",
+    "MediaController.purgeReels",
+    "MediaController.releaseCalendarSheets",
+    "MediaController.releasePosters",
+    "MediaController.removeOwnArchives",
+    "MediaController.removePublicAssets",
+    "MediaController.retentionChanged",
+    "MediaController.setRetentionClass",
+    "MediaController.touch",
+    "MediaController.upload",
+    "MediaController.uploadFormFile",
+    "MediaController.uploadPublic"
+  ]
+}

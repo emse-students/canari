@@ -1078,3 +1078,20 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 **A failed ranked start is told.** Any failure of the start other than a ban or an update-required sets `minesweeper_start_failed`; it is logged at debug when the transport failed (offline play is expected) and at WARN otherwise.
 
 **Tests.** Client: `pendingSubmits.test.ts`, `spareChallenge.test.ts` (offline start on the spare, one held, older generator dropped), `pendingResend.test.ts` (session, online, foreground), the modal's stats-settings test (a lost answer resent on the next mount, a terminal refusal dropped, the failed start told, a ranked start offline on the spare). Server: `minesweeper.replay.spec.ts` (a late, a superseded and a spare-long-held challenge accepted at the claimed time; an unverifiable one still refused and stored `rejected`; the minimum on the claim; the pace warning; the idempotent answer) and `minesweeper.timings.spec.ts`.
+
+## The submit wire format (2026-12-09)
+
+`POST /api/minesweeper/challenges/:id/submit` carries the move log as ONE string, `moveLog`, not an
+array of objects: the host's WAF refuses a body of more than 1000 JSON leaves and a move was four
+([request-body-ceiling](../../infrastructure/request-body-ceiling.md)).
+
+- **Grammar.** Moves joined by `,`; a move is `r` (reveal) or `f` (flag), then `x.y.t` in plain
+  decimal: `r3.4.120,f5.1.980`. `x` and `y` 0 to 63, `t` (ms since the first move) 0 to 7 200 000,
+  1 to 20 000 moves, no leading zero, no sign, no space.
+- **One encoder, one decoder.** `frontend/src/lib/minesweeper/moveLog.ts` (`encodeMoveLog`) and
+  `apps/social-service/src/minesweeper/move-log.ts` (`decodeMoveLog`, `movesOfSubmit`), each unit-tested
+  (round trip, malformed input, every bound). The decoder answers a 400 on a malformed log.
+- **Exactly one of `moveLog` and `moves`** is accepted; both or neither is a 400. The array is the
+  legacy shape for old builds, retired by [legacy-compatibility](../../legacy-compatibility.md).
+- **The pending resend** stores the array and encodes at SEND time (`submitMinesweeperChallenge`), so an
+  entry written by an older build goes out in the new format. Pinned by `api.submit.test.ts`.

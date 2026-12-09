@@ -7,6 +7,8 @@ import {
   IsIn,
   IsInt,
   IsOptional,
+  IsString,
+  MaxLength,
   Max,
   Min,
   ValidateNested,
@@ -42,12 +44,28 @@ export class MinesweeperMoveDto {
  * capped window below the server wall-clock (network / generation lag).
  */
 export class SubmitMinesweeperDto {
+  /**
+   * The move log as ONE compact string (`move-log.ts`): a body with more than 1000 JSON leaves is
+   * refused by the shared host's WAF, and an array of moves has four leaves each.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(400_000)
+  moveLog?: string;
+
+  /**
+   * LEGACY (docs/wiki/legacy-compatibility.md): the move array of builds before 2026-12-09. Exactly one
+   * of `moveLog` and `moves` is accepted (`movesOfSubmit`). The array is bounded so that the WAF's
+   * 1000-leaf ceiling is the only reason an old build's long game is refused: the guard
+   * (`request-body-leaves.spec.ts`) lists this field as a known legacy exception.
+   */
+  @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(20_000)
   @ValidateNested({ each: true })
   @Type(() => MinesweeperMoveDto)
-  moves!: MinesweeperMoveDto[];
+  moves?: MinesweeperMoveDto[];
 
   /** Local play timer from first dig to win: the scored time once the log is verified. */
   @Transform(({ value }) => Math.round(Number(value)))

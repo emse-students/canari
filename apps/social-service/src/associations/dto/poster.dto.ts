@@ -66,6 +66,9 @@ export class ReorderPosterZonesDto {
   orderedIds: string[];
 }
 
+/** 330 rows x 3 leaves = 990, under the WAF's 1000-leaf ceiling. */
+export const POSTER_ENTRIES_MAX = 330;
+
 /** One association's switch and zone on a map; an absent field is left as it is. */
 export class PosterEntryDto {
   @IsUUID()
@@ -83,8 +86,13 @@ export class PosterEntryDto {
 
 /** Several switches at once - one toggle, or "mark every new association as seen". */
 export class SetPosterEntriesDto {
+  /**
+   * At most `POSTER_ENTRIES_MAX` rows of three fields each: the shared host's WAF refuses a body of
+   * more than 1000 JSON leaves (docs/wiki/infrastructure/request-body-ceiling.md), and a space holds
+   * far fewer associations than 330, so the bound is the WAF's, not a product limit.
+   */
   @IsArray()
-  @ArrayMaxSize(500)
+  @ArrayMaxSize(POSTER_ENTRIES_MAX)
   @ValidateNested({ each: true })
   @Type(() => PosterEntryDto)
   entries: PosterEntryDto[];
