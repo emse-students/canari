@@ -27,13 +27,20 @@ const session = vi.hoisted(() => ({ isLoggedIn: false }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ globalSession: session }));
 vi.mock('$lib/actions/preloadRouteOnView', () => ({ preloadRouteOnView: () => ({}) }));
 vi.mock('$lib/guidance/guideAnchors.svelte', () => ({ guideAnchor: () => ({}) }));
+const poll = vi.hoisted(() => ({ acquire: vi.fn(), release: vi.fn() }));
+vi.mock('$lib/notifications/unreadPoll', () => ({
+  acquireUnreadPoll: () => {
+    poll.acquire();
+    return poll.release;
+  },
+}));
 
 import AppSidebar from './AppSidebar.svelte';
-import { APP_PLACES as ALL_PLACES, shownPlaces } from '$lib/navigation/places';
+import { desktopNavPlaces } from '$lib/navigation/places';
 
 afterAll(adoptTransitionAnimations());
-// The gated Mail place is not drawn (its gate is closed here).
-const APP_PLACES = shownPlaces(ALL_PLACES, { mail: false });
+// The rail's places with the gated Mail place left out (its gate is closed here).
+const APP_PLACES = desktopNavPlaces({ mail: false });
 
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
@@ -83,6 +90,15 @@ const railIds = (c: HTMLElement) =>
   [...c.querySelectorAll('[data-app-place]')].map((a) => a.getAttribute('data-app-place'));
 
 describe('AppSidebar overflow', () => {
+  it('acquires the shared unread poll while mounted (the rail badge depends on it)', async () => {
+    poll.acquire.mockClear();
+    poll.release.mockClear();
+    await draw();
+    expect(poll.acquire).toHaveBeenCalledTimes(1);
+    while (cleanup.length) cleanup.pop()!();
+    expect(poll.release).toHaveBeenCalledTimes(1);
+  });
+
   it('draws every place and no More button when they fit', async () => {
     const c = await draw();
     expect(railIds(c)).toEqual(APP_PLACES.map((p) => p.href));

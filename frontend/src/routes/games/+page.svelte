@@ -102,6 +102,7 @@
     if (reason === 'unwitnessed') return m.minesweeper_review_unwitnessed();
     if (reason === 'low_odds') return m.minesweeper_review_low_odds();
     if (reason === 'no_travel_time') return m.minesweeper_review_no_travel_time();
+    if (reason === 'no_long_pauses') return m.minesweeper_review_no_long_pauses();
     if (reason === 'dom_tampered') return m.minesweeper_review_dom_tampered();
     return m.minesweeper_review_repeated_rejections();
   }

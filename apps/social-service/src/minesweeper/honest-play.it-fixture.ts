@@ -27,7 +27,7 @@ export function honestWin(
   seed: string,
   generator: GeneratorVersion,
   first: [number, number],
-  gapMs = 150
+  gapMs = 400
 ): TimedMove[] {
   const board = createBoard(CHALLENGE, seed, generator);
   revealCell(board, first[0], first[1]);
@@ -48,7 +48,7 @@ export function readingOrderCheat(
   seed: string,
   generator: GeneratorVersion,
   first: [number, number],
-  gapMs = 150
+  gapMs = 400
 ): TimedMove[] {
   const board = createBoard(CHALLENGE, seed, generator);
   revealCell(board, first[0], first[1]);

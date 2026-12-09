@@ -955,6 +955,39 @@ is read by a person. Three additions make that read cheap and the lazy script co
   deduction takes about 2.2 times the player's usual gap), distance does (a move over 12 cells is about 5 times
   slower than a neighbouring one).
 
+- **A pace held for a minute** (`sustainedPaceFault`, `cheat.ts`, owner, 2026-12-09: a game of 899 moves in 93 s, 9.7 a
+  second). More than 150 moves inside 30 s is REFUSED (server `impossible_sustained_pace`, client trap `sustained`): the
+  fastest 30 s of 448 ranked wins held 115 moves (3.8 a second) and the fastest whole game 2.6 a second, so 5 a second
+  sits well clear. The one-second rule (12 moves) cannot see a program that stays under its limit. The honest fixtures of
+  the specs are paced at 400 ms for it.
+- **Long pauses** (`gapTail`, `gapTailShare` in `minesweeper.timings.ts`, migration 206, owner, 2026-12-09). A hand
+  hesitates: the share of the gaps over 5 times the median was 0.016 to 0.177 in every one of 448 ranked wins (median
+  0.077); a program jittering a delay uniformly or gaussianly has none (0 on every simulated one, whatever its mean).
+  Kept per score for games of 100 moves or more, `no_long_pauses` on the review list below 0.01. A measurement, never
+  a refusal: a forger drawing delays from a human distribution passes it, and the lowest human game (0.016) is one
+  player's. Measured and NOT kept: the autocorrelation of the gaps (humans -0.13 to 0.35, bots -0.10 to 0.11: no
+  separation), the shortest gap (a program at 70 ms is inside the human range) and the spread of the gaps (p95/p5,
+  partial).
+
+**The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
+`declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,
+20 KB for a typical game and 40 KB for a long one, and a filter in front of the service answered 403 to those
+bodies before the service saw them (it logged nothing). The client now sends `packedMoves`: a type bit and two 6-bit
+coordinates in two bytes, then the time since the previous move as a zigzag varint, in base64url (about 5
+characters a move, 2.5 KB for the same game). The controller unpacks it into `moves` before the service reads
+anything, a text that does not unpack is a 400, and a plain `moves` body (builds before 1.9.3) is still accepted.
+A server must be deployed before a client that sends the packed form.
+
+**The stored log** (migration 204, owner, 2026-12-09). A replay is kept packed too: `minesweeper_replays."packedMoves"`.
+The migration packs every log already stored IN SQL, with the same encoding, and a gated spec
+(`minesweeper.replays-packed.integration.spec.ts`) pins the SQL text to `packMoves` on logs that cover both
+move types, the cell bounds, a repeated time, a time that goes back and a long gap (the SQL was also compared to the
+codec on 448 real games, identical). The jsonb column `moves` is NOT cleared: it keeps every log written before the
+migration so an older image still reads its replays, and the replay read falls back to it, logged, for a row an older
+image wrote after the migration. Dropping it (and the fallback) is a later destructive migration, once this one has
+served; that is also when the storage is actually reclaimed. A moderator's read unpacks with the same codec; a text
+that does not unpack answers 500 and is logged, never an invented log.
+
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`
 (digs with no trusted input are trapped even at a human pace), `page.moderation.svelte.test.ts` (the badge).

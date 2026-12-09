@@ -12,16 +12,23 @@
   import { afterNavigate } from '$app/navigation';
   import { preloadRouteOnView } from '$lib/actions/preloadRouteOnView';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
-  import { APP_PLACES, resolveActivePlaceId, shownPlaces } from '$lib/navigation/places';
+  import {
+    desktopNavPlaces,
+    railActivePlaceId,
+    resolveActivePlaceId,
+  } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
   import { page } from '$app/state';
   import { fade } from 'svelte/transition';
+  import { onMount } from 'svelte';
+  import { acquireUnreadPoll } from '$lib/notifications/unreadPoll';
 
   const pathname = $derived(page.url.pathname);
-  const activePlaceId = $derived(resolveActivePlaceId(pathname));
+  // Shop, forms and bookings live in the Menu: they are not rail places, so the Menu is lit there.
+  const activePlaceId = $derived(railActivePlaceId(resolveActivePlaceId(pathname)));
 
   const SETTINGS_KEY = 'settings';
   let isExpanded = $state(false);
@@ -59,9 +66,15 @@
     }
   });
 
+  // The rail's Notifications badge reads this store and no other desktop surface loads it (the phone
+  // bell shares it, `acquireUnreadPoll`: ONE interval for both): the Menu page used to load it.
+  onMount(() => {
+    return acquireUnreadPoll();
+  });
+
   // The Mail place is drawn while its gate is open (D10, D12), like the bottom bar's tab.
   watchMailTab();
-  const sidebarPlaces = $derived(shownPlaces(APP_PLACES, { mail: mailTabVisible() }));
+  const sidebarPlaces = $derived(desktopNavPlaces({ mail: mailTabVisible() }));
 
   // OVERFLOW (owner, 2026-12-09): the entries that do not fit the rail's height go into a "Plus"
   // menu, in the same order. The entries are the places and, when signed in, Settings as the LAST

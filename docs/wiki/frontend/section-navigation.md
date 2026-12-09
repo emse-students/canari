@@ -183,3 +183,45 @@ Owner report: opening a person in the admin showed several stacked bars. Measure
 ## The rail overflows into a "Plus" menu (2026-12-09)
 
 The desktop rail (`AppSidebar.svelte`) used to cut off its lower buttons on a short window or at a large zoom. The order and the places are unchanged (this chantier stays closed); only the fit is new. A ResizeObserver on the rail's list measures the room (no timer), the height of a rendered button and the list's gap are read from the DOM, and `railVisibleCount` (`lib/navigation/railFit.ts`, pure) returns how many places fit together with a "Plus" button of the same height. The rest go into a `FloatingSurface` + `MenuList` (arrow keys, Home/End, Escape) in the same order; the "Plus" button carries the active state when the current place is inside it, and is drawn whenever anything overflowed, so nothing is hidden and the rail has no scroll container. Settings (signed in) is the LAST entry of the measured list, pinned to the bottom while everything fits and the first pushed into "Plus" otherwise (`/settings` makes "Plus" active). Because "Plus" takes a slot, the first overflow also moves the last place into the menu. Zero room gives zero places plus "Plus"; an unmeasured rail shows everything. Tested in `railFit.test.ts` and `AppSidebar.overflow.svelte.test.ts` (layout stubbed). Owed: a look on the web at 200% zoom and in a short window, collapsed and unfolded.
+
+## The Menu and the desktop rail (owner, 2026-12-09)
+
+Decisions: [the rail](../decisions/2026-12-09/the-desktop-rail-is-the-phone-places-plus-notifications-and-agenda.md) and [the Menu grid](../decisions/2026-12-09/the-menu-page-is-a-grid-of-icons-in-two-headed-groups.md).
+
+A reorganisation of the place list the owner decided, on a closed chantier: nothing else is reopened.
+**The desktop rail** is the phone's places plus Notifications and Agenda: Feed, Communities, Chats, Mail
+(gated), Notifications, Agenda, then the Menu, with Settings pinned at the bottom. Forms, Bookings and
+Shop leave the rail and live in the Menu, as on a phone. ONE registry, `places.ts`: each place carries a
+`desktopNav` flag beside `mobileNav`, and `desktopNavPlaces(gates)` is what `AppSidebar` draws.
+**"Tableau de bord" is now "Menu"** (fr and en: `nav_dashboard_label`, the tab name, the page title).
+The route stays `/dashboard` (a rename would need a redirect for every saved link and notification
+target; the label is the only user-visible name). `admin_dashboard_link` and `bookings_dashboard_title`
+are other dashboards and keep their name. **The Menu page** (`dashboardSections.ts`): identity row, then
+two headed GRID groups, **Vie du campus** (Agenda, Associations, Listes, Institutions, Annuaire) and
+**Services** (Boutique, Formulaires, Reservations, Jeux), `SectionGrid.svelte` (icon above a label, 3
+columns on a phone, 4 from `sm`, 5 from `lg`, the card radius and tokens). Notifications is no longer an
+entry (the bell is it; the Menu page no longer loads `postNotifStore`: the rail and the phone bell share ONE poll, `notifications/unreadPoll.ts`, because both bars are mounted in the same page and only CSS hides one). The managed groups ("Ce que je
+gere"), Administration, Documents and Compte keep their rows and probe gating: the managed rows stay
+ROWS because they carry an organisation's name and role, which a tile cannot hold. Tested in
+`bottomNavNames.test.ts` (desktop set and order, mobile set unchanged), `dashboardSections.test.ts` and
+`routes/dashboard/page.svelte.test.ts`. Owed: a look at the web rail and at the phone tab bar and Menu grid.
+
+## The settings hub in five groups (owner, 2026-12-09)
+
+`lib/associations/editSections.ts` is the ONE registry of the association, list and institution settings (`/associations/<slug>/edit/[[section]]`, `/lists/<slug>/edit/[[section]]`). `EDIT_GROUPS` gives five headed groups in order - identity [profile], people [members, membership], money [shop, sales, collection], activities [forms, bookings, partnerships, collaborations], vault [documents] - and `EDIT_BOTTOM_SECTIONS` the separate `archive` zone (12 section keys). `editHubLayout(rights, kind)` drops what the reader or the kind cannot open, heading included; `buildEditHub` (`editSectionView.ts`) dresses it for `EditSectionHub.svelte`, shared by both routes.
+
+| Old key | Now | Gate (unchanged) |
+| --- | --- | --- |
+| payments | `shop` (boutique) + `collection` (Lydia block) | products / payout account |
+| achats | `sales` | products |
+| cotisations | `membership` | members or products |
+| delegation | `collection` (delegation block) | products |
+| formulaires | `forms` | forms |
+| reservations | `bookings` | bookings |
+| republications | `collaborations` | proposals |
+| audience | `profile` (audience block) | audience (platform admin or BDE super-admin) |
+| danger | `archive` | archive |
+
+`payments` redirects to `shop` in the loader, which cannot know the rights. The page's refusal guard asks `refusedSectionTarget` (the ONE place): a reader without the shop right but with the payout right (payout-only member) is moved on to `collection`, anyone else to the hub. `page.collectionWiring.svelte.test.ts` (association and list routes) pins the `showLydia` / `showDelegation` props and that move.
+
+Blocks (`EditBlock`: audience, lydia, delegation) carry the per-kind availability (`kindHasBlock`) and the right (`mayOpenEditBlock`) inside a section: a list has no Lydia block, an institution no delegation and no money group. `resolveEditSection` maps every old key (`LEGACY_EDIT_SECTIONS`), and both `+page.ts` loaders redirect it, `?section=` included. Known limit: the redirect is static (no rights at load), so an old `payments` link goes to `shop`; a reader with only the payout right lands on the hub and finds Encaissement there. Notification targets (`notificationTarget.ts`) point at the new keys. Tested in `editSections.test.ts`, `editSectionsGroups.test.ts` (old gate versus new block over every flag subset, tier and kind) and `page.load.test.ts`. Owed: a web look as an association admin, a list, an institution and a member holding one right.

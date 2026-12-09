@@ -23,6 +23,17 @@ export const SEARCH_SECTIONS = [
 export type SearchSectionId = (typeof SEARCH_SECTIONS)[number];
 
 /**
+ * The sections that get a chip (owner, 2026-12-09): the four a member narrows to most. Every other
+ * section is still searched, and found under "Tout".
+ */
+export const SEARCH_CHIP_SECTIONS = [
+  'people',
+  'discussions',
+  'associations',
+  'events',
+] as const satisfies readonly SearchSectionId[];
+
+/**
  * Where a section's answer comes from - said on the page, because principle 1 is a promise a reader
  * should be able to check:
  *  - `device`: matched on the device over what it already holds; the query never leaves it.

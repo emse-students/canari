@@ -48,9 +48,20 @@
      * section instead of a payout account it can never hold.
      */
     delegationHref?: string;
+    /** The collection section, where an association holding the payout right sets its account up. */
+    collectionHref?: string;
+    /** The membership section, where the tiers the members price refers to are set. */
+    membershipHref?: string;
   }
 
-  let { asso, onlinePaymentsReady, canManagePayoutAccount, delegationHref }: Props = $props();
+  let {
+    asso,
+    onlinePaymentsReady,
+    canManagePayoutAccount,
+    delegationHref,
+    collectionHref,
+    membershipHref,
+  }: Props = $props();
 
   /** Card accent color - the association's own, or a deterministic fallback when unset. */
   const cardAccentColor = $derived(associationAccent(asso));
@@ -321,7 +332,13 @@
         {m.asso_boutique_payments_not_configured()}
       {/if}
       {#if !delegationHref && canManagePayoutAccount}
-        <span class="ml-1">{m.asso_boutique_payments_see_above()}</span>
+        {#if collectionHref}
+          <a href={collectionHref} class="ml-1 font-semibold underline hover:no-underline"
+            >{m.asso_boutique_payments_see_above()}</a
+          >
+        {:else}
+          <span class="ml-1">{m.asso_boutique_payments_see_above()}</span>
+        {/if}
       {:else if !delegationHref}
         <span class="ml-1">{m.asso_boutique_payments_ask_manager()}</span>
       {/if}
@@ -447,7 +464,14 @@
             class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
           />
         </div>
-        <p class="text-text-muted text-xs">{m.asso_boutique_member_price_hint()}</p>
+        <p class="text-text-muted text-xs">
+          {m.asso_boutique_member_price_hint()}
+          {#if membershipHref}
+            <a href={membershipHref} class="font-semibold underline hover:no-underline"
+              >{m.asso_boutique_membership_link()}</a
+            >
+          {/if}
+        </p>
       </div>
 
       <div class="border-cn-border/60 bg-cn-bg/30 space-y-3 rounded-xl border p-4">

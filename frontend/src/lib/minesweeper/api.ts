@@ -3,6 +3,7 @@ import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
+import { packMoves } from './movePacking';
 import type { ReplaySource, TimedMove } from './replay';
 
 export interface MinesweeperChallengeResponse {
@@ -49,7 +50,8 @@ export type ReviewReason =
   | 'low_odds'
   | 'repeated_rejections'
   | 'dom_tampered'
-  | 'no_travel_time';
+  | 'no_travel_time'
+  | 'no_long_pauses';
 
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */
@@ -176,7 +178,8 @@ export async function submitMinesweeperChallenge(
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
     body: JSON.stringify({
-      moves,
+      // Packed (`movePacking.ts`): the JSON log was 20-40 KB and a filter in front of the service refused it.
+      packedMoves: packMoves(moves),
       claimedDurationMs,
       ...(domTampered === undefined ? {} : { domTampered }),
     }),
