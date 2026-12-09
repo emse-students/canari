@@ -11,7 +11,8 @@ import {
  *
  * The TLS is the `mail-tls` crate (rustls) compiled to WASM: the page encrypts and decrypts, the
  * relay or the native socket carries ciphertext. The WASM is loaded the first time a connection
- * is made - the Mail tab - and never at boot ({@link loadMailTlsEngine}).
+ * is made - the Mail tab - or ahead of it once a mailbox is remembered on this device (`buildClient`),
+ * and never at boot ({@link loadMailTlsEngine}).
  */
 
 /** The `mail-tls` WASM's session, as this file drives it (`MailTlsClient` in mail-tls/src/wasm.rs). */

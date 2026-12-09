@@ -893,9 +893,19 @@ export function useChannelWorkspaces() {
       if (keepUnlisted(ctx, 'salon', id, held, epochAtRequest)) continue;
       assertListingSession(session, `pruning ${id}`);
       ctx.invalidateChannelHistoryCache?.(id);
+      // THE VIEW CLOSES WITH A REASON: a salon on screen (opened from the rail before the listing
+      // answered) that the listing does not name is no longer the viewer's to read - said, never a
+      // silent return to the list.
+      const wasOnScreen = ctx.getSelectedConversationId?.() === id;
       ctx.conversations.delete(id);
       dropChannelRow(id);
       if (selectedChannelConversationId === id) selectedChannelConversationId = '';
+      if (wasOnScreen) {
+        ctx.log(
+          `[WORKSPACE-LOAD] salon ${id.slice(0, 16)} closed on screen: the listing does not name it`
+        );
+        showToast(m.channel_closed_not_listed());
+      }
       if (!held.includes('conversation') && !held.includes('stored page')) continue;
       await ctx
         .deleteConversation?.(id)
@@ -1601,6 +1611,48 @@ export function useChannelWorkspaces() {
       workspacesConfirmed = false;
     }
     workspacesOwner = owner;
+  }
+
+  /**
+   * Gives a salon the reader may open a conversation row from the rail ALONE, so a tap can select
+   * it before any network listing and before MLS is up.
+   *
+   * The rail (drawn from the device's snapshot, {@link hydrateFromSnapshot}) names the salon and its
+   * title; the conversation row is what every selection keys off, and it used to exist only once a
+   * listing had answered - so a notification tap on a salon waited for the session AND a second
+   * full listing (4 s on the Mi 9T, 2026-12-09). The row built here is the one the listing builds
+   * (`buildConversationRow`, nothing but identity); the first listing of the session keeps it when it
+   * names the salon and prunes it, with the reader told, when it does not (`pruneAfterLoad`).
+   *
+   * Never replaces a row the map holds, and draws nothing for a salon the rail does not name or the
+   * viewer may not read: those stay "unknown", and the landing's refresh answers them.
+   *
+   * @returns `held` (a row already existed), `drawn`, or `not-on-rail`.
+   */
+  function drawSalonFromRail(
+    conversations: SvelteMap<string, Conversation>,
+    channelConversationId: string,
+    log: (msg: string) => void
+  ): 'held' | 'drawn' | 'not-on-rail' {
+    if (conversations.has(channelConversationId)) return 'held';
+    for (const ws of channelWorkspaces) {
+      const channel = ws.channels.find((c) => c.id === channelConversationId);
+      if (!channel) continue;
+      if (channel.hasAccess === false) break;
+      conversations.set(
+        channelConversationId,
+        buildConversationRow({
+          id: channelConversationId,
+          lifecycle: 'active',
+          identity: { contactName: channelConversationId, displayName: channel.name },
+        })
+      );
+      log(
+        `[WORKSPACE-SNAPSHOT] salon ${channelConversationId.slice(0, 16)} given its row from the rail - selectable before any listing`
+      );
+      return 'drawn';
+    }
+    return 'not-on-rail';
   }
 
   /**
@@ -3149,6 +3201,7 @@ export function useChannelWorkspaces() {
     },
     /** Draws this account's saved community list before any session or network (boot only). */
     hydrateFromSnapshot,
+    drawSalonFromRail,
     /** A sign-out: the list, its owner and every wait of the leaving account end. */
     forgetAccount,
     /** Conversation ID of the channel currently highlighted in the sidebar. */

@@ -2512,8 +2512,7 @@ alone, and listing one in the NSE's switch is a branch that cannot execute.
 the extension, [sounds](../frontend/sounds.md)): the "message" trill on an MLS alert (a `mentions`
 frame stays soundless and the extension sets the "mention" trill once it reads a mention); on an
 internal alert, the trill of the Android channel the same push lands on - a salon message "mention"
-or "message" by the per-recipient `mentioned`, a message reaction "reaction", and posts, comments and
-forms the system default (`canari_social`, `canari_forms`). `frontend/src/lib/mobile/channelPushFields.test.ts` pins both directions across the
+or "message" by the per-recipient `mentioned`, a message reaction "reaction", and comments "comment", forms "confirm", and every other social kind (posts, likes, followers, the agenda, a live, a win) NO sound: the key is omitted, as Android's silent `canari_social` (owner, 2026-12-09). `frontend/src/lib/mobile/channelPushFields.test.ts` pins both directions across the
 seam.
 
 **Client config & build:** the Firebase client config files are gitignored and injected by CI
