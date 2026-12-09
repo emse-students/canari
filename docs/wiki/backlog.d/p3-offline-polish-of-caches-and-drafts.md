@@ -1,6 +1,8 @@
 ## P3 - offline polish: composer images, comment media, the forms builder's reconnect trigger, the reels and the leaderboard caches (2026-11-30)
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 15, 20, 24, 32, 52). Small,
 and none loses what a member typed: the post composer's images before "Publier" are not in its draft

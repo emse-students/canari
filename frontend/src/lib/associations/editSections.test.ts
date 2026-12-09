@@ -20,6 +20,7 @@ import {
   entityBase,
   kindHasBlock,
   kindHasSection,
+  refusedSectionTarget,
   kindOffersFlag,
   permissionMaskFor,
   editRights,
@@ -237,6 +238,31 @@ describe('which sections a reader may open', () => {
     expect(visibleEditSections(plain, LIST_EDIT_SECTIONS)).toEqual(['profile']);
     // A list's audience stays the BDE's: no block of its profile.
     expect(kindHasBlock('list', 'audience')).toBe(false);
+  });
+
+  it('moves a payout-only member off the refused shop (the legacy payments link) to collection', () => {
+    const payoutOnly = editRights(
+      withFlags(AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT),
+      'association'
+    );
+    expect(mayOpenEditSection('shop', payoutOnly)).toBe(false);
+    expect(refusedSectionTarget('association', 'shop', payoutOnly)).toBe('collection');
+    // A products holder opens the shop itself; a reader with neither right lands on the hub.
+    const products = editRights(
+      withFlags(AssociationPermissionFlag.MANAGE_PRODUCTS),
+      'association'
+    );
+    expect(refusedSectionTarget('association', 'shop', products)).toBeNull();
+    expect(refusedSectionTarget('association', 'shop', editRights(none, 'association'))).toBeNull();
+    // Only the shop has a successor; a list holds no payout account.
+    expect(refusedSectionTarget('association', 'sales', payoutOnly)).toBeNull();
+    expect(
+      refusedSectionTarget(
+        'list',
+        'shop',
+        editRights(withFlags(AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT), 'list')
+      )
+    ).toBeNull();
   });
 
   it("opens a list's money sections on its shop right, and never holds its bank account", () => {

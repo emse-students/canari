@@ -56,7 +56,8 @@ export const EDIT_SECTIONS: readonly EditSection[] = [
  * The URL segments of the 13-section hub and where each now lives (owner, 2026-12-09). Old
  * notifications, bookmarks and the forms' return flow still carry them, so every one REDIRECTS
  * (`resolveEditSection`). `payments` held two things, the shop and the Lydia account: it lands on
- * `shop` (the boutique was its page); the Lydia account is a block of `collection`. `audience`
+ * `shop` (the boutique was its page) and a reader without the shop right is moved on to
+ * `collection` (`refusedSectionTarget`), where the Lydia account is a block. `audience`
  * became a block of `profile`; `delegation` merged with the Lydia account in `collection`.
  * `partnerships` kept its key and is not listed.
  */
@@ -255,6 +256,30 @@ export function mayOpenEditSection(section: EditSection, rights: EditRights): bo
     case 'archive':
       return rights.archive;
   }
+}
+
+/**
+ * Where a reader goes when the section named in the URL is refused: the section that now holds what
+ * they could do, else `null` (the hub). The legacy `payments` link lands on `shop`, but a payout-only
+ * member (`MANAGE_PAYOUT_ACCOUNT` without `MANAGE_PRODUCTS`) holds no shop: their Lydia account is a
+ * block of `collection`. The rights are known only after the roster loads, so the loaders cannot
+ * decide this; both edit pages ask this ONE function from their refusal guard instead of each
+ * issuing a second redirect of its own.
+ */
+export function refusedSectionTarget(
+  kind: Association['type'],
+  section: EditSection,
+  rights: EditRights
+): EditSection | null {
+  if (
+    section === 'shop' &&
+    !mayOpenEditSection('shop', rights) &&
+    kindHasSection(kind, 'collection') &&
+    mayOpenEditSection('collection', rights)
+  ) {
+    return 'collection';
+  }
+  return null;
 }
 
 /**

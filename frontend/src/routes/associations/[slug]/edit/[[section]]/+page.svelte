@@ -32,6 +32,7 @@
     mayOpenEditBlock,
     mayOpenEditSection,
     parseEditSection,
+    refusedSectionTarget,
     type EditSection,
   } from '$lib/associations/editSections';
   import AssociationDocumentManager from '$lib/components/associations/AssociationDocumentManager.svelte';
@@ -201,8 +202,9 @@
   $effect(() => {
     if (loading || !asso || !editSection || !mayEnterArea) return;
     if (!kindHasSection(asso.type, editSection) || !mayOpenEditSection(editSection, rights)) {
-      console.warn('[associations/edit] section refused, back to the hub', editSection);
-      void goto(resolve(internalPath(editSectionHref(slug))), { replace: true });
+      const target = refusedSectionTarget(asso.type, editSection, rights);
+      console.warn('[associations/edit] section refused, moving on', editSection, target ?? 'hub');
+      void goto(resolve(internalPath(editSectionHref(slug, target))), { replace: true });
     }
   });
 

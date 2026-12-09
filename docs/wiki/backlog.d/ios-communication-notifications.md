@@ -1,6 +1,6 @@
 ## P2 - Reading owed - iPhone message banners as communication notifications: one iPhone reading owed, the sign-out row (2026-11-21)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

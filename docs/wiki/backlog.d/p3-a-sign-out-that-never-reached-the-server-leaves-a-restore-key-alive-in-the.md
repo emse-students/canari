@@ -1,6 +1,8 @@
 ## P3 - a sign-out that never reached the server leaves a restore key alive in the Google backup
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _Opened 2026-11-13._
 

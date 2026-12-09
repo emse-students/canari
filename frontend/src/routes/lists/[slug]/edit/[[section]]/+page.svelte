@@ -46,6 +46,7 @@
     mayOpenEditBlock,
     mayOpenEditSection,
     parseEditSection,
+    refusedSectionTarget,
     type EditSection,
   } from '$lib/associations/editSections';
   import { wordingFor } from '$lib/associations/kindWording';
@@ -142,8 +143,11 @@
   $effect(() => {
     if (loading || !list || !editSection || !mayEnterArea) return;
     if (!kindHasSection('list', editSection) || !mayOpenEditSection(editSection, rights)) {
-      console.warn('[lists/edit] section refused, back to the hub', editSection);
-      void goto(resolve(internalPath(editSectionHref(slug, null, '/lists'))), { replace: true });
+      const target = refusedSectionTarget('list', editSection, rights);
+      console.warn('[lists/edit] section refused, moving on', editSection, target ?? 'hub');
+      void goto(resolve(internalPath(editSectionHref(slug, target, '/lists'))), {
+        replace: true,
+      });
     }
   });
 

@@ -298,10 +298,7 @@ Mi 9T and the iPhone 12.
 
 ## What's new in 1.10.0
 
-The what's-new (`guides/whatsNew1100.ts`), replacing 1.9.2's, saying what `store/whats-new.txt` says and no more.
-It is ONE id, `whats-new-1-10-0`, `news: true`, a centred "Aussi dans cette version" summary on `/posts`
-(seven new sounds, renamed groups named in native notifications, offline reaction, vote, agenda and profile,
-the server-paged admin people list, the one-line notifications card). Pinned in `guides/whatsNew1100.test.ts`.
+The what's-new (`guides/whatsNew1100.ts`), replacing 1.9.2's. **THE RULE (owner, 2026-12-09, [decisions](../decisions/owner-decisions-of-2026-12-09.md)): AT MOST 3 items, each ONE short line (icon + sentence, 60 characters at most in French and English), only what the member can see or do that is new - no fix, nothing technical.** A step carries `items: { icon, text }[]` (not a `body` paragraph), drawn by `GuideOverlay` as a compact list. A version with no real novelty declares `NO_NEWS_FOR = '<version>'` in `guides/index.ts` and shows nothing. `guideNews.test.ts` fails on more than 3 items, an over-long message, a paragraph key, or a stale id. 1.10.0 is ONE id, `whats-new-1-10-0`: mark everything read, simpler mail reply, new sounds. `store/whats-new.txt` may list visible fixes too and need not equal it. Pinned in `guides/whatsNew1100.test.ts`.
 The retirement rule below holds: 1.9.2's id stays on the allowlist for old clients.
 
 ## What's new in 1.9.2

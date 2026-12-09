@@ -1,6 +1,8 @@
 ## P3 - Three Welcome paths still end in a conversation row or skip a key-group step (2026-10-25)
 
-target: 1.9.2
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 What wrote and then probed a key group's conversation row is fixed
 ([channel-encryption](../protocols/channel-encryption.md#a-key-groups-welcome-wrote-a-conversation-row-and-discovery-asked-its-roster---fixed-2026-10-25)).
