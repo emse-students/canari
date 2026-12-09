@@ -7740,6 +7740,7 @@
   "mail_date_yesterday": "Hier",
   "mail_sender_me": "moi",
   "mail_sender_unknown": "Expéditeur inconnu",
+  "mail_senders_more": "+{count}",
   "mail_no_subject": "(sans objet)",
   "mail_signin_title": "Mail de l'école",
   "mail_signin_address_label": "Adresse mail",
