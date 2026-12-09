@@ -1,6 +1,8 @@
 ## The mail eligibility readings, owed once lot 1 and its claim ship: real MiConnect sign-ins and the "Activer le mail" button (lead, 2026-11-28)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 **Not a `Reading owed` entry yet, on purpose**: a reading targets the earliest version, and none of
 this can be read before lot 1 merges and the stable that applies its blueprint ships - both planned

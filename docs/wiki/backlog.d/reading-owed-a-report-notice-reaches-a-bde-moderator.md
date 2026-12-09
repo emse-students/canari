@@ -1,6 +1,6 @@
 ## Reading owed - a report's notice reaches its scope's and its community's moderators, by bell and push, and clears for all (2026-12-01)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

@@ -1,6 +1,8 @@
 ## P3 - the app shows no note saying the legal texts are French only
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 **Decided by the owner, 2026-12-06** ([open-questions](../open-questions.md#whether-the-three-legal-documents-should-be-localized-at-all---decided-owner-2026-12-06)): the terms of use, the privacy policy and the child-safety standards stay French only, and the French text alone governs.
 

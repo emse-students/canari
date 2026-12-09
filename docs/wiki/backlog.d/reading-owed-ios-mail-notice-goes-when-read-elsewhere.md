@@ -1,6 +1,6 @@
 ## Reading owed - an iPhone school-mail notice goes when the mail is read elsewhere (2026-12-05)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
