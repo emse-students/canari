@@ -71,6 +71,11 @@ export const ACCOUNT_KEY = {
   addLockMarkers: (userId: string) => `mls_add_lock_markers:v1:${userId}`,
   /** `calendar/agendaSpaceFilter.ts`: the space the account last narrowed its agenda view to. */
   agendaSpaceFilter: (userId: string) => `canari_agenda_space_filter:v1:${userId}`,
+  /**
+   * `search/recentSearches.ts`: the words the account last searched on this device - a JSON array,
+   * newest first. Never sent anywhere (charter principle 1).
+   */
+  recentSearches: (userId: string) => `canari_recent_searches:v1:${userId}`,
   /** `postComposerDraft.ts`: the account's unsent post (its text and choices, never its media). */
   postComposerDraft: (userId: string) => `canari_post_composer_draft:${userId}`,
   /** `postCommentDraft.ts`: the account's unsent comment on one post. */
@@ -415,6 +420,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.unopenableHidden(userId),
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
+    ACCOUNT_KEY.recentSearches(userId),
     ACCOUNT_KEY.postComposerDraft(userId),
     ACCOUNT_KEY.workspaceSnapshot(userId),
     ACCOUNT_KEY.notificationPreferences(userId),

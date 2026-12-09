@@ -23,7 +23,7 @@ full-screen page with a back arrow, as Instagram's.
   (`SEARCH_PLACE` in `navigation/places.ts`, read by `isFullScreenPlace`): the root layout draws no
   header, bar or sidebar there, so the keyboard resizing the webview changes nothing above the field
   (the old jump came from the layout's `!isKeyboardOpen` chrome hiding). The page pads the safe area
-  itself and its sticky header holds the shared `SearchRow` (back arrow + field) and the chips.
+  itself and its header (a fixed row of the page's column, NOT sticky) holds the shared `SearchRow` (back arrow + field) and the chips.
   The field takes the focus as the page opens (`SearchRow focusOnOpen`).
 - **Back** is the app's standard arrow (`data-back-link`, href `/posts`), decided by
   `backLinkTaken`: it walks history when the reader came from the feed, which puts the feed back at its
@@ -46,6 +46,36 @@ full-screen page with a back arrow, as Instagram's.
   Communautes keeps no row. A per-tab copy is a defect (`SearchRow.svelte.test.ts` holds the link and the
   input to the same box).
 - **On a desktop, the chat sidebar's header has the Discussions row** ([below](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)).
+
+
+**ONE FIXED LAYOUT (owner, 2026-12-09, Android, keyboard open).** The shell's scroll wrapper is
+`overflow-hidden` on a full-screen place, so the page used to be a `PageContainer` taller than the
+screen and CLIPPED (the results cut mid-row, unreachable), and focusing the field scrolled the wrapper
+itself, sliding the header under the status bar. The page is now a column exactly as tall as the screen
+(`[data-search-page]` > `[data-search-layout]`, `h-full`): the header is its first row (outside the
+scroller, safe-area top padded) and the results are the ONE scroller (`[data-search-scroll]`,
+`flex-1 min-h-0 overflow-y-auto`), padded at the foot by `--keyboard-layout-inset-bottom` (the Android
+WebView is covered, not resized; on iOS and the web the shell shrinks and the term is 0) plus the
+bottom safe area. `search/page.svelte.test.ts` pins it: header outside the scroller, one vertical
+scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPhone).
+
+## The page before anything is typed (owner, 2026-12-09)
+
+Empty until one types, and it shows only what comes from the member
+([decisions](../decisions/owner-decisions-of-2026-12-09.md), charter principles 1 and 3):
+
+- **Recent searches**, up to 8, newest first, deduplicated case-insensitively, each with a cross and a
+  "Tout effacer". Stored ON THE DEVICE, per account (`search/recentSearches.ts`, key
+  `ACCOUNT_KEY.recentSearches`, so logout and the account wipe erase it); never sent to the server. A
+  search is recorded when it is submitted (Enter, a tapped recent, `?q=`) or a result is opened, not on a
+  keystroke. A tap runs it. No recent search = the section is absent, with no prose.
+- **Type shortcuts**: the chip row of the results (`Tout` and one per section: Personnes, Discussions,
+  Communautes, Associations, Posts, Commentaires, Evenements, Salles, Formulaires, Reglages) is drawn
+  from the start. A tap scopes the search (the existing `setFocus`) and hands over the field; typing then
+  asks only that section.
+- **Nothing pushed**: no trend, no popular or suggested content.
+
+Tests: `search/recentSearches.test.ts`, `components/search/UniversalSearch.recents.svelte.test.ts`.
 
 ## The sections, their sources, and their ranking
 

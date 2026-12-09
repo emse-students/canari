@@ -37,5 +37,12 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    visible. Always off in the background, and under the Bruitages setting.
 6. **Silent, kept so:** a followed live starting, a Minesweeper win, likes, new posts, followers, the
    agenda.
+7. **The search page is empty until one types, then shows only the member's own.** Before typing:
+   the member's last searches (up to 8, newest first, on the device only, per account, a cross each
+   and "Tout effacer"; recorded on submit or on opening a result, never sent to the server) and the
+   type shortcuts (a chip per section the search has, a tap scopes it). No trend, no popular or
+   suggested content. Principle 1 (a search is the member's own), principle 3 (attention is not for
+   sale). Same day, the page became one fixed layout (pinned header, one scroller down to the
+   keyboard) after a phone reading.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
