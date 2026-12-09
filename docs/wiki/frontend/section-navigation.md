@@ -182,6 +182,8 @@ Owner report: opening a person in the admin showed several stacked bars. Measure
 
 ## The Menu and the desktop rail (owner, 2026-12-09)
 
+Decisions: [the rail](../decisions/2026-12-09/the-desktop-rail-is-the-phone-places-plus-notifications-and-agenda.md) and [the Menu grid](../decisions/2026-12-09/the-menu-page-is-a-grid-of-icons-in-two-headed-groups.md).
+
 A reorganisation of the place list the owner decided, on a closed chantier: nothing else is reopened.
 **The desktop rail** is the phone's places plus Notifications and Agenda: Feed, Communities, Chats, Mail
 (gated), Notifications, Agenda, then the Menu, with Settings pinned at the bottom. Forms, Bookings and
@@ -194,7 +196,7 @@ are other dashboards and keep their name. **The Menu page** (`dashboardSections.
 two headed GRID groups, **Vie du campus** (Agenda, Associations, Listes, Institutions, Annuaire) and
 **Services** (Boutique, Formulaires, Reservations, Jeux), `SectionGrid.svelte` (icon above a label, 3
 columns on a phone, 4 from `sm`, 5 from `lg`, the card radius and tokens). Notifications is no longer an
-entry (the bell is it; the Menu page no longer loads `postNotifStore`). The managed groups ("Ce que je
+entry (the bell is it; the Menu page no longer loads `postNotifStore`: the rail and the phone bell share ONE poll, `notifications/unreadPoll.ts`, because both bars are mounted in the same page and only CSS hides one). The managed groups ("Ce que je
 gere"), Administration, Documents and Compte keep their rows and probe gating: the managed rows stay
 ROWS because they carry an organisation's name and role, which a tile cannot hold. Tested in
 `bottomNavNames.test.ts` (desktop set and order, mobile set unchanged), `dashboardSections.test.ts` and

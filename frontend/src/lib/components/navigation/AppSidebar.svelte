@@ -16,8 +16,7 @@
   import { page } from '$app/state';
   import { fade } from 'svelte/transition';
   import { onMount } from 'svelte';
-  import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
-  import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
+  import { acquireUnreadPoll } from '$lib/notifications/unreadPoll';
 
   const pathname = $derived(page.url.pathname);
   // Shop, forms and bookings live in the Menu: they are not rail places, so the Menu is lit there.
@@ -56,10 +55,9 @@
   });
 
   // The rail's Notifications badge reads this store and no other desktop surface loads it (the phone
-  // bell does its own): the Menu page used to, and no longer carries Notifications.
+  // bell shares it, `acquireUnreadPoll`: ONE interval for both): the Menu page used to load it.
   onMount(() => {
-    void postNotifStore.load();
-    return createPausableInterval(() => void postNotifStore.load(), 60_000);
+    return acquireUnreadPoll();
   });
 
   // The Mail place is drawn while its gate is open (D10, D12), like the bottom bar's tab.
