@@ -81,13 +81,13 @@
 
   const label = (key: MinesweeperProfileMetric['key']) => {
     const names = {
-      medianGapMs: m.minesweeper_profile_metric_medianGapMs(),
-      p95GapMs: m.minesweeper_profile_metric_p95GapMs(),
-      longShare: m.minesweeper_profile_metric_longShare(),
-      fastShare: m.minesweeper_profile_metric_fastShare(),
-      peakRate: m.minesweeper_profile_metric_peakRate(),
-      travelRho: m.minesweeper_profile_metric_travelRho(),
-      gapTail: m.minesweeper_profile_metric_gapTail(),
+      medianGapMs: m.minesweeper_profile_metric_median_gap_ms(),
+      p95GapMs: m.minesweeper_profile_metric_p95_gap_ms(),
+      longShare: m.minesweeper_profile_metric_long_share(),
+      fastShare: m.minesweeper_profile_metric_fast_share(),
+      peakRate: m.minesweeper_profile_metric_peak_rate(),
+      travelRho: m.minesweeper_profile_metric_travel_rho(),
+      gapTail: m.minesweeper_profile_metric_gap_tail(),
     };
     return names[key];
   };
