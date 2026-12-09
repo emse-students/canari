@@ -7912,7 +7912,6 @@
   "mail_attachment_download": "Télécharger {name}",
   "mail_reply": "Répondre",
   "mail_reply_all": "Répondre à tous",
-  "mail_reply_all_short": "À tous",
   "mail_attachment_unnamed": "piece-jointe",
   "mail_forward": "Transférer",
   "mail_recipient_remove": "Retirer {name}",
@@ -7931,6 +7930,8 @@
   "mail_compose_subject": "Objet",
   "mail_compose_body": "Message",
   "mail_compose_body_placeholder": "Écris ton message",
+  "mail_compose_quote_show": "Afficher le message cité",
+  "mail_compose_quote_hide": "Masquer le message cité",
   "mail_compose_remove_attachment": "Retirer {name}",
   "mail_compose_uploading": "Envoi…",
   "mail_compose_forwarded_parts": [

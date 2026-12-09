@@ -39,3 +39,12 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
+7. **Mail composer quote (owner, 2026-12-09).** The quoted original is collapsed behind a small
+   "..." pill under the reader's text (Gmail style); a tap expands it with a left rule and no
+   chevrons shown. The field holds only what the reader writes; the sent text is unchanged
+   ([mail-client](../mail-client.md#the-design-pass-2026-12-08)).
+8. **Mail reader actions (owner, 2026-12-09).** Reply, Reply all and Forward sit at the top of each
+   message beside the date, ICONS ONLY with a tooltip and an aria-label, matching the star, archive
+   and trash icons; none under the message.
+9. **Same three icons on phones (owner, 2026-12-09).** Normal touch targets, one logic on every
+   screen.
