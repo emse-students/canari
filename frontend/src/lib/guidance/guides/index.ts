@@ -15,6 +15,13 @@ import { whatsNew1100 } from './whatsNew1100';
 import { welcomeTour } from './welcomeTour';
 
 /**
+ * The base version (`1.10.1`) that deliberately ships NO what's-new, or `null` while one is
+ * declared. A version with no visible novelty shows nothing (owner, 2026-12-09); `guideNews.test.ts`
+ * accepts exactly one of the two for the app's version, so a stale news id is still caught.
+ */
+export const NO_NEWS_FOR: string | null = null;
+
+/**
  * EVERY FIRST-TIME HELP THE APP DECLARES, IN PRIORITY ORDER: when several apply to a route and none
  * is seen, the first one starts, and the next waits for the next quiet moment. A new help is a file
  * beside this one and a line here (docs/wiki/frontend/guided-help.md#declaring-a-help). The tour is
