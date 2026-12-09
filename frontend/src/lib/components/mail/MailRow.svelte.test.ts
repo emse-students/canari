@@ -219,3 +219,30 @@ describe('MailRow is a Discussions row', () => {
     expect(line2.lastElementChild!.className).toContain('text-text-muted');
   });
 });
+
+describe('MailRow avatar selection affordance', () => {
+  const check = (t: HTMLElement) => t.querySelector<HTMLElement>('[data-mail-row-check]')!;
+  const photo = (t: HTMLElement) =>
+    t.querySelector<HTMLElement>('[data-mail-row-avatar] .rounded-full')!;
+
+  it('idle: the photo is full and the check shows only on desktop hover, faint', () => {
+    const t = renderRow(false);
+    expect(photo(t).className).not.toMatch(/(^|\s)opacity-(50|60)(\s|$)/);
+    expect(photo(t).className).toContain('md:group-hover:opacity-60');
+    expect(check(t).className).toContain('opacity-0');
+    expect(check(t).className).toContain('md:group-hover:opacity-60');
+  });
+
+  it('selection mode: every row shows the faint check', () => {
+    const t = renderRow(false, { selecting: true });
+    expect(check(t).className).toMatch(/(^|\s)opacity-60(\s|$)/);
+    expect(photo(t).className).toMatch(/(^|\s)opacity-60(\s|$)/);
+  });
+
+  it('selected: the photo stays, faded, under a full-opacity check', () => {
+    const t = renderRow(false, { selected: true, selecting: true });
+    expect(photo(t)).toBeTruthy();
+    expect(photo(t).className).toMatch(/(^|\s)opacity-50(\s|$)/);
+    expect(check(t).className).toMatch(/(^|\s)opacity-100(\s|$)/);
+  });
+});

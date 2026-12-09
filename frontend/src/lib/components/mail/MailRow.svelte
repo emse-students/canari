@@ -132,28 +132,30 @@
       onmousedown={keepTextUnselected}
       data-mail-row-avatar
     >
-      {#if selected}
+      <!-- The photo stays; selecting fades it and draws a check over it (owner, 2026-12-09). -->
+      <span class="relative block">
+        <MailSenderAvatar
+          address={firstSender?.address ?? null}
+          name={firstSenderName}
+          seed={conversation.id}
+          class="h-14 w-14 rounded-full text-lg transition-opacity {selected
+            ? 'opacity-50'
+            : selecting
+              ? 'opacity-60'
+              : 'md:group-hover:opacity-60'}"
+        />
         <span
-          class="bg-accent text-on-accent flex h-11 w-11 items-center justify-center rounded-full"
+          class="text-text-main pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity {selected
+            ? 'opacity-100'
+            : selecting
+              ? 'opacity-60'
+              : 'opacity-0 md:group-hover:opacity-60'}"
+          aria-hidden="true"
+          data-mail-row-check
         >
-          <Check size={22} strokeWidth={3} aria-hidden="true" />
+          <Check size={28} strokeWidth={3} />
         </span>
-      {:else}
-        <span class="relative block">
-          <MailSenderAvatar
-            address={firstSender?.address ?? null}
-            name={firstSenderName}
-            seed={conversation.id}
-            class="h-14 w-14 rounded-full text-lg"
-          />
-          <!-- Desktop: the circle that says "this selects" appears over the avatar on hover. -->
-          <span
-            class="border-cn-border bg-cn-surface absolute inset-0 hidden rounded-full border-2 md:group-hover:block"
-            aria-hidden="true"
-            data-mail-row-check
-          ></span>
-        </span>
-      {/if}
+      </span>
     </Button>
     <Button
       variant="bare"

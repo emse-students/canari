@@ -77,3 +77,8 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     pieces, ONE token (`--chat-side-inset`, `ChatHeader` and `ChatComposer`, guarded in
     `chatChromeBarsGlass.test.ts`). The composer's bottom margin is unchanged.
 
+12. **A mail row's photo stays when it is hovered or selected** (owner, 2026-12-09, *"l'image
+    disparait"*): on desktop hover the photo goes to reduced opacity and a check appears over it,
+    also reduced, inviting the click; selected, the photo stays at reduced opacity under a
+    full-opacity check; with a selection active every row shows the faint check. Touch is
+    unchanged (long press). Opacity utilities only (`MailRow`, guarded in `MailRow.svelte.test.ts`).
