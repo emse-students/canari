@@ -1,9 +1,10 @@
-import type { ChatMessage } from '$lib/types';
+import type { ChatMessage, MessageReaction } from '$lib/types';
 import { parseEnvelope } from '$lib/envelope';
 import { isReelMessage } from '$lib/reels/chatReel';
 import type { MediaRef } from '$lib/media';
 import { isMediaBatch } from '$lib/mediaBatch';
 import { isMessageGroupRow, type MessageGroup } from '$lib/utils/messageGrouping';
+import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
 import { Log } from '$lib/utils/Log';
 
@@ -45,6 +46,43 @@ export function stackableMedia(message: ChatMessage): (MediaRef & { batchId: str
   return media as MediaRef & { batchId: string };
 }
 
+/** The key two rows share when they belong to one run (same sender, same send), or '' for no run. */
+function runKey(message: ChatMessage, media: { batchId: string }): string {
+  return `${message.senderId}\u0000${media.batchId}`;
+}
+
+/** The run key of one row of the thread, or '' when it cannot be part of a stack. */
+function runKeyOf(group: MessageGroup): string {
+  if (!isMessageGroupRow(group)) return '';
+  const media = stackableMedia(group.message);
+  return media ? runKey(group.message, media) : '';
+}
+
+/**
+ * The slice `[start, end)` of `groups`, widened at both ends so it never cuts a run of one send.
+ *
+ * Grouping must not depend on where a render window happens to end: a window starting on the second
+ * photo of a send would make THAT photo the lead (a new row key, a new reaction target), and one
+ * ending on the third of four would draw a smaller stack. The window grows to the run's own first and
+ * last row instead, so `collapseMediaBatches` on the result sees every run whole.
+ */
+export function sliceAlignedToBatchRuns(
+  groups: readonly MessageGroup[],
+  start: number,
+  end: number
+): MessageGroup[] {
+  let from = Math.max(0, Math.min(start, groups.length));
+  let to = Math.max(from, Math.min(end, groups.length));
+  const startKey = from < groups.length ? runKeyOf(groups[from]) : '';
+  while (startKey && from > 0 && runKeyOf(groups[from - 1]) === startKey) from -= 1;
+  const endKey = to > 0 ? runKeyOf(groups[to - 1]) : '';
+  while (endKey && to < groups.length && runKeyOf(groups[to]) === endKey) to += 1;
+  if (from !== start || to !== end) {
+    Log.d('mediaBatch', `window [${start},${end}) widened to [${from},${to}) to keep a send whole`);
+  }
+  return groups.slice(from, to);
+}
+
 /**
  * Collapses each RUN of consecutive messages of one send into a single stack.
  *
@@ -76,7 +114,7 @@ export function collapseMediaBatches(groups: readonly MessageGroup[]): Collapsed
       continue;
     }
     const media = stackableMedia(group.message);
-    const key = media ? `${group.message.senderId}\u0000${media.batchId}` : '';
+    const key = media ? runKey(group.message, media) : '';
     if (media && open && key === openKey) {
       open.members.push({ message: group.message, media });
       continue;
@@ -114,4 +152,54 @@ export function stackInFlight(stack: MediaBatchStack): boolean {
     ({ message, media }) =>
       message.status === 'pending' || message.status === 'sending' || media.mediaId === ''
   );
+}
+
+/**
+ * What the pill shows: the larger of the members drawn and the count the sender declared, so a send
+ * of four still reads "4" while a member has not arrived yet (or after one was deleted on its own).
+ */
+export function stackCount(stack: MediaBatchStack): number {
+  return Math.max(stack.members.length, stack.members[0]?.media.batchCount ?? 0);
+}
+
+/**
+ * The reactions the stack shows: EVERY member's, merged pair by pair (last write wins), so a reaction
+ * an older client put on any one photo stays visible under the stack. New reactions go to the lead.
+ */
+export function stackReactions(
+  stack: MediaBatchStack,
+  reactionsOf: (messageId: string) => MessageReaction[] | undefined
+): MessageReaction[] {
+  let merged: MessageReaction[] = [];
+  for (const { message } of stack.members) {
+    const next = mergeReactions(merged, reactionsOf(message.id) ?? []);
+    if (next) merged = next;
+  }
+  return merged;
+}
+
+/**
+ * Deletes a whole send: ONE deletion per member, in thread order, through the caller's ordinary
+ * delete (`deleteOne`), so no photo is left to re-stack under a new lead. Neither the server nor MLS
+ * has a batch deletion, so this is the one deterministic loop; every member is logged, and a member
+ * whose deletion throws is logged and does not stop the others (a retry of the rest is the user's).
+ *
+ * @returns the ids it tried, in order.
+ */
+export function deleteStackMembers(
+  stack: MediaBatchStack,
+  deleteOne: (messageId: string) => void
+): string[] {
+  Log.d('mediaBatch', `delete stack ${stack.leadId.slice(0, 8)}: ${stack.members.length} members`);
+  const tried: string[] = [];
+  for (const { message } of stack.members) {
+    tried.push(message.id);
+    Log.d('mediaBatch', `delete stack member ${message.id.slice(0, 8)}`);
+    try {
+      deleteOne(message.id);
+    } catch (error) {
+      Log.w('mediaBatch', `stack member ${message.id.slice(0, 8)} delete threw, going on`, error);
+    }
+  }
+  return tried;
 }

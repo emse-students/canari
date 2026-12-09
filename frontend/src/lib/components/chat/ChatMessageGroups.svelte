@@ -7,7 +7,7 @@
   import { profileHref } from '$lib/utils/users/profileHref';
   import MessageBubble from '../messages/MessageBubble.svelte';
   import SeenByHeads from '../messages/SeenByHeads.svelte';
-  import type { ChatMessage, ReadWatermarks } from '$lib/types';
+  import type { ChatMessage, MessageReaction, ReadWatermarks } from '$lib/types';
   import { readersOf } from '$lib/utils/chat/readState';
   import { messageDate, messageTime } from '$lib/utils/chat/messageOrder';
   import {
@@ -30,7 +30,12 @@
   import { quotedIdOf, quotedVisualMedia } from '$lib/utils/chat/quotedMedia';
   import { textWaitOf } from '$lib/utils/chat/uploadProgress.svelte';
   import { activeReactions } from '$lib/utils/chat/messageReactions';
-  import { collapseMediaBatches } from '$lib/utils/chat/mediaBatchGrouping';
+  import {
+    collapseMediaBatches,
+    deleteStackMembers,
+    stackReactions,
+    type MediaBatchStack,
+  } from '$lib/utils/chat/mediaBatchGrouping';
 
   interface Props {
     /** Slice of message groups currently rendered in the DOM. */
@@ -196,11 +201,27 @@
     return [...new Set(ids.flatMap((id) => seenBy?.get(id) ?? []))];
   };
 
-  /** What the viewer's user already put on a stack member: highlights the full-screen reaction bar. */
-  const reactedByMe = (messageId: string): string[] =>
-    activeReactions(messageReactions?.get(messageId) ?? [])
+  /** The emojis the reader already put on a send (any member): highlights the viewer's reaction bar. */
+  const reactedByMe = (reactions: MessageReaction[]): string[] =>
+    activeReactions(reactions)
       .filter((r) => r.userId === currentUserId)
       .map((r) => r.emoji);
+
+  /**
+   * The delete a row offers. A send behaves like ONE message (owner, 2026-12-09), so deleting the
+   * stack deletes EVERY member, once each through the ordinary delete path, in thread order: no
+   * member is left to re-stack under a new lead. Offered only when no member still awaits its server
+   * id (a delete cannot name it yet), exactly as for a single message.
+   */
+  function deleteHandlerFor(
+    msg: ChatMessage,
+    stack: MediaBatchStack | undefined
+  ): ((messageId: string) => void) | undefined {
+    if (!onDelete) return undefined;
+    if (!stack) return msg.awaitingServerId ? undefined : onDelete;
+    if (stack.members.some(({ message }) => message.awaitingServerId)) return undefined;
+    return () => deleteStackMembers(stack, onDelete);
+  }
 
   const pinnedSet = $derived(new Set(pinnedIds));
 
@@ -253,7 +274,7 @@
 <!-- NO TRAILING SPACE HERE: the clearance above the composer belongs to the thread's LAST row, which
      is the typing indicator's permanent wrapper in ChatArea, not this block (chatTypingBubble.test). -->
 <div class="flex flex-col gap-1">
-  {#each rows as group, index (group?.type === 'message' ? (group.message?.renderKey ?? group.message?.id) : `${group?.type ?? ''}-${index}`)}
+  {#each rows as group, index (group?.type === 'message' ? (collapsed.stacks.get(group.message?.id) ? `batch-${collapsed.stacks.get(group.message.id)?.members[0]?.media.batchId}` : (group.message?.renderKey ?? group.message?.id)) : `${group?.type ?? ''}-${index}`)}
     <!-- Svelte 5 teardown race: group can be null when the {#key} parent destroys this component
          while the {#each} key expression is still being evaluated. All accesses use ?. -->
     <!-- Date and hour separators: ONE plain muted style, as Messenger draws them (design audit Q6). -->
@@ -275,7 +296,10 @@
       <!-- Message -->
     {:else if group?.type === 'message' && group.message}
       {@const msg = group.message}
-      {@const reactions = messageReactions?.get(msg.id) || []}
+      {@const stack = collapsed.stacks.get(msg.id)}
+      {@const reactions = stack
+        ? stackReactions(stack, (id) => messageReactions?.get(id))
+        : messageReactions?.get(msg.id) || []}
       {@const prevGroup = index > 0 ? rows[index - 1] : null}
       {@const prevMsg = prevGroup?.type === 'message' ? prevGroup.message : null}
       {@const nextGroup = index < rows.length - 1 ? rows[index + 1] : null}
@@ -398,7 +422,7 @@
               isLastOwn={msg.id === rowIdOf(lastOwnMessageId)}
               isReadReceiptAnchor={msg.id === rowIdOf(lastReadOwnMessageId)}
               mediaStack={collapsed.stacks.get(msg.id)}
-              stackReactedBy={reactedByMe}
+              stackMine={stack ? reactedByMe(reactions) : undefined}
               isEdited={msg.isEdited}
               restoredUnverified={msg.restoredUnverified}
               reelPurgedAt={msg.mediaPurgedAt}
@@ -423,7 +447,7 @@
               onReact={msg.awaitingServerId ? undefined : onReact}
               onVotePoll={msg.awaitingServerId ? undefined : onVotePoll}
               onClosePoll={msg.awaitingServerId ? undefined : onClosePoll}
-              onDelete={msg.awaitingServerId ? undefined : onDelete}
+              onDelete={deleteHandlerFor(msg, stack)}
               onDeleteReelEverywhere={msg.awaitingServerId ? undefined : onDeleteReelEverywhere}
               {canModerate}
               onBeginEdit={msg.awaitingServerId ? undefined : onBeginEdit}

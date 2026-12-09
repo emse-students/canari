@@ -1,6 +1,6 @@
 # Media batch stack - the photos of one send, drawn as one item
 
-Owner, 2026-12-09 ([decisions](../../decisions/owner-decisions-of-2026-12-09.md), items 7 and 8).
+Owner, 2026-12-09 ([decisions](../../decisions/owner-decisions-of-2026-12-09.md), items 12 and 13).
 Principle 2 of the [charter](../../../principes.md): nothing is lost, the grouping is display only.
 
 ## How a multi-media send travels (the finding)
@@ -37,14 +37,25 @@ feature.
 - **Failed (`error`, `unconfirmed`) member:** keeps its OWN bubble, so its retry and discard stay
   reachable as today; it ends the run, so the others stack around it.
 - **Deleted member:** a tombstone belongs to one message, so it keeps its own row and ends the run.
-- **Reactions, replies, forward, edit, delete, pin (owner, 2026-12-09):** a long-press on the stack
-  acts on the WHOLE batch like a single message, addressed to the first message of the send; the
-  reaction shows under the stack. In the full-screen viewer a reaction goes to the ONE photo on
-  screen (`ConversationMediaViewer`'s `onReact`). The caption and the reply quote are the first
-  message's, as they always were. Read receipts ("seen by") of any member are drawn once, under the
-  stack.
-- **Download:** the round button on every thumbnail is gone. It is in the viewer's bar and in the
-  long-press sheet and the hover menu (the lead's photo or video, once decrypted; never a reel).
+- **Reactions, replies, forward, edit, pin (owner, 2026-12-09):** a send behaves like ONE message.
+  A long-press on the stack acts on the whole batch, addressed to the lead (the first message of
+  the send). The full-screen viewer reacts to the lead too, whichever photo is on screen
+  (`onReactSend`, bound to the lead by the bubble). The stack SHOWS the aggregate of every member's
+  reactions (`stackReactions`, the same convergent merge), so a reaction an old client put on any
+  member stays visible. The caption and the reply quote are the lead's. Read receipts ("seen by")
+  of any member are drawn once, under the stack.
+- **Delete:** deleting the stack (its author, or a moderator) deletes EVERY member, so no N-1
+  photos stay re-stacked under a new lead. There is no batch deletion in the server or MLS, so it
+  is one deletion per member through the existing path, in one loop in thread order that logs per
+  member (`deleteStackMembers`); a member whose deletion throws does not stop the others. It is
+  withheld while a member still awaits its server id.
+- **Stability:** the grouping never depends on the visible slice: the render window is widened to
+  whole runs (`sliceAlignedToBatchRuns`), and the row key is the batch id, so a member arriving
+  late changes neither the key nor the reactions. The pill shows
+  `max(members seen, batch_count)` (`stackCount`).
+- **Download:** the round button on every thumbnail is gone. Per-photo download lives in the
+  viewer's bar (the photo on screen); the long-press sheet and the hover menu download the lead's
+  photo or video, once decrypted; never a reel.
 
 ## Old clients
 

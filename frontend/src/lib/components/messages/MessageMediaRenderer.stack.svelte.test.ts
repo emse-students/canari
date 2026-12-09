@@ -209,33 +209,50 @@ describe('the download left the thumbnail', () => {
 });
 
 describe('reacting inside the viewer of a stack', () => {
-  it('reacts to the ONE photo on screen, not to the whole send', () => {
+  it('reacts to the WHOLE send, whichever photo is on screen', () => {
     const { lead, stack } = stackOf(3);
-    const reacted: Array<[string, string]> = [];
+    const reacted: string[] = [];
     render({
       mediaRef: lead,
       mediaStack: stack,
-      onReactMember: (id: string, emoji: string) => reacted.push([id, emoji]),
+      onReactSend: (emoji: string) => reacted.push(emoji),
     });
     document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
     flushSync();
-    const bar = () => document.querySelector('[data-viewer-reactions]');
-    expect(bar()).not.toBeNull();
+    expect(document.querySelector('[data-viewer-reactions]')).not.toBeNull();
     document
       .querySelector<HTMLButtonElement>(`button[aria-label="${m.media_lightbox_next_aria()}"]`)!
       .click();
     flushSync();
     document.querySelector<HTMLButtonElement>('[data-viewer-reactions] button')!.click();
-    expect(reacted).toEqual([['m-1', '❤️']]);
+    // The send's handler is called without any message id: the caller binds it to the lead.
+    expect(reacted).toEqual(['❤️']);
+  });
+
+  it('highlights what the reader already put on the send', () => {
+    const { lead, stack } = stackOf(2);
+    render({ mediaRef: lead, mediaStack: stack, onReactSend: () => {}, reactedByMe: ['❤️'] });
+    document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
+    flushSync();
+    const pressed = [...document.querySelectorAll('[data-viewer-reactions] button')].filter(
+      (b) => b.getAttribute('aria-pressed') === 'true'
+    );
+    expect(pressed.map((b) => b.getAttribute('aria-label'))).toEqual(['❤️']);
   });
 
   it('a lone photo has no reaction bar in its viewer', () => {
     render({
       mediaRef: ref(0, { batchId: undefined, batchCount: undefined }),
-      onReactMember: () => {},
+      onReactSend: () => {},
     });
     document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
     flushSync();
     expect(document.querySelector('[data-viewer-reactions]')).toBeNull();
+  });
+
+  it('the pill shows the declared count while a member has not arrived', () => {
+    const { lead, stack } = stackOf(2, { batchCount: 4 });
+    render({ mediaRef: lead, mediaStack: stack });
+    expect(document.querySelector('[data-media-stack-count]')?.textContent?.trim()).toBe('4');
   });
 });

@@ -163,8 +163,8 @@
      * message's own; the other members are not rows.
      */
     mediaStack?: MediaBatchStack;
-    /** The emojis the viewer's user put on a stack member (the viewer reacts to ONE photo). */
-    stackReactedBy?: (messageId: string) => string[];
+    /** The emojis the viewer's user put on any member of the send: highlights the viewer's bar. */
+    stackMine?: string[];
     /** Called when the user triggers the forward action. */
     onForward?: (messageId: string) => void;
     /** Called when the user clicks a quoted reply to scroll to the original message. */
@@ -252,7 +252,7 @@
     onSendHistory,
     onReply,
     mediaStack,
-    stackReactedBy,
+    stackMine,
     onForward,
     onNavigateToMessage,
     onReact,
@@ -1435,8 +1435,8 @@
                 <MessageMediaRenderer
                   {mediaRef}
                   {mediaStack}
-                  onReactMember={onReact}
-                  reactedBy={stackReactedBy}
+                  onReactSend={onReact ? (emoji) => onReact!(messageId, emoji) : undefined}
+                  reactedByMe={stackMine}
                   {blobUrl}
                   failure={mediaFailure}
                   onRetry={() => (mediaAttempt += 1)}

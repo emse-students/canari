@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '$lib/types';
 import type { MediaRef } from '$lib/media';
 import { mkMediaEnvelope, serializeEnvelope } from '$lib/envelope';
 import type { MessageGroup } from '$lib/utils/messageGrouping';
 import {
   collapseMediaBatches,
+  deleteStackMembers,
+  sliceAlignedToBatchRuns,
+  stackCount,
+  stackReactions,
   stackInFlight,
   stackViewerItems,
   stackableMedia,
@@ -159,5 +163,101 @@ describe('stack helpers', () => {
       row(msg('s', {}, { mediaId: '' })),
     ]).stacks.get(first.id)!;
     expect(stackInFlight(noBlob)).toBe(true);
+  });
+});
+
+describe('runs that interleave, miss a member, or cross a window', () => {
+  it('another sender interleaved ends the run: two stacks of one send are never one', () => {
+    const [a, b] = [msg('send-1'), msg('send-1')];
+    const bob = msg('send-1', { senderId: 'bob' });
+    const c = msg('send-1');
+    const { rows, stacks } = collapseMediaBatches([row(a), row(b), row(bob), row(c)]);
+    expect(rows).toHaveLength(3);
+    expect(stacks.get(a.id)?.members).toHaveLength(2);
+    expect(stacks.has(bob.id)).toBe(false);
+    expect(stacks.has(c.id)).toBe(false);
+  });
+
+  it('a missing middle item still stacks the ones that are there, and the pill keeps the declared count', () => {
+    const [a, c] = [msg('send-1'), msg('send-1')];
+    const { stacks } = collapseMediaBatches([row(a), row(c)]);
+    const stack = stacks.get(a.id)!;
+    expect(stack.members).toHaveLength(2);
+    expect(stackCount(stack)).toBe(3);
+  });
+
+  it('the pill never shows fewer than the members drawn', () => {
+    const rowsOfSend = [
+      msg('s', {}, { batchCount: 2 }),
+      msg('s', {}, { batchCount: 2 }),
+      msg('s', {}, { batchCount: 2 }),
+    ];
+    const { stacks } = collapseMediaBatches(rowsOfSend.map(row));
+    expect(stackCount(stacks.get(rowsOfSend[0].id)!)).toBe(3);
+  });
+
+  it('a window boundary never cuts a run: it widens to the send, so the lead is the real first', () => {
+    const all = [msg('send-1'), msg('send-1'), msg('send-1'), msg('send-1')].map(row);
+    // Starts on the 2nd photo and ends on the 3rd: both ends are inside the run.
+    const slice = sliceAlignedToBatchRuns(all, 1, 3);
+    expect(slice).toHaveLength(4);
+    const { stacks } = collapseMediaBatches(slice);
+    const lead = all[0].type === 'message' ? all[0].message.id : '';
+    expect(stacks.get(lead)?.members).toHaveLength(4);
+  });
+
+  it('a window on whole runs is left as it is', () => {
+    const [a, b, c] = [msg('send-1'), msg('send-1'), msg('send-2')];
+    const all = [row(a), row(b), row(c)];
+    expect(sliceAlignedToBatchRuns(all, 0, 2)).toEqual([row(a), row(b)]);
+    expect(sliceAlignedToBatchRuns(all, 2, 3)).toEqual([row(c)]);
+  });
+});
+
+describe('stackReactions - the stack shows every member reactions', () => {
+  it('merges the reactions of all members, so one an old client put on a hidden member stays', () => {
+    const [a, b, c] = [msg('s'), msg('s'), msg('s')];
+    const { stacks } = collapseMediaBatches([a, b, c].map(row));
+    const byId = new Map([
+      [a.id, [{ emoji: '❤️', userId: 'bob', at: 1 }]],
+      [c.id, [{ emoji: '🔥', userId: 'carol', at: 2 }]],
+    ]);
+    const merged = stackReactions(stacks.get(a.id)!, (id) => byId.get(id));
+    expect(merged.map((r) => r.emoji).sort()).toEqual(['❤️', '🔥'].sort());
+  });
+
+  it('the last write wins across members: a removal newer than a placement hides it', () => {
+    const [a, b] = [msg('s'), msg('s')];
+    const { stacks } = collapseMediaBatches([a, b].map(row));
+    const byId = new Map([
+      [b.id, [{ emoji: '❤️', userId: 'bob', at: 1 }]],
+      [a.id, [{ emoji: '❤️', userId: 'bob', at: 5, removed: true }]],
+    ]);
+    const merged = stackReactions(stacks.get(a.id)!, (id) => byId.get(id));
+    expect(merged.filter((r) => !r.removed)).toEqual([]);
+  });
+});
+
+describe('deleteStackMembers', () => {
+  it('deletes EVERY member, once each, in thread order', () => {
+    const [a, b, c] = [msg('s'), msg('s'), msg('s')];
+    const { stacks } = collapseMediaBatches([a, b, c].map(row));
+    const deleted: string[] = [];
+    const tried = deleteStackMembers(stacks.get(a.id)!, (id) => deleted.push(id));
+    expect(deleted).toEqual([a.id, b.id, c.id]);
+    expect(tried).toEqual(deleted);
+  });
+
+  it('a member whose deletion throws does not stop the others', () => {
+    const [a, b, c] = [msg('s'), msg('s'), msg('s')];
+    const { stacks } = collapseMediaBatches([a, b, c].map(row));
+    const deleted: string[] = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    deleteStackMembers(stacks.get(a.id)!, (id) => {
+      if (id === b.id) throw new Error('boom');
+      deleted.push(id);
+    });
+    warn.mockRestore();
+    expect(deleted).toEqual([a.id, c.id]);
   });
 });

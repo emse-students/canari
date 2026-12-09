@@ -90,7 +90,11 @@ function photo(batchId: string | null, extra: Partial<ChatMessage> = {}): ChatMe
   } as ChatMessage;
 }
 
-function draw(messages: ChatMessage[], seenBy?: Map<string, string[]>): HTMLElement {
+function draw(
+  messages: ChatMessage[],
+  seenBy?: Map<string, string[]>,
+  extra: Record<string, unknown> = {}
+): HTMLElement {
   const target = document.body.appendChild(document.createElement('div'));
   const app = mount(ChatMessageGroups, {
     target,
@@ -101,6 +105,7 @@ function draw(messages: ChatMessage[], seenBy?: Map<string, string[]>): HTMLElem
       conversationId: '11111111-2222-3333-4444-555555555555',
       isMobile: true,
       seenBy,
+      ...extra,
     } as never,
   });
   mounted.push(() => void unmount(app));
@@ -138,4 +143,13 @@ it('a head sitting under a hidden member is drawn once, under the stack', () => 
   const target = draw(messages, new Map([[messages[2].id, ['bob']]]));
   expect(target.querySelectorAll('[data-seen-by]')).toHaveLength(1);
   expect(target.querySelector(`[data-seen-by="${messages[0].id}"]`)).not.toBeNull();
+});
+
+it('the stack shows the reaction an old client put on a hidden member', () => {
+  const messages = [photo('a'), photo('a'), photo('a')];
+  const reactions = new Map([[messages[2].id, [{ emoji: '🔥', userId: 'bob', at: 5 }]]]);
+  const target = draw(messages, undefined, {
+    messageReactions: { get: (id: string) => reactions.get(id) },
+  });
+  expect(target.textContent).toContain('🔥');
 });

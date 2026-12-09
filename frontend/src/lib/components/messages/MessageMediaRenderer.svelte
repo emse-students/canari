@@ -32,6 +32,7 @@
   import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
   import { Log } from '$lib/utils/Log';
   import {
+    stackCount,
     stackInFlight,
     stackViewerItems,
     type MediaBatchStack,
@@ -88,10 +89,10 @@
      * ordinary media.
      */
     mediaStack?: MediaBatchStack;
-    /** A stack's viewer reacts to ONE member: `MessageBubble`'s own `onReact`. */
-    onReactMember?: (messageId: string, emoji: string) => void;
-    /** The emojis the reader already put on a stack member (highlighted in the viewer's bar). */
-    reactedBy?: (messageId: string) => string[];
+    /** A stack's viewer reacts to the WHOLE send (the lead), like the long-press does. */
+    onReactSend?: (emoji: string) => void;
+    /** The emojis the reader already put on the send (highlighted in the viewer's bar). */
+    reactedByMe?: string[];
     /** Called when the user clicks a link inside the caption. */
     onNavigateLink?: (e: MouseEvent) => void;
     /**
@@ -160,8 +161,8 @@
   let {
     mediaRef = null,
     mediaStack,
-    onReactMember,
-    reactedBy,
+    onReactSend,
+    reactedByMe,
     blobUrl = null,
     failure = null,
     onRetry,
@@ -597,14 +598,14 @@
             <span
               data-media-stack-count
               role="img"
-              aria-label={m.msg_media_stack_count_label({ count: mediaStack.members.length })}
+              aria-label={m.msg_media_stack_count_label({ count: stackCount(mediaStack) })}
               class="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-black/60 px-2 text-xs font-bold text-white shadow-lg {stackInFlight(
                 mediaStack
               )
                 ? 'animate-pulse'
                 : ''}"
             >
-              {mediaStack.members.length}
+              {stackCount(mediaStack)}
             </span>
           </div>
         </div>
@@ -860,7 +861,7 @@
     startKey={viewerStartKey}
     onClose={closeLightbox}
     known={{ key: viewerStartKey, url: blobUrl }}
-    onReact={mediaStack ? onReactMember : undefined}
-    {reactedBy}
+    onReact={mediaStack ? onReactSend : undefined}
+    reactedEmojis={reactedByMe}
   />
 {/if}

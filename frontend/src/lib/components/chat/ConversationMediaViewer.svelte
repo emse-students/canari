@@ -41,27 +41,23 @@
     /** An item the caller already decrypted: shown as is, and never released here (it is theirs). */
     known?: { key: string; url: string } | null;
     /**
-     * Reacts to the ONE item on screen (a stack's member: the thread reacts to the whole send, the
-     * viewer to a single photo, owner 2026-12-09). Omit and the viewer has no reaction bar.
+     * Reacts to the WHOLE send the items belong to, never to the photo on screen (a send behaves like
+     * one message, owner 2026-12-09). Omit and the viewer has no reaction bar.
      */
-    onReact?: (messageId: string, emoji: string) => void;
-    /** The emojis the reader already put on a message, to highlight them in the bar. */
-    reactedBy?: (messageId: string) => string[];
+    onReact?: (emoji: string) => void;
+    /** The emojis the reader already put on that send, to highlight them in the bar. */
+    reactedEmojis?: string[];
   }
 
-  let { items, startKey, onClose, known = null, onReact, reactedBy }: Props = $props();
+  let { items, startKey, onClose, known = null, onReact, reactedEmojis = [] }: Props = $props();
 
-  /** Bumped on each reaction so the highlight re-reads `reactedBy` (the map behind it is not reactive here). */
-  let reactionTick = $state(0);
-  const mine = $derived.by(() => {
-    void reactionTick;
-    return current && reactedBy ? reactedBy(current.messageId) : [];
-  });
   function react(emoji: string) {
-    if (!current || !onReact) return;
-    Log.d('ConversationMediaViewer', `react ${emoji} on item ${current.messageId.slice(0, 8)}`);
-    onReact(current.messageId, emoji);
-    reactionTick += 1;
+    if (!onReact) return;
+    Log.d(
+      'ConversationMediaViewer',
+      `react ${emoji} on the whole send (item ${current?.messageId.slice(0, 8) ?? '-'} on screen)`
+    );
+    onReact(emoji);
   }
 
   // svelte-ignore state_referenced_locally
@@ -200,12 +196,12 @@
             variant="bare"
             type="button"
             aria-label={emoji}
-            aria-pressed={mine.includes(emoji)}
+            aria-pressed={reactedEmojis.includes(emoji)}
             onclick={(e) => {
               e.stopPropagation();
               react(emoji);
             }}
-            class="rounded-full px-1.5 py-0.5 text-xl transition-transform hover:scale-110 {mine.includes(
+            class="rounded-full px-1.5 py-0.5 text-xl transition-transform hover:scale-110 {reactedEmojis.includes(
               emoji
             )
               ? 'bg-white/25'

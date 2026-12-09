@@ -29,6 +29,7 @@
   import type { ChannelPollDraft } from '$lib/utils/chat/channelCrypto';
   import EmptyState from '../shared/EmptyState.svelte';
   import { groupMessages, isMessageGroupRow } from '$lib/utils/messageGrouping';
+  import { sliceAlignedToBatchRuns } from '$lib/utils/chat/mediaBatchGrouping';
   import { computeMessageListSwitchTime } from '$lib/utils/chat/messageUtils';
   import {
     entryWindowStart,
@@ -1359,7 +1360,9 @@
         )
   );
   let windowEnd = $derived(renderWindow.end);
-  let visibleMessageGroups = $derived(messageGroups.slice(renderWindow.start, renderWindow.end));
+  let visibleMessageGroups = $derived(
+    sliceAlignedToBatchRuns(messageGroups, renderWindow.start, renderWindow.end)
+  );
   /**
    * In a group or a salon, each member's head sits under the last message THEY read (user,
    * 2026-10-02). Computed over every group, sorted, never the render window: a window ending above
