@@ -2241,15 +2241,14 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 /* WITH THE KEYBOARD UP, CONTENT ENDS AT THE KEYBOARD AND RESERVES NOTHING FOR THE TAB BAR (owner,
    2026-12-09, Android, Mail search: a grey band the height of the bar plus its inset sat between the
    list and the keyboard). The layout unmounts the bar while the keyboard is open, but the wrapper kept
-   `pb-(--bottom-nav-reserve)`, a reservation for something no longer there, on EVERY tab page. This is
-   the one place that decides the wrapper's bottom while the keyboard is up: what the keyboard covers
-   of the shell (`--keyboard-layout-inset-bottom`, non-zero only in the Android app whose WebView is
-   covered, not resized; 0 on iOS and the web where the shell itself shrinks) and nothing else. The chat
-   shell and the full-screen places own their bottom (`.app-layout`'s composer, the search page's
-   scroller) and are left out so the inset is never counted twice.
-   Pinned by `styles/keyboardBottomInset.test.ts`. */
-.keyboard-open:not(.fullscreen-place-open) .page-scroll-wrap:not(:has(.app-layout)) {
-  padding-bottom: var(--keyboard-layout-inset-bottom, 0px);
+   `pb-(--bottom-nav-reserve)`, a reservation for something no longer there, on EVERY tab page.
+   THE WRAPPER'S `bottom` OWNS THE KEYBOARD INSET (rule "A PAGE ENDS ABOVE THE KEYBOARD" below, which
+   covers every page that is not the chat shell, /search included): the wrapper already ends where the
+   keyboard begins, so its padding is 0 here and nothing inside it (the search scroller included) adds
+   the inset again, or a keyboard-high dead band appears. Pinned by `styles/keyboardBottomInset.test.ts`,
+   which computes the effective bottom per case. */
+.keyboard-open .page-scroll-wrap {
+  padding-bottom: 0;
 }
 
 /* THE CAMERA IS THE WHOLE SCREEN (CanaReels, C5): the layout unmounts the bar there, so the

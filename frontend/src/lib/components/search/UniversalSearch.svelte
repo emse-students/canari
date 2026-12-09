@@ -382,7 +382,7 @@
   </div>
 
   <div
-    class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(var(--keyboard-layout-inset-bottom,0px)+var(--safe-area-inset-bottom,0px))]"
+    class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-(--safe-area-inset-bottom,0px)"
     data-search-scroll
   >
     {#if resting && recents.length > 0}
@@ -513,7 +513,10 @@
             {:else if id === 'posts'}
               <div class="space-y-5">
                 {#each search.posts.hits as p (p.id)}
-                  {@render post(p, () => search?.removePost(p.id))}
+                  <!-- A click anywhere on a feed card is opening a result: the search is remembered. -->
+                  <div role="presentation" onclickcapture={() => remember(search?.query ?? '')}>
+                    {@render post(p, () => search?.removePost(p.id))}
+                  </div>
                 {/each}
               </div>
             {:else}

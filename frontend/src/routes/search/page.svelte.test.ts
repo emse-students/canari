@@ -108,7 +108,7 @@ describe('the search page is ONE fixed layout (owner, 2026-12-09, keyboard open)
     expect(layout.className).toContain('h-full');
     expect(scroller.className).toContain('flex-1');
     expect(scroller.className).toContain('min-h-0');
-    expect(scroller.className).toContain('--keyboard-layout-inset-bottom');
+    expect(scroller.className).not.toContain('--keyboard-layout-inset-bottom');
   });
 
   it('has no other vertical scroller, and nothing above it clips with a fixed height', () => {

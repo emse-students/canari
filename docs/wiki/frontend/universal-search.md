@@ -54,10 +54,12 @@ screen and CLIPPED (the results cut mid-row, unreachable), and focusing the fiel
 itself, sliding the header under the status bar. The page is now a column exactly as tall as the screen
 (`[data-search-page]` > `[data-search-layout]`, `h-full`): the header is its first row (outside the
 scroller, safe-area top padded) and the results are the ONE scroller (`[data-search-scroll]`,
-`flex-1 min-h-0 overflow-y-auto`), padded at the foot by `--keyboard-layout-inset-bottom` (the Android
-WebView is covered, not resized; on iOS and the web the shell shrinks and the term is 0) plus the
-bottom safe area. `search/page.svelte.test.ts` pins it: header outside the scroller, one vertical
-scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPhone). The same day, the shared wrapper's bottom while the keyboard is up became ONE rule (`app.css`, `keyboardBottomInset.test.ts`): the keyboard inset and no tab-bar reserve, which had left a grey band on Mail and every tab page.
+`flex-1 min-h-0 overflow-y-auto`), padded at the foot by the bottom safe area only. THE KEYBOARD INSET HAS ONE OWNER: the shell wrapper's
+`bottom` (`.page-scroll-wrap:not(:has(.app-layout)) { bottom: var(--keyboard-layout-inset-bottom) }`,
+which /search, a full-screen place, is not excluded from) ends the page where the Android keyboard begins
+(the WebView is covered, not resized; on iOS and the web the shell shrinks and the term is 0), so the
+scroller must not add it again. `search/page.svelte.test.ts` pins it: header outside the scroller, one vertical
+scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPhone). The same day, the shared wrapper's bottom while the keyboard is up became ONE rule (`app.css`): the wrapper's padding is 0 (no tab-bar reserve, the bar is unmounted), the `bottom` rule above carrying the inset; `keyboardBottomInset.test.ts` computes the effective dead band per case (Mail, /search, chat) so a double count fails. The reserve had left a grey band on Mail and every tab page.
 
 ## The page before anything is typed (owner, 2026-12-09)
 

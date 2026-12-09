@@ -151,4 +151,19 @@ describe('the search page before anything is typed', () => {
     await settle();
     expect(readRecentSearches('user-a')).toEqual(['gala']);
   });
+
+  it('records a search when one of its results is opened, without Enter', async () => {
+    const root = render();
+    const input = document.getElementById('universal-search-input') as HTMLInputElement;
+    input.dispatchEvent(new FocusEvent('focus'));
+    input.value = 'gala';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    expect(readRecentSearches('user-a')).toEqual([]);
+    const hit = root.querySelector('[data-search-hit]') as HTMLElement;
+    hit.addEventListener('click', (e) => e.preventDefault());
+    hit.click();
+    flushSync();
+    expect(readRecentSearches('user-a')).toEqual(['gala']);
+  });
 });
