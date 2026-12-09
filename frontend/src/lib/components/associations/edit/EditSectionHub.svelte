@@ -19,7 +19,7 @@
 <div class="space-y-6" data-edit-hub>
   {#each view.groups as group (group.key)}
     <section data-hub-group={group.key} class="space-y-2">
-      <h2 class="text-text-muted px-1 text-xs font-bold tracking-wide uppercase">{group.label}</h2>
+      <h2 class="text-text-muted px-1 text-xs font-bold">{group.label}</h2>
       <SectionHub rows={group.rows} label={`${label} - ${group.label}`} />
     </section>
   {/each}
