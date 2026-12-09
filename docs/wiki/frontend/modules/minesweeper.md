@@ -964,6 +964,16 @@ characters a move, 2.5 KB for the same game). The controller unpacks it into `mo
 anything, a text that does not unpack is a 400, and a plain `moves` body (builds before 1.9.3) is still accepted.
 A server must be deployed before a client that sends the packed form.
 
+**The stored log** (migration 204, owner, 2026-12-09). A replay is kept packed too: `minesweeper_replays."packedMoves"`.
+The migration packs every log already stored IN SQL, with the same encoding, and a gated spec
+(`minesweeper.replays-packed.integration.spec.ts`) pins the SQL text to `packMoves` on logs that cover both
+move types, the cell bounds, a repeated time, a time that goes back and a long gap (the SQL was also compared to the
+codec on 448 real games, identical). The jsonb column `moves` is NOT cleared: it keeps every log written before the
+migration so an older image still reads its replays, and the replay read falls back to it, logged, for a row an older
+image wrote after the migration. Dropping it (and the fallback) is a later destructive migration, once this one has
+served; that is also when the storage is actually reclaimed. A moderator's read unpacks with the same codec; a text
+that does not unpack answers 500 and is logged, never an invented log.
+
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`
 (digs with no trusted input are trapped even at a human pace), `page.moderation.svelte.test.ts` (the badge).

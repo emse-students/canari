@@ -11,9 +11,19 @@ export class MinesweeperReplay {
   @PrimaryColumn({ type: 'uuid' })
   scoreId!: string;
 
-  /** Every dig and flag in order, `t` in ms from the first dig. */
-  @Column({ type: 'jsonb' })
-  moves!: TimedMove[];
+  /**
+   * Every dig and flag in order, `t` in ms from the first dig, in `movePacking.ts`'s text form (migration 204).
+   * Null only on a row an older image wrote between that migration and this build.
+   */
+  @Column({ type: 'text', nullable: true })
+  packedMoves!: string | null;
+
+  /**
+   * The log as jsonb, from before migration 204: kept on every row written before it (so an older image still
+   * reads them) and no longer written. To be dropped by a later migration.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  moves!: TimedMove[] | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
