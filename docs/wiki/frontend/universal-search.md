@@ -408,6 +408,8 @@ itself is unchanged and the phone header's magnifier still opens it.
 
 ### People with no conversation yet, and the gap under the field (owner, 2026-12-09)
 
+Decision: [the Discussions search shows everyone](../decisions/2026-12-09/the-discussions-search-shows-everyone.md).
+
 - **"Personnes" under the conversations.** With two letters or more, `ChatListSearch` also asks
   `discussionPeopleProvider` (`providers.ts`, built by `wireDiscussionsSearch` only when the sidebar
   hands it `startDirect`): the SAME directory query as the universal search's Personnes, minus the
