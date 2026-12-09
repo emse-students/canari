@@ -5,7 +5,7 @@ import { Log } from '$lib/utils/Log';
  * THE MEMBER'S RECENT SEARCHES (owner, 2026-12-09): the last words searched, drawn on the search page
  * before anything is typed. THEY STAY ON THIS DEVICE, PER ACCOUNT (charter principle 1: a search is
  * the member's own business; principle 3: only what comes from the member is ever shown there). The
- * key is an `ACCOUNT_KEY`, so logout and an account wipe erase it. Nothing here reaches the server.
+ * key is an `ACCOUNT_KEY`, so the sign-out ({@link clearRecentSearches} via `clearUserLocally`) and an account wipe erase it. Nothing here reaches the server.
  *
  * A search is RECORDED when it is submitted or a result is opened, never on a keystroke.
  */

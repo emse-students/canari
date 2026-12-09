@@ -127,6 +127,11 @@ describe('the keyboard inset has one owner while the keyboard is open', () => {
     );
   });
 
+  it('keeps no scroll margin for the unmounted tab bar while the keyboard is up', () => {
+    const open = { keyboardOpen: true, fullscreen: false, chat: false };
+    expect(px(prop('scroll-padding-bottom', open, '0px'))).toBe(0);
+  });
+
   it('the tab bar reserve is back when the keyboard is closed', () => {
     expect(deadBand({ keyboardOpen: false, fullscreen: false, chat: false }, false)).toBe(
       NAV_RESERVE

@@ -2238,15 +2238,14 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   padding-bottom: 0;
 }
 
-/* WITH THE KEYBOARD UP, CONTENT ENDS AT THE KEYBOARD AND RESERVES NOTHING FOR THE TAB BAR (owner,
-   2026-12-09, Android, Mail search: a grey band the height of the bar plus its inset sat between the
-   list and the keyboard). The layout unmounts the bar while the keyboard is open, but the wrapper kept
-   `pb-(--bottom-nav-reserve)`, a reservation for something no longer there, on EVERY tab page.
-   THE WRAPPER'S `bottom` OWNS THE KEYBOARD INSET (rule "A PAGE ENDS ABOVE THE KEYBOARD" below, which
-   covers every page that is not the chat shell, /search included): the wrapper already ends where the
-   keyboard begins, so its padding is 0 here and nothing inside it (the search scroller included) adds
-   the inset again, or a keyboard-high dead band appears. Pinned by `styles/keyboardBottomInset.test.ts`,
-   which computes the effective bottom per case. */
+/* WITH THE KEYBOARD UP, A PAGE RESERVES NOTHING FOR THE TAB BAR (owner, 2026-12-09, Android, Mail
+   search: a grey band, as high as the bar plus its inset, sat between the list and the keyboard).
+   The layout unmounts the bar while the keyboard is open, yet the wrapper kept
+   `pb-(--bottom-nav-reserve)`, space for a bar that is gone, on every tab page. The wrapper's own
+   `bottom` already ends it where the keyboard begins (rule "A PAGE ENDS ABOVE THE KEYBOARD" below,
+   for every page but the chat shell, /search included), so its padding is 0 here and nothing inside
+   adds the inset a second time: that would leave a keyboard-high dead band. Pinned by
+   `styles/keyboardBottomInset.test.ts`, which computes the effective bottom per case. */
 .keyboard-open .page-scroll-wrap {
   padding-bottom: 0;
 }
@@ -2382,8 +2381,10 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   }
 }
 
+/* The same reason for the scroll margin: with the keyboard up the bar is unmounted and the wrapper
+   ends at the keyboard, so nothing overlays the bottom edge that a focused field must clear. */
 html.keyboard-open .page-scroll-wrap {
-  scroll-padding-bottom: var(--bottom-nav-reserve);
+  scroll-padding-bottom: 0;
 }
 
 /* A PAGE ENDS ABOVE THE KEYBOARD (keyboard ride, 2026-11-14). In the Android app the keyboard

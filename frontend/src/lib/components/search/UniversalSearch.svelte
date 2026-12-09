@@ -59,6 +59,7 @@
     type SearchSectionId,
     type SearchSource,
   } from '$lib/search/types';
+  import { onActivated } from '$lib/actions/onActivated';
   import type { PostEntity } from '$lib/posts/api';
   import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 
@@ -513,7 +514,7 @@
               <div class="space-y-5">
                 {#each search.posts.hits as p (p.id)}
                   <!-- A click anywhere on a feed card is opening a result: the search is remembered. -->
-                  <div role="presentation" onclickcapture={() => remember(search?.query ?? '')}>
+                  <div use:onActivated={() => remember(search?.query ?? '')}>
                     {@render post(p, () => search?.removePost(p.id))}
                   </div>
                 {/each}
