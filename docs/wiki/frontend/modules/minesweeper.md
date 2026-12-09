@@ -955,6 +955,15 @@ is read by a person. Three additions make that read cheap and the lazy script co
   deduction takes about 2.2 times the player's usual gap), distance does (a move over 12 cells is about 5 times
   slower than a neighbouring one).
 
+**The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
+`declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,
+20 KB for a typical game and 40 KB for a long one, and a filter in front of the service answered 403 to those
+bodies before the service saw them (it logged nothing). The client now sends `packedMoves`: a type bit and two 6-bit
+coordinates in two bytes, then the time since the previous move as a zigzag varint, in base64url (about 5
+characters a move, 2.5 KB for the same game). The controller unpacks it into `moves` before the service reads
+anything, a text that does not unpack is a 400, and a plain `moves` body (builds before 1.9.3) is still accepted.
+A server must be deployed before a client that sends the packed form.
+
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`
 (digs with no trusted input are trapped even at a human pace), `page.moderation.svelte.test.ts` (the badge).
