@@ -743,7 +743,16 @@
   "msg_open_image_fullscreen_label": "Open image fullscreen",
   "msg_video_load_label": "Load the video ({size})",
   "msg_shared_image_alt": "Shared image",
-  "msg_media_stack_count_label": "{count} photos and videos sent together",
+  "msg_media_stack_count_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} photo or video sent together",
+        "countPlural=other": "{count} photos and videos sent together"
+      }
+    }
+  ],
   "msg_media_expired_label": "Media expired.",
   "msg_image_load_error": "Could not load image.",
   "msg_video_expired_label": "Video expired.",
