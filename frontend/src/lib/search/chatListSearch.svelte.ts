@@ -32,6 +32,8 @@ export class ChatListSearch {
 
   /** The words {@link people} answers: a re-run for the same words (the index read further) keeps them. */
   private peopleFor = '';
+  /** SINGLE-FLIGHT: at most one people request is out; the words typed meanwhile wait for it. */
+  private peopleInFlight = false;
   private wiring: Promise<DiscussionsWiring> | null = null;
   private generation = 0;
 
@@ -54,6 +56,9 @@ export class ChatListSearch {
       this.clear();
       return;
     }
+    // THE PEOPLE ROWS ANSWER THE WORDS THEY WERE ASKED FOR: once the words move on they are dropped,
+    // so a tap can never start a conversation with someone who no longer matches.
+    if (value.trim() !== this.peopleFor && this.people.length > 0) this.people = [];
     void this.run();
   }
 
@@ -96,6 +101,8 @@ export class ChatListSearch {
       this.fail(mine, e);
       return;
     }
+    // The people are asked at once, in parallel: the device's rows never wait on the directory.
+    void this.runPeople(ready);
     try {
       const answer = await ready.provider.search({
         query: this.query,
@@ -107,34 +114,49 @@ export class ChatListSearch {
       this.failed = false;
     } catch (e) {
       this.fail(mine, e);
-      return;
     }
-    await this.runPeople(ready);
   }
 
   /**
-   * The members with no conversation yet. A failure is logged and leaves the list as the
-   * conversations answered it: the people are an addition, never the reason the search failed.
+   * The members with no conversation yet, SINGLE-FLIGHT: one request at a time, and when it returns
+   * with the words moved on, one more for the latest words only (no timer decides anything). A
+   * failure is logged and leaves the list as the conversations answered it: the people are an
+   * addition, never the reason the search failed.
    */
   private async runPeople(ready: DiscussionsWiring): Promise<void> {
-    const words = this.query.trim();
-    if (!ready.people || words.length < MIN_QUERY_LENGTH) {
-      this.people = [];
-      this.peopleFor = '';
+    if (this.peopleInFlight) {
+      console.debug('[CHAT-SEARCH] people request in flight: the latest words wait for it');
       return;
     }
-    if (words === this.peopleFor) return;
-    this.peopleFor = words;
+    this.peopleInFlight = true;
     try {
-      const answer = await ready.people.search({ query: words, limit: CHAT_PEOPLE_LIMIT });
-      // Same WORDS, not the same run: a re-run for these words skipped its own ask and waits on this one.
-      if (this.query.trim() !== words) return;
-      this.people = answer.hits;
-    } catch (e) {
-      this.peopleFor = '';
-      if (this.query.trim() !== words) return;
-      console.error(`[CHAT-SEARCH] the people search failed: ${String(e).slice(0, 200)}`);
-      this.people = [];
+      for (;;) {
+        const words = this.query.trim();
+        if (!ready.people || words.length < MIN_QUERY_LENGTH) {
+          this.people = [];
+          this.peopleFor = '';
+          return;
+        }
+        if (words === this.peopleFor) return;
+        this.people = [];
+        let hits: SearchHit[];
+        try {
+          hits = (await ready.people.search({ query: words, limit: CHAT_PEOPLE_LIMIT })).hits;
+        } catch (e) {
+          console.error(`[CHAT-SEARCH] the people search failed: ${String(e).slice(0, 200)}`);
+          this.people = [];
+          return;
+        }
+        if (this.query.trim() !== words) {
+          console.debug('[CHAT-SEARCH] people answer dropped: the words moved on');
+          continue;
+        }
+        this.people = hits;
+        this.peopleFor = words;
+        return;
+      }
+    } finally {
+      this.peopleInFlight = false;
     }
   }
 

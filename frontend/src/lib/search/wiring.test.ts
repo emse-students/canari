@@ -13,7 +13,14 @@ const session = vi.hoisted(() => ({
 }));
 const saved = vi.hoisted(() => ({ id: null as string | null }));
 const readStored = vi.hoisted(() => vi.fn(async (_uid: string) => [] as unknown[]));
+const directory = vi.hoisted(() => vi.fn());
+const blocks = vi.hoisted(() => vi.fn(async () => [] as { userId: string }[]));
 
+vi.mock('$lib/profile/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/profile/api')>()),
+  searchDirectory: directory,
+}));
+vi.mock('$lib/users/blocks', () => ({ listBlockedUsers: blocks }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
@@ -27,7 +34,7 @@ vi.mock('$lib/utils/chat/heldConversations', async (importOriginal) => ({
   readStoredConversations: readStored,
 }));
 
-const { wireUniversalSearch } = await import('./wiring');
+const { wireUniversalSearch, wireDiscussionsSearch } = await import('./wiring');
 
 function discussions() {
   const wiring = wireUniversalSearch({ onStoreChanged: () => {}, onOpenEvent: () => {} });
@@ -67,5 +74,61 @@ describe('wireUniversalSearch reads the account when a section asks', () => {
     await provider.search({ query: 'camille', limit: 3 });
     expect(readStored.mock.calls.every(([uid]) => uid === 'u-1')).toBe(true);
     wiring.close();
+  });
+});
+
+describe('wireDiscussionsSearch people: who already has a direct conversation', () => {
+  const row = (id: string, peer: string, lifecycle: string, type = 'direct') => ({
+    meta: { id, name: peer, lifecycle, updatedAt: 0 },
+    contactId: peer,
+    displayName: peer,
+    displayNameResolved: true,
+    unnamedGroup: false,
+    conversationType: type,
+    isReady: lifecycle === 'active',
+    unreadCount: 0,
+    imageMediaId: null,
+    order: { id, messages: [], lastMessageAt: 0, hasRealMessage: true },
+  });
+  const user = (id: string) => ({
+    id,
+    displayName: id,
+    promo: null,
+    formation: null,
+    campus: null,
+    cursus: [],
+    posts: [],
+    bio: null,
+  });
+
+  it('hides live direct peers and blocked accounts; a retired or group row hides nobody', async () => {
+    session.userId = 'me';
+    readStored.mockResolvedValue([
+      row('c1', 'live-peer', 'active'),
+      row('c2', 'pending-peer', 'pending'),
+      row('c3', 'retired-peer', 'removed'),
+      row('c4', 'group-member', 'active', 'group'),
+    ]);
+    blocks.mockResolvedValue([{ userId: 'blocked-peer' }]);
+    directory.mockResolvedValue({
+      total: 6,
+      users: [
+        'live-peer',
+        'pending-peer',
+        'retired-peer',
+        'group-member',
+        'blocked-peer',
+        'new',
+      ].map(user),
+    });
+    const start = vi.fn();
+    const wiring = wireDiscussionsSearch(() => {}, start);
+    const answer = await wiring.people!.search({ query: 'pe', limit: 8 });
+    expect(answer.hits.map((h) => h.key)).toEqual(['retired-peer', 'group-member', 'new']);
+    answer.hits[0].open!();
+    expect(start).toHaveBeenCalledWith('retired-peer');
+    wiring.close();
+    readStored.mockResolvedValue([]);
+    blocks.mockResolvedValue([]);
   });
 });

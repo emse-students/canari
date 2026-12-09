@@ -21,7 +21,11 @@ import { listSpaces } from '$lib/bookings/api';
 import { settingsSearchIndex } from '$lib/settings/settingsSections';
 import { globalChannels, globalConvs, globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { getSavedUserId } from '$lib/stores/user';
-import { selfConversationLabels, selfConversationTitle } from '$lib/utils/chat/conversations';
+import {
+  canRepresentThePeer,
+  selfConversationLabels,
+  selfConversationTitle,
+} from '$lib/utils/chat/conversations';
 import {
   mergeHeldConversations,
   openHeldConversation,
@@ -161,7 +165,8 @@ export function wireDiscussionsSearch(
         searchDirectory,
         directPeers: async () =>
           (await conversations())
-            .filter((c) => c.conversationType === 'direct')
+            // THE SAME PREDICATE AS `startNewConversation`: a retired (`removed`) DM is not one.
+            .filter((c) => c.conversationType === 'direct' && canRepresentThePeer(c.meta))
             .map((c) => c.contactId),
         blocked: async () => (await listBlockedUsers()).map((b) => b.userId),
         selfId: uid,

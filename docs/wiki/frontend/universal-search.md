@@ -414,12 +414,21 @@ itself is unchanged and the phone header's magnifier still opens it.
   reader, anyone who already has a direct conversation (those rows are above) and the accounts the
   reader blocked (the server already hides blocked accounts both ways; the client adds its own list).
   The query leaves the device exactly as in the universal search (charter principle 1 is unchanged:
-  messages stay on the device). A re-run for the same words (the index read further) does not ask
-  the server again; a failed people ask is logged and leaves the conversations answer standing.
+  messages stay on the device). **Single-flight, no timer:** at most one people request is out; the
+  words typed meanwhile wait for it, and when it returns with the words moved on ONE more runs for
+  the latest words (six keystrokes ask twice). It runs in parallel with the conversations search, so
+  the device rows never wait on the directory. The rows of the old words are dropped the moment the
+  words change, so a tap cannot start a DM with someone who no longer matches. "Already has a DM" is
+  the `startNewConversation` predicate (a `removed` row is not one); the block list is the cached
+  `listBlockedUsers`. A re-run for the same words (the index read further) does not ask the server
+  again; a failed people ask is logged and leaves the conversations answer standing. The server's
+  `/api/users/directory` already hides accounts blocked in EITHER direction (`applyBlockVisibility`)
+  and a deleted account has no `users` row ([account-erasure](../account-erasure.md)).
 - **A tap starts the DM through `handleStartDirect`**, the "+" panel's own path (`onAddContact`): no
   second creation path, no duplicate (an existing DM is shown above and never offered). A refusal
   is a toast, since no panel is open to read it.
-- **The gap.** The phone Discussions list sat 18 px of list padding (`p-2.5`) under the search row's
+- **The gap.** The Discussions list (phone and desktop alike: the header and the list carry no
+  responsive padding variant, so the stack is the same at every width) sat 18 px of list padding (`p-2.5`) under the search row's
   own 8 px bottom padding, on top of the tile's inner space: three stacked paddings. The list now
   has no top padding on the Discussions tab (`pt-0`), so the first row sits one standard gap (8 px)
   under the field, as Mail's list under its chips. Held by `Sidebar.chatSearch.svelte.test.ts`.
