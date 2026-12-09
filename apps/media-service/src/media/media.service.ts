@@ -26,6 +26,12 @@ import { MediaIndex } from './media-index';
 import { ObservatoryAccumulator, kindOfClass, type MediaObservatory } from './media-observatory';
 import { PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
+import {
+  orphanGraceMs,
+  planOrphanReclaim,
+  type IndexVerdict,
+  type OrphanReclaimPlan,
+} from './orphan-reclaim';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
 import { Readable } from 'stream';
@@ -763,6 +769,14 @@ export interface MediaMetaEntry {
    * reachable only by the retention sweep.
    */
   ownerId?: string;
+  /**
+   * Who uploaded a PUBLIC asset, from the JWT `sub` of its upload, when the uploader was a member.
+   * A separate field from {@link ownerId} on purpose: the daily upload budget counts entries by
+   * `ownerId`, and a public image must not draw on it. It is read by one question only - "did this
+   * member upload this public image" ({@link MediaService.ownedPublicBy}) - and it goes with the
+   * account on erasure.
+   */
+  publicUploadedBy?: string;
   /** The booking space a CLAIMED poster (`poster`, `poster-association`) belongs to. */
   claimedFor?: string;
   /**
@@ -786,6 +800,17 @@ export interface MediaMetaEntry {
    * is not trimmed while this is set - a fact ends it, never a clock.
    */
   deletePending?: true;
+  /**
+   * THE RESERVATION of a deletion owed by social-service's delete outbox: the drain's token, written
+   * in the index section BEFORE the delete is asked ({@link MediaService.reserveAssetDeletes}).
+   * The index section is the ONE ordering point between a delete and a writer about to cite the
+   * object: a citation ({@link MediaService.ownedBy}, {@link MediaService.ownedPublicBy}) CLEARS
+   * the reservation in its own section, and the delete refuses an entry whose reservation is gone
+   * or carries another token. So whichever of the two sections runs first decides, with no clock:
+   * a delete that ran first left a tombstone (the citation is refused), a citation that ran first
+   * cleared the token (the delete is refused). A tombstone never carries it.
+   */
+  deleteReservation?: string;
 }
 
 /**
@@ -1249,6 +1274,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           lastAccessAt: now,
           publicAsset: true,
           contentType,
+          ...(uploaderId ? { publicUploadedBy: uploaderId } : {}),
         });
       });
       return mediaId;
@@ -1591,25 +1617,55 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * One page of the UNCLASSIFIED entries, for the one-off classification pass (register C6): live,
-   * not a public asset, no class, no hold, no pending delete. Ordered by id so the caller pages with
-   * `after` and a re-run starts from the same place. Read-only - it classifies nothing itself.
+   * One page of the live PUBLIC IMAGES (the allowlist class a delete may reclaim), ordered by id, for
+   * social-service's reconciler that keeps the ones some row still cites. Read-only.
    */
-  listUnclassified(
+  listPublicImages(
     after: string | undefined,
     limit: number
-  ): Promise<Array<{ mediaId: string; createdAt: number; lastAccessAt: number }>> {
-    this.logger.log(`listUnclassified after ${after ?? 'start'}, limit ${limit}`);
+  ): Promise<Array<{ mediaId: string; createdAt: number }>> {
+    this.logger.log(`listPublicImages after ${after ?? 'start'}, limit ${limit}`);
     return this.meta.section(() =>
       Object.entries(this.meta.items)
         .filter(
           ([mediaId, entry]) =>
             (after === undefined || mediaId > after) &&
             !entry.purgedAt &&
-            // Only the entries a read re-created (no size: every upload records one). An old
-            // client's upload with no class is left unclassified ON PURPOSE (a feed photo a
-            // backfill has not claimed yet), and is not this pass's to touch.
-            entry.size === undefined &&
+            // The delete's own allowlist, so nothing is listed that the delete would refuse.
+            entry.publicAsset === true
+        )
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .slice(0, limit)
+        .map(([mediaId, entry]) => ({ mediaId, createdAt: entry.createdAt }))
+    );
+  }
+
+  /**
+   * One page of the UNCLASSIFIED entries, for the one-off classification pass (register C6): live,
+   * not a public asset, no class, no hold, no pending delete. Ordered by id so the caller pages with
+   * `after` and a re-run starts from the same place. Read-only - it classifies nothing itself.
+   *
+   * `includeSized` (owner, 2026-12-09) widens the page to the OLD uploads with no class too (entries
+   * that recorded a size): their classification is the same explicit, dry-run-first step.
+   */
+  listUnclassified(
+    after: string | undefined,
+    limit: number,
+    includeSized = false
+  ): Promise<Array<{ mediaId: string; createdAt: number; lastAccessAt: number; size?: number }>> {
+    this.logger.log(
+      `listUnclassified after ${after ?? 'start'}, limit ${limit}${includeSized ? ', sized entries included' : ''}`
+    );
+    return this.meta.section(() =>
+      Object.entries(this.meta.items)
+        .filter(
+          ([mediaId, entry]) =>
+            (after === undefined || mediaId > after) &&
+            !entry.purgedAt &&
+            // By default only the entries a read re-created (no size: every upload records one):
+            // an old client's upload with no class is left unclassified ON PURPOSE (a feed photo
+            // a backfill has not claimed yet) unless the caller asks for the sized ones too.
+            (includeSized || entry.size === undefined) &&
             !entry.retentionClass &&
             !entry.holds &&
             !entry.deletePending &&
@@ -1621,6 +1677,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           mediaId,
           createdAt: entry.createdAt,
           lastAccessAt: entry.lastAccessAt,
+          ...(entry.size === undefined ? {} : { size: entry.size }),
         }))
     );
   }
@@ -1768,10 +1825,19 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * file, a reel, a poster or an object whose class is unknown is REFUSED, whatever id the caller
    * names. An id already tombstoned answers `deleted` (the work is done, and its tombstone keeps its
    * own date and reason); an id with no entry is refused, since nothing proves it public.
+   * `includeVault` widens the allowlist to the associations' vault documents (class `association`),
+   * the one other class whose deletion a service owes durably (social-service's media delete outbox).
    */
-  async removePublicAssets(mediaIds: string[]): Promise<{ deleted: string[]; refused: string[] }> {
+  async removePublicAssets(
+    mediaIds: string[],
+    options: { includeVault?: boolean; token?: string } = {}
+  ): Promise<{ deleted: string[]; refused: string[]; reservationLost: string[] }> {
+    this.logger.log(
+      `public-asset delete asked for ${mediaIds.length} id(s)${options.includeVault ? ' (vault documents allowed)' : ''}${options.token ? ' (with a reservation token)' : ''}`
+    );
     const deleted: string[] = [];
     const refused: string[] = [];
+    const reservationLost: string[] = [];
     for (const mediaId of mediaIds) {
       // Checked first and on its own: the id is a key of the metadata map below, so nothing that is
       // not a UUID (`__proto__`, `constructor`) ever reaches the read or the write.
@@ -1780,30 +1846,230 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         refused.push(mediaId);
         continue;
       }
-      const entry = await this.meta.section(() => this.meta.items[mediaId]);
-      if (entry?.purgedAt) {
+      // THE DECISION AND THE TOMBSTONE ARE ONE SECTION, and the tombstone is written BEFORE the
+      // bytes go: from this section on every read and every citation answers "gone", so a writer
+      // arriving while the delete is in flight is refused, never served a half-deleted object.
+      // The tombstone carries `deletePending`: if the store's delete fails (or this process dies
+      // after the section) the sweep retries it - the delete is owed, never resurrected.
+      const verdict = await this.meta.section(() => {
+        const entry = this.meta.items[mediaId];
+        if (entry?.purgedAt) return 'gone' as const;
+        // THE ALLOWLIST: a public asset, and only when the caller says so a vault document (class
+        // `association`, the associations' own files: nothing else a caller names is ever deleted).
+        const allowed =
+          entry?.publicAsset === true ||
+          (options.includeVault === true && entry?.retentionClass === 'association');
+        if (!entry || !allowed) return 'refused' as const;
+        // A caller that reserved the id deletes only under its own reservation: a citation cleared
+        // it (the object is cited again), another token is not this caller's.
+        if (options.token !== undefined && entry.deleteReservation !== options.token) {
+          return 'reservation-lost' as const;
+        }
+        this.meta.putItem(mediaId, {
+          ...tombstoneOf(entry, Date.now(), 'manual_delete'),
+          deletePending: true,
+        });
+        return 'tombstoned' as const;
+      });
+      if (verdict === 'gone') {
         deleted.push(mediaId);
         continue;
       }
-      if (entry?.publicAsset !== true) {
-        this.logger.warn(`media ${mediaId}: public-asset delete refused - not a public asset`);
+      if (verdict === 'refused') {
+        this.logger.warn(`media ${mediaId}: public-asset delete refused - not on the allowlist`);
         refused.push(mediaId);
         continue;
       }
-      await this.storage.delete(mediaId);
-      await this.meta.section(() => {
-        // A tombstone written meanwhile keeps its own date and reason.
-        const current = this.meta.items[mediaId];
-        if (current?.purgedAt) return;
-        this.meta.putItem(mediaId, tombstoneOf(current ?? entry, Date.now(), 'manual_delete'));
-      });
+      if (verdict === 'reservation-lost') {
+        this.logger.warn(
+          `media ${mediaId}: public-asset delete refused - its reservation was cleared (cited again) or is not this caller's`
+        );
+        reservationLost.push(mediaId);
+        continue;
+      }
+      try {
+        await this.storage.delete(mediaId);
+        await this.meta.section(() => {
+          const current = this.meta.items[mediaId];
+          if (!current?.deletePending) return;
+          const settled: MediaMetaEntry = { ...current };
+          delete settled.deletePending;
+          this.meta.putItem(mediaId, settled);
+        });
+      } catch (err) {
+        // The tombstone is written and says the delete is owed: the sweep retries it. The caller's
+        // answer is still "deleted" - the decision is durable, only the bytes are late.
+        this.logger.error(
+          `media ${mediaId}: the store did not confirm the delete - it is owed, the sweep retries it: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
       deleted.push(mediaId);
     }
-    return { deleted, refused };
+    return { deleted, refused, reservationLost };
   }
 
   /**
-   * Which of `mediaIds` were uploaded by `ownerId`, read-only (no claim, no class change).
+   * RESERVES the deletion of public assets (and, with `includeVault`, vault documents) for the
+   * caller's `token`, in the index section ({@link MediaMetaEntry.deleteReservation}): the first half
+   * of the delete protocol. The allowlist is {@link removePublicAssets}'s. An id already tombstoned
+   * is `gone` (the work is done); an id off the allowlist is `refused`.
+   */
+  async reserveAssetDeletes(
+    mediaIds: string[],
+    token: string,
+    options: { includeVault?: boolean } = {}
+  ): Promise<{ reserved: string[]; gone: string[]; refused: string[] }> {
+    this.logger.log(`delete reservation asked for ${mediaIds.length} id(s)`);
+    return this.meta.section(() => {
+      const reserved: string[] = [];
+      const gone: string[] = [];
+      const refused: string[] = [];
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (entry?.purgedAt) {
+          gone.push(mediaId);
+        } else if (
+          !entry ||
+          !(
+            entry.publicAsset === true ||
+            (options.includeVault === true && entry.retentionClass === 'association')
+          )
+        ) {
+          refused.push(mediaId);
+        } else {
+          this.meta.putItem(mediaId, { ...entry, deleteReservation: token });
+          reserved.push(mediaId);
+        }
+      }
+      return { reserved, gone, refused };
+    });
+  }
+
+  /**
+   * Drops the reservations `token` holds on `mediaIds` (the caller found them cited after all). A
+   * reservation another token or a citation replaced is left alone. Tidiness only: a stale
+   * reservation can never delete anything, since the delete needs the matching token.
+   */
+  async releaseAssetReservations(mediaIds: string[], token: string): Promise<number> {
+    return this.meta.section(() => {
+      let released = 0;
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (!entry || entry.purgedAt || entry.deleteReservation !== token) continue;
+        const next: MediaMetaEntry = { ...entry };
+        delete next.deleteReservation;
+        this.meta.putItem(mediaId, next);
+        released += 1;
+      }
+      return released;
+    });
+  }
+
+  /**
+   * THE ORPHAN RECLAIM (owner, 2026-12-09): finds the stored objects the index does not describe.
+   * The plan is {@link planOrphanReclaim} (its allowlist and grace window); this method asks the
+   * index, acts, and says so.
+   *
+   * ONLY A RECORDED DECISION DELETES. A settled tombstone (the index says the object was ended and
+   * the delete failed) is deleted; an object with NO entry is never deleted here - it is
+   * RE-REGISTERED as an unclassified entry (which no sweep takes), and the reference-based
+   * classification pass decides its class later from the rows that name it. An index that lost
+   * entries reads exactly like an orphan, so the absence of an entry decides nothing.
+   *
+   * DRY-RUN BY DEFAULT: `apply` is true only when the caller passes it, and the hourly sweep passes
+   * it only while `MEDIA_ORPHAN_RECLAIM_APPLY=1` - the report line is emitted either way, so the
+   * counts are read on dev before anything is changed.
+   *
+   * Each action is judged AGAIN in its own section just before it happens (an upload may have
+   * registered the id meanwhile), logged with its id and size, and a failed delete is logged and
+   * left for the next run.
+   */
+  async reclaimOrphans(
+    apply: boolean,
+    now = Date.now()
+  ): Promise<
+    OrphanReclaimPlan & { deleted: number; registered: number; failed: number; applied: boolean }
+  > {
+    this.logger.log(`[ORPHAN_RECLAIM] run started (${apply ? 'apply' : 'dry-run'})`);
+    const objects = await this.storage.listObjects();
+    const verdictOf = (id: string): IndexVerdict => this.verdictOfInSection(id);
+    // The verdicts are read in one section so the plan sees one consistent index.
+    const plan = await this.meta.section(() =>
+      planOrphanReclaim(objects, verdictOf, now, orphanGraceMs())
+    );
+    let deleted = 0;
+    let registered = 0;
+    let failed = 0;
+    if (apply) {
+      for (const item of plan.toRegister) {
+        // ALWAYS plain unclassified, never public: a file signature proves an object is an image,
+        // not that it was meant to be public (a form file is a plaintext image that is private).
+        // Only the promotion path (which refuses form files) or a classification from a row that
+        // cites the object may make it public. The uploader is unknown: no `publicUploadedBy`.
+        // Registered in a section that re-checks the absence: an upload that registered the id
+        // meanwhile keeps its own entry. `lastAccessAt` is NOW: the retention clock starts at the
+        // re-registration, so an old object is not expired by the next sweep before its class is known.
+        const done = await this.meta.section(() => {
+          if (this.verdictOfInSection(item.id) !== 'absent') return false;
+          this.meta.putItem(item.id, {
+            createdAt: item.lastModifiedMs,
+            lastAccessAt: now,
+            size: item.size,
+          });
+          return true;
+        });
+        if (done) {
+          registered += 1;
+          this.logger.warn(
+            `[ORPHAN_RECLAIM] ${item.id} had no index entry: registered as unclassified (${item.size} bytes), its class is decided from the rows that cite it`
+          );
+        } else {
+          this.logger.warn(`[ORPHAN_RECLAIM] ${item.id} gained an index entry meanwhile - kept`);
+        }
+      }
+      for (const item of plan.toDelete) {
+        const stillSettled = await this.meta.section(
+          () => this.verdictOfInSection(item.id) === 'tombstone'
+        );
+        if (!stillSettled) {
+          this.logger.warn(`[ORPHAN_RECLAIM] ${item.id} changed state meanwhile - kept`);
+          continue;
+        }
+        try {
+          await this.storage.delete(item.id);
+          deleted += 1;
+          this.logger.warn(
+            `[ORPHAN_RECLAIM] deleted tombstoned object ${item.id} (${item.size} bytes, ${Math.round(item.ageMs / 86_400_000)} days old)`
+          );
+        } catch (err) {
+          failed += 1;
+          this.logger.error(
+            `[ORPHAN_RECLAIM] delete of ${item.id} failed, the next run finds it again: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+    }
+    this.logger.log(
+      `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, registered ${registered}, deleted ${deleted}, failed ${failed}`
+    );
+    return { ...plan, deleted, registered, failed, applied: apply };
+  }
+
+  /** What the index says about an id; inside a section. A tombstone that owes a delete is not an orphan. */
+  private verdictOfInSection(id: string): IndexVerdict {
+    const entry = this.meta.items[id];
+    if (!entry) return 'absent';
+    if (!entry.purgedAt) return 'live';
+    return entry.deletePending ? 'tombstone-owed' : 'tombstone';
+  }
+
+  /**
+   * Which of `mediaIds` were uploaded by `ownerId` (no claim, no class change). An owned id's delete
+   * reservation is cleared in the same section: this is a CITATION CALL of the delete protocol.
    *
    * A post or a comment names its pictures by id, ids are not secrets, and what a citing row's
    * delete does to the blob (`release`) is destructive: a member who cites SOMEBODY ELSE'S blob
@@ -1833,9 +2099,62 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         refused.push(mediaId);
       } else {
         owned.push(mediaId);
+        this.clearReservationInSection(mediaId, entry);
       }
     }
     return { owned, refused };
+  }
+
+  /**
+   * A CITATION CLEARS THE DELETE RESERVATION ({@link MediaMetaEntry.deleteReservation}); inside a
+   * section. The id is about to be stored in a row, so a delete a drain reserved for it must not run:
+   * with the token gone the delete is refused ({@link removePublicAssets}).
+   */
+  private clearReservationInSection(mediaId: string, entry: MediaMetaEntry): void {
+    if (entry.deleteReservation === undefined) return;
+    const cleared: MediaMetaEntry = { ...entry };
+    delete cleared.deleteReservation;
+    this.meta.putItem(mediaId, cleared);
+    this.logger.warn(
+      `media ${mediaId}: cited again - its reserved delete is cancelled (the reservation is cleared)`
+    );
+  }
+
+  /**
+   * Which of `mediaIds` are PUBLIC images that `uploaderId` uploaded; an owned id's delete
+   * reservation is cleared in the same section (the citation call). The companion of
+   * {@link ownedBy} for the plaintext images ({@link uploadPublicAsset}): a service that is about to
+   * cite one (a group's picture) asks here first, so it only ever cites what the member put there.
+   * A purged entry, an unknown id, a non-public object and an image stored before the uploader was
+   * recorded are refused.
+   *
+   * @returns the ids `uploaderId` uploaded and the ids refused.
+   */
+  ownedPublicBy(
+    mediaIds: string[],
+    uploaderId: string
+  ): Promise<{ owned: string[]; refused: string[] }> {
+    this.logger.log(`ownedPublicBy: ${mediaIds.length} id(s)`);
+    return this.meta.section(() => {
+      const owned: string[] = [];
+      const refused: string[] = [];
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (
+          !entry ||
+          entry.purgedAt ||
+          !this.isPublicAssetEntry(entry) ||
+          !entry.publicUploadedBy ||
+          entry.publicUploadedBy !== uploaderId
+        ) {
+          refused.push(mediaId);
+        } else {
+          owned.push(mediaId);
+          this.clearReservationInSection(mediaId, entry);
+        }
+      }
+      return { owned, refused };
+    });
   }
 
   /**
@@ -3013,7 +3332,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     // section; what is left to delete is listed, and each delete is awaited after it.
     const toDelete = await this.meta.section(() => {
       this.meta.putErasedOwner(erasedOwnerKey(ownerId), Date.now());
-      return this.eraseEntriesInSection((entry) => entry.ownerId === ownerId);
+      return this.eraseEntriesInSection(
+        (entry) => entry.ownerId === ownerId || entry.publicUploadedBy === ownerId
+      );
     });
 
     const done = await this.deleteErasedObjects(toDelete);
@@ -3044,7 +3365,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // One HMAC per distinct owner, not per entry.
       const erasedAtOf = new Map<string, number | undefined>();
       return this.eraseEntriesInSection((entry) => {
-        const owner = entry.ownerId;
+        const owner = entry.ownerId ?? entry.publicUploadedBy;
         if (!owner || owner === DELETED_OWNER) return false;
         if (!erasedAtOf.has(owner)) erasedAtOf.set(owner, records[erasedOwnerKey(owner)]);
         const erasedAt = erasedAtOf.get(owner);
@@ -3075,6 +3396,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         // account's id goes from it too.
         const anonymous: MediaMetaEntry = { ...entry };
         delete anonymous.ownerId;
+        delete anonymous.publicUploadedBy;
         delete anonymous.retentionClass;
         this.meta.putItem(mediaId, anonymous);
         continue;
@@ -3085,7 +3407,11 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // conflating the two here would have made account deletion silently stop reaching the feed.
       if (this.survivesAccountDeletion(entry)) {
         // The object stays, the person does not: it is no longer attributable to the erased account.
-        this.meta.putItem(mediaId, { ...entry, ownerId: DELETED_OWNER });
+        // A public image carries no `ownerId` (it would draw on a budget): only its uploader mark goes.
+        const next: MediaMetaEntry = { ...entry };
+        delete next.publicUploadedBy;
+        if (entry.ownerId) next.ownerId = DELETED_OWNER;
+        this.meta.putItem(mediaId, next);
         continue;
       }
       owned.push(mediaId);
@@ -3730,6 +4056,15 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         this.logger.log(
           `Forgot ${forgottenOwners} erased owner record(s): ${Math.round(ERASED_OWNER_KEPT_MS / 3_600_000)} h past their latest erasure call, no upload of theirs running`
         );
+    }
+
+    // After the sweep's own work: dry-run until the lead flips the switch on the dev reading.
+    try {
+      await this.reclaimOrphans(process.env.MEDIA_ORPHAN_RECLAIM_APPLY === '1');
+    } catch (err) {
+      this.logger.error(
+        `[ORPHAN_RECLAIM] the run failed and stopped: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 

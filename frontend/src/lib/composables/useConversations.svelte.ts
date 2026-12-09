@@ -28,6 +28,7 @@ import type {
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import {
   chat_group_remove_member_confirm,
+  chat_mark_all_read_failed,
   chat_system_removed_from_group,
   chat_unopenable_start_again_failed,
   common_delete_button,
@@ -143,6 +144,8 @@ import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalErr
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
+import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
+import { serverTimeSeen } from '$lib/utils/chat/serverClock';
 import { mergeMessagePage } from '$lib/utils/chat/messageMerge';
 import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { nextEchoMessages } from '$lib/utils/chat/salonEcho';
@@ -3695,7 +3698,35 @@ export function useConversations() {
 
   // ── Exposed API ───────────────────────────────────────────────────────────
 
+  /**
+   * "Tout marquer comme lu" on the Discussions list: every DM, group and self thread with a badge is
+   * covered LOCALLY (count-only seed) and saved. It sends NO read receipt - the reader cleared a
+   * badge, nobody learns they looked (principle 1; `read-receipt-privacy.md`). A failed save is said.
+   */
+  async function markAllDiscussionsRead(ctx: ConversationContext): Promise<void> {
+    Log.d('READ', 'mark all discussions read: requested');
+    const me = ctx.userId.toLowerCase();
+    const changed = markAllDiscussionsReadLocally(conversations, me, serverTimeSeen(me));
+    // The other tabs of this browser drop the badge too: the selection form of the tab channel (no
+    // mark), which zeroes it only when nothing newer arrived there. No receipt, no network.
+    for (const key of changed) {
+      const row = conversations.get(key);
+      publishConversationRead(
+        key,
+        row?.lastMessageAt ?? 0,
+        undefined,
+        row?.localReadSeed ?? undefined
+      );
+    }
+    await saveClearedRows(
+      changed,
+      (key) => saveConversation(key, ctx),
+      () => showToast(chat_mark_all_read_failed(), 'error')
+    );
+  }
+
   return {
+    markAllDiscussionsRead,
     /** The leader half of a follower tab's gestures - registered by the session (`tabCommitDelegation`). */
     delegatedCommitExecutors,
     /** Reactive SvelteMap of all conversations keyed by conversation name. */
