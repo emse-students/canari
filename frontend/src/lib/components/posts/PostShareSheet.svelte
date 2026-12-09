@@ -168,6 +168,7 @@
                       id={cand.conversation.id}
                       imageMediaId={cand.conversation.imageMediaId}
                       name={cand.label}
+                      unnamed={cand.unnamedGroup}
                       fill
                     />
                   {/if}

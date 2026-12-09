@@ -55,6 +55,8 @@ import {
 } from './review-cohort-community';
 import { DELIVERY_TIMEOUT_MS, deliveryUrl } from '../internal/service-urls';
 import { fetchUserDeviceCount } from '../internal/delivery.client';
+import { queueMediaDeletes } from '../internal/media-delete-outbox';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import {
   cancelDistributionDeparture,
   channelScope,
@@ -1678,7 +1680,7 @@ export class ChannelService implements OnApplicationBootstrap {
 
     const workspace = await this.workspaceRepo.findOne({
       where: { id: workspaceId },
-      select: { id: true, distributionGroupId: true },
+      select: { id: true, distributionGroupId: true, imageMediaId: true },
     });
     const groupIds = [
       workspace?.distributionGroupId,
@@ -1699,6 +1701,14 @@ export class ChannelService implements OnApplicationBootstrap {
       await mgr.delete(ChannelRole, { workspaceId });
       await mgr.delete(WorkspaceInvite, { workspaceId });
       await mgr.delete(Workspace, { id: workspaceId });
+      // The community's image is owed a delete, in the same transaction (the outbox's drain checks
+      // that nothing else cites it first).
+      await queueMediaDeletes(
+        mgr,
+        this.logger,
+        [workspace?.imageMediaId],
+        'a community was deleted'
+      );
     });
 
     this.logger.log(
@@ -3814,9 +3824,13 @@ export class ChannelService implements OnApplicationBootstrap {
   private async updateWorkspaceColumns(
     workspaceId: string,
     columns: Partial<Pick<Workspace, 'imageMediaId' | 'historyVisibility'>>,
-    what: string
+    what: string,
+    manager?: EntityManager
   ): Promise<void> {
-    const updated = await this.workspaceRepo.update({ id: workspaceId }, columns);
+    const updated = await (manager ? manager.getRepository(Workspace) : this.workspaceRepo).update(
+      { id: workspaceId },
+      columns
+    );
     if (updated.affected !== 1) {
       this.logger.warn(
         `[WORKSPACE] ${what} NOT set, community gone since its read workspace=${workspaceId} affected=${updated.affected ?? 'unknown'}`
@@ -3856,7 +3870,43 @@ export class ChannelService implements OnApplicationBootstrap {
         )
       );
 
-    await this.updateWorkspaceColumns(workspaceId, { imageMediaId: mediaId }, 'image');
+    // A cover image is only ever one THE ACTOR uploaded (or the one the community already shows): an
+    // id is not a secret, and replacing a community's image queues the old one for deletion. The
+    // workspace row is re-read FOR UPDATE inside the transaction (what is replaced, and whether
+    // anything changed, is decided on the row as it is NOW, not on the read above), then the id is
+    // cited under the delete drain's lock: a delete in progress on this id finishes first (the
+    // ownership check then finds the object gone) and the lock is released only once the new
+    // reference is committed, which is what the drain's last re-scan reads.
+    let replaced: string | null = null;
+    await this.workspaceRepo.manager.transaction(async (m) => {
+      const current = await m
+        .getRepository(Workspace)
+        .findOne({ where: { id: workspaceId }, lock: { mode: 'pessimistic_write' } });
+      if (!current) {
+        throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+      }
+      if (mediaId !== current.imageMediaId) {
+        await citePublicMediaInTx(
+          m,
+          this.logger,
+          [mediaId],
+          actorUserId,
+          `workspace=${workspaceId}`
+        );
+        replaced = current.imageMediaId ?? null;
+      }
+      await this.updateWorkspaceColumns(workspaceId, { imageMediaId: mediaId }, 'image', m);
+    });
+    // The replaced image is owed a delete (the id is the one THIS row stored, never a client's).
+    if (replaced) {
+      await queueMediaDeletes(
+        this.workspaceRepo.manager,
+        this.logger,
+        [replaced],
+        'a community image was replaced',
+        { swallow: true }
+      );
+    }
 
     const workspaceMemberIds = await this.getWorkspaceMemberIds(workspaceId);
     await this.redis.publishChannelEvent(

@@ -39,6 +39,7 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
+
 7. **The `1.10.0` stable waits until everything in flight is ready**, the Menu and navigation redesign
    and the association settings reorganisation included, even if it slips one or two days.
 8. **The fix for a notification tap that opens the tab but not the conversation (app backgrounded)
@@ -53,14 +54,7 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     inactive worktrees; clean the scratch directory; stop the processes the session started, never
     another session's. In [CLAUDE.md](../../../CLAUDE.md) and
     [durable-rules](../durable-rules.md#release-and-ci---cicd).
-11. **The feed has no search row** ("Loupe seule dans le fil, barre dans les autres, elles n'ont pas le
-   meme role"). Pull request 4618 had put a `SearchRow` above the Fil's tab row; on a phone the tab
-   row cancels the column's top padding as if it were first, so its pill covered the bottom of the
-   field. The row is removed: the app header's magnifier (and `/`, Ctrl/Cmd+K) is the feed's entry to
-   search, and the tab row is the first element again. Discussions and Mail keep their `SearchRow`
-   (their field filters in place). Mechanism: [universal-search](../frontend/universal-search.md).
-12. **No focus highlight on a text field** ("enleve cette surbrillance quand la barre est selectionnee
-   ... le regard est deja dessus, pas besoin de le souligner"): the yellow border, glow, ring or fill a
-   focused field wore is gone from every text-entry field - the caret is the signal. Rings stay on
-   buttons, links, tabs and toggles (`focus-visible`, keyboard access). Rule and guard:
-   [controls](../frontend/controls.md#no-focus-highlight-on-a-text-field-owner-2026-12-09).
+11. **THE IN-APP "QUOI DE NEUF" IS AT MOST THREE ONE-LINE ITEMS** (owner: *"texte trop long, il faut mettre des limites, la c'est incomprehensible (plein de choses anecdotiques/techniques, pas de nouvelle fonctionnalite)"*). Each item is an icon and one sentence (60 characters at most, French and English), only what a member can SEE or DO that is new: no fix, nothing technical, no settings tweak. A version with no real novelty shows NO what's-new (`NO_NEWS_FOR` in `guides/index.ts` names it). `store/whats-new.txt` may be more detailed (visible fixes), and is no longer required to equal the in-app text; it stays short and plain. Mechanism: [guided-help](../frontend/guided-help.md#whats-new-in-1100). Principle 3 (attention is not for sale): a long notice is noise.
+
+**This file stops at item 11.** Every later decision of this day is its own file in
+[2026-12-09/](2026-12-09/), cited by its link, never by a number ([why](README.md)).

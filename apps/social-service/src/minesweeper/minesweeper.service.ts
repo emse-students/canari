@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  InternalServerErrorException,
   HttpException,
   Injectable,
   Logger,
@@ -18,17 +19,20 @@ import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { packMoves, unpackMoves } from './movePacking';
 import {
   cheatVerdict,
   createCheatWatch,
   leapFault,
   paceFault,
   rhythmFault,
+  sustainedPaceFault,
   watchReveal,
 } from './cheat';
 import {
   implausiblePace,
   travelRho,
+  gapTailShare,
   timingsFault,
   witnessedStart,
   type TimedMove,
@@ -365,13 +369,16 @@ export class MinesweeperService {
     // the board from the console. Checked before the replay, which is the expensive part, and refused
     // whatever the board says.
     const rhythm = rhythmFault(dto.moves);
-    const handFault = paceFault(dto.moves.map((m) => m.t))
+    const times = dto.moves.map((m) => m.t);
+    const handFault = paceFault(times)
       ? 'impossible_pace'
-      : leapFault(dto.moves)
-        ? 'impossible_leaps'
-        : rhythm
-          ? `impossible_${rhythm}`
-          : null;
+      : sustainedPaceFault(times)
+        ? 'impossible_sustained_pace'
+        : leapFault(dto.moves)
+          ? 'impossible_leaps'
+          : rhythm
+            ? `impossible_${rhythm}`
+            : null;
     if (handFault) {
       await this.rejectChallenge(challenge, userId);
       this.logger.warn(
@@ -472,6 +479,7 @@ export class MinesweeperService {
       honestOdds: Math.exp(watch.logOdds),
       domTampered: dto.domTampered ?? null,
       travelRho: travelRho(dto.moves),
+      gapTail: gapTailShare(dto.moves),
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -568,6 +576,24 @@ export class MinesweeperService {
   }
 
   /**
+   * The timed log of a stored replay. A packed one is unpacked; a row an older image wrote between migration
+   * 204 and this build has only the jsonb log, which is returned as it is and logged, because it means an old
+   * image was still writing.
+   */
+  private replayMoves(replay: MinesweeperReplay): TimedMove[] {
+    if (replay.packedMoves) {
+      const moves = unpackMoves(replay.packedMoves);
+      if (moves) return moves;
+      this.logger.error(
+        `minesweeper replay unreadable score=${replay.scoreId}: packedMoves does not unpack`
+      );
+      throw new InternalServerErrorException('The stored replay is unreadable');
+    }
+    this.logger.warn(`minesweeper replay read from the pre-204 jsonb log score=${replay.scoreId}`);
+    return replay.moves ?? [];
+  }
+
+  /**
    * Keeps the timed log of a verified win for a moderator's replay. The win is already recorded, so a
    * failure here must not turn an honest solve into an error for the player: it is logged loudly (a
    * score with no replay cannot be checked) and the submit goes on.
@@ -577,7 +603,8 @@ export class MinesweeperService {
       await this.replays.save(
         this.replays.create({
           scoreId,
-          moves: moves.map((m) => ({ type: m.type, x: m.x, y: m.y, t: m.t })),
+          packedMoves: packMoves(moves),
+          moves: null,
         })
       );
     } catch (err) {
@@ -613,6 +640,7 @@ export class MinesweeperService {
       honestOdds: number | null;
       domTampered: boolean | null;
       travelRho: number | null;
+      gapTail: number | null;
     }> = await this.scores.query(
       `
       SELECT DISTINCT ON (s."userId")
@@ -624,7 +652,8 @@ export class MinesweeperService {
         s.witnessed AS witnessed,
         s."honestOdds" AS "honestOdds",
         s."domTampered" AS "domTampered",
-        s."travelRho" AS "travelRho"
+        s."travelRho" AS "travelRho",
+        s."gapTail" AS "gapTail"
       FROM minesweeper_scores s
       WHERE NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
         AND ${sameSideAsSql(viewerId, 's."userId"')}
@@ -663,6 +692,7 @@ export class MinesweeperService {
         honestOdds: r.honestOdds ?? null,
         domTampered: r.domTampered ?? null,
         travelRho: r.travelRho ?? null,
+        gapTail: r.gapTail ?? null,
         rejections: refused.get(r.userId) ?? 0,
       });
 
@@ -917,7 +947,7 @@ export class MinesweeperService {
       seed: challenge.seed,
       generatorVersion: challenge.generatorVersion,
       config: { width: challenge.width, height: challenge.height, mineCount: challenge.mineCount },
-      moves: replay.moves,
+      moves: this.replayMoves(replay),
       // What the ranking cannot tell: whether the server saw the game begin. A moderator's to read.
       ...(isAdmin ? { witnessed: score.witnessed } : {}),
     };

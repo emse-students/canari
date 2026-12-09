@@ -132,6 +132,10 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'minesweeper_replays.moves': NO_ACCOUNT(
     'the dig and flag log of a won game (type, cell, milliseconds), deleted with its score by the cascade'
   ),
+  // The same log in its packed text form (migration 204): the same content, the same cascade.
+  'minesweeper_replays.packedMoves': NO_ACCOUNT(
+    'the packed dig and flag log of a won game (type, cell, milliseconds), deleted with its score by the cascade'
+  ),
   'document_reviewer_grants.userId': { action: 'delete' },
   'read_grants.user_id': { action: 'delete' },
   // The named reader's switch "voit les commentaires" (migration 132): theirs, gone with them.

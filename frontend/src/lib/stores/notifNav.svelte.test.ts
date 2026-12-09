@@ -65,3 +65,33 @@ describe('notifNav.markRoutingSettled', () => {
     expect(notifNav.routingSettled).toBe(false);
   });
 });
+
+/** `routing` is true only while THE LANDING'S OWN route request is in flight, never for the reader's. */
+describe('notifNav.routing', () => {
+  beforeEach(() => notifNav.clear());
+
+  it('is false until the landing starts its own route request', () => {
+    notifNav.navigate('g1', 'tap');
+    expect(notifNav.routing).toBe(false);
+    notifNav.markRoutingStarted(notifNav.landing);
+    expect(notifNav.routing).toBe(true);
+  });
+
+  it('ends with the route request', () => {
+    notifNav.navigate('g1', 'tap');
+    notifNav.markRoutingStarted(notifNav.landing);
+    notifNav.markRoutingSettled(notifNav.landing);
+    expect(notifNav.routing).toBe(false);
+  });
+
+  it('ignores a stale seq and does not carry over to a newer landing', () => {
+    notifNav.navigate('g1', 'tap');
+    const stale = notifNav.landing;
+    notifNav.navigate('g2', 'tap');
+    notifNav.markRoutingStarted(stale);
+    expect(notifNav.routing).toBe(false);
+    notifNav.markRoutingStarted(notifNav.landing);
+    notifNav.navigate('g3', 'tap');
+    expect(notifNav.routing).toBe(false);
+  });
+});
