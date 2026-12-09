@@ -36,13 +36,13 @@ export const OWED_POST_REACTION = 'post-reaction';
 export const OWED_POST_VOTE = 'post-vote';
 
 /** Payload of an owed reaction: the state the reader wants, `null` for "no reaction". */
-export interface PostReactionPayload {
+interface PostReactionPayload {
   postId: string;
   reactionType: string | null;
 }
 
 /** Payload of an owed vote: the whole answer the reader holds in the poll (empty = withdrawn). */
-export interface PostVotePayload {
+interface PostVotePayload {
   postId: string;
   pollId: string;
   optionIds: string[];
