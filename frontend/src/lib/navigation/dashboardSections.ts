@@ -1,9 +1,12 @@
 /**
- * THE DASHBOARD: THE APP'S ONE HUB, ITS GROUPS, ITS ROWS AND WHO SEES EACH.
+ * THE MENU (route `/dashboard`, named "Tableau de bord" until the owner's 2026-12-09 rename): THE APP'S
+ * ONE HUB, ITS GROUPS, ITS ENTRIES AND WHO SEES EACH.
  *
- * On a phone the dashboard is the fourth tab and the ONLY way to Agenda, Associations, Boutique,
- * Formulaires, Reservations and Administration (they are `mobileNav: false` in `places.ts`): it is the app's
- * menu. It was a launcher of tiles, buttons calling `goto` and a theme toggle; it is now one
+ * On a phone it is the last tab and the ONLY way to Associations, Boutique, Formulaires,
+ * Reservations and Administration; on a desktop it is the rail's last place and the way to the same
+ * Boutique, Formulaires and Reservations (`desktopNav: false` in `places.ts`): it is the app's
+ * menu. Since 2026-12-09 the campus and service entries are a GRID of icon tiles (`layout: 'grid'`),
+ * Facebook-Menu style; Notifications is not among them, it is the bell. It was a launcher of tiles, buttons calling `goto` and a theme toggle; it is now one
  * `SectionHub` per group, rows as real links, the same shape on a phone and on a desktop
  * (docs/wiki/frontend/section-navigation.md, UI-1 of the 2026-10-16 UI redesign audit).
  *
@@ -17,7 +20,6 @@
  */
 import type { Component } from 'svelte';
 import {
-  Bell,
   BookUser,
   Building2,
   CalendarClock,
@@ -41,7 +43,7 @@ import type { AdminScopeLabels } from '$lib/admin/access';
 import type { HubRow } from '$lib/components/navigation/breadcrumb';
 
 /**
- * The groups, top to bottom. Identity, Explorer and Compte read nothing a probe returns and draw on
+ * The groups, top to bottom. Identity, the two tile groups and Compte read nothing a probe returns and draw on
  * the first frame - Compte above all: SIGN-OUT IS ALWAYS REACHABLE, whatever a probe does, even one
  * that never answers. The probed groups (managed associations, administration, the reviewer's
  * documents) sit between Explorer and Compte and draw once every probe has SETTLED - answered,
@@ -51,7 +53,8 @@ import type { HubRow } from '$lib/components/navigation/breadcrumb';
  */
 export type DashboardGroupKey =
   | 'identity'
-  | 'explore'
+  | 'campus'
+  | 'services'
   | 'managed'
   | 'managedLists'
   | 'managedInstitutions'
@@ -69,7 +72,7 @@ const MANAGED_KEYS: readonly DashboardGroupKey[] = [
 ];
 
 /** The groups drawn before the probes settle: they read nothing a probe returns. */
-const SETTLED_FREE: readonly DashboardGroupKey[] = ['identity', 'explore', 'account'];
+const SETTLED_FREE: readonly DashboardGroupKey[] = ['identity', 'campus', 'services', 'account'];
 
 /** What the dashboard knows about its reader. */
 export interface DashboardFacts {
@@ -77,8 +80,6 @@ export interface DashboardFacts {
   userId: string | null;
   /** The saved display name, or `null` before one is known. */
   displayName: string | null;
-  /** Unread notifications, from `postNotifStore` - never fetched for the dashboard. */
-  unreadNotifications: number;
   /** `ensureMayOpenAdmin()`: the same predicate the `/admin` layout admits on. */
   mayOpenAdmin: boolean;
   /**
@@ -128,7 +129,7 @@ const ENTRIES: readonly DashboardEntry[] = [
   },
   {
     key: 'calendar',
-    group: 'explore',
+    group: 'campus',
     target: '/calendar',
     label: () => m.nav_calendar_label(),
     summary: () => m.nav_calendar_desc(),
@@ -136,7 +137,7 @@ const ENTRIES: readonly DashboardEntry[] = [
   },
   {
     key: 'associations',
-    group: 'explore',
+    group: 'campus',
     target: '/associations',
     label: () => m.assoc_list_heading(),
     summary: () => m.assoc_list_subtitle(),
@@ -144,7 +145,7 @@ const ENTRIES: readonly DashboardEntry[] = [
   },
   {
     key: 'lists',
-    group: 'explore',
+    group: 'campus',
     target: '/lists',
     label: () => m.list_heading(),
     summary: () => m.list_subtitle(),
@@ -152,15 +153,23 @@ const ENTRIES: readonly DashboardEntry[] = [
   },
   {
     key: 'institutions',
-    group: 'explore',
+    group: 'campus',
     target: '/institutions',
     label: () => m.inst_heading(),
     summary: () => m.inst_subtitle(),
     icon: Landmark,
   },
   {
+    key: 'directory',
+    group: 'campus',
+    target: '/directory',
+    label: () => m.directory_heading(),
+    summary: () => m.directory_subtitle(),
+    icon: BookUser,
+  },
+  {
     key: 'shop',
-    group: 'explore',
+    group: 'services',
     target: '/shop',
     label: () => m.nav_shop_label(),
     summary: () => m.nav_shop_desc(),
@@ -168,7 +177,7 @@ const ENTRIES: readonly DashboardEntry[] = [
   },
   {
     key: 'forms',
-    group: 'explore',
+    group: 'services',
     target: '/forms',
     label: () => m.nav_forms_label(),
     summary: () => m.nav_forms_desc(),
@@ -177,7 +186,7 @@ const ENTRIES: readonly DashboardEntry[] = [
   {
     // D37: the phone reaches Reservations from here, no bottom tab displaced.
     key: 'bookings',
-    group: 'explore',
+    group: 'services',
     target: '/bookings',
     label: () => m.nav_bookings_label(),
     summary: () => m.nav_bookings_desc(),
@@ -186,27 +195,11 @@ const ENTRIES: readonly DashboardEntry[] = [
   {
     // Open to every account (owner, 2026-11-10): the Minesweeper and its rankings.
     key: 'games',
-    group: 'explore',
+    group: 'services',
     target: '/games',
     label: () => m.nav_games_label(),
     summary: () => m.nav_games_desc(),
     icon: Gamepad2,
-  },
-  {
-    key: 'notifications',
-    group: 'explore',
-    target: '/notifications',
-    label: () => m.nav_notifications_label(),
-    summary: () => m.nav_notifications_desc(),
-    icon: Bell,
-  },
-  {
-    key: 'directory',
-    group: 'explore',
-    target: '/directory',
-    label: () => m.directory_heading(),
-    summary: () => m.directory_subtitle(),
-    icon: BookUser,
   },
   {
     key: 'admin',
@@ -280,8 +273,10 @@ function groupLabel(key: DashboardGroupKey, f: DashboardFacts): string {
   switch (key) {
     case 'identity':
       return m.dashboard_profile_label();
-    case 'explore':
-      return m.dashboard_explore_heading();
+    case 'campus':
+      return m.dashboard_campus_heading();
+    case 'services':
+      return m.dashboard_services_heading();
     case 'managed':
       return m.dashboard_managed_heading();
     case 'managedLists':
@@ -299,7 +294,8 @@ function groupLabel(key: DashboardGroupKey, f: DashboardFacts): string {
 
 const GROUP_ORDER: readonly DashboardGroupKey[] = [
   'identity',
-  'explore',
+  'campus',
+  'services',
   'managed',
   'managedLists',
   'managedInstitutions',
@@ -313,6 +309,9 @@ const GROUP_ORDER: readonly DashboardGroupKey[] = [
  * groups' one row already says what the heading would, so a heading would repeat it. The label
  * still names the list for assistive technology.
  */
+/** Groups drawn as a grid of icon tiles (the rest are lists of rows). */
+const GRID_GROUPS: readonly DashboardGroupKey[] = ['campus', 'services'];
+
 const HEADINGLESS: readonly DashboardGroupKey[] = ['identity', 'admin', 'review'];
 
 /** One group as the page draws it. */
@@ -320,6 +319,8 @@ export interface DashboardGroup {
   key: DashboardGroupKey;
   label: string;
   heading: boolean;
+  /** `grid`: icon tiles (the campus and service entries); `list`: rows, which carry names. */
+  layout: 'grid' | 'list';
   rows: HubRow[];
 }
 
@@ -342,6 +343,7 @@ export function dashboardHubGroups(
         key,
         label: groupLabel(key, facts),
         heading: !HEADINGLESS.includes(key),
+        layout: GRID_GROUPS.includes(key) ? ('grid' as const) : ('list' as const),
         rows,
       };
     })
@@ -362,10 +364,6 @@ function toRow(e: DashboardEntry, f: DashboardFacts, actions: DashboardActions):
     typeof e.target === 'string'
       ? { ...base, ...lead, href: e.target }
       : { ...base, ...lead, onSelect: actions[e.target.action], busy: f.signingOut };
-  if (e.key === 'notifications' && f.unreadNotifications > 0) {
-    row.badge = f.unreadNotifications;
-    row.badgeLabel = m.dashboard_unread_notifications_label({ count: f.unreadNotifications });
-  }
   if (e.key === 'admin' && f.adminPending > 0) {
     row.badge = f.adminPending;
     row.badgeLabel = m.admin_hub_pending_count({ count: f.adminPending });
