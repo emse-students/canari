@@ -1,6 +1,8 @@
 ## P3 - A refused Welcome's leaf stays in a private salon's tree, and the next Add reads it as "already holds a leaf" (RM-5, `1.4.1-alpha.6`, 2026-10-26)
 
-target: 1.9.2
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 RM-5 cycle 1: the grant landed before the kick. The granter's Add put the subject's two devices in the
 salon's distribution group, and the server refused both Welcomes:

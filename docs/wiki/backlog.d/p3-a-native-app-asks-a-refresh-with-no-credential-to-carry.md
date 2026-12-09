@@ -1,6 +1,8 @@
 ## P3 - a native app asks for a refresh carrying no credential at all, and nothing says why its store is empty
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 _2026-12-06: the old-build half is answered at DEBUG by `isPreGuardNativeRefresh` ([sessions](../sessions.md#the-credential-a-client-carries-itself)); what remains is a build at or past `1.8.6-alpha.1` that asks with nothing, which still needs the client-side report below._
 

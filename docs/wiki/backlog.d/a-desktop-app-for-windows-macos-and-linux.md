@@ -1,6 +1,8 @@
 ## A desktop app for Windows, macOS and Linux, distributed unsigned (owner, 2026-11-27)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 **macOS is not urgent at all (owner, 2026-11-27: *"Mac ça ne presse pas du tout du tout"*)**: Windows
 and Linux are the `1.10.0` scope; the macOS build may follow later without holding the version. Windows
