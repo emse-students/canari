@@ -635,7 +635,7 @@
             <div class="flex gap-2">
               <input
                 id="channel-name"
-                class="bg-cn-surface focus:ring-accent/50 w-full rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold shadow-inner transition-all outline-none focus:ring-2 dark:border-white/10"
+                class="bg-cn-surface w-full rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold shadow-inner transition-all outline-none dark:border-white/10"
                 bind:value={channelNameInput}
                 onkeydown={(e) => e.key === 'Enter' && handleRenameChannel()}
                 placeholder={m.chat_channel_name_placeholder()}

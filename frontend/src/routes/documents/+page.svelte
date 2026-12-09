@@ -164,7 +164,7 @@
             bind:value={query}
             placeholder={m.reviewer_docs_search_placeholder()}
             aria-label={m.reviewer_docs_search_placeholder()}
-            class="border-cn-border text-text-main focus:ring-accent/40 w-full max-w-sm rounded-xl border bg-transparent px-3 py-2 text-sm focus:ring-2 focus:outline-none"
+            class="border-cn-border text-text-main w-full max-w-sm rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
           />
           <span class="text-text-muted text-xs font-semibold">
             {m.reviewer_docs_count_label({ assos: groups.length, docs: totalDocs })}

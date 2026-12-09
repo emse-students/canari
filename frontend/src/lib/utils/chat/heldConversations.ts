@@ -181,6 +181,38 @@ export async function readStoredConversations(uid: string): Promise<HeldConversa
 }
 
 /**
+ * Opens a conversation the chat page ALREADY holds, from the chat page's own sidebar, exactly as a
+ * tile tap does (`select` is the page's tap selection): no pending ask is written and no navigation
+ * is made. `openHeldConversation` cannot serve here: it hands the ask to the NEXT landing of the
+ * chat page, and the page already being on `/chat` there is none until the reader leaves and comes
+ * back - so the tap did nothing visible, and the ask replayed on a later navigation
+ * (`[SELECT] ... from=pending-open` after a tab switch, 2026-12-09, 1.9.2). The tap selection also
+ * drops a carried ask (`selectionAcrossReload.dropCarriedConversation`), so nothing older replays.
+ *
+ * `messageId` (a message hit) is asked for the entry this selection makes, as in `openHeldConversation`.
+ *
+ * @returns false when the page does not hold the conversation: the caller then falls back to
+ * `openHeldConversation`.
+ */
+export function openConversationInPlace(
+  id: string,
+  messageId: string | undefined,
+  page: { has: (id: string) => boolean; select: (id: string) => void }
+): boolean {
+  if (!page.has(id)) {
+    console.debug(
+      `[OPEN] ${id.slice(0, 8)}... is not held by this page: the ask goes through the landing`
+    );
+    return false;
+  }
+  console.debug(`[OPEN] ${id.slice(0, 8)}... opened in place from the search`);
+  if (messageId) requestMessageJump(id, messageId);
+  else clearMessageJump();
+  page.select(id);
+  return true;
+}
+
+/**
  * Opens a held conversation (or a salon row of the mini panel) on its page: the reader's gesture first (an older landing, a carried
  * restore or a running creation gives way to it, `readerGesture.ts`), then the ask is written and
  * `/chat` is reached. The posts mini panel's row and the universal search's Discussions hit are the

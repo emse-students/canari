@@ -27,7 +27,7 @@ const MAY_CLAIM: Record<string, string[]> = {
   'lib/utils/chat/groupCreation.ts': [
     'createOwnedGroup',
     'readDevicesWithRetry',
-    'startNewConversation',
+    'runStartNewConversation',
   ],
   'lib/utils/graine/admitNewcomer.ts': ['admitNewcomerToDistributionGroup'],
 };

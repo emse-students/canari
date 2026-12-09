@@ -134,13 +134,39 @@ describe('the feed commands of the app header', () => {
     expect(composer()).not.toBeNull();
   });
 
-  it('draws the search row as a LINK to the search page, with no inline field to expand', async () => {
+  it('draws NO search row: the tab row is the first element of the column (owner, 2026-12-09)', async () => {
     open('feed=all');
     await settle();
 
-    const field = document.querySelector('a[data-feed-search-row][data-search-row-field]');
-    expect(field?.getAttribute('href')).toBe('/search');
+    expect(document.querySelector('[data-search-row]')).toBeNull();
+    expect(document.querySelector('[data-feed-search-row]')).toBeNull();
     expect(document.getElementById('posts-search')).toBeNull();
+    const tabs = document.querySelector('[data-feed-tabs-collapsible]') as HTMLElement;
+    expect(tabs).not.toBeNull();
+    // On a phone the first thing the column draws is the tab row: every sibling before it is the
+    // `md`-up page heading (`hidden`), holding no field (its magnifier is a link, tested below).
+    const before: Element[] = [];
+    for (let el = tabs.previousElementSibling; el; el = el.previousElementSibling) before.push(el);
+    expect(before.length).toBeGreaterThan(0);
+    for (const el of before) {
+      expect(el.classList.contains('hidden'), el.outerHTML.slice(0, 80)).toBe(true);
+      expect(el.querySelector('input, [data-search-row]')).toBeNull();
+    }
+    // It cancels the column's top padding because nothing visible precedes it.
+    expect(tabs.className).toContain('-mt-(--page-column-top)');
+    expect(tabs.querySelector('input')).toBeNull();
+  });
+
+  it('the desktop heading has a magnifier that opens /search (the phone one lives in the app header)', async () => {
+    open('feed=all');
+    await settle();
+
+    const heading = document.querySelector('.hidden.md\\:block') as HTMLElement;
+    expect(heading).not.toBeNull();
+    const link = heading.querySelector('a[href="/search"]') as HTMLAnchorElement;
+    expect(link).not.toBeNull();
+    expect(link.getAttribute('aria-label')).toBeTruthy();
+    expect(link.getAttribute('title')).toBe(link.getAttribute('aria-label'));
   });
 
   it('drops the command, without accusing, when another navigation overtakes the strip', async () => {
