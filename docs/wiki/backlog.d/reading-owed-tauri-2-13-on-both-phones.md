@@ -1,6 +1,6 @@
 ## Reading owed - tauri 2.13, wry 0.58.2 and the three rebased forks, on both phones (2026-12-05)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
