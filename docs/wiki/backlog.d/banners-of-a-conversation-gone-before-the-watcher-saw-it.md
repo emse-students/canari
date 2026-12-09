@@ -2,7 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 **Today.** Opening the app clears no banner (owner, 2026-11-21), and a banner goes with its
 conversation through the page's watcher (`endedConversations.ts`), which only sees a conversation

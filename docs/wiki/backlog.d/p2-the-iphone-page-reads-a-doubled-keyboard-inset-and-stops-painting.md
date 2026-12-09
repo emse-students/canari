@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 The defect is fixed and read PASS (#4058, #4325): the shell is the one authority over the keyboard's room ([mobile](../frontend/mobile.md#the-window-layout-the-keyboard-and-the-orientation-lock), [sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard): 16 rises clean, items 1-3 PASS). Three readings stay, on the bench iPhone 12, none of them a regression:

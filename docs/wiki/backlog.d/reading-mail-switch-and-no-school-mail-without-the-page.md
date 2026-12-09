@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-12-05. The native Android run asks the estate's `/api/version` before EVERY sign-in to

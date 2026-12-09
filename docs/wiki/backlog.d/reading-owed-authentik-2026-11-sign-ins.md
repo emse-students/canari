@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built** (2026-12-05): MiConnect's pin moved from authentik `2026.8.6` to `2026.11.0`, the scripts and

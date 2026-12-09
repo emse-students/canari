@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
-
 _2026-12-08: the shared pre-flight shipped (`lib/utils/needsConnection.ts`, `<Button requiresServer>`, `ui/NeedsConnectionNote.svelte`, [offline](../offline.md) section 0) and is used by the form submit (payments, seats), the booking and block sheets, the call buttons and the group invite modal. What is left is the admin screens._
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) row 37). An admin or moderator acting

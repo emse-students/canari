@@ -2,7 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 Tauri can serialise an error object instead of a string: one `{ code, message }` type, decoded into
 typed errors at the one `invoke` boundary. The 2026-10-28 decision moved every code in one pull

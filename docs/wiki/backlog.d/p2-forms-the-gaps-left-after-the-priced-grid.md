@@ -2,9 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
-
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 The audit's defects and its decided priced grid (`product_grid`, WP-G0..G5) shipped from `1.6.6` on.
 What it ranked AFTER them is not built, in the recommended order: **G-DUP** duplicate a whole form

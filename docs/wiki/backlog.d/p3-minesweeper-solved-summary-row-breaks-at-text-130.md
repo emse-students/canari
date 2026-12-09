@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 The row broke on the Mi 9T at `font_scale 1.3` (the lesson-name pill took the row, the title was clipped,

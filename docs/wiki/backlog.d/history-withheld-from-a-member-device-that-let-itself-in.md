@@ -2,9 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
-
-_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 **Owner, 2026-11-19:** the lift of a seal is built ONLY once the seals are counted and honest users are
 shown to reach them (the weekly rate below); the user guide does not mention seals (*"trop technique"*) ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).

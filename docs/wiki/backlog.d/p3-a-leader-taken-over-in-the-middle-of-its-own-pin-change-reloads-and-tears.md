@@ -2,9 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
-
-_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 **Re-read 2026-11-11: unchanged.** The demotion handler (`setTabLeaderDemotedHandler`,
 `useChatSession.svelte.ts`) still reloads 50 ms later, and nothing checks a key change in progress.

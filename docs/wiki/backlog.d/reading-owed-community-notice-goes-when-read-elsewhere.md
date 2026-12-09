@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built, JVM-tested and unit-tested, never seen on a device** ([the mechanism](../frontend/mobile.md#a-salon-notice-goes-when-its-message-is-read-elsewhere-2026-12-06)). Owner's report: a salon message notified on one device and read on another left the first device's notice standing, unless a newer message was read or the owner wrote. Cause: the silent `channel_read` push carried no mark, so a banner still being built when it landed was posted after the cancel.

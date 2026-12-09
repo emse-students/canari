@@ -2,9 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
-
-_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 An Add takes the server's add lock (`ADD_LOCK_TTL_SEC`, `apps/chat-delivery-service/src/utils/add-lock.ts`)
 once, and nothing renews it while `rebuildOnRace` rebuilds. Each rebuild now adds round trips (the

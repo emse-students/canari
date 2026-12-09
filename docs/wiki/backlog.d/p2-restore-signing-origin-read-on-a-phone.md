@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-11-23 ([account-restore](../account-restore.md#a-build-the-estate-does-not-vouch-for-is-known-before-any-key-2026-11-23)): the restore plugin's `signing_origins` reads this APK's `android:apk-key-hash:` origin, and the client mints a restore key only when the registration options' `origins` include it. The dev half read PASS on the bench Mi 9T (`1.8.0-alpha.3`, `1.8.1-alpha.2`, [sitting](../device-verification.md#the-readings-of-2026-11-23-180-alpha3-the-form-booking-and-event-pushes-the-restore-on-the-upload-key-the-share-logos)).

@@ -2,9 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
-
-_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 _2026-12-08 (later): `CallService` joins a `cloudflare` room ([calls](../frontend/modules/calls.md#callservice-joins-the-cloudflare-relay-wp-gc4-client-2026-12-08)): step 1 below is wired for that flavour only and NOT done (no `syncRoster` caller, see the item); the SFU flavour, a mid-call camera and the video ladder on a relay call remain._
 

@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built: the 1.1-3.6 s (and 12.8-13.8 s on one account) was PostgreSQL JIT-compiling the bell's ~47 KB

@@ -2,9 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
-
-_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 **Decided by the owner, 2026-12-06** ([open-questions](../open-questions.md#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)): yes, a journal per community that its co-moderators read (decision 13 of [moderation-authority](../moderation-authority.md#the-journal-and-the-notice)).
 

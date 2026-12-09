@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Asked by the owner on 2026-12-05 (*"sur le profil d'une asso / de quelqu'un : voir tous les posts de

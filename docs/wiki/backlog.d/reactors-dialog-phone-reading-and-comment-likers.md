@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 The dialog and its hover preview are built ([who reacted](../frontend/modules/posts.md#who-reacted-a-dialog-with-a-short-hover-preview-owner-2026-12-06)).

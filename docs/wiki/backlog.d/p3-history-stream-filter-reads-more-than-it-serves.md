@@ -2,9 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
-
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 Since #2800 every member of a group conversation but its creator holds a `withheld` window (the span
 before their arrival), so `readHistoryStreamPage` filters on EVERY such read: it reads in chunks of

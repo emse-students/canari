@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
-
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) row 21). The CREATE half is built:
 a comment of text tapped offline, or that got no answer, is queued under its client id by the publish
 queue and a picture comment always was ([posts](../frontend/modules/posts.md#the-other-composers-on-the-same-queue)).

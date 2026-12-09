@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-12-06 ([the notice of an erased bio](../moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06)):

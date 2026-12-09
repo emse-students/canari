@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built 2026-12-05: tauri 2.12 -> 2.13, wry 0.57.1 -> 0.58.2 (the fork rebased, every `CANARI PATCH`

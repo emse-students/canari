@@ -2,7 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 The server answers a refused PushSecret with a typed 403 (`push_secret_rejected`), and the Android
 drain stops on it (`QueuedSendAnswer.kt`, `CREDENTIAL_REFUSED`). The other callers were read on

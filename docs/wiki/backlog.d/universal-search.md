@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 *Built 2026-11-26 on `feat/universal-search` ([design](../frontend/universal-search.md), [decisions](../decisions/owner-decisions-of-2026-11-26.md), item 6).* ONE search on the home page, in place of the post search field, opened on a phone by the header's magnifier from every tab: eight sections (Personnes, Discussions, Communautés, Associations, Posts, Événements, Formulaires, Paramètres), the top 3 of each with "Tout afficher", a chip per section, and the `1.8.2` person and association filters inside Posts. Messages are searched on the device only, through an index held in memory and dropped on close and at sign-out (charter principle 1). It supersedes the 2026-11-25 entry for one global search bar, whose constraint it honours.

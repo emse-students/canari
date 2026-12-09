@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Built by the PR `fix/mail-resume-on-network-return` ([mail client](../mail-client.md#the-network-returns-the-mail-client-follows-the-proven-reconnect-2026-12-07)): `MailClient.followReconnect` follows `connectivity.onReconnect`, not the browser's `online` event.

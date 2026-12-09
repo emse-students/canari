@@ -2,9 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
-
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 **Decided by the owner on 2026-12-07** ("Remise à zéro après la 1.9.0"): dev has collected months of
 test conversations, broken groups and half-read readings, so it no longer looks like a fresh install

@@ -2,7 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 **What the sweep read.** 3 084 `[PUSH_REFRESH] user= device= fcm= voip=` lines a day
 (`controllers/push.controller.ts`) from 182 devices - about 17 per device per day, 3-4 per launch.

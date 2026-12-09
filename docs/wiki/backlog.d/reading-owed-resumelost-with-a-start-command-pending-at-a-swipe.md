@@ -2,8 +2,6 @@
 
 target: 1.10.0
 
-_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
-
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 Read on the Mi 9T, `1.9.0-alpha.5`, 2026-12-06 ([sitting](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions)): after three swipes from Recents every new process logged `Resume in OFF (armed=true, suspended=false) -> EnterForeground` and the native run restarted, so the property of #4507 holds. What was not produced is the line that names its other branch, `PageGone in OFF ... -> ResumeLost` ([mechanism](../mail-client-transport.md)): it needs a start command still pending when the process is killed.

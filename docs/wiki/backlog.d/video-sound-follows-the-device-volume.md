@@ -2,7 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 The owner's sound decision for the shared video player includes *"follow the device volume where the
 platform exposes it (muted glyph at volume 0)"* - Instagram does, measured on the Mi 9T: at volume 0

@@ -2,7 +2,7 @@
 
 target: 1.10.1
 
-_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 **Asked by the owner on 2026-11-14** with the desktop scenes, and kept apart on purpose ("desktop
 first"): the scenes that show the screen exist only in a desktop browser, where `getDisplayMedia` and a

@@ -1986,7 +1986,6 @@ Signing, the bump script, the secrets and every compile-check trick are on [cicd
 - **A WORKTREE RUNS ITS OWN `bun install --frozen-lockfile`; `node_modules` IS NEVER A JUNCTION OR A SYMLINK TO ANOTHER CHECKOUT.** Removing the worktree follows the link and empties the target - it emptied the main checkout twice (2026-11-22). If a link exists, delete the link itself (`cmd //c rmdir <path>`) BEFORE removing the worktree.
 - **ALWAYS CLEAN UP AFTER A TASK** (owner, 2026-12-09, [decisions](decisions/owner-decisions-of-2026-12-09.md)): after a merge, remove the pull request's worktree and its local branch; delete the build outputs (`node_modules`, `target`, `dist`, `.svelte-kit`) of inactive worktrees; clean the scratch directory; stop the processes the session started, never another session's. Every worker brief carries this rule.
 
-
 ## Reporting and blocking -> [moderation-and-blocking](moderation-and-blocking.md)
 
 - **TWO STORES ARE NOT A DESIGN DECISION UNTIL BOTH HAVE A CALLER.** A post could be reported through two mechanisms sharing nothing, and settling "which one is the truth" looked like an architecture question for as long as nobody counted: one of them had never been written to, on either end, and production held 0 rows in it. The backlog entry even attributed the auto-hide to the dead one. **Before arbitrating between two mechanisms, measure which of them actually runs** - one `SELECT count(*)` turned a migration into a `DROP COLUMN`. [moderation-and-blocking](moderation-and-blocking.md)
