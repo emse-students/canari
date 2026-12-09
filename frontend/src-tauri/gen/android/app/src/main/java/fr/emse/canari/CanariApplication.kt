@@ -15,8 +15,10 @@ import androidx.webkit.WebViewCompat
 import app.tauri.gallery.ConversationShortcuts
 import app.tauri.gallery.ShortcutIcons
 import fr.emse.canari.call.IncomingRing
+import fr.emse.canari.mail.MAIL_CHANNEL_ID
 import fr.emse.canari.push.KeystoreHealth
 import fr.emse.canari.push.ProcessExitLine
+import fr.emse.canari.sound.ChannelSound
 import java.io.File
 import java.time.ZoneId
 
@@ -386,25 +388,28 @@ class CanariApplication : Application() {
 
         /**
          * The channel ids that carried the platform's default sound before the palette-A sounds
-         * (2026-10-09). A channel's sound is IMMUTABLE once created, so the new sounds live on new
-         * ids (`_v2`) and these are deleted: left alone they would stay in the user's settings as a
-         * second, dead "Messages" entry. Deleting is idempotent and cheap, and the user's per-channel
-         * choices on the old ids are NOT carried - the sound is the thing that changed.
+         * (2026-10-09), then the `_v2` ones whose sound was stored as a NUMERIC resource id that a later
+         * build renumbered (2026-12-09, [ChannelSound]). A channel's sound is IMMUTABLE once created, so
+         * the sounds live on new ids (`_v3`, by name) and these are deleted: left alone they would stay in the user's settings as a
+         * second, dead "Messages" entry. Deleting is idempotent and cheap; what the user set on an old
+         * channel (importance, vibration, a sound of their own) is read BEFORE the delete and carried.
          */
         private val SUPERSEDED_CHANNELS =
-            listOf("canari_messages", "canari_mentions", "canari_reactions") + IncomingRing.SUPERSEDED_CHANNEL_IDS
+            listOf(
+                "canari_messages", "canari_mentions", "canari_reactions",
+                "canari_messages_v2", "canari_mentions_v2", "canari_reactions_v2",
+            ) + IncomingRing.SUPERSEDED_CHANNEL_IDS
 
         /**
-         * What the user had set on the superseded `canari_calls`, read before it is deleted. [silent]
-         * is a channel whose sound the user set to None: it stays silent - the new ring is not a
-         * reason to make a sound the user turned off.
+         * What the user had set on the superseded calls channel, read before it is deleted. [channel]
+         * is the old channel itself, for its sound ([ChannelSoundAndroid.apply]): None stays None, a
+         * sound of the user's is kept, and only our own stale resource or the system default becomes
+         * the ring - the new ring is not a reason to make a sound the user turned off.
          */
         private class OldCallsChannel(
             val importance: Int,
             val vibrates: Boolean,
-            val silent: Boolean,
-            val lockscreenVisibility: Int,
-            val showBadge: Boolean,
+            val channel: NotificationChannel,
         )
 
         /** SharedPreferences holding the one-time "re-grant Do Not Disturb" ask ([isDndRegrantOwed]). */
@@ -414,7 +419,7 @@ class CanariApplication : Application() {
         /**
          * Reads and LOGS the superseded calls channel before it is deleted: its importance, whether
          * the user granted it "override Do Not Disturb" and whether it vibrates. The importance and
-         * the vibration are carried to `canari_calls_v2`; the DND bypass CANNOT be - only the user
+         * the vibration are carried to `canari_calls_v3`; the DND bypass CANNOT be - only the user
          * grants it - so a granted one records an ask the page shows until it is answered
          * ([isDndRegrantOwed], [dndRegrantAnswered]).
          * Null when there is no old channel (a fresh install, or the move is done).
@@ -423,13 +428,12 @@ class CanariApplication : Application() {
             for (id in IncomingRing.SUPERSEDED_CHANNEL_IDS) {
                 val old = manager.getNotificationChannel(id) ?: continue
                 val bypass = old.canBypassDnd()
-                val silent = old.sound == null
-                Log.i(TAG, "supersededCallsChannel: $id importance=${old.importance} canBypassDnd=$bypass shouldVibrate=${old.shouldVibrate()} silent=$silent lockscreenVisibility=${old.lockscreenVisibility} showBadge=${old.canShowBadge()} - carried to ${IncomingRing.CHANNEL_ID} (bypass owed to the user)")
+                Log.i(TAG, "supersededCallsChannel: $id importance=${old.importance} canBypassDnd=$bypass shouldVibrate=${old.shouldVibrate()} lockscreenVisibility=${old.lockscreenVisibility} showBadge=${old.canShowBadge()} - carried to ${IncomingRing.CHANNEL_ID} (bypass owed to the user)")
                 if (bypass) {
                     context.getSharedPreferences(CALLS_CHANNEL_PREFS, Context.MODE_PRIVATE)
                         .edit().putBoolean(KEY_DND_REGRANT_OWED, true).apply()
                 }
-                return OldCallsChannel(old.importance, old.shouldVibrate(), silent, old.lockscreenVisibility, old.canShowBadge())
+                return OldCallsChannel(old.importance, old.shouldVibrate(), old)
             }
             return null
         }
@@ -474,26 +478,31 @@ class CanariApplication : Application() {
             for (id in SUPERSEDED_CHANNELS) {
                 if (manager.getNotificationChannel(id) == null) continue
                 manager.deleteNotificationChannel(id)
-                Log.d(TAG, "deleteSupersededChannels: deleted $id (replaced by its _v2 channel)")
+                Log.d(TAG, "deleteSupersededChannels: deleted $id (replaced by its _v3 channel)")
             }
         }
 
-        /** The bundled palette-A sound `res/raw/<name>`, as a channel sound. */
-        private fun gazouillisUri(context: Context, rawId: Int): android.net.Uri =
-            android.net.Uri.parse("android.resource://${context.packageName}/$rawId")
+        /** Each sounding channel and the raw file it must store BY NAME ([ChannelSoundAndroid.auditOnce]). */
+        private val SOUNDING_CHANNELS = mapOf(
+            CanariFirebaseMessagingService.CHANNEL_MESSAGES to ChannelSound.RAW_MESSAGE,
+            CanariFirebaseMessagingService.CHANNEL_MENTIONS to ChannelSound.RAW_MENTION,
+            CanariFirebaseMessagingService.CHANNEL_REACTIONS to ChannelSound.RAW_REACTION,
+            CanariFirebaseMessagingService.CHANNEL_CALLS to ChannelSound.RAW_RING,
+            MAIL_CHANNEL_ID to ChannelSound.RAW_MESSAGE,
+        )
 
         /**
          * Creates the notification channels if they do not exist yet.
          * Called from [CanariApplication.onCreate] and as a fallback from
          * [CanariFirebaseMessagingService.ensureNotificationChannels].
-         *  - canari_messages_v2 : DMs and group messages (IMPORTANCE_HIGH, vibration, palette-A "message" trill)
+         *  - canari_messages_v3 : DMs and group messages (IMPORTANCE_HIGH, vibration, palette-A "message" trill)
          *  - canari_social   : reactions/comments on posts (IMPORTANCE_DEFAULT, silent)
          *  - canari_forms    : form reminders (IMPORTANCE_DEFAULT, silent)
-         *  - canari_calls_v2 : incoming call rings (WP-XP-5: IMPORTANCE_HIGH, RINGTONE usage,
+         *  - canari_calls_v3 : incoming call rings (WP-XP-5: IMPORTANCE_HIGH, RINGTONE usage,
          *                      bypass-DND requested - the user can confirm it in channel settings;
          *                      Canari's own ring `res/raw/canari_ring.wav` since 2026-11-01, which
          *                      the user may still change there)
-         *  - canari_mentions_v2 : messages that @-mention the user (WP-XP-5: IMPORTANCE_HIGH,
+         *  - canari_mentions_v3 : messages that @-mention the user (WP-XP-5: IMPORTANCE_HIGH,
          *                      bypass-DND requested)
          *
          * A channel's name and description are written HERE ONLY WHEN THE CHANNEL IS ABSENT (each
@@ -509,8 +518,10 @@ class CanariApplication : Application() {
             val res = appLocaleContext(context)
             // Read BEFORE the delete: what the user set on the old calls channel is carried to v2.
             val oldCalls = supersededCallsChannel(context, manager)
-            deleteSupersededChannels(manager)
+            // Superseded channels are deleted AFTER the new ones exist: a process killed in between
+            // would otherwise lose what the user set on the old ones.
             if (manager.getNotificationChannel(CanariFirebaseMessagingService.CHANNEL_MESSAGES) == null) {
+                val old = ChannelSoundAndroid.oldChannel(manager, listOf("canari_messages_v2", "canari_messages"))
                 val audioAttrs = AudioAttributes.Builder()
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION)
@@ -519,11 +530,11 @@ class CanariApplication : Application() {
                     NotificationChannel(
                         CanariFirebaseMessagingService.CHANNEL_MESSAGES,
                         res.getString(R.string.notif_channel_messages_name),
-                        NotificationManager.IMPORTANCE_HIGH
+                        ChannelSoundAndroid.importance(NotificationManager.IMPORTANCE_HIGH, old)
                     ).apply {
                         description = res.getString(R.string.notif_channel_messages_desc)
                         enableVibration(true)
-                        setSound(gazouillisUri(context, R.raw.canari_gazouillis_message), audioAttrs)
+                        ChannelSoundAndroid.apply(this, context, old, ChannelSound.RAW_MESSAGE, audioAttrs)
                     }
                 )
             }
@@ -573,18 +584,15 @@ class CanariApplication : Application() {
                         description = res.getString(R.string.notif_channel_calls_desc)
                         enableVibration(oldCalls?.vibrates ?: true)
                         vibrationPattern = IncomingRing.VIBRATION_PATTERN
-                        // A sound the user set to None stays None; otherwise Canari's ring.
-                        if (oldCalls?.silent == true) setSound(null, null)
-                        else setSound(gazouillisUri(context, R.raw.canari_ring), ringAttrs)
-                        oldCalls?.let {
-                            lockscreenVisibility = it.lockscreenVisibility
-                            setShowBadge(it.showBadge)
-                        }
+                        // None stays None, the user's own sound stays; otherwise Canari's ring, by name.
+                        ChannelSoundAndroid.apply(this, context, oldCalls?.channel, ChannelSound.RAW_RING, ringAttrs)
+                        vibrationPattern = IncomingRing.VIBRATION_PATTERN
                         setBypassDnd(true)
                     }
                 )
             }
             if (manager.getNotificationChannel(CanariFirebaseMessagingService.CHANNEL_REACTIONS) == null) {
+                val old = ChannelSoundAndroid.oldChannel(manager, listOf("canari_reactions_v2", "canari_reactions"))
                 // Heard but not intrusive: IMPORTANCE_DEFAULT makes a sound and shows in the shade
                 // without a heads-up, and there is no vibration and no bypassDnd. A reaction is
                 // something you want to know about, not something that should interrupt you - which
@@ -597,15 +605,16 @@ class CanariApplication : Application() {
                     NotificationChannel(
                         CanariFirebaseMessagingService.CHANNEL_REACTIONS,
                         res.getString(R.string.notif_channel_reactions_name),
-                        NotificationManager.IMPORTANCE_DEFAULT
+                        ChannelSoundAndroid.importance(NotificationManager.IMPORTANCE_DEFAULT, old)
                     ).apply {
                         description = res.getString(R.string.notif_channel_reactions_desc)
                         enableVibration(false)
-                        setSound(gazouillisUri(context, R.raw.canari_gazouillis_reaction), audioAttrs)
+                        ChannelSoundAndroid.apply(this, context, old, ChannelSound.RAW_REACTION, audioAttrs)
                     }
                 )
             }
             if (manager.getNotificationChannel(CanariFirebaseMessagingService.CHANNEL_MENTIONS) == null) {
+                val old = ChannelSoundAndroid.oldChannel(manager, listOf("canari_mentions_v2", "canari_mentions"))
                 val audioAttrs = AudioAttributes.Builder()
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION)
@@ -614,15 +623,17 @@ class CanariApplication : Application() {
                     NotificationChannel(
                         CanariFirebaseMessagingService.CHANNEL_MENTIONS,
                         res.getString(R.string.notif_channel_mentions_name),
-                        NotificationManager.IMPORTANCE_HIGH
+                        ChannelSoundAndroid.importance(NotificationManager.IMPORTANCE_HIGH, old)
                     ).apply {
                         description = res.getString(R.string.notif_channel_mentions_desc)
                         enableVibration(true)
-                        setSound(gazouillisUri(context, R.raw.canari_gazouillis_mention), audioAttrs)
+                        ChannelSoundAndroid.apply(this, context, old, ChannelSound.RAW_MENTION, audioAttrs)
                         setBypassDnd(true)
                     }
                 )
             }
+            deleteSupersededChannels(manager)
+            ChannelSoundAndroid.auditOnce(context, manager, SOUNDING_CHANNELS)
         }
     }
 }

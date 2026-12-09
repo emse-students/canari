@@ -54,7 +54,7 @@
 /// "not said" the push's absent `isGroup` is, so the builder falls back to the name rule.
 /// `reaction` says the frame is a REACTION to one of this account's messages (2026-11-17), not a
 /// message: `body` is then the emoji and `sender_*` the actor, and Kotlin posts the push's own
-/// reaction composition on `canari_reactions_v2` under `reaction:<groupId>` - the WebView raises it
+/// reaction composition on `canari_reactions_v3` under `reaction:<groupId>` - the WebView raises it
 /// only while the app is in front with that conversation off screen, where the push is dropped.
 /// `announced` is EVERY message the banner stands for (empty for a reaction): a catch-up flush draws
 /// the last of N, and the Kotlin builder asks its announced set for all N and records them all -

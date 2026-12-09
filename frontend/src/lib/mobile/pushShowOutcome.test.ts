@@ -215,7 +215,7 @@ describe('the recorded line', () => {
       'why: cached=true level=mentions and the message does not mention this account';
     expect(redactLogLine(line).line).toBe(line);
     const salon =
-      '[PUSH_SHOW] outcome=posted conv=ch:9f8e7d6c channel=canari_messages_v2 os: enabled=false';
+      '[PUSH_SHOW] outcome=posted conv=ch:9f8e7d6c channel=canari_messages_v3 os: enabled=false';
     expect(redactLogLine(salon).line).toBe(salon);
   });
 });

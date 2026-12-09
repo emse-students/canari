@@ -1526,7 +1526,7 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     document, or the page's facts moving), and so does a forget. With the watch held, the same hook
     redraws its notification only when the app's language changed since it was drawn (`Redraw`,
     `redrawWanted`), so an in-app language change reaches it at the next return on screen.
-  - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail_v2`
+  - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail_v3`
     (HIGH: a heads-up banner, [below](#a-new-mail-pops-up-the-heads-up-channel-owner-2026-11-30)),
     bundled under one silent group summary. They are silent while a call holds the sound.
   - **The group summary is re-posted with every notice as an identical in-place update.** On
@@ -1580,11 +1580,11 @@ so turning it on again takes a new baseline: nothing that came while it was off 
 
 **The reading.** On 1.8.4-alpha.7 (Mi 9T), the owner "did not see the notification appear": the mail
 notice and its group summary sat in the shade at `importance=3` (DEFAULT), and Android draws a
-heads-up banner only at HIGH. Canari's chat messages (`canari_messages_v2`) are HIGH, and the owner
+heads-up banner only at HIGH. Canari's chat messages (`canari_messages_v3`) are HIGH, and the owner
 expects a new school mail to pop up as they do.
 
 **The decision: HIGH, on a new channel id.** An app cannot raise a channel's importance once it
-exists, so the HIGH channel is **`canari_mail_v2`** (`MAIL_CHANNEL_ID`), and `canari_mail` is
+exists, so the HIGH channel is **`canari_mail_v3`** (`_v2` before 2026-12-09, see [sounds](frontend/sounds.md#a-channel-sound-is-stored-by-name-never-by-numeric-id-2026-12-09)) (`MAIL_CHANNEL_ID`), and `canari_mail` is
 superseded (`SUPERSEDED_MAIL_CHANNEL_IDS`), as `canari_calls` was by `canari_calls_v2`.
 
 - **The reader's choice is carried, never overridden** (`mailChannelImportance`, JVM-tested). Before
@@ -1662,7 +1662,7 @@ file and the shade in `MailShownNotices.kt`.
   - **A block while notices are shown**: Android cancels the notices of the app or the channel it
     blocks and tells nobody else. `MailNoticeBlockReceiver` (manifest, `APP_BLOCK_STATE_CHANGED` and
     `NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED`, both sent by the system to this package only) drops
-    every list under the lock on a BLOCK of the app or of `canari_mail_v2`
+    every list under the lock on a BLOCK of the app or of `canari_mail_v3`
     (`mailShownDroppedByBlock`, `MailShownTest`); an unblock or another channel drops nothing. `MailWatchBridge.post` returns whether it handed the notice to `notify`; one
     it did not (a `SecurityException`) leaves the list again.
   - **The residual: a force-stop** (Settings > Apps > Force stop) removes the app's notifications.

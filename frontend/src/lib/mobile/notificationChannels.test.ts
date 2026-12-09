@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -210,18 +210,63 @@ describe('notifications posted from the WebView (anti-régression)', () => {
   });
 });
 
+const channelSoundKt = readFileSync(
+  resolve(ANDROID_MAIN, 'java/fr/emse/canari/sound/ChannelSound.kt'),
+  'utf8'
+);
+
+describe('a channel sound is never built from a numeric resource id (2026-12-09)', () => {
+  // `R.raw.x` is renumbered by any build that adds a resource type, and a channel keeps its sound
+  // URI for good: the stale id played the system default on every phone (Mi 9T, 1.9.2-alpha.1).
+  const javaDir = resolve(ANDROID_MAIN, 'java/fr/emse/canari');
+  const sources = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory()
+        ? sources(resolve(dir, e.name))
+        : e.name.endsWith('.kt')
+          ? [resolve(dir, e.name)]
+          : []
+    );
+
+  it('no Kotlin source reads R.raw.* (the URI helper names the file instead)', () => {
+    const offenders = sources(javaDir).filter((f) => /R\.raw\./.test(readFileSync(f, 'utf8')));
+    expect(offenders).toEqual([]);
+  });
+
+  it('no Kotlin source builds an android.resource URI by hand outside ChannelSound', () => {
+    const offenders = sources(javaDir)
+      .filter((f) => !f.endsWith('ChannelSound.kt'))
+      .filter((f) => readFileSync(f, 'utf8').includes('"android.resource://'));
+    expect(offenders).toEqual([]);
+  });
+
+  it('the by-name form is raw/<name>, and the mail channel gets the house trill', () => {
+    expect(channelSoundKt).toContain('"android.resource://$packageName/raw/$rawName"');
+    const bridgeKt = readFileSync(
+      resolve(ANDROID_MAIN, 'java/fr/emse/canari/MailWatchBridge.kt'),
+      'utf8'
+    );
+    expect(bridgeKt).toContain('ChannelSound.RAW_MESSAGE');
+    const mailKt = readFileSync(
+      resolve(ANDROID_MAIN, 'java/fr/emse/canari/mail/MailWatch.kt'),
+      'utf8'
+    );
+    expect(mailKt).toContain('const val MAIL_CHANNEL_ID = "canari_mail_v3"');
+  });
+});
+
 describe('the palette-A notification channels (2026-10-09)', () => {
   const ktId = (constant: string) =>
     fcmServiceKt.match(new RegExp(constant + ' *= *"([^"]+)"'))?.[1];
 
-  it('the three sounding channels moved to _v2 ids, in Kotlin, the manifest and TypeScript', () => {
+  it('the three sounding channels moved to _v3 ids, in Kotlin, the manifest and TypeScript', () => {
     // A channel's sound is immutable once created: only a NEW id carries a new sound.
-    expect(ktId('CHANNEL_MESSAGES')).toBe('canari_messages_v2');
-    expect(ktId('CHANNEL_MENTIONS')).toBe('canari_mentions_v2');
-    expect(ktId('CHANNEL_REACTIONS')).toBe('canari_reactions_v2');
-    expect(CHANNEL_MESSAGES).toBe('canari_messages_v2');
-    expect(CHANNEL_MENTIONS).toBe('canari_mentions_v2');
-    expect(CHANNEL_REACTIONS).toBe('canari_reactions_v2');
+    expect(ktId('CHANNEL_MESSAGES')).toBe('canari_messages_v3');
+    expect(ktId('CHANNEL_MENTIONS')).toBe('canari_mentions_v3');
+    expect(ktId('CHANNEL_REACTIONS')).toBe('canari_reactions_v3');
+    expect(CHANNEL_MESSAGES).toBe('canari_messages_v3');
+    expect(CHANNEL_MENTIONS).toBe('canari_mentions_v3');
+    expect(CHANNEL_REACTIONS).toBe('canari_reactions_v3');
   });
 
   it('the old ids are deleted at startup, and never equal a current id', () => {
@@ -241,9 +286,13 @@ describe('the palette-A notification channels (2026-10-09)', () => {
     const old = lists.flatMap((list) => [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
     expect(old.sort()).toEqual([
       'canari_calls',
+      'canari_calls_v2',
       'canari_mentions',
+      'canari_mentions_v2',
       'canari_messages',
+      'canari_messages_v2',
       'canari_reactions',
+      'canari_reactions_v2',
     ]);
     for (const c of ['CHANNEL_MESSAGES', 'CHANNEL_MENTIONS', 'CHANNEL_REACTIONS']) {
       expect(old).not.toContain(ktId(c));
@@ -253,24 +302,25 @@ describe('the palette-A notification channels (2026-10-09)', () => {
   });
 
   it.each(['message', 'reaction', 'mention'])(
-    'the %s channel plays its bundled res/raw file, which exists',
+    'the %s channel plays its bundled res/raw file BY NAME, and the file exists',
     (name) => {
-      expect(applicationKt).toContain(`R.raw.canari_gazouillis_${name}`);
+      expect(applicationKt).toContain(`ChannelSound.RAW_${name.toUpperCase()}`);
+      expect(channelSoundKt).toContain(`"canari_gazouillis_${name}"`);
       expect(existsSync(resolve(ANDROID_MAIN, `res/raw/canari_gazouillis_${name}.wav`))).toBe(true);
     }
   );
 
-  it('the calls channel moved to canari_calls_v2 with Canari ring, the old id deleted', () => {
+  it('the calls channel moved to canari_calls_v3 with Canari ring, the old id deleted', () => {
     // The same id in the pure Kotlin (held by IncomingRingTest), the FCM service and TypeScript.
-    expect(incomingRingKt).toContain('const val CHANNEL_ID = "canari_calls_v2"');
+    expect(incomingRingKt).toContain('const val CHANNEL_ID = "canari_calls_v3"');
     expect(incomingRingKt).toContain(
-      'SUPERSEDED_CHANNEL_IDS: List<String> = listOf("canari_calls")'
+      'SUPERSEDED_CHANNEL_IDS: List<String> = listOf("canari_calls_v2", "canari_calls")'
     );
-    expect(CHANNEL_CALLS).toBe('canari_calls_v2');
+    expect(CHANNEL_CALLS).toBe('canari_calls_v3');
     expect(applicationKt).toContain('+ IncomingRing.SUPERSEDED_CHANNEL_IDS');
     // The channel plays the rendered ring, never the system default any more.
     expect(applicationKt).toContain(
-      'setSound(gazouillisUri(context, R.raw.canari_ring), ringAttrs)'
+      'ChannelSoundAndroid.apply(this, context, oldCalls?.channel, ChannelSound.RAW_RING, ringAttrs)'
     );
     expect(applicationKt).toContain('AudioAttributes.USAGE_NOTIFICATION_RINGTONE');
     expect(applicationKt).not.toContain('RingtoneManager');
