@@ -9,6 +9,12 @@ import { DeviceGroupMembership } from '../entities/device-group-membership.entit
 import { Group } from '../entities/group.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
+import * as avatarMedia from '../utils/group-avatar-media';
+
+jest.mock('../utils/group-avatar-media', () => ({
+  uploadedByCaller: jest.fn(async () => true),
+  queueAvatarRelease: jest.fn(async () => 'queued'),
+}));
 
 /**
  * THE GROUP ROUTES ENFORCE MEMBERSHIP: a signed-in caller acts on a group only as an ADMITTED
@@ -401,6 +407,18 @@ describe('the group routes enforce membership', () => {
     }
     expect(t.groupRepo.manager.transaction).not.toHaveBeenCalled();
     expect(redis.del).not.toHaveBeenCalled();
+  });
+
+  it('refuses a photo the caller did not upload: no write, nothing queued', async () => {
+    (avatarMedia.queueAvatarRelease as jest.Mock).mockClear();
+    (avatarMedia.uploadedByCaller as jest.Mock).mockResolvedValueOnce(false);
+    t.groupRepo.manager.transaction.mockResolvedValue({});
+
+    await expect(
+      groups.setGroupImage(GROUP, { mediaId: 'media-9' }, MEMBER)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(t.groupRepo.update).not.toHaveBeenCalled();
+    expect(avatarMedia.queueAvatarRelease).not.toHaveBeenCalled();
   });
 
   it('a group that is no key-distribution group keeps "any admitted member" for both routes', async () => {

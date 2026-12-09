@@ -1,18 +1,19 @@
 /**
- * The orphan reclaim: what it may delete (an allowlist read from the index and the store), what it
- * must keep (a referenced object, an upload in flight), and when it refuses (an untrusted index).
+ * The orphan reclaim: ONLY a recorded decision deletes (a settled tombstone); an object with no
+ * index entry is re-registered as unclassified, never deleted; a live entry, an upload in flight and
+ * an owed delete are left alone.
  */
 import { MediaService } from './media.service';
 import { memoryIndex } from './media-index-memory';
 import {
-  ORPHAN_GRACE_MS,
   ORPHAN_MAX_PER_RUN,
+  orphanGraceMs,
   planOrphanReclaim,
   type IndexVerdict,
 } from './orphan-reclaim';
 
 const NOW = 1_800_000_000_000;
-const OLD = NOW - ORPHAN_GRACE_MS - 1000;
+const OLD = NOW - orphanGraceMs() - 1000;
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const obj = (n: number, lastModifiedMs: number | null = OLD, size = 10) => ({
   id: id(n),
@@ -20,8 +21,21 @@ const obj = (n: number, lastModifiedMs: number | null = OLD, size = 10) => ({
   lastModifiedMs,
 });
 
+describe('orphanGraceMs', () => {
+  const saved = process.env.MEDIA_UPLOAD_SESSION_TTL_MS;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.MEDIA_UPLOAD_SESSION_TTL_MS;
+    else process.env.MEDIA_UPLOAD_SESSION_TTL_MS = saved;
+  });
+
+  it('is twice the upload-session window, so it follows the setting', () => {
+    process.env.MEDIA_UPLOAD_SESSION_TTL_MS = String(3 * 60 * 60 * 1000);
+    expect(orphanGraceMs()).toBe(6 * 60 * 60 * 1000);
+  });
+});
+
 describe('planOrphanReclaim', () => {
-  it('plans an old untracked object and a settled tombstone, and keeps the live one', () => {
+  it('plans an old untracked object for REGISTRATION and a settled tombstone for deletion', () => {
     const verdicts: Record<string, IndexVerdict> = {
       [id(1)]: 'absent',
       [id(2)]: 'tombstone',
@@ -33,19 +47,23 @@ describe('planOrphanReclaim', () => {
       (i) => verdicts[i] ?? 'absent',
       NOW
     );
-    expect(plan.toDelete.map((d) => [d.id, d.kind])).toEqual([
-      [id(1), 'untracked'],
-      [id(2), 'tombstoned'],
-    ]);
-    expect(plan.refused).toBeNull();
+    expect(plan.toDelete.map((d) => d.id)).toEqual([id(2)]);
+    expect(plan.toRegister.map((d) => d.id)).toEqual([id(1)]);
   });
 
-  it('does not delete an object younger than the grace window (an upload in flight)', () => {
+  it('never plans an untracked object for deletion', () => {
+    const plan = planOrphanReclaim([obj(1), obj(2)], () => 'absent', NOW);
+    expect(plan.toDelete).toEqual([]);
+    expect(plan.toRegister).toHaveLength(2);
+  });
+
+  it('touches nothing younger than the grace window (an upload in flight)', () => {
     const plan = planOrphanReclaim([obj(1, NOW - 1000)], () => 'absent', NOW);
     expect(plan.toDelete).toEqual([]);
+    expect(plan.toRegister).toEqual([]);
   });
 
-  it('does not delete an undated object, a staging part or a live segment', () => {
+  it('touches no undated object, staging part or live segment', () => {
     const plan = planOrphanReclaim(
       [
         obj(1, null),
@@ -56,25 +74,14 @@ describe('planOrphanReclaim', () => {
       NOW
     );
     expect(plan.toDelete).toEqual([]);
+    expect(plan.toRegister).toEqual([]);
   });
 
   it('caps one run and counts the rest as deferred', () => {
     const objects = Array.from({ length: ORPHAN_MAX_PER_RUN + 3 }, (_, n) => obj(n));
-    const verdict = (i: string): IndexVerdict => (i === id(0) ? 'absent' : 'live');
-    // Mostly live objects: the breaker stays quiet, only id(0) is an orphan.
-    expect(planOrphanReclaim(objects, verdict, NOW).toDelete).toHaveLength(1);
-    const plan = planOrphanReclaim(
-      objects,
-      (i) => (Number(i.slice(-12)) % 100 === 0 ? 'tombstone' : 'live'),
-      NOW
-    );
-    expect(plan.toDelete.length + plan.deferred).toBe(plan.tombstoned.count);
-  });
-
-  it('refuses when most of the bucket has no entry (an index that did not load)', () => {
-    const objects = Array.from({ length: 100 }, (_, n) => obj(n));
-    const plan = planOrphanReclaim(objects, () => 'absent', NOW);
-    expect(plan.refused).toMatch(/not trusted/);
+    const plan = planOrphanReclaim(objects, () => 'tombstone', NOW);
+    expect(plan.toDelete).toHaveLength(ORPHAN_MAX_PER_RUN);
+    expect(plan.deferred).toBe(3);
   });
 });
 
@@ -96,37 +103,49 @@ function serviceWith(
     },
   };
   internals.logger = { warn: jest.fn(), log: jest.fn(), error: jest.fn() };
-  return { service, deleted, failing };
+  return { service, deleted, failing, items };
 }
 
 describe('MediaService.reclaimOrphans', () => {
   const live = { createdAt: 1, lastAccessAt: 1, retentionClass: 'ephemeral' };
+  const tomb = { createdAt: 1, lastAccessAt: 1, purgedAt: 5, purgeReason: 'retention_expired' };
 
-  it('dry-run reports and deletes nothing', async () => {
-    const { service, deleted } = serviceWith({ [id(2)]: live }, [obj(1), obj(2)]);
-    const out = await service.reclaimOrphans(false, NOW);
-    expect(out.untracked.count).toBe(1);
-    expect(out.deleted).toBe(0);
-    expect(deleted).toEqual([]);
-  });
-
-  it('apply does not delete a referenced object, only the orphan', async () => {
-    const { service, deleted } = serviceWith({ [id(2)]: live, [id(3)]: live }, [
+  it('dry-run reports and changes nothing', async () => {
+    const { service, deleted, items } = serviceWith({ [id(2)]: live, [id(3)]: { ...tomb } }, [
       obj(1),
       obj(2),
       obj(3),
     ]);
+    const out = await service.reclaimOrphans(false, NOW);
+    expect(out.untracked.count).toBe(1);
+    expect(out.tombstoned.count).toBe(1);
+    expect(out.deleted + out.registered).toBe(0);
+    expect(deleted).toEqual([]);
+    expect(items[id(1)]).toBeUndefined();
+  });
+
+  it('apply registers an entry-less object as unclassified and does NOT delete it', async () => {
+    const { service, deleted, items } = serviceWith({ [id(2)]: live }, [obj(1, OLD, 42), obj(2)]);
+    const out = await service.reclaimOrphans(true, NOW);
+    expect(deleted).toEqual([]);
+    expect(out.registered).toBe(1);
+    expect(items[id(1)]).toMatchObject({ size: 42, createdAt: OLD });
+    expect(items[id(1)].retentionClass).toBeUndefined();
+    expect(items[id(1)].purgedAt).toBeUndefined();
+  });
+
+  it('apply deletes a settled tombstone and never a live or owed one', async () => {
+    const { service, deleted } = serviceWith(
+      { [id(1)]: { ...tomb }, [id(2)]: live, [id(3)]: { ...tomb, deletePending: true } },
+      [obj(1), obj(2), obj(3)]
+    );
     const out = await service.reclaimOrphans(true, NOW);
     expect(deleted).toEqual([id(1)]);
     expect(out.deleted).toBe(1);
   });
 
   it('a failed delete is counted, logged, and found again by the next run', async () => {
-    const { service, deleted, failing } = serviceWith({ [id(2)]: live, [id(3)]: live }, [
-      obj(1),
-      obj(2),
-      obj(3),
-    ]);
+    const { service, deleted, failing } = serviceWith({ [id(1)]: { ...tomb } }, [obj(1)]);
     failing.add(id(1));
     const first = await service.reclaimOrphans(true, NOW);
     expect(first.failed).toBe(1);
@@ -135,13 +154,5 @@ describe('MediaService.reclaimOrphans', () => {
     const second = await service.reclaimOrphans(true, NOW);
     expect(deleted).toEqual([id(1)]);
     expect(second.deleted).toBe(1);
-  });
-
-  it('refuses to apply when the breaker trips', async () => {
-    const stored = Array.from({ length: 100 }, (_, n) => obj(n));
-    const { service, deleted } = serviceWith({}, stored);
-    const out = await service.reclaimOrphans(true, NOW);
-    expect(out.applied).toBe(false);
-    expect(deleted).toEqual([]);
   });
 });

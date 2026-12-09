@@ -17,29 +17,53 @@ function harness(opts: {
   cited?: string[];
   post?: jest.Mock;
   images?: unknown[];
+  /** Ids cited only from the second look on (a citation that lands between the scan and the delete). */
+  citedLater?: string[];
+  /** A table the scan cannot read. */
+  unreadable?: string;
 }) {
   const queries: Array<{ sql: string; params?: unknown[] }> = [];
+  const run = async (sql: string, params?: unknown[]) => {
+    queries.push({ sql, params });
+    if (sql.includes('FROM media_delete_outbox')) return opts.rows ?? [];
+    return [];
+  };
   const db = {
-    query: jest.fn(async (sql: string, params?: unknown[]) => {
-      queries.push({ sql, params });
-      if (sql.includes('FROM media_delete_outbox')) return opts.rows ?? [];
-      return [];
-    }),
+    query: jest.fn(run),
+    transaction: jest.fn(async (work: (tx: { query: typeof run }) => Promise<unknown>) =>
+      work({ query: run })
+    ),
   };
   const http = {
     post: opts.post ?? jest.fn(() => of({ data: { deleted: [A] } })),
     get: jest.fn(() => of({ data: { items: opts.images ?? [] } })),
   };
+  let looks = 0;
   const references = {
-    findReferences: jest.fn(async (ids: string[]) => {
+    findReferences: jest.fn(async (ids: string[], report?: { tables: unknown[] }) => {
+      looks += 1;
+      if (opts.unreadable) {
+        report?.tables.push({
+          table: opts.unreadable,
+          label: opts.unreadable,
+          ms: 5,
+          failed: 'timeout',
+        });
+      } else {
+        report?.tables.push({ table: 'posts', label: 'posts', ms: 7 });
+      }
       const m = new Map<string, Set<string>>();
-      for (const id of ids) if (opts.cited?.includes(id)) m.set(id, new Set(['posts']));
+      for (const id of ids) {
+        if (opts.cited?.includes(id) || (looks > 1 && opts.citedLater?.includes(id))) {
+          m.set(id, new Set(['posts']));
+        }
+      }
       return m;
     }),
     addAvatarReferences: jest.fn(async () => undefined),
   };
   const outbox = new MediaDeleteOutbox(db as never, http as never, references as never);
-  return { outbox, db, http, queries };
+  return { outbox, db, http, queries, references };
 }
 
 beforeAll(() => {
@@ -74,7 +98,7 @@ describe('MediaDeleteOutbox.drain', () => {
 
   it('deletes an unreferenced id and drops its row', async () => {
     const { outbox, http, queries } = harness({ rows: [row(A)] });
-    const s = await outbox.drain();
+    const s = await outbox.drain(true);
     expect(s.deleted).toBe(1);
     expect(http.post.mock.calls[0][1]).toEqual({ mediaIds: [A], includeVault: false });
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(true);
@@ -82,7 +106,7 @@ describe('MediaDeleteOutbox.drain', () => {
 
   it('does not delete a referenced object: the call is never made and the row is dropped', async () => {
     const { outbox, http, queries } = harness({ rows: [row(A)], cited: [A] });
-    const s = await outbox.drain();
+    const s = await outbox.drain(true);
     expect(s.keptCited).toBe(1);
     expect(http.post).not.toHaveBeenCalled();
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(true);
@@ -94,19 +118,79 @@ describe('MediaDeleteOutbox.drain', () => {
       .mockReturnValueOnce(throwError(() => new Error('media down')))
       .mockReturnValueOnce(of({ data: { deleted: [B] } }));
     const { outbox, queries } = harness({ rows: [row(B, true)], post });
-    const first = await outbox.drain();
+    const first = await outbox.drain(true);
     expect(first.failed).toBe(1);
     expect(queries.some((q) => q.sql.includes('attempts = attempts + 1'))).toBe(true);
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
-    const second = await outbox.drain();
+    const second = await outbox.drain(true);
     expect(second.deleted).toBe(1);
     expect(post.mock.calls[1][1]).toEqual({ mediaIds: [B], includeVault: true });
+  });
+
+  it('asks chat-delivery for the group avatars too: a drain that skipped them would take a live picture', async () => {
+    const { outbox, references } = harness({ rows: [row(A)] });
+    await outbox.drain(true);
+    expect(references.addAvatarReferences).toHaveBeenCalledWith([A], expect.any(Map));
+  });
+
+  it('re-checks the references inside a per-id advisory lock right before the delete', async () => {
+    const { outbox, http, queries, db } = harness({ rows: [row(A)], citedLater: [A] });
+    const s = await outbox.drain(true);
+    // Cited between the batch scan and the delete: the call is never made.
+    expect(http.post).not.toHaveBeenCalled();
+    expect(s.keptCited).toBe(1);
+    expect(db.transaction).toHaveBeenCalled();
+    expect(queries.some((q) => q.sql.includes('pg_advisory_xact_lock(hashtextextended'))).toBe(
+      true
+    );
+  });
+
+  it('with the switch off it deletes and drops NOTHING, and reports what it would do', async () => {
+    const { outbox, http, queries } = harness({ rows: [row(A)] });
+    const s = await outbox.drain(false);
+    expect(s).toMatchObject({ applied: false, wouldDelete: 1, deleted: 0 });
+    expect(http.post).not.toHaveBeenCalled();
+    expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
+    expect(s.scan.tables).toBe(1);
+  });
+
+  it('the switch is the environment variable, off by default', async () => {
+    const saved = process.env.MEDIA_DELETE_OUTBOX_APPLY;
+    try {
+      delete process.env.MEDIA_DELETE_OUTBOX_APPLY;
+      const { outbox, http } = harness({ rows: [row(A)] });
+      expect((await outbox.drain()).applied).toBe(false);
+      expect(http.post).not.toHaveBeenCalled();
+      process.env.MEDIA_DELETE_OUTBOX_APPLY = '1';
+      expect((await outbox.drain()).applied).toBe(true);
+      expect(http.post).toHaveBeenCalled();
+    } finally {
+      if (saved === undefined) delete process.env.MEDIA_DELETE_OUTBOX_APPLY;
+      else process.env.MEDIA_DELETE_OUTBOX_APPLY = saved;
+    }
+  });
+
+  it('a table the scan cannot read decides nothing: no delete, no throw, the table is named', async () => {
+    const { outbox, http, queries } = harness({ rows: [row(A)], unreadable: 'big_table' });
+    const s = await outbox.drain(true);
+    expect(s.undecided).toBe(1);
+    expect(s.scan.failed).toEqual(['big_table']);
+    expect(http.post).not.toHaveBeenCalled();
+    expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
+  });
+
+  it('reads the queue least-recently-tried first with a per-row backoff (no starving head)', async () => {
+    const { outbox, queries } = harness({ rows: [] });
+    await outbox.drain(true);
+    const select = queries.find((q) => q.sql.includes('FROM media_delete_outbox'))?.sql ?? '';
+    expect(select).toContain('"lastAttemptAt" NULLS FIRST');
+    expect(select).toContain('make_interval');
   });
 
   it('drops a row media-service refuses (no entry, not on its allowlist)', async () => {
     const post = jest.fn(() => of({ data: { deleted: [] } }));
     const { outbox } = harness({ rows: [row(A)], post });
-    expect((await outbox.drain()).refused).toBe(1);
+    expect((await outbox.drain(true)).refused).toBe(1);
   });
 });
 

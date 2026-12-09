@@ -95,6 +95,16 @@ export type PassSummary = {
   changed: Partial<Record<MediaRetentionClass, number | null>>;
 };
 
+/** What a reference scan read, table by table: its time, and the error of one that could not be read. */
+export interface ScanReport {
+  tables: Array<{ table: string; label: string; ms: number; failed?: string }>;
+}
+
+/** True when every table of the scan was read: only then does "cited by nothing" mean anything. */
+export function scanComplete(report: ScanReport): boolean {
+  return report.tables.every((t) => t.failed === undefined);
+}
+
 @Injectable()
 export class UnclassifiedMediaPass {
   private readonly logger = new Logger(UnclassifiedMediaPass.name);
@@ -234,9 +244,15 @@ export class UnclassifiedMediaPass {
 
   /**
    * For each candidate id, the labels of what cites it. Reads every text-like column of every table
-   * but the media service's own. Throws on any table that cannot be read.
+   * but the media service's own. Throws on any table that cannot be read - unless the caller passes a
+   * `report`: then a table that fails (a timeout on a big one) is RECORDED in it and the scan goes on,
+   * so the caller sees per table what was read, how long it took, and which one it could not read.
+   * A report with a failed table means "cannot decide": the caller deletes nothing on it.
    */
-  async findReferences(ids: string[]): Promise<Map<string, Set<ReferenceLabel>>> {
+  async findReferences(
+    ids: string[],
+    report?: ScanReport
+  ): Promise<Map<string, Set<ReferenceLabel>>> {
     const found = new Map<string, Set<ReferenceLabel>>();
     if (ids.length === 0) return found;
     const wanted = ids.map((id) => id.toLowerCase());
@@ -284,16 +300,28 @@ export class UnclassifiedMediaPass {
             );
           });
         } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (report) {
+            this.logger.error(
+              `[MEDIA-CLASS] table ${table} (${scan.label}) could not be read in ${Date.now() - started} ms, the scan is INCOMPLETE and decides nothing: ${message}`
+            );
+            report.tables.push({
+              table,
+              label: scan.label,
+              ms: Date.now() - started,
+              failed: message.slice(0, 200),
+            });
+            continue;
+          }
           this.logger.error(
-            `[MEDIA-CLASS] table ${table} could not be read, the pass refuses to go on: ${
-              err instanceof Error ? err.message : String(err)
-            }`
+            `[MEDIA-CLASS] table ${table} could not be read, the pass refuses to go on: ${message}`
           );
           throw err;
         }
         this.logger.log(
           `[MEDIA-CLASS] scanned ${table} (${scan.label}) in ${Date.now() - started} ms`
         );
+        report?.tables.push({ table, label: scan.label, ms: Date.now() - started });
         for (const { id } of rows) {
           found.set(id, (found.get(id) ?? new Set()).add(scan.label));
         }

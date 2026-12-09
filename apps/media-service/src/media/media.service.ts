@@ -26,7 +26,12 @@ import { MediaIndex } from './media-index';
 import { ObservatoryAccumulator, kindOfClass, type MediaObservatory } from './media-observatory';
 import { PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
-import { planOrphanReclaim, type IndexVerdict, type OrphanReclaimPlan } from './orphan-reclaim';
+import {
+  orphanGraceMs,
+  planOrphanReclaim,
+  type IndexVerdict,
+  type OrphanReclaimPlan,
+} from './orphan-reclaim';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
 import { Readable } from 'stream';
@@ -764,6 +769,14 @@ export interface MediaMetaEntry {
    * reachable only by the retention sweep.
    */
   ownerId?: string;
+  /**
+   * Who uploaded a PUBLIC asset, from the JWT `sub` of its upload, when the uploader was a member.
+   * A separate field from {@link ownerId} on purpose: the daily upload budget counts entries by
+   * `ownerId`, and a public image must not draw on it. It is read by one question only - "did this
+   * member upload this public image" ({@link MediaService.ownedPublicBy}) - and it goes with the
+   * account on erasure.
+   */
+  publicUploadedBy?: string;
   /** The booking space a CLAIMED poster (`poster`, `poster-association`) belongs to. */
   claimedFor?: string;
   /**
@@ -1250,6 +1263,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           lastAccessAt: now,
           publicAsset: true,
           contentType,
+          ...(uploaderId ? { publicUploadedBy: uploaderId } : {}),
         });
       });
       return mediaId;
@@ -1848,46 +1862,75 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * THE ORPHAN RECLAIM (owner, 2026-12-09): deletes objects the index PROVES nobody owns, or only
-   * reports them. The plan is {@link planOrphanReclaim} (its allowlist, grace window and circuit
-   * breaker); this method asks the index, deletes, and says so.
+   * THE ORPHAN RECLAIM (owner, 2026-12-09): finds the stored objects the index does not describe.
+   * The plan is {@link planOrphanReclaim} (its allowlist and grace window); this method asks the
+   * index, acts, and says so.
+   *
+   * ONLY A RECORDED DECISION DELETES. A settled tombstone (the index says the object was ended and
+   * the delete failed) is deleted; an object with NO entry is never deleted here - it is
+   * RE-REGISTERED as an unclassified entry (which no sweep takes), and the reference-based
+   * classification pass decides its class later from the rows that name it. An index that lost
+   * entries reads exactly like an orphan, so the absence of an entry decides nothing.
    *
    * DRY-RUN BY DEFAULT: `apply` is true only when the caller passes it, and the hourly sweep passes
    * it only while `MEDIA_ORPHAN_RECLAIM_APPLY=1` - the report line is emitted either way, so the
-   * counts are read on dev before anything is deleted.
+   * counts are read on dev before anything is changed.
    *
-   * Each deletion is judged AGAIN in its own section just before it happens (an upload may have
-   * registered the id meanwhile), logged with its id, kind and size, and a failed one is logged and
-   * left for the next run - the object is still orphaned, so the next listing finds it again.
+   * Each action is judged AGAIN in its own section just before it happens (an upload may have
+   * registered the id meanwhile), logged with its id and size, and a failed delete is logged and
+   * left for the next run.
    */
   async reclaimOrphans(
     apply: boolean,
     now = Date.now()
-  ): Promise<OrphanReclaimPlan & { deleted: number; failed: number; applied: boolean }> {
+  ): Promise<
+    OrphanReclaimPlan & { deleted: number; registered: number; failed: number; applied: boolean }
+  > {
     this.logger.log(`[ORPHAN_RECLAIM] run started (${apply ? 'apply' : 'dry-run'})`);
     const objects = await this.storage.listObjects();
     const verdictOf = (id: string): IndexVerdict => this.verdictOfInSection(id);
     // The verdicts are read in one section so the plan sees one consistent index.
-    const plan = await this.meta.section(() => planOrphanReclaim(objects, verdictOf, now));
+    const plan = await this.meta.section(() =>
+      planOrphanReclaim(objects, verdictOf, now, orphanGraceMs())
+    );
     let deleted = 0;
+    let registered = 0;
     let failed = 0;
-    if (plan.refused) {
-      this.logger.error(`[ORPHAN_RECLAIM] REFUSED: ${plan.refused}`);
-    } else if (apply) {
-      for (const item of plan.toDelete) {
-        const stillOrphan = await this.meta.section(() => {
-          const verdict = this.verdictOfInSection(item.id);
-          return verdict === 'absent' || verdict === 'tombstone';
+    if (apply) {
+      for (const item of plan.toRegister) {
+        // Registered in a section that re-checks the absence: an upload that registered the id
+        // meanwhile keeps its own entry.
+        const done = await this.meta.section(() => {
+          if (this.verdictOfInSection(item.id) !== 'absent') return false;
+          this.meta.putItem(item.id, {
+            createdAt: item.lastModifiedMs,
+            lastAccessAt: item.lastModifiedMs,
+            size: item.size,
+          });
+          return true;
         });
-        if (!stillOrphan) {
+        if (done) {
+          registered += 1;
+          this.logger.warn(
+            `[ORPHAN_RECLAIM] ${item.id} had no index entry: registered as unclassified (${item.size} bytes), its class is decided from the rows that cite it`
+          );
+        } else {
           this.logger.warn(`[ORPHAN_RECLAIM] ${item.id} gained an index entry meanwhile - kept`);
+        }
+      }
+      for (const item of plan.toDelete) {
+        const stillSettled = await this.meta.section(
+          () => this.verdictOfInSection(item.id) === 'tombstone'
+        );
+        if (!stillSettled) {
+          this.logger.warn(`[ORPHAN_RECLAIM] ${item.id} changed state meanwhile - kept`);
           continue;
         }
         try {
           await this.storage.delete(item.id);
           deleted += 1;
           this.logger.warn(
-            `[ORPHAN_RECLAIM] deleted ${item.kind} object ${item.id} (${item.size} bytes, ${Math.round(item.ageMs / 86_400_000)} days old)`
+            `[ORPHAN_RECLAIM] deleted tombstoned object ${item.id} (${item.size} bytes, ${Math.round(item.ageMs / 86_400_000)} days old)`
           );
         } catch (err) {
           failed += 1;
@@ -1900,9 +1943,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       }
     }
     this.logger.log(
-      `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, deleted ${deleted}, failed ${failed}${plan.refused ? ', REFUSED' : ''}`
+      `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, registered ${registered}, deleted ${deleted}, failed ${failed}`
     );
-    return { ...plan, deleted, failed, applied: apply && !plan.refused };
+    return { ...plan, deleted, registered, failed, applied: apply };
   }
 
   /** What the index says about an id; inside a section. A tombstone that owes a delete is not an orphan. */
@@ -1947,6 +1990,41 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return { owned, refused };
+  }
+
+  /**
+   * Which of `mediaIds` are PUBLIC images that `uploaderId` uploaded, read-only. The companion of
+   * {@link ownedBy} for the plaintext images ({@link uploadPublicAsset}): a service that is about to
+   * cite one (a group's picture) asks here first, so it only ever cites what the member put there.
+   * A purged entry, an unknown id, a non-public object and an image stored before the uploader was
+   * recorded are refused.
+   *
+   * @returns the ids `uploaderId` uploaded and the ids refused.
+   */
+  ownedPublicBy(
+    mediaIds: string[],
+    uploaderId: string
+  ): Promise<{ owned: string[]; refused: string[] }> {
+    this.logger.log(`ownedPublicBy: ${mediaIds.length} id(s)`);
+    return this.meta.section(() => {
+      const owned: string[] = [];
+      const refused: string[] = [];
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (
+          !entry ||
+          entry.purgedAt ||
+          !this.isPublicAssetEntry(entry) ||
+          !entry.publicUploadedBy ||
+          entry.publicUploadedBy !== uploaderId
+        ) {
+          refused.push(mediaId);
+        } else {
+          owned.push(mediaId);
+        }
+      }
+      return { owned, refused };
+    });
   }
 
   /**
@@ -3124,7 +3202,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     // section; what is left to delete is listed, and each delete is awaited after it.
     const toDelete = await this.meta.section(() => {
       this.meta.putErasedOwner(erasedOwnerKey(ownerId), Date.now());
-      return this.eraseEntriesInSection((entry) => entry.ownerId === ownerId);
+      return this.eraseEntriesInSection(
+        (entry) => entry.ownerId === ownerId || entry.publicUploadedBy === ownerId
+      );
     });
 
     const done = await this.deleteErasedObjects(toDelete);
@@ -3155,7 +3235,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // One HMAC per distinct owner, not per entry.
       const erasedAtOf = new Map<string, number | undefined>();
       return this.eraseEntriesInSection((entry) => {
-        const owner = entry.ownerId;
+        const owner = entry.ownerId ?? entry.publicUploadedBy;
         if (!owner || owner === DELETED_OWNER) return false;
         if (!erasedAtOf.has(owner)) erasedAtOf.set(owner, records[erasedOwnerKey(owner)]);
         const erasedAt = erasedAtOf.get(owner);
@@ -3186,6 +3266,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         // account's id goes from it too.
         const anonymous: MediaMetaEntry = { ...entry };
         delete anonymous.ownerId;
+        delete anonymous.publicUploadedBy;
         delete anonymous.retentionClass;
         this.meta.putItem(mediaId, anonymous);
         continue;
@@ -3196,7 +3277,11 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // conflating the two here would have made account deletion silently stop reaching the feed.
       if (this.survivesAccountDeletion(entry)) {
         // The object stays, the person does not: it is no longer attributable to the erased account.
-        this.meta.putItem(mediaId, { ...entry, ownerId: DELETED_OWNER });
+        // A public image carries no `ownerId` (it would draw on a budget): only its uploader mark goes.
+        const next: MediaMetaEntry = { ...entry };
+        delete next.publicUploadedBy;
+        if (entry.ownerId) next.ownerId = DELETED_OWNER;
+        this.meta.putItem(mediaId, next);
         continue;
       }
       owned.push(mediaId);

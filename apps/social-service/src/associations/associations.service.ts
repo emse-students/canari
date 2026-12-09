@@ -55,6 +55,7 @@ import FormData from 'form-data';
 import { AxiosError } from 'axios';
 import { mediaUrl } from '../internal/service-urls';
 import { MEMBER_CHANGED_MEANWHILE } from '../channels/permissions';
+import { refusedMediaOf } from '../internal/reel-media';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
 import { queueMediaDeletes } from '../internal/media-delete-outbox';
 import { releaseUncitedPosters } from '../bookings/booking-poster-media';
@@ -5527,6 +5528,24 @@ ${rejectionReason}`
       throw new PayloadTooLargeException(
         `Upload would exceed the vault quota (${quotaBytes} bytes). Currently used: ${usedBytes} bytes.`
       );
+    }
+
+    // The stored object must be one the caller uploaded: the row is what later releases it, and
+    // the `association` class is applied only after this check (ids are not secrets).
+    let refused: string[];
+    try {
+      refused = await refusedMediaOf(this.httpService, [dto.mediaId], userId);
+    } catch (e) {
+      this.logger.error(
+        `Vault document refused, ownership of ${sanitizeLog(dto.mediaId)} could not be read: ${sanitizeLog(String(e))}`
+      );
+      throw new ServiceUnavailableException('The file could not be checked, try again');
+    }
+    if (refused.length > 0) {
+      this.logger.warn(
+        `Vault document refused: ${sanitizeLog(dto.mediaId)} is not the caller's upload`
+      );
+      throw new ForbiddenException('That file is not yours to add');
     }
 
     const doc = this.docRepo.create({

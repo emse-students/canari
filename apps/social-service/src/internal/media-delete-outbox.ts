@@ -6,7 +6,11 @@ import type { DataSource, EntityManager } from 'typeorm';
 import { firstValueFrom } from 'rxjs';
 import { mediaUrl } from './service-urls';
 import { describeHttpError } from '../common/http-error-log';
-import { UnclassifiedMediaPass } from './unclassified-media-pass.service';
+import {
+  UnclassifiedMediaPass,
+  scanComplete,
+  type ScanReport,
+} from './unclassified-media-pass.service';
 
 /**
  * THE ONE RELIABLE WAY A STORED IMAGE OR VAULT DOCUMENT IS DELETED (owner, 2026-12-09, charter
@@ -24,7 +28,17 @@ import { UnclassifiedMediaPass } from './unclassified-media-pass.service';
  *     uses: every text, uuid and json column of every non-`media_*` table, plus the chat-delivery
  *     group avatars): an id some row still cites is NOT deleted and its row is dropped, so a queue
  *     entry can never take a live object. The media-service side is an allowlist too (public assets,
- *     and vault documents only when the row says `vault`).
+ *     and vault documents only when the row says `vault`). A scan that could not read a table
+ *     decides NOTHING: the rows wait, the failed table is named in the log and in the report.
+ *  4. EACH DELETE is preceded by its own re-check, INSIDE a per-id advisory lock
+ *     (`pg_advisory_xact_lock`, the repo's pattern): the batch scan may be seconds old, the check
+ *     right before the call is not.
+ *  5. THE DRAIN IS GATED by `MEDIA_DELETE_OUTBOX_APPLY=1` (owner's go-ahead, flipped after the dev
+ *     reading). Off, it still queues and reports what it WOULD do (counts, and the scan time per
+ *     table) and touches no row.
+ *  6. ORDER AND BACKOFF come from durable state: rows never tried first, then the least recently
+ *     tried, and a row that failed waits `attempts` x 30 minutes since its stored last attempt, so a
+ *     permanently refused head can never starve the rest of the queue.
  *
  * {@link MediaDeleteOutbox.reconcilePublicImages} is the catch-up for everything that never reached
  * step 1 (a path nobody listed, a crash, the images stored before today): it lists the public images
@@ -86,11 +100,36 @@ export async function queueMediaDeletes(
 }
 
 export interface DrainSummary {
+  /** True when the switch is on: otherwise nothing was deleted or dropped, the counts are a forecast. */
+  applied: boolean;
   queued: number;
+  /** Rows no delete was tried for because a table could not be read: they wait. */
+  undecided: number;
+  /** With the switch off: the rows that WOULD be deleted. */
+  wouldDelete: number;
   deleted: number;
   keptCited: number;
   refused: number;
   failed: number;
+  /** The reference scan: how long each table took, and the ones it could not read. */
+  scan: { tables: number; totalMs: number; slowest: string | null; failed: string[] };
+}
+
+/** `MEDIA_DELETE_OUTBOX_APPLY=1`: the drain deletes. Anything else: it only reports. */
+export const outboxApplyOn = (): boolean => process.env.MEDIA_DELETE_OUTBOX_APPLY === '1';
+
+/** The per-table facts of one scan, for the drain's report line. */
+export function summariseScan(report: ScanReport): DrainSummary['scan'] {
+  const slowest = report.tables.reduce<ScanReport['tables'][number] | null>(
+    (best, t) => (best === null || t.ms > best.ms ? t : best),
+    null
+  );
+  return {
+    tables: report.tables.length,
+    totalMs: report.tables.reduce((sum, t) => sum + t.ms, 0),
+    slowest: slowest ? `${slowest.table} (${slowest.ms} ms)` : null,
+    failed: report.tables.filter((t) => t.failed !== undefined).map((t) => t.table),
+  };
 }
 
 export interface ReclaimSummary {
@@ -100,6 +139,7 @@ export interface ReclaimSummary {
   tooYoung: number;
   unreferenced: number;
   queued: number;
+  scan?: DrainSummary['scan'];
 }
 
 @Injectable()
@@ -136,21 +176,46 @@ export class MediaDeleteOutbox {
   /**
    * Handles up to {@link OUTBOX_BATCH} rows: asks the references, deletes what nothing cites, drops
    * what something still cites, and keeps a row (attempts + 1, error stored) whose delete failed.
+   * `apply` defaults to the `MEDIA_DELETE_OUTBOX_APPLY` switch; off, it reads and reports only.
    */
-  async drain(): Promise<DrainSummary> {
-    const summary: DrainSummary = { queued: 0, deleted: 0, keptCited: 0, refused: 0, failed: 0 };
+  async drain(apply = outboxApplyOn()): Promise<DrainSummary> {
+    const summary: DrainSummary = {
+      applied: apply,
+      queued: 0,
+      undecided: 0,
+      wouldDelete: 0,
+      deleted: 0,
+      keptCited: 0,
+      refused: 0,
+      failed: 0,
+      scan: { tables: 0, totalMs: 0, slowest: null, failed: [] },
+    };
+    // Never-tried rows first, then the least recently tried; a failed row waits `attempts` x 30 min
+    // since its stored last attempt (durable state only), so a refused head cannot starve the queue.
     const rows = (await this.db.query(
       `SELECT "mediaId", reason, vault, attempts FROM media_delete_outbox
-        ORDER BY "createdAt" LIMIT $1`,
+        WHERE "lastAttemptAt" IS NULL
+           OR "lastAttemptAt" < now() - make_interval(mins => LEAST(attempts, 48) * 30)
+        ORDER BY "lastAttemptAt" NULLS FIRST, "createdAt" LIMIT $1`,
       [OUTBOX_BATCH]
     )) as Array<{ mediaId: string; reason: string; vault: boolean; attempts: number }>;
     summary.queued = rows.length;
     if (rows.length === 0) return summary;
-    this.logger.log(`[MEDIA_OUTBOX] drain: ${rows.length} row(s)`);
+    this.logger.log(`[MEDIA_OUTBOX] drain (${apply ? 'APPLY' : 'dry-run'}): ${rows.length} row(s)`);
 
-    // A reference scan that cannot complete THROWS: "cited by nothing" must never be a guess.
+    // A reference scan that cannot complete DECIDES NOTHING: "cited by nothing" is never a guess.
     const ids = rows.map((r) => r.mediaId.toLowerCase());
-    const cited = await this.references.findReferences(ids);
+    const report: ScanReport = { tables: [] };
+    const cited = await this.references.findReferences(ids, report);
+    summary.scan = summariseScan(report);
+    if (!scanComplete(report)) {
+      summary.undecided = rows.length;
+      this.logger.error(
+        `[MEDIA_OUTBOX] the reference scan could not read ${summary.scan.failed.join(', ')}: ${rows.length} row(s) wait, nothing is deleted`
+      );
+      this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
+      return summary;
+    }
     await this.references.addAvatarReferences(ids, cited);
 
     for (const row of rows) {
@@ -158,10 +223,53 @@ export class MediaDeleteOutbox {
       if ((cited.get(id)?.size ?? 0) > 0) {
         summary.keptCited += 1;
         this.logger.warn(
-          `[MEDIA_OUTBOX] ${id} (${row.reason}) is cited again by ${[...(cited.get(id) ?? [])].join(', ')} - kept, row dropped`
+          `[MEDIA_OUTBOX] ${id} (${row.reason}) is cited again by ${[...(cited.get(id) ?? [])].join(', ')} - kept${apply ? ', row dropped' : ' (dry-run: row kept)'}`
         );
-        await this.dropRow(id);
+        if (apply) await this.dropRow(id);
         continue;
+      }
+      if (!apply) {
+        summary.wouldDelete += 1;
+        continue;
+      }
+      await this.deleteOne(row, summary);
+    }
+    this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
+    return summary;
+  }
+
+  /**
+   * One delete, preceded by its own re-check INSIDE a per-id advisory lock: the batch scan may be
+   * seconds old, this one is not. A failure keeps the row (attempts + 1, stored error); the HTTP call
+   * runs inside the lock's transaction and its failure never rolls the bookkeeping back.
+   */
+  private async deleteOne(
+    row: { mediaId: string; reason: string; vault: boolean; attempts: number },
+    summary: DrainSummary
+  ): Promise<void> {
+    const id = row.mediaId.toLowerCase();
+    await this.db.transaction(async (tx) => {
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`media-ref:${id}`]);
+      const report: ScanReport = { tables: [] };
+      const cited = await this.references.findReferences([id], report);
+      if (!scanComplete(report)) {
+        summary.undecided += 1;
+        this.logger.error(
+          `[MEDIA_OUTBOX] ${id} (${row.reason}) the last check could not read ${report.tables
+            .filter((t) => t.failed !== undefined)
+            .map((t) => t.table)
+            .join(', ')} - kept, the row waits`
+        );
+        return;
+      }
+      await this.references.addAvatarReferences([id], cited);
+      if ((cited.get(id)?.size ?? 0) > 0) {
+        summary.keptCited += 1;
+        this.logger.warn(
+          `[MEDIA_OUTBOX] ${id} (${row.reason}) was cited between the scan and the delete by ${[...(cited.get(id) ?? [])].join(', ')} - kept, row dropped`
+        );
+        await tx.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [id]);
+        return;
       }
       try {
         const { data } = await firstValueFrom(
@@ -183,22 +291,20 @@ export class MediaDeleteOutbox {
             `[MEDIA_OUTBOX] ${id} (${row.reason}) refused by media-service (no entry, or not an image or vault document) - row dropped`
           );
         }
-        await this.dropRow(id);
+        await tx.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [id]);
       } catch (err) {
         summary.failed += 1;
         const message = describeHttpError(err);
         this.logger.warn(
-          `[MEDIA_OUTBOX] ${id} (${row.reason}) delete failed, attempt ${row.attempts + 1}, retried next hour: ${message}`
+          `[MEDIA_OUTBOX] ${id} (${row.reason}) delete failed, attempt ${row.attempts + 1}, retried later: ${message}`
         );
-        await this.db.query(
+        await tx.query(
           `UPDATE media_delete_outbox SET attempts = attempts + 1, "lastError" = $2, "lastAttemptAt" = now()
             WHERE "mediaId" = $1`,
           [id, message.slice(0, 300)]
         );
       }
-    }
-    this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
-    return summary;
+    });
   }
 
   private async dropRow(mediaId: string): Promise<void> {
@@ -234,7 +340,23 @@ export class MediaDeleteOutbox {
     this.logger.log(`[MEDIA_RECLAIM] start, ${apply ? 'APPLY' : 'dry-run'}`);
     const listed = await this.listPublicImages();
     const ids = listed.map((i) => i.mediaId.toLowerCase());
-    const cited = await this.references.findReferences(ids);
+    const report: ScanReport = { tables: [] };
+    const cited = await this.references.findReferences(ids, report);
+    if (!scanComplete(report)) {
+      const failed = report.tables.filter((t) => t.failed !== undefined).map((t) => t.table);
+      this.logger.error(
+        `[MEDIA_RECLAIM] the reference scan could not read ${failed.join(', ')}: nothing is queued`
+      );
+      return {
+        applied: false,
+        listed: listed.length,
+        cited: 0,
+        tooYoung: 0,
+        unreferenced: 0,
+        queued: 0,
+        scan: summariseScan(report),
+      };
+    }
     await this.references.addAvatarReferences(ids, cited);
     const summary: ReclaimSummary = {
       applied: apply,
@@ -243,6 +365,7 @@ export class MediaDeleteOutbox {
       tooYoung: 0,
       unreferenced: 0,
       queued: 0,
+      scan: summariseScan(report),
     };
     const toQueue: string[] = [];
     for (const image of listed) {

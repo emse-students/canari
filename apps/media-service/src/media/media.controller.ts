@@ -840,9 +840,10 @@ export class MediaController {
   // POST /media/internal/reclaim-orphans - objects the index proves nobody owns
   // ---------------------------------------------------------------------------
   /**
-   * Reports (default) or deletes (`apply: true`) the stored objects with no live index entry
+   * Reports (default) or acts (`apply: true`) on the stored objects the index does not describe
    * ({@link MediaService.reclaimOrphans}). Secret-gated, acts for nobody; the hourly sweep runs the
-   * same thing, in dry-run until `MEDIA_ORPHAN_RECLAIM_APPLY=1`.
+   * same thing. `apply: true` is REFUSED while `MEDIA_ORPHAN_RECLAIM_APPLY` is off: the switch is the
+   * one place the owner's go-ahead lives, and a manual call does not get around it.
    */
   @Post('internal/reclaim-orphans')
   async reclaimOrphans(
@@ -850,8 +851,35 @@ export class MediaController {
     @Headers('x-internal-secret') internalSecret: string | undefined
   ) {
     assertInternalSecret(internalSecret);
-    this.logger.log(`reclaim-orphans asked (apply: ${body?.apply === true})`);
-    return this.mediaService.reclaimOrphans(body?.apply === true);
+    const asked = body?.apply === true;
+    const allowed = process.env.MEDIA_ORPHAN_RECLAIM_APPLY === '1';
+    this.logger.log(`reclaim-orphans asked (apply: ${asked}, switch: ${allowed ? 'on' : 'off'})`);
+    if (asked && !allowed) {
+      throw new BadRequestException(
+        'apply is refused while MEDIA_ORPHAN_RECLAIM_APPLY is off; the dry-run report is available'
+      );
+    }
+    return this.mediaService.reclaimOrphans(asked);
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /media/internal/owned-public - which public images did this member upload (read-only)
+  // ---------------------------------------------------------------------------
+  /**
+   * Sole consumer: chat-delivery, before a group stores the picture id a member names. Changes
+   * nothing - the rule is {@link MediaService.ownedPublicBy}.
+   */
+  @Post('internal/owned-public')
+  ownedPublic(
+    @Body() body: { mediaIds?: unknown; ownerId?: unknown },
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ owned: string[]; refused: string[] }> {
+    assertInternalSecret(internalSecret);
+    const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
+    if (typeof body?.ownerId !== 'string' || body.ownerId.length === 0) {
+      throw new BadRequestException('ownerId must be a non-empty string');
+    }
+    return this.mediaService.ownedPublicBy(ids, body.ownerId);
   }
 
   // ---------------------------------------------------------------------------

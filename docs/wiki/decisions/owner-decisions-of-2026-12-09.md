@@ -54,13 +54,14 @@ Mechanism and the readings owed: [media-service](../services/media-service.md#re
 8. **Vault documents and every best-effort media delete get RELIABLE deletion, by ONE shared
    mechanism.** A delete is a row of `media_delete_outbox`, written in the caller's transaction when it
    has one, retried hourly until media-service confirms, logged at warn on every failure. Before any
-   delete the references are read again: an id some row cites is never deleted. A vault document is
-   deleted only when its row says so, and only if its class is `association`.
+   delete the references are read again, under a per-id lock: an id some row cites is never deleted.
+   The drain acts only once `MEDIA_DELETE_OUTBOX_APPLY=1`. Another service never deletes directly: it
+   queues, and the drain decides. A vault document is created only from an object the caller uploaded,
+   and is deleted only when its row says so and its class is `association`.
 9. **Orphans in storage get an automatic reconciler with an allowlist.** An object the index does not
-   know, or one tombstoned and still present, is deleted only when it is UUID-shaped, older than 48 h
-   (the in-flight upload window) and proven unreferenced by the index, re-judged in the index's own
-   section right before each delete. A circuit breaker refuses a run where more than 20 % of the
-   objects (at least 25) are untracked: that is an index loss, not garbage. **Dry-run by default**
+   know is registered as unclassified, never deleted; one tombstoned and still present is deleted only
+   when it is UUID-shaped, older than the grace (twice the upload-session TTL) and settled,
+   re-judged in the index's own section right before each delete. **Dry-run by default**
    (`MEDIA_ORPHAN_RECLAIM_APPLY=1` applies); each run emits a report line.
 10. **Old unclassified (before 2026-10-01) and ownerless (before 2026-08-11) objects are classified
     from durable state, measured first.** An object not provably referenced becomes `ephemeral`, so

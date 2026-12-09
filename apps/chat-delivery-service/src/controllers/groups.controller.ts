@@ -32,7 +32,7 @@ import { GroupMember } from '../entities/group-member.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { tombstoneGroups, tombstoneGroupsIf, totalGroupOwnedRows } from '../utils/group-purge';
-import { releaseGroupAvatar } from '../utils/release-group-avatar';
+import { queueAvatarRelease, uploadedByCaller } from '../utils/group-avatar-media';
 import {
   assertCallerActsOnGroup,
   isKeyDistributionGroup,
@@ -583,12 +583,21 @@ export class GroupsController {
       select: { id: true, imageMediaId: true },
       where: { id: safeGroupId },
     });
+    // A picture is only ever a picture THE CALLER uploaded (or the one this group already shows):
+    // an id is not a secret, and a group that stores someone else's image would later release it.
+    if (mediaId !== null && mediaId !== previous?.imageMediaId) {
+      if (!headerUserId || !(await uploadedByCaller(headerUserId, mediaId))) {
+        this.logger.warn(
+          `[SET_GROUP_IMAGE] group=${safeGroupId} refused: ${mediaId} was not uploaded by the caller`
+        );
+        throw new ForbiddenException('That image is not yours to use');
+      }
+    }
     await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
-    // The replaced (or removed) avatar is deleted from the store, never left there.
-    await releaseGroupAvatar(previous?.imageMediaId, mediaId, (id) =>
-      this.groupRepo.count({ where: { imageMediaId: id } })
-    );
+    // The replaced (or removed) avatar goes to the delete QUEUE, after the change committed. This
+    // service never deletes: the queue's drain reads every reference and decides.
+    await queueAvatarRelease(previous?.imageMediaId, mediaId);
     return { status: 'updated', imageMediaId: mediaId };
   }
 

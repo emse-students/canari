@@ -353,6 +353,12 @@ Generate strong values: `openssl rand -hex 32` (secrets), `openssl rand -base64 
 (the state of both estates), media-service uses its default, 2 GB
 ([media-service](../docs/wiki/services/media-service.md)). The three compose files forward it.
 
+**Three switches, all unset (off) on both estates until their dry-run report has been read:**
+`MEDIA_RECLAIM_APPLY` (social-service: classifies old unclassified objects), `MEDIA_DELETE_OUTBOX_APPLY`
+(social-service: lets the delete queue act; unset it only queues and reports) and
+`MEDIA_ORPHAN_RECLAIM_APPLY` (media-service: lets the orphan reconciler register and delete). Set to `1`
+to turn one on ([storage-and-retention](../docs/wiki/infrastructure/storage-and-retention.md)).
+
 **Two more of the same kind, read by chat-gateway:** `WS_MAX_FRAME_BYTES` and
 `WS_MAX_FRAMES_PER_MINUTE`, the largest frame and the most frames per minute one socket may send.
 Unset (the state of both estates), the gateway uses 4096 and 240; a value under 256 or 60 is refused

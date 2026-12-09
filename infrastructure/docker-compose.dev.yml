@@ -447,6 +447,8 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-}
       # What one member may upload per rolling 24 hours, in bytes; unset = the service's default (2 GB).
       MEDIA_MEMBER_DAILY_UPLOAD_BYTES: ${MEDIA_MEMBER_DAILY_UPLOAD_BYTES:-}
+      # Orphan reconciler: off (dry-run report only) until the report has been read.
+      MEDIA_ORPHAN_RECLAIM_APPLY: ${MEDIA_ORPHAN_RECLAIM_APPLY:-}
       # The estate's exact origin list, the one chat-gateway reads: it names the dev-server pair,
       # which this service accepts on no other ground (cors-origins.ts). Production passes none.
       ALLOW_ORIGIN: ${ALLOW_ORIGIN:-https://dev.canari-emse.fr}
@@ -628,6 +630,9 @@ services:
     expose:
       - "3014"
     environment:
+      # Media delete queue and unclassified-object pass: off (dry-run report only) by default.
+      MEDIA_RECLAIM_APPLY: ${MEDIA_RECLAIM_APPLY:-}
+      MEDIA_DELETE_OUTBOX_APPLY: ${MEDIA_DELETE_OUTBOX_APPLY:-}
       # Bun keeps a resolved address 30 s by default: a recreated mesh would be dialled at its old one
       # that long. The resolver lifetime instead (deploy-replace.test.sh holds them equal).
       BUN_CONFIG_DNS_TIME_TO_LIVE_SECONDS: "2"
