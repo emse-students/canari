@@ -34,9 +34,13 @@ export type FlagOutcome = 'created' | 'reopened' | 'known' | 'failed';
  * is not: durable (`dismissedAt`), never cleared, so no later reading and no later sign-in flags it
  * again.
  *
- * FOUND BY READING, SO TOLD WHEN FOUND. A duplicate lives at MiConnect; Canari finds it when it reads
- * it - at the sign-in that creates the duplicate's Canari account (`AlumniMergeService.flagNewAccount`,
- * its own notice) and whenever the admin page is read ({@link reconcile}). A notice is ONCE per
+ * TOLD WHEN IT IS CREATED, FOUND BY READING AS THE WITNESS (owner, 2026-12-09). A duplicate lives at
+ * MiConnect, which PUSHES its creation (`85-alumni-merge-push.yaml`, `AlumniMergeHookController.accountCreated`):
+ * the push covers a person who signs in through Alumni on a sibling site and never creates a Canari
+ * account. Canari also flags at the sign-in that creates the duplicate's Canari account
+ * (`AlumniMergeService.flagNewAccount`, its own notice), and whenever the admin page is read
+ * ({@link reconcile}) - which is now only the reconciler of a lost push, and says so at warning when
+ * it is the one that found a duplicate. A notice is ONCE per
  * duplicate (charter principle 3, "your attention is not for sale": admins only, never a repeat) and
  * is durable: `announcedAt` is written only AFTER social accepted it, so a refused or failed call is
  * tried again at the next reading and is never lost for good - nor repeated once it landed. A reading
@@ -106,8 +110,20 @@ export class AlumniDuplicateQueue {
       `[ALUMNI_QUEUE] reconciling ${matched.length} listed duplicate(s) with the flags (reading begun ${readStartedAt.toISOString()})`
     );
     let reopened = 0;
+    const foundByReading: string[] = [];
     for (const uuid of matched) {
-      if ((await this.flag(uuid, false)) === 'reopened') reopened += 1;
+      const outcome = await this.flag(uuid, false);
+      if (outcome === 'reopened') reopened += 1;
+      if (outcome === 'created') foundByReading.push(uuid.slice(0, 8));
+    }
+    if (foundByReading.length > 0) {
+      // A FALLBACK IS A SIGNAL: MiConnect's account-created push (and the sign-in) flag a duplicate
+      // when it appears, so one only this reading flags means a push was lost - or that no candidate
+      // existed yet when the duplicate was created (the other cause, told apart by the push's own
+      // log line "is not flagged: no account to attach it to").
+      this.logger.warn(
+        `[ALUMNI_QUEUE] ${foundByReading.length} duplicate(s) found by the page reading, not flagged at creation by MiConnect's push or a sign-in (a push that did not land, or no candidate at creation): ${foundByReading.join(', ')}`
+      );
     }
     let resolved = 0;
     try {

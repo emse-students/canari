@@ -191,13 +191,18 @@ for a report only, to the moderators whose scope covers it (below).
   other two (`social_admin_alumni_duplicate`, "Doublon Alumni à rattacher", no name) and opens
   `/admin/alumni-duplicates`; floor `1.8.3` (`ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION`). Its text
   ("looks like an existing one") is true of EVERY flagged item, since a flag needs a candidate.
-  A duplicate is FOUND, since it lives at MiConnect, at the Canari sign-in that creates its account
-  (`AlumniMergeService.flagNewAccount`, production only, fire-and-forget) and whenever the admin page is read
+  A duplicate lives at MiConnect and is TOLD WHEN MICONNECT CREATES IT (owner, 2026-12-09): the enrolment
+  flow's login stage records an Event `custom_alumni_account_created` and a webhook calls
+  `POST /api/hooks/miconnect/alumni-account-created` (`85-alumni-merge-push.yaml`, the merge push's secret), which runs
+  `AlumniMergeService.flagNewAccount(uuid, 'push')` - so a person who signs in through Alumni on a
+  sibling site, and never in Canari, still reaches the admins at once. The Canari sign-in that creates
+  its account runs the SAME method (production only, fire-and-forget), and the admin page's reading
+  is only the reconciler of a lost push: a duplicate it alone flags is logged at warning
+  (`found by the page reading, not flagged at creation`). [decision](../../decisions/2026-12-09/an-alumni-duplicate-is-told-when-miconnect-creates-it.md). The page is read
   (`AlumniDuplicateQueue.reconcile`, which also converges the table on what the page lists: a flag no
   longer listed is resolved, but only if it is older than the reading's start - read from the
   DATABASE's clock, not the application's; one that matches again waits again with NO new notice). A
-  duplicate created at MiConnect that signs in nowhere in Canari and that no admin reads waits for the
-  next reading; a push at MiConnect's creation of it is a MiConnect-side event, not built.
+  push that never lands leaves the duplicate to the next reading, which finds it and says so.
   **"Pas un doublon"** (`POST /users/admin/alumni-duplicates/:uuid/dismiss`) is the admin's TERMINAL
   answer: `dismissedAt` is durable and never cleared, so no later reading or sign-in flags the account
   again, and it leaves every admin's list and count; it is refused for an account a non-cancelled merge names or that is not duplicate-shaped, and survives the erasure of either account. **It clears for every admin when one marks it for

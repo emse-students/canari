@@ -100,4 +100,27 @@ export class AlumniMergeHookController {
       }
     );
   }
+
+  /**
+   * MiConnect's PUSH of a NEW Alumni account (owner, 2026-12-09): `{ accountUuid }` ->
+   * `{ outcome }` ('created' | 'reopened' | 'known' | 'failed' | 'skipped'). The same secret, checked
+   * before the body is read. The body is a hint: {@link AlumniMergeService.flagNewAccount} re-reads
+   * MiConnect and flags only an Alumni-created account with a candidate to attach to, once (the queue's
+   * `announcedAt`), so a forged or replayed call can only make Canari look at the truth.
+   */
+  @Post('alumni-account-created')
+  @HttpCode(200)
+  async accountCreated(
+    @Headers(ALUMNI_MERGE_HOOK_SECRET_HEADER) secret: string | undefined,
+    @Body() body: { accountUuid?: unknown } | undefined
+  ) {
+    assertAlumniMergeHookSecret(secret);
+    const accountUuid = body?.accountUuid;
+    if (typeof accountUuid !== 'string' || !UUID_RE.test(accountUuid)) {
+      logger.error('[ALUMNI_MERGE] account-created push refused: a malformed body, nothing read');
+      throw new BadRequestException('accountUuid must be a uuid');
+    }
+    logger.log(`[ALUMNI_MERGE] account-created push received ${accountUuid.slice(0, 8)}`);
+    return { outcome: await this.alumniMerge.flagNewAccount(accountUuid, 'push') };
+  }
 }

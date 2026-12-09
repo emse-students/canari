@@ -25,13 +25,14 @@ describe('POST /api/hooks/miconnect/alumni-merge', () => {
   let app: INestApplication;
   let base: string;
   const completeFromPush = jest.fn(async () => ({ completed: true }));
+  const flagNewAccount = jest.fn(async (): Promise<string> => 'created');
 
   beforeAll(async () => {
     process.env.MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET = SECRET;
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const module = await Test.createTestingModule({
       controllers: [AlumniMergeHookController],
-      providers: [{ provide: AlumniMergeService, useValue: { completeFromPush } }],
+      providers: [{ provide: AlumniMergeService, useValue: { completeFromPush, flagNewAccount } }],
     }).compile();
     app = module.createNestApplication({ logger: false });
     app.setGlobalPrefix('api');
@@ -43,7 +44,10 @@ describe('POST /api/hooks/miconnect/alumni-merge', () => {
     process.env.MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET = saved;
     jest.restoreAllMocks();
   });
-  beforeEach(() => completeFromPush.mockClear());
+  beforeEach(() => {
+    completeFromPush.mockClear();
+    flagNewAccount.mockClear();
+  });
 
   const post = (headers: Record<string, string>, body: unknown = BODY) =>
     fetch(base, {
@@ -112,12 +116,64 @@ describe('POST /api/hooks/miconnect/alumni-merge', () => {
     }
   });
 
+  describe('the account-created push: a new Alumni account is flagged at creation', () => {
+    const ACCOUNT = { accountUuid: '33333333-3333-4333-8333-333333333333' };
+    const url = () => base.replace('alumni-merge', 'alumni-account-created');
+    const postCreated = (headers: Record<string, string>, body: unknown = ACCOUNT) =>
+      fetch(url(), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+
+    it('with the secret: the service flags the account and the outcome is answered', async () => {
+      const res = await postCreated({ [ALUMNI_MERGE_HOOK_SECRET_HEADER]: SECRET });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ outcome: 'created' });
+      expect(flagNewAccount).toHaveBeenCalledWith(ACCOUNT.accountUuid, 'push');
+    });
+
+    it('a replay answers the queue\'s "known": the service is asked again and tells nobody twice', async () => {
+      flagNewAccount.mockResolvedValueOnce('created').mockResolvedValueOnce('known');
+      const first = await postCreated({ [ALUMNI_MERGE_HOOK_SECRET_HEADER]: SECRET });
+      const again = await postCreated({ [ALUMNI_MERGE_HOOK_SECRET_HEADER]: SECRET });
+      expect(await first.json()).toEqual({ outcome: 'created' });
+      expect(await again.json()).toEqual({ outcome: 'known' });
+    });
+
+    it('an account the service finds ineligible is answered "skipped", 200', async () => {
+      flagNewAccount.mockResolvedValueOnce('skipped');
+      const res = await postCreated({ [ALUMNI_MERGE_HOOK_SECRET_HEADER]: SECRET });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ outcome: 'skipped' });
+    });
+
+    it('without the secret, or with a wrong one: 401, nothing read', async () => {
+      expect((await postCreated({})).status).toBe(401);
+      expect(
+        (await postCreated({ [ALUMNI_MERGE_HOOK_SECRET_HEADER]: `${SECRET.slice(0, -1)}x` })).status
+      ).toBe(401);
+      expect(flagNewAccount).not.toHaveBeenCalled();
+    });
+
+    it('with the secret but a malformed body: 400, nothing read', async () => {
+      const res = await postCreated(
+        { [ALUMNI_MERGE_HOOK_SECRET_HEADER]: SECRET },
+        { accountUuid: 'not-a-uuid' }
+      );
+      expect(res.status).toBe(400);
+      expect(flagNewAccount).not.toHaveBeenCalled();
+    });
+  });
+
   it('the edge routes the path to core-service with no session and every trust header stripped', () => {
     const nginx = readFileSync(
       join(__dirname, '..', '..', '..', '..', 'infrastructure', 'local', 'Dockerfile.frontend'),
       'utf8'
     );
-    const start = nginx.indexOf('location = /api/hooks/miconnect/alumni-merge {');
+    const start = nginx.indexOf(
+      'location ~ "^/api/hooks/miconnect/(alumni-merge|alumni-account-created)\\\\z" {'
+    );
     expect(start).toBeGreaterThan(-1);
     const block = nginx.slice(start, nginx.indexOf('    }', start));
     expect(block).toContain('proxy_pass http://$target_core_service;');

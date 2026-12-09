@@ -118,6 +118,25 @@ describe('AlumniDuplicateQueue', () => {
     expect(flags[0].announced).toBe(true);
   });
 
+  it('a duplicate the push flagged is told ONCE and the reading that follows stays silent: no notice, no accusation', async () => {
+    const { queue } = make();
+    expect(await queue.flag(DUP)).toBe('created'); // MiConnect's account-created push
+    expect(await queue.flag(DUP)).toBe('known'); // a replay of that push
+    await queue.reconcile([DUP], NOW()); // the page, opened later
+    expect(found()).toEqual([[DUP]]);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('found by the page reading'));
+  });
+
+  it('a duplicate only the page reading flags (the push never landed) is told and ACCUSED at warning, with its id', async () => {
+    const { queue } = make();
+    await queue.reconcile([DUP], NOW());
+    expect(found()).toEqual([[DUP]]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('found by the page reading, not flagged at creation')
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(DUP.slice(0, 8)));
+  });
+
   it('a dismissal joined to the caller transaction writes on IT and leaves the badges to the caller', async () => {
     const { queue } = make();
     const tx = { query: jest.fn(async () => []) };
