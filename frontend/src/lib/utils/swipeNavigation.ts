@@ -1,4 +1,9 @@
-import { CAMERA_PLACE, MOBILE_NAV_PLACES, type AppPlace } from '$lib/navigation/places';
+import {
+  CAMERA_PLACE,
+  mobileNavPlaces,
+  type AppPlace,
+  type PlaceGates,
+} from '$lib/navigation/places';
 import { historyOverlayStackDepth } from '$lib/utils/historyOverlayStack';
 import { isSwipeNavViewport as isSwipeViewportQuery } from './viewport';
 
@@ -18,19 +23,22 @@ const SWIPE_NAV_EXCLUDED_PREFIXES = [
 ] as const;
 
 /**
- * The places a horizontal swipe walks through, in order: the CAMERA, then the four of the bottom bar.
+ * The places a horizontal swipe walks through, in order: the CAMERA, then EXACTLY the places the
+ * bottom bar draws (`mobileNavPlaces(gates)`, the one list `BottomNav` and the native iOS bar read).
  *
- * ITS OWN LIST, NOT A `mobileNav` FILTER (C5, user 2026-09-29: the camera is a tab LEFT of the feed).
- * The bar's list (`MOBILE_NAV_PLACES`) also feeds `BottomNav`, the native iOS bar and - through
- * `APP_PLACES` - the desktop sidebar, so a `mobileNav` camera would have drawn a fifth icon in all
- * three. The camera is reached by swiping right from the feed and by nothing else, so it lives here
- * alone: a place before `posts` makes that swipe its `prev`, and the feed's right-hand rubber band
- * becomes a commit by the same index rule.
+ * THE SWIPE WALKS THE BAR, NOT A COPY OF IT (owner, 2026-12-10, 1.10.0-alpha.2: the swipe skipped
+ * the mail page relative to the bottom bar's order). It used to read the four UNGATED places, so
+ * with the Mail tab open the swipe went Chats -> Dashboard while the bar showed Chats, Mail,
+ * Dashboard. The gates are therefore an argument, read by the caller the way the bars read them
+ * (`mailTabVisible()`), and a gate that opens or shuts re-orders the swipe with the bar.
+ *
+ * THE CAMERA IS THE ONLY ADDITION (C5, user 2026-09-29: the camera is a tab LEFT of the feed). It is
+ * not a `mobileNav` place, which would have drawn a fifth icon in the bars and the desktop sidebar;
+ * it is reached by swiping right from the feed and by nothing else, so it lives here alone.
  */
-export const MOBILE_SWIPE_PLACES: readonly Pick<AppPlace, 'id' | 'href'>[] = [
-  CAMERA_PLACE,
-  ...MOBILE_NAV_PLACES,
-];
+export function swipePlaces(gates: PlaceGates): readonly Pick<AppPlace, 'id' | 'href'>[] {
+  return [CAMERA_PLACE, ...mobileNavPlaces(gates)];
+}
 
 /**
  * A FIXED 60px WAS A TAP'S WORTH OF DRIFT AND IT CHANGED THE PAGE (user, 2026-09-29: *"le swipe est
@@ -96,14 +104,14 @@ export function isSwipeNavViewport(): boolean {
 const SWIPE_NAV_DETAIL_ONLY_PREFIXES = ['/posts'] as const;
 
 /** True when the pathname is a main mobile tab (not association edit, profile, a post page, etc.). */
-export function isSwipeNavRoute(pathname: string): boolean {
+export function isSwipeNavRoute(pathname: string, gates: PlaceGates): boolean {
   if (SWIPE_NAV_EXCLUDED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
     return false;
   }
   if (SWIPE_NAV_DETAIL_ONLY_PREFIXES.some((p) => pathname.startsWith(`${p}/`))) {
     return false;
   }
-  return MOBILE_SWIPE_PLACES.some(
+  return swipePlaces(gates).some(
     (place) => pathname === place.href || pathname.startsWith(`${place.href}/`)
   );
 }
@@ -150,20 +158,23 @@ export function shouldIgnoreSwipeTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-export function resolveSwipeNavIndex(pathname: string): number {
-  const place = MOBILE_SWIPE_PLACES.find(
+export function resolveSwipeNavIndex(pathname: string, gates: PlaceGates): number {
+  return swipePlaces(gates).findIndex(
     (p) => pathname === p.href || pathname.startsWith(`${p.href}/`)
   );
-  if (!place) return -1;
-  return MOBILE_SWIPE_PLACES.findIndex((p) => p.id === place.id);
 }
 
-export function swipeNavTargetHref(pathname: string, direction: SwipeNavDirection): string | null {
-  const index = resolveSwipeNavIndex(pathname);
+export function swipeNavTargetHref(
+  pathname: string,
+  direction: SwipeNavDirection,
+  gates: PlaceGates
+): string | null {
+  const places = swipePlaces(gates);
+  const index = resolveSwipeNavIndex(pathname, gates);
   if (index === -1) return null;
   const nextIndex = direction === 'next' ? index + 1 : index - 1;
-  if (nextIndex < 0 || nextIndex >= MOBILE_SWIPE_PLACES.length) return null;
-  return MOBILE_SWIPE_PLACES[nextIndex].href;
+  if (nextIndex < 0 || nextIndex >= places.length) return null;
+  return places[nextIndex].href;
 }
 
 /**
@@ -250,6 +261,8 @@ export type SwipeNavContext = {
   pathname: string;
   mobileConvoOpen: boolean;
   keyboardOpen: boolean;
+  /** The bar's gates (`mailTabVisible()`): the swipe walks what the bar draws. */
+  gates: PlaceGates;
 };
 
 /**
@@ -277,13 +290,17 @@ export type SwipeNavContext = {
  * reactive state (a `matchMedia` read answers once and never again, and the listener set has to
  * follow a rotation). One implementation, two callers.
  */
-export function isSwipeNavArmed(pathname: string, swipeViewport: boolean): boolean {
-  return swipeViewport && isSwipeNavRoute(pathname);
+export function isSwipeNavArmed(
+  pathname: string,
+  swipeViewport: boolean,
+  gates: PlaceGates
+): boolean {
+  return swipeViewport && isSwipeNavRoute(pathname, gates);
 }
 
 /** Whether swipe-between-tabs should be active for the current UI state. */
 export function isSwipeNavActive(ctx: SwipeNavContext): boolean {
-  if (!isSwipeNavArmed(ctx.pathname, isSwipeNavViewport())) return false;
+  if (!isSwipeNavArmed(ctx.pathname, isSwipeNavViewport(), ctx.gates)) return false;
   if (ctx.mobileConvoOpen || ctx.keyboardOpen) return false;
   if (historyOverlayStackDepth() > 0) return false;
   return true;
