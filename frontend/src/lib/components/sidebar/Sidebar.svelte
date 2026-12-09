@@ -43,6 +43,7 @@
     recentDirectPeers,
     resolveConversationListPresentation,
   } from '$lib/utils/chat/conversations';
+  import { openConversationInPlace } from '$lib/utils/chat/heldConversations';
   import { pullToRefresh } from '$lib/actions/pullToRefresh';
   import type { Conversation } from '$lib/types';
   import { channelUnreadCount, communityHasUnread } from '$lib/utils/unreadTotal';
@@ -292,9 +293,17 @@
    * wired on the first typed word so a sidebar that is never searched loads none of it.
    */
   const chatSearch = new ChatListSearch(async (onStoreChanged) =>
-    (await import('$lib/search/wiring')).wireDiscussionsSearch(onStoreChanged, (peerId) =>
+    (await import('$lib/search/wiring')).wireDiscussionsSearch(
+      onStoreChanged,
       // A person found by the search starts the direct conversation THROUGH THE "+" PANEL'S OWN PATH.
-      handleStartDirect(peerId)
+      (peerId) => handleStartDirect(peerId),
+      // A conversation found by the search is selected as a tile tap selects it: this page is already
+      // the chat page, so a pending ask would wait for a landing that never comes.
+      (id, messageId) =>
+        openConversationInPlace(id, messageId, {
+          has: (key) => conversations.has(key),
+          select: (key) => onSelectConversation(key),
+        })
     )
   );
   $effect(() => () => chatSearch.destroy());

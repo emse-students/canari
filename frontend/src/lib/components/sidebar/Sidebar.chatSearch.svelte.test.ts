@@ -8,6 +8,8 @@ import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 
 const wiring = vi.hoisted(() => ({
   close: vi.fn(),
+  /** The in-place opener the Sidebar hands the real wiring (third argument). */
+  openInPlace: undefined as undefined | ((id: string, messageId?: string) => boolean),
   people: vi.fn(async (_q?: unknown) => ({
     hits: [{ key: 'bob', title: 'Bob Martin', avatarUserId: 'bob' }] as {
       key: string;
@@ -24,18 +26,25 @@ const wiring = vi.hoisted(() => ({
   })),
 }));
 vi.mock('$lib/search/wiring', () => ({
-  wireDiscussionsSearch: (_changed: () => void, start: (peerId: string) => void) => ({
-    provider: { section: 'discussions', source: 'device', search: wiring.search },
-    people: {
-      section: 'people',
-      source: 'server',
-      search: async (q: unknown) => {
-        const a = await wiring.people(q as never);
-        return { hits: a.hits.map((h) => ({ ...h, open: () => start(h.key) })) };
+  wireDiscussionsSearch: (
+    _changed: () => void,
+    start: (peerId: string) => void,
+    openInPlace?: (id: string, messageId?: string) => boolean
+  ) => {
+    wiring.openInPlace = openInPlace;
+    return {
+      provider: { section: 'discussions', source: 'device', search: wiring.search },
+      people: {
+        section: 'people',
+        source: 'server',
+        search: async (q: unknown) => {
+          const a = await wiring.people(q as never);
+          return { hits: a.hits.map((h) => ({ ...h, open: () => start(h.key) })) };
+        },
       },
-    },
-    close: wiring.close,
-  }),
+      close: wiring.close,
+    };
+  },
 }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', async () => ({
   appendLog: () => {},
@@ -63,7 +72,10 @@ afterEach(() => {
   wiring.search.mockClear();
 });
 
-function mountSidebar(onAddContact: (id: string) => Promise<unknown> = async () => ({ ok: true })) {
+function mountSidebar(
+  onAddContact: (id: string) => Promise<unknown> = async () => ({ ok: true }),
+  onSelectConversation: (id: string) => void = () => {}
+) {
   seedUserDisplayName('alice', 'alice', 'alice');
   const alice = {
     id: 'alice',
@@ -87,7 +99,7 @@ function mountSidebar(onAddContact: (id: string) => Promise<unknown> = async () 
       selectedContact: null,
       onAddContact: onAddContact as never,
       onCreateGroup: async () => ({ ok: true }) as never,
-      onSelectConversation: () => {},
+      onSelectConversation,
       currentUserId: 'me',
     },
   });
@@ -117,6 +129,28 @@ describe('the gap under the search row', () => {
     expect(list.classList.contains('pt-0')).toBe(true);
     expect(list.classList.contains('p-2.5')).toBe(false);
     expect(list.classList.contains('pt-2.5')).toBe(false);
+  });
+});
+
+describe('a tap on a conversation hit (owner, 1.9.2: "the tap does nothing")', () => {
+  it('opens a conversation this page holds in place: selected at once, no pending ask written', async () => {
+    sessionStorage.clear();
+    const picked: string[] = [];
+    const t = mountSidebar(undefined, (id) => picked.push(id));
+    await type(t, 'al');
+    expect(wiring.openInPlace).toBeTypeOf('function');
+    expect(wiring.openInPlace!('alice')).toBe(true);
+    expect(picked).toEqual(['alice']);
+    // A stored ask is what replayed later as `from=pending-open` after a tab switch.
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('declines a conversation this page does not hold, so the landing path takes the ask', async () => {
+    const picked: string[] = [];
+    const t = mountSidebar(undefined, (id) => picked.push(id));
+    await type(t, 'al');
+    expect(wiring.openInPlace!('ghost')).toBe(false);
+    expect(picked).toEqual([]);
   });
 });
 

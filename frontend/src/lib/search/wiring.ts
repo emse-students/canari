@@ -93,7 +93,8 @@ export interface DiscussionsWiring {
  */
 export function wireDiscussionsSearch(
   onStoreChanged: () => void,
-  startDirect?: (peerId: string) => void
+  startDirect?: (peerId: string) => void,
+  openInPlace?: (id: string, messageId?: string) => boolean
 ): DiscussionsWiring {
   console.debug('[SEARCH] wiring the discussions search');
   // THE ACCOUNT IS READ LAZILY: the search can mount before the session id is known, and the first
@@ -151,7 +152,11 @@ export function wireDiscussionsSearch(
     conversations,
     index: messageIndex,
     selfLabels,
-    open: openHeldConversation,
+    // A chat page already open selects the conversation itself; only when it cannot does the ask
+    // go through the landing (`openHeldConversation`), which a page already on /chat never re-runs.
+    open: (id, messageId) => {
+      if (!openInPlace?.(id, messageId)) openHeldConversation(id, messageId);
+    },
   });
 
   // Warm the message index as the search opens: ONE batch of the most recent messages, so the first

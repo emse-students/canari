@@ -432,6 +432,20 @@ itself is unchanged and the phone header's magnifier still opens it.
   own 8 px bottom padding, on top of the tile's inner space: three stacked paddings. The list now
   has no top padding on the Discussions tab (`pt-0`), so the first row sits one standard gap (8 px)
   under the field, as Mail's list under its chips. Held by `Sidebar.chatSearch.svelte.test.ts`.
+- **A tap on a conversation hit opens it in place (owner, 1.9.2, 2026-12-09).** The hit used to call
+  `openHeldConversation`, which stores a pending ask and `goto('/chat')`. A page already on `/chat`
+  never re-runs the landing (`followPendingChatOpening` re-runs it only on the conversation count and
+  the sources settling), so the tap seemed to do nothing until a tab switch remounted the page; the
+  stored ask then landed as `[SELECT] ... from=pending-open` at a later navigation, or was logged as
+  `carried open ... dropped - X picked first` when another pick came first. `wireDiscussionsSearch`
+  now takes `openInPlace`; the Sidebar passes `openConversationInPlace` (`heldConversations.ts`),
+  which selects a conversation the page holds in the same frame, writes NO ask, and returns false for
+  one it does not hold (then, and only then, the landing path takes the ask). Held by
+  `heldConversations.open.test.ts`, `wiring.test.ts` and `Sidebar.chatSearch.svelte.test.ts`.
+- **The rows are the Discussions tile's (owner, 2026-12-09).** The chat list's results draw
+  `SearchHitRow` with `tile`: `h-18` row, `rounded-2xl`, `px-3`, the 14-unit avatar slot (the tile's
+  `xl` size), `text-sm` title and preview. The results panel is `bg-cn-surface`, opaque, so the list never
+  shows through. The universal search page keeps its compact rows. A reading is owed in both themes.
 - **Held by:** `providers.test.ts` (people without a DM; never self, an existing DM or a blocked
   account), `chatListSearch.svelte.test.ts` (asked once, short words, failure isolated),
   `Sidebar.chatSearch.svelte.test.ts` (people after the conversations, a tap calls `onAddContact`

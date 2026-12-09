@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -28,7 +29,11 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalConvs: { conversations: new Map(), conversationsRestored: false },
   globalChannels: { channelWorkspaces: [] },
 }));
-vi.mock('$lib/stores/user', () => ({ getSavedUserId: () => saved.id }));
+vi.mock('$lib/stores/user', () => ({
+  getSavedUserId: () => saved.id,
+  currentUserId: () => session.userId,
+  getSavedDisplayName: () => null,
+}));
 vi.mock('$lib/utils/chat/heldConversations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/chat/heldConversations')>()),
   readStoredConversations: readStored,
@@ -130,5 +135,50 @@ describe('wireDiscussionsSearch people: who already has a direct conversation', 
     wiring.close();
     readStored.mockResolvedValue([]);
     blocks.mockResolvedValue([]);
+  });
+});
+
+describe('wireDiscussionsSearch opening a conversation hit', () => {
+  const stored = {
+    meta: { id: 'c1', name: 'Matias', lifecycle: 'active', updatedAt: 0 },
+    contactId: 'matias',
+    displayName: 'Matias',
+    displayNameResolved: true,
+    unnamedGroup: false,
+    conversationType: 'direct',
+    isReady: true,
+    unreadCount: 0,
+    imageMediaId: null,
+    order: { id: 'c1', messages: [], lastMessageAt: 0, hasRealMessage: true },
+  };
+
+  async function hit(openInPlace?: (id: string, messageId?: string) => boolean) {
+    session.userId = 'me';
+    readStored.mockResolvedValue([stored]);
+    const wiring = wireDiscussionsSearch(() => {}, vi.fn(), openInPlace);
+    const answer = await wiring.provider.search({ query: 'mat', limit: 8 });
+    const found = answer.hits.find((h) => h.key === 'conversation/c1');
+    if (!found?.open) throw new Error('no openable conversation hit');
+    return { wiring, open: found.open };
+  }
+
+  it('hands the open to the page when it holds the conversation: no pending ask is stored', async () => {
+    sessionStorage.clear();
+    const inPlace = vi.fn(() => true);
+    const { wiring, open } = await hit(inPlace);
+    open();
+    expect(inPlace).toHaveBeenCalledWith('c1', undefined);
+    expect(sessionStorage.length).toBe(0);
+    wiring.close();
+    readStored.mockResolvedValue([]);
+  });
+
+  it('falls back to the landing (a pending ask) when the page does not hold it', async () => {
+    sessionStorage.clear();
+    const { wiring, open } = await hit(() => false);
+    open();
+    expect(sessionStorage.length).toBeGreaterThan(0);
+    wiring.close();
+    readStored.mockResolvedValue([]);
   });
 });
