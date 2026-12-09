@@ -45,4 +45,15 @@ describe('community invitation preview image', () => {
     expect(preview?.imageUrl).toBeNull();
     expect(preview?.placeholder).toEqual({ seed: 'tok2', name: 'Mineurchestre' });
   });
+
+  it('falls back to the generic community label when the invite names none', async () => {
+    invite.getInvitePreview.mockResolvedValue({
+      valid: true,
+      workspaceName: ' ',
+      imageMediaId: null,
+    });
+    const preview = await fetchCanariLinkPreview('https://canari.emse.fr/c/join/tok3');
+    expect(preview?.title).toBe('Communauté');
+    expect(preview?.placeholder?.name).toBe('Communauté');
+  });
 });

@@ -3,6 +3,7 @@
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { getInitials } from '$lib/utils/avatar';
   import { Log } from '$lib/utils/Log';
+  import { m } from '$lib/paraglide/messages';
 
   interface Props {
     /** The in-app target's metadata; null draws the Canari logo (a form, a plain route). */
@@ -59,6 +60,7 @@
     initials={preview.placeholder.name ? getInitials(preview.placeholder.name) : ''}
     class="absolute inset-0"
     title={preview.placeholder.name}
+    ariaLabel={m.link_label_community()}
   />
 {:else}
   <div

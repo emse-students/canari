@@ -179,13 +179,16 @@ async function fetchProfilePreview(userId: string): Promise<CanariLinkPreview> {
 
 async function fetchCommunityInvitePreview(token: string): Promise<CanariLinkPreview> {
   const preview = await channelService.getInvitePreview(token);
+  const communityName = preview.workspaceName?.trim() || m.link_label_community();
   return {
     kind: 'route',
     categoryLabel: m.link_label_community_invite(),
-    title: preview.workspaceName?.trim() || m.link_label_community(),
+    title: communityName,
     subtitle: preview.valid ? m.link_preview_join_community() : m.link_preview_invite_invalid(),
     imageUrl: preview.imageMediaId ? publicMediaSrc(preview.imageMediaId) : null,
-    placeholder: { seed: token, name: preview.workspaceName?.trim() ?? '' },
+    // The invite preview response carries no workspace id (name, slug, image id only), so the hue
+    // is seeded with the token and may differ from `GroupAvatar`'s community colour.
+    placeholder: { seed: token, name: communityName },
   };
 }
 
