@@ -1,0 +1,3 @@
+### Fixed - the phone conversation header is glass again, and the Mail tab shows the common header
+
+The floating glass header of the phone conversations is restored (the tab bar fix stays), and the Mail tab shows the Canari header again with its list title at the page-title step. See [chat](docs/wiki/frontend/modules/chat.md) and [mail client](docs/wiki/mail-client.md).

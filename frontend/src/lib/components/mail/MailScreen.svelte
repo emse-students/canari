@@ -748,7 +748,7 @@
       </p>
     {/if}
   {:else}
-    <header class="flex items-center gap-2 {wide ? 'px-4 py-3' : 'min-h-14 px-3 pt-2 pb-1'}">
+    <header class="flex items-center gap-2 {wide ? 'px-4 py-3' : 'min-h-12 px-3 pt-2 pb-1'}">
       {#if !wide}
         <Button
           variant="soft"
@@ -763,7 +763,7 @@
       <h1
         class="text-text-main min-w-0 flex-1 {wide
           ? 'text-base font-bold break-words'
-          : 'font-display text-2xl font-semibold break-words'}"
+          : 'text-xl font-bold break-words'}"
         data-mail-list-title
       >
         {listTitle}

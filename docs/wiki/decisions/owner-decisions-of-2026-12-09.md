@@ -39,3 +39,19 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
+7. **The glass header of the phone conversations is back** (principle 7, simplicity: the phone
+   header has one shape again, the same one iOS and Android drew until 1.9.1). *"Je ne veux pas
+   revenir sur le style verre, je veux revenir au style verre que tu viens de retirer sur les
+   conversations mobiles."* Pull request 4620 had replaced the three floating glass pieces by an
+   opaque in-flow bar; that half is reverted (the glass layer, the native twins, the
+   `--chat-header-height` reserve, `chatChromeBarsGlass.test.ts`). The tab bar reserve of the same
+   pull request stays. The website keeps its classic header.
+8. **The Mail tab shows the common Canari header again, with a smaller title** (principle 7,
+   homogeneity with the other tabs). *"L'en-tete commun oui, mais le titre 'Boite de reception' en
+   enorme va devoir retrecir et changer du coup. Prends exemple sur les autres onglets, on veut
+   quelque chose qui ne jure pas avec le reste."* `hidesPhoneHeader` is gone; the list title takes
+   the page-title step (`text-xl font-bold`, the other pages' `h1`), not the display face at 28 px.
+   Same item, the desktop layout: *"L'espace entre les sections de l'onglet mail n'est pas le meme
+   partout : il doit etre le meme que partout dans l'app."* The folder and list cards, both
+   `.sidebar-panel`, were 0.375rem apart where every other pair is 0.75rem; `.sidebar-panel +
+   .sidebar-panel` now carries the missing half (`mailPanelGutters.test.ts`).

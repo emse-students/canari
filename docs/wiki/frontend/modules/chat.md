@@ -135,18 +135,15 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   bottom stays bottom, a position is spent once, a cancelled or same-path navigation keeps nothing, another conversation or newer messages decline it, a message arriving mid-restore keeps the row). **Owed: one phone reading** (the rig row of the brief -
   open a profile from a sender name half-way up a long conversation, come back - is a reading, not a test).
 
-- **SUPERSEDED 2026-12-08 (owner, from the iPhone 12 and Mi 9T screenshots): THE HEADER IS AN OPAQUE
-  BAR IN THE FLOW IN THE PHONE APPS TOO.** The floating glass pieces below cut the message text and
-  the name was truncated with room to spare (the iOS native twin drew its own, narrower pill). The
-  phone header (`ChatHeader`, `.chat-header-phone`) is now a `bg-cn-surface` bar with a border: back,
-  the avatar and the name filling the width between the two buttons (`min-w-0 flex-1 truncate`:
-  truncated only on a real overflow), and the plain-skin menu. `ChatArea` no longer applies
-  `.chat-glass-chrome`, `app.css` has no floating layer and nothing publishes `--chat-header-height`
-  (`--chat-chrome-bottom` stays, for the toasts); the list starts below the bar. No native twin
-  (`nativeGlassPiece`) is mounted for the header, so no Swift or Kotlin changed; the composer's "+"
-  keeps its glass. The polls, pinned and search strips are the opaque website bars again.
-  `chatHeaderOpaque.test.ts` holds it. **Owed: one phone reading** (a long name, a short name, the
-  first and last message, on both phones). The three bullets below describe what it replaced.
+- **RESTORED 2026-12-09 (owner: *"je veux revenir au style verre que tu viens de retirer sur les
+  conversations mobiles"*, [decisions](../../decisions/owner-decisions-of-2026-12-09.md)): THE PHONE
+  HEADER IS GLASS AGAIN.** #4620 (2026-12-08) had made it an opaque in-flow bar; the glass layer,
+  the native twins (`nativeGlassPiece`) and the `--chat-header-height` reserve are back as described
+  below, with `chatChromeBarsGlass.test.ts`. The title pill fits its content and is centred in the
+  free width (`min-w-0 max-w-full`), so a name truncates only on a real overflow. The tab bar
+  reserve of #4620 is unchanged. **Owed: one phone reading** (glass header over a scrolling thread,
+  light and dark, a long and a short name, on the Mi 9T and the iPhone 12 - the iOS native twin's
+  width for a long name is the point to read).
 - **It floats over the thread.** `ChatArea` puts header, search, polls and pinned into one layer,
   `.chat-chrome-slot`, and publishes its height as `--chat-header-height`, the way the composer
   publishes `--chat-composer-height`. In the apps (`.chat-glass-chrome` on the panel) the layer is
@@ -179,7 +176,7 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   names `ChatArea` puts on the existing markup (`.chat-chrome-strip`, `.chat-chrome-bar`,
   `.chat-chrome-panel`, styled under `.chat-glass-chrome` in `app.css`); the click handlers are
   untouched and the website, and the apps' wide layout, keep the opaque bars.
-  (its test was deleted with the glass.) **They stay CSS glass on iOS, by
+  `chatChromeBarsGlass.test.ts` reads the rules and the markup. **They stay CSS glass on iOS, by
   decision:** a native twin is one UIButton, and these open a list with a per-row unpin that no
   native button can carry - doubling the trigger alone would put native glass beside a CSS panel
   hanging from it. Measured on the real `ChatArea` at 390x780, light and dark, with two polls and
