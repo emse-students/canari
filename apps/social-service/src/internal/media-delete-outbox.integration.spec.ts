@@ -19,6 +19,7 @@ import { join } from 'path';
 import { from, of } from 'rxjs';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { MediaDeleteOutbox, OUTBOX_BATCH, lockMediaReferences } from './media-delete-outbox';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -187,6 +188,7 @@ maybe('the media delete outbox against PostgreSQL', () => {
     );
     const summary = await outbox.drain(true);
     expect(lockedWhileHeld).toBe(false);
+    takeLogged('warn', 'was cited after the check');
     expect(events).toEqual(['writer-locked', 'delete-called']);
     expect(summary).toMatchObject({ deleted: 0, failed: 0, keptCited: 1 });
     // Nothing dropped the row on the writer's say-so: the next drain's scan decides.

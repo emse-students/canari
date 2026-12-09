@@ -202,6 +202,15 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     await q(`CREATE TABLE association_follows (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "followerUserId" varchar(255) NOT NULL, "associationId" uuid NOT NULL)`);
     await q(migration('151_opening_reminders.sql'));
+    // What an association delete reads and queues for the media delete queue (its stored images and
+    // vault documents): the delete's own statements name these tables.
+    await q(`CREATE TABLE association_products (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "associationId" uuid NOT NULL, "iconMediaId" varchar)`);
+    await q(`CREATE TABLE partnership_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "associationId" uuid NOT NULL, "iconMediaId" varchar)`);
+    await q(`CREATE TABLE association_documents (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "associationId" uuid NOT NULL, "mediaId" varchar)`);
+    await q(migration('204_media_delete_outbox.sql'));
     for (const [id, name] of [
       [A1, 'Organiser'],
       [A2, 'Legacy'],
