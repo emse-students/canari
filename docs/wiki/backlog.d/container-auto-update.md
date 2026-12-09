@@ -1,6 +1,8 @@
 ## The server images keep themselves up to date: pinned digests, Dependabot, a server-only release and a weekly scan
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
