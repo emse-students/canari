@@ -5,7 +5,7 @@ target: 1.10.1
 _2026-12-09: filed by the audit in [json-body-leaf-budget](../frontend/json-body-leaf-budget.md). The guard in `trackedFetch` turns each into a typed, logged refusal; none is packed yet._
 
 - MLS commit `admits`, `excludeDeviceIds`, `removes`: a very large group commit. Needs a packed form (a text field) AND a server change, so the server ships first.
-- Forms definitions and answers (`forms/api.ts`): a long form can pass the budget; pack the answers or cap the field count.
+- Forms definitions and answers (`forms/api.ts`): a long form can pass the budget; pack the answers or cap the field count. The member calls go through `apiFetch` and the three public guest calls call the guard directly, so each is already a typed, logged refusal.
 - Calendar month project and bookings availability: lists of slots; chunk or pack.
 - Optionally chunk the skipped-report in `mlsDeliveryApi.ts`.
 

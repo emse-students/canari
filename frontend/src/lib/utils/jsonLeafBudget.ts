@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 /**
  * The most JSON leaf values (string, number, boolean, null - objects and arrays themselves do not
  * count) one request body may carry. THE EDGE WAF IN FRONT OF EVERY ESTATE REFUSES, with an HTML 403
@@ -70,8 +71,9 @@ export function assertJsonLeafBudget(
   const leaves = countJsonLeaves(parsed);
   if (leaves <= JSON_BODY_LEAF_BUDGET) return;
   const endpoint = `${method} ${url.replace(/^https?:\/\/[^/]+/, '').split('?')[0]}`;
-  console.error(
-    `[jsonLeafBudget] ${endpoint} not sent: ${leaves} JSON leaves, budget ${JSON_BODY_LEAF_BUDGET}`
+  Log.w(
+    'jsonLeafBudget',
+    `${endpoint} not sent: ${leaves} JSON leaves, budget ${JSON_BODY_LEAF_BUDGET}`
   );
   throw new JsonBodyLeafBudgetError(endpoint, leaves);
 }

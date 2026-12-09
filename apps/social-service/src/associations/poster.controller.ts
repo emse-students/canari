@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Logger,
   Body,
   Controller,
   Delete,
@@ -24,6 +25,8 @@ import {
 import type { CarteCaller } from './poster-scope';
 import { RouteParams } from '../common/route-params';
 
+const logger = new Logger('PosterController');
+
 /**
  * The layout a client sent as JSON text (`UpdatePosterProjectDto.layoutText`), as an object. Anything
  * that is not a JSON object is a 400: the service only ever sees what a plain `layout` could be.
@@ -33,9 +36,11 @@ export function parseLayoutText(text: string): Record<string, unknown> {
   try {
     parsed = JSON.parse(text);
   } catch {
+    logger.warn(`[CARTE] layoutText refused: not valid JSON (${text.length} chars)`);
     throw new BadRequestException('layoutText is not valid JSON');
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    logger.warn(`[CARTE] layoutText refused: not a JSON object (${text.length} chars)`);
     throw new BadRequestException('layoutText must be a JSON object');
   }
   return parsed as Record<string, unknown>;
@@ -103,6 +108,8 @@ export class PosterController {
     @Headers('x-global-admin') ga: string | undefined,
     @Body() dto: UpdatePosterProjectDto
   ) {
+    // layoutText WINS when both it and `layout` are sent: a client that packs the layout (1.10.0)
+    // sends only the text, so a stray `layout` beside it is the older shape and is overwritten.
     if (dto.layoutText !== undefined) {
       dto.layout = parseLayoutText(dto.layoutText);
       delete dto.layoutText;

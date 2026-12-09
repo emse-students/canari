@@ -48,7 +48,7 @@ describe('assertJsonLeafBudget', () => {
   });
 
   it('logs the endpoint and the count when it refuses', () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(() => assertJsonLeafBudget('PUT', '/y', ids(JSON_BODY_LEAF_BUDGET + 5))).toThrow();
     expect(error).toHaveBeenCalledWith(expect.stringContaining('PUT /y'));
     expect(error).toHaveBeenCalledWith(expect.stringContaining(String(JSON_BODY_LEAF_BUDGET + 5)));
@@ -70,7 +70,7 @@ describe('chunkForLeafBudget', () => {
 
 describe('trackedFetch applies the guard before sending', () => {
   it('never calls the transport for an over-budget body', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const fetchImpl = vi.fn(async () => new Response('{}'));
     await expect(
       trackedFetch(fetchImpl as unknown as typeof fetch, '/z', {
@@ -79,5 +79,22 @@ describe('trackedFetch applies the guard before sending', () => {
       })
     ).rejects.toBeInstanceOf(JsonBodyLeafBudgetError);
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('the public guest calls, which run on a plain fetch, are guarded too', () => {
+  it('refuses an over-budget public submit before it is sent', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchSpy = vi.fn(async () => new Response('{}'));
+    vi.stubGlobal('fetch', fetchSpy);
+    const { submitPublicForm } = await import('$lib/forms/api');
+    const answers = Object.fromEntries(
+      Array.from({ length: JSON_BODY_LEAF_BUDGET + 1 }, (_, i) => [`q${i}`, 'x'])
+    );
+    await expect(submitPublicForm('f1', { answers } as never)).rejects.toBeInstanceOf(
+      JsonBodyLeafBudgetError
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

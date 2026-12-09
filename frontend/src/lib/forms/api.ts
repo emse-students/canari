@@ -1,4 +1,5 @@
 import { m } from '$lib/paraglide/messages';
+import { assertJsonLeafBudget } from '$lib/utils/jsonLeafBudget';
 import { statusLabels } from './paymentStatus';
 import type { WaitlistView } from './waitlist';
 import type { SeatHoldView } from './seatHold';
@@ -1450,10 +1451,13 @@ export interface GuestReceipt {
  * limit on asking Lydia).
  */
 export async function confirmGuestReceipt(receipt: string): Promise<GuestReceipt> {
-  const res = await fetch(`${socialUrl()}/api/public/forms/receipts/confirm`, {
+  const url = `${socialUrl()}/api/public/forms/receipts/confirm`;
+  const body = JSON.stringify({ receipt });
+  assertJsonLeafBudget('POST', url, body);
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ receipt }),
+    body,
   });
   if (!res.ok) throw await refusal(res, 'Receipt could not be read');
   return res.json();
@@ -1466,10 +1470,13 @@ export async function confirmGuestReceipt(receipt: string): Promise<GuestReceipt
  * as `confirmGuestReceipt`; a refusal is a `SocialApiError` carrying its typed code.
  */
 export async function switchGuestReceiptToCash(receipt: string): Promise<GuestReceipt> {
-  const res = await fetch(`${socialUrl()}/api/public/forms/receipts/switch-to-cash`, {
+  const url = `${socialUrl()}/api/public/forms/receipts/switch-to-cash`;
+  const body = JSON.stringify({ receipt });
+  assertJsonLeafBudget('POST', url, body);
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ receipt }),
+    body,
   });
   if (!res.ok) throw await refusal(res, 'Payment could not be switched to cash');
   return res.json();
@@ -1518,11 +1525,16 @@ export async function submitPublicForm(
     declaredCampus?: string;
   }
 ): Promise<PublicSubmitReply> {
-  const res = await fetch(`${socialUrl()}/api/public/forms/${encodeURIComponent(id)}/submit`, {
+  const url = `${socialUrl()}/api/public/forms/${encodeURIComponent(id)}/submit`;
+  const body = JSON.stringify(payload);
+  // A guest has no session, so this plain `fetch` is not under `trackedFetch`: the leaf guard is
+  // called here directly (`jsonLeafBudget.ts`).
+  assertJsonLeafBudget('POST', url, body);
+  const res = await fetch(url, {
     method: 'POST',
     // Named, as a member's submit is (`submitForm`).
     headers: withClientVersionHeader({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
+    body,
   });
   if (!res.ok) throw await refusal(res, 'Submission failed');
   return res.json();

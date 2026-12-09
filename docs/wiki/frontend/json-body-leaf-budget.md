@@ -11,12 +11,12 @@ pack it); this page is the audit of the rest and the guard that keeps the class 
 (typed, carries the endpoint and the count), `assertJsonLeafBudget`, `chunkForLeafBudget`. It runs
 at the top of `trackedFetch`, which every `apiFetch` call and the MLS delivery calls go through. A
 body shorter than 1981 characters cannot exceed the budget and is not parsed. An over-budget body is
-not sent: it is logged with `console.error` (there is no `Log.e`) and thrown as a type, so no caller
+not sent: it is logged with `Log.w` (so the in-app log carries it) and thrown as a type, so no caller
 branches on the message, and nothing treats it as an auth failure. A WAF HTML `403` that does reach
 the client is already classified as unproven by `trackedFetch` (its Content-Type is not ours) and a
 `403` never logs a user out.
 
-Raw `fetch` users bypass the guard and chunk by hand: `ackRetry.ts` and `mediaTouch.ts`.
+Raw `fetch` users bypass `trackedFetch`. `ackRetry.ts` chunks by hand and `mediaTouch.ts` sends no list. The three public (guest, no session) JSON calls of `forms/api.ts` - receipt confirm, switch to cash, public submit - call `assertJsonLeafBudget` directly. The two `forms/api.ts` fetches at the image upload and the multipart route send no JSON body and are not covered.
 
 ## Audit of the bodies that grow with user data
 
@@ -35,7 +35,10 @@ Still open, filed in the backlog: the MLS commit `admits`, `excludeDeviceIds` an
 project and booking availability bodies. The guard turns each of them into a typed, logged refusal
 instead of a silent `403` until they are packed.
 
-## Deploy order
+## Deploy order, and the window
 
-`layoutText` and the carte text need the social service deployed before the client; the old client
-keeps sending the object form, which the server still reads.
+`layoutText` and the carte text need the social service deployed BEFORE OR WITH the client; the old client keeps sending the object form, which the server still reads. **An OLD server strips `layoutText` (the DTO whitelist) and answers 200, so a layout save from a new client is silently lost.** That is why the social service ships before or with the client, never after. When both `layout` and `layoutText` arrive, `layoutText` wins; an invalid one is a 400 with a warning in the server log.
+
+## A chunked write that fails halfway
+
+The earlier chunks are stored. `PartnershipEditor` re-reads the card stock and the carte admin page re-reads the map entries after a failure (`associations/partialWriteRecovery.ts`), instead of keeping the state from before the write.
