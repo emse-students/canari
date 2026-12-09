@@ -262,7 +262,7 @@ describe('a salon the rail names is selected before MLS, and the listing may sti
   });
 });
 
-describe('the tapped message is drawn with the conversation, and never twice', () => {
+describe('the tapped message is drawn after the device is confirmed, and never twice', () => {
   const PUSHED = {
     id: 'm3',
     conversationId: GROUP_ID,
@@ -272,57 +272,82 @@ describe('the tapped message is drawn with the conversation, and never twice', (
     serverTimestamp: 3_000,
     isFcmPreview: true,
   };
+  const injection = (placeholders = new Map()) => ({
+    messages: [PUSHED as never],
+    placeholders,
+  });
 
-  /** A store whose page includes the pushed row only once the cache has been taken into it. */
-  function storageFilledByTheTake() {
-    let taken = false;
-    const { storage } = fakeStorage();
-    const s = storage as unknown as { getMessagesPage: ReturnType<typeof vi.fn> };
-    const base = s.getMessagesPage.getMockImplementation()! as (id: string) => Promise<unknown>;
-    s.getMessagesPage.mockImplementation(async (id: string) => {
-      const rows = (await base(id)) as unknown[];
-      return taken ? [...rows, PUSHED] : rows;
-    });
-    return { storage, markTaken: () => (taken = true) };
-  }
-
-  it('takes the push cache BEFORE the read, so the page already holds the tapped message', async () => {
+  it('draws the stored page FIRST, then merges the take into memory, never into the store', async () => {
     const convs = useConversations();
-    const { storage, markTaken } = storageFilledByTheTake();
-    const takePushCache = vi.fn(async () => markTaken());
+    const { storage, calls } = fakeStorage();
+    const order: string[] = [];
+    const takePushCache = vi.fn(async () => {
+      order.push(`take (row drawn: ${convs.conversations.has(GROUP_ID)})`);
+      return injection();
+    });
     notifNav.navigate(GROUP_ID, 'tap');
 
     await convs.previewLandingTarget({ ...previewInput(storage), takePushCache });
 
-    expect(takePushCache).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['take (row drawn: true)']);
     expect(convs.conversations.get(GROUP_ID)?.messages.map((m) => m.id)).toEqual([
       'm1',
       'm2',
       'm3',
     ]);
+    expect(calls.filter((c) => c.startsWith('getMessagesPage'))).toHaveLength(1);
   });
 
   it('is not duplicated when the login merges the same take into memory afterwards', async () => {
     const { mergeFcmMessagesIntoConversations } = await import('$lib/utils/chat/fcmMemoryMerge');
     const convs = useConversations();
-    const { storage, markTaken } = storageFilledByTheTake();
+    const { storage } = fakeStorage();
     notifNav.navigate(GROUP_ID, 'tap');
     await convs.previewLandingTarget({
       ...previewInput(storage),
-      takePushCache: async () => markTaken(),
+      takePushCache: async () => injection(),
     });
 
     mergeFcmMessagesIntoConversations([PUSHED as never], convs.conversations as never, USER);
 
     const ids = convs.conversations.get(GROUP_ID)?.messages.map((m) => m.id) ?? [];
     expect(ids).toEqual(['m1', 'm2', 'm3']);
-    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('draws nothing from a refused take: the stored page stays, and it is said', async () => {
+    const convs = useConversations();
+    const { storage } = fakeStorage();
+    const input = previewInput(storage);
+    notifNav.navigate(GROUP_ID, 'tap');
+
+    await convs.previewLandingTarget({ ...input, takePushCache: async () => null });
+
+    expect(convs.conversations.get(GROUP_ID)?.messages).toHaveLength(2);
+    expect(input.log).toHaveBeenCalledWith(expect.stringContaining('push cache not taken'));
+  });
+
+  it('draws nothing when the login is withdrawn while the take runs', async () => {
+    const convs = useConversations();
+    const { storage } = fakeStorage();
+    let current = true;
+    notifNav.navigate(GROUP_ID, 'tap');
+
+    await convs.previewLandingTarget({
+      ...previewInput(storage),
+      isCurrent: () => current,
+      takePushCache: async () => {
+        current = false;
+        return injection();
+      },
+    });
+
+    expect(convs.conversations.get(GROUP_ID)?.messages.map((m) => m.id) ?? []).not.toContain('m3');
   });
 
   it('never takes the push cache for a salon target: the native cache holds MLS pushes only', async () => {
     const convs = useConversations();
     const { storage } = fakeStorage();
-    const takePushCache = vi.fn(async () => {});
+    const takePushCache = vi.fn(async () => injection());
     notifNav.navigate('channel_x', 'tap');
 
     await convs.previewLandingTarget({ ...previewInput(storage), takePushCache });
@@ -330,7 +355,7 @@ describe('the tapped message is drawn with the conversation, and never twice', (
     expect(takePushCache).not.toHaveBeenCalled();
   });
 
-  it('a take that fails costs the early draw only: the stored page is still drawn, and it is said', async () => {
+  it('a take that throws costs the pushed message only: the stored page is drawn, and it is said', async () => {
     const convs = useConversations();
     const { storage } = fakeStorage();
     const input = previewInput(storage);
@@ -345,5 +370,38 @@ describe('the tapped message is drawn with the conversation, and never twice', (
 
     expect(convs.conversations.get(GROUP_ID)?.messages).toHaveLength(2);
     expect(input.log).toHaveBeenCalledWith(expect.stringContaining('push cache not taken'));
+  });
+
+  it('builds the row from the placeholder for a first-time correspondent, and the later merge adds nothing', async () => {
+    const convs = useConversations();
+    const NEW_ID = 'e4c1f0aa-0000-4000-8000-0000000000f2';
+    const { storage } = fakeStorage();
+    const msg = { ...PUSHED, id: 'n1', conversationId: NEW_ID };
+    notifNav.navigate(NEW_ID, 'tap');
+
+    await convs.previewLandingTarget({
+      ...previewInput(storage),
+      takePushCache: async () => ({
+        messages: [msg as never],
+        placeholders: new Map([
+          [
+            NEW_ID,
+            { name: 'Newcomer', type: 'dm', contactName: 'Newcomer', updatedAt: 3_000 } as never,
+          ],
+        ]),
+      }),
+    });
+
+    expect(convs.conversations.get(NEW_ID)?.messages.map((m) => m.id)).toEqual(['n1']);
+    expect(convs.landingPreviewKey).toBe(NEW_ID);
+
+    // The session's own merge of the same take finds the row and adds nothing: one row, one message.
+    const { mergeFcmMessagesIntoConversations } = await import('$lib/utils/chat/fcmMemoryMerge');
+    mergeFcmMessagesIntoConversations([msg as never], convs.conversations as never, USER);
+    expect(convs.conversations.get(NEW_ID)?.messages).toHaveLength(1);
+
+    // A refused login removes the placeholder row it built, as it removes any preview.
+    convs.discardLandingPreview('device revoked', new ReactionsByConversation(), vi.fn());
+    expect(convs.conversations.has(NEW_ID)).toBe(false);
   });
 });

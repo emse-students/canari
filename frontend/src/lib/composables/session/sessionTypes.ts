@@ -98,11 +98,12 @@ export interface ChatSessionCallbacks extends Pick<
     /** False once that login has given up - a read landing afterwards draws nothing. */
     isCurrent: () => boolean;
     /**
-     * Takes the native push cache into the store (memoized by the login, so it is taken once): the
-     * message a notification showed is then a stored row the preview's read already includes. Asked
-     * only for a conversation target, before the read.
+     * Takes the native push cache into the store (memoized by the login, so it is taken once) and
+     * returns what it wrote, to be merged into the drawn row in memory. It WRITES plaintext, so the
+     * login resolves it only after the revocation answer passed, and `null` when the login ended
+     * first. Asked only for a conversation target, after the stored page is drawn.
      */
-    takePushCache?: () => Promise<unknown>;
+    takePushCache?: () => Promise<import('$lib/utils/chat/fcmCache').FcmCacheInjection | null>;
   }) => Promise<void>;
   /**
    * Removes whatever {@link previewLandingTarget} drew for login `owner`: that login did not

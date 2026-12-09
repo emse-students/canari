@@ -414,6 +414,9 @@
       // The request's END is recorded for THIS landing: it is what tells "on its way" from "left"
       // (`communityListingHeldForLanding`), arrived or not - a superseded or no-op goto settles too.
       const routedLanding = landing;
+      // The landing's OWN navigation is flagged for its duration: the open thread's overlay close
+      // that this very `goto` triggers keeps the landing, any other navigation ends it.
+      notifNav.markRoutingStarted(routedLanding);
       void goto(resolve(targetRoute))
         .catch((e: unknown) =>
           appendLog(`[notifNav] routing to ${targetRoute} failed: ${String(e)}`)
@@ -1592,7 +1595,7 @@
         storeOpenMs: number;
         owner: number;
         isCurrent: () => boolean;
-        takePushCache?: () => Promise<unknown>;
+        takePushCache?: () => Promise<import('$lib/utils/chat/fcmCache').FcmCacheInjection | null>;
       }) =>
         globalConvs.previewLandingTarget({
           ...input,
