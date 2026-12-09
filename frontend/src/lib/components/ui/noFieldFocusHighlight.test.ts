@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { controlClass } from './controlClasses';
+import { withoutComments } from '../../styles/markupSources';
 
 /**
  * NO FOCUS HIGHLIGHT ON A TEXT FIELD (owner, 2026-12-09): the caret is the signal. Keyboard focus
@@ -95,7 +96,7 @@ function paintsValue(value: string): boolean {
 /** Every focus rule in a stylesheet that sets a visible edge, shadow or fill on a field, as `selector`. */
 export function focusStyleRules(css: string): string[] {
   const hits: string[] = [];
-  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const clean = withoutComments(css);
   for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selector = m[1].trim();
     if (!/:focus(?:-visible|-within)?\b/.test(selector)) continue;
