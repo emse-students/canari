@@ -212,4 +212,16 @@ describe('the mail search field and the list', () => {
       expect(field().value.trim() === '', `after "${action}"`).toBe(store.query === '');
     }
   });
+
+  it('titles the list in the section-title style of Discussions, under the common header, not in a display face', async () => {
+    const { client } = await setup();
+    draw(client);
+    await settle();
+    const title = document.querySelector<HTMLElement>('[data-mail-list-title]')!;
+    // The phone keeps the Canari header above, so the title takes the other tabs' step.
+    expect(title.className).toContain('text-base');
+    expect(title.className).toContain('font-bold');
+    expect(title.className).not.toContain('text-2xl');
+    expect(title.className).not.toContain('font-display');
+  });
 });
