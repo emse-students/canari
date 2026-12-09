@@ -1394,7 +1394,8 @@ class NotificationService: UNNotificationServiceExtension {
     // A name statement in the plaintext is LEARNED into the device's copy by the title call
     // (2026-12-09), and the held-name shortcut yields to it - BUT NEVER FOR A PUSH THE SERVER DECLARED
     // A DM (`isGroup == false`): a DM peer holds the same MLS keys and can send a rename frame, and a
-    // DM's title is its peer's. Undeclared (nil) the statement proves a group, as the held name does.
+    // DM's title is its peer's. Undeclared (nil) is a server fault (the row could not be read), rare, and healed at the next
+    // WebView restatement, which drops any id it no longer lists.
     let learnsName = isGroup != false && !(decrypted?.nameStatementJson ?? "").isEmpty
     let titleName =
       (kindIsGroup == true || learnsName)

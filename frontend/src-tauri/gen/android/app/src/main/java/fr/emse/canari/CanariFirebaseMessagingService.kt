@@ -6159,7 +6159,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // (2026-12-09), and the held-name shortcut would skip it, so it yields to the call whenever
         // a statement rides this push - BUT NEVER FOR A PUSH THE SERVER DECLARED A DM (`isGroup ==
         // false`): a DM peer holds the same MLS keys and can send a rename frame, and a DM's title
-        // is its peer's. Undeclared (null) the statement proves a group, as for the held name.
+        // is its peer's. Undeclared (null) is a server fault (the row could not be read), rare, and healed at the next
+        // WebView restatement, which drops any id it no longer lists.
         val learnsName = isGroup != false && decrypted?.nameStatementJson?.isNotEmpty() == true
         val titleName = if (kindIsGroup == true || learnsName) {
             (if (learnsName) null else heldName)

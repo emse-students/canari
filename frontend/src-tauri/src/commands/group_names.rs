@@ -246,8 +246,11 @@ pub(crate) fn read_name_statement(
     }
     let signed = statement
         .get("sentAt")
-        .and_then(|s| s.as_i64())
-        .unwrap_or(0);
+        .and_then(serde_json::Value::as_f64)
+        // A whole millisecond count, as the app reads it (`positiveNumber`): `1.7e12` and
+        // `1700000000000.0` are the same JSON number to TypeScript, so they are here.
+        .filter(|a| a.is_finite() && a.fract() == 0.0)
+        .map_or(0, |a| a as i64);
     if signed <= 0 {
         return Err(NameRefusal::NoSignedTime);
     }
@@ -597,13 +600,20 @@ pub(crate) fn learn_group_name(
     set.names.insert(group_id.to_string(), name);
     set.standings.insert(group_id.to_string(), dated.standing);
     let dropped = set.enforce_cap();
+    if dropped.iter().any(|id| id == group_id) {
+        // The newcomer itself went: the copy is unchanged, so nothing is written.
+        log::warn!(
+            "[GROUP_NAME_MIRROR] the copy is full - the learned name was among those dropped"
+        );
+        return NameLesson::OverCap;
+    }
+    if !dropped.is_empty() {
+        log::warn!(
+            "[GROUP_NAME_MIRROR] the copy is full - {} other group name(s) pushed out by the learned one",
+            dropped.len()
+        );
+    }
     match write_set(dir, &viewer, key, &set) {
-        Ok(()) if dropped.iter().any(|id| id == group_id) => {
-            log::warn!(
-                "[GROUP_NAME_MIRROR] the copy is full - the learned name was among those dropped"
-            );
-            NameLesson::OverCap
-        }
         Ok(()) => {
             log::info!("[GROUP_NAME_MIRROR] the copy learned a name from a push");
             NameLesson::Taken
@@ -623,7 +633,14 @@ pub(crate) fn remove_group_names_of(dir: &Path, owner: &str) -> Result<bool, Str
     let path = dir.join(GROUP_NAMES_FILE);
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // No main file, but a killed first write may have left its scratch file: sealed names
+            // of this device's one account, so a sign-out removes it without an owner to match.
+            log::info!(
+                "[GROUP_NAME_MIRROR] no {GROUP_NAMES_FILE} - looking for a leftover scratch"
+            );
+            return remove_scratch(dir);
+        }
         Err(e) => return Err(format!("read {GROUP_NAMES_FILE}: {e}")),
     };
     let named = serde_json::from_slice::<serde_json::Value>(&bytes)
@@ -635,13 +652,21 @@ pub(crate) fn remove_group_names_of(dir: &Path, owner: &str) -> Result<bool, Str
     }
     std::fs::remove_file(&path).map_err(|e| format!("remove {GROUP_NAMES_FILE}: {e}"))?;
     // A write the process died in the middle of leaves its scratch file, holding the same names.
-    match std::fs::remove_file(dir.join(GROUP_NAMES_TMP_FILE)) {
-        Ok(()) => log::info!("[GROUP_NAME_MIRROR] a leftover {GROUP_NAMES_TMP_FILE} removed"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("remove {GROUP_NAMES_TMP_FILE}: {e}")),
-    }
+    remove_scratch(dir)?;
     log::info!("[GROUP_NAME_MIRROR] {GROUP_NAMES_FILE} of the account removed");
     Ok(true)
+}
+
+/// Removes a leftover `group_names.json.tmp`; whether one was there.
+fn remove_scratch(dir: &Path) -> Result<bool, String> {
+    match std::fs::remove_file(dir.join(GROUP_NAMES_TMP_FILE)) {
+        Ok(()) => {
+            log::info!("[GROUP_NAME_MIRROR] a leftover {GROUP_NAMES_TMP_FILE} removed");
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("remove {GROUP_NAMES_TMP_FILE}: {e}")),
+    }
 }
 
 /// Why the copy could not name a group, for the native caller's line.
@@ -1592,6 +1617,17 @@ mod tests {
             lookup_group_name(&dir, OWNER, Some(&KEY), "zz"),
             Err(GroupNameAbsent::NotHeld)
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A killed first write leaves only the scratch file: sign-out still removes it.
+    #[test]
+    fn removing_the_copy_removes_a_scratch_file_with_no_main_file() {
+        let dir = temp_dir("tmp-only");
+        std::fs::write(dir.join(GROUP_NAMES_TMP_FILE), "leftover").unwrap();
+        assert_eq!(remove_group_names_of(&dir, OWNER), Ok(true));
+        assert!(!dir.join(GROUP_NAMES_TMP_FILE).exists());
+        assert_eq!(remove_group_names_of(&dir, OWNER), Ok(false));
         std::fs::remove_dir_all(&dir).ok();
     }
 

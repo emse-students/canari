@@ -746,7 +746,7 @@ was dead left a missing or stale copy, and its banner fell back to the members' 
   frame, which would retitle the banner. The server declares the kind (`isGroup`) and the three natives
   take the learning title call only when it is not `false`; the kind also rides the FFI (1 group, 0 DM,
   -1 undeclared, `declared_kind`) so `learn_group_name` refuses a declared DM itself
-  (`not-a-group`). An undeclared kind still learns: the statement itself proves a group.
+  (`not-a-group`). An undeclared kind still learns: undeclared is a server fault (the row could not be read), rare, and healed at the next WebView restatement, which drops any id it no longer lists.
 - **One integer rule for dates.** A date (a standing's `at`/`renameAt`, a frame's `sentAt`/`renameAt`)
   is a positive safe integer on both sides (`positiveNumber`, the Rust `fract() == 0.0`), asserted by
   the `readings` of `group-name-order.cases.json`. A standing that does not read is dropped alone and
