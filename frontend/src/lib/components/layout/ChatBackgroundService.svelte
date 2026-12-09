@@ -358,6 +358,10 @@
    * another page, carries the same id and was answered `await-arrival` for ever.
    */
   let lastRoutedLanding = -1;
+  /** The landing whose `[TAP #n] router ready` line was written (once per landing). */
+  let tapLoggedRouterReady = -1;
+  /** The landing whose `[TAP #n] selected` line was written, with how (`preview` or `real`). */
+  let tapLoggedSelected = '';
 
   /**
    * Pending channel target we already refetched the sidebar for. A just-accepted invitation (card
@@ -410,6 +414,9 @@
       // The request's END is recorded for THIS landing: it is what tells "on its way" from "left"
       // (`communityListingHeldForLanding`), arrived or not - a superseded or no-op goto settles too.
       const routedLanding = landing;
+      // The landing's OWN navigation is flagged for its duration: the open thread's overlay close
+      // that this very `goto` triggers keeps the landing, any other navigation ends it.
+      notifNav.markRoutingStarted(routedLanding);
       void goto(resolve(targetRoute))
         .catch((e: unknown) =>
           appendLog(`[notifNav] routing to ${targetRoute} failed: ${String(e)}`)
@@ -419,6 +426,23 @@
     if (step !== 'select') return;
     // The route is reached: whatever waited for the landing to LEAVE (the feed's first draw) may go.
     notifNav.markArrived();
+    if (tapLoggedRouterReady !== landing) {
+      tapLoggedRouterReady = landing;
+      appendLog(`[TAP #${landing}] router ready on ${targetRoute}`);
+    }
+    // A SALON THE RAIL NAMES IS SELECTABLE NOW. The rail comes from the device's snapshot, but the
+    // conversation row used to exist only once a listing answered, so a tap on a salon waited for
+    // the session and then a second full listing (4 s, owner log 1.9.2, 2026-12-09). The row is
+    // built from the rail here, on the router-ready this effect already waited for; the listing
+    // later confirms it or closes the view with a reason (`pruneAfterLoad`). A salon the rail does
+    // not name stays unknown and takes the refresh below.
+    if (
+      isChannelConversationId(id) &&
+      resolveConversationKey(globalConvs.conversations, id) === null &&
+      globalChannels.drawSalonFromRail(globalConvs.conversations, id, appendLog) === 'drawn'
+    ) {
+      if (!sessionUp) globalConvs.adoptRailPreview(id, appendLog);
+    }
     const displayedKey = resolveConversationKey(globalConvs.conversations, id);
     // BEFORE THE SESSION, ONLY THE PREVIEW IS SHOWN, AND IT IS SHOWN WITHOUT ACTING: no history
     // request, no read mark, no member load - see `previewSelect`. The real selection runs below
@@ -427,6 +451,10 @@
     if (!sessionUp) {
       if (displayedKey !== null && displayedKey === previewed) {
         globalConvs.previewSelect(displayedKey);
+        if (tapLoggedSelected !== `${landing}:preview`) {
+          tapLoggedSelected = `${landing}:preview`;
+          appendLog(`[TAP #${landing}] selected from the device copy, before the session`);
+        }
       }
       return;
     }
@@ -454,6 +482,10 @@
         (channelId) => (globalChannels.selectedChannelConversationId = channelId)
       )
     ) {
+      if (tapLoggedSelected !== `${landing}:real`) {
+        tapLoggedSelected = `${landing}:real`;
+        appendLog(`[TAP #${landing}] selected`);
+      }
       return;
     }
     const recovery = landingRecovery({
@@ -1563,6 +1595,7 @@
         storeOpenMs: number;
         owner: number;
         isCurrent: () => boolean;
+        takePushCache?: () => Promise<import('$lib/utils/chat/fcmCache').FcmCacheInjection | null>;
       }) =>
         globalConvs.previewLandingTarget({
           ...input,

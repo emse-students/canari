@@ -6106,6 +6106,11 @@ export abstract class BaseMlsService implements IMlsService {
     kind: 'conversation' | 'self' = 'conversation',
     opts: { replaceUnheld?: boolean } = {}
   ): Promise<string> {
+    // PARKED BEFORE THE SERVER ROW, not only before the native group (`createGroup`): a start killed
+    // while parked must leave NOTHING behind. Parked after `createRemoteGroup`, the row would
+    // already stand with no local state and no seat - the zero-member row the server's 1:1 rule
+    // has to ignore. The start flow runs `createRemoteGroup` first, so this is its gate.
+    while (this.handOff) await this.handOff.takenBack;
     return this.delivery.createRemoteGroup(name, isGroup, kind, opts);
   }
 
@@ -6164,8 +6169,12 @@ export abstract class BaseMlsService implements IMlsService {
     return this.delivery.setGroupImage(groupId, mediaId);
   }
 
-  async deleteGroupOnServer(groupId: string, kind?: 'self'): Promise<void> {
-    return this.delivery.deleteGroupOnServer(groupId, kind);
+  async deleteGroupOnServer(
+    groupId: string,
+    kind?: 'self',
+    onlyIfUnseated?: boolean
+  ): Promise<void> {
+    return this.delivery.deleteGroupOnServer(groupId, kind, onlyIfUnseated);
   }
 
   async removeMemberFromServer(groupId: string, userId: string): Promise<void> {
@@ -7157,6 +7166,11 @@ export abstract class BaseMlsService implements IMlsService {
       );
       throw new FollowerTabCommitError(groupId);
     }
+    // A NEW GROUP IS NEW NATIVE STATE: created while the state is handed to the background engines,
+    // it is absent from the checkpoint they start from and the return's reload reads the page as
+    // diverged (`epoch-regression`, 2026-12-09). Parked like every other operation, resumed by the
+    // reload. Checked with no await before the call.
+    while (this.handOff) await this.handOff.takenBack;
     await this.createGroupImpl(groupId);
   }
 

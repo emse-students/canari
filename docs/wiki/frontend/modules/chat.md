@@ -8882,7 +8882,10 @@ choose, and the label is composed from what each device already holds.
   "Groupe".
 - **The avatar is the members' faces** (owner, 2026-12-08): an unnamed group with no image of its own
   draws TWO member faces overlapping (Messenger-like) instead of the generic icon, in the chat list
-  and in the global search rows. ONE implementation: `GroupAvatar` (`unnamed`) draws two `Avatar`s, so
+  in the global search rows, the open conversation's header (desktop and the phone pill), its side
+  panel and both share pickers (owner, 2026-12-09; the flag is `resolveConversationListPresentation`'s
+  `unnamedGroup`, carried as `ChatHeader`/`ChatGroupPanel` `unnamedGroup` and `ShareCandidate.unnamedGroup`;
+  two faces, never three, so a face is always a name of the title). ONE implementation: `GroupAvatar` (`unnamed`) draws two `Avatar`s, so
   each face keeps its initials fallback and the birthday ring (nothing around the faces clips). The two
   are the FIRST of `otherMembersSorted`, the very list the label spells (`UNNAMED_GROUP_FACES`,
   `unnamedGroupFaceIds`), so a face is always one of the names in the title. The flag travels as

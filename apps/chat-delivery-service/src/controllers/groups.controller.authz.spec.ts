@@ -342,6 +342,47 @@ describe('the group routes enforce membership', () => {
       expect(t.groupRepo.manager.transaction).not.toHaveBeenCalled();
     });
 
+    it('?only=unseated still ends the unseated group of its creator', async () => {
+      const tx = t.runTransactions();
+      await expect(groups.deleteGroup(GROUP, MEMBER, undefined, 'unseated')).resolves.toEqual({
+        status: 'deleted',
+      });
+      expect(tx.query).toHaveBeenCalled();
+    });
+
+    it('?only=unseated refuses a group the PEER holds a seat in, even for its creator: nothing is ended', async () => {
+      // The client repair of a 409 must never end a real conversation: the ordinary member path
+      // would, so the repair asks for the unseated shortcut ONLY.
+      t.tables.seats = [{ groupId: GROUP, userId: STRANGER, awaitingAdmission: false }];
+      t.tables.devices.push({
+        groupId: GROUP,
+        userId: STRANGER,
+        deviceId: 'd-2',
+        status: 'active',
+      });
+      t.runTransactions();
+
+      const refusal = await groups
+        .deleteGroup(GROUP, MEMBER, undefined, 'unseated')
+        .catch((e: unknown) => e);
+
+      expect(refusal).toBeInstanceOf(ForbiddenException);
+      expect(t.groupRepo.update).not.toHaveBeenCalled();
+    });
+
+    it('?only=unseated refuses a seated member too, who may otherwise leave', async () => {
+      t.tables.seats = [{ groupId: GROUP, userId: MEMBER, awaitingAdmission: false }];
+      t.runTransactions();
+
+      const refusal = await groups
+        .deleteGroup(GROUP, MEMBER, undefined, 'unseated')
+        .catch((e: unknown) => e);
+
+      expect(refusal).toBeInstanceOf(ForbiddenException);
+      expect(t.groupRepo.update).not.toHaveBeenCalled();
+      expect(t.groupRepo.manager.transaction).not.toHaveBeenCalled();
+    });
+
     it('a key-distribution group is never ended this way', async () => {
       t.tables.groups = [{ id: GROUP, createdBy: MEMBER, distributionWorkspaceId: 'ws-1' }];
       await expect(groups.deleteGroup(GROUP, MEMBER)).rejects.toBeInstanceOf(ForbiddenException);
