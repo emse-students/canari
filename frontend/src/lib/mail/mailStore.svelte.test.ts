@@ -1057,4 +1057,17 @@ describe('MailStore - select the whole folder', () => {
     expect(store.wholeProgress).toBeNull();
     expect(folderLoads() - before).toBe(1);
   });
+
+  it('archiving 450 conversations with no Archives folder creates it ONCE and sends three batches', async () => {
+    const { zimbra, session, store } = setup({ archiveExists: false });
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    expect(store.folders.some(isArchiveFolder)).toBe(false);
+    const ids = Array.from({ length: 450 }, (_, i) => `x${i}`);
+    const outcome = await store.actWhole((batch) => store.archive(batch), ids);
+    expect(outcome.done).toHaveLength(450);
+    expect(outcome.failed).toEqual([]);
+    expect(zimbra.soapNames.filter((n) => n === 'CreateFolderRequest')).toHaveLength(1);
+    expect(zimbra.soapNames.filter((n) => n === 'ConvActionRequest')).toHaveLength(3);
+  });
 });

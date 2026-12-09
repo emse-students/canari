@@ -1127,6 +1127,7 @@
       onSelect={(key) => {
         if (key === SELECT_ALL_KEY) {
           sheet = null;
+          if (refuseDuringRun('select all toggle')) return;
           if (store.allSelected) store.clearSelection();
           else store.selectAll();
         } else void apply(key as MailUiAction, ids);

@@ -1053,7 +1053,11 @@ export class MailStore {
     if (existing) return existing;
     Log.i('MAIL-STORE', 'no archive folder in the mailbox - it is created');
     try {
-      return await this.api.createFolder(ARCHIVE_FOLDER_NAME);
+      const created = await this.api.createFolder(ARCHIVE_FOLDER_NAME);
+      // Known to the tree AT ONCE: a batched run skips the per-batch reload, and the next batch must
+      // find this folder, never create it again ("already exists").
+      if (!this.folders.some((f) => f.id === created.id)) this.folders = [...this.folders, created];
+      return created;
     } catch (err) {
       const failure = classifyMailFailure(err);
       Log.w('MAIL-STORE', `the archive folder was not created (${failure.kind})`);

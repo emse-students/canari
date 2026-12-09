@@ -75,6 +75,19 @@ describe('runInBatches', () => {
     expect(outcome.stopped).toBeNull();
   });
 
+  it.each(['relay_cap', 'try_again', 'maintenance'] as const)(
+    'a "wait" failure (%s) STOPS the run too: no more batches into a cap',
+    async (kind) => {
+      const run = vi.fn(async (batch: string[]) => {
+        if (batch.includes('3')) throw new MailError(kind, 'wait');
+      });
+      const outcome = await runInBatches(ids, run, undefined, 2);
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(outcome.stopped).toBe(kind);
+      expect(outcome.notAttempted).toEqual(['5']);
+    }
+  );
+
   it('a NON-transient failure (auth, a refusal) STOPS the run: the rest is never sent', async () => {
     const run = vi.fn(async (batch: string[]) => {
       if (batch.includes('3')) throw new MailError('session_expired', 'auth');

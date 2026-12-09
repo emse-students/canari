@@ -55,17 +55,15 @@ export async function collectAllIds(
 }
 
 /**
- * Failures that say "later" and not "no": the network or the relay was not there for this batch, so
- * the next may well go through. Every other kind (credentials, a lapsed session, a refused or
- * unknown request) would fail the same way for every remaining batch: the run stops there.
+ * Failures after which the next batch may well go through: the connection or the relay's read of the
+ * account failed for THIS batch. Every other kind stops the run: credentials, a lapsed session, a
+ * refused or unknown request would fail the same way again, and `relay_cap`, `try_again` and
+ * `maintenance` mean WAIT - sending more batches into a cap or a maintenance only makes it worse.
  */
 const TRANSIENT_KINDS: ReadonlySet<MailErrorKind> = new Set([
   'transport',
   'not_sent',
-  'try_again',
-  'relay_cap',
   'relay_unavailable',
-  'maintenance',
 ]);
 
 /** Whether a failed batch is one the run goes on after (typed by kind, never by message). */
