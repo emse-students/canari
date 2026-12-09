@@ -39,8 +39,8 @@ on Android. `onAppScreenChange` subscribes to both, and every release below uses
 | None: the voice-note waveform decode                  | A voice note is drawn                                                                                                         | an `OfflineAudioContext` - renders to memory, opens no device                                       | -                                                                                          |
 | None: the reel editor's render                        | Publishing an edited video reel                                                                                               | a muted `<video>` captured into a recorder                                                          | element unloaded and both capture streams stopped when the render ends, success or failure |
 
-The OS notification sounds (channels `canari_messages_v2`, `canari_mentions_v2`,
-`canari_reactions_v2`, `canari_calls_v2`) and CallKit's ring are posted by the platform and are not
+The OS notification sounds (channels `canari_messages_v3`, `canari_mentions_v3`,
+`canari_reactions_v3`, `canari_calls_v3`) and CallKit's ring are posted by the platform and are not
 the app's output.
 
 **During a call every sound above but the call's own is silenced** (2026-10-31): one gate,
@@ -65,13 +65,39 @@ the listening prototype the user chose from, and live in ONE file,
   offline (seeded room reverb, 44.1 kHz mono WAV, one common gain so the loudest peaks at -3 dBFS and
   relative levels hold) into `gen/android/app/src/main/res/raw/canari_gazouillis_*.wav`; `--check`
   fails on drift (tolerating a rounding step across platforms), and `notificationSoundsDrift.test.ts` runs it in CI. Re-run it after ANY palette edit and commit the files.
-- **Channel ids moved to `_v2`.** A channel's sound is immutable once created, so
+- **Channel ids moved to `_v2`** (then `_v3`, below). A channel's sound is immutable once created, so
   `canari_messages`, `canari_mentions` and `canari_reactions` are deleted at startup
   (`CanariApplication.deleteSupersededChannels`) and the three sounding channels are re-created as
-  `canari_*_v2` with the bundled file. Users lose any per-channel setting they had on the old ids.
+  `canari_*_v2` with the bundled file.
   The group summary stays silent (`setOnlyAlertOnce` + `GROUP_ALERT_CHILDREN`). Pinned by
   `notificationChannels.test.ts` and `soundPalette.test.ts`.
-- **iOS (2026-10-17): the same three files, NOT copied.** The hand-maintained `project.pbxproj` has
+### A channel sound is stored by name, never by numeric id (2026-12-09)
+
+- **The rule.** Android stores a channel's
+  sound as a URI and never lets the app change it. The first builds wrote
+  `android.resource://<pkg>/<R.raw id>`, a number frozen on the day the channel was created.
+  Measured on the Mi 9T (1.9.2-alpha.1): the channels held `2131623936`-`2131623939` (`0x7f0e0000`+),
+  but the APK's `raw` entries had moved to `0x7f0f0000`+ (the mail notifications added a `plurals`
+  type before `raw`, 1.8.4), so `0x7f0e0000` was `plurals/mail_notif_summary_title`: every phone whose
+  channels pre-date that build played the DEFAULT sound for messages, mentions, reactions and the call
+  ring, and `canari_mail_v2` was created with no sound at all. The rule: **every channel URI is built
+  by `ChannelSound.uri` (`sound/ChannelSound.kt`) as `android.resource://<pkg>/raw/<name>`** - no build
+  renumbers a name - and `notificationChannels.test.ts` fails on any `R.raw.` or hand-written
+  `android.resource://` in the Kotlin sources (`ChannelSoundTest` holds the helper). The four channels
+  and the mail one moved to `_v3` (`canari_messages_v3`, `_mentions_`, `_reactions_`, `_calls_`,
+  `canari_mail_v3`, which now plays the message trill); the `_v2` ones are read first, then deleted
+  AFTER the new exist. What the user set is carried: importance if they changed it (`hasUserSetImportance`),
+  vibration, lock-screen, badge, and the sound ONLY when it is the user's (None, or a sound of their own);
+  our own resource URI (stale numeric) and the system default are NOT a choice (`ChannelSound.carry`),
+  so they become the house sound. **A user who picked the system default sound on an old channel therefore gets the house trill:** Android reports a channel left on the default as the `content://settings/system/` URI, the very value it substitutes when our frozen numeric id stops resolving, so the two cannot be told apart. **`res/raw/keep.xml` (`tools:keep="@raw/canari_*"`) keeps the wavs in the release APK:** the sounds are named by string only and the shrinker would otherwise drop them; `notificationChannels.test.ts` asserts the pattern covers every raw name `ChannelSound.kt` declares, and `android.yml` asserts the built APK holds at least four wavs. The "override Do Not Disturb" grant cannot be carried, so the existing
+  one-time re-grant ask covers the calls channel again. **At startup, once per process,
+  `ChannelSoundAndroid.auditOnce` reads each channel's stored sound and WARNS `[CHANNEL_SOUND]` when it
+  is a stale own id or the system default, or the raw name does not resolve** - it never re-creates
+  (a sound cannot change), it makes the next needed migration visible in a log.
+
+### iOS channel files (2026-10-17)
+
+- **The same three files, NOT copied.** The hand-maintained `project.pbxproj` has
   a `NotificationSounds` group pointing at the Android `res/raw`, and each file is in the Resources
   phase of BOTH the app and the extension - so the drift test above covers the iPhone too. The
   banner's sound is a FILE NAME: the APNs `sound` the delivery service writes
@@ -107,7 +133,7 @@ chord. 96 BPM, 8 beats: ONE seamless loop of exactly 5.000 s.
   - five loops, 25 s, seamless and under the 30 s Apple allows a bundled sound - for CallKit's
   `ringtoneSound`, which repeats it. `soundPalette.test.ts` pins the loop's length, that Android and
   the web ship the same bytes, and that the CallKit file is whole loops of it.
-- **Android channel `canari_calls_v2`.** A channel's sound is immutable, so the Canari ring lives on a
+- **Android channel `canari_calls_v3`** (`_v2` until 2026-12-09, below). A channel's sound is immutable, so the Canari ring lives on a
   new id (`IncomingRing.CHANNEL_ID`, `call/IncomingRing.kt`); `canari_calls`, which rang the
   system's default ringtone, is deleted at startup with the palette's superseded ids. Same
   importance (HIGH), bypass-DND request, `USAGE_NOTIFICATION_RINGTONE` and vibration. The user can

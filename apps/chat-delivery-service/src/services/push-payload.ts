@@ -828,9 +828,9 @@ export function buildInternalApnsRequest(
  *
  * - a salon message: the "mention" trill when the server computed that it names this recipient
  *   (`mentioned`, from the sender's cleartext `mentionedUserIds`), the "message" trill otherwise -
- *   Android's `canari_mentions_v2` / `canari_messages_v2`;
+ *   Android's `canari_mentions_v3` / `canari_messages_v3`;
  * - a reaction to one of the recipient's messages (`reaction`): the "reaction" trill -
- *   `canari_reactions_v2`;
+ *   `canari_reactions_v3`;
  * - everything else (a post, a comment, a form, the agenda): the system default, which is what
  *   Android's `canari_social` and `canari_forms` channels play.
  */
