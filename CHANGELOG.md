@@ -14,6 +14,178 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-09
+
+### Fixed - the admin pages draw ONE navigation bar, not two or three
+
+The layout's breadcrumb is the only path above an admin page: a `PageHeader` under it no longer adds a back link, and the person page drops its duplicate title and back link. See [section navigation](docs/wiki/frontend/section-navigation.md#one-navigation-bar-under-the-admin-layout-2026-12-08).
+
+### Fixed - the image scan is green again: adminer upgrades `sqlite-libs` (three HIGH advisories), and the frontend-ssr image drops its no-op busybox and openssl upgrades
+
+See [cicd](docs/wiki/cicd.md#container-images-are-scanned-2026-10-23).
+
+### Changed - an unnamed group's avatar shows two member faces
+
+In the chat list and the global search, a group with no name and no image draws two overlapping member faces (the first two of the names its title spells) instead of the generic icon; each face keeps its initials fallback and the birthday ring. See [chat](docs/wiki/frontend/modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn).
+
+### Fixed - an unnamed group restored from an older build is no longer titled by one member's name
+
+Before 1.9.0-alpha.7 a Welcome stored the inviter's id or full name on the group row; a phone that restored such a row kept drawing it (one member's full name instead of "Alice, Bob" for a group of two others). An UNDATED stored name that is a member's is now ignored and the title is drawn from the tree, as on the web. The six `[DISCOVERY] ... awaiting a manual deletion` lines are one. See [chat](docs/wiki/frontend/modules/chat.md#a-stale-member-name-stored-by-an-older-build-2026-12-08).
+
+### Fixed - the cached server info is read after the version module exists
+
+A reload with a cached `/api/version` answer evaluated the version store before the module holding its mode lists, so the cache silently failed to hydrate; the import cycle is cut and an unreadable cache is now logged. [mail-client](docs/wiki/mail-client.md)
+
+### Changed - the bookable spaces are grouped by owning entity
+
+The Reservations "Espaces" list is now one card per association (header with its logo or initials, sections and spaces sorted by name); the search filters across sections and hides the emptied ones, and the line under a space no longer repeats the entity. [bookings](docs/wiki/bookings-chantier.md)
+
+### Fixed - the web build prints no warnings, and the seen-trend record is no longer overwritten on open
+
+The build printed INEFFECTIVE_DYNAMIC_IMPORT warnings (openExternal, chatReelWriter, confirm, ReelViewer, `@tauri-apps/api/core`) and a chunk-size warning; those modules are static everywhere now, a list-based test fails if one goes dynamic again, and the chunk limit is the measured size. Also fixed a race: a post noted right as the device copy opened wrote a partial seen-posts record over it, so earlier seen posts could be lost and a trend post announced again; the write now waits for the merge. See [build warnings](docs/wiki/build-warnings.md#dynamic-imports).
+
+### Fixed - a call presence whose call has no live room is no longer believed
+
+The sibling-device check cleared nothing and swallowed its failures, so a stale presence kept the "another device is in a call" notice; it now refuses a presence with no room binding, and every refused write is logged ([chat-delivery](docs/wiki/services/chat-delivery.md)).
+
+### Added - the call service joins a Cloudflare relay room (dark, `groupCallVersion` unchanged)
+
+A room token signing `mode: "cloudflare"` is now joined through the relay's proxy with no call socket, tiles, seat count and E2E evidence included; no server signs it for this build yet, so nothing changes for a user. [calls](docs/wiki/frontend/modules/calls.md#callservice-joins-the-cloudflare-relay-wp-gc4-client-2026-12-08)
+
+### Changed - the chat list has its own search field again
+
+The sidebar's magnifier is a filter field once more: type to filter your conversations on the spot, names first, then message contents read on this device. The global search is unchanged ([universal-search](docs/wiki/frontend/universal-search.md#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)).
+
+### Changed - the unused `submissions.email` column is no longer mapped, written or read
+
+Measured empty on every production row (0 of 1566), the code naming it is removed; the column itself is dropped later by its own migration, once this is in production. See [register C8](docs/wiki/compliance/register-of-processing.md).
+
+### Changed - nine exports read only by their own file lose their `export`, for knip 6.51
+
+The upgraded dead-code tool now reports an export used only in its own file; they were never needed, and the baseline stays ([dead-code](docs/wiki/dead-code.md#knip-651-sees-exports-used-only-inside-their-own-file-2026-12-08)).
+
+### Changed - the Lydia flux counter now counts payments on an association's historical account
+
+Lydia confirmed they count towards the contract's yearly flux, so the counter no longer excludes them; the per-association breakdown still shows the historical share ([wiki](docs/wiki/lydia-contract-flux.md#enrolled-or-historical-the-discriminator), [decision](docs/wiki/decisions/owner-decisions-of-2026-12-08.md)).
+
+### Changed - the school mail address is never typed: locked when known, activated from the feed when not
+
+The Mail sign-in shows the MiConnect address as fixed text and asks only for the password. An account signed in before the claim has no Mail tab; a feed card ("Activer") runs the MiConnect sign-in that stores the address. The list's 4005 error now carries the MiConnect link too, so the sentence is actionable; the tab appears right after the "Activer" sign-in with no restart, an empty claim or a failed start is said on the card, and a restore keeps the device's address ([mail client](docs/wiki/mail-client-transport.md#the-activation-card-owner-2026-12-08)).
+
+### Fixed - a reload no longer flashes the Mail sign-in before signing in by itself
+
+A remembered mailbox now counts as a known address and, while its resume is owed or in flight (`MailSession.resumeOwed`), the screen shows a loading state: the form appears only once nothing is remembered or the password was refused ([mail client](docs/wiki/mail-client-transport.md#the-activation-card-owner-2026-12-08)).
+
+### Changed - the Mail tab: flat fields, one header, cards, a calmer reader, working filters
+
+Flat compose fields, scrollable recipient suggestions, one header, desktop cards, a single-row reader with a foldable recipients line, the Delete key, "Tout marquer comme lu" (one request), and the Non lus / Suivis / Pieces jointes chips that did nothing now work ([mail-client](docs/wiki/mail-client.md#the-design-pass-2026-12-08)).
+
+Rows also gain a right-click / long-press menu and a hover star, swipes become right = read / unread and left = archive, and an HTML mail no longer draws a bare white panel in dark mode.
+mail: review follow-ups of the design pass (mark-all-read ordering and visibility, menu keys, status strip) ([mail-client](docs/wiki/mail-client.md#review-follow-ups-2026-12-08)).
+
+### Fixed - the mail list no longer stays filtered under an empty search field
+
+The search and the filter now live in the mail store: coming back to the tab shows the search the list is filtered by, emptying the field lists everything again, and changing folder or filter clears the search. See [the mail client](docs/wiki/mail-client.md#the-search-belongs-to-the-list-and-a-new-list-starts-clean-owner-2026-12-08).
+
+### Changed - mail-tls moves to rustls 0.23.48; the deprecated ring provider is allowed at one call, with the cost written down
+
+rustls deprecated its ring provider for lacking post-quantum groups; the only alternative cannot build for wasm32, so the mail TLS key exchange stays classical ([mail-client-transport](docs/wiki/mail-client-transport.md#the-crypto-provider)).
+
+### Added - Mail: the usual tools (select all, desktop selection, keyboard, empty trash, undo)
+
+Select all, Ctrl/Shift click, keyboard shortcuts with a `?` sheet, empty trash / junk in one request, and an undo toast after archive, trash or move ([mail-client](docs/wiki/mail-client.md#the-usual-tools-2026-12-08)). Selecting the whole folder beyond the loaded rows is planned ([backlog](docs/wiki/backlog.d/p3-mail-select-whole-folder.md)).
+
+### Added - the design of the MiConnect console in Canari (1.10.0)
+
+Admins will manage MiConnect people, groups and activation from Canari, writing through MiConnect's API and audited. Decisions and design: [miconnect-console](docs/wiki/miconnect-console.md).
+
+### Fixed - Minesweeper: a long left-click with the mouse now flags (or digs), like a right-click
+
+Holding the left button on a cell for the long-press delay runs the other action, in the game and in the lessons, with the same progress ring; the click that ends the hold no longer also acts. See [Minesweeper](docs/wiki/frontend/modules/minesweeper.md).
+
+### Security - the Minesweeper review list marks a win whose move times ignore the distance
+
+Every ranked win keeps how closely the time between its moves follows their distance, which a hand always does
+(0.27 to 0.67 on 448 wins); a global admin sees `move times do not follow the distance` on a top-ten place that falls
+under 0.15, and it never refuses a game
+([time follows distance](docs/wiki/frontend/modules/minesweeper.md#the-review-list-repeated-refusals-and-trusted-input-owner-2026-12-03)).
+
+### Fixed - the iPhone tab bar no longer covers the last row, and the conversation header is an opaque bar
+
+The tab bar is measured again when the safe area settles, and one number feeds the reserve, the panels and the tour; the phone header stops floating over the messages and takes the full width for the name. See [chat](docs/wiki/frontend/modules/chat.md) and [design reference](docs/wiki/frontend/design-reference.md).
+
+### Fixed - the build no longer prints the openExternal INEFFECTIVE_DYNAMIC_IMPORT warning
+
+The build no longer prints the openExternal INEFFECTIVE_DYNAMIC_IMPORT warning: the four remaining dynamic importers (the locale mirror, the shop purchase button, the two form pages) import it statically, the locale mirror taking `isTauriRuntime` from the leaf `tauriRuntime`; guarded by `openExternal.staticImports.test.ts`.
+
+### Changed - the own profile is the same view as anyone's
+
+The own profile now draws the same cards as another person's (about, associations, career, information, publications) with a pencil beside each field you can edit, and lists your own posts. [profiles-and-access](docs/wiki/profiles-and-access.md#the-own-profile-is-the-same-view-with-pencils)
+
+### Fixed - the notification prompt stops after two "Plus tard"
+
+It showed at every start; two declines (or one "Activer") now end it for that account, and Settings > Notifications turns the permission on. See [mobile](docs/wiki/frontend/mobile.md#asking-for-the-permission-the-rationale-is-acknowledged-never-timed).
+
+### Fixed - a salon set to Mentions stays quiet for a message that does not name you
+
+No tone, no dot on the community icon and no "1" on the salon row: the level now gates the sound and the count, and the server keeps one short-lived entry per member named, deleted once read, to count only what names you. See [chat delivery](docs/wiki/services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner).
+
+### Fixed - a Discussions search hit wears the conversation's real avatar
+
+A group in the search was a grey bubble while the chat list showed its photo or coloured initials; every conversation hit now draws the same `ConversationAvatar` as the chat list tile ([universal search](docs/wiki/frontend/universal-search.md#what-is-left)).
+
+### Changed - the global search is a page, and Fil, Discussions and Mail share one search row
+
+The home page's search field opens a full-screen search page with a back arrow instead of expanding in place (no more jump when the keyboard opens); `/posts?q=` links land on it. The Discussions tab is one row, the filter field with the "+" beside it. ([universal-search](docs/wiki/frontend/universal-search.md#where-it-sits))
+
+### Fixed - searching messages no longer reads the whole device first
+
+The local message index now reads conversations newest first, one bounded batch at a time, shows results as they arrive and stops once the section is full ("Afficher plus" reads on); the feed's live card no longer reads its list twice at mount ([universal-search](docs/wiki/frontend/universal-search.md#from-a-message-hit-to-a-settled-conversation-owner-trace-production-web-2026-12-08)).
+
+### Added - "Se déconnecter" at the foot of the settings hub
+
+The settings hub now ends with the same danger-tone sign-out row as the dashboard. The double-tap guard of the dashboard, the navbar and settings is one helper (`createGuardedSignOut`); see [section-navigation](docs/wiki/frontend/section-navigation.md).
+
+### Fixed - a lone shop product keeps its tile width
+
+A lone product on `/shop` and on an association page no longer stretches across the whole page: the shop wall keeps its empty tracks again (`auto-fill`), so a tile stays 24-32rem wide ([design-reference](docs/wiki/frontend/design-reference.md#1711-the-shop-wall-is-wider-and-still-auto-fill-2026-12-06-corrected-2026-12-08)).
+
+### Added - the app's Cloudflare leg of a group call, as a module (not yet wired)
+
+`CallCloudflareLeg` and its HTTP client speak the Cloudflare relay's proxy (seat, push, pull by roster, leave) with every frame still encrypted by the per-sender transforms; no switch changes and `groupCallVersion` stays 1 ([calls](docs/wiki/frontend/modules/calls.md#the-cloudflare-leg-of-the-app-wp-gc4-client-cloudflare-flavour-2026-12-08)).
+
+### Fixed - the Gravatar relay no longer reads as "not proven to be the API" on every face
+
+`GET /api/mls/mail/gravatar` answered a sender with no Gravatar by a bodyless 404, and a face as a bare image: neither carried a JSON type, so the client could not tell our gateway from the edge and logged it per face. "No Gravatar" is now a 200 `{"found":false}`, every refusal carries JSON, and a face carries an `X-Canari-Api` mark the client reads; a test pins the client path to the controller route and the nginx location ([the relay](docs/wiki/mail-client.md#d14---a-non-members-gravatar-through-canaris-server-owner-2026-11-30)).
+
+### Added - MiConnect is read every 24 h, so a profile no longer goes stale between sign-ins
+
+A core-service job now reads every MiConnect-linked account (read-only) every 24 h from boot and overwrites Canari's copy of the names, campus, cursus, posts, Alumni link and school-mail class when MiConnect states a different value; a value MiConnect does not hold never erases a stored one (no campus, cursus, digest or class is blanked from absence). It also writes the school-mail digest of the 122 of 132 accounts that had none, so a school sender's Canari photo shows ([profiles-and-access](docs/wiki/profiles-and-access.md#the-miconnect-profile-sync-every-24-h-from-boot-owner-2026-12-08), [mail-client D13](docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)).
+
+### Added - the open Mail list refreshes itself when new mail arrives, and offers the notification switch once
+
+The same WaitSet watch now updates the open list (new mail, flags, deletions, unread badge) with notifications on or off, no timer and no reload; a card on the first opening offers "Activer" / "Plus tard" ([transport](docs/wiki/mail-client-transport.md#the-live-list-owner-2026-12-08)).
+
+### Fixed - the stored mail-mode hint is read at every launch
+
+The hint was read through an import cycle before its list of modes existed, so every launch logged it as unreadable and a cold start with no network never showed the Mail tab from it; it now reads from a module with no imports. [mail-client](docs/wiki/mail-client.md)
+
+### Fixed - a served download no longer mints an unclassified media entry, and a one-off pass classifies the 436 that exist
+
+A download of an object whose index entry was lost used to re-create it with no class, owner or size, so it could never be swept. It now serves the bytes and logs an error instead. A dry-run-first internal pass (group avatars asked of chat-delivery, each write guarded against a class given meanwhile) classifies the existing entries by what cites them and never deletes: [media-service](docs/wiki/services/media-service.md#the-one-off-classification-pass-and-the-download-that-minted-entries-2026-12-08), register C6.
+
+### Fixed - five visible interface defects (1.9.2)
+
+Profile buttons no longer overlap, the CanaReels hint shows once and beside its icon, the notifications banner follows the store, "Notifications" and one file-size formatter everywhere, distinct Security icons ([guided-help](docs/wiki/frontend/guided-help.md)).
+
+### Fixed - the 1.9.1 what's-new replaces 1.9.0's, and main's frontend tests are green again
+
+`guideNews.test.ts` refused the 1.9.0 news once the app read 1.9.1. 1.9.1 now has its own two-id news (mail step gated on the mail mode, then a centred summary); `mailTabIsOn` moved to `guides/mailGate.ts` so a version's news can be replaced freely ([guided-help](docs/wiki/frontend/guided-help.md#whats-new-in-191)).
+
+### Changed - the 1.9.2 what's-new replaces 1.9.1's
+
+`store/whats-new.txt` and the in-app news now describe 1.9.2: a salon at Mentions stays quiet, school mail tools, search page, and the notification prompt that stops after two "Plus tard". One centred id, `whats-new-1-9-2` ([guided-help](docs/wiki/frontend/guided-help.md#whats-new-in-192)).
+
 ## [1.9.1] - 2026-12-08
 
 ### Changed - a big file sent in a community resumes after a cut or a restart
