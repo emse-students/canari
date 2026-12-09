@@ -70,6 +70,10 @@ for (const d of entries.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(e))) {
   const dir = join(DIR, d);
   if (!statSync(dir).isDirectory()) continue;
   for (const f of readdirSync(dir)) {
+    if (statSync(join(dir, f)).isDirectory()) {
+      bad.push(`${d}/${f}: a directory - one decision is one file`);
+      continue;
+    }
     count++;
     if (!/^[a-z0-9]+(-[a-z0-9]+)*\.md$/.test(f)) bad.push(`${d}/${f}: not a kebab-case .md name`);
     else if (!readFileSync(join(dir, f), 'utf8').startsWith('# '))

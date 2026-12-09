@@ -13,7 +13,7 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
   file, two open at once wrote the same number, and each merge sent the others back to renumber; a file
   per decision leaves nothing shared, as `changelog.d/` does. `decisions-one-file-each.test.mjs` fails a
   day file dated after 2026-12-09, an item past 11 in the 2026-12-09 file, and a
-  decision file without a `# ` first line.
+  decision file without a `# ` first line or a kebab-case name.
 - `owner-decisions-of-<date>.md` - UNTIL 2026-12-09: the owner's answers of one day, numbered, each line naming its
   detail. The latest are [2026-11-26, the Alumni merge](owner-decisions-of-2026-11-26-alumni.md) and, the lead's under the absence rule, [2026-11-27, what an Alumni duplicate is for the queue](owner-decisions-of-2026-11-27.md), then [2026-11-30, full autonomy, the release-carried MiConnect settings and Apple's filtering entitlement](owner-decisions-of-2026-11-30.md), then [2026-12-01, who is told about a payment queue, and who a report is told to](owner-decisions-of-2026-12-01.md), then [2026-12-03, the minimum version after 1.8.6 and where backups live](owner-decisions-of-2026-12-03.md), then [2026-12-07, three readings closed and the Cloudflare gestures dropped](owner-decisions-of-2026-12-07.md). A decision already asked is
   never asked again.
