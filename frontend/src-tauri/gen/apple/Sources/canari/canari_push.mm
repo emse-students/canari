@@ -1705,11 +1705,15 @@ static void CanariUpdateAppBadge(void) {
 }
 
 // The palette-A trills (docs/wiki/frontend/sounds.md), bundled in the app from the Android raw
-// files the renderer writes. The same three names are spelled by `push-payload.ts` (the APNs
-// `sound`) and the extension; `iosNotificationSounds.test.ts` holds the four together.
+// files the renderer writes. The same names are spelled by `push-payload.ts` (the APNs
+// `sound`) and the extension; `iosNotificationSounds.test.ts` holds them together.
 static NSString *const kCanariSoundMessage = @"canari_gazouillis_message.wav";
 static NSString *const kCanariSoundMention = @"canari_gazouillis_mention.wav";
 static NSString *const kCanariSoundReaction = @"canari_gazouillis_reaction.wav";
+// A comment or a reply on the reader's own post or comment, and a form or a booking notice (owner,
+// 2026-12-09: every notification has a house sound; a post, a like, the agenda stay silent).
+static NSString *const kCanariSoundComment = @"canari_gazouillis_comment.wav";
+static NSString *const kCanariSoundConfirm = @"canari_gazouillis_confirm.wav";
 // Canari's incoming-call ring for CallKit (`CXProviderConfiguration.ringtoneSound`), rendered from
 // `soundPalette.RING_PHRASE` into `gen/apple/CallSounds/`, bundled in the app only.
 static NSString *const kCanariRingtoneSound = @"canari_ring_callkit.wav";
@@ -5625,7 +5629,18 @@ static void CanariHandleFcmData(NSDictionary *data) {
         [data[@"collapseId"] isKindOfClass:[NSString class]] ? data[@"collapseId"] : @"";
     BOOL quiet = collapseId.length > 0 && [data[@"quiet"] isKindOfClass:[NSString class]] &&
                  [(NSString *)data[@"quiet"] isEqualToString:@"true"];
-    CanariPostLocalNotification(title, body, deepLink, thread, 0, nil, nil, NO, nil, 0, nil,
+    // The house sound of the kind, chosen as `push-payload.ts` `internalApnsSound` chooses it: a form
+    // or booking notice `confirm`, a comment (it names its `commentId`) `comment`, anything else the
+    // system default.
+    NSString *commentId =
+        [data[@"commentId"] isKindOfClass:[NSString class]] ? data[@"commentId"] : @"";
+    NSString *houseSound = nil;
+    if ([msgType isEqualToString:@"form_reminder"]) {
+      houseSound = kCanariSoundConfirm;
+    } else if (commentId.length > 0) {
+      houseSound = kCanariSoundComment;
+    }
+    CanariPostLocalNotification(title, body, deepLink, thread, 0, nil, nil, NO, nil, 0, houseSound,
                                 collapseId.length > 0 ? collapseId : nil, quiet);
     return;
   }

@@ -13,6 +13,8 @@ import {
 } from '$lib/posts/api';
 import { withdrawSeenNoticeBanners, routeKeyOf } from '$lib/notifications/noticeShade';
 import { rowBannerKeys, rowRouteKey } from '$lib/notifications/noticeSeen';
+import { hasNewCommentRow } from '$lib/posts/commentArrival';
+import { playAppSound } from '$lib/utils/appSound';
 import type { PostNotification } from '$lib/posts/api';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { unreadDeviceNoticeCount } from '$lib/utils/chat/deviceNotices.svelte';
@@ -196,6 +198,15 @@ export const postNotifStore = {
       if (getSavedUserId() !== owner) {
         console.log('[postNotifStore] an answer for an account that has left - dropped');
         return;
+      }
+      // A new comment or reply row is the in-app sound's one decision point (never the first answer).
+      const arrived = hasNewCommentRow(
+        answered && listOwner === owner ? notifications : null,
+        answer
+      );
+      if (arrived) {
+        console.log('[postNotifStore] a new comment or reply arrived - the comment sound');
+        playAppSound('comment');
       }
       notifications = answer;
       unanswered = false;

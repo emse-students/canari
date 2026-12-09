@@ -1,7 +1,8 @@
-# The owner's decisions of 2026-12-09: one MiConnect token, the names copy in 1.10.0, the dashboard preview rule
+# The owner's decisions of 2026-12-09: one MiConnect token, the names copy in 1.10.0, the dashboard preview rule, seven new house sounds
 
 Recorded so no question answered here is asked again. Charter principles 1 (your messages are yours),
-2 (the essential is never lost), 4 (independence) and 7 (simplicity), [principes](../../principes.md).
+2 (the essential is never lost), 3 (your attention is not for sale), 4 (independence) and 7 (simplicity),
+[principes](../../principes.md).
 
 1. **The MiConnect console WIDENS the existing editor token and flow; there is no second service
    account.** The owner chose this AGAINST the recommendation of a separate account and token.
@@ -27,3 +28,14 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    freshness the device cannot prove. It is described in the chat module's last-message-preview
    section of pull request 4637 (still open when this was written); this page keeps the rule so it
    outlives that pull request. Principle 1: a deleted message does not live on in a preview.
+4. **Seven sounds join the "Gazouillis" family**, chosen from a listening page: mail "Trois pas",
+   comment "Ti-ti-rou", payment "Le long sifflet", confirm "Pi-rou", call end "Deux descentes",
+   error "L'interrogation", delivered "Pip-pip".
+5. **Triggers.** A comment or a reply on my post or on my comment (a mention in a comment shares
+   it); a Lydia payment I made, confirmed; a booking or a form validated; a call that connected,
+   ended; an error after my own action only; an owed write finally delivered, only if the screen is
+   visible. Always off in the background, and under the Bruitages setting.
+6. **Silent, kept so:** a followed live starting, a Minesweeper win, likes, new posts, followers, the
+   agenda.
+
+Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).

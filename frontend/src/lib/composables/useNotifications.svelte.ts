@@ -1068,6 +1068,8 @@ export function useNotifications() {
         // Never Android (its mail notices are native), but one shape for every Tauri post.
         largeBody: notice.body,
         icon: NOTIFICATION_ICON,
+        // iOS banner sounds are bundle file names (the plugin maps this to UNNotificationSound(named:)).
+        ...(isIosTauriRuntime() ? { sound: 'canari_gazouillis_mail.wav' } : {}),
       });
       return true;
     }

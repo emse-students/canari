@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { playAppSound } from '$lib/utils/appSound';
   import { navigateExternal } from '$lib/utils/openExternal';
   import { onMount } from 'svelte';
   import { refusalStatus } from '$lib/utils/apiRefusal';
@@ -108,6 +109,7 @@
     if (view === 'waiting') return;
     pending = null;
     settled = view;
+    if (view === 'paid') playAppSound('payment');
   }
 
   /** Lydia's payer page again, for a payer who came back before confirming. */

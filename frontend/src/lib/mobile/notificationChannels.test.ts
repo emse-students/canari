@@ -250,7 +250,7 @@ describe('a channel sound is never built from a numeric resource id (2026-12-09)
         /const val RAW_\w+ = "([^"]+)"/g
       ),
     ].map((m) => m[1]);
-    expect(names.length).toBe(4);
+    expect(names.length).toBe(7);
     for (const name of names) {
       expect(matches(name), `${name} must match tools:keep="@raw/${pattern}"`).toBe(true);
       expect(existsSync(resolve(ANDROID_MAIN, `res/raw/${name}.wav`))).toBe(true);
@@ -266,13 +266,13 @@ describe('a channel sound is never built from a numeric resource id (2026-12-09)
     }
   });
 
-  it('the by-name form is raw/<name>, and the mail channel gets the house trill', () => {
+  it('the by-name form is raw/<name>, and the mail channel gets the mail gazouillis', () => {
     expect(channelSoundKt).toContain('"android.resource://$packageName/raw/$rawName"');
     const bridgeKt = readFileSync(
       resolve(ANDROID_MAIN, 'java/fr/emse/canari/MailWatchBridge.kt'),
       'utf8'
     );
-    expect(bridgeKt).toContain('ChannelSound.RAW_MESSAGE');
+    expect(bridgeKt).toContain('ChannelSound.RAW_MAIL');
     const mailKt = readFileSync(
       resolve(ANDROID_MAIN, 'java/fr/emse/canari/mail/MailWatch.kt'),
       'utf8'
@@ -313,6 +313,7 @@ describe('the palette-A notification channels (2026-10-09)', () => {
     expect(old.sort()).toEqual([
       'canari_calls',
       'canari_calls_v2',
+      'canari_forms',
       'canari_mentions',
       'canari_mentions_v2',
       'canari_messages',
@@ -327,7 +328,7 @@ describe('the palette-A notification channels (2026-10-09)', () => {
     expect(applicationKt).toContain('deleteSupersededChannels(manager)');
   });
 
-  it.each(['message', 'reaction', 'mention'])(
+  it.each(['message', 'reaction', 'mention', 'mail', 'comment', 'confirm'])(
     'the %s channel plays its bundled res/raw file BY NAME, and the file exists',
     (name) => {
       expect(applicationKt).toContain(`ChannelSound.RAW_${name.toUpperCase()}`);
@@ -335,6 +336,25 @@ describe('the palette-A notification channels (2026-10-09)', () => {
       expect(existsSync(resolve(ANDROID_MAIN, `res/raw/canari_gazouillis_${name}.wav`))).toBe(true);
     }
   );
+
+  it('comments and form reminders have their own sounding channels (owner, 2026-12-09)', () => {
+    // The social channel stays silent; a comment push (`commentId`) and a form reminder pick
+    // their own channel, because a channel's sound is immutable and cannot be added later.
+    expect(ktId('CHANNEL_COMMENTS')).toBe('canari_comments');
+    expect(ktId('CHANNEL_FORMS')).toBe('canari_forms_v2');
+    expect(ktId('CHANNEL_SOCIAL')).toBe('canari_social');
+    expect(fcmServiceKt).toContain('!data["commentId"].isNullOrEmpty() -> CHANNEL_COMMENTS');
+    expect(fcmServiceKt).toContain('msgType == "form_reminder" -> CHANNEL_FORMS');
+    // The replaced forms channel was created silent: its null sound is never carried as "None".
+    expect(applicationKt).toContain('oldForms?.takeIf { it.sound != null }');
+    expect(applicationKt).toContain(
+      'CanariFirebaseMessagingService.CHANNEL_COMMENTS to ChannelSound.RAW_COMMENT'
+    );
+    expect(applicationKt).toContain(
+      'CanariFirebaseMessagingService.CHANNEL_FORMS to ChannelSound.RAW_CONFIRM'
+    );
+    expect(applicationKt).toContain('MAIL_CHANNEL_ID to ChannelSound.RAW_MAIL');
+  });
 
   it('the calls channel moved to canari_calls_v3 with Canari ring, the old id deleted', () => {
     // The same id in the pure Kotlin (held by IncomingRingTest), the FCM service and TypeScript.

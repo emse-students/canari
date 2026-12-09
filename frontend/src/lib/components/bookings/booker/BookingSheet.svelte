@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { playAppSound } from '$lib/utils/appSound';
   import Button from '$lib/components/ui/Button.svelte';
   import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { untrack } from 'svelte';
@@ -238,6 +239,7 @@
       });
       Log.i('BOOKINGS', `booked from the sheet id=${id.slice(0, 8)} onBehalf=${onBehalf}`);
       showToast(m.bookings_sheet_done(), 'info');
+      playAppSound('confirm');
       onClose(true);
     } catch (e) {
       const code = refusalCode(e);
