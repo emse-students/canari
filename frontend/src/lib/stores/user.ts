@@ -16,6 +16,7 @@ import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
 import { readmitTabCommitAccount } from '$lib/utils/chat/tabCommitStore';
+import { clearRecentSearches } from '$lib/search/recentSearches';
 // The notepad envelope is the same on both sides (AES-256-GCM under a hex key
 // held by its owner), so the association vault's implementation is reused rather
 // than copied - one envelope, one place to get right.
@@ -156,6 +157,8 @@ export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): void
     forgetConversationPins(leaving);
     // The device's copy of its group names (sealed names, slice B) leaves with the account.
     void forgetGroupNameMirror(leaving);
+    // And the words it last searched (`search/recentSearches.ts`): a search is the member's own.
+    clearRecentSearches(leaving);
   }
   setCurrentUserId(null);
 }

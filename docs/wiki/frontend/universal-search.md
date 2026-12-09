@@ -23,7 +23,7 @@ full-screen page with a back arrow, as Instagram's.
   (`SEARCH_PLACE` in `navigation/places.ts`, read by `isFullScreenPlace`): the root layout draws no
   header, bar or sidebar there, so the keyboard resizing the webview changes nothing above the field
   (the old jump came from the layout's `!isKeyboardOpen` chrome hiding). The page pads the safe area
-  itself and its sticky header holds the shared `SearchRow` (back arrow + field) and the chips.
+  itself and its header (a fixed row of the page's column, NOT sticky) holds the shared `SearchRow` (back arrow + field) and the chips.
   The field takes the focus as the page opens (`SearchRow focusOnOpen`).
 - **Back** is the app's standard arrow (`data-back-link`, href `/posts`), decided by
   `backLinkTaken`: it walks history when the reader came from the feed, which puts the feed back at its
@@ -47,6 +47,38 @@ full-screen page with a back arrow, as Instagram's.
   input to the same box).
 - **On a desktop, the chat sidebar's header has the Discussions row** ([below](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)).
 
+
+**ONE FIXED LAYOUT (owner, 2026-12-09, Android, keyboard open).** The shell's scroll wrapper is
+`overflow-hidden` on a full-screen place, so the page used to be a `PageContainer` taller than the
+screen and CLIPPED (the results cut mid-row, unreachable), and focusing the field scrolled the wrapper
+itself, sliding the header under the status bar. The page is now a column exactly as tall as the screen
+(`[data-search-page]` > `[data-search-layout]`, `h-full`): the header is its first row (outside the
+scroller, safe-area top padded) and the results are the ONE scroller (`[data-search-scroll]`,
+`flex-1 min-h-0 overflow-y-auto`), padded at the foot by the bottom safe area only. THE KEYBOARD INSET HAS ONE OWNER: the shell wrapper's
+`bottom` (`.page-scroll-wrap:not(:has(.app-layout)) { bottom: var(--keyboard-layout-inset-bottom) }`,
+which /search, a full-screen place, is not excluded from) ends the page where the Android keyboard begins
+(the WebView is covered, not resized; on iOS and the web the shell shrinks and the term is 0), so the
+scroller must not add it again. `search/page.svelte.test.ts` pins it: header outside the scroller, one vertical
+scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPhone). The same day, the shared wrapper's bottom while the keyboard is up became ONE rule (`app.css`): the wrapper's padding is 0 (no tab-bar reserve, the bar is unmounted), the `bottom` rule above carrying the inset; `keyboardBottomInset.test.ts` computes the effective dead band per case (Mail, /search, chat) so a double count fails. The reserve had left a grey band on Mail and every tab page.
+
+## The page before anything is typed (owner, 2026-12-09)
+
+Empty until one types, and it shows only what comes from the member
+([decisions](../decisions/2026-12-09/the-search-page-is-empty-until-one-types.md), charter principles 1 and 3):
+
+- **Recent searches**, up to 8, newest first, deduplicated case-insensitively, each with a cross and a
+  "Tout effacer". Stored ON THE DEVICE, per account (`search/recentSearches.ts`, key
+  `ACCOUNT_KEY.recentSearches`, so the sign-out (`clearUserLocally`) and the account wipe erase it); never sent to the server. A
+  search is recorded when it is submitted (Enter, a tapped recent, `?q=`) or a result is opened, not on a
+  keystroke. A tap runs it. No recent search = the section is absent, with no prose.
+- **Type shortcuts**: the chip row of the results (FIVE chips, owner 2026-12-09: `Tout`, Personnes, Discussions, Associations,
+  Evenements - `SEARCH_CHIP_SECTIONS`; every other kind is still searched and found under `Tout`) is drawn
+  from the start. A tap scopes the search (the existing `setFocus`) and hands over the field; typing then
+  asks only that section.
+- **Nothing pushed**: no trend, no popular or suggested content.
+
+Tests: `search/recentSearches.test.ts`, `components/search/UniversalSearch.recents.svelte.test.ts`.
+
 ## The sections, their sources, and their ranking
 
 | Section | Source | Answered by | Ranking inside the section |
@@ -63,8 +95,9 @@ full-screen page with a back arrow, as Instagram's.
 | Paramètres | **device** | a static index built from the settings page's own control labels (`settingsSearchIndex()`) | tiers, then the page's order |
 
 **The three sources are said on the page**, beside each section heading, because principle 1 is a
-promise a reader should be able to check. A phone line is short, so the heading carries an icon and a
-short label (a phone "Sur l'appareil", a filter "Filtré ici", a cloud "Serveur Canari"), and the whole
+promise a reader should be able to check. A phone line is short, so the heading carries ONLY a small
+muted icon (owner, 2026-12-09: the text labels were not useful; a phone, a filter, a cloud, in
+`text-2xs` `text-text-muted`, `role="img"`), and the whole
 sentence ("Cherché sur cet appareil : rien n'est envoyé.", "Liste lue une fois, filtrée sur cet
 appareil : vos mots ne sont pas envoyés.", "Cherché par le serveur de Canari.") is the label's tooltip
 and what a screen reader says (review of 2026-11-27: the sentence wrapped into three lines on a
@@ -101,7 +134,7 @@ would offer a wrong hit for most short queries. Every typed word must be a subst
   "Tout afficher (N)" button when there are more. A section with no match is not drawn; a section
   that failed says so in its own place (a provider throws, it never answers an empty list for a
   failure) and the others are not affected.
-- **A chip per section**, plus "Tout". A chip shows that section alone, 30 rows at a time
+- **A chip for four sections** (`SEARCH_CHIP_SECTIONS`: people, discussions, associations, events), plus "Tout". A chip shows that section alone, 30 rows at a time
   (`SECTION_PAGE`), with "Afficher plus". "Tout afficher" is the same as tapping that chip.
 - **Inside the Posts chip, "Personne" and "Association" are filters** - the `1.8.2` post filters
   (`PostSearchFilters.svelte`), unchanged: a person or an association alone, each with words, both
