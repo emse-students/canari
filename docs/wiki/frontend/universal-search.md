@@ -64,7 +64,7 @@ scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPh
 ## The page before anything is typed (owner, 2026-12-09)
 
 Empty until one types, and it shows only what comes from the member
-([decisions](../decisions/owner-decisions-of-2026-12-09.md), charter principles 1 and 3):
+([decisions](../decisions/2026-12-09/the-search-page-is-empty-until-one-types.md), charter principles 1 and 3):
 
 - **Recent searches**, up to 8, newest first, deduplicated case-insensitively, each with a cross and a
   "Tout effacer". Stored ON THE DEVICE, per account (`search/recentSearches.ts`, key
