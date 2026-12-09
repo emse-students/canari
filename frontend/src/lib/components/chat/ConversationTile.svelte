@@ -1,9 +1,7 @@
 <script lang="ts">
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
-  import { Hash } from '@lucide/svelte';
   import type { ConversationType } from '$lib/types';
-  import Avatar from '../shared/Avatar.svelte';
-  import GroupAvatar from '../shared/GroupAvatar.svelte';
+  import ConversationAvatar from './ConversationAvatar.svelte';
   import { getPreviewText, parseEnvelope } from '$lib/envelope';
   import { presenceMap, watchUsers, unwatchUsers } from '$lib/stores/presenceStore';
   import { extractMentionUserIds } from '$lib/utils/mentions';
@@ -15,7 +13,7 @@
   import { Log } from '$lib/utils/Log';
   import { noticeUserIds } from '$lib/utils/chat/noticeText';
   import { visibleNickname } from '$lib/utils/users/conversationNicknames.svelte';
-  import { isCanonicalDirectKey } from '$lib/utils/chat/conversations';
+  import { directConversationTitle } from '$lib/utils/chat/directConversationTitle';
   import { m } from '$lib/paraglide/messages';
   import { timeAgo } from '$lib/utils/time';
   import { minuteNow } from '$lib/utils/minuteClock.svelte';
@@ -66,6 +64,8 @@
     unreadCount?: number;
     /** Optional media ID for the group avatar image. Ignored for channels (name only, no avatar). */
     imageMediaId?: string | null;
+    /** True for a group with no name of its own: its avatar draws member faces, not the group icon. */
+    unnamedGroup?: boolean;
     /**
      * When the newest message was sent (ms epoch, `conversationRecency`), shown right-aligned on the
      * name line through `timeAgo`. Absent or 0 for a conversation with no message: no time is drawn.
@@ -98,6 +98,7 @@
     isSelected,
     unreadCount = 0,
     imageMediaId = null,
+    unnamedGroup = false,
     lastActivityAt = 0,
     communityAvatar,
     previewFallback,
@@ -138,13 +139,15 @@
   const peerNickname = $derived(isDirect ? visibleNickname(conversationId, contactName) : null);
 
   const effectiveDisplayName = $derived(
-    peerNickname ??
-      (displayNameResolved &&
-      displayName &&
-      displayName !== contactName &&
-      !(isDirect && isCanonicalDirectKey(displayName))
-        ? displayName
-        : resolvedDisplayName)
+    isDirect
+      ? directConversationTitle({
+          nickname: peerNickname,
+          displayName,
+          displayNameResolved,
+          contactName,
+          fallback: resolvedDisplayName,
+        })
+      : resolvedDisplayName
   );
 
   $effect(() => {
@@ -243,30 +246,19 @@
 >
   <!-- Avatar / group icon zone -->
   <div class="relative shrink-0">
-    {#if isDirect}
-      <Avatar userId={contactName} size="xl" fallbackLabel={effectiveDisplayName} />
-      {#if isOnline}
-        <span
-          class="absolute right-0 bottom-0 block h-3.5 w-3.5 rounded-full bg-green-500 shadow-sm ring-2 ring-white dark:ring-zinc-900"
-        ></span>
-      {/if}
-    {:else if conversationType === 'channel' && communityAvatar}
-      <GroupAvatar
-        id={communityAvatar.id}
-        imageMediaId={communityAvatar.imageMediaId}
-        name={communityAvatar.name}
-        size="xl"
-      />
-    {:else if conversationType === 'channel'}
-      <div class="text-text-muted flex h-14 w-14 items-center justify-center">
-        <Hash size={22} strokeWidth={2.5} />
-      </div>
-    {:else if conversationType === 'self'}
-      <div data-self-conversation-icon>
-        <Avatar userId={contactName} size="xl" fallbackLabel={displayName} />
-      </div>
-    {:else}
-      <GroupAvatar id={conversationId} {imageMediaId} name={displayName} size="xl" />
+    <ConversationAvatar
+      {conversationId}
+      {contactName}
+      displayName={isDirect ? effectiveDisplayName : displayName}
+      {conversationType}
+      {imageMediaId}
+      unnamed={unnamedGroup}
+      {communityAvatar}
+    />
+    {#if isDirect && isOnline}
+      <span
+        class="absolute right-0 bottom-0 block h-3.5 w-3.5 rounded-full bg-green-500 shadow-sm ring-2 ring-white dark:ring-zinc-900"
+      ></span>
     {/if}
   </div>
 

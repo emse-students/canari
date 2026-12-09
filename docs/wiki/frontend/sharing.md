@@ -500,7 +500,7 @@ decorative glass play glyph (`VideoGlassGlyph`, no button), a reel as the 9:16 c
   viewport band (`nearViewport`); answers are cached (80, keyed viewer + post; a mounted card keeps
   its own copy, so an eviction costs only the next mount) and a post shared twice is one in-flight
   read, cleared on success and failure alike.
-- **One reel opener**: `SharedReelViewer` (lazy viewer, live token at the open) is what both this
+- **One reel opener**: `SharedReelViewer` (static `ReelViewer`, live token at the open) is what both this
   card and `LinkPreviewCard` mount; neither carries its own copy.
 - A post link typed inside a POST body (`PostContent`) keeps the generic card.
 

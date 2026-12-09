@@ -36,6 +36,8 @@ export interface HeldConversation {
   displayName: string;
   /** See `ConversationListPresentation.displayNameResolved` - false means it is a placeholder. */
   displayNameResolved: boolean;
+  /** See `ConversationListPresentation.unnamedGroup`: the avatar draws member faces. */
+  unnamedGroup: boolean;
   conversationType: 'direct' | 'group' | 'self';
   isReady: boolean;
   unreadCount: number;
@@ -55,6 +57,7 @@ function heldConversationFromMeta(meta: ConversationMeta, uid: string): HeldConv
     contactId: pres.contactId,
     displayName: pres.displayName,
     displayNameResolved: pres.displayNameResolved,
+    unnamedGroup: pres.unnamedGroup === true,
     conversationType: pres.conversationType,
     isReady: meta.lifecycle === 'active',
     unreadCount: 0,
@@ -87,6 +90,7 @@ function heldConversationFromLive(
       conversationType: conv.conversationType,
       directPeerId: conv.directPeerId,
       metaName: baseline?.meta.name,
+      nameAt: conv.nameAt ?? baseline?.meta.nameAt ?? null,
       // ONLY A 1:1's PREVIOUS LABEL IS A FALLBACK. A group's baseline label may be a COMPUTED one
       // (the generic word, drawn before its tree was read): fed back in as a name it would win
       // over the members' first names for the whole session. `metaName` already carries the
@@ -107,6 +111,7 @@ function heldConversationFromLive(
     contactId: pres.contactId,
     displayName: pres.displayName,
     displayNameResolved: pres.displayNameResolved,
+    unnamedGroup: pres.unnamedGroup === true,
     conversationType: pres.conversationType,
     isReady: conv.lifecycle === 'active',
     unreadCount: conv.unreadCount ?? baseline?.unreadCount ?? 0,

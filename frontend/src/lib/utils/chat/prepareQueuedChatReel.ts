@@ -1,4 +1,5 @@
 import { m } from '$lib/paraglide/messages';
+import { chatReelPrepareOptions } from '$lib/reels/chatReelWriter';
 import type { OutboxEntry } from '$lib/db/types';
 import type { ReelLimits } from '$lib/posts/api';
 import type { PrepareVideoOptions, PreparedVideo } from '$lib/video/prepareVideoForUpload';
@@ -56,14 +57,12 @@ export async function prepareQueuedChatReel(
     { isVideoPrepareError },
     { UploadAbortedError },
     messages,
-    { chatReelPrepareOptions },
     { withEncoderLease, EncoderLeaseAbortedError },
   ] = await Promise.all([
     depsIn ?? defaultDeps(),
     import('$lib/video/prepareVideoForUpload'),
     import('$lib/utils/uploadXhr'),
     import('$lib/video/videoPrepareMessages'),
-    import('$lib/reels/chatReelWriter'),
     import('$lib/video/encoderLease'),
   ]);
   const [limits, reelLimits] = await Promise.all([deps.uploadLimits(), deps.reelLimits()]);

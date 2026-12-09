@@ -3282,6 +3282,8 @@ The fix rests on a defect in `showConfirm` that had to be closed with it: a seco
 overwrite the pending record INCLUDING its resolver, so the first promise never settled and any
 `await` on it waited for the rest of the process. The replaced dialog now answers `false`.
 
+**Two "Plus tard" end it (owner, 2026-12-08).** The rationale used to show at EVERY start: a decline stored nothing and the ladder runs once per process. `services/promptDeclinePolicy.ts` now keeps a decline COUNT per account on the device (`ACCOUNT_KEY.promptDeclines`, erased with the account's local data); at 2 the card never auto-shows again, and "Activer" ends it at once, granted or denied. No clock, no re-ask. The way back is Settings > Notifications (`PushPermissionSetting`, shown only in the app while the OS has the permission off; after an OS refusal it opens the app's system settings, since iOS never re-prompts and Android stops after two denials). A rationale replaced by another dialog before it was seen (`'replaced'`) is not counted as a decline. The card is `ConfirmDialog` on `ModalOverlay`. **The gap under it was the plate's margin plus the home-indicator inset (decided 2026-12-08, the iOS and Material sheet pattern, reversible):** on a phone every default bottom sheet is now flush with the screen's bottom edge, full width, bottom corners square, and `max(1rem, safe-area-inset-bottom)` is INNER padding, so the content clears the indicator and no page shows beneath. The design reference is silent on sheet margins. From `sm` up the centred dialog is unchanged; `phoneFullScreen` is unchanged; panels that are not sheets (`BootGate`, the mail menus) opt out with `flushSheet={false}` (`ModalOverlay.phoneFullScreen.svelte.test.ts`).
+
 ### Push notification handling
 
 `CanariFirebaseMessagingService.kt` - the single FCM handler:
@@ -4036,7 +4038,7 @@ lands while the app is open anywhere notifies nobody, and the web and desktop ar
 Production, 2026-11-17: a reaction push left `sendPushToUser` for an Android account three seconds
 after that phone's app socket opened, and the socket closed 20 s later - the push was suppressed and
 nothing else could draw it. The rest of this paragraph's list is unchanged: in the background the
-reaction is posted on `canari_reactions_v2` (IMPORTANCE_DEFAULT: a sound and a shade entry, no
+reaction is posted on `canari_reactions_v3` (IMPORTANCE_DEFAULT: a sound and a shade entry, no
 heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
 notifications. Fixed for `1.7.1` by the frame trigger below ([below](#the-frame-trigger-of-a-reaction-2026-11-17)).
 

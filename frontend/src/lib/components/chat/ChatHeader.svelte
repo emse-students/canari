@@ -17,7 +17,6 @@
     type GlassMenuItem,
   } from '$lib/components/shared/GlassMenuButton.svelte';
   import { usesGlassChrome } from '$lib/mobile/glassChrome';
-  import { nativeGlassPiece } from '$lib/mobile/nativeGlassPiece.svelte';
   import Avatar from '../shared/Avatar.svelte';
   import GroupAvatar from '../shared/GroupAvatar.svelte';
   import { presenceMap, watchUsers, unwatchUsers } from '$lib/stores/presenceStore';
@@ -27,6 +26,7 @@
   import { isAbsentUser } from '$lib/utils/users/absentUsers';
   import ProfileLink from '../shared/ProfileLink.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { askProbeWhileBlocked, needsConnectionNow } from '$lib/utils/needsConnection';
   import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -129,8 +129,16 @@
     Boolean((onStartAudioCall || onStartVideoCall) && !isChannel && !isSelfConversation && isReady)
   );
 
-  /** The phone apps draw the glass header; the website keeps the classic one (`usesGlassChrome`). */
+  /** The phone apps draw the opaque phone bar; the website keeps the classic one (`usesGlassChrome`). */
   const glass = usesGlassChrome();
+
+  /** A call needs a live peer and the server: offline, the buttons say so before the tap. */
+  const callBlockedTitle = $derived(needsConnectionNow() ? m.needs_connection_note() : undefined);
+  // The call controls are disabled by the verdict, so they must be able to lift it (see
+  // askProbeWhileBlocked): one probe run is asked when they are shown blocked.
+  $effect(() => {
+    if (callBlockedTitle !== undefined) askProbeWhileBlocked('chat header call controls');
+  });
 
   const settingsLabel = $derived(
     isChannel
@@ -178,6 +186,7 @@
         label: m.chat_audio_call_label(),
         icon: Phone,
         onSelect: onStartAudioCall,
+        disabledReason: callBlockedTitle,
       });
     }
     if (showCallButtons && onStartVideoCall) {
@@ -186,6 +195,7 @@
         label: m.chat_video_call_label(),
         icon: Video,
         onSelect: onStartVideoCall,
+        disabledReason: callBlockedTitle,
       });
     }
     if (onOpenMembers) {
@@ -287,99 +297,74 @@
 </script>
 
 <!--
-  IN THE PHONE APPS THE HEADER IS THREE PIECES OF GLASS FLOATING OVER THE CONVERSATION (user,
-  2026-09-30) - back, the conversation in a centre pill, and a menu that grows into the actions. It
-  draws no bar of its own: `ChatArea` floats it over the messages and reserves its height, so the
-  thread scrolls under the glass. The website keeps the header below, at every width.
-  THE TITLE PILL FITS ITS CONTENT, centred (owner, 2026-11-10: the full-width pill of 1.6.9 was
-  reverted); a long name is truncated by `min-w-0` + `max-w-full`.
+  IN THE PHONE APPS THE HEADER IS A REAL, OPAQUE NAVIGATION BAR (owner, 2026-12-08, from the iPhone
+  and Mi 9T screenshots: the floating glass pills cut the message text and the native twin truncated
+  the name with room to spare). It is IN THE FLOW above the thread, so the list starts below it and
+  nothing scrolls under it: back, the conversation (avatar + name, taking all the width between the
+  two buttons), and the menu that grows into the actions. The name truncates only when it really
+  overflows (`min-w-0 flex-1 truncate`). No native twin: nothing is drawn over the web header. The
+  website keeps the classic header below, at every width.
 -->
 {#if glass}
-  <div class="chat-header-phone flex items-center gap-2 px-3 py-2 md:hidden">
+  <header
+    class="chat-header-phone bg-cn-surface border-cn-border relative z-20 flex items-center gap-2 border-b px-3 py-2 md:hidden"
+  >
     {#if onBack}
       <button
         type="button"
         onclick={onBack}
         aria-label={m.chat_back_label()}
         title={m.chat_back_label()}
-        use:nativeGlassPiece={{
-          id: 'chat-back',
-          label: m.chat_back_label(),
-          icon: ChevronLeft,
-          onClick: onBack,
-        }}
-        class="glass-chrome ui-icon-button text-text-main focus-visible:ring-accent-icon rounded-full transition-transform outline-none focus-visible:ring-2 active:scale-95"
+        class="ui-icon-button text-text-main focus-visible:ring-accent-icon rounded-full transition-transform outline-none focus-visible:ring-2 active:scale-95"
       >
         <ChevronLeft size={22} strokeWidth={2.25} />
       </button>
     {/if}
 
-    <div class="flex min-w-0 flex-1 justify-center">
-      <button
-        type="button"
-        onclick={openPill}
-        aria-label={pillLabel}
-        use:nativeGlassPiece={{
-          id: 'chat-title',
-          label: pillLabel,
-          title: effectiveDisplayName,
-          avatar: true,
-          onClick: openPill,
-        }}
-        class="glass-chrome focus-visible:ring-accent-icon flex max-w-full min-w-0 items-center gap-2 rounded-full py-1 pr-4 pl-1 transition-transform outline-none focus-visible:ring-2 active:scale-[0.98]"
-      >
-        {#if isChannel}
-          <span
-            data-glass-avatar
-            class="text-text-muted flex h-8 w-8 shrink-0 items-center justify-center"
-          >
-            <Hash size={18} strokeWidth={2.5} />
-          </span>
-        {:else if isSelfConversation}
-          <span data-glass-avatar class="flex h-8 w-8 shrink-0 items-center justify-center">
-            <Avatar userId={currentUserId} size="md" fallbackLabel={displayName} />
-          </span>
-        {:else if isGroupConversation}
-          <span data-glass-avatar class="flex h-8 w-8 shrink-0 items-center justify-center">
-            <GroupAvatar id={groupId} {imageMediaId} name={displayName} size="md" shape="circle" />
-          </span>
-        {:else}
-          <span
-            data-glass-avatar
-            class="relative flex h-8 w-8 shrink-0 items-center justify-center"
-          >
-            <Avatar userId={contactName} size="md" fallbackLabel={effectiveDisplayName} />
-            {#if isOnline}
-              <span
-                data-presence-dot
-                class="absolute right-0 bottom-0 block h-2.5 w-2.5 rounded-full bg-green-500 ring-2 ring-white dark:ring-zinc-900"
-              ></span>
-            {/if}
-          </span>
-        {/if}
-        <span data-glass-title class="text-text-main min-w-0 truncate text-sm font-bold">
-          <EmojiText text={effectiveDisplayName} />
-        </span>
-      </button>
-    </div>
-
-    <span
-      class="inline-flex shrink-0"
-      use:nativeGlassPiece={{
-        id: 'chat-menu',
-        label: m.chat_more_actions_label(),
-        icon: Ellipsis,
-        items: menuItems,
-      }}
+    <button
+      type="button"
+      onclick={openPill}
+      aria-label={pillLabel}
+      class="focus-visible:ring-accent-icon flex min-w-0 flex-1 items-center gap-2 rounded-full py-1 text-left transition-transform outline-none focus-visible:ring-2 active:scale-[0.98]"
     >
+      {#if isChannel}
+        <span class="text-text-muted flex h-8 w-8 shrink-0 items-center justify-center">
+          <Hash size={18} strokeWidth={2.5} />
+        </span>
+      {:else if isSelfConversation}
+        <span class="flex h-8 w-8 shrink-0 items-center justify-center">
+          <Avatar userId={currentUserId} size="md" fallbackLabel={displayName} />
+        </span>
+      {:else if isGroupConversation}
+        <span class="flex h-8 w-8 shrink-0 items-center justify-center">
+          <GroupAvatar id={groupId} {imageMediaId} name={displayName} size="md" shape="circle" />
+        </span>
+      {:else}
+        <span class="relative flex h-8 w-8 shrink-0 items-center justify-center">
+          <Avatar userId={contactName} size="md" fallbackLabel={effectiveDisplayName} />
+          {#if isOnline}
+            <span
+              data-presence-dot
+              class="absolute right-0 bottom-0 block h-2.5 w-2.5 rounded-full bg-green-500 ring-2 ring-white dark:ring-zinc-900"
+            ></span>
+          {/if}
+        </span>
+      {/if}
+      <span data-header-title class="text-text-main min-w-0 flex-1 truncate text-sm font-bold">
+        <EmojiText text={effectiveDisplayName} />
+      </span>
+    </button>
+
+    <span class="inline-flex shrink-0">
       <GlassMenuButton
         icon={Ellipsis}
         label={m.chat_more_actions_label()}
         items={menuItems}
+        variant="plain"
         alignEnd
       />
     </span>
-  </div>
+  </header>
 {/if}
 
 <!-- The classic header: the website at every width, and the apps from `md` up. -->
@@ -479,12 +464,17 @@
   <!-- Actions (calls, members, search, settings) -->
   <div class="flex shrink-0 items-center gap-1">
     {#if showCallButtons}
+      {#if callBlockedTitle !== undefined}
+        <span id="chat-call-blocked-reason" class="sr-only">{callBlockedTitle}</span>
+      {/if}
       {#if onStartAudioCall}
         <button
           onclick={onStartAudioCall}
+          disabled={callBlockedTitle !== undefined}
           aria-label={m.chat_audio_call_label()}
-          title={m.chat_audio_call_label()}
-          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
+          title={callBlockedTitle ?? m.chat_audio_call_label()}
+          aria-describedby={callBlockedTitle === undefined ? undefined : 'chat-call-blocked-reason'}
+          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
         >
           <Phone size={20} strokeWidth={2.5} />
         </button>
@@ -492,9 +482,11 @@
       {#if onStartVideoCall}
         <button
           onclick={onStartVideoCall}
+          disabled={callBlockedTitle !== undefined}
           aria-label={m.chat_video_call_label()}
-          title={m.chat_video_call_label()}
-          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
+          title={callBlockedTitle ?? m.chat_video_call_label()}
+          aria-describedby={callBlockedTitle === undefined ? undefined : 'chat-call-blocked-reason'}
+          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
         >
           <Video size={20} strokeWidth={2.5} />
         </button>

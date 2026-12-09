@@ -242,3 +242,24 @@ describe('SendMsg and SaveDraft', () => {
     expect(forward.m.irt).toBeUndefined();
   });
 });
+
+describe('folderReadRequest', () => {
+  it('marks a whole folder read in one FolderAction', async () => {
+    const { folderReadRequest } = await import('./zimbraRequests');
+    expect(folderReadRequest('2')).toEqual({
+      FolderActionRequest: { _jsns: 'urn:zimbraMail', action: { op: 'read', id: '2' } },
+    });
+  });
+});
+
+describe('folderEmptyRequest', () => {
+  it('empties a whole folder (subfolders too) in one FolderAction', async () => {
+    const { folderEmptyRequest } = await import('./zimbraRequests');
+    expect(folderEmptyRequest('3')).toEqual({
+      FolderActionRequest: {
+        _jsns: 'urn:zimbraMail',
+        action: { op: 'empty', id: '3', recursive: true },
+      },
+    });
+  });
+});

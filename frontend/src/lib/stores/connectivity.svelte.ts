@@ -363,6 +363,23 @@ class ConnectivityStore {
   }
 
   /**
+   * ASKS FOR ONE PROBE RUN on behalf of a control disabled BECAUSE of the unreachable verdict (a
+   * payment, a booking, a call). The tap that used to be the request lifting the verdict is now
+   * withheld, so something else must be able to re-prove reachability, or the user is stuck behind a
+   * verdict nobody can lift. It is the existing run through the existing API: SINGLE-FLIGHT (a run in
+   * progress is joined), bounded by its delays, and a no-op unless the device has a link and the
+   * verdict is "unreachable". No timer and no loop of its own; an answer lifts the verdict exactly
+   * as any successful request does.
+   *
+   * @param reason Short name of who asked, for the log line.
+   */
+  requestReachabilityProbe(reason: string): void {
+    if (!this.isOnline || this.serverReachable) return;
+    console.debug(`[CONNECTIVITY] a gated control asked for a probe (${reason})`);
+    void this.probeUntilReachable(PROBE_DELAYS_AFTER_ONLINE_MS, reason);
+  }
+
+  /**
    * Probes the server until it answers, over a bounded number of attempts (see
    * {@link PROBE_DELAYS_AFTER_ONLINE_MS}). SINGLE-FLIGHT: a second trigger while one runs joins it
    * rather than starting another, so a flapping link cannot multiply probes. The answer itself is

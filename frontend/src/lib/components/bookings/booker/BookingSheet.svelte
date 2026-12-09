@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { playAppSound } from '$lib/utils/appSound';
   import Button from '$lib/components/ui/Button.svelte';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { untrack } from 'svelte';
   import { CalendarClock, Minus, Plus, X } from '@lucide/svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
@@ -237,6 +239,7 @@
       });
       Log.i('BOOKINGS', `booked from the sheet id=${id.slice(0, 8)} onBehalf=${onBehalf}`);
       showToast(m.bookings_sheet_done(), 'info');
+      playAppSound('confirm');
       onClose(true);
     } catch (e) {
       const code = refusalCode(e);
@@ -495,13 +498,19 @@
   </div>
 
   {#snippet footer()}
+    <NeedsConnectionNote id="booking-needs-connection" class="mb-2 justify-end" />
     <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
       {#if onBlockInstead}
         <Button variant="secondary" onclick={onBlockInstead}>
           {m.bookings_block_action()}
         </Button>
       {/if}
-      <Button disabled={submitting || uploading} onclick={submit}>
+      <Button
+        requiresServer
+        aria-describedby="booking-needs-connection"
+        disabled={submitting || uploading}
+        onclick={submit}
+      >
         {editing ? m.bookings_edit_submit() : m.bookings_sheet_submit()}
       </Button>
     </div>

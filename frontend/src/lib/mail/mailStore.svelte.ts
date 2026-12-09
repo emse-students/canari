@@ -2,6 +2,7 @@ import { Log } from '$lib/utils/Log';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { classifyMailFailure, MailError } from './mailErrors';
 import type { MailApi } from './mailApi';
+import type { MailListFilter } from './mailFormat';
 import { MAIL_COPY_LIST_SIZE, type MailCopy } from './mailLocalCopy';
 import { mailFailureWaits, type MailOutbox } from './mailOutbox.svelte';
 import type { MailEligibility, MailSession, MailSessionState } from './mailSession';
@@ -12,8 +13,12 @@ import type {
   MailActionOp,
   MailConversation,
   MailFolder,
+  MessageSummary,
 } from './mailTypes';
+import { groupByOrigin, movedMessages, type MovedMessage } from './mailMovedMessages';
+import { rangeBetween } from './mailSelection';
 import { flattenFolders } from './zimbraParse';
+import type { ActionTarget } from './zimbraRequests';
 
 /**
  * THE MAIL SCREENS' STATE, IN MEMORY (docs/wiki/mail-client-transport.md#as-built---lot-2).
@@ -60,6 +65,20 @@ const MAIL_PAGE_SIZE = 50;
  */
 export const ARCHIVE_FOLDER_NAME = 'Archives';
 
+/** Whether `folder` may be emptied for good: the Trash and the Junk folder, no other (an allowlist). */
+export function canEmpty(folder: Pick<MailFolder, 'role'>): boolean {
+  return folder.role === 'trash' || folder.role === 'junk';
+}
+
+/**
+ * How many folders lie under `folder` (children, grandchildren...): `FolderActionRequest op=empty`
+ * is sent with `recursive`, so they are emptied and their mails deleted too, and the confirmation
+ * names that count.
+ */
+export function subfolderCount(folder: Pick<MailFolder, 'children'>): number {
+  return flattenFolders(folder.children).length;
+}
+
 /** Whether `folder` is the archive folder: a root-level user folder named {@link ARCHIVE_FOLDER_NAME}. */
 export function isArchiveFolder(folder: Pick<MailFolder, 'name' | 'parentId' | 'role'>): boolean {
   return (
@@ -93,6 +112,9 @@ export function conversationAfter(
 /** Told of an action the server DID apply: its op and the conversations it touched. */
 export type MailActedListener = (op: MailActionOp, ids: readonly string[]) => void;
 
+/** How many conversations' messages are read at once before an action (the undo capture). */
+const MESSAGE_READS_AT_ONCE = 6;
+
 /** The eligibility of what a session state names (D1). */
 export function eligibilityOf(state: MailSessionState): MailEligibility {
   const address =
@@ -116,6 +138,13 @@ export class MailStore {
   opened = $state(false);
   /** The search typed for the list, in Zimbra's query syntax. */
   query = $state('');
+  /**
+   * What the reader typed in the search field, and the quick filter picked: the ONE source of what
+   * the field and the pills show (`query` is the two ANDed, as the server is asked). Held here, not
+   * in the screen, so a remount (leaving the Mail tab) cannot draw an empty field over a filtered list.
+   */
+  searchText = $state('');
+  filter = $state<MailListFilter>('all');
   /** The conversations listed, newest first, every page loaded so far. */
   conversations = $state<ConversationSummary[]>([]);
   /** Whether the server holds more conversations after the last page. */
@@ -181,7 +210,12 @@ export class MailStore {
     this.deviceAccount = null;
     this.foldersLoad = null;
     void this.refreshFolders();
-    if (this.opened) void this.openFolder(this.currentFolderId, this.query);
+    if (this.opened) {
+      void this.openFolder(this.currentFolderId, this.query, {
+        search: this.searchText,
+        filter: this.filter,
+      });
+    }
   }
 
   /** Whether the lists come from the device copy alone (no session to ask). */
@@ -275,6 +309,8 @@ export class MailStore {
     this.currentFolderId = null;
     this.opened = false;
     this.query = '';
+    this.searchText = '';
+    this.filter = 'all';
     this.conversations = [];
     this.hasMore = false;
     this.loading = false;
@@ -344,9 +380,14 @@ export class MailStore {
 
   /**
    * Lists `folderId` (with the search `query`) from its first page; the selection is cleared.
-   * `null` lists the whole mailbox (the "Suivis" view, a search everywhere).
+   * `null` lists the whole mailbox (the "Suivis" view, a search everywhere). `reader` is what the
+   * query was made of (the typed words and the filter), kept so the field and the pills show it.
    */
-  async openFolder(folderId: string | null, query = ''): Promise<void> {
+  async openFolder(
+    folderId: string | null,
+    query = '',
+    reader: { search: string; filter: MailListFilter } = { search: '', filter: 'all' }
+  ): Promise<void> {
     Log.d(
       'MAIL-STORE',
       `open ${folderId === null ? 'the whole mailbox' : 'a folder'} (search: ${query.trim() ? 'yes' : 'no'})`
@@ -355,6 +396,8 @@ export class MailStore {
     this.currentFolderId = folderId;
     this.opened = true;
     this.query = query;
+    this.searchText = reader.search;
+    this.filter = reader.filter;
     this.conversations = [];
     this.hasMore = false;
     this.selected = [];
@@ -420,21 +463,48 @@ export class MailStore {
     return this.selected.includes(id);
   }
 
-  /** Selects `id`, or unselects it. */
+  /** Selects `id`, or unselects it; it becomes the anchor of the next {@link selectRange}. */
   toggle(id: string): void {
     this.selected = this.isSelected(id)
       ? this.selected.filter((s) => s !== id)
       : [...this.selected, id];
+    this.rangeAnchor = id;
   }
 
-  /** Selects every conversation listed. */
+  /** The row last toggled: where a Shift+click range starts. Only read on a click. */
+  private rangeAnchor: string | null = null;
+
+  /**
+   * Selects every conversation from the last toggled one to `id` (both included), added to what is
+   * selected (`rangeBetween`). With no anchor still listed it is a plain {@link toggle}.
+   */
+  selectRange(id: string): void {
+    const listed = this.conversations.map((c) => c.id);
+    const range = this.rangeAnchor ? rangeBetween(listed, this.rangeAnchor, id) : [];
+    Log.d('MAIL-STORE', `select range: ${range.length} row(s)`);
+    if (range.length === 0) {
+      this.toggle(id);
+      return;
+    }
+    this.selected = [...this.selected, ...range.filter((r) => !this.selected.includes(r))];
+    this.rangeAnchor = id;
+  }
+
+  /** Whether every conversation LISTED is selected (the pages not yet loaded are not). */
+  get allSelected(): boolean {
+    return this.conversations.length > 0 && this.conversations.every((c) => this.isSelected(c.id));
+  }
+
+  /** Selects every conversation LISTED (the pages loaded so far). */
   selectAll(): void {
+    Log.d('MAIL-STORE', `select all: ${this.conversations.length} listed`);
     this.selected = this.conversations.map((c) => c.id);
   }
 
   /** Clears the selection. */
   clearSelection(): void {
     this.selected = [];
+    this.rangeAnchor = null;
   }
 
   /**
@@ -456,13 +526,21 @@ export class MailStore {
    * before it is either answered by the server or written to the outbox - so an action whose direct
    * call fails and is being sealed is never overtaken by a newer direct one. Only that decision is
    * ordered; the drain of an owed action runs after it ({@link settleOwed}).
+   *
+   * `listedRole` is the role of the folder the conversations are IN when that is not the folder
+   * listed (an undo moves them out of the folder they were just sent to): it decides which messages
+   * of a conversation the action takes along (`conversationConstraint`).
    */
   async act(
     op: MailActionOp,
     ids: readonly string[] = this.selected,
-    folderId?: string
+    folderId?: string,
+    listedRole?: string | null,
+    target: ActionTarget = 'conversation'
   ): Promise<'applied' | 'queued'> {
-    const decided = this.actTurn.then(() => this.decide(op, [...ids], folderId));
+    const decided = this.actTurn.then(() =>
+      this.decide(op, [...ids], folderId, listedRole, target)
+    );
     this.actTurn = decided.then(
       () => undefined,
       () => undefined
@@ -481,18 +559,21 @@ export class MailStore {
   private async decide(
     op: MailActionOp,
     targets: string[],
-    folderId: string | undefined
+    folderId: string | undefined,
+    roleOverride: string | null | undefined,
+    target: ActionTarget
   ): Promise<'applied' | { slot: string }> {
-    Log.d('MAIL-STORE', `act ${op} on ${targets.length}`);
+    Log.d('MAIL-STORE', `act ${op} on ${targets.length} (${target})`);
     if (targets.length === 0) return 'applied';
     const generation = this.generation;
-    const listedRole = this.currentFolder?.role ?? null;
-    if (this.offline) return this.owe(op, targets, folderId, listedRole);
+    const listedRole =
+      roleOverride !== undefined ? roleOverride : (this.currentFolder?.role ?? null);
+    if (this.offline) return this.owe(op, targets, folderId, listedRole, target);
     const outbox = this.local?.outbox;
     if (outbox?.owesActions()) {
       if (outbox.canQueue()) {
         Log.d('MAIL-STORE', `act ${op}: actions are owed - it goes behind them`);
-        return this.owe(op, targets, folderId, listedRole);
+        return this.owe(op, targets, folderId, listedRole, target);
       }
       // Nothing may be queued now (the password no longer remembered): what is owed is replayed
       // FIRST, then this one is made directly - unless something is STILL owed, which it would
@@ -505,14 +586,22 @@ export class MailStore {
       }
     }
     try {
-      await this.api.act('conversation', op, targets, { folderId, listedRole });
+      await this.api.act(target, op, targets, { folderId, listedRole });
     } catch (err) {
       const failure = classifyMailFailure(err);
       Log.w('MAIL-STORE', `act ${op} failed (${failure.kind})`);
       if (mailFailureWaits(failure.kind) && this.local?.outbox.canQueue()) {
-        return this.owe(op, targets, folderId, listedRole);
+        return this.owe(op, targets, folderId, listedRole, target);
       }
       throw failure;
+    }
+    if (target === 'message') {
+      // Message ids are no row of the list: nothing of the list is rewritten by id (the caller reads
+      // it again when the messages came back to the folder shown).
+      Log.d('MAIL-STORE', `act ${op} by message: the list is not rewritten locally`);
+      this.keepListCopy();
+      await this.refreshFolders();
+      return 'applied';
     }
     this.tellActed(op, targets);
     if (generation !== this.generation) {
@@ -521,11 +610,207 @@ export class MailStore {
     }
     this.selected = this.selected.filter((id) => !targets.includes(id));
     this.keepActedThreads(op, targets);
-    if (op === 'read' || op === 'unread') await this.reloadListed();
+    // A flag changes what a FLAGGED search lists ("Suivis"): the server re-answers it, a local flip
+    // would leave an unflagged row in that view.
+    const filtered = (op === 'flag' || op === 'unflag') && this.query.trim() !== '';
+    if (op === 'read' || op === 'unread' || filtered) await this.reloadListed();
     else this.applyLocally(op, targets, folderId);
     this.keepListCopy();
     await this.refreshFolders();
     return 'applied';
+  }
+
+  /**
+   * Marks every conversation of the folder listed read, with ONE `FolderActionRequest` (`op=read`).
+   * OPTIMISTIC: the rows and the folder's unread count go to read at once, and are put back when the
+   * server refuses (the typed failure is logged and rethrown for the screen to say). Not owed offline:
+   * a folder-wide read cannot be replayed as a set of ids, so offline it is refused as `transport`
+   * with nothing applied. Resolves `false` when there was nothing to mark.
+   */
+  async markFolderRead(): Promise<boolean> {
+    // The same turn as `act`: one decision at a time, so an owed older action is never overtaken.
+    const run = this.actTurn.then(() => this.decideFolderRead());
+    this.actTurn = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  /** True while the folder-wide read is offered: a WHOLE folder is listed (no search, no filter). */
+  get canMarkFolderRead(): boolean {
+    return (
+      this.currentFolderId !== null &&
+      this.query.trim() === '' &&
+      this.conversations.some((c) => c.unreadCount > 0)
+    );
+  }
+
+  /** The ids the optimistic folder read cleared, while its request is out: a reload keeps them read. */
+  private clearedByFolderRead: Set<string> | null = null;
+
+  private async decideFolderRead(): Promise<boolean> {
+    const folderId = this.currentFolderId;
+    Log.d('MAIL-STORE', 'mark the folder read');
+    if (folderId === null || this.query.trim() !== '') {
+      Log.d('MAIL-STORE', 'mark the folder read: no whole folder is listed - nothing sent');
+      return false;
+    }
+    if (this.offline) {
+      Log.w('MAIL-STORE', 'mark the folder read refused: offline');
+      throw new MailError('transport', 'offline-folder-read');
+    }
+    const outbox = this.local?.outbox;
+    if (outbox?.owesActions()) {
+      // A folder-wide read cannot be queued as ids: what is owed is replayed FIRST, else refused.
+      Log.d('MAIL-STORE', 'mark the folder read: actions are owed - they are replayed first');
+      await outbox.drain();
+      if (outbox.owesActions()) {
+        Log.w('MAIL-STORE', 'mark the folder read: actions are still owed - not sent');
+        throw new MailError('not_sent', 'behind-owed-actions');
+      }
+    }
+    const folder = this.currentFolder;
+    const changed = this.conversations.filter((c) => c.unreadCount > 0);
+    const unreadBefore = folder?.unread ?? 0;
+    if (changed.length === 0 && unreadBefore === 0) return false;
+    const ids = changed.map((c) => c.id);
+    const generation = this.generation;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a guard read by reloadListed, never by a template
+    this.clearedByFolderRead = new Set(ids);
+    this.conversations = this.conversations.map((c) =>
+      ids.includes(c.id) ? { ...c, unreadCount: 0, flags: { ...c.flags, unread: false } } : c
+    );
+    if (folder) folder.unread = 0;
+    try {
+      await this.api.markFolderRead(folderId);
+    } catch (err) {
+      this.clearedByFolderRead = null;
+      const failure = classifyMailFailure(err);
+      Log.w('MAIL-STORE', `mark the folder read failed (${failure.kind}) - rolled back`);
+      if (generation === this.generation) {
+        // Only what THIS action changed goes back; a row touched meanwhile keeps its newer state.
+        this.conversations = this.conversations.map((c) => {
+          const was = changed.find((o) => o.id === c.id);
+          return was && c.unreadCount === 0 && !c.flags.unread
+            ? {
+                ...c,
+                unreadCount: was.unreadCount,
+                flags: { ...c.flags, unread: was.flags.unread },
+              }
+            : c;
+        });
+      }
+      if (folder) folder.unread += unreadBefore;
+      throw failure;
+    }
+    this.tellActed('read', ids);
+    this.keepActedThreads('read', ids);
+    try {
+      if (generation === this.generation) await this.reloadListed();
+    } finally {
+      this.clearedByFolderRead = null;
+    }
+    await this.refreshFolders();
+    return true;
+  }
+
+  /**
+   * "Vider la corbeille" / "Vider les indesirables": deletes every item of the folder listed for
+   * good, with ONE `FolderActionRequest` (`op=empty`) - the server's own, never a loop over the
+   * pages. Only the Trash and the Junk folder may be emptied (an allowlist, {@link canEmpty}: any
+   * other folder resolves `false` and sends nothing), never a search of one, and not offline (it
+   * cannot be replayed as ids: refused as `transport`, nothing applied). The list is read again from
+   * the server and the counts follow. `folderId` is the folder the caller CONFIRMED: when it is no
+   * longer the one listed nothing is sent. Rethrows the typed failure, logged.
+   */
+  async emptyFolder(folderId: string): Promise<boolean> {
+    const folder = this.currentFolder;
+    Log.d('MAIL-STORE', `empty the folder ${folderId}`);
+    if (folder?.id !== folderId) {
+      Log.w('MAIL-STORE', 'empty the folder refused: no longer the folder listed - nothing sent');
+      return false;
+    }
+    if (!folder || !canEmpty(folder) || this.query.trim() !== '') {
+      Log.d('MAIL-STORE', 'empty the folder: not an emptiable folder as a whole - nothing sent');
+      return false;
+    }
+    if (this.offline) {
+      Log.w('MAIL-STORE', 'empty the folder refused: offline');
+      throw new MailError('transport', 'offline-folder-empty');
+    }
+    const generation = this.generation;
+    const listed = this.conversations.map((c) => c.id);
+    try {
+      await this.api.emptyFolder(folder.id);
+    } catch (err) {
+      const failure = classifyMailFailure(err);
+      Log.w('MAIL-STORE', `empty the folder failed (${failure.kind})`);
+      throw failure;
+    }
+    this.tellActed('delete', listed);
+    this.copy()?.dropThreads(listed);
+    this.selected = [];
+    if (generation === this.generation) await this.reloadListed();
+    await this.refreshFolders();
+    return true;
+  }
+
+  /**
+   * The messages a conversation action from the folder listed (or `listedRole`'s) is about to move
+   * (`movedMessages`: each with its ORIGIN folder, those already in `destinationFolderId` left out),
+   * read from the server BEFORE the action: an undo moves back exactly these. Resolves `null` when
+   * no undo will be offered anyway (offline: the action is only queued) or when they could not be
+   * read (a guess would move other messages). The reads run a few at a time, never one per
+   * conversation at once, so a select-all does not flood the server.
+   */
+  async messagesToMove(
+    conversationIds: readonly string[],
+    listedRole?: string | null,
+    destinationFolderId?: string
+  ): Promise<MovedMessage[] | null> {
+    Log.d('MAIL-STORE', `messages to move: ${conversationIds.length} conversations`);
+    if (this.offline) {
+      Log.d('MAIL-STORE', 'offline: the action is queued, no undo is offered, nothing is read');
+      return null;
+    }
+    const role = listedRole !== undefined ? listedRole : (this.currentFolder?.role ?? null);
+    try {
+      const lists: MessageSummary[][] = [];
+      for (let i = 0; i < conversationIds.length; i += MESSAGE_READS_AT_ONCE) {
+        const chunk = conversationIds.slice(i, i + MESSAGE_READS_AT_ONCE);
+        lists.push(...(await Promise.all(chunk.map((id) => this.api.conversationMessages(id)))));
+      }
+      return movedMessages(lists.flat(), this.folders, role, destinationFolderId);
+    } catch (err) {
+      Log.w(
+        'MAIL-STORE',
+        `the messages of the move could not be read (${classifyMailFailure(err).kind})`
+      );
+      return null;
+    }
+  }
+
+  /**
+   * "Annuler" after a move (archive, trash, spam, "Deplacer vers"): moves each of `moved` - exactly
+   * the messages that move took (`messagesToMove`), never the whole conversations - back to its OWN
+   * origin folder, one message-level {@link act} per origin: through the same queue and the same
+   * outbox, so the undo is as durable as the move. The list is read again when it is one of the
+   * folders they return to.
+   */
+  async undoMove(moved: readonly MovedMessage[]): Promise<'applied' | 'queued'> {
+    Log.d('MAIL-STORE', `undo a move of ${moved.length} messages`);
+    let outcome: 'applied' | 'queued' = 'applied';
+    let reload = false;
+    for (const [folderId, ids] of groupByOrigin(moved)) {
+      Log.d('MAIL-STORE', `undo: ${ids.length} messages back to folder ${folderId}`);
+      if ((await this.act('move', ids, folderId, undefined, 'message')) === 'queued') {
+        outcome = 'queued';
+      }
+      if (this.currentFolderId === folderId) reload = true;
+    }
+    if (outcome === 'applied' && reload) await this.reloadListed();
+    return outcome;
   }
 
   /**
@@ -537,11 +822,16 @@ export class MailStore {
     op: MailActionOp,
     targets: string[],
     folderId: string | undefined,
-    listedRole: string | null
+    listedRole: string | null,
+    target: ActionTarget
   ): Promise<{ slot: string }> {
     const outbox = this.local?.outbox;
     if (!outbox) throw new MailError('not_signed_in', 'no-outbox');
-    const slot = await outbox.queueAction(op, targets, folderId ?? null, listedRole);
+    const slot = await outbox.queueAction(op, targets, folderId ?? null, listedRole, target);
+    if (target === 'message') {
+      Log.d('MAIL-STORE', `act ${op} by message: owed, the list is not rewritten locally`);
+      return { slot };
+    }
     this.tellActed(op, targets);
     this.selected = this.selected.filter((id) => !targets.includes(id));
     this.keepActedThreads(op, targets);
@@ -667,6 +957,15 @@ export class MailStore {
     }
   }
 
+  /** A reload answered while the folder read is out must not re-show the rows it cleared. */
+  private keepFolderReadCleared(items: ConversationSummary[]): ConversationSummary[] {
+    const cleared = this.clearedByFolderRead;
+    if (!cleared) return items;
+    return items.map((c) =>
+      cleared.has(c.id) ? { ...c, unreadCount: 0, flags: { ...c.flags, unread: false } } : c
+    );
+  }
+
   /**
    * Re-reads every row listed so far from the server, in one search (the counts are its to say). A
    * success clears a stale `error` and prunes `selected` to the ids still listed (a row deleted
@@ -683,7 +982,7 @@ export class MailStore {
         limit: Math.max(this.pageSize, this.conversations.length),
       });
       if (generation !== this.generation) return;
-      this.conversations = page.items;
+      this.conversations = this.keepFolderReadCleared(page.items);
       this.hasMore = page.hasMore;
       this.keepListCopy();
       this.error = null;

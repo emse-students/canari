@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { closeCachedStore, closeOpenIndexedDbStores } from '$lib/db';
 import { closeOutboxBlobStores } from '$lib/db/outboxBlob';
 import { closeMlsDb } from '$lib/utils/hex';
@@ -326,7 +327,6 @@ export async function wipeDeletedAccountLocalData(
 
   if (isTauriRuntime()) {
     await step('the native message database', async () => {
-      const { invoke } = await import('@tauri-apps/api/core');
       const removed = await invoke<number>('delete_user_database', {
         userId,
         expectDatabase: expectNativeDatabase,
@@ -343,14 +343,12 @@ export async function wipeDeletedAccountLocalData(
     // Every MLS state of the account (`mls_account_state.rs`): its parked directory, and the slot
     // ONLY when the slot's owner record names it - never another account's.
     await step('the parked MLS state', async () => {
-      const { invoke } = await import('@tauri-apps/api/core');
       const removed = await invoke<number>('delete_user_mls_state', { userId });
       console.log(`${tag} parked MLS state: ${removed} file(s) removed`);
     });
     // The push side's plaintext (unsent protos, push-decrypted messages, the bearer push token),
     // removed natively ONLY when `push_context.json` names this account - see `push.rs`.
     await step('the native push files', async () => {
-      const { invoke } = await import('@tauri-apps/api/core');
       const removed = await invoke<number>('delete_user_push_files', { userId });
       console.log(`${tag} native push files: ${removed} file(s) removed`);
     });
@@ -361,7 +359,6 @@ export async function wipeDeletedAccountLocalData(
     // (`forget_account_graine_seeds`, `push.rs`).
     await step('the mirrored Graine seeds', async () => {
       const aloneOnInstall = !(await otherAccountOnInstall(userId, tag));
-      const { invoke } = await import('@tauri-apps/api/core');
       const removed = await invoke<number>('forget_account_graine_seeds', {
         userId,
         aloneOnInstall,
@@ -373,7 +370,6 @@ export async function wipeDeletedAccountLocalData(
     // The notification replies still waiting for the page: ONLY this account's lines, since the file
     // can hold another account's (`delete_user_quick_replies`, `push.rs`). Always 0 off iOS.
     await step('the waiting quick replies', async () => {
-      const { invoke } = await import('@tauri-apps/api/core');
       const removed = await invoke<number>('delete_user_quick_replies', { userId });
       console.log(`${tag} waiting quick replies: ${removed} line(s) removed`);
     });
@@ -387,7 +383,6 @@ export async function wipeDeletedAccountLocalData(
       if (failures.includes('the native message database')) {
         throw new Error('the native message database survived - its key stays guarded');
       }
-      const { invoke } = await import('@tauri-apps/api/core');
       markerAlias = await invoke<string | null>('cle_au_repos_oublier', { userId });
     });
     // The device id is read BEFORE the keys below go: it is the other half of the alias.

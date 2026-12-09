@@ -249,7 +249,7 @@ Built 2026-11-04. All `kind: 'hint'`, once per account, listed after the tour in
 | Id | Route | Anchor(s) | Steps (fr) |
 | --- | --- | --- | --- |
 | `hint-feed-tabs` | `/posts` | `posts.tab.associations`, `.foryou`, `.all`: each tab of `FeedTabRow` | one step per tab, reusing the `posts_tabs_info_*` strings of the removed (i) button (rewritten in "vous", like every guide string); since 1.6.9 the steps are Associations, Pour toi (`posts_tabs_info_foryou_*`) and Campus (`posts_tabs_info_campus_*`) - the id is unchanged, so an account that saw the hint before 1.6.9 is not shown it again (replayable from Settings) |
-| `hint-reels` | `/posts` | `posts.reels`: the CanaReels icon (`ReelsEntryButton`), the control that OPENS the viewer | "CanaReels" - short videos, full screen, swipe for the next |
+| `hint-reels` | `/posts` | `posts.reels`: the CanaReels icon (`ReelsEntryButton`), the control that OPENS the viewer | "CanaReels" - short videos, full screen, swipe for the next; placed LEFT of the icon (below it sat on the first post) |
 | `hint-chats` | `/chat` | `chat.new`: the "+" of the list header (`SidebarHeaderControls`), which opens the new-conversation modal | "Démarrer une discussion" - the + creates a discussion (a channel in communities), touch a conversation to open it; left out (not-rendered) where the list is not drawn |
 
 **The feed tabs' (i) button is gone** (`FeedTabsInfo.svelte` and its test deleted): the explanation is
@@ -258,6 +258,8 @@ lists every hint that declares `replay` (`{ label, route }` on its `GuideDefinit
 tabs, CanaReels and chats hints. A button records the request and opens the hint's page, where it
 starts at the next quiet moment (the event and form hints are bound to a conditional or deep page and
 have no button). The welcome tour keeps its own row above.
+
+**A one-step hint is recorded the moment it is shown** (`GuideEngine.#recordOnShow`, 2026-12-08): a non-modal hint was only recorded when it ENDED, and a reload, a closed tab or a killed app never ends it, so the CanaReels hint came back on every feed load. Multi-step hints and tours keep recording at their end.
 
 **A hint left by navigation before its LAST step is put back** (offered again on a later visit),
 not recorded: nobody read it. Finished, skipped, Esc, Back and a navigation from the last step still
@@ -294,32 +296,28 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.10.0
+
+The what's-new (`guides/whatsNew1100.ts`), replacing 1.9.2's, saying what `store/whats-new.txt` says and no more.
+It is ONE id, `whats-new-1-10-0`, `news: true`, a centred "Aussi dans cette version" summary on `/posts`
+(seven new sounds, renamed groups named in native notifications, offline reaction, vote, agenda and profile,
+the server-paged admin people list, the one-line notifications card). Pinned in `guides/whatsNew1100.test.ts`.
+The retirement rule below holds: 1.9.2's id stays on the allowlist for old clients.
+
+## What's new in 1.9.2
+
+Replaced by 1.10.0's (above); kept as the target of the 1.9.2 changelog. One centred id, `whats-new-1-9-2`: a salon at Mentions stays quiet, school-mail tools, the search page, no notification prompt after two "Plus tard".
+
+**Retirement rule:** a news id stays on the allowlist (JSON and both `HELP_IDS`) for good; once no guide declares it, it is simply never handed out again. Older clients still POST it, and an unlisted id is a 400 `HELP_ID_UNKNOWN` plus a server warning. 1.9.0's, 1.9.1's and 1.9.2's ids (the `-mail` ones included) are kept this way; `helpIds.contract.test.ts` and `help-ids.spec.ts` pin it. `guideNews.test.ts` still accepts a `-mail` twin of the version's id, for a later news that waits on a server mode (`guides/mailGate.ts` holds that predicate).
+
+Pinned in `guides/whatsNew1100.test.ts` (declared, one centred step, route, recorded as seen when the welcome tour is met first).
+
+**A NEW account meets the mail tab through the welcome tour**, not the news: the tour's `mail` step,
+after the chats step, on `nav.mail`, `when: mailTabIsOn` (an ineligible address leaves the step out).
+
 ## What's new in 1.9.1
 
-The what's-new (`guides/whatsNew191.ts`), replacing 1.9.0's (1.9.0 shipped its news; only its mail step was never shown, the mail mode being off in production), saying what `store/whats-new.txt` says and no more.
-It is TWO ids, both `news: true`, because the school-mail tab is switched on by a SERVER mode
-(`mail.mode`, `off` in production until right after the stable) and one declaration would either wait
-for the mode, holding back everything else, or be seen while the tab is hidden and burn the mail step.
-
-| Id | Route | Steps (fr) | Offered when |
-| --- | --- | --- | --- |
-| `whats-new-1-9-1-mail` | `/posts` | "Votre mail de l'ecole, dans Canari" on `nav.mail`: read your EMSE mail in the Mail tab, now on the web too, it resumes by itself when the network is back and sends the waiting messages | `mailTabMode() === 'on'` (the accessor the tab itself draws by) AND `nav.mail` is drawn (an ineligible address leaves it out, not-rendered) |
-| `whats-new-1-9-1` | `/posts` | A centred "Aussi dans cette version": a large community file resumes instead of restarting; a community poll created offline is sent when the network returns | always |
-
-**Retirement rule:** a news id stays on the allowlist (JSON and both `HELP_IDS`) for good; once no guide declares it, it is simply never handed out again. Older clients still POST it, and an unlisted id is a 400 `HELP_ID_UNKNOWN` plus a server warning. 1.9.0's two ids are kept this way; `helpIds.contract.test.ts` and `help-ids.spec.ts` pin it.
-
-Deterministic: the mail help is listed first, so once the mode is on it is the visit's help and the
-general one follows on the next visit (one help per visit). While the mode is off it is never offered,
-hence never recorded, and the general news shows alone; the mail step then appears on a later visit
-once the mode reads `on`. Both ids are allowlisted (JSON and both `HELP_IDS`); `guideNews.test.ts`
-accepts the `-mail` suffix on the version's id, and `guides/whatsNew191.test.ts` pins the order, the
-mode gate and that the mail step is never burnt. The next version's news replaces both in `GUIDES`.
-
-**A NEW account meets the mail tab through the welcome tour**, not the news (the tour supersedes the
-news, so a new account never sees `whats-new-1-9-1-mail`): the tour's `mail` step, after the chats
-step, on `nav.mail`, `when: mailTabIsOn` - the SAME predicate the mail news reads, so both appear
-together once the mode reads `on`, and an ineligible address (no tab, anchor not drawn) leaves the step
-out. Pinned in `guides/whatsNew191.test.ts`.
+Replaced by 1.9.2's (above); kept as the target of the 1.9.1 changelog. It was TWO ids (`whats-new-1-9-1-mail`, gated on the `mail.mode` server mode and on `nav.mail` being drawn, and the centred `whats-new-1-9-1`), split so that the mail step never burnt while the tab was hidden. Both ids stay on the allowlist for old clients.
 
 ## Batch 3 - associations and the campus space
 

@@ -1,3 +1,4 @@
+import { playAppSound } from '$lib/utils/appSound';
 import { untrack } from 'svelte';
 import {
   NATIVE_MAIL_EVENT,
@@ -310,6 +311,9 @@ async function notifyUnlessOnScreen(
 ): Promise<void> {
   if (mailTabOnScreen()) {
     Log.i('MAIL-WATCH', `${fresh.length} new mail(s) - the Mail tab is on screen, nothing posted`);
+    // The list refreshes silently, so the sound is the one cue that mail arrived (the banner is the
+    // OS's, with its own sound, everywhere else).
+    playAppSound('mail');
     return;
   }
   await postMailNotices(userId, fresh, shown ? (plan) => shown.list(plan) : undefined);

@@ -1,3 +1,4 @@
+import { playAppSound } from '$lib/utils/appSound';
 import { writable, get } from 'svelte/store';
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import type { EventTime } from '$lib/utils/chat/visibleNotices';
@@ -22,6 +23,7 @@ import {
 } from '../proto/codec';
 import EncryptionWorker from '../workers/encryption.worker?worker';
 import { appendLog } from '$lib/utils/sessionLog';
+import { Log } from '$lib/utils/Log';
 import { flushAppLogAtMilestone } from '$lib/utils/appLog';
 import { resolveMlsPublicUrls } from '$lib/mls-client/mlsDeliveryHttp';
 import { apiFetch } from '$lib/utils/apiFetch';
@@ -2146,7 +2148,14 @@ export class CallService {
       // when the summary closes.
       this.writeEndReport();
       this.endedAt.set(Date.now());
+      const wasConnected = get(this.callState) === 'incall';
       this.callState.set('ended');
+      // `ended` releases the call's hold on the app's sound (callSoundGate), so the closing sound is
+      // played AFTER it, and only for a call that was connected (a ring cancelled has nothing to close).
+      if (wasConnected) {
+        appendLog('[Call] the call is over - the call-end sound');
+        playAppSound('callEnd');
+      }
       this.clearEndedSummaryTimer();
       this.endedSummaryTimer = window.setTimeout(() => {
         this.endedSummaryTimer = null;
@@ -2209,7 +2218,12 @@ export class CallService {
       active,
       callId: active ? (this.currentCallId ?? undefined) : undefined,
       groupId: active ? (this.currentGroupId ?? undefined) : undefined,
-    }).catch(() => {});
+    }).catch((e: unknown) => {
+      // A presence write that never landed is what leaves a sibling believing this device is in a call.
+      const message = String(e);
+      appendLog(`[Call] WARN call presence (active=${active}) not published - ${message}`);
+      Log.w('CallService', `call presence (active=${active}) not published: ${message}`);
+    });
   }
 
   /** The pending close of the ended summary; cleared by `cleanup` so it cannot cut a LATER call's summary short. */

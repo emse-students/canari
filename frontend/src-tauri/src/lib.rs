@@ -568,6 +568,9 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
     members_json: jni::objects::JString<'a>,
     locale: jni::objects::JString<'a>,
     cache_key_b64: jni::objects::JString<'a>,
+    name_statement_json: jni::objects::JString<'a>,
+    server_at_ms: jni::sys::jlong,
+    declared_kind: jni::sys::jint,
 ) -> jni::objects::JString<'a> {
     let unreadable = r#"{"label":null,"reason":"jni-arguments"}"#;
     let answer = (|| -> Option<String> {
@@ -577,6 +580,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
         let members: String = env.get_string(&members_json).ok()?.into();
         let tag: String = env.get_string(&locale).ok()?.into();
         let key_b64: String = env.get_string(&cache_key_b64).ok()?.into();
+        let statement: String = env.get_string(&name_statement_json).ok()?.into();
         let key = crate::native_cache::platform_key(&key_b64);
         Some(
             mobile::unnamed_group_label::unnamed_group_title_from_json(
@@ -586,6 +590,9 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
                 &members,
                 &tag,
                 key.as_ref(),
+                &statement,
+                server_at_ms,
+                mobile::unnamed_group_label::declared_kind(declared_kind),
             )
             .to_string(),
         )

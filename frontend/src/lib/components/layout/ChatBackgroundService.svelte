@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -192,7 +193,9 @@
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
   import {
     heldGroupNames,
+    heldGroupStandings,
     mirrorGroupNames,
+    type GroupNameStandings,
     openGroupNameMirror,
   } from '$lib/utils/chat/groupNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
@@ -689,7 +692,11 @@
   // belong to, which tags the write (never the account signed in when the write runs).
   const groupNamesKey = $derived(
     globalSession.isLoggedIn && globalSession.userId
-      ? JSON.stringify([globalSession.userId, heldGroupNames(globalConvs.conversations)])
+      ? JSON.stringify([
+          globalSession.userId,
+          heldGroupNames(globalConvs.conversations),
+          heldGroupStandings(globalConvs.conversations),
+        ])
       : ''
   );
   // The mirror is OPENED once per signed-in session of an account, never by a later row change: a
@@ -702,13 +709,17 @@
       groupNameMirrorOpenFor = null;
       return;
     }
-    const [account, names] = JSON.parse(key) as [string, Record<string, string>];
+    const [account, names, standings] = JSON.parse(key) as [
+      string,
+      Record<string, string>,
+      GroupNameStandings,
+    ];
     untrack(() => {
       if (groupNameMirrorOpenFor !== account) {
         groupNameMirrorOpenFor = account;
         openGroupNameMirror(account);
       }
-      void mirrorGroupNames(account, names);
+      void mirrorGroupNames(account, names, standings);
     });
   });
   let pinLoading = $state(false);
@@ -2458,11 +2469,9 @@
      */
     const invokeNative = (cmd: string): void => {
       if (!isTauriRuntime()) return;
-      void import('@tauri-apps/api/core')
-        .then(({ invoke }) => invoke(cmd))
-        .catch((e: unknown) => {
-          console.error(`[MLS] native ${cmd} failed:`, e);
-        });
+      void invoke(cmd).catch((e: unknown) => {
+        console.error(`[MLS] native ${cmd} failed:`, e);
+      });
     };
 
     // Foreground heartbeat (Android + iOS): keeps the native guard fresh while the app is visible so

@@ -57,7 +57,8 @@ describe('a message notification names every author (user, 2026-10-01)', () => {
     expect(kotlin).toContain(
       'val isGroup = ConversationShape.isGroup(groupName, senderName, declaredGroup)'
     );
-    expect(kotlin.match(/declaredGroup = isGroup,/g)).toHaveLength(2);
+    expect(kotlin.match(/declaredGroup = isGroup,/g)).toHaveLength(1);
+    expect(kotlin).toContain('declaredGroup = kindIsGroup,');
     expect(kotlin).toContain('declaredGroup = true,');
     expect(kotlin).toContain('isGroup: Boolean?,');
     expect(kotlin).toContain('res.getString(R.string.notif_unnamed_group)');
@@ -88,7 +89,7 @@ describe('an unreadable direct message does not repeat its sender (owner, 2026-1
     // The decision itself is pinned by the JVM test `FallbackLineTest`.
     expect(kotlin).toContain(
       // `shownName`: the sender's nickname in that conversation, else the profile (2026-11-14).
-      'buildFallbackText(appLocaleContext(this), shownName, groupName, isGroup)'
+      'buildFallbackText(appLocaleContext(this), shownName, groupName, kindIsGroup)'
     );
     expect(kotlin).toContain(
       'FallbackLine.Kind.NEW_MESSAGE -> res.getString(R.string.notif_new_message)'
@@ -106,11 +107,10 @@ describe('an unreadable direct message does not repeat its sender (owner, 2026-1
       'senderName: senderName, groupName: groupName, declared: isGroup, locale: nil'
     );
     expect(nse).toContain(
-      'senderName: shownName, groupName: groupName, declared: isGroup, locale: ctx.locale'
+      'senderName: shownName, groupName: groupName, declared: kindIsGroup, locale: ctx.locale'
     );
     // The decrypted banner's title is the name the device holds, the push's, or the members' label.
-    expect(nse.match(/groupName: groupName, declaredGroup: isGroup,/g)).toHaveLength(1);
-    expect(nse.match(/groupName: titleName, declaredGroup: isGroup,/g)).toHaveLength(1);
+    expect(nse.match(/groupName: titleName, declaredGroup: kindIsGroup,/g)).toHaveLength(1);
     // Both iOS paths title EVERY group push through the ONE Rust rule, declared in both headers
     // (`mobile/unnamed_group_label.rs`; sealed names slice B: an empty push name no longer means
     // unnamed).
@@ -126,8 +126,8 @@ describe('an unreadable direct message does not repeat its sender (owner, 2026-1
     }
     expect(nse).toContain('declared ?? (!groupName.isEmpty && groupName != senderName)');
     expect(nse).toContain('return localized("notif.message.new", locale: locale)');
-    expect(app).toContain('CanariBuildFallbackText(shownName, groupName, isGroup)');
-    expect(app).toContain('shownName, NO, YES, nil, isGroup);');
+    expect(app).toContain('CanariBuildFallbackText(shownName, groupName, kindIsGroup)');
+    expect(app).toContain('shownName, NO, YES, nil, kindIsGroup);');
     expect(app).toContain('if (declared != nil) return declared.boolValue;');
     expect(app).toContain('return CanariLocalized(@"notif.message.new");');
     for (const bundle of ['canari_NSE', 'canari_iOS']) {
@@ -258,7 +258,8 @@ describe('an unnamed group with no label says why, at the level it deserves', ()
   const ORDINARY = '"alone", "name-unknown", "no-name-file", "other-account", "no-tree"';
 
   it('Android: the ordinary reasons at info, any other reason at error', () => {
-    expect(kotlin).toContain(`${ORDINARY} ->\n                Log.i(TAG, "[GROUP_LABEL]`);
+    expect(kotlin).toContain(`${ORDINARY} ->`);
+    expect(kotlin).toMatch(/"no-tree" ->\s*Log\.i\(TAG, "\[GROUP_LABEL\]/);
     expect(kotlin).toMatch(
       /else ->\s*Log\.e\(TAG, "\[GROUP_LABEL\] [^"]*ERROR no label \(\$reason\)/
     );
@@ -283,32 +284,68 @@ describe('sealed names slice B: every group push asks the device for its name fi
   const nse = readFileSync(join(APPLE, 'canari_NSE/NotificationService.swift'), 'utf8');
   const app = readFileSync(join(APPLE, 'Sources/canari/canari_push.mm'), 'utf8');
 
+  // Whitespace-flattened, so a pin is a plain substring: no regex to mis-escape (the first version of the
+  // precedence pins put an unescaped pipe pair in a pattern, which matched ANY source).
+  const flat = (source: string) => source.replace(/\s+/g, ' ');
+
   it('the title is asked for EVERY group push, never only when the push names none', () => {
-    expect(kotlin).toMatch(
-      /val titleName = if \(isGroup == true\) \{\s*groupTitle\(groupId, decrypted, groupName, cacheKey\)/
+    expect(flat(kotlin)).toContain(
+      'val titleName = if (kindIsGroup == true || learnsName) { (if (learnsName) null else heldName) ?: groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt, isGroup)'
     );
-    expect(nse).toMatch(/isGroup == true\s*\? \(Self\.groupTitle\(/);
-    expect(app).toMatch(
-      /if \(isGroup != nil && isGroup\.boolValue\) \{\s*titleName = CanariGroupTitle\(groupId, decrypted, groupName, cacheKey\)/
+    expect(flat(nse)).toContain(
+      '(kindIsGroup == true || learnsName) ? ((learnsName ? nil : heldName) ?? Self.groupTitle('
+    );
+    expect(flat(app)).toContain(
+      'if ((kindIsGroup != nil && kindIsGroup.boolValue) || learnsName) { titleName = (learnsName ? nil : heldName) ?: CanariGroupTitle(groupId, decrypted, groupName, cacheKey, CanariServerInstantMs(data[@"createdAt"]), isGroup)'
     );
   });
 
+  it('a name statement is learned only when the push did not declare a DM, and the kind reaches Rust', () => {
+    // A DM peer holds the same MLS keys and can send a rename frame: a push the server declared a DM
+    // (isGroup false) never lets the statement take the title call, whatever the plaintext says.
+    expect(flat(kotlin)).toContain(
+      'val learnsName = isGroup != false && decrypted?.nameStatementJson?.isNotEmpty() == true'
+    );
+    expect(flat(nse)).toContain(
+      'let learnsName = isGroup != false && !(decrypted?.nameStatementJson ?? "").isEmpty'
+    );
+    expect(flat(app)).toContain('BOOL declaredDm = isGroup != nil && !isGroup.boolValue;');
+    expect(flat(app)).toContain(
+      'BOOL learnsName = !declaredDm && decrypted.nameStatementJson.length > 0;'
+    );
+    // ...and the declared kind rides the call as 1 group, 0 DM, -1 undeclared, for Rust's own refusal.
+    expect(flat(kotlin)).toContain('when (declaredGroup) { true -> 1; false -> 0; null -> -1 }');
+    expect(flat(nse)).toContain('declaredGroup == nil ? -1 : (declaredGroup == true ? 1 : 0))');
+    expect(flat(app)).toContain('declaredGroup == nil ? -1 : (declaredGroup.boolValue ? 1 : 0)');
+    for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
+      expect(flat(readFileSync(join(APPLE, header), 'utf8')), header).toContain(
+        'int64_t server_at_ms, int32_t declared_kind);'
+      );
+    }
+  });
+
   it('every reader hands the install cache key, read ONCE per push for the cache and the title', () => {
-    expect(kotlin).toMatch(/ctx\.locale,\s*cacheKey,\s*\)\)/);
+    expect(flat(kotlin)).toContain(
+      'ctx.locale, cacheKey, decrypted?.nameStatementJson ?: "", serverAtMs, when (declaredGroup)'
+    );
     expect(kotlin).toMatch(/val cacheKey = NativeCacheKey\.retrieve\(this\)/);
     expect(kotlin).toContain('pushServerAt, cacheKey)');
-    expect(kotlin).toContain('groupTitle(groupId, decrypted, groupName, cacheKey)');
-    expect(nse).toContain('ctx.locale, cacheKey)');
+    expect(kotlin).toContain(
+      'groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt, isGroup)'
+    );
+    expect(nse).toContain('decrypted?.nameStatementJson ?? "", serverAtMs,');
     expect(nse).toContain('let cacheKey = Self.retrieveNativeCacheKey()');
     expect(nse).toContain('isGroup: isGroup, result: msg, cacheKey: cacheKey)');
     expect(nse).toContain('canari_native_seal_cache_line(cacheKey, plainLine)');
-    expect(app).toMatch(/\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String\);/);
+    expect(flat(app)).toContain(
+      '(ctx.locale ?: @"").UTF8String, cacheKey.UTF8String, (decrypted.nameStatementJson ?: @"").UTF8String, serverAtMs, declaredGroup == nil'
+    );
     expect(app).toContain('NSString *cacheKey = CanariRetrieveNativeCacheKey();');
     expect(app).toContain('isGroup, decrypted, cacheKey);');
-    expect(app).toContain('CanariGroupTitle(groupId, decrypted, groupName, cacheKey)');
+    expect(app).toContain('CanariGroupTitle(groupId, decrypted, groupName, cacheKey,');
     for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
       expect(readFileSync(join(APPLE, header), 'utf8'), header).toContain(
-        'const char *locale, const char *cache_key_b64);'
+        'const char *name_statement_json, int64_t server_at_ms,'
       );
     }
   });
@@ -319,6 +356,16 @@ describe('sealed names slice B: every group push asks the device for its name fi
     expect(app).toMatch(
       /if \(firstTime\)\s*NSLog\(@"\[CanariPush\] \[GROUP_LABEL\] group=%@ \[LEGACY\]/
     );
+  });
+
+  it('every reader hands the plaintext name statement and the server time, and logs the lesson', () => {
+    // The names copy learns a rename while the app is closed: the statement the decrypt already
+    // read rides the per-push title call, and the reader says what Rust did with it.
+    for (const source of [kotlin, nse, app]) {
+      expect(source).toContain('nameStatement');
+      expect(source).toContain('[GROUP_NAME_LEARN]');
+      expect(source).toContain('nameLesson');
+    }
   });
 
   it('the device copy wins, then a name the push still carries, then the members', () => {
@@ -366,27 +413,43 @@ describe('sealed names slice C: the join-request push is named by the device', (
     expect(nse).toMatch(
       /heldGroupName\(Self\.string\(userInfo\["groupId"\]\) \?\? ""\)\s*\?\? \(arg\.isEmpty \? Self\.localized\("notif\.social\.join_ask\.body"/
     );
-    expect(app).toContain('NSString *held = CanariHeldGroupName(groupId);');
+    expect(app).toContain(
+      'NSString *held = CanariHeldGroupName(groupId, @"[JOIN_ASK]", CanariRetrieveNativeCacheKey());'
+    );
     expect(app).toContain(
       '*body = held ?: (arg.length > 0 ? arg : CanariLocalized(@"notif.social.join_ask.body"));'
     );
   });
 
   it('asks the one Rust rule with no members, and takes only its sealed answer', () => {
-    const held = body('private fun heldGroupName(groupId: String): String? {');
-    expect(held).toMatch(
-      /ctx\.userId, groupId, "", ctx\.locale,\s*NativeCacheKey\.retrieve\(this\),/
-    );
+    const held = body('private fun heldGroupName(');
+    expect(held).toMatch(/ctx\.userId, groupId, "", ctx\.locale,\s*cacheKey,/);
     expect(held).toContain('answer.optString("source") == "sealed"');
     expect(nse).toContain(
-      'dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey())'
+      'dir.path, ctx.userId, groupId, "", ctx.locale, cacheKey ?? Self.retrieveNativeCacheKey(), "", 0, -1)'
     );
     expect(app).toMatch(
-      /groupId\.UTF8String, "",\s*\(ctx\.locale \?: @""\)\.UTF8String,\s*CanariRetrieveNativeCacheKey\(\)\.UTF8String\);/
+      /groupId\.UTF8String, "",\s*\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String,\s*"",\s*0,\s*-1\);/
     );
     for (const source of [nse, app]) {
       expect(source).toContain('[JOIN_ASK]');
-      expect(source).toMatch(/\[JOIN_ASK\][^\n]*no name held/);
+      expect(source).toContain('no name held');
     }
+    expect(held).toContain('"[JOIN_ASK]"');
+  });
+
+  it('a push that declares no kind is a group when the device holds its name (2026-12-08)', () => {
+    // The server sends no isGroup when it could not read the group row, and an empty name: the name
+    // rule read that as a DM and the banner took the SENDER's name. The held (sealed) name is the
+    // evidence; with neither, the DM title is logged at error level.
+    expect(kotlin).toContain('ConversationShape.resolveDeclared(isGroup, heldName != null)');
+    expect(kotlin).toContain('heldGroupName(groupId, "[GROUP_KIND]", cacheKey)');
+    expect(kotlin).toMatch(/Log\.w\(TAG, "\[GROUP_KIND\][^\n]*no kind/);
+    expect(nse).toContain('let kindIsGroup: Bool? = isGroup ?? (heldName != nil ? true : nil)');
+    expect(nse).toMatch(/heldGroupName\(groupId, tag: "\[GROUP_KIND\]", cacheKey: cacheKey\)/);
+    expect(nse).toMatch(/log\.warning\("\[CanariNSE\] \[GROUP_KIND\][^\n]*no kind/);
+    expect(app).toContain('NSNumber *kindIsGroup = isGroup ?: (heldName != nil ? @YES : nil);');
+    expect(app).toContain('CanariHeldGroupName(groupId, @"[GROUP_KIND]", cacheKey)');
+    expect(app).toMatch(/\[GROUP_KIND\] group=%@ WARN the push declared no kind/);
   });
 });

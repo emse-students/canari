@@ -472,20 +472,26 @@ describe('buildInternalApnsRequest', () => {
   it('names the palette-A trill Android files the same push under, and the default elsewhere', () => {
     const sound = (data: Record<string, string>) =>
       (buildInternalApnsRequest('t', 'b', data).payload.aps as Record<string, unknown>).sound;
-    // A salon message: mention when the server computed it names this recipient (canari_mentions_v2).
+    // A salon message: mention when the server computed it names this recipient (canari_mentions_v3).
     expect(sound({ type: 'channel', channelId: 'c1', mentioned: 'true' })).toBe(
       IOS_NOTIFICATION_SOUND.mention
     );
     expect(sound({ type: 'channel', channelId: 'c1', mentioned: 'false' })).toBe(
       IOS_NOTIFICATION_SOUND.message
     );
-    // A reaction to one of my messages (canari_reactions_v2).
+    // A reaction to one of my messages (canari_reactions_v3).
     expect(sound({ type: 'social', reaction: 'true', groupId: 'g1' })).toBe(
       IOS_NOTIFICATION_SOUND.reaction
     );
-    // Posts, comments and forms ride canari_social / canari_forms, which play the default.
-    expect(sound({ type: 'social', contentKey: 'social_comment', postId: 'p1' })).toBe('default');
-    expect(sound({ type: 'form_reminder', formId: 'f1' })).toBe('default');
+    // A comment, a reply or a mention in a comment names its comment: the "comment" sound.
+    expect(
+      sound({ type: 'social', contentKey: 'social_comment', postId: 'p1', commentId: 'c1' })
+    ).toBe(IOS_NOTIFICATION_SOUND.comment);
+    // A form or a booking notice: the "confirm" sound.
+    expect(sound({ type: 'form_reminder', formId: 'f1' })).toBe(IOS_NOTIFICATION_SOUND.confirm);
+    // A post, a reaction to a post, the agenda, a trend stay on the system default (silent on Android).
+    expect(sound({ type: 'social', contentKey: 'social_post', postId: 'p1' })).toBe('default');
+    expect(sound({ type: 'social', contentKey: 'social_reaction', postId: 'p1' })).toBe('default');
   });
 });
 

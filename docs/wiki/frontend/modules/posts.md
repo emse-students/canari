@@ -759,6 +759,20 @@ new post goes on while they wait, and each capability's answer wakes the pass
 (`publishQueue.svelte.ts`, one `whenBecomesTrue` per capability). A store build that meets an older
 estate queues, shows "En attente du réseau", and sends nothing.
 
+**A comment of text is the same record with no media (2026-12-08).** A comment tapped while the device
+is offline (`connectivity.isOffline`, read BEFORE any request), or whose request got NO ANSWER (a
+`TransportFailureError`, by type; a refusal is an answer and is told as before), was rolled back and
+its text handed back to the box. `PostCommentThread.add` now mints the comment's client id before
+anything leaves, sends it in the request, and on either of those two facts hands the comment to
+`queueComment` under THE SAME id (`media: []`), so a request that landed and lost its answer is not
+doubled (`comment-client-id.ts`). No row is drawn for a queued comment - the provisional row and its
+count are taken off - the banner is its progress line and the comment arrives, under its id, through
+`publishPostComments` when the queue lands it, exactly as a comment with a picture does. A device that
+cannot hold the record says why and hands the text back. It is gated by `serverQueuedWrites()`: an
+estate that does not store the id keeps the old behaviour (no id sent, rolled back and told), since an
+older server would drop it and double a replay. **Still open**: the edit and the delete of a comment
+(the entry [p2-a-comment-edit-or-delete-tapped-offline](../../backlog.d/p2-a-comment-edit-or-delete-tapped-offline-is-an-owed-write.md)).
+
 **An edit with nothing to upload is NOT queued.** It is one small request, sent and answered in the
 editor (nothing to defer, so no second path: `EditPostForm.submitEdit`). The editor closes through
 `onQueued` once the edit and its files are on the device; the card keeps the OLD content until the
@@ -788,6 +802,8 @@ uploads itself and sends one request, as it always did - `EditPostForm.uploadNew
 `uploadCommentPicture`). This is capability gating, decided before anything is sent, never a fallback
 after a failure; the direct code goes the day every estate advertises the capability.
 
+**An estate whose capability is not KNOWN counts as absent** (a cold install that never was online): `serverQueuedWrites()` is not `true`, so a text comment is sent live with no client id and, with no answer, handed back as before - the queue path opens only on a served `queuedWrites`. A comment tapped offline empties its box only once the queue holds it.
+
 **The comment's picture is prepared where the member sees it.** `CommentComposer` still compresses
 at pick time (a failure is said beside the box with a Retry that re-prepares the same file), but
 uploads NOTHING: it hands a `PreparedPicture` to `onSubmit`, and `PostCommentThread.send` queues it
@@ -812,9 +828,8 @@ entry of its own.
 
 ## The header's Publish and search are commands, stripped BEFORE they act (2026-10-28)
 
-The phone's app header reaches the feed with a link: `/posts?compose=1` (Publish) or
-`/posts?search=1`. The feed strips the parameter with a `goto(..., { replace: true })`, so no
-history entry carries it, and only then opens the composer or the search field (the universal search since 2026-11-26, which the phone header's magnifier now links from every tab, [universal-search](../universal-search.md)).
+The phone's app header reaches the feed with a link: `/posts?compose=1` (Publish). The feed strips the parameter with a `goto(..., { replace: true })`, so no
+history entry carries it, and only then opens the composer. (`?search=1` and `?q=` were commands of the same kind until 2026-12-08; the search is the `/search` page now and `+page.ts` forwards both to it, [universal-search](../universal-search.md).)
 
 The order is the whole fix. The strip is a navigation, and the root layout's `beforeNavigate`
 closes every open overlay first (`drainHistoryOverlayStack`). Kit 2 kept the arriving navigation

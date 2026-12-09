@@ -437,6 +437,7 @@
             contactName: convo.contactName,
             conversationType: convo.conversationType,
             directPeerId: convo.directPeerId,
+            nameAt: convo.nameAt ?? null,
           },
           currentUserId
         ),
@@ -839,6 +840,7 @@
                 isSelected={selectedContact === name}
                 unreadCount={convo.unreadCount ?? 0}
                 imageMediaId={convo.imageMediaId}
+                unnamedGroup={resolved.unnamedGroup === true}
                 lastActivityAt={conversationRecency(convo)}
                 onClick={() => onSelectConversation(name)}
               />

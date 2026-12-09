@@ -44,7 +44,7 @@ afterEach(() => {
 describe('PlatformConfigJournal', () => {
   it('lists who, which field, from, to, with the actor named', async () => {
     api.apiFetch.mockImplementation(async (url: string) =>
-      url.includes('/admin/list')
+      url.includes('/admin/people/names')
         ? json([{ id: 'u-ana', displayName: 'Ana Dupont' }])
         : json({
             rows: [ROW, { ...ROW, id: 'r2', actorId: '[deleted]', oldValue: null }],
@@ -63,11 +63,16 @@ describe('PlatformConfigJournal', () => {
     // An erased actor and an empty old value never show as an id or as the word "null".
     expect(text).not.toContain('[deleted]');
     expect(text).not.toContain('null');
+    // Names are asked for the actors on screen only, never by loading every account.
+    const asked = api.apiFetch.mock.calls.filter(([u]) => u.includes('/admin/people/names'));
+    expect(asked).toHaveLength(1);
+    expect(JSON.parse(asked[0][1].body).ids).toEqual(['u-ana']);
+    expect(api.apiFetch.mock.calls.some(([u]) => u.includes('/admin/list'))).toBe(false);
   });
 
   it('appends the next page on "show more"', async () => {
     api.apiFetch.mockImplementation(async (url: string) => {
-      if (url.includes('/admin/list')) return json([]);
+      if (url.includes('/admin/people/names')) return json([]);
       return url.includes('cursor=c1')
         ? json({ rows: [{ ...ROW, id: 'r2' }], next: null })
         : json({ rows: [ROW], next: 'c1' });
@@ -81,9 +86,7 @@ describe('PlatformConfigJournal', () => {
   });
 
   it('says so when the journal cannot be read', async () => {
-    api.apiFetch.mockImplementation(async (url: string) =>
-      url.includes('/admin/list') ? json([]) : json({}, 500)
-    );
+    api.apiFetch.mockImplementation(async () => json({}, 500));
     const target = render();
     await vi.waitFor(() =>
       expect(target.querySelector('[data-testid="platform-config-journal-error"]')).not.toBeNull()

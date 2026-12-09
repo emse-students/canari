@@ -56,6 +56,16 @@ long press, a win and a loss. Cell handlers are delegated from the grid (one set
 touch `contextmenu` reset the long-press flag, letting the trailing click run the primary action on the
 cell just flagged.
 
+**The long press works with the mouse too (owner, 2026-12-08).** A primary-button press (finger, pen or the
+mouse's left button) held on a cell for the long-press delay runs `secondaryAction` once, with the same ring;
+the click that ends the hold is swallowed (`consumeFired`), so the primary action does not also run. ONE
+implementation, `minesweeper/longPress.ts` (`LongPress`), serves the game and `MinesweeperMiniGrid`. A pan or pinch
+cancels a pending hold (the viewport's `onViewGesture`); Alt + left drag, the middle button and the right button
+never arm it. A pointer leaving the grid ends the hold too (`LongPress.leave`, bound by both grids): a release outside the window sends no pointerup. EVERY pointerdown first clears the fired flag, so a hold released off the grid (no click follows)
+cannot swallow the next click or right-click. The right-click and the touch long press are unchanged; the touch
+`contextmenu` guard (`fired || lastPointerType === 'touch'`) still stops a second run. Pinned in
+`MinesweeperModal.mouseLongPress.svelte.test.ts` and the mini-grid test. Not verified: how it feels with a real mouse.
+
 Nothing here touches the engine or the move log, so the server replay and the generation fingerprint are
 unaffected. **Verified:** the geometry (`view.test.ts`), the chrome and the moderation sheet in jsdom.
 **NOT verified: how it feels** - no gate here sees a gesture; owed ONE look on the Mi 9T and the iPhone
@@ -934,6 +944,16 @@ is read by a person. Three additions make that read cheap and the lazy script co
   with `pointer-events: none` added outside the layer, or drawn in another window or on a phone, is out of reach;
   a patched client drops the observer. A solver overlay of deduced-safe cells plays like a good player: only the
   rhythm and the odds say anything about it.
+- **Time that follows distance** (`travelRho`, `minesweeper.timings.ts`, owner, 2026-12-08). A hand needs time to
+  reach a cell: the rank correlation between the gap before a move and its distance from the previous move, over
+  ALL moves (chords included, they are 84% of them), was 0.27 to 0.67 in every one of 448 ranked wins of 15 players
+  (median 0.52, none under 0.2; the three most active players make 73% of the sample). The server computes it
+  from the log on every win of 100 moves or more (`TRAVEL_MIN_MOVES`), keeps it per score (migration 202,
+  nullable) and puts `no_travel_time` on the review list below 0.15. A measurement, never a refusal: a forger who
+  models the distance passes it, and the population is narrow (one phone or trackpad profile could differ).
+  What the same data says of how a hand plays: the difficulty of a move barely moves its time (rho 0.16, a deep
+  deduction takes about 2.2 times the player's usual gap), distance does (a move over 12 cells is about 5 times
+  slower than a neighbouring one).
 
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`

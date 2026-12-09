@@ -20,6 +20,7 @@
  * {@link isProviderDocument}). It goes through the provider's own stream instead.
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from './openExternal';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
@@ -76,8 +77,7 @@ export function isProviderDocument(target: string): boolean {
  * JSON), then copied by `write_staged_document`, which removes the staged copy on every path.
  */
 async function writeIntoDocument(bytes: Uint8Array, target: string): Promise<void> {
-  const [{ invoke }, { stageBlob }, { galleryCommand }] = await Promise.all([
-    import('@tauri-apps/api/core'),
+  const [{ stageBlob }, { galleryCommand }] = await Promise.all([
     import('$lib/reels/gallery'),
     import('$lib/services/galleryCommands'),
   ]);

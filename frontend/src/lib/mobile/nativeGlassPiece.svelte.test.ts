@@ -271,7 +271,7 @@ describe('nativeGlassPiece', () => {
     }
   });
 
-  it('is hidden while its web twin has no box (the phone header at md width)', async () => {
+  it('is hidden while its web twin has no box (a twin hidden at md width)', async () => {
     const node = piece({ left: 0, top: 0, width: 0, height: 0 });
     const action = nativeGlassPiece(node, { id: 'chat-back', label: 'Back', icon: ChevronLeft });
     await settle();

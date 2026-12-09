@@ -3482,8 +3482,8 @@ answers "not an address" and skips the literal check entirely. `unbracketHost` s
 | POST | `/api/calls/initiate` | Verify membership, bind the room ID to the group and its caller (Redis `call:room:<id>`, TTL = 60 s ring window + 4 h), return a room token + room ID + `ringTimeoutMs` for the in-repo `call-service`. The answer window is NOT open yet: `/api/calls/ring` opens it. 403 `USER_BLOCKED` when a block stands between the caller and the other member - no room is bound ([calls](../frontend/modules/calls.md#the-switches-agree-and-a-silent-frame-stays-unread)) |
 | GET | `/api/calls/room-token` | Get room token for recipient: 403 for a room bound to another group, 403 `USER_BLOCKED` for a block set while it rang, 410 for an unknown/expired room or after the ring window ([calls lot 1](../frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)) |
 | GET | `/api/calls/ice-servers` | Get ICE server configuration. STUN only, typed `turn: { status: 'unavailable', code }`, once the month's egress METERED by Cloudflare (GraphQL analytics, account-wide, `TurnUsageMeter`) reaches `CLOUDFLARE_TURN_MONTHLY_BUDGET_GB` (`TURN_BUDGET_REACHED`), or when that meter is unconfigured or unreadable (`TURN_METER_UNAVAILABLE`, error log, failure cached 30 s; every readable day re-asked and stored in `turn:metered:days:<YYYY-MM>` for the days past retention, meter readings single-flight (credentials never shared), 5 s timeouts, an hourly `[TURN-METER]` report while calls are open) - no TURN credential without a budget, and no refused call that needs no relay ([calls](../frontend/modules/calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)) |
-| POST | `/api/calls/presence` | Report device presence in call |
-| GET | `/api/calls/sibling-status` | Check sibling device call status |
+| POST | `/api/calls/presence` | Report device presence in call (`call:user_active:<user>`, a 2 h lease, cleared by the same device) |
+| GET | `/api/calls/sibling-status` | Check sibling device call status: a presence is believed only while the call it names still has its room binding (`call:room:<id>`); otherwise it is stale, answered "not active" and its key deleted. **The binding is itself a lease (ring window + 4 h), and the seats live in call-service memory, so a killed app inside that life still reads as in a call for up to the presence lease** - proving it over needs a heartbeat or a room-occupancy read, [parked](../backlog.d/call-presence-needs-a-liveness-proof.md) |
 | POST | `/api/calls/ring` | Open the room's 60 s answer window (`call:room:<id>:answer_by`, one `SET NX` expiring with the binding; once, from its caller only; 403 otherwise, 410 for an unknown or expired room), then fan out an incoming-call ring to all group members (WP-XP-5) |
 | POST | `/api/calls/ring-end` | Stop the ring everywhere (reason: answered/cancelled/ended) |
 | POST, PUT, GET | `/api/calls/sfu/session`, `/tracks`, `/renegotiate`, `/tracks/close`, `/roster`, `/leave` | The Cloudflare Realtime proxy of a group call whose room says `mode: cloudflare` (`call_relay = cloudflare`): a seat per user claimed with the room token, the sessions/tracks API driven with the app secret this service alone holds, every pull checked against the room's seats; 503/502 `GROUP_CALL_RELAY_UNAVAILABLE`, 409 `GROUP_CALL_ROOM_FULL` ([calls](../frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)) |
@@ -3553,7 +3553,7 @@ reads the server file so the two cannot drift.
 - **Unverified on hardware**: native delivery with a category off is covered by unit tests on what
   reaches FCM, not by a phone.
 
-## A conversation's notification level - the server applies `none`, the device decides `mentions`
+## A conversation's notification level - the server applies `none` and counts at `mentions`, the device decides the banner
 
 Decided 2026-10-14 (user: the salon's three levels for private groups, DMs included). A member sets
 `all` / `mentions` / `none` on ONE private conversation, with the same control a salon uses
@@ -3696,6 +3696,33 @@ neither phone has run it.
 `GET /mls/notification-preferences`, and applied by `CallsService.ringGroup` to the ring push. The
 rule, the default and the client half:
 [calls](../frontend/modules/calls.md#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18).
+
+
+**A salon at `mentions` stays quiet for a message naming nobody (2026-12-08).** The owner set a salon
+to Mentions and still got the tone, the community dot and the "1" badge for a message that did not
+mention them. Three causes, one rule: the level decides the SOUND and the COUNT, not only the banner.
+(1) `playArrivalTone` (`useMessaging.svelte.ts`) played the tone before any level was read; it now
+reads the salon or group level and applies `conversationLevelRefusal` first (a failed read plays as
+`all`; it is warned ONCE per failure episode and not re-asked on every frame - `loadChannelLevel` remembers the failure until the next unread-counts answer or a level change). (2) The live tally (`salonArrivalCounts`, `salonUnread.ts`) counted every row; a
+salon at `mentions` now counts only a row whose plaintext names the member. (3) The server count
+(`listUnreadCounts`) could not tell which rows mention the member, so it counted all. The sender's
+cleartext `mentionedUserIds` (already used by the push filter) is NOT kept on the message (principle 1,
+data minimisation: a list on the row would keep "who named whom" for the life of the message). At
+send time, inside the send transaction, each named member who is in the salon's audience (the author
+excluded) gets one row in `channel_unread_mentions(messageId, userId, channelId, createdAt)`
+(migration 203, `ON DELETE CASCADE` on the message and the salon); the message only carries the flag
+`metadata.mentionsTracked`. For the salons at `mentions` (returned as `mentionsOnly`) the count keeps a
+row if the member has an entry for it, or `metadata.mentionsEveryone` is true (a vouched @tous, no ids),
+or the row has no `mentionsTracked` flag. **A row without the flag predates this change and is
+counted** (principle 2, the essential is never lost). An edit carries no mention list (like the push), so it adds no entry. Entries are written for
+the named members **at every level**, not only those at `mentions` now: a member who switches a salon to
+Mentions later must be counted correctly for what already arrived. **An entry lives until read, with no clock**: it is deleted when the member's read mark
+passes it (`advanceChannelReadMark`, `clearWorkspaceUnread`: `sweepReadMentions`, best-effort and
+logged), when the message is deleted or the salon goes (cascade), when the member leaves the community
+or loses the salon (`dropMentionsOfLeaver`, `stripFromChannels`), and at account erasure
+(`ERASURE_STATEMENTS`, by `userId`). The primary key serves the count (one message, one member); the index `(userId, channelId, createdAt)` serves the sweep and the departure delete, and one on `channelId` the cascade of a salon's deletion. A save that narrows a private salon's roster drops the removed members' entries in the same transaction (`updateChannelAccess`). The roster is read inside the send transaction: the salon row first, share-locked (the row an access edit locks first, so the two cannot deadlock and readability is judged on the fresh row), then the named members' rows in id order, share-locked, so neither a departure nor an access edit can slip between the read and the insert. The
+dot and the row badge derive from the count, so they follow with no change. Register row C4. Tests: `channel-unread-counts.spec.ts`, `channel-unread-mentions.integration.spec.ts` (real PostgreSQL, CI), `salonUnread.test.ts`,
+`useMessaging.salonLevelTone.svelte.test.ts`.
 
 ## @tous - a call to every member, and who may make it (decided 2026-11-26)
 
