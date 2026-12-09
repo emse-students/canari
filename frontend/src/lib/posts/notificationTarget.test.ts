@@ -145,7 +145,7 @@ describe('notificationHref', () => {
         { type: 'delegation_requested', postId: 'receiver-1' },
         async () => 'bde-2027'
       )
-    ).resolves.toBe('/associations/bde-2027/edit/delegation');
+    ).resolves.toBe('/associations/bde-2027/edit/collection');
   });
 
   it("opens a refund owed in the taker's purchases, or its delegation section for a delegate's payment", async () => {
@@ -154,13 +154,13 @@ describe('notificationHref', () => {
         { type: 'form_paid_over_capacity_refund', postId: 'a1', meta: { delegated: false } },
         async () => 'bde-2027'
       )
-    ).resolves.toBe('/associations/bde-2027/edit/achats');
+    ).resolves.toBe('/associations/bde-2027/edit/sales');
     await expect(
       resolveNotificationHref(
         { type: 'form_paid_over_capacity_refund', postId: 'a1', meta: { delegated: true } },
         async () => 'bde-2027'
       )
-    ).resolves.toBe('/associations/bde-2027/edit/delegation');
+    ).resolves.toBe('/associations/bde-2027/edit/collection');
   });
 
   it("opens the form of a member's cash answer about to expire (owner decision of 2026-11-21)", () => {
@@ -188,7 +188,7 @@ describe('notificationHref', () => {
     async (type) => {
       await expect(
         resolveNotificationHref({ type, postId: 'list-1' }, async () => 'liste-2027')
-      ).resolves.toBe('/associations/liste-2027/edit/delegation');
+      ).resolves.toBe('/associations/liste-2027/edit/collection');
     }
   );
 
@@ -253,14 +253,14 @@ describe('resolveNotificationHref', () => {
     const lookup = vi.fn(async (id: string) => (id === 'assoc-1' ? 'bde' : 'other'));
     await expect(
       resolveNotificationHref({ type: 'repost_proposed', postId: 'assoc-1' }, lookup)
-    ).resolves.toBe('/associations/bde/edit/republications');
+    ).resolves.toBe('/associations/bde/edit/collaborations');
   });
 
   it('sends a co-organisation proposal to the same queue (D39)', async () => {
     const lookup = vi.fn(async () => 'club');
     await expect(
       resolveNotificationHref({ type: 'coorganise_proposed', postId: 'assoc-2' }, lookup)
-    ).resolves.toBe('/associations/club/edit/republications');
+    ).resolves.toBe('/associations/club/edit/collaborations');
     expect(lookup).toHaveBeenCalledWith('assoc-2');
   });
 
@@ -293,7 +293,7 @@ describe('resolveNotificationHref', () => {
       // `postId` is the ASSOCIATION's id.
       const lookup = vi.fn(async () => 'bde');
       await expect(resolveNotificationHref({ type, postId: 'assoc-9' }, lookup)).resolves.toBe(
-        '/associations/bde/edit/payments'
+        '/associations/bde/edit/collection'
       );
       expect(lookup).toHaveBeenCalledWith('assoc-9');
     }
