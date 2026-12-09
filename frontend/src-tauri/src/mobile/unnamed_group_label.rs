@@ -188,7 +188,8 @@ pub fn unnamed_group_title(
 ///   `nameStatement` object, empty for none) dated by `server_at_ms` (the push's server time) is taught
 ///   to the copy ([`crate::commands::group_names::learn_group_name`]), by the app's own order, so a
 ///   group named or renamed while the app was closed titles by its new name; the outcome token is
-///   `nameLesson` on the answer, for the caller's line;
+///   `nameLesson` on the answer, for the caller's line; `is_group` is the kind the push declared
+///   (`Some(false)`: a DM, never learned);
 /// - every `{"label": null}` answer also carries `nameReason`, why the copy named nothing
 ///   ([`crate::commands::group_names::GroupNameAbsent::token`]), for the caller's line.
 ///
@@ -204,6 +205,7 @@ pub fn unnamed_group_title_from_json(
     cache_key: Option<&crate::native_cache::CacheKey>,
     name_statement_json: &str,
     server_at_ms: i64,
+    is_group: Option<bool>,
 ) -> serde_json::Value {
     let me = canonical_user_id(viewer.trim());
     let lesson = (!name_statement_json.trim().is_empty()).then(|| {
@@ -214,6 +216,7 @@ pub fn unnamed_group_title_from_json(
             group_id,
             name_statement_json,
             server_at_ms,
+            is_group,
         )
         .token()
     });
@@ -232,6 +235,17 @@ pub fn unnamed_group_title_from_json(
         answer["nameReason"] = serde_json::Value::from(absent.token());
     }
     with_lesson(answer)
+}
+
+/// The kind a native caller declares as one integer, because a C ABI and JNI carry no option:
+/// `1` the push said GROUP, `0` it said DM (`isGroup: false`), anything else (`-1`) it said nothing -
+/// the server could not read the row. Only `0` stops a name statement being learned.
+pub fn declared_kind(code: i32) -> Option<bool> {
+    match code {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
 }
 
 /// The members' half of [`unnamed_group_title_from_json`].
@@ -420,15 +434,24 @@ mod tests {
         )
         .unwrap();
 
-        let named =
-            unnamed_group_title_from_json(&dir, &id(ME), "grp", &members, "fr", Some(&KEY), "", 0);
+        let named = unnamed_group_title_from_json(
+            &dir,
+            &id(ME),
+            "grp",
+            &members,
+            "fr",
+            Some(&KEY),
+            "",
+            0,
+            None,
+        );
         assert_eq!(
             named,
             serde_json::json!({ "label": "Les ROOTz", "source": "sealed" })
         );
         // No tree (an unreadable message): the name is still read.
         assert_eq!(
-            unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr", Some(&KEY), "", 0)
+            unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr", Some(&KEY), "", 0, None)
                 ["label"],
             "Les ROOTz"
         );
@@ -442,19 +465,31 @@ mod tests {
             Some(&KEY),
             "",
             0,
+            None,
         );
         assert_eq!(unnamed["label"], "Alice et Bob");
         assert_eq!(unnamed["source"], "members");
         // No name and no tree: the generic title, with both reasons.
-        let neither =
-            unnamed_group_title_from_json(&dir, &id(ME), "other", "", "fr", Some(&KEY), "", 0);
+        let neither = unnamed_group_title_from_json(
+            &dir,
+            &id(ME),
+            "other",
+            "",
+            "fr",
+            Some(&KEY),
+            "",
+            0,
+            None,
+        );
         assert_eq!(neither["reason"], "no-tree");
         assert_eq!(neither["nameReason"], GroupNameAbsent::NotHeld.token());
         // No key handed over: the sealed copy is not read, and the answer says so.
-        let locked = unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr", None, "", 0);
+        let locked =
+            unnamed_group_title_from_json(&dir, &id(ME), "grp", "", "fr", None, "", 0, None);
         assert_eq!(locked["nameReason"], GroupNameAbsent::NoKey.token());
         // Another account's copy is never read for this one.
-        let other = unnamed_group_title_from_json(&dir, &id(9), "grp", "", "fr", Some(&KEY), "", 0);
+        let other =
+            unnamed_group_title_from_json(&dir, &id(9), "grp", "", "fr", Some(&KEY), "", 0, None);
         assert_eq!(other["nameReason"], GroupNameAbsent::OtherAccount.token());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -467,13 +502,31 @@ mod tests {
         write_names(&dir, &[(2, "Alice", None), (3, "Bob", None)]);
         let members = serde_json::json!([id(ME), id(2), id(3)]).to_string();
         assert_eq!(
-            unnamed_group_title_from_json(&dir, &id(ME), "g", &members, "en-GB", Some(&KEY), "", 0)
-                ["label"],
+            unnamed_group_title_from_json(
+                &dir,
+                &id(ME),
+                "g",
+                &members,
+                "en-GB",
+                Some(&KEY),
+                "",
+                0,
+                None
+            )["label"],
             "Alice and Bob"
         );
         assert_eq!(
-            unnamed_group_title_from_json(&dir, &id(ME), "g", "not json", "fr", Some(&KEY), "", 0)
-                ["reason"],
+            unnamed_group_title_from_json(
+                &dir,
+                &id(ME),
+                "g",
+                "not json",
+                "fr",
+                Some(&KEY),
+                "",
+                0,
+                None
+            )["reason"],
             "members-unreadable"
         );
         std::fs::remove_dir_all(&dir).ok();

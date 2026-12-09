@@ -5131,7 +5131,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * `group_names.json`, opened with [cacheKeyB64] (the install's native cache key; empty: not
      * read). [nameStatementJson] is the decrypt answer's `nameStatement` (empty: none) and [serverAtMs]
      * the push's server time: Rust teaches the sealed copy that name FIRST, by the app's own order
-     * (`commands/group_names.rs`, `learn_group_name`), and answers `nameLesson`. Answers
+     * (`commands/group_names.rs`, `learn_group_name`), and answers `nameLesson`; [declaredKind] is the
+     * kind the push DECLARED (1 group, 0 a DM - never learned, -1 nothing). Answers
      * `{"label": ...}` or `{"label": null, "reason": ...}` - see [groupTitle].
      */
     external fun nativeUnnamedGroupTitle(
@@ -5142,7 +5143,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         locale: String,
         cacheKeyB64: String,
         nameStatementJson: String,
-        serverAtMs: Long
+        serverAtMs: Long,
+        declaredKind: Int
     ): String
 
     // Opens a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) against
@@ -6153,13 +6155,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // no longer means "unnamed" - the one Rust rule reads the WebView's copy, else a name the push
         // still carries (a server before slice C), else the members' first names (owner, 2026-11-17).
         // The cache row above keeps the push's name: the app resolves its own label.
-        // A name statement in the plaintext proves a group whatever the push declared, and the title
-        // call is what LEARNS it into the device's copy (2026-12-09): the held-name shortcut would
-        // skip it, so it yields to the call whenever a statement rides this push.
-        val learnsName = decrypted?.nameStatementJson?.isNotEmpty() == true
+        // A name statement in the plaintext is learned into the device's copy by the title call
+        // (2026-12-09), and the held-name shortcut would skip it, so it yields to the call whenever
+        // a statement rides this push - BUT NEVER FOR A PUSH THE SERVER DECLARED A DM (`isGroup ==
+        // false`): a DM peer holds the same MLS keys and can send a rename frame, and a DM's title
+        // is its peer's. Undeclared (null) the statement proves a group, as for the held name.
+        val learnsName = isGroup != false && decrypted?.nameStatementJson?.isNotEmpty() == true
         val titleName = if (kindIsGroup == true || learnsName) {
             (if (learnsName) null else heldName)
-                ?: groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt) ?: groupName
+                ?: groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt, isGroup) ?: groupName
         } else {
             groupName
         }
@@ -10002,6 +10006,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         cacheKey: String,
         /** The push's server acceptance time: the date a name statement it carried takes. */
         serverAtMs: Long,
+        /** The kind the push declared (`null`: nothing): a DM is never taught a name. */
+        declaredGroup: Boolean?,
     ): String? {
         val tree: String? = decrypted?.treeMembersJson
         val members: String = when {
@@ -10025,6 +10031,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, members, ctx.locale,
                 cacheKey,
                 decrypted?.nameStatementJson ?: "", serverAtMs,
+                when (declaredGroup) { true -> 1; false -> 0; null -> -1 },
             ))
         } catch (e: Exception) {
             Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the title answer is unreadable: ${e.javaClass.simpleName} - the generic title")
@@ -10085,7 +10092,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, "", ctx.locale,
                 cacheKey,
-                "", 0L,
+                "", 0L, -1,
             ))
         } catch (e: Exception) {
             Log.e(TAG, "$tag group=${ConversationRef.of(groupId)} ERROR the name answer is unreadable: ${e.javaClass.simpleName}")

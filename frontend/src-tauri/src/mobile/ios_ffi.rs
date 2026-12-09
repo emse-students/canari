@@ -434,7 +434,8 @@ pub unsafe extern "C" fn canari_native_claim_device_notices(
 /// `{"label": null, "reason": ...}`; free with `canari_free_string`. `cache_key_b64` is the install's
 /// native cache key, which opens the sealed `group_names.json` (`""`: the copy is not read).
 /// `name_statement_json` is the decrypt answer's `nameStatement` (`""`: none) and `server_at_ms` the
-/// push's server time: the sealed copy learns that name first (`learn_group_name`). NULL
+/// push's server time: the sealed copy learns that name first (`learn_group_name`), unless
+/// `declared_kind` is `0` (the push declared a DM; `1` a group, `-1` undeclared). NULL
 /// arguments answer `null-argument`. FFI mirror of the Android JNI `nativeUnnamedGroupTitle`.
 #[no_mangle]
 pub unsafe extern "C" fn canari_native_unnamed_group_title(
@@ -446,6 +447,7 @@ pub unsafe extern "C" fn canari_native_unnamed_group_title(
     cache_key_b64: *const c_char,
     name_statement_json: *const c_char,
     server_at_ms: i64,
+    declared_kind: i32,
 ) -> *mut c_char {
     if data_dir.is_null()
         || user_id.is_null()
@@ -467,6 +469,7 @@ pub unsafe extern "C" fn canari_native_unnamed_group_title(
         cache_key.as_ref(),
         &str_from_c_str(name_statement_json),
         server_at_ms,
+        super::unnamed_group_label::declared_kind(declared_kind),
     ))
 }
 

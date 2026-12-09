@@ -63,7 +63,10 @@ push, and each device keeps it beside the row it names.
   renames whose signed `sentAt` lie within **48 h** of each other: each stamp may move up to 24 h
   either way from its own `sentAt`, so a server can put a rename sent up to 48 h earlier after a later
   one. It can also withhold a rename. Both are visible to the members as notices, and neither reveals
-  or invents a name.
+  or invents a name. **The native copy adds one more:** a push's `createdAt` is the server's word and
+  may differ from the queue's `createdAt` for the same frame, so the copy can order a rename by a date
+  the app (which reads the queue's) would not. The 24 h bound above applies to both, and the app's
+  restatement of its own standing corrects the copy at its next open.
 - **The sender runs the same check on its own frame.** A device whose clock is off by more than 24 h
   sends a frame that every receiver refuses. Its own row and the server's copy used to take the name
   anyway, which split the group silently. Now `renameGroupAndBroadcast` bounds its own frame's server
@@ -713,8 +716,9 @@ Owner, 2026-12-09 ([decisions](../decisions/owner-decisions-of-2026-12-09.md)). 
 was dead left a missing or stale copy, and its banner fell back to the members' first names.
 
 - **What learns.** The native push decrypt already opens the frame to title the banner and is
-  READ-ONLY on MLS state. When that plaintext is a name statement (`groupRenamed {newName}` or the
-  silent `groupNamed {name, answers?, renameAt?}`), `mobile/proto_fields.rs` exposes it as
+  READ-ONLY on MLS state. When that plaintext is a name statement (`groupRenamed {newName}`; the
+  silent `groupNamed {name, answers?, renameAt?}` is exposed the same way but no native reads it, see
+  Scope), `mobile/proto_fields.rs` exposes it as
   `nameStatement {event, data, sentAt}` in the decrypt answer, and the per-push title call
   (`unnamed_group_title_from_json`, one extra string and the push's server time) learns it FIRST, then
   titles from the copy it just wrote. The answer carries a `nameLesson` token (`learned`,
@@ -734,9 +738,25 @@ was dead left a missing or stale copy, and its banner fell back to the members' 
 - **No torn file.** Every read-merge-write of the copy (`replace_group_names`, `learn_group_name`,
   `remove_group_names_of`) holds `group_names.lock` (`commands::push::lock_exclusive`) and writes by tmp
   file and rename, so the WebView and a native push never interleave.
-- **Scope.** iOS decrypts visible and silent frames, so it learns both statements. Android decrypts
-  visible frames only: a visible `groupRenamed` is learned, a silent `groupNamed` is not (a backlog
-  follow-up, [entry](../backlog.d/native-names-copy-learns-renames-while-closed.md)).
+- **Scope.** Only a VISIBLE `groupRenamed` is learned, on all three natives. The silent `groupNamed`
+  answer is `ok: false`, and every native parser drops such an answer before it reads the statement,
+  so NO platform learns a silent statement yet (a backlog follow-up,
+  [entry](../backlog.d/native-names-copy-learns-renames-while-closed.md)).
+- **Only a group learns (2026-12-09 review).** A DM peer holds the same MLS keys and can send a rename
+  frame, which would retitle the banner. The server declares the kind (`isGroup`) and the three natives
+  take the learning title call only when it is not `false`; the kind also rides the FFI (1 group, 0 DM,
+  -1 undeclared, `declared_kind`) so `learn_group_name` refuses a declared DM itself
+  (`not-a-group`). An undeclared kind still learns: the statement itself proves a group.
+- **One integer rule for dates.** A date (a standing's `at`/`renameAt`, a frame's `sentAt`/`renameAt`)
+  is a positive safe integer on both sides (`positiveNumber`, the Rust `fract() == 0.0`), asserted by
+  the `readings` of `group-name-order.cases.json`. A standing that does not read is dropped alone and
+  logged: one crafted value never freezes the whole copy. The learned name keeps the same filters as
+  `heldGroupNames` (no raw id, nothing equal to the group id) and the same cap (`over-cap` when the
+  newcomer is the entry dropped).
+- **Two iOS copies.** The app's data directory (written by the WebView and the app process) and the App
+  Group container (read by the extension, also written by a learning push); `mirror_dirs` restates
+  both, and each push learns in the directory its process owns. `group_names.json.tmp` is removed with
+  the copy at sign-out and wipe.
 - **The held-name kind probe yields to a statement** (#4642: a push declaring no kind is a group when the device
   holds its name, and is then titled by that name directly). Since the server declares no kind, that is
   every group push, and the shortcut would skip the title call that learns. So whenever a name statement

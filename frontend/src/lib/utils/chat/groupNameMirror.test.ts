@@ -81,6 +81,23 @@ describe('heldGroupStandings', () => {
       g3: { at: 300, statement: true, renameAt: 250 },
     });
   });
+
+  it('sends whole milliseconds only: a fractional date is not a standing (Rust refuses it too)', () => {
+    const standings = heldGroupStandings([
+      ['g1', row({ conversationType: 'group', name: 'A', nameAt: 100.5 })],
+      [
+        'g2',
+        row({
+          conversationType: 'group',
+          name: 'B',
+          nameAt: 200,
+          nameFromStatement: true,
+          nameRenameAt: 150.5,
+        }),
+      ],
+    ]);
+    expect(standings).toEqual({ g2: { at: 200, statement: true } });
+  });
 });
 
 describe('mirrorGroupNames', () => {

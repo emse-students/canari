@@ -284,38 +284,68 @@ describe('sealed names slice B: every group push asks the device for its name fi
   const nse = readFileSync(join(APPLE, 'canari_NSE/NotificationService.swift'), 'utf8');
   const app = readFileSync(join(APPLE, 'Sources/canari/canari_push.mm'), 'utf8');
 
+  // Whitespace-flattened, so a pin is a plain substring: no regex to mis-escape (the first version of the
+  // precedence pins put an unescaped pipe pair in a pattern, which matched ANY source).
+  const flat = (source: string) => source.replace(/\s+/g, ' ');
+
   it('the title is asked for EVERY group push, never only when the push names none', () => {
-    expect(kotlin).toMatch(
-      /val titleName = if \(kindIsGroup == true || learnsName\) \{\s*\(if \(learnsName\) null else heldName\)\s*\?: groupTitle\(groupId, decrypted, groupName, cacheKey, pushServerAt\)/
+    expect(flat(kotlin)).toContain(
+      'val titleName = if (kindIsGroup == true || learnsName) { (if (learnsName) null else heldName) ?: groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt, isGroup)'
     );
-    expect(nse).toMatch(
-      /kindIsGroup == true || learnsName\)\s*\? \(\(learnsName \? nil : heldName\) \?\? Self\.groupTitle\(/
+    expect(flat(nse)).toContain(
+      '(kindIsGroup == true || learnsName) ? ((learnsName ? nil : heldName) ?? Self.groupTitle('
     );
-    expect(app).toMatch(
-      /if \(\(kindIsGroup != nil && kindIsGroup\.boolValue\) || learnsName\) \{\s*titleName = \(learnsName \? nil : heldName\) \?: CanariGroupTitle\(groupId, decrypted, groupName, cacheKey,\s*CanariServerInstantMs\(data\[@"createdAt"\]\)\)/
+    expect(flat(app)).toContain(
+      'if ((kindIsGroup != nil && kindIsGroup.boolValue) || learnsName) { titleName = (learnsName ? nil : heldName) ?: CanariGroupTitle(groupId, decrypted, groupName, cacheKey, CanariServerInstantMs(data[@"createdAt"]), isGroup)'
     );
   });
 
+  it('a name statement is learned only when the push did not declare a DM, and the kind reaches Rust', () => {
+    // A DM peer holds the same MLS keys and can send a rename frame: a push the server declared a DM
+    // (isGroup false) never lets the statement take the title call, whatever the plaintext says.
+    expect(flat(kotlin)).toContain(
+      'val learnsName = isGroup != false && decrypted?.nameStatementJson?.isNotEmpty() == true'
+    );
+    expect(flat(nse)).toContain(
+      'let learnsName = isGroup != false && !(decrypted?.nameStatementJson ?? "").isEmpty'
+    );
+    expect(flat(app)).toContain('BOOL declaredDm = isGroup != nil && !isGroup.boolValue;');
+    expect(flat(app)).toContain(
+      'BOOL learnsName = !declaredDm && decrypted.nameStatementJson.length > 0;'
+    );
+    // ...and the declared kind rides the call as 1 group, 0 DM, -1 undeclared, for Rust's own refusal.
+    expect(flat(kotlin)).toContain('when (declaredGroup) { true -> 1; false -> 0; null -> -1 }');
+    expect(flat(nse)).toContain('declaredGroup == nil ? -1 : (declaredGroup == true ? 1 : 0))');
+    expect(flat(app)).toContain('declaredGroup == nil ? -1 : (declaredGroup.boolValue ? 1 : 0)');
+    for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
+      expect(flat(readFileSync(join(APPLE, header), 'utf8')), header).toContain(
+        'int64_t server_at_ms, int32_t declared_kind);'
+      );
+    }
+  });
+
   it('every reader hands the install cache key, read ONCE per push for the cache and the title', () => {
-    expect(kotlin).toMatch(
-      /ctx\.locale,\s*cacheKey,\s*decrypted\?\.nameStatementJson \?: "",\s*serverAtMs,\s*\)\)/
+    expect(flat(kotlin)).toContain(
+      'ctx.locale, cacheKey, decrypted?.nameStatementJson ?: "", serverAtMs, when (declaredGroup)'
     );
     expect(kotlin).toMatch(/val cacheKey = NativeCacheKey\.retrieve\(this\)/);
     expect(kotlin).toContain('pushServerAt, cacheKey)');
-    expect(kotlin).toContain('groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt)');
-    expect(nse).toContain('decrypted?.nameStatementJson ?? "", serverAtMs)');
+    expect(kotlin).toContain(
+      'groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt, isGroup)'
+    );
+    expect(nse).toContain('decrypted?.nameStatementJson ?? "", serverAtMs,');
     expect(nse).toContain('let cacheKey = Self.retrieveNativeCacheKey()');
     expect(nse).toContain('isGroup: isGroup, result: msg, cacheKey: cacheKey)');
     expect(nse).toContain('canari_native_seal_cache_line(cacheKey, plainLine)');
-    expect(app).toMatch(
-      /\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String,\s*\(decrypted\.nameStatementJson \?: @""\)\.UTF8String,\s*serverAtMs\);/
+    expect(flat(app)).toContain(
+      '(ctx.locale ?: @"").UTF8String, cacheKey.UTF8String, (decrypted.nameStatementJson ?: @"").UTF8String, serverAtMs, declaredGroup == nil'
     );
     expect(app).toContain('NSString *cacheKey = CanariRetrieveNativeCacheKey();');
     expect(app).toContain('isGroup, decrypted, cacheKey);');
     expect(app).toContain('CanariGroupTitle(groupId, decrypted, groupName, cacheKey,');
     for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
       expect(readFileSync(join(APPLE, header), 'utf8'), header).toContain(
-        'const char *name_statement_json, int64_t server_at_ms);'
+        'const char *name_statement_json, int64_t server_at_ms,'
       );
     }
   });
@@ -396,10 +426,10 @@ describe('sealed names slice C: the join-request push is named by the device', (
     expect(held).toMatch(/ctx\.userId, groupId, "", ctx\.locale,\s*cacheKey,/);
     expect(held).toContain('answer.optString("source") == "sealed"');
     expect(nse).toContain(
-      'dir.path, ctx.userId, groupId, "", ctx.locale, cacheKey ?? Self.retrieveNativeCacheKey(), "", 0)'
+      'dir.path, ctx.userId, groupId, "", ctx.locale, cacheKey ?? Self.retrieveNativeCacheKey(), "", 0, -1)'
     );
     expect(app).toMatch(
-      /groupId\.UTF8String, "",\s*\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String,\s*"",\s*0\);/
+      /groupId\.UTF8String, "",\s*\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String,\s*"",\s*0,\s*-1\);/
     );
     for (const source of [nse, app]) {
       expect(source).toContain('[JOIN_ASK]');

@@ -2281,8 +2281,10 @@ pub fn decrypt_push_message_with_commits_with_key(
 mod tests {
     use super::*;
 
-    /// A SILENT NAME STATEMENT survives the classification: the decrypt answers `ok: false` (nothing
-    /// to show) yet still hands the statement over for the names copy, and a plain rename too.
+    /// The classified answer carries a name statement beside the verdict: a visible rename (`ok:
+    /// true`) reaches the names copy through it. A SILENT `groupNamed` carries it too, but every
+    /// native parser drops an `ok: false` answer before reading it, so NO platform learns a silent
+    /// statement today (the app's own path restates it); this pins only the Rust shape.
     #[test]
     fn a_name_statement_rides_the_classified_answer() {
         fn system(event: &str, data: &str) -> Vec<u8> {

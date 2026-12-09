@@ -45,6 +45,10 @@ use crate::native_cache::{open_file, seal_file, CacheKey, Opened, Purpose};
 /// container the notification extension reads).
 pub(crate) const GROUP_NAMES_FILE: &str = "group_names.json";
 
+/// The scratch file a write renames over [`GROUP_NAMES_FILE`]: a crash between the write and the
+/// rename leaves it behind, so every removal of the copy removes it too.
+pub(crate) const GROUP_NAMES_TMP_FILE: &str = "group_names.json.tmp";
+
 /// At most this many groups are kept. A name is ~100 bytes here, so the file stays far under the
 /// extension's memory ceiling.
 pub(crate) const GROUP_NAMES_MAX: usize = 5000;
@@ -109,6 +113,42 @@ impl NameStanding {
     }
 }
 
+/// Reads the standings the WebView sent, one by one: a standing that does not read (a fraction, a
+/// negative date, a wrong type) dates NOTHING for its group - an undated name - and never fails the
+/// others, so one crafted value cannot freeze the whole copy (the command used to refuse the entire call).
+#[cfg_attr(not(any(mobile, test)), allow(dead_code))]
+pub(crate) fn standings_from_json(
+    raw: &BTreeMap<String, serde_json::Value>,
+) -> BTreeMap<String, NameStanding> {
+    let mut out = BTreeMap::new();
+    for (id, value) in raw {
+        match NameStanding::from_json(value) {
+            Some(standing) => {
+                out.insert(id.clone(), standing);
+            }
+            None => log::warn!(
+                // log-safe: a group-id prefix only.
+                "[GROUP_NAME_MIRROR] an unreadable standing for group {} - the name is held undated",
+                id.get(..8).unwrap_or(id)
+            ),
+        }
+    }
+    out
+}
+
+/// True for what the app never shows as a name: a uuid, a 40+ hex id, a `channel_` id (`isRawId`,
+/// `rawId.ts`).
+fn is_raw_id(value: &str) -> bool {
+    let v = value.trim();
+    let uuid = v.len() == 36
+        && v.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    let hex = v.len() >= 40 && v.chars().all(|c| c.is_ascii_hexdigit());
+    uuid || hex || v.starts_with("channel_")
+}
+
 /// Does the name `next` (standing `next_standing`) supersede the name `held` (standing
 /// `held_standing`, `None` when undated)? THE APP'S RULE, `groupNameSupersedes`: any dated statement
 /// beats an undated name; a rename beats an answer beats a plain statement whatever the dates; within a
@@ -140,6 +180,9 @@ pub(crate) enum NameRefusal {
     NoSignedTime,
     ServerTimeOutOfBound,
     UnboundedRenameTime,
+    /// The name is a raw id or the group's own id: a placeholder, never a name (the filter
+    /// `heldGroupNames` applies to the set the app restates).
+    PlaceholderName,
 }
 
 impl NameRefusal {
@@ -152,6 +195,7 @@ impl NameRefusal {
             NameRefusal::NoSignedTime => "no-signed-time",
             NameRefusal::ServerTimeOutOfBound => "server-time-out-of-bound",
             NameRefusal::UnboundedRenameTime => "unbounded-rename-time",
+            NameRefusal::PlaceholderName => "placeholder-name",
         }
     }
 }
@@ -218,7 +262,11 @@ pub(crate) fn read_name_statement(
         let at = data
             .get("renameAt")
             .and_then(serde_json::Value::as_f64)
-            .filter(|a| a.is_finite() && *a > 0.0 && (*a as i64) <= server_at_ms)
+            // A whole millisecond count, as the app reads it (`positiveNumber`, `groupName.ts`): a
+            // fraction dates nothing, and the standing it would write is an integer.
+            .filter(|a| {
+                a.is_finite() && a.fract() == 0.0 && *a > 0.0 && (*a as i64) <= server_at_ms
+            })
             .ok_or(NameRefusal::UnboundedRenameTime)?;
         Some(at as i64)
     } else {
@@ -242,18 +290,20 @@ pub(crate) struct HeldSet {
 }
 
 impl HeldSet {
-    /// Keeps at most [`GROUP_NAMES_MAX`] groups, the last keys going first - deterministic.
-    fn enforce_cap(&mut self) {
+    /// Keeps at most [`GROUP_NAMES_MAX`] groups, the last keys going first - deterministic. Returns
+    /// the ids it dropped, so a caller that just added one can say it was not kept.
+    fn enforce_cap(&mut self) -> Vec<String> {
         if self.names.len() <= GROUP_NAMES_MAX {
-            return;
+            return Vec::new();
         }
         let excess = self.names.len() - GROUP_NAMES_MAX;
         let dropped: Vec<String> = self.names.keys().rev().take(excess).cloned().collect();
-        for id in dropped {
-            self.names.remove(&id);
-            self.standings.remove(&id);
+        for id in &dropped {
+            self.names.remove(id);
+            self.standings.remove(id);
         }
         log::warn!("[GROUP_NAME_MIRROR] over {GROUP_NAMES_MAX} groups - {excess} dropped");
+        dropped
     }
 
     /// The sealed inner document: `groups` always, `standing` only for a dated name.
@@ -319,7 +369,7 @@ fn write_set(dir: &Path, owner: &str, key: &CacheKey, set: &HeldSet) -> Result<(
     );
     let root = serde_json::json!({ "userId": owner, "groups": STANDARD.encode(sealed) });
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{GROUP_NAMES_FILE}.tmp"));
+    let tmp = dir.join(GROUP_NAMES_TMP_FILE);
     std::fs::write(&tmp, root.to_string())
         .and_then(|()| std::fs::rename(&tmp, dir.join(GROUP_NAMES_FILE)))
         .map_err(|e| format!("write {GROUP_NAMES_FILE}: {e}"))
@@ -394,7 +444,7 @@ pub(crate) fn replace_group_names(
             kept_newer += 1;
         }
     }
-    kept.enforce_cap();
+    let _ = kept.enforce_cap();
     let count = kept.names.len();
     write_set(dir, &owner, key, &kept)?;
     log::debug!(
@@ -414,6 +464,11 @@ pub(crate) enum NameLesson {
     NotNewer,
     /// The frame is not a name statement the app would take.
     Refused(NameRefusal),
+    /// The push declared the conversation a DM: its name is the peer's, never the members' to state
+    /// (`withDatedGroupName`'s `not-a-group`).
+    NotAGroup,
+    /// The copy is full and the new group's entry was among those dropped.
+    OverCap,
     /// The offered frame is not a name statement at all (another event): nothing to learn.
     NoStatement,
     /// The statement JSON the caller handed over could not be read - a fault.
@@ -436,6 +491,8 @@ impl NameLesson {
             NameLesson::Taken => "learned".to_string(),
             NameLesson::NotNewer => "not-newer".to_string(),
             NameLesson::Refused(cause) => format!("refused-{}", cause.token()),
+            NameLesson::NotAGroup => "not-a-group".to_string(),
+            NameLesson::OverCap => "over-cap".to_string(),
             NameLesson::NoStatement => "no-statement".to_string(),
             NameLesson::Unreadable => "statement-unreadable".to_string(),
             NameLesson::Skipped(absent) => format!("skipped-{}", absent.token()),
@@ -446,7 +503,9 @@ impl NameLesson {
 
 /// Teaches the copy the name a push decrypt just read: `statement_json` is
 /// `proto_fields::name_statement_of`'s answer for the decrypted frame, `server_at_ms` the push's
-/// `createdAt` (the server's acceptance of the frame). It is taken ONLY when the app would take it:
+/// `createdAt` (the server's acceptance of the frame), `is_group` the kind the push DECLARED
+/// (`isGroup`): `Some(false)` is a DM and is refused (`NotAGroup`), `None` (the server could not
+/// read the row) learns, as the app does for a conversation it holds no type for. It is taken ONLY when the app would take it:
 /// [`read_name_statement`] then [`name_supersedes`] against what `{dir}/group_names.json` holds for
 /// `group_id`, all under the lock every writer takes.
 ///
@@ -464,9 +523,10 @@ pub(crate) fn learn_group_name(
     group_id: &str,
     statement_json: &str,
     server_at_ms: i64,
+    is_group: Option<bool>,
 ) -> NameLesson {
     log::debug!(
-        "[GROUP_NAME_MIRROR] learn_group_name: group={} serverAt={server_at_ms}",
+        "[GROUP_NAME_MIRROR] learn_group_name: group={} serverAt={server_at_ms} isGroup={is_group:?}",
         group_id.get(..8).unwrap_or(group_id)
     );
     let Ok(statement) = serde_json::from_str::<serde_json::Value>(statement_json) else {
@@ -485,8 +545,20 @@ pub(crate) fn learn_group_name(
             return NameLesson::Refused(cause);
         }
     };
+    if is_group == Some(false) {
+        // A DM peer holds the same MLS group's keys and may send a rename frame, but the DM's title
+        // is the peer's name: the push said so, and that is not for the frame to override.
+        log::warn!(
+            "[GROUP_NAME_MIRROR] a name statement in a conversation declared a DM - refused"
+        );
+        return NameLesson::NotAGroup;
+    }
     let viewer = viewer.trim().to_lowercase();
     let group_id = group_id.trim();
+    if dated.name == group_id || is_raw_id(&dated.name) {
+        log::warn!("[GROUP_NAME_MIRROR] the statement names the group by an id - refused");
+        return NameLesson::Refused(NameRefusal::PlaceholderName);
+    }
     let Some(key) = key else {
         log::warn!("[GROUP_NAME_MIRROR] no native cache key - the name is not learned");
         return NameLesson::Skipped(GroupNameAbsent::NoKey);
@@ -524,8 +596,14 @@ pub(crate) fn learn_group_name(
     }
     set.names.insert(group_id.to_string(), name);
     set.standings.insert(group_id.to_string(), dated.standing);
-    set.enforce_cap();
+    let dropped = set.enforce_cap();
     match write_set(dir, &viewer, key, &set) {
+        Ok(()) if dropped.iter().any(|id| id == group_id) => {
+            log::warn!(
+                "[GROUP_NAME_MIRROR] the copy is full - the learned name was among those dropped"
+            );
+            NameLesson::OverCap
+        }
         Ok(()) => {
             log::info!("[GROUP_NAME_MIRROR] the copy learned a name from a push");
             NameLesson::Taken
@@ -556,6 +634,12 @@ pub(crate) fn remove_group_names_of(dir: &Path, owner: &str) -> Result<bool, Str
         return Ok(false);
     }
     std::fs::remove_file(&path).map_err(|e| format!("remove {GROUP_NAMES_FILE}: {e}"))?;
+    // A write the process died in the middle of leaves its scratch file, holding the same names.
+    match std::fs::remove_file(dir.join(GROUP_NAMES_TMP_FILE)) {
+        Ok(()) => log::info!("[GROUP_NAME_MIRROR] a leftover {GROUP_NAMES_TMP_FILE} removed"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("remove {GROUP_NAMES_TMP_FILE}: {e}")),
+    }
     log::info!("[GROUP_NAME_MIRROR] {GROUP_NAMES_FILE} of the account removed");
     Ok(true)
 }
@@ -699,7 +783,7 @@ pub(crate) async fn store_group_names(
     app: tauri::AppHandle,
     user_id: String,
     names: BTreeMap<String, String>,
-    standings: Option<BTreeMap<String, NameStanding>>,
+    standings: Option<BTreeMap<String, serde_json::Value>>,
 ) -> Result<GroupNamesStored, String> {
     log::debug!(
         // log-safe: two counts of groups.
@@ -718,7 +802,7 @@ pub(crate) async fn store_group_names(
             // (`0xdead10cc`, `app_group::BackgroundTime`).
             #[cfg(target_os = "ios")]
             let _background = crate::app_group::BackgroundTime::begin(c"canari-group-names");
-            let standings = standings.unwrap_or_default();
+            let standings = standings_from_json(&standings.unwrap_or_default());
             let mut held = 0;
             for dir in mirror_dirs(&app)? {
                 held = replace_group_names(&dir, &user_id, &key, &names, &standings)?;
@@ -903,6 +987,26 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A learn with no declared kind: the case the server leaves when it could not read the row.
+    fn learn(
+        dir: &Path,
+        viewer: &str,
+        key: Option<&CacheKey>,
+        group_id: &str,
+        statement_json: &str,
+        server_at_ms: i64,
+    ) -> NameLesson {
+        learn_group_name(
+            dir,
+            viewer,
+            key,
+            group_id,
+            statement_json,
+            server_at_ms,
+            None,
+        )
+    }
+
     const DAY: i64 = 86_400_000;
     const T0: i64 = 1_700_000_000_000;
 
@@ -974,9 +1078,9 @@ mod tests {
         assert!(!name_supersedes("a", &rename_t1, "a", Some(&rename_t1)));
         // U+FF5E (BMP) is BELOW U+1F600 in code points but ABOVE its surrogate pair in UTF-16.
         assert!(name_supersedes(
-            "{FF5E}",
+            "\u{FF5E}",
             &rename_t1,
-            "{1F600}",
+            "\u{1F600}",
             Some(&rename_t1)
         ));
     }
@@ -1011,6 +1115,30 @@ mod tests {
                 "{}",
                 case["why"]
             );
+        }
+    }
+
+    /// What a frame says, held to the shared contract's `readings` (the app's TypeScript reads the same).
+    #[test]
+    fn a_frame_is_read_as_the_shared_contract_readings_say() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../libs/contracts/group-name-order.cases.json"
+        ))
+        .unwrap();
+        let list = cases["readings"].as_array().unwrap();
+        assert!(!list.is_empty());
+        for case in list {
+            let statement = serde_json::json!({
+                "event": case["event"],
+                "data": case["data"].to_string(),
+                "sentAt": case["sentAt"],
+            });
+            let got = match read_name_statement(&statement, case["serverAt"].as_i64().unwrap()) {
+                Ok(Some(_)) => "kept".to_string(),
+                Ok(None) => "none".to_string(),
+                Err(cause) => cause.token().to_string(),
+            };
+            assert_eq!(got, case["outcome"].as_str().unwrap(), "{}", case["why"]);
         }
     }
 
@@ -1093,7 +1221,7 @@ mod tests {
     fn a_closed_app_learns_a_name_it_never_held() {
         let dir = temp_dir("learn-new");
         assert_eq!(
-            learn_group_name(&dir, OWNER, Some(&KEY), "g1", &rename("Les ROOTz", T0), T0),
+            learn(&dir, OWNER, Some(&KEY), "g1", &rename("Les ROOTz", T0), T0),
             NameLesson::Taken
         );
         assert_eq!(
@@ -1117,7 +1245,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            learn_group_name(
+            learn(
                 &dir,
                 OWNER,
                 Some(&KEY),
@@ -1133,7 +1261,7 @@ mod tests {
         );
         // A rename dated before the held one is a late, replayed frame: ignored.
         assert_eq!(
-            learn_group_name(
+            learn(
                 &dir,
                 OWNER,
                 Some(&KEY),
@@ -1158,9 +1286,9 @@ mod tests {
     #[test]
     fn a_silent_statement_never_overrides_a_held_rename() {
         let dir = temp_dir("learn-rank");
-        learn_group_name(&dir, OWNER, Some(&KEY), "g1", &rename("Renamed", T0), T0);
+        learn(&dir, OWNER, Some(&KEY), "g1", &rename("Renamed", T0), T0);
         assert_eq!(
-            learn_group_name(
+            learn(
                 &dir,
                 OWNER,
                 Some(&KEY),
@@ -1182,7 +1310,7 @@ mod tests {
     #[test]
     fn a_stale_restatement_does_not_undo_a_learned_rename() {
         let dir = temp_dir("restate-keeps");
-        learn_group_name(
+        learn(
             &dir,
             OWNER,
             Some(&KEY),
@@ -1228,16 +1356,16 @@ mod tests {
     fn learning_leaves_the_copy_alone_when_it_cannot_be_read_or_the_frame_is_bad() {
         let dir = temp_dir("learn-skip");
         assert_eq!(
-            learn_group_name(&dir, OWNER, None, "g1", &rename("A", T0), T0),
+            learn(&dir, OWNER, None, "g1", &rename("A", T0), T0),
             NameLesson::Skipped(GroupNameAbsent::NoKey)
         );
         assert!(!dir.join(GROUP_NAMES_FILE).exists());
         assert_eq!(
-            learn_group_name(&dir, OWNER, Some(&KEY), "g1", "{not json", T0),
+            learn(&dir, OWNER, Some(&KEY), "g1", "{not json", T0),
             NameLesson::Unreadable
         );
         assert_eq!(
-            learn_group_name(
+            learn(
                 &dir,
                 OWNER,
                 Some(&KEY),
@@ -1248,7 +1376,7 @@ mod tests {
             NameLesson::Refused(NameRefusal::ServerTimeOutOfBound)
         );
         assert_eq!(
-            learn_group_name(
+            learn(
                 &dir,
                 OWNER,
                 Some(&KEY),
@@ -1265,7 +1393,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            learn_group_name(&dir, OWNER, Some(&KEY), "g1", &rename("A", T0), T0),
+            learn(&dir, OWNER, Some(&KEY), "g1", &rename("A", T0), T0),
             NameLesson::Skipped(GroupNameAbsent::Unreadable)
         );
         assert!(
@@ -1277,7 +1405,7 @@ mod tests {
         // Another account's copy is replaced, not merged.
         replace(&dir, "other", &KEY, &names(&[("g9", "Theirs")])).unwrap();
         assert_eq!(
-            learn_group_name(&dir, OWNER, Some(&KEY), "g1", &rename("Mine", T0), T0),
+            learn(&dir, OWNER, Some(&KEY), "g1", &rename("Mine", T0), T0),
             NameLesson::Taken
         );
         assert_eq!(
@@ -1297,7 +1425,7 @@ mod tests {
             std::thread::spawn(move || {
                 for i in 0..40 {
                     let at = T0 + 1000 * (i + 1);
-                    learn_group_name(
+                    learn(
                         &dir,
                         OWNER,
                         Some(&KEY),
@@ -1326,6 +1454,156 @@ mod tests {
             lookup_group_name(&dir, OWNER, Some(&KEY), "g2"),
             Ok("Two".into())
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A DM peer holds the same MLS keys and may send a rename: a push that DECLARED a DM never lets
+    /// it name the conversation (`withDatedGroupName`'s `not-a-group`); an undeclared kind learns.
+    #[test]
+    fn a_conversation_declared_a_dm_never_learns_a_name() {
+        let dir = temp_dir("dm-kind");
+        assert_eq!(
+            learn_group_name(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &rename("Hijack", T0),
+                T0,
+                Some(false)
+            ),
+            NameLesson::NotAGroup
+        );
+        assert!(!dir.join(GROUP_NAMES_FILE).exists());
+        assert_eq!(
+            learn_group_name(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &rename("Ok", T0),
+                T0,
+                Some(true)
+            ),
+            NameLesson::Taken
+        );
+        assert_eq!(
+            learn_group_name(&dir, OWNER, Some(&KEY), "g2", &rename("Ok", T0), T0, None),
+            NameLesson::Taken
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// One crafted fractional standing never freezes the copy: it is read per group, and the group
+    /// it dates is held undated while the others keep their dates.
+    #[test]
+    fn a_fractional_standing_never_breaks_the_restatement() {
+        let raw: BTreeMap<String, serde_json::Value> = serde_json::from_str(
+            r#"{"g1":{"at":1700000000000.5,"statement":false},
+                "g2":{"at":1700000000000,"statement":true,"renameAt":1699999999999.5},
+                "g3":{"at":1700000000000,"statement":false},
+                "g4":"junk"}"#,
+        )
+        .unwrap();
+        let standings = standings_from_json(&raw);
+        assert_eq!(standings.keys().collect::<Vec<_>>(), vec!["g3"]);
+        let dir = temp_dir("fraction");
+        let all = names(&[
+            ("g1", "One"),
+            ("g2", "Two"),
+            ("g3", "Three"),
+            ("g4", "Four"),
+        ]);
+        assert_eq!(
+            replace_group_names(&dir, OWNER, &KEY, &all, &standings),
+            Ok(4)
+        );
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
+            Ok("One".into())
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The app reads a date as a whole millisecond count; so does the native lesson, or one frame
+    /// would be taken here and refused there (the shared contract's `readings`).
+    #[test]
+    fn a_fractional_date_in_a_frame_is_refused_as_the_app_does() {
+        let answer = |rename_at: &str| {
+            serde_json::json!({
+                "event": "groupNamed",
+                "data": format!(r#"{{"name":"N","answers":"m","renameAt":{rename_at}}}"#),
+                "sentAt": T0
+            })
+        };
+        assert_eq!(
+            read_name_statement(&answer("1700000000000.5"), T0),
+            Err(NameRefusal::UnboundedRenameTime)
+        );
+        assert!(read_name_statement(&answer("1700000000000"), T0)
+            .unwrap()
+            .is_some());
+        let fractional_signed = serde_json::json!({
+            "event": "groupRenamed",
+            "data": r#"{"newName":"N"}"#,
+            "sentAt": 1700000000000.5
+        });
+        assert_eq!(
+            read_name_statement(&fractional_signed, T0),
+            Err(NameRefusal::NoSignedTime)
+        );
+    }
+
+    /// A raw id is a placeholder, never a name, and a name never replaces the copy by an id.
+    #[test]
+    fn an_id_is_never_learned_as_a_name() {
+        let dir = temp_dir("placeholder");
+        for bad in [
+            "g1",
+            "123e4567-e89b-12d3-a456-426614174000",
+            "channel_abc",
+            &"a".repeat(64),
+        ] {
+            assert_eq!(
+                learn(&dir, OWNER, Some(&KEY), "g1", &rename(bad, T0), T0),
+                NameLesson::Refused(NameRefusal::PlaceholderName),
+                "{bad}"
+            );
+        }
+        assert!(!dir.join(GROUP_NAMES_FILE).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A learned name the cap drops is not reported learned.
+    #[test]
+    fn a_name_dropped_by_the_cap_is_not_reported_learned() {
+        let dir = temp_dir("cap");
+        let mut set = HeldSet::default();
+        for i in 0..GROUP_NAMES_MAX {
+            set.names.insert(format!("a{i:05}"), "x".into());
+        }
+        write_set(&dir, OWNER, &KEY, &set).unwrap();
+        // "zz" sorts last, so the cap drops it first.
+        assert_eq!(
+            learn(&dir, OWNER, Some(&KEY), "zz", &rename("N", T0), T0),
+            NameLesson::OverCap
+        );
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, Some(&KEY), "zz"),
+            Err(GroupNameAbsent::NotHeld)
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The scratch file a killed write leaves holds names too: removing the copy removes it.
+    #[test]
+    fn removing_the_copy_removes_its_scratch_file() {
+        let dir = temp_dir("tmp-leftover");
+        replace(&dir, OWNER, &KEY, &names(&[("g1", "Les ROOTz")])).unwrap();
+        std::fs::write(dir.join(GROUP_NAMES_TMP_FILE), "leftover").unwrap();
+        assert_eq!(remove_group_names_of(&dir, OWNER), Ok(true));
+        assert!(!dir.join(GROUP_NAMES_FILE).exists());
+        assert!(!dir.join(GROUP_NAMES_TMP_FILE).exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

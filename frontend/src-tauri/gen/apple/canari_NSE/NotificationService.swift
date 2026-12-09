@@ -1391,15 +1391,17 @@ class NotificationService: UNNotificationServiceExtension {
     // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B), for EVERY group push:
     // the one Rust rule reads the App Group's copy, else a name the push still carries, else the
     // members' first names (owner, 2026-11-17). Android twin: `titleName` in `presentFrame`.
-    // A name statement in the plaintext proves a group whatever the push declared, and the title call
-    // is what LEARNS it into the device's copy (2026-12-09): the held-name shortcut yields to it.
-    let learnsName = !(decrypted?.nameStatementJson ?? "").isEmpty
+    // A name statement in the plaintext is LEARNED into the device's copy by the title call
+    // (2026-12-09), and the held-name shortcut yields to it - BUT NEVER FOR A PUSH THE SERVER DECLARED
+    // A DM (`isGroup == false`): a DM peer holds the same MLS keys and can send a rename frame, and a
+    // DM's title is its peer's. Undeclared (nil) the statement proves a group, as the held name does.
+    let learnsName = isGroup != false && !(decrypted?.nameStatementJson ?? "").isEmpty
     let titleName =
       (kindIsGroup == true || learnsName)
       ? ((learnsName ? nil : heldName) ?? Self.groupTitle(
         groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
         cacheKey: cacheKey,
-        serverAtMs: Self.serverInstantMs(userInfo["createdAt"])) ?? groupName)
+        serverAtMs: Self.serverInstantMs(userInfo["createdAt"]), declaredGroup: isGroup) ?? groupName)
       : groupName
     applyMessageContent(
       content: content, senderName: shownName, groupName: titleName, declaredGroup: kindIsGroup,
@@ -1432,7 +1434,7 @@ class NotificationService: UNNotificationServiceExtension {
     }
     guard
       let raw = canari_native_unnamed_group_title(
-        dir.path, ctx.userId, groupId, "", ctx.locale, cacheKey ?? Self.retrieveNativeCacheKey(), "", 0)
+        dir.path, ctx.userId, groupId, "", ctx.locale, cacheKey ?? Self.retrieveNativeCacheKey(), "", 0, -1)
     else {
       NseLog.log.error("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) ERROR the name call returned nothing")
       return nil
@@ -1466,7 +1468,7 @@ class NotificationService: UNNotificationServiceExtension {
   /// `CanariFirebaseMessagingService.groupTitle`.
   private static func groupTitle(
     groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String,
-    cacheKey: String, serverAtMs: Int64
+    cacheKey: String, serverAtMs: Int64, declaredGroup: Bool?
   ) -> String? {
     var members = ""
     if let decrypted = decrypted {
@@ -1485,18 +1487,19 @@ class NotificationService: UNNotificationServiceExtension {
     guard
       let raw = canari_native_unnamed_group_title(
         dir.path, ctx.userId, groupId, members, ctx.locale, cacheKey,
-        decrypted?.nameStatementJson ?? "", serverAtMs)
+        decrypted?.nameStatementJson ?? "", serverAtMs,
+        declaredGroup == nil ? -1 : (declaredGroup == true ? 1 : 0))
     else {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the title call returned nothing - the generic title")
       return nil
     }
     let json = String(cString: raw)
     canari_free_string(raw)
+    let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
     // The lesson is an outcome token, never a name; `learned` is the one that changes the copy.
     if let lesson = answer["nameLesson"] as? String, !lesson.isEmpty {
       NseLog.log.notice("[CanariNSE] [GROUP_NAME_LEARN] group=\(groupId.prefix(8), privacy: .public) lesson=\(lesson, privacy: .public)") // log-safe: nameLesson is a fixed Rust token, never a name
     }
-    let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
     let label = (answer["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     let nameReason = answer["nameReason"] as? String ?? ""
     if let label = label, answer["source"] as? String == "sealed" {

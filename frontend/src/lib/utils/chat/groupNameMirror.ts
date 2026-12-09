@@ -40,6 +40,9 @@ export function heldGroupNames(
   return names;
 }
 
+const isDateMs = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+
 /** The date a held name carries, by group id (Rust `NameStanding`): the native copy compares it. */
 export type GroupNameStandings = Record<
   string,
@@ -58,11 +61,9 @@ export function heldGroupStandings(
   const held = heldGroupNames(rows);
   const standings: GroupNameStandings = {};
   for (const [id, row] of rows) {
-    if (!(id in held) || row.nameAt === undefined) continue;
-    const answer =
-      row.nameFromStatement === true &&
-      typeof row.nameRenameAt === 'number' &&
-      row.nameRenameAt > 0;
+    // A date that is not a whole positive millisecond count dates nothing (the native copy holds integers).
+    if (!(id in held) || !isDateMs(row.nameAt)) continue;
+    const answer = row.nameFromStatement === true && isDateMs(row.nameRenameAt);
     standings[id] = {
       at: row.nameAt,
       ...(row.nameFromStatement === true ? { statement: true as const } : {}),

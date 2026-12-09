@@ -11,10 +11,10 @@ native push decrypt path writes the copy when the plaintext it already decrypted
 
 **What remains (this entry stays open until it is read and closed):**
 
-- **Android decrypts only VISIBLE frames**, so a silent `groupNamed` statement (a group created or
-  answered while the app is closed) is not learned there; only a visible `groupRenamed` is. iOS
-  decrypts both. Follow-up: the Android silent path decrypts for the name only (no state advance is
-  new: the decrypt already runs), then writes the copy.
+- **No platform learns the silent `groupNamed`** (a group created or answered while the app is closed):
+  its decrypt answer is `ok: false`, and all three native parsers drop such an answer before reading
+  `nameStatement`. Only a visible `groupRenamed` is learned. Follow-up: read `nameStatement` on the
+  `ok: false` branch of each native, then learn (no state advance is new: the decrypt already runs).
 - **Reading owed on both bench phones** (the Mi 9T and the iPhone): kill the app, rename a group from
   another account, see the banner carry the NEW name; the logs say `[GROUP_NAME_LEARN] learned`.
   Swift, Objective-C and Kotlin compile only on the release runner (not built locally).

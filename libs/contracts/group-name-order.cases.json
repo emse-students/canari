@@ -10,7 +10,11 @@
     "whatever the dates; within a rank the later date wins; a tie goes to the larger name, compared as",
     "UTF-16 code units. A standing is {at, statement, renameAt}: `statement` false is a rename.",
     "The two must agree or a device that learned a name from a push and one that learned it in the",
-    "app would disagree on which name the group has. A case added here fails in both at once."
+    "app would disagree on which name the group has. A case added here fails in both at once.",
+    "",
+    "`readings` are the same for what a frame says: a time is a positive whole number of milliseconds",
+    "on both sides (a fraction dates nothing), the server time is within a day of the signed sentAt,",
+    "and an answer carries a rename date no later than its own server time."
   ],
   "cases": [
     { "why": "a dated name beats an undated one", "next": { "name": "A", "standing": { "at": 5, "statement": true } }, "held": { "name": "B", "standing": null }, "supersedes": true },
@@ -25,5 +29,15 @@
     { "why": "a tie never goes to the smaller name", "next": { "name": "a", "standing": { "at": 5, "statement": false } }, "held": { "name": "b", "standing": { "at": 5, "statement": false } }, "supersedes": false },
     { "why": "the same name at the same date supersedes nothing", "next": { "name": "a", "standing": { "at": 5, "statement": false } }, "held": { "name": "a", "standing": { "at": 5, "statement": false } }, "supersedes": false },
     { "why": "names tie-break by UTF-16 code units, not code points", "next": { "name": "～", "standing": { "at": 5, "statement": false } }, "held": { "name": "😀", "standing": { "at": 5, "statement": false } }, "supersedes": true }
+  ],
+  "readings": [
+    {"why":"a rename inside the window is kept","event":"groupRenamed","data":{"newName":"N"},"sentAt":1700000000000,"serverAt":1700000000000,"outcome":"kept"},
+    {"why":"a rename stamped more than a day from its signed time is refused","event":"groupRenamed","data":{"newName":"N"},"sentAt":1700000000000,"serverAt":1700090000000,"outcome":"server-time-out-of-bound"},
+    {"why":"a fractional signed time is no signed time (one rule: whole milliseconds)","event":"groupRenamed","data":{"newName":"N"},"sentAt":1700000000000.5,"serverAt":1700000000000,"outcome":"no-signed-time"},
+    {"why":"an empty name is refused","event":"groupRenamed","data":{"newName":"  "},"sentAt":1700000000000,"serverAt":1700000000000,"outcome":"empty-name"},
+    {"why":"an answer dated by a rename no later than itself is kept","event":"groupNamed","data":{"name":"N","answers":"m","renameAt":1700000000000},"sentAt":1700000000000,"serverAt":1700000000000,"outcome":"kept"},
+    {"why":"an answer dated after its own server time is refused","event":"groupNamed","data":{"name":"N","answers":"m","renameAt":1700000000001},"sentAt":1700000000000,"serverAt":1700000000000,"outcome":"unbounded-rename-time"},
+    {"why":"an answer dated by a fractional rename time is refused, never rounded","event":"groupNamed","data":{"name":"N","answers":"m","renameAt":1699999999999.5},"sentAt":1700000000000,"serverAt":1700000000000,"outcome":"unbounded-rename-time"},
+    {"why":"a plain statement carries no rename date and is kept","event":"groupNamed","data":{"name":"N"},"sentAt":1700000000000,"serverAt":1700000000000,"outcome":"kept"}
   ]
 }

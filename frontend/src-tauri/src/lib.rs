@@ -570,6 +570,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
     cache_key_b64: jni::objects::JString<'a>,
     name_statement_json: jni::objects::JString<'a>,
     server_at_ms: jni::sys::jlong,
+    declared_kind: jni::sys::jint,
 ) -> jni::objects::JString<'a> {
     let unreadable = r#"{"label":null,"reason":"jni-arguments"}"#;
     let answer = (|| -> Option<String> {
@@ -591,6 +592,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
                 key.as_ref(),
                 &statement,
                 server_at_ms,
+                mobile::unnamed_group_label::declared_kind(declared_kind),
             )
             .to_string(),
         )

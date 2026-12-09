@@ -93,11 +93,13 @@ char *canari_native_seal_cache_line(const char *cache_key_b64, const char *line)
 /// (the install's native cache key; "" reads nothing).
 /// name_statement_json is the decrypt answer's `nameStatement` object ("" none) and server_at_ms the push's
 /// server time: the sealed copy learns that name FIRST, by the app's own order, and the answer says what
-/// happened in `nameLesson`. Caller frees with canari_free_string.
+/// happened in `nameLesson`. declared_kind is the kind the push declared: 1 group, 0 DM (never learned:
+/// a DM's title is its peer's), -1 nothing. Caller frees with canari_free_string.
 char *canari_native_unnamed_group_title(const char *data_dir, const char *user_id,
                                         const char *group_id, const char *members_json,
                                         const char *locale, const char *cache_key_b64,
-                                        const char *name_statement_json, int64_t server_at_ms);
+                                        const char *name_statement_json, int64_t server_at_ms,
+                                        int32_t declared_kind);
 
 unsigned char *canari_native_decrypt_media(
     const char *key_b64,
