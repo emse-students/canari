@@ -121,7 +121,7 @@ export interface AdminPersonRow {
 }
 
 /** One page of the people list and the cursor of the next (`null` on the last). */
-export interface AdminPeoplePage {
+interface AdminPeoplePage {
   rows: AdminPersonRow[];
   next: string | null;
 }
@@ -164,13 +164,13 @@ export async function fetchAdminPeopleSummary(): Promise<AdminPeopleSummary> {
   return (await res.json()) as AdminPeopleSummary;
 }
 
-export interface PersonName {
+interface PersonName {
   id: string;
   displayName: string | null;
 }
 
 /** The names read, and whether the read failed (the caller then says so rather than guessing). */
-export interface PersonNamesResult {
+interface PersonNamesResult {
   names: PersonName[];
   failed: boolean;
 }

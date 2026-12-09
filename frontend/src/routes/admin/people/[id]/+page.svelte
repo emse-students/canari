@@ -124,8 +124,8 @@
   /** The fields of a history row, as the words a person reads, in the order the server names them. */
   function fieldsText(fields: string[]): string {
     const label: Record<string, () => string> = {
-      firstName: m.admin_person_field_firstName,
-      lastName: m.admin_person_field_lastName,
+      firstName: m.admin_person_field_first_name,
+      lastName: m.admin_person_field_last_name,
       campus: m.admin_person_field_campus,
       cursus: m.admin_person_field_cursus,
       posts: m.admin_person_field_posts,
