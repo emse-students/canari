@@ -39,6 +39,7 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
+
 7. **The `1.10.0` stable waits until everything in flight is ready**, the Menu and navigation redesign
    and the association settings reorganisation included, even if it slips one or two days.
 8. **The fix for a notification tap that opens the tab but not the conversation (app backgrounded)
