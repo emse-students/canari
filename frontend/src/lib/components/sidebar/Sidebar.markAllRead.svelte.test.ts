@@ -97,7 +97,12 @@ describe('Communautes: Tout marquer comme lu', () => {
     new SvelteMap<string, Conversation>([
       [
         'channel-a1',
-        { id: 'channel-a1', name: 'channel-a1', messages: [], unreadCount: unread } as Conversation,
+        {
+          id: 'channel-a1',
+          name: 'channel-a1',
+          messages: [],
+          unreadCount: unread,
+        } as unknown as Conversation,
       ],
     ]);
 
