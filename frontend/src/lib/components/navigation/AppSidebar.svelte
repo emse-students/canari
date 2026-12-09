@@ -4,7 +4,7 @@
   import { afterNavigate } from '$app/navigation';
   import { preloadRouteOnView } from '$lib/actions/preloadRouteOnView';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
-  import { APP_PLACES, resolveActivePlaceId, shownPlaces } from '$lib/navigation/places';
+  import { desktopNavPlaces, resolveActivePlaceId } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
@@ -49,7 +49,7 @@
 
   // The Mail place is drawn while its gate is open (D10, D12), like the bottom bar's tab.
   watchMailTab();
-  const sidebarPlaces = $derived(shownPlaces(APP_PLACES, { mail: mailTabVisible() }));
+  const sidebarPlaces = $derived(desktopNavPlaces({ mail: mailTabVisible() }));
 </script>
 
 <!-- Dimmed backdrop shown when the sidebar is expanded (smooth transition). -->

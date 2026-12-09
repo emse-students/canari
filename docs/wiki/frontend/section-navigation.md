@@ -179,3 +179,23 @@ nothing there), and the OS badge still counts all unread.
 ## One navigation bar under the admin layout (2026-12-08)
 
 Owner report: opening a person in the admin showed several stacked bars. Measured from source (not read live on dev: the harness seat was not reachable from this session): the app shell header, then the admin layout's `Breadcrumb` (`routes/admin/+layout.svelte`, from `adminTrail`), then `PageHeader`'s own back link to `/admin/people` (`people/[id]/+page.svelte` passed `backHref`), then an `h1` with the name, then `ProfileHeader`'s second `h1` with the same name, then a "Profile" `h2`. THE RULE: the layout's breadcrumb is the ONLY navigation bar of an admin page, so no `PageHeader` under `routes/admin` passes `backHref` or `crumbs`. It is enforced by `lib/admin/adminNavOwnership.test.ts`, which scans every admin `.svelte` and fails on one (an explicit guard, not a silent override inside `PageHeader`, which would swallow a caller's own prop). The person page uses `ProfileHeader` as its only header, then the rights section; `page.person.svelte.test.ts` asserts one `h1` (the name), no profile heading and no back link. Other admin pages: none passed `backHref` or `crumbs` (only the person page did). `admin/database` draws its own `h1` with an icon instead of `PageHeader` (a heading inconsistency, not a bar, untouched); `admin/carte/[id]` is a full-screen editor with its own single top bar covering the layout, by design. Owed: a look on both viewports on dev once pre-released.
+
+## The Menu and the desktop rail (owner, 2026-12-09)
+
+A reorganisation of the place list the owner decided, on a closed chantier: nothing else is reopened.
+**The desktop rail** is the phone's places plus Notifications and Agenda: Feed, Communities, Chats, Mail
+(gated), Notifications, Agenda, then the Menu, with Settings pinned at the bottom. Forms, Bookings and
+Shop leave the rail and live in the Menu, as on a phone. ONE registry, `places.ts`: each place carries a
+`desktopNav` flag beside `mobileNav`, and `desktopNavPlaces(gates)` is what `AppSidebar` draws.
+**"Tableau de bord" is now "Menu"** (fr and en: `nav_dashboard_label`, the tab name, the page title).
+The route stays `/dashboard` (a rename would need a redirect for every saved link and notification
+target; the label is the only user-visible name). `admin_dashboard_link` and `bookings_dashboard_title`
+are other dashboards and keep their name. **The Menu page** (`dashboardSections.ts`): identity row, then
+two headed GRID groups, **Vie du campus** (Agenda, Associations, Listes, Institutions, Annuaire) and
+**Services** (Boutique, Formulaires, Reservations, Jeux), `SectionGrid.svelte` (icon above a label, 3
+columns on a phone, 4 from `sm`, 5 from `lg`, the card radius and tokens). Notifications is no longer an
+entry (the bell is it; the Menu page no longer loads `postNotifStore`). The managed groups ("Ce que je
+gere"), Administration, Documents and Compte keep their rows and probe gating: the managed rows stay
+ROWS because they carry an organisation's name and role, which a tile cannot hold. Tested in
+`bottomNavNames.test.ts` (desktop set and order, mobile set unchanged), `dashboardSections.test.ts` and
+`routes/dashboard/page.svelte.test.ts`. Owed: a look at the web rail and at the phone tab bar and Menu grid.

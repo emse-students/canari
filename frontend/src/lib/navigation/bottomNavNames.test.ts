@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import {
   APP_PLACES,
+  desktopNavPlaces,
   mobileNavPlaces,
   resolveActivePlaceId,
   shownPlaces,
@@ -71,8 +72,31 @@ describe('every tab the bottom bar draws has a name it does not show', () => {
 
   it('the name is the FULL one now that no cell has to hold it', () => {
     expect(asLocale('fr', () => APP_PLACES.find((p) => p.id === 'dashboard')!.label())).toBe(
-      'Tableau de bord'
+      'Menu'
     );
+    expect(asLocale('en', () => APP_PLACES.find((p) => p.id === 'dashboard')!.label())).toBe(
+      'Menu'
+    );
+  });
+
+  it('the desktop rail is the phone places, Notifications, Agenda, then the Menu (owner, 2026-12-09)', () => {
+    expect(desktopNavPlaces({ mail: false }).map((p) => p.id)).toEqual([
+      'posts',
+      'communities',
+      'chat',
+      'notifications',
+      'calendar',
+      'dashboard',
+    ]);
+    expect(desktopNavPlaces({ mail: true }).map((p) => p.id)).toEqual([
+      'posts',
+      'communities',
+      'chat',
+      'mail',
+      'notifications',
+      'calendar',
+      'dashboard',
+    ]);
   });
 
   it('every place has a name, drawn here or not', () => {

@@ -21,6 +21,11 @@ export interface AppPlace {
   /** Whether this place appears in the mobile bottom navigation bar. */
   mobileNav: boolean;
   /**
+   * Whether this place appears in the desktop left rail (owner, 2026-12-09): the phone's places plus
+   * Notifications and Agenda, then the Menu. Forms, Bookings and Shop live in the Menu only.
+   */
+  desktopNav: boolean;
+  /**
    * A place shown only while its gate is open - the Mail tab (`mail`: the server's switch is on and
    * the account is eligible, `mail/mailClient.svelte.ts`). A gated place is in no static list below;
    * the bars ask {@link shownPlaces} with the gates' current answers.
@@ -34,10 +39,10 @@ type PlaceGate = 'mail';
 /** The answer of every gate, as the bars read it at render time. */
 export type PlaceGates = Readonly<Record<PlaceGate, boolean>>;
 
-// Mobile order: Feed | Communities | Chats | (Mail) | Dashboard - the ones with `mobileNav`, Mail only
+// Mobile order: Feed | Communities | Chats | (Mail) | Menu - the ones with `mobileNav`, Mail only
 // while its gate is open (D10). The bar draws
 // NO text (see `BottomNav.svelte`), so `label` is what its `sr-only` name reads; the desktop
-// sidebar shows all places and draws `label` visibly (mobileNav ignored).
+// sidebar shows the `desktopNav` places and draws `label` visibly (mobileNav ignored).
 export const APP_PLACES: AppPlace[] = [
   {
     id: 'posts',
@@ -46,6 +51,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'newspaper',
     href: '/posts',
     mobileNav: true,
+    desktopNav: true,
   },
   {
     id: 'communities',
@@ -54,6 +60,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'users',
     href: '/communities',
     mobileNav: true,
+    desktopNav: true,
   },
   {
     id: 'chat',
@@ -62,6 +69,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'message-circle',
     href: '/chat',
     mobileNav: true,
+    desktopNav: true,
   },
   {
     id: 'mail',
@@ -70,6 +78,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'mail',
     href: '/mail',
     mobileNav: true,
+    desktopNav: true,
     gate: 'mail',
   },
   {
@@ -79,6 +88,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'bell',
     href: '/notifications',
     mobileNav: false,
+    desktopNav: true,
   },
   {
     id: 'calendar',
@@ -87,6 +97,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'calendar',
     href: '/calendar',
     mobileNav: false,
+    desktopNav: true,
   },
   {
     id: 'forms',
@@ -95,6 +106,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'clipboard-list',
     href: '/forms',
     mobileNav: false,
+    desktopNav: false,
   },
   {
     id: 'bookings',
@@ -103,6 +115,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'calendar-clock',
     href: '/bookings',
     mobileNav: false,
+    desktopNav: false,
   },
   {
     id: 'shop',
@@ -111,6 +124,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'shopping-bag',
     href: '/shop',
     mobileNav: false,
+    desktopNav: false,
   },
   {
     id: 'dashboard',
@@ -119,6 +133,7 @@ export const APP_PLACES: AppPlace[] = [
     icon: 'layout-dashboard',
     href: '/dashboard',
     mobileNav: true,
+    desktopNav: true,
   },
 ];
 
@@ -133,6 +148,17 @@ export const MOBILE_NAV_PLACES: AppPlace[] = APP_PLACES.filter((p) => p.mobileNa
 /** `places` without the gated ones whose gate is shut. Pure: the caller reads the gates. */
 export function shownPlaces(places: readonly AppPlace[], gates: PlaceGates): AppPlace[] {
   return places.filter((p) => !p.gate || gates[p.gate]);
+}
+
+/**
+ * The desktop left rail's places, in order, with the gates' answers (owner, 2026-12-09): Feed,
+ * Communities, Chats, Mail (gated), Notifications, Agenda, then the Menu. What `AppSidebar` draws.
+ */
+export function desktopNavPlaces(gates: PlaceGates): AppPlace[] {
+  return shownPlaces(
+    APP_PLACES.filter((p) => p.desktopNav),
+    gates
+  );
 }
 
 /**
