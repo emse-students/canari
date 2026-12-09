@@ -969,6 +969,20 @@ is read by a person. Three additions make that read cheap and the lazy script co
   separation), the shortest gap (a program at 70 ms is inside the human range) and the spread of the gaps (p95/p5,
   partial).
 
+**The profile** (`minesweeper.profile.ts`, `MinesweeperProfile.svelte`, `/games/profile/<scoreId>`, owner, 2026-12-09:
+"pouvoir voir les distributions d'une partie par rapport a d'autres joueurs"). A global admin opens, from a row of the
+Games ranking, the rhythm of one game against the same player's other games and everybody else's: the gaps between its
+moves as a histogram on one shared log axis (20 ms to a minute, 48 bins, shares so sets of different sizes overlay), the
+Kolmogorov-Smirnov distance to each reference, and a table of features (median and 95th percentile gap, share of long
+pauses, share of fast gaps, peak rate over 30 s, `travelRho`, `gapTail`) with the 5th, 50th and 95th percentile of the other
+players' games and the RANK of this game among them (an extreme, 2% or less and 98% or more, is marked).
+`GET /minesweeper/scores/:id/profile` is global-admin only and unpacks every stored replay, so it is an occasional read, never a
+page members load. The distance is read against what hands measured (448 wins, 15 players): 0.32 or less for 95% of the
+games against the other players, 0.18 or less against the player's own others; the textbook p-value is NOT used because the
+gaps of a game are not independent and each player has a signature (96% of honest games fail it). A lead for review, never a
+verdict: a forger who draws delays from a human distribution passes, and a very regular player can stand out. What it does
+not show yet: the order in which the cells were chosen (the nearest-first share), which needs the engine's replay.
+
 **The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
 `declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,
 20 KB for a typical game and 40 KB for a long one, and a filter in front of the service answered 403 to those

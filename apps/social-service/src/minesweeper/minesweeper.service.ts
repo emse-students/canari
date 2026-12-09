@@ -21,6 +21,19 @@ import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { packMoves, unpackMoves } from './movePacking';
 import {
+  PROFILE_MIN_MOVES,
+  gameFeatures,
+  gapsOf,
+  histogramCounts,
+  ksDistance,
+  profileEdges,
+  rankAmong,
+  shares,
+  spreadOf,
+  thinned,
+  type GameFeatures,
+} from './minesweeper.profile';
+import {
   cheatVerdict,
   createCheatWatch,
   leapFault,
@@ -895,6 +908,146 @@ export class MinesweeperService {
       `minesweeper score removed id=${scoreId} user=${score.userId} ms=${score.durationMs} by=${adminId}`
     );
     return { removed: true, userId: score.userId, durationMs: score.durationMs };
+  }
+
+  /**
+   * THE PROFILE OF ONE GAME AGAINST THE OTHERS (global admin, owner 2026-12-09): the gaps between its moves as a
+   * histogram on a log axis shared with two references - the same player's other games and everybody else's - the
+   * features of its rhythm with where each stands among the others' games, and the Kolmogorov-Smirnov distance to
+   * each reference. EVIDENCE a moderator reads next to the replay, never a verdict (`minesweeper.profile.ts`). It
+   * unpacks every stored replay, so it is an admin's occasional read, not a page every member loads. 404 for a score
+   * with no stored replay.
+   */
+  async profile(scoreId: string, adminId: string) {
+    const score = await this.scores.findOne({ where: { id: scoreId } });
+    if (!score) throw new NotFoundException('Score not found');
+    const rows: Array<{
+      scoreId: string;
+      userId: string;
+      packedMoves: string | null;
+      moves: TimedMove[] | null;
+      travelRho: number | null;
+      gapTail: number | null;
+    }> = await this.scores.query(
+      `SELECT r."scoreId" AS "scoreId", s."userId" AS "userId", r."packedMoves" AS "packedMoves", r.moves AS moves,
+              s."travelRho" AS "travelRho", s."gapTail" AS "gapTail"
+       FROM minesweeper_replays r JOIN minesweeper_scores s ON s.id = r."scoreId"`
+    );
+    const decode = (r: {
+      packedMoves: string | null;
+      moves: TimedMove[] | null;
+    }): TimedMove[] | null => (r.packedMoves ? unpackMoves(r.packedMoves) : r.moves);
+    const mine = rows.find((r) => r.scoreId === scoreId);
+    const moves = mine ? decode(mine) : null;
+    if (!mine || !moves) throw new NotFoundException('No replay was kept for this score');
+
+    const edges = profileEdges();
+    const gaps = gapsOf(moves);
+    type Reference = {
+      games: number;
+      counts: number[];
+      gaps: number[];
+      features: GameFeatures[];
+      travelRho: number[];
+      gapTail: number[];
+    };
+    const reference = (): Reference => ({
+      games: 0,
+      counts: new Array<number>(edges.length - 1).fill(0),
+      gaps: [],
+      features: [],
+      travelRho: [],
+      gapTail: [],
+    });
+    const own = reference();
+    const others = reference();
+    let unreadable = 0;
+    for (const r of rows) {
+      if (r.scoreId === scoreId) continue;
+      const other = decode(r);
+      if (!other) {
+        unreadable++;
+        continue;
+      }
+      const into = r.userId === score.userId ? own : others;
+      into.games++;
+      const g = gapsOf(other);
+      const counts = histogramCounts(g, edges);
+      counts.forEach((c, i) => (into.counts[i] += c));
+      into.gaps.push(...g);
+      const f = gameFeatures(other);
+      if (f) into.features.push(f);
+      if (r.travelRho !== null) into.travelRho.push(r.travelRho);
+      if (r.gapTail !== null) into.gapTail.push(r.gapTail);
+    }
+    if (unreadable > 0) {
+      this.logger.warn(
+        `minesweeper profile skipped ${unreadable} unreadable stored replay(s) score=${scoreId}`
+      );
+    }
+
+    const mineFeatures = gameFeatures(moves);
+    const metric = (
+      key: string,
+      value: number | null,
+      pool: number[],
+      ownPool: number[]
+    ): {
+      key: string;
+      value: number | null;
+      others: ReturnType<typeof spreadOf>;
+      own: ReturnType<typeof spreadOf>;
+      rank: number | null;
+    } => ({
+      key,
+      value,
+      others: spreadOf(pool),
+      own: spreadOf(ownPool),
+      rank: value === null ? null : rankAmong(pool, value),
+    });
+    const featureKeys = ['medianGapMs', 'p95GapMs', 'longShare', 'fastShare', 'peakRate'] as const;
+    const metrics = [
+      ...featureKeys.map((k) =>
+        metric(
+          k,
+          mineFeatures ? mineFeatures[k] : null,
+          others.features.map((f) => f[k]),
+          own.features.map((f) => f[k])
+        )
+      ),
+      metric('travelRho', score.travelRho ?? null, others.travelRho, own.travelRho),
+      metric('gapTail', score.gapTail ?? null, others.gapTail, own.gapTail),
+    ];
+
+    const users: Array<{ displayName: string | null }> = await this.scores.query(
+      `SELECT "displayName" FROM users WHERE id = $1`,
+      [score.userId]
+    );
+    this.logger.log(
+      `minesweeper profile read score=${scoreId} user=${score.userId} by=${adminId} own_games=${own.games} other_games=${others.games}`
+    );
+    const REFERENCE_GAPS_MAX = 60_000;
+    return {
+      scoreId,
+      userId: score.userId,
+      displayName: users[0]?.displayName?.trim() || score.userId,
+      durationMs: score.durationMs,
+      moveCount: moves.length,
+      tooShort: moves.length < PROFILE_MIN_MOVES,
+      edges,
+      game: shares(histogramCounts(gaps, edges)),
+      own: own.games > 0 ? shares(own.counts) : null,
+      others: others.games > 0 ? shares(others.counts) : null,
+      ownGames: own.games,
+      otherGames: others.games,
+      metrics,
+      ks: {
+        vsOwn: ksDistance(gaps, thinned(own.gaps, REFERENCE_GAPS_MAX)),
+        vsOthers: ksDistance(gaps, thinned(others.gaps, REFERENCE_GAPS_MAX)),
+      },
+      witnessed: score.witnessed,
+      honestOdds: score.honestOdds,
+    };
   }
 
   /**
