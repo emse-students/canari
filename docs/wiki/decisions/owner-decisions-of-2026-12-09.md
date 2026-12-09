@@ -46,3 +46,14 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
    count-only local seed per DM, group or self thread, this device only. Communautes: the existing
    private clear, one request per community that has a badge. Mechanism:
    [chat](../frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09).
+   **The owner wants Discussions to sync across the member's OWN devices too, still with no receipt:**
+   not in this pull request, planned in `1.10.1`, entry
+   [mark-all-read-discussions-syncs-across-own-devices](../backlog.d/mark-all-read-discussions-syncs-across-own-devices.md).
+8. **The bottom tab bar stays ICONS ONLY.** No labels under the icons; the names stay as accessible
+   names.
+9. **Every empty screen is one soft icon, one short sentence and one useful action**, the same pattern
+   everywhere. Feeds the `1.10.0` homogeneity work, entry
+   [empty-screens-one-icon-one-sentence-one-action](../backlog.d/empty-screens-one-icon-one-sentence-one-action.md).
+10. **A dedicated dark-mode pass in `1.10.0`** (contrast, shadows, glass), with before and after
+    screenshots shown to the owner, entry
+    [dark-mode-pass-contrast-shadows-glass](../backlog.d/dark-mode-pass-contrast-shadows-glass.md).
