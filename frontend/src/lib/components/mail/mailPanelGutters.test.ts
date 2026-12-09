@@ -12,7 +12,14 @@ const screen = readFileSync('src/lib/components/mail/MailScreen.svelte', 'utf8')
 
 describe('the Mail panels gutters', () => {
   it('gives a second sidebar panel the half gutter the first one lacks on its left', () => {
-    expect(css).toMatch(/\.sidebar-panel \+ \.sidebar-panel\s*\{\s*margin-left: 0\.375rem;/);
+    expect(css).toMatch(
+      /\.sidebar-panel \+ \.sidebar-panel\s*\{\s*margin-left: var\(--panel-gutter-half\);/
+    );
+    // One token feeds every card's share of the gutter, so no pair can drift.
+    expect(css).toMatch(/--panel-gutter-half: calc\(var\(--panel-gutter\) \/ 2\)/);
+    expect(css).toMatch(
+      /\.chat-thread-panel \{\s*margin: var\(--panel-gutter\) var\(--panel-gutter\) var\(--panel-gutter\) var\(--panel-gutter-half\)/
+    );
   });
 
   it('draws folders, list and reader with the shared card classes only, no ad-hoc spacing', () => {
