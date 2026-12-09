@@ -12,6 +12,7 @@ import { formWindowState, isClosedForm } from '$lib/forms/formWindow';
 import { formatFormOpensAt } from '$lib/posts/postComposerDraft';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { avatarUrl } from '$lib/utils/avatarUrl';
+import { publicMediaSrc } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { getPost, isReel } from '$lib/posts/api';
 import { getGroupInvitePreview } from '$lib/mls/groupInvites';
@@ -183,7 +184,8 @@ async function fetchCommunityInvitePreview(token: string): Promise<CanariLinkPre
     categoryLabel: m.link_label_community_invite(),
     title: preview.workspaceName?.trim() || m.link_label_community(),
     subtitle: preview.valid ? m.link_preview_join_community() : m.link_preview_invite_invalid(),
-    imageUrl: preview.imageMediaId ? `/api/media/public/${preview.imageMediaId}` : null,
+    imageUrl: preview.imageMediaId ? publicMediaSrc(preview.imageMediaId) : null,
+    placeholder: { seed: token, name: preview.workspaceName?.trim() ?? '' },
   };
 }
 
