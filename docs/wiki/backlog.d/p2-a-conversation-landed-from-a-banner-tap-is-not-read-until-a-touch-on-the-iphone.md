@@ -1,6 +1,6 @@
 ## P2 - Reading owed - On the iPhone a conversation landed from a banner tap was not read until a touch (2026-11-26; fix built, reading owed)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

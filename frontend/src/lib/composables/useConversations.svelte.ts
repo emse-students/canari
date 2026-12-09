@@ -3698,7 +3698,13 @@ export function useConversations() {
     // The other tabs of this browser drop the badge too: the selection form of the tab channel (no
     // mark), which zeroes it only when nothing newer arrived there. No receipt, no network.
     for (const key of changed) {
-      publishConversationRead(key, conversations.get(key)?.lastMessageAt ?? 0);
+      const row = conversations.get(key);
+      publishConversationRead(
+        key,
+        row?.lastMessageAt ?? 0,
+        undefined,
+        row?.localReadSeed ?? undefined
+      );
     }
     await saveClearedRows(
       changed,

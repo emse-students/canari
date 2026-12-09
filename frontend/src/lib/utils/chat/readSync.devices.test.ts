@@ -32,8 +32,14 @@ vi.mock('$lib/utils/chat/channelCrypto', () => ({ reportUnreadableChannelMessage
 
 const { handleSystemEvent } = await import('$lib/mls-client/messagePipeline/systemMessageHandler');
 const { handleChannelEvent } = await import('$lib/mls-client/messagePipeline/channelEventHandler');
-const { readMarkTarget, readWatermarkFrameData, readersOf, watermarkFor } =
-  await import('./readState');
+const {
+  countingReadPoint,
+  countUnreadForUser,
+  readMarkTarget,
+  readWatermarkFrameData,
+  readersOf,
+  watermarkFor,
+} = await import('./readState');
 const { reconcileSalonUnreadFromServer, resetSalonUnread } = await import('./salonUnread');
 const { routeTabReadEvent, tabEventIsAddressedHere } = await import('./tabReadRelay');
 const { publishConversationRead } = await import('$lib/mls-client/tabMessageSync');
@@ -241,6 +247,39 @@ describe('a conversation read in one TAB of a browser', () => {
     publishConversationRead('g1', 2000);
     for (const event of tabChannel) deliverOne(event, other, 'me', () => false);
     expect(other.get('g1')!.unreadCount).toBe(0);
+  });
+
+  it('a SELECTION carrying the seed keeps the zero through the next arrival and the seed is adopted', () => {
+    const other = dmDevice(true);
+    const c0 = other.get('g1')!;
+    const seed = c0.lastMessageAt;
+    publishConversationRead('g1', c0.lastMessageAt, undefined, seed);
+    for (const event of tabChannel) deliverOne(event, other, 'me', () => false);
+    expect(other.get('g1')!.unreadCount).toBe(0);
+    expect(other.get('g1')!.localReadSeed).toBe(seed);
+
+    // A newer message from the peer lands here: the count restarts from the seed, not from the old rows.
+    const held = other.get('g1')!;
+    const point = countingReadPoint(held, 'me');
+    const arrival = {
+      ...held.messages[held.messages.length - 1],
+      id: 'new',
+      serverTimestamp: seed + 500,
+      timestamp: new Date(seed + 500),
+    };
+    expect(countUnreadForUser([...held.messages, arrival], point.stamped, point.server)).toBe(1);
+  });
+
+  it('a clear whose seed overtakes a newer arrival recounts from the seed instead of keeping the old count', () => {
+    const other = dmDevice(true);
+    const c0 = other.get('g1')!;
+    const seed = c0.lastMessageAt;
+    // The newer message reached this tab before the clear was announced (readAt is older).
+    publishConversationRead('g1', seed - 1, undefined, seed);
+    for (const event of tabChannel) deliverOne(event, other, 'me', () => false);
+    const c = other.get('g1')!;
+    expect(c.localReadSeed).toBe(seed);
+    expect(c.unreadCount).toBe(0);
   });
 });
 

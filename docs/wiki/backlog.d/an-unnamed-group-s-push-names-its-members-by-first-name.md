@@ -1,6 +1,6 @@
 ## Reading owed - Read on both phones: a push raised while the app is dead titles an unnamed group by its members' first names (owner, 2026-11-17)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
