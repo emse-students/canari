@@ -1,6 +1,8 @@
 ## P2 - Reading owed - A call that never paired, and a ring for a call already hung up (2026-10-20)
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

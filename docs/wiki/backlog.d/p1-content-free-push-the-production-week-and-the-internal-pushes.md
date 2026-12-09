@@ -1,6 +1,8 @@
 ## P1 - content-free push: the production week of `wake` (G6) and step 2, the internal pushes
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 Split off on 2026-12-07 (owner: "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md))
 from [the content-free push entry](push-payloads-carry-nothing-for-google-and-apple.md), so that `1.9.0`

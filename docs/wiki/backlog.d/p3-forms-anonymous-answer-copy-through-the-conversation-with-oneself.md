@@ -1,6 +1,8 @@
 ## P3 - an anonymous form's answer, copied to its sender through the conversation with oneself
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 An anonymous form's answer is shown back to nobody: the server keeps no link between the account and
 the answer (principle 1), and the owner refused a device-only copy on 2026-11-21 ("Attendre la

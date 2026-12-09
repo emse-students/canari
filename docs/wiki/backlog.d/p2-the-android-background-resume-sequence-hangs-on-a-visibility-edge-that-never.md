@@ -1,6 +1,8 @@
 ## P2 - the Android background/resume sequence hangs on a visibility edge that never fires (owed ONE device run)
 
-target: 1.9.2
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 
 _Opened 2026-11-13._
 

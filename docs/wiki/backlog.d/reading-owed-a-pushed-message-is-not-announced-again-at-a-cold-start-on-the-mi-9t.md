@@ -1,6 +1,8 @@
 ## Reading owed - P2 - a message the push already showed is not announced again at a COLD start, on the Mi 9T
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

@@ -1,6 +1,8 @@
 ## P2 - The admin observatory: /admin/usage and /admin/status get the same rebuild as /admin/storage
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 Owner, 2026-12-06: rebuild `/admin/storage`, `/admin/usage` and `/admin/status` as ONE observatory -
 global totals, time series, distributions, charts - aggregates only, never a person (charter

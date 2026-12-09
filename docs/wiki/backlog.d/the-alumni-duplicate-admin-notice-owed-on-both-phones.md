@@ -1,6 +1,8 @@
 ## The Alumni duplicate admin notice, owed on both phones (a reading for 1.8.3; owner, 2026-11-26)
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

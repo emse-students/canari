@@ -1,6 +1,8 @@
 ## P2 - a hand-off hold that rejects across the MLS port makes the leave return unreleased and unparked
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-07: narrowed from "a failed hold only postpones the race" when #4547 closed the in-process half._
 

@@ -8,7 +8,9 @@ and never committed ([why](../cicd.md#the-plan-page-is-generated-where-it-is-rea
 ```md
 ## P1 - what is wrong, or what is owed, in one line
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

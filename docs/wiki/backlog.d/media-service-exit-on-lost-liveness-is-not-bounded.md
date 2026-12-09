@@ -1,6 +1,8 @@
 ## P2 - media-service's exit on a lost liveness lock can wait for ever on a dead backend
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _Opened 2026-12-06._
 

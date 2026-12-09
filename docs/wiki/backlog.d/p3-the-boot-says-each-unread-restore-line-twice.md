@@ -1,6 +1,8 @@
 ## P3 - the boot says each `[RESTORE] <id> unread N of M held` line twice
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 Found during the web boot-restore reading of 2026-12-07
 ([sitting](../device-verification.md#the-web-readings-of-2026-12-07-190-alpha7-the-chain-lesson-under-the-gesture-chooser-tab-4-on-one-account)).

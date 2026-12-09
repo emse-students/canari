@@ -1,6 +1,8 @@
 ## P1 - the admission fix-forward, slice 3: a user holding no leaf asks a member instead of entering a group conversation alone
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 

@@ -1,6 +1,8 @@
 ## P2 - Canari uses one MiGallery key per purpose
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 `MIGALLERY_API_KEY` is read by core-service (the avatar proxy) and by chat-delivery (album previews),
 so narrowing it for one purpose breaks the other: on 2026-12-06 it was narrowed to `preview` and every

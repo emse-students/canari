@@ -1,6 +1,8 @@
 ## P3 - reset dev to the seed after the `1.9.0` stable, then re-enrol the bench devices
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 **Decided by the owner on 2026-12-07** ("Remise à zéro après la 1.9.0"): dev has collected months of
 test conversations, broken groups and half-read readings, so it no longer looks like a fresh install

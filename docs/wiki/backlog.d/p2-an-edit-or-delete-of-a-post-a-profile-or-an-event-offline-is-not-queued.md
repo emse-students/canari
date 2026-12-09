@@ -1,6 +1,8 @@
 ## P2 - a post edit or delete, a profile edit, an event create or edit, and an association create or edit offline are told and kept as text only; they must be queued (2026-11-30)
 
-target: 1.9.2
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

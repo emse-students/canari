@@ -1,6 +1,8 @@
 ## P2 - a Lydia cashier add binds the person and not the number, and overwrites a number Lydia already knows
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 

@@ -1,6 +1,8 @@
 ## Reading owed - media that failed offline redraw by themselves when the link returns
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

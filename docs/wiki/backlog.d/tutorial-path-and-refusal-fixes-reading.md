@@ -1,6 +1,8 @@
 ## P3 - Reading owed - Read the 1.8.4-alpha.1 UI fixes on the iPhone 12 and the Mi 9T
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

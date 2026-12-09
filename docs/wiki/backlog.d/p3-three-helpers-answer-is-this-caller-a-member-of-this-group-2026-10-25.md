@@ -1,6 +1,8 @@
 ## P3 - Three helpers answer "is this caller a member of this group" (2026-10-25)
 
-target: 1.9.2
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 
 `assertCallerActsOnGroup` (`utils/group-membership.ts`) and the private member checks of
 `invitations.controller.ts` and `members.controller.ts` (`assertCallerIsGroupMember`,

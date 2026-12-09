@@ -1,6 +1,8 @@
 ## P3 - media-service drops its legacy index import, the `media_meta` mount and the orphan volumes
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-07: moved to 1.9.1 - it can only start once the 1.9.0 stable carrying slice 5 has run on production._
 

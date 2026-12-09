@@ -1,6 +1,8 @@
 ## P3 - The add lock is not renewed through a long rebuild chain (review of #2416, 2026-10-25)
 
-target: 1.9.2
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 
 An Add takes the server's add lock (`ADD_LOCK_TTL_SEC`, `apps/chat-delivery-service/src/utils/add-lock.ts`)
 once, and nothing renews it while `rebuildOnRace` rebuilds. Each rebuild now adds round trips (the

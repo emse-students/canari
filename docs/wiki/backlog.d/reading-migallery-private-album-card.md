@@ -1,6 +1,8 @@
 ## Reading owed - a PRIVATE MiGallery album link draws its own card (title, date, place, wide cover)
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

@@ -1,6 +1,8 @@
 ## P2 - a reload in the instant after a first PIN interrupts the enrolment, and the next load rotates the device identity
 
-target: 1.9.2
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

@@ -1,6 +1,8 @@
 ## P2 - a comment's edit or delete tapped offline is refused; it must be an owed write on the comment's client id (2026-12-08)
 
-target: 1.9.2
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) row 21). The CREATE half is built:
 a comment of text tapped offline, or that got no answer, is queued under its client id by the publish

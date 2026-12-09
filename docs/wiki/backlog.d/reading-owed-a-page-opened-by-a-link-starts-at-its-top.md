@@ -1,6 +1,8 @@
 ## Reading owed - a page opened by a link starts at its top, and a comment notification centres its comment
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

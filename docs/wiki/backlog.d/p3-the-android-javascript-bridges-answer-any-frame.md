@@ -1,6 +1,8 @@
 ## P3 - the Android JavaScript bridges answer any frame the WebView loads (review of WP-C-BG-A, 2026-10-19; re-read 2026-11-11)
 
-target: 1.9.2
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 
 `MainActivity` registers six bridges with `addJavascriptInterface`: `canariTheme`, `canariGestures`,
 `canariBack`, `canariAudio`, `canariOrientation` and `canariCall`. Any frame the WebView loads can

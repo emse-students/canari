@@ -1,6 +1,8 @@
 ## New-device notices: three decisions owed (built by #2278, 2026-10-22)
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 **The three answered by the owner, 2026-11-19** ([decisions](../decisions/owner-decisions-of-2026-11-19.md)):
 1. **Yes**: a phone whose WebView is alive in the background also raises a LOCAL notification for a new

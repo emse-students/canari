@@ -1,6 +1,8 @@
 ## The shop screens - decided by the user on 2026-10-26: built, what is left (audited 2026-11-19)
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 **Built** since the first real Cercle top-up (2026-10-26): one membership card with its tiers inside it
 (`MembershipCard.svelte`, #2546); the rise priced by the admin's preferential price, with the server

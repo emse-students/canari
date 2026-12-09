@@ -1,6 +1,8 @@
 ## P3 - The device notices trust the server's word on a key's age (review of #2791, 2026-10-31)
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 Not built; two edges of one mechanism (`isNewToItsOwner`, `KeyFirstSight`,
 [mls-protocol](../protocols/mls-protocol.md)).

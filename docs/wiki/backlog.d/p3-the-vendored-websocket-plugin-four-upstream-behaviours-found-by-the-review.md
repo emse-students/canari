@@ -1,6 +1,8 @@
 ## P3 - the vendored websocket plugin: four upstream behaviours found by the review of #2167
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _Opened 2026-11-13._
 

@@ -1,6 +1,8 @@
 ## P3 - an accepted but unannounced Add: audit the adder paths, then one rig row
 
-target: 1.9.2
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 

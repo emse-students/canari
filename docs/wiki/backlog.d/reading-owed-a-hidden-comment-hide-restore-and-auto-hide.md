@@ -1,6 +1,8 @@
 ## P2 - Reading owed - A hidden comment: the post owner's hide, its restore, and the five-report auto-hide
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

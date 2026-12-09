@@ -1,6 +1,8 @@
 ## P1 - the admission fix-forward: the production readings behind their waits
 
-target: 1.9.1
+target: 1.10.0
+
+_2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
 Split off on 2026-12-07 (owner: "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md))
 from [the admission rule's fix-forward](../protocols/admission-fix-forward.md) and
