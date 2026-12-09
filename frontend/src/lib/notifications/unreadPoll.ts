@@ -3,7 +3,7 @@ import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
 import { Log } from '$lib/utils/Log';
 
 /** Poll period of the unread count, in milliseconds. */
-export const UNREAD_POLL_MS = 60_000;
+const UNREAD_POLL_MS = 60_000;
 
 let holders = 0;
 let stop: (() => void) | null = null;
