@@ -9,6 +9,12 @@ import { DeviceGroupMembership } from '../entities/device-group-membership.entit
 import { Group } from '../entities/group.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
+import * as avatarMedia from '../utils/group-avatar-media';
+
+jest.mock('../utils/group-avatar-media', () => ({
+  uploadedByCaller: jest.fn(async () => true),
+  queueAvatarRelease: jest.fn(async () => 'queued'),
+}));
 
 /**
  * THE GROUP ROUTES ENFORCE MEMBERSHIP: a signed-in caller acts on a group only as an ADMITTED
@@ -401,6 +407,57 @@ describe('the group routes enforce membership', () => {
     }
     expect(t.groupRepo.manager.transaction).not.toHaveBeenCalled();
     expect(redis.del).not.toHaveBeenCalled();
+  });
+
+  it('refuses a photo the caller did not upload: no write, nothing queued', async () => {
+    (avatarMedia.queueAvatarRelease as jest.Mock).mockClear();
+    (avatarMedia.uploadedByCaller as jest.Mock).mockResolvedValueOnce(false);
+    t.groupRepo.manager.transaction.mockResolvedValue({});
+
+    await expect(
+      groups.setGroupImage(GROUP, { mediaId: 'media-9' }, MEMBER)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(t.groupRepo.update).not.toHaveBeenCalled();
+    expect(avatarMedia.queueAvatarRelease).not.toHaveBeenCalled();
+  });
+
+  it('cites the id, writes, then cites again: the order that clears a late reservation', async () => {
+    const order: string[] = [];
+    (avatarMedia.uploadedByCaller as jest.Mock)
+      .mockImplementationOnce(async () => (order.push('cite'), true))
+      .mockImplementationOnce(async () => (order.push('cite-again'), true));
+    t.groupRepo.update.mockImplementationOnce(async () => {
+      order.push('write');
+      return { affected: 1 };
+    });
+    await groups.setGroupImage(GROUP, { mediaId: 'media-2' }, MEMBER);
+    expect(order).toEqual(['cite', 'write', 'cite-again']);
+  });
+
+  it('a second citation that is refused takes the write back and answers 403', async () => {
+    (avatarMedia.uploadedByCaller as jest.Mock)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    await expect(
+      groups.setGroupImage(GROUP, { mediaId: 'media-3' }, MEMBER)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(t.groupRepo.update).toHaveBeenLastCalledWith(
+      { id: GROUP, imageMediaId: 'media-3' },
+      { imageMediaId: null }
+    );
+  });
+
+  it('a second citation that cannot be made takes the write back and rethrows', async () => {
+    (avatarMedia.uploadedByCaller as jest.Mock)
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error('media unreachable'));
+    await expect(groups.setGroupImage(GROUP, { mediaId: 'media-4' }, MEMBER)).rejects.toThrow(
+      'media unreachable'
+    );
+    expect(t.groupRepo.update).toHaveBeenLastCalledWith(
+      { id: GROUP, imageMediaId: 'media-4' },
+      { imageMediaId: null }
+    );
   });
 
   it('a group that is no key-distribution group keeps "any admitted member" for both routes', async () => {

@@ -7,6 +7,7 @@
  * of one play of one game, and would make the replay a moderator watches meaningless.
  */
 import {
+  gapTailShare,
   implausiblePace,
   timingsFault,
   travelRho,
@@ -120,5 +121,36 @@ describe('travelRho', () => {
 
   it('says nothing for a short log', () => {
     expect(travelRho(walk(TRAVEL_MIN_MOVES - 1, (d) => d * 100))).toBeNull();
+  });
+});
+
+describe('gapTailShare', () => {
+  const noise = (() => {
+    let seed = 11;
+    return () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  })();
+  const at = (gaps: number[]): TimedMove[] => {
+    let t = 0;
+    return gaps.map((g, i) => ({ type: 'reveal' as const, x: i % 18, y: i % 32, t: (t += g) - g }));
+  };
+
+  it('is null under the minimum number of moves', () => {
+    expect(gapTailShare(at(Array.from({ length: TRAVEL_MIN_MOVES - 1 }, () => 300)))).toBeNull();
+  });
+
+  it('is 0 for a delay jittered uniformly or gaussianly around its mean: no long pause', () => {
+    expect(gapTailShare(at(Array.from({ length: 400 }, () => 70 + noise() * 60)))).toBe(0);
+    expect(gapTailShare(at(Array.from({ length: 400 }, () => 150 + (noise() - 0.5) * 120)))).toBe(
+      0
+    );
+  });
+
+  it('counts the gaps over five times the median, as a share of all of them', () => {
+    // 90 gaps of 300 ms and 10 of 3 s: the median is 300 ms, the long ones are the 10 over 1.5 s.
+    const gaps = [
+      ...Array.from({ length: 90 }, () => 300),
+      ...Array.from({ length: 10 }, () => 3000),
+    ];
+    expect(gapTailShare(at(gaps))).toBeCloseTo(10 / 100 + 0, 1);
   });
 });

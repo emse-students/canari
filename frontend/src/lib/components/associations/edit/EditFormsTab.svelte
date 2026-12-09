@@ -36,7 +36,7 @@
   /** The create link carries the association and the way back to this tab. */
   const createHref = $derived(
     `/forms/create?association=${encodeURIComponent(asso.id)}&returnTo=${encodeURIComponent(
-      editSectionHref(asso.slug, 'formulaires', asso.type === 'list' ? '/lists' : '/associations')
+      editSectionHref(asso.slug, 'forms', asso.type === 'list' ? '/lists' : '/associations')
     )}`
   );
 </script>

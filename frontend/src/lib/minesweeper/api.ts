@@ -50,7 +50,8 @@ export type ReviewReason =
   | 'low_odds'
   | 'repeated_rejections'
   | 'dom_tampered'
-  | 'no_travel_time';
+  | 'no_travel_time'
+  | 'no_long_pauses';
 
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */

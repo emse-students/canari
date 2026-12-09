@@ -1252,6 +1252,7 @@
       conversation: c,
       contactName: c.contactName ?? pres.contactId,
       displayName: pres.displayName,
+      unnamedGroup: pres.unnamedGroup === true,
       isReady: c.lifecycle === 'active',
       isGroup: convType === 'group',
       isDirect: convType === 'direct',
@@ -2272,6 +2273,7 @@
         contactName={chatView?.contactName ?? ''}
         groupId={chatView?.conversation.id ?? ''}
         displayName={chatView?.displayName ?? ''}
+        unnamedGroup={chatView?.unnamedGroup ?? false}
         isReady={chatView?.isReady ?? false}
         {isChannel}
         isGroupConversation={chatView?.isGroup ?? false}
