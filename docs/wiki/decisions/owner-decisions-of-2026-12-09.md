@@ -39,3 +39,10 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
+7. **"Tout marquer comme lu" is ONE action per list, local only, and a discreet text link.** On
+   Discussions, Communautes and Mail alike it is the same quiet ghost button (Mail's own component and
+   styling) at the TOP of the list, shown only while the list holds an unread item. It clears the
+   reader's own badges and sends NO read receipt ("Vu") to anyone (principle 1). Discussions: a
+   count-only local seed per DM, group or self thread, this device only. Communautes: the existing
+   private clear, one request per community that has a badge. Mechanism:
+   [chat](../frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09).

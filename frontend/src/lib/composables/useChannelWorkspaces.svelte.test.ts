@@ -90,6 +90,7 @@ const createChannel = vi.fn();
 const renameChannel = vi.fn();
 const reorderChannels = vi.fn();
 const reorderWorkspaces = vi.fn();
+const clearWorkspaceUnread = vi.fn();
 const inviteToChannel = vi.fn();
 const deleteChannel = vi.fn();
 
@@ -106,6 +107,7 @@ vi.mock('$lib/services/ChannelService', async (importOriginal) => ({
     renameChannel = renameChannel;
     reorderChannels = reorderChannels;
     reorderWorkspaces = reorderWorkspaces;
+    clearWorkspaceUnread = clearWorkspaceUnread;
     inviteToChannel = inviteToChannel;
     deleteChannel = deleteChannel;
     // Every listing asks the unread counts at its end; a fake without them logged a TypeError there.
@@ -2716,4 +2718,48 @@ describe('useChannelWorkspaces - a creation yields to a gesture made while it ra
       }
     });
   }
+});
+
+describe('useChannelWorkspaces - markAllCommunitiesRead (owner, 2026-12-09)', () => {
+  it('clears each community that has a badge with ONE request and skips the others', async () => {
+    listUserWorkspaces.mockResolvedValue([
+      makeWorkspaceDto('ws1', 'Alpha', 'alpha'),
+      makeWorkspaceDto('ws2', 'Beta', 'beta'),
+    ]);
+    listChannels.mockImplementation(async (id: string) =>
+      id === 'ws1'
+        ? [makeChannelDto('a1', 'one'), makeChannelDto('a2', 'two')]
+        : [makeChannelDto('b1', 'one')]
+    );
+    clearWorkspaceUnread.mockReset().mockResolvedValue({});
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    const row = (id: string, unreadCount: number) => ({
+      id,
+      unreadCount,
+      messages: [{ id: `${id}-m`, senderId: 'peer', timestamp: new Date(5_000), isOwn: false }],
+    });
+    ctx.conversations.set('channel_a1', row('channel_a1', 2) as never);
+    ctx.conversations.set('channel_a2', row('channel_a2', 1) as never);
+    ctx.conversations.set('channel_b1', row('channel_b1', 0) as never);
+
+    await store.markAllCommunitiesRead(ctx);
+
+    expect(clearWorkspaceUnread).toHaveBeenCalledTimes(1);
+    expect(clearWorkspaceUnread.mock.calls[0][0]).toBe('ws1');
+    expect((ctx.conversations.get('channel_a1') as { unreadCount: number }).unreadCount).toBe(0);
+    expect((ctx.conversations.get('channel_a2') as { unreadCount: number }).unreadCount).toBe(0);
+  });
+
+  it('sends nothing when no community has a badge', async () => {
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Alpha', 'alpha')]);
+    listChannels.mockResolvedValue([makeChannelDto('a1', 'one')]);
+    clearWorkspaceUnread.mockReset();
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    await store.markAllCommunitiesRead(ctx);
+    expect(clearWorkspaceUnread).not.toHaveBeenCalled();
+  });
 });

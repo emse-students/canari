@@ -7816,6 +7816,8 @@
   "mail_key_delete": "Suppr",
   "mail_key_backspace": "Retour arrière",
   "mail_mark_all_read": "Tout marquer comme lu",
+  "chat_mark_all_read": "Tout marquer comme lu",
+  "chat_mark_all_read_failed": "Impossible de tout marquer comme lu. Réessaie.",
   "mail_action_read": "Marquer comme lu",
   "mail_action_unread": "Marquer comme non lu",
   "mail_action_more": "Plus d'actions",

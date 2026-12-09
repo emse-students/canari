@@ -339,6 +339,17 @@ next pre-release - reader on `/posts` with a salon selected, owner posts: the ti
 notification is raised, no `POST /read` leaves; reader returns: count cleared, one `read` and one
 `read-mark`.
 
+### Mark all as read on the Discussions and Communities lists (owner, 2026-12-09)
+
+A quiet "Tout marquer comme lu" button (the same ghost `Button` as Mail's, top of the list, shown only
+while something is unread) on Discussions and Communautes. **No receipt, ever** (principle 1).
+Discussions: `markAllDiscussionsRead` (`useConversations`, pure part `utils/chat/discussionsRead.ts`)
+raises each DM/group/self thread's count-only `localReadSeed` over the unread rows it holds (an undated
+row only up to the server time seen), moves no watermark, saves the row; THIS DEVICE ONLY, other
+devices keep their badge until read there. Communautes: `markAllCommunitiesRead`
+(`useChannelWorkspaces`) calls `markCommunityRead` for each community with a badge, so one
+`unread/clear` request per such community (below), private `clearedMarks`, synced to the other devices.
+
 ### Mark a whole community as read (2026-10-13)
 
 **Asked by the user** (Discord's gesture): a long press on a community icon of the rail under a

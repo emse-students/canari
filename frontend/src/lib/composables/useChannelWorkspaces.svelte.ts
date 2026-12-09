@@ -1,3 +1,4 @@
+import { communityHasUnread } from '$lib/utils/unreadTotal';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
@@ -1551,6 +1552,20 @@ export function useChannelWorkspaces() {
       ctx.log(toUiActionError(m.channel_action_community_mark_read(), error));
       await refreshSalonUnread(ctx, 'community clear refused');
     }
+  }
+
+  /**
+   * "Tout marquer comme lu" on the Communautes list: {@link markCommunityRead} for every community
+   * that still has a badge - one request per such community (the server clears one community per
+   * call), never one per salon. Same privacy as the rail menu: no read mark moves, no "Lu par".
+   * Each community answers for itself (a refusal is its own toast and re-read).
+   */
+  async function markAllCommunitiesRead(ctx: ChannelWorkspaceContext) {
+    const pending = channelWorkspaces.filter((ws) =>
+      communityHasUnread(ws.channels, ctx.conversations)
+    );
+    ctx.log(`[CHANNEL_CLEAR] all communities: ${pending.length} with a badge`);
+    await Promise.all(pending.map((ws) => markCommunityRead(ws.id, ctx)));
   }
 
   /**
@@ -3146,6 +3161,7 @@ export function useChannelWorkspaces() {
     refreshSalonUnreadForUncountedArrival,
     /** "Marquer tout comme lu" on a community: every salon's badge, one request, no receipt. */
     markCommunityRead,
+    markAllCommunitiesRead,
     /** Creates a new community (workspace) and logs the outcome. */
     createNewCommunity,
     /** Creates a new public channel in the given workspace and selects it. */
