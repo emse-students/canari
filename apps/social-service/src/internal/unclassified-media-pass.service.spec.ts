@@ -63,8 +63,12 @@ describe('decideClass', () => {
 function harness(cited: Record<string, string[]>, candidates: Candidate[]) {
   const classes: Record<string, string> = {};
   const posts: Array<{ ids: string[]; cls: string }> = [];
+  const listParams: Array<Record<string, unknown>> = [];
   const http = {
-    get: () => of({ data: { items: candidates } }),
+    get: (_url: string, config?: { params?: Record<string, unknown> }) => {
+      listParams.push(config?.params ?? {});
+      return of({ data: { items: candidates } });
+    },
     post: (
       _url: string,
       body: { mediaIds: string[]; retentionClass: string; onlyIfUnclassified?: boolean }
@@ -110,7 +114,7 @@ function harness(cited: Record<string, string[]>, candidates: Candidate[]) {
     },
   };
   const pass = new UnclassifiedMediaPass(db as never, http as never);
-  return { pass, posts, classes };
+  return { pass, posts, classes, listParams };
 }
 
 const CANDIDATES: Candidate[] = [
@@ -147,6 +151,23 @@ describe('UnclassifiedMediaPass', () => {
       'skip-young': 1,
     });
     expect(summary.ephemeralDueNow).toBe(1);
+  });
+
+  it('asks for the old sized uploads only on scope all, and reports the bytes per decision', async () => {
+    const sized: Candidate[] = [
+      { mediaId: ID.orphan, createdAt: OLD, lastAccessAt: OLD, size: 700 },
+      { mediaId: ID.doc, createdAt: OLD, lastAccessAt: OLD, size: 50 },
+    ];
+    const recreated = harness(CITED, sized);
+    await recreated.pass.run(false, NOW);
+    expect(recreated.listParams[0]).not.toHaveProperty('scope');
+
+    const all = harness(CITED, sized);
+    const summary = await all.pass.run(false, NOW, 'all');
+    expect(all.listParams[0]).toMatchObject({ scope: 'all' });
+    expect(summary.bytes).toMatchObject({ ephemeral: 700, association: 50 });
+    expect(summary.ephemeralDueNowBytes).toBe(700);
+    expect(all.posts).toEqual([]);
   });
 
   it('is a dry-run by default of its caller: nothing is written', async () => {

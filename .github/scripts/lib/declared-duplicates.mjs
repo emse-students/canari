@@ -177,6 +177,15 @@ export const DECLARED_GROUPS = [
     ],
   },
   {
+    what: 'the packed move log of a Minesweeper submit, client and server',
+    compare: 'exact',
+    why: 'the client packs the log and the server unpacks it: the two halves of one wire format, so a drift corrupts every ranked win. The file imports nothing, which is what lets the copies be identical.',
+    files: [
+      'frontend/src/lib/minesweeper/movePacking.ts',
+      'apps/social-service/src/minesweeper/movePacking.ts',
+    ],
+  },
+  {
     what: 'the one name precedence, on the server side',
     compare: 'exact',
     why: 'one question - "what is this person called" - answered by a push notification title, a ring banner, a member list and a post notification, across two services. A third implementation exists in the frontend and CANNOT be a copy (different runtime, localized fallback), so the two halves of the guarantee are different mechanisms: identical text here, identical ANSWERS through libs/contracts/user-display-name.cases.json, which the two specs (chat-delivery and the frontend) read - the social-service copy is proven by being these bytes. The file declares the minimal row shape itself rather than the model on either side, which is what lets the copies be identical.',

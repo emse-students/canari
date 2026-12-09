@@ -953,6 +953,20 @@ export class MailStore {
   }
 
   /**
+   * A mailbox change seen while another tab of the app is shown: reads the folder counts again so the
+   * rail badge follows, without the list (no screen shows it). Does nothing without a ready session or
+   * for a copy drawn offline.
+   */
+  refreshCountsAfterChange(): Promise<void> {
+    if (this.sessionState.kind !== 'ready' || this.offline) {
+      Log.d('MAIL-STORE', 'a mailbox change arrived with no session - the counts are not read');
+      return Promise.resolve();
+    }
+    Log.d('MAIL-STORE', 'the mailbox changed - the counts are read again');
+    return this.refreshFolders();
+  }
+
+  /**
    * "Archiver": moves `ids` (the selection by default) to the archive folder, created at the root on
    * first use when the mailbox has none ({@link ARCHIVE_FOLDER_NAME}). Rethrows the typed failure,
    * as {@link act} does.

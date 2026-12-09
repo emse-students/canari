@@ -1,6 +1,6 @@
 ## Reading owed - a live salon message whose seed is still in its key group's queue is drawn on arrival, never refused
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

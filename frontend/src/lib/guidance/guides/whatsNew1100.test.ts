@@ -35,6 +35,12 @@ describe('the 1.10.0 news', () => {
     expect(GUIDES.filter((g) => g.news).map((g) => g.id)).toEqual(['whats-new-1-10-0']);
   });
 
+  it('is three one-line items, no paragraph', () => {
+    const [step] = whatsNew1100.steps;
+    expect(step.items).toHaveLength(3);
+    expect(step.body).toBeUndefined();
+  });
+
   it('is one centred step, offered on /posts and recorded once seen', () => {
     expect(whatsNew1100.steps.map((s) => s.anchor)).toEqual([null]);
     const v = harness();

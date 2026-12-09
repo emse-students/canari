@@ -47,6 +47,7 @@
   import type { MovedMessage } from '$lib/mail/mailMovedMessages';
   import type { MailRowMenuKey } from '$lib/mail/mailRowMenu';
   import MailActionBar from './MailActionBar.svelte';
+  import { SELECT_ALL_KEY, selectionMenuSection } from '$lib/mail/mailSelectionMenu';
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
   import MailList from './MailList.svelte';
@@ -116,7 +117,12 @@
   let search = $state(untrack(() => client.store.searchText));
   const filter = $derived(store.filter);
   /** The ids a "Plus d'actions" or "Déplacer vers" sheet acts on, and whether they are flagged. */
-  let sheet = $state<{ kind: 'more' | 'move'; ids: string[]; flagged: boolean } | null>(null);
+  let sheet = $state<{
+    kind: 'more' | 'move';
+    ids: string[];
+    flagged: boolean;
+    selection?: boolean;
+  } | null>(null);
   /** The keyboard shortcuts sheet ("?"). */
   let helpOpen = $state(false);
   /** The thread drawn, so R, A and F answer its newest message. */
@@ -666,6 +672,9 @@
     const junk = currentFolder?.role === 'junk';
     const trash = currentFolder?.role === 'trash';
     return [
+      ...(sheet.selection
+        ? [selectionMenuSection({ allSelected: store.allSelected, anyUnread: anySelectedUnread })]
+        : []),
       {
         items: [
           { key: 'move', label: m.mail_action_move(), Icon: FolderInput },
@@ -736,12 +745,11 @@
       mode="selection"
       count={store.selected.length}
       anyUnread={anySelectedUnread}
-      allSelected={store.allSelected}
-      onToggleAll={() => (store.allSelected ? store.clearSelection() : store.selectAll())}
       canArchive={!inArchive}
       onBack={() => store.clearSelection()}
       onAction={(action) => void apply(action, [...store.selected])}
-      onMore={() => (sheet = { kind: 'more', ids: [...store.selected], flagged: false })}
+      onMore={() =>
+        (sheet = { kind: 'more', ids: [...store.selected], flagged: false, selection: true })}
     />
     {#if store.allSelected && store.hasMore}
       <p class="text-text-muted px-4 pb-1 text-xs" role="status" data-mail-select-loaded-only>
@@ -749,7 +757,7 @@
       </p>
     {/if}
   {:else}
-    <header class="flex items-center gap-2 {wide ? 'px-4 py-3' : 'min-h-14 px-3 pt-2 pb-1'}">
+    <header class="flex items-center gap-2 {wide ? 'px-4 py-3' : 'min-h-12 px-3 py-2'}">
       {#if !wide}
         <Button
           variant="soft"
@@ -761,12 +769,7 @@
           <Menu size={22} />
         </Button>
       {/if}
-      <h1
-        class="text-text-main min-w-0 flex-1 {wide
-          ? 'text-base font-bold break-words'
-          : 'font-display text-2xl font-semibold break-words'}"
-        data-mail-list-title
-      >
+      <h1 class="text-text-main min-w-0 flex-1 text-base font-bold" data-mail-list-title>
         {listTitle}
       </h1>
       {#if wide}
@@ -875,7 +878,7 @@
     onSwipe={swiped}
     onRefresh={refresh}
     onActivate={activate}
-    fabClearance={!wide}
+    onCompose={wide ? undefined : () => openCompose('new')}
   />
 {/snippet}
 
@@ -939,15 +942,6 @@
       {@render threadColumn(conversationId)}
     {:else}
       {@render listColumn()}
-      {#if !selecting}
-        <Button
-          class="absolute right-4 bottom-4 z-10 h-13 rounded-full px-5 shadow-lg"
-          onclick={() => openCompose('new')}
-          data-mail-compose-fab
-        >
-          <Pencil size={20} aria-hidden="true" />{m.mail_compose_open()}
-        </Button>
-      {/if}
     {/if}
   {:else if (session.kind === 'closed' || session.kind === 'unavailable') && !signInAsked}
     <MailStatePanel
@@ -1045,7 +1039,13 @@
     <MenuList
       sections={sheetSections}
       label={m.mail_action_more()}
-      onSelect={(key) => void apply(key as MailUiAction, ids)}
+      onSelect={(key) => {
+        if (key === SELECT_ALL_KEY) {
+          sheet = null;
+          if (store.allSelected) store.clearSelection();
+          else store.selectAll();
+        } else void apply(key as MailUiAction, ids);
+      }}
     />
   {/if}
 </ModalOverlay>

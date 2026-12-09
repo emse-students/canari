@@ -1,6 +1,8 @@
 ## P2 - a held wake's own replay draws the real banner and alerts again after the notice alerted
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _Opened 2026-12-07._
 

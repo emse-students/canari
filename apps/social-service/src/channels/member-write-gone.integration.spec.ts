@@ -157,9 +157,14 @@ maybe('a member write against PostgreSQL', () => {
       { publishChannelEvent: jest.fn().mockResolvedValue(undefined) } as unknown as RedisService
     );
     // chat-delivery, as a departure sees it: no community here has a key-distribution group.
-    global.fetch = jest.fn(
-      async () => new Response(JSON.stringify({ evicted: false }), { status: 200 })
-    ) as unknown as typeof fetch;
+    // media-service answers the public-image ownership question: the caller owns what it names.
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes('owned-public')) {
+        const { mediaIds } = JSON.parse(String(init?.body)) as { mediaIds: string[] };
+        return new Response(JSON.stringify({ owned: mediaIds, refused: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ evicted: false }), { status: 200 });
+    }) as unknown as typeof fetch;
     // No budget here: every integration spec has one, `jest-integration-budget.cjs`.
   });
 
