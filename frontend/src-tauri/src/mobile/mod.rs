@@ -55,5 +55,8 @@ pub mod unnamed_group_label;
 #[cfg(test)]
 mod cross_version_push;
 
+#[cfg(test)]
+mod ffi_arity;
+
 #[cfg(target_os = "ios")]
 pub mod ios_ffi;
