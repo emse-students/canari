@@ -2026,7 +2026,7 @@ recorded). **That is an inference from the shape of the entries, not a measureme
 
 ## Reclaiming stored media: reliable deletes and two reconcilers (owner, 2026-12-09)
 
-Decisions 7 to 13 of [owner-decisions-of-2026-12-09](../decisions/owner-decisions-of-2026-12-09.md).
+Seven decisions, one file each in [decisions/2026-12-09/](../decisions/2026-12-09/) (public images, vault documents and reliable deletes, the orphan reconciler, old unclassified objects, message deletion, backup retention, device caches).
 Every destructive step has an allowlist, durable state, a dry-run, a log line and a test that a
 referenced object survives and a failed delete is retried.
 
