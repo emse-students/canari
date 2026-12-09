@@ -7863,7 +7863,80 @@
   "mail_unselect": "Unselect",
   "mail_select_all": "Select all",
   "mail_unselect_all": "Unselect all",
-  "mail_select_all_loaded_only": "Only the conversations already loaded are selected.",
+  "mail_select_page_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation on this page is selected.",
+        "countPlural=other": "All {count} conversations on this page are selected."
+      }
+    }
+  ],
+  "mail_select_whole_offer": "Select all conversations in {folder}",
+  "mail_select_whole_reading": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Counting conversations: {count}...",
+        "countPlural=other": "Counting conversations: {count}..."
+      }
+    }
+  ],
+  "mail_select_whole_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation is selected.",
+        "countPlural=other": "All {count} conversations are selected."
+      }
+    }
+  ],
+  "mail_select_whole_cancel": "Clear selection",
+  "mail_select_whole_progress": "{handled} / {total} conversations done...",
+  "mail_select_whole_partial": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation could not be processed. Try again.",
+        "countPlural=other": "{count} conversations could not be processed. Try again."
+      }
+    }
+  ],
+  "mail_select_whole_stopped": [
+    {
+      "declarations": ["input count", "input reason", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation stays selected: {reason}",
+        "countPlural=other": "{count} conversations stay selected: {reason}"
+      }
+    }
+  ],
+  "mail_select_whole_delete_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Permanently delete {count} selected conversation? This cannot be undone.",
+        "countPlural=other": "Permanently delete the {count} selected conversations? This cannot be undone."
+      }
+    }
+  ],
+  "mail_select_whole_trash_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Move {count} selected conversation to the trash?",
+        "countPlural=other": "Move the {count} selected conversations to the trash?"
+      }
+    }
+  ],
+  "mail_select_whole_confirm_label": "Confirm",
   "mail_empty_trash": "Empty the trash",
   "mail_empty_junk": "Empty spam",
   "mail_empty_trash_confirm": "Permanently delete every mail in the trash? This cannot be undone.",
