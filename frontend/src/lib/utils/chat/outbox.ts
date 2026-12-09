@@ -31,6 +31,7 @@ import {
 import type { AddMessageToChatOptions, ChatMessage, Conversation } from '$lib/types';
 import type { ChatReelHoldAnswer, MediaRef } from '$lib/media';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
+import { isMediaBatch } from '$lib/mediaBatch';
 import type { ReleaseAnswer } from './uploadReleaseMarks';
 import type { PublishedReelUpload } from '$lib/reels/publishReel';
 import { recordOwnAuthorship } from '$lib/crypto/messageAuthorship';
@@ -42,6 +43,7 @@ import {
   mediaEncodingProtoField,
   mediaReelProtoFields,
   mediaLoudnessProtoField,
+  mediaBatchProtoField,
   mediaKindToType,
   mediaPlaceholderProtoField,
   mkMedia,
@@ -993,6 +995,7 @@ export function buildMediaMessage(
     ...(ref.encoding ? { encoding: ref.encoding } : {}),
     ...declaration,
     ...(media.loudness ? { loudness: media.loudness } : {}),
+    ...(isMediaBatch(media) ? { batchId: media.batchId, batchCount: media.batchCount } : {}),
   };
   const proto = encodeAppMessage({
     ...mkMedia({
@@ -1010,6 +1013,7 @@ export function buildMediaMessage(
       ...mediaEncodingProtoField(ref.encoding),
       ...mediaReelProtoFields(declaration),
       ...mediaLoudnessProtoField(media.loudness),
+      ...mediaBatchProtoField(media),
       // THE MESSAGE THIS FILE ANSWERS, the same reference a text reply carries (a reply that gets
       // a photo attached stays a reply on both sides). Absent for an ordinary attachment.
       ...(replyTo

@@ -780,7 +780,16 @@
   "msg_open_image_fullscreen_label": "Ouvrir l'image en plein écran",
   "msg_video_load_label": "Charger la vidéo ({size})",
   "msg_shared_image_alt": "Image partagée",
-  "msg_download_image_label": "Télécharger l'image",
+  "msg_media_stack_count_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} photo ou vidéo envoyée ensemble",
+        "countPlural=other": "{count} photos et vidéos envoyées ensemble"
+      }
+    }
+  ],
   "msg_media_expired_label": "Média expiré.",
   "msg_image_load_error": "Impossible de charger l'image.",
   "msg_video_expired_label": "Vidéo expirée.",

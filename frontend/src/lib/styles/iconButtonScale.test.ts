@@ -80,10 +80,6 @@ const SIZED_BY_A_NEIGHBOUR: Record<string, { count: number; why: string }> = {
     count: 1,
     why: 'matched to the quick-reaction emoji buttons beside it',
   },
-  'lib/components/messages/MessageMediaRenderer.svelte': {
-    count: 1,
-    why: 'the download button overlaying a photo, which must not cover it (a video plays in the shared VideoPlayer and downloads from the viewer)',
-  },
   'lib/components/messages/MessageMobileActions.svelte': {
     count: 2,
     why: 'the "+" matched to the emoji row of the mobile action sheet, and the action buttons that share one row equally (flex-1, 44px tall): seven of them must fit 320px, which seven fixed 44px boxes cannot',
