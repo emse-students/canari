@@ -41,6 +41,7 @@
  *
  * A kind with no handler registered (a build older than the entry) is kept, with a warning.
  */
+import { playAppSound } from '$lib/utils/appSound';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { isTransportFailure } from '$lib/utils/transportFailure';
@@ -101,6 +102,13 @@ const handlers = new Map<string, OwedHandler>();
  */
 const listeners = new Map<string, (outcome: OwedOutcome) => void>();
 const inFlight = new Set<string>();
+
+/**
+ * The writes (`userId|clientId`) whose delivery was tried and KEPT in this page life: the ones that
+ * make the "delivered" sound when they finally go through. A write delivered at its first attempt
+ * is just sent, and says nothing (principle 3).
+ */
+const keptOnce = new Set<string>();
 /** The entries of an account whose storage refused the write: kept in memory, loudly. */
 const memoryOnly = new Map<string, Map<string, OwedWrite>>();
 
@@ -242,20 +250,24 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
   } catch (error) {
     if (error instanceof OwedWriteNotReadyError) {
       console.log(`[OWED] ${entry.key} kept for the next trigger: ${error.message}`);
+      keptOnce.add(lk);
       return;
     }
     if (isTransportFailure(error)) {
       console.warn(`[OWED] ${entry.key} kept: no answer (${String(error)})`);
+      keptOnce.add(lk);
       return;
     }
     if (!isTerminalRefusal(error)) {
       console.warn(
         `[OWED] ${entry.key} kept for the next trigger: not a verdict (${String(error)})`
       );
+      keptOnce.add(lk);
       return;
     }
     console.error(`[OWED] ${entry.key} DROPPED: the server refused it - ${String(error)}`);
     settle(userId, entry);
+    keptOnce.delete(lk);
     const live = listeners.get(lk);
     listeners.delete(lk);
     live?.({ kind: 'dropped', error });
@@ -263,6 +275,8 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
   }
   console.log(`[OWED] ${entry.key} delivered (client id ${entry.clientId})`);
   settle(userId, entry);
+  // Finally delivered: it had been kept before. `playAppSound` says nothing unless the app is in view.
+  if (keptOnce.delete(lk)) playAppSound('delivered');
   const live = listeners.get(lk);
   listeners.delete(lk);
   live?.({ kind: 'sent' });
@@ -338,6 +352,7 @@ export function stopOwedWrites(): void {
 export function resetOwedWritesForTest(opts: { handlers?: boolean } = {}): void {
   stopOwedWrites();
   inFlight.clear();
+  keptOnce.clear();
   memoryOnly.clear();
   if (opts.handlers) handlers.clear();
 }

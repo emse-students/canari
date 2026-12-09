@@ -483,9 +483,15 @@ describe('buildInternalApnsRequest', () => {
     expect(sound({ type: 'social', reaction: 'true', groupId: 'g1' })).toBe(
       IOS_NOTIFICATION_SOUND.reaction
     );
-    // Posts, comments and forms ride canari_social / canari_forms, which play the default.
-    expect(sound({ type: 'social', contentKey: 'social_comment', postId: 'p1' })).toBe('default');
-    expect(sound({ type: 'form_reminder', formId: 'f1' })).toBe('default');
+    // A comment, a reply or a mention in a comment names its comment: the "comment" sound.
+    expect(
+      sound({ type: 'social', contentKey: 'social_comment', postId: 'p1', commentId: 'c1' })
+    ).toBe(IOS_NOTIFICATION_SOUND.comment);
+    // A form or a booking notice: the "confirm" sound.
+    expect(sound({ type: 'form_reminder', formId: 'f1' })).toBe(IOS_NOTIFICATION_SOUND.confirm);
+    // A post, a reaction to a post, the agenda, a trend stay on the system default (silent on Android).
+    expect(sound({ type: 'social', contentKey: 'social_post', postId: 'p1' })).toBe('default');
+    expect(sound({ type: 'social', contentKey: 'social_reaction', postId: 'p1' })).toBe('default');
   });
 });
 

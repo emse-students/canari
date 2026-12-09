@@ -1,3 +1,4 @@
+import { playAppSound } from '$lib/utils/appSound';
 import { Log } from '$lib/utils/Log';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { onAppScreenChange } from '$lib/utils/appForeground';
@@ -59,6 +60,7 @@ export async function readPaymentReturnOnce<T extends PaymentAnswer>(
     const outcome =
       returnOutcomeOf(paymentReturnVerdict(answer.paymentStatus, answer.requestState)) ?? 'pending';
     Log.d('checkoutReturn', `read ${answer.paymentStatus} -> ${outcome}`);
+    if (outcome === 'confirmed') playAppSound('payment');
     return outcome;
   }, 'pending');
 }

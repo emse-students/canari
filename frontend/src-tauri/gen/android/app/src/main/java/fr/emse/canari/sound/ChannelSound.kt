@@ -16,6 +16,9 @@ object ChannelSound {
     const val RAW_MENTION = "canari_gazouillis_mention"
     const val RAW_REACTION = "canari_gazouillis_reaction"
     const val RAW_RING = "canari_ring"
+    const val RAW_MAIL = "canari_gazouillis_mail"
+    const val RAW_COMMENT = "canari_gazouillis_comment"
+    const val RAW_CONFIRM = "canari_gazouillis_confirm"
 
     /** A system default URI (`content://settings/system/notification_sound`, `.../ringtone`). */
     private const val SYSTEM_DEFAULT_PREFIX = "content://settings/system/"

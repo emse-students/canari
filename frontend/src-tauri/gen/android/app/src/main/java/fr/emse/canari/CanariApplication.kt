@@ -398,6 +398,7 @@ class CanariApplication : Application() {
             listOf(
                 "canari_messages", "canari_mentions", "canari_reactions",
                 "canari_messages_v2", "canari_mentions_v2", "canari_reactions_v2",
+                "canari_forms",
             ) + IncomingRing.SUPERSEDED_CHANNEL_IDS
 
         /**
@@ -488,7 +489,9 @@ class CanariApplication : Application() {
             CanariFirebaseMessagingService.CHANNEL_MENTIONS to ChannelSound.RAW_MENTION,
             CanariFirebaseMessagingService.CHANNEL_REACTIONS to ChannelSound.RAW_REACTION,
             CanariFirebaseMessagingService.CHANNEL_CALLS to ChannelSound.RAW_RING,
-            MAIL_CHANNEL_ID to ChannelSound.RAW_MESSAGE,
+            MAIL_CHANNEL_ID to ChannelSound.RAW_MAIL,
+            CanariFirebaseMessagingService.CHANNEL_COMMENTS to ChannelSound.RAW_COMMENT,
+            CanariFirebaseMessagingService.CHANNEL_FORMS to ChannelSound.RAW_CONFIRM,
         )
 
         /**
@@ -496,8 +499,9 @@ class CanariApplication : Application() {
          * Called from [CanariApplication.onCreate] and as a fallback from
          * [CanariFirebaseMessagingService.ensureNotificationChannels].
          *  - canari_messages_v3 : DMs and group messages (IMPORTANCE_HIGH, vibration, palette-A "message" trill)
-         *  - canari_social   : reactions/comments on posts (IMPORTANCE_DEFAULT, silent)
-         *  - canari_forms    : form reminders (IMPORTANCE_DEFAULT, silent)
+         *  - canari_social   : reactions and other post activity (IMPORTANCE_DEFAULT, silent)
+         *  - canari_comments : comments and replies (IMPORTANCE_DEFAULT, palette "comment" sound)
+         *  - canari_forms_v2 : form and booking reminders (IMPORTANCE_DEFAULT, palette "confirm" sound)
          *  - canari_calls_v3 : incoming call rings (WP-XP-5: IMPORTANCE_HIGH, RINGTONE usage,
          *                      bypass-DND requested - the user can confirm it in channel settings;
          *                      Canari's own ring `res/raw/canari_ring.wav` since 2026-11-01, which
@@ -514,6 +518,13 @@ class CanariApplication : Application() {
          * possible without touching the user's sound or importance, and is not done. [context] is
          * threaded here so the creation uses the app's language rather than the system locale.
          */
+        /** The attributes of every house notification sound (usage notification, sonification). */
+        private fun houseAttrs(): AudioAttributes =
+            AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .build()
+
         internal fun ensureChannels(context: Context, manager: NotificationManager) {
             val res = appLocaleContext(context)
             // Read BEFORE the delete: what the user set on the old calls channel is carried to v2.
@@ -551,16 +562,36 @@ class CanariApplication : Application() {
                     }
                 )
             }
+            if (manager.getNotificationChannel(CanariFirebaseMessagingService.CHANNEL_COMMENTS) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CanariFirebaseMessagingService.CHANNEL_COMMENTS,
+                        res.getString(R.string.notif_channel_comments_name),
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    ).apply {
+                        description = res.getString(R.string.notif_channel_comments_desc)
+                        enableVibration(false)
+                        ChannelSoundAndroid.apply(this, context, null, ChannelSound.RAW_COMMENT, houseAttrs())
+                    }
+                )
+            }
             if (manager.getNotificationChannel(CanariFirebaseMessagingService.CHANNEL_FORMS) == null) {
+                // The old `canari_forms` was created SILENT, so its null sound is not the user's
+                // "None": it is only passed as the source when it holds a sound of the user's own,
+                // and its importance is carried either way.
+                val oldForms = ChannelSoundAndroid.oldChannel(manager, listOf("canari_forms"))
                 manager.createNotificationChannel(
                     NotificationChannel(
                         CanariFirebaseMessagingService.CHANNEL_FORMS,
                         res.getString(R.string.notif_channel_forms_name),
-                        NotificationManager.IMPORTANCE_DEFAULT
+                        ChannelSoundAndroid.importance(NotificationManager.IMPORTANCE_DEFAULT, oldForms)
                     ).apply {
                         description = res.getString(R.string.notif_channel_forms_desc)
                         enableVibration(false)
-                        setSound(null, null)
+                        ChannelSoundAndroid.apply(
+                            this, context, oldForms?.takeIf { it.sound != null },
+                            ChannelSound.RAW_CONFIRM, houseAttrs(),
+                        )
                     }
                 )
             }

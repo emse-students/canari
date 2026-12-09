@@ -348,8 +348,9 @@ object MailWatchBridge {
         val channel = NotificationChannel(CHANNEL_ID, res.getString(R.string.notif_channel_mail_name), importance).apply {
             description = res.getString(R.string.notif_channel_mail_desc)
             // The reader's sound (None, or one they picked) is kept; the system default the old channel
-            // fell back to becomes the message trill, by name (owner: every notification has a house sound).
-            ChannelSoundAndroid.apply(this, context, old, ChannelSound.RAW_MESSAGE, houseAttrs)
+            // fell back to becomes the mail gazouillis, by name (owner, 2026-12-09: every notification
+            // kind has its own house sound).
+            ChannelSoundAndroid.apply(this, context, old, ChannelSound.RAW_MAIL, houseAttrs)
         }
         manager.createNotificationChannel(channel)
         deleteSupersededMailChannels(manager)

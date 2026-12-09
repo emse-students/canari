@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { playAppSound } from '$lib/utils/appSound';
   import { navigateExternal } from '$lib/utils/openExternal';
   import { safeInternalPath } from '$lib/utils/internalPath';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
@@ -1171,6 +1172,7 @@
         await navigateExternal(res.checkoutUrl);
       } else {
         submitted = true;
+        playAppSound('confirm');
         // The answer took the seat the hold kept: the server spent the hold with it.
         holdEndsAtMs = null;
         holdLapsed = false;

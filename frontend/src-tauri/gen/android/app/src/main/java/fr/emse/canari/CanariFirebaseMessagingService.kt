@@ -482,11 +482,21 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /** High-priority channel: DMs and group messages (sound + vibration). */
         const val CHANNEL_MESSAGES = "canari_messages_v3"
 
-        /** Normal-priority channel: reactions/comments on posts (silent). */
+        /** Normal-priority channel: reactions and other post activity (silent). */
         const val CHANNEL_SOCIAL   = "canari_social"
 
-        /** Normal-priority channel: form reminders (silent). */
-        const val CHANNEL_FORMS    = "canari_forms"
+        /**
+         * Normal-priority channel: a comment or reply on MY post or comment, with the "comment"
+         * gazouillis (owner, 2026-12-09). Split from [CHANNEL_SOCIAL] because a channel's sound is
+         * immutable and the rest of the social traffic stays silent.
+         */
+        const val CHANNEL_COMMENTS = "canari_comments"
+
+        /**
+         * Normal-priority channel: form and booking reminders, with the "confirm" gazouillis. A new
+         * id (`_v2`) because the first channel was created silent and a sound cannot be added later.
+         */
+        const val CHANNEL_FORMS    = "canari_forms_v2"
 
         /**
          * Max-priority channel: incoming call rings (WP-XP-5, ringtone + bypass-DND request), with
@@ -5637,7 +5647,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 formId.isNotEmpty()                    -> "fr.emse.canari://form/$formId"
                 else                                   -> "fr.emse.canari://posts"
             }
-            val channel = if (msgType == "form_reminder") CHANNEL_FORMS else CHANNEL_SOCIAL
+            // The sound is the CHANNEL's: a comment (the push carries its `commentId`) and a form
+            // reminder have a house sound, everything else social stays silent (owner, 2026-12-09).
+            val channel = when {
+                msgType == "form_reminder" -> CHANNEL_FORMS
+                !data["commentId"].isNullOrEmpty() -> CHANNEL_COMMENTS
+                else -> CHANNEL_SOCIAL
+            }
             // ONE LIVE NOTIFICATION PER POST (owner, 2026-11-14): the comments and reactions on MY
             // post carry the server's `collapseId`, so each one REPLACES the post's notification
             // (the stable-id mechanism of a conversation), and `quiet` - the post still has an unread

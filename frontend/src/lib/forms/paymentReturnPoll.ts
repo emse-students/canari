@@ -1,3 +1,4 @@
+import { playAppSound } from '$lib/utils/appSound';
 import {
   paymentReturnVerdict,
   type PaymentRequestState,
@@ -56,7 +57,11 @@ export async function pollPaymentReturn<
     const outcome = returnOutcomeOf(
       paymentReturnVerdict(answer.paymentStatus, answer.requestState)
     );
-    if (outcome) return outcome;
+    if (outcome) {
+      // The payer is looking at this page: the confirmation is the one moment the payment sounds.
+      if (outcome === 'confirmed') playAppSound('payment');
+      return outcome;
+    }
     await sleep(RETURN_POLL_INTERVAL_MS);
   }
   return 'pending';
