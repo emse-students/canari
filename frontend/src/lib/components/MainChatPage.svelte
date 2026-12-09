@@ -632,6 +632,12 @@
       onMarkCommunityRead: session.isLoggedIn
         ? (workspaceId: string) => void channels.markCommunityRead(workspaceId, channelsCtx())
         : undefined,
+      onMarkAllDiscussionsRead: session.isLoggedIn
+        ? () => void convs.markAllDiscussionsRead(convCtx())
+        : undefined,
+      onMarkAllCommunitiesRead: session.isLoggedIn
+        ? () => void channels.markAllCommunitiesRead(channelsCtx())
+        : undefined,
       onReorderChannels: (
         workspaceSlug: string,
         newOrder: (typeof channels.channelWorkspaces)[number]['channels']
