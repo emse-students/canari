@@ -384,9 +384,8 @@
       {#if quoteView}
         <div class="px-4 pb-3" data-mail-quote>
           <Button
-            variant="ghost"
-            size="compact"
-            icon
+            variant="bare"
+            class="bg-cn-surface-alt text-text-muted hover:text-text-main flex h-6 items-center justify-center rounded-full px-3"
             aria-label={quoteOpen ? m.mail_compose_quote_hide() : m.mail_compose_quote_show()}
             aria-expanded={quoteOpen}
             data-mail-quote-toggle
@@ -395,7 +394,7 @@
               Log.d('MAIL-UI', `quoted message ${quoteOpen ? 'shown' : 'hidden'}`);
             }}
           >
-            <Ellipsis size={18} />
+            <Ellipsis size={16} aria-hidden="true" />
           </Button>
           {#if quoteOpen}
             <div
