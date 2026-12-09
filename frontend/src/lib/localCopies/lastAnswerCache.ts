@@ -24,7 +24,7 @@ import { onPeerNamesEnded } from '$lib/utils/users/peerNameDirectory';
  *
  * One cache per slot, created once at module level by the screen's own model.
  */
-export interface LastAnswerCache<T> {
+interface LastAnswerCache<T> {
   /** The stored answer for `key`, or `null` (none, or no key in hand). Never rejects. */
   recall(key: string): Promise<T | null>;
   /** Keeps `value` as the newest answer for `key` and seals the list. A no-op without a key. */
@@ -34,7 +34,7 @@ export interface LastAnswerCache<T> {
 }
 
 /** The settings of one cache. */
-export interface LastAnswerCacheOptions<T> {
+interface LastAnswerCacheOptions<T> {
   /** The sealed slot, `copy:<name>`. */
   slot: string;
   /** Answers kept, newest first. */

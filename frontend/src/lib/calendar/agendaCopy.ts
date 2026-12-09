@@ -3,10 +3,10 @@ import { createLastAnswerCache } from '$lib/localCopies/lastAnswerCache';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 
 /** The slot of the agenda windows this device displayed. */
-export const AGENDA_SLOT = 'copy:agenda';
+const AGENDA_SLOT = 'copy:agenda';
 
 /** Windows kept: a few surfaces times a few months, the oldest leaving. */
-export const MAX_AGENDA_WINDOWS = 24;
+const MAX_AGENDA_WINDOWS = 24;
 
 const cache = createLastAnswerCache<AssociationCalendarFeedEvent[]>({
   slot: AGENDA_SLOT,
@@ -21,7 +21,7 @@ const cache = createLastAnswerCache<AssociationCalendarFeedEvent[]>({
 });
 
 /** What one window read produced: the events, and whether they are the device's saved copy. */
-export interface AgendaWindowRead {
+interface AgendaWindowRead {
   events: AssociationCalendarFeedEvent[];
   fromCopy: boolean;
 }

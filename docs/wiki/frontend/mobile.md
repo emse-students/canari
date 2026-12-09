@@ -4038,7 +4038,7 @@ lands while the app is open anywhere notifies nobody, and the web and desktop ar
 Production, 2026-11-17: a reaction push left `sendPushToUser` for an Android account three seconds
 after that phone's app socket opened, and the socket closed 20 s later - the push was suppressed and
 nothing else could draw it. The rest of this paragraph's list is unchanged: in the background the
-reaction is posted on `canari_reactions_v2` (IMPORTANCE_DEFAULT: a sound and a shade entry, no
+reaction is posted on `canari_reactions_v3` (IMPORTANCE_DEFAULT: a sound and a shade entry, no
 heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
 notifications. Fixed for `1.7.1` by the frame trigger below ([below](#the-frame-trigger-of-a-reaction-2026-11-17)).
 
