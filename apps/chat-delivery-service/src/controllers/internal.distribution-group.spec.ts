@@ -680,7 +680,12 @@ describe('InternalController - the community distribution group', () => {
       // is about is that the scope columns are cleared with the tombstone, in one write.
       expect(groupRepo.update).toHaveBeenCalledWith(
         { id: In(['g-1']) },
-        { deletedAt: expect.any(Date), distributionWorkspaceId: null, distributionChannelId: null }
+        {
+          deletedAt: expect.any(Date),
+          distributionWorkspaceId: null,
+          distributionChannelId: null,
+          imageMediaId: null,
+        }
       );
     });
 

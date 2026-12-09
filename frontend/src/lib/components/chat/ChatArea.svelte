@@ -2,6 +2,7 @@
   import type { ConversationReactions } from '$lib/utils/chat/reactionsByConversation';
   import type { ChannelWritePolicy } from '$lib/services/ChannelService';
   import { writePolicyLine } from '$lib/utils/chat/channelWritePolicy';
+  import { usesGlassChrome } from '$lib/mobile/glassChrome';
   import { excludeRightEdgeOver } from '$lib/mobile/edgeGestureExclusion';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { foldForSearch } from '$lib/utils/textFold';
@@ -2182,29 +2183,37 @@
     return excludeRightEdgeOver(chatContainer);
   });
 
-  /** The thread panel, where `--chat-chrome-bottom` is measured from. */
+  /**
+   * The phone apps float the chrome over the thread (`usesGlassChrome`); the website keeps it in
+   * the flow. Read once: the platform does not change under a running app.
+   */
+  const glassChrome = usesGlassChrome();
+  /** The thread panel, where the chrome's height is published for its descendants' CSS. */
   let threadPanel: HTMLElement | undefined = $state();
-  /** Header, search, polls and pinned - an opaque block IN THE FLOW above the thread, at every width. */
+  /** Header, search, polls and pinned - the layer that floats over the thread on a phone. */
   let chromeSlot: HTMLDivElement | undefined = $state();
 
-  // `--chat-chrome-bottom`: where the chrome ends, re-measured as it grows (the search bar sliding in,
-  // a poll strip appearing). The chrome no longer floats over the thread (owner, 2026-12-08): the
-  // list starts below it, so nothing is reserved here - only the toast layer reads this.
+  // `--chat-header-height`: what the floating chrome covers, re-measured as it grows (the search bar
+  // sliding in, a poll strip appearing). Read by `.chat-messages-scroll` and `.chat-thread-banners`.
   $effect(() => {
     const slot = chromeSlot;
-    if (!slot || !threadPanel) return;
+    const panel = threadPanel;
+    if (!slot || !panel) return;
     // `--chat-chrome-bottom` goes on the ROOT, because the toast layer is a sibling of the whole
     // app and cannot inherit from this panel: it is the viewport Y where the chrome ends, so a
     // phone toast sits below the header whatever its height (safe area included, no constant).
     const root = document.documentElement;
     const publish = () => {
-      root.style.setProperty('--chat-chrome-bottom', `${slot.getBoundingClientRect().bottom}px`);
+      const box = slot.getBoundingClientRect();
+      panel.style.setProperty('--chat-header-height', `${box.height}px`);
+      root.style.setProperty('--chat-chrome-bottom', `${box.bottom}px`);
     };
     publish();
     const observer = new ResizeObserver(publish);
     observer.observe(slot);
     return () => {
       observer.disconnect();
+      panel.style.removeProperty('--chat-header-height');
       root.style.removeProperty('--chat-chrome-bottom');
     };
   });
@@ -2236,7 +2245,9 @@
 
 <section
   bind:this={threadPanel}
-  class="chat-thread-panel relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent {isHidden
+  class="chat-thread-panel {glassChrome
+    ? 'chat-glass-chrome'
+    : ''} relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent {isHidden
     ? 'hidden md:flex'
     : ''}"
   use:swipeBack={{
@@ -2247,11 +2258,13 @@
 >
   {#if chatView}
     <!--
-      THE CHROME ABOVE THE THREAD - header, search, polls, pinned - IS IN THE FLOW AND OPAQUE AT EVERY
-      WIDTH (owner, 2026-12-08: the phone apps' floating glass header cut the message text). The
-      message list starts below it, so nothing scrolls under it.
+      THE CHROME ABOVE THE THREAD - header, search, polls, pinned - IN ONE LAYER THAT FLOATS OVER THE
+      MESSAGES IN THE PHONE APPS (`chat-glass-chrome`), so the thread scrolls under the header's glass (user, 2026-09-30: "only
+      static ui element, that are apart from content, should be liquid glass"). Its height is
+      published as `--chat-header-height`, which the list and the banner column (day pill included) reserve, the way
+      the composer publishes `--chat-composer-height` at the bottom. In the flow on a desktop.
     -->
-    <div bind:this={chromeSlot} inert={localPreview}>
+    <div bind:this={chromeSlot} class="chat-chrome-slot" inert={localPreview}>
       <ChatHeader
         contactName={chatView?.contactName ?? ''}
         groupId={chatView?.conversation.id ?? ''}
@@ -2348,11 +2361,11 @@
       {/if}
 
       {#if activePolls.length > 0}
-        <div class="px-3 pt-1 md:px-6">
+        <div class="chat-chrome-strip px-3 pt-1 md:px-6">
           <button
             type="button"
             onclick={() => (showPolls = !showPolls)}
-            class="border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            class="chat-chrome-bar border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
             <ChartColumn size={14} class="text-accent-icon shrink-0" />
             <span class="font-semibold"
@@ -2366,7 +2379,7 @@
           {#if showPolls}
             <div
               transition:slide={{ duration: 150 }}
-              class="border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
+              class="chat-chrome-panel border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
             >
               {#each activePolls as poll (poll.id)}
                 <button
@@ -2386,11 +2399,11 @@
       {/if}
 
       {#if pinnedIds.length > 0}
-        <div class="px-3 pt-1 md:px-6">
+        <div class="chat-chrome-strip px-3 pt-1 md:px-6">
           <button
             type="button"
             onclick={() => (showPinned = !showPinned)}
-            class="border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            class="chat-chrome-bar border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
             <Pin size={14} class="text-accent-text shrink-0" />
             <span class="font-semibold"
@@ -2404,7 +2417,7 @@
           {#if showPinned}
             <div
               transition:slide={{ duration: 150 }}
-              class="border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
+              class="chat-chrome-panel border-cn-border mt-1 flex max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border bg-(--cn-surface) p-1"
             >
               {#each pinnedIds as pid (pid)}
                 <div

@@ -306,6 +306,9 @@ async function tombstoneInTransaction(
     { id: In(groupIds) },
     {
       deletedAt: new Date(),
+      // The avatar is cited by nothing once its group ends: dropping the column is what lets the
+      // daily reclaim (social-service) find the stored image and delete it (owner, 2026-12-09).
+      imageMediaId: null,
       ...(releaseDistributionScope
         ? { distributionWorkspaceId: null, distributionChannelId: null }
         : {}),
