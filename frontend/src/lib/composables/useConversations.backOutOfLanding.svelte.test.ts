@@ -218,35 +218,68 @@ describe('a landing that selects BEFORE the arrival is read (owner report, 2026-
   });
 });
 
-describe('a landing routed from another open conversation survives the navigation (owner report, 2026-12-09)', () => {
-  /** What `beforeNavigate` does to the overlay a thread owns: closes it with the reason `navigation`. */
-  const drain = (close: unknown) =>
-    (close as (reason: 'navigation' | 'back') => void)('navigation');
+describe('a landing routed from another open conversation survives its own navigation (owner report, 2026-12-09)', () => {
+  const OTHER = 'b1b1b1b1-0000-4000-8000-000000000002';
 
-  it('keeps a landing for ANOTHER conversation when its route request drains the open thread', () => {
-    // Resume from the background with conversation A open, tap on B in another tab: the landing
-    // routes (`goto`), `beforeNavigate` drains the overlay of A, and that drain used to end the
-    // landing - the arrival then selected nothing, silently.
+  /** The REAL overlay stack and its REAL drain, which the layout's `beforeNavigate` runs. */
+  async function realStack() {
+    const real = await vi.importActual<typeof import('$lib/utils/historyOverlayStack')>(
+      '$lib/utils/historyOverlayStack'
+    );
+    real.clearHistoryOverlayStack();
+    pushHistoryOverlay.mockImplementation(real.pushHistoryOverlay);
+    return real;
+  }
+
+  function withTwo() {
     const convs = withConversation();
-    const other = 'b1b1b1b1-0000-4000-8000-000000000002';
-    convs.conversations.set('OTHER', { id: other, name: 'OTHER', messages: [] } as never);
-    convs.selectConversation(KEY, 'tap');
-    notifNav.navigate(other, 'deep-link');
+    convs.conversations.set('OTHER', { id: OTHER, name: 'OTHER', messages: [] } as never);
+    return convs;
+  }
 
-    drain(pushed[0]);
+  it('keeps a landing EN ROUTE when its own route request drains the open thread', async () => {
+    // Resume with conversation A open, tap on B in another tab: the landing routes (`goto`),
+    // `beforeNavigate` drains the overlay of A, and that drain used to end the landing.
+    const real = await realStack();
+    const convs = withTwo();
+    convs.selectConversation(KEY, 'tap');
+    notifNav.navigate(OTHER, 'deep-link');
+    expect(notifNav.enRoute).toBe(true);
+
+    real.drainHistoryOverlayStack();
 
     expect(convs.selectedContact).toBeNull();
-    expect(notifNav.pending).toBe(other);
+    expect(notifNav.pending).toBe(OTHER);
+    real.clearHistoryOverlayStack();
   });
 
-  it('keeps a landing whose target is the thread being drained (re-selected at the arrival)', () => {
-    const convs = withConversation();
-    notifNav.navigate(GROUP_ID, 'deep-link');
-    convs.selectConversation(KEY, 'deep-link');
+  it('ends an ARRIVED landing when the reader navigates away by hand: no replay on a return', async () => {
+    const real = await realStack();
+    const convs = withTwo();
+    notifNav.navigate(OTHER, 'deep-link');
+    notifNav.markArrived();
+    convs.selectConversation('OTHER', 'deep-link');
+    expect(notifNav.pending).toBe(OTHER);
 
-    drain(pushed[0]);
+    real.drainHistoryOverlayStack();
 
-    expect(notifNav.pending).toBe(GROUP_ID);
+    expect(notifNav.pending).toBeNull();
+    expect(notifNav.enRoute).toBe(false);
+    real.clearHistoryOverlayStack();
+  });
+
+  it('ends a landing the reader replaced by hand before walking away', async () => {
+    // A landing that never resolved, then the reader opens a thread themselves and leaves.
+    const real = await realStack();
+    const convs = withTwo();
+    notifNav.navigate('c3c3c3c3-0000-4000-8000-000000000003', 'deep-link');
+    convs.selectConversation(KEY, 'tap');
+    expect(notifNav.pending).toBeNull();
+
+    real.drainHistoryOverlayStack();
+
+    expect(notifNav.pending).toBeNull();
+    real.clearHistoryOverlayStack();
   });
 
   it("still ends the landing on the reader's own Back (the hardware press)", () => {
