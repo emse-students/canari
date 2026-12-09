@@ -163,6 +163,8 @@ export class MailClient {
       // The network is what failed, and the password is remembered: the copy kept on this device is
       // shown, and what is done there is owed until the mailbox answers (decision 14).
       if (mailFailureWaits(failure.kind)) {
+        // Set directly: the copy may already be drawn (spinner on) and a second draw may return false.
+        this.store.resuming = false;
         await this.store.showDeviceCopy(await this.rememberedMailbox());
       }
     }
@@ -300,12 +302,10 @@ function buildClient(userId: string): MailClient {
       'MAIL',
       'a mailbox is remembered: the mail-tls WASM is fetched ahead of its first request'
     );
-    loadMailTlsEngine().catch((err) =>
-      Log.w(
-        'MAIL',
-        'ERROR: the mail-tls WASM could not be fetched ahead (the first call asks again)',
-        err
-      )
+    // Offline is an expected state here (the load already logged its own failure at warn level):
+    // the prefetch only notes that the first call will ask again.
+    loadMailTlsEngine().catch(() =>
+      Log.d('MAIL', 'the mail-tls WASM was not fetched ahead (the first call asks again)')
     );
   }
   return client;

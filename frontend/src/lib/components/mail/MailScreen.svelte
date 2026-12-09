@@ -952,8 +952,8 @@
     >
       <Button variant="link" onclick={() => (signInAsked = true)}>{m.mail_signin_again()}</Button>
     </MailStatePanel>
-  {:else if session.kind === 'signed_out' && client.session.resumeOwed}
-    <!-- A reload with a remembered password: the resume decides, the form never flashes. -->
+  {:else if client.session.resumeOwed}
+    <!-- A resume owed (signed out, or the device key not held yet) with a remembered password: the resume decides, the form never flashes. -->
     {#if store.error}
       <MailStatePanel
         Icon={Wrench}

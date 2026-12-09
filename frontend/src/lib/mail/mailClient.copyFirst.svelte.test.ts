@@ -117,6 +117,18 @@ describe('the device copy is drawn before the session answers', () => {
     expect(locked.store.folders).toEqual([]);
   });
 
+  it("draws nothing when the key held opens only another account's remembered mailbox", async () => {
+    await rememberMailPassword('user-a2', KEY, { account: ADDRESS, password: 'pw' });
+    await earlierVisit('user-a2');
+
+    const OTHER_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
+    const gate = { auth: Promise.resolve() };
+    const other = clientOf('user-b2', mailbox(gate), () => OTHER_KEY);
+    await other.warmUp();
+    expect(other.store.deviceAccount).toBeNull();
+    expect(other.store.folders).toEqual([]);
+  });
+
   it('a resume owed while the device key is not held reads as a wait, never the sign-in form', async () => {
     await rememberMailPassword('user-wait', KEY, { account: ADDRESS, password: 'pw' });
     const client = clientOf('user-wait', mailbox({ auth: Promise.resolve() }), () => null);
