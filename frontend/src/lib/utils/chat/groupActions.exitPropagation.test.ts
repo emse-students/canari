@@ -8,6 +8,7 @@
  * reaches the caller, and it reaches it AFTER the purge rather than instead of it.
  */
 import { deleteGroupAndBroadcast, leaveGroupAndBroadcast } from './groupActions';
+import { GroupDeletedError } from '$lib/mls-client/mlsDeliveryApi';
 import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
 
 const G = 'group-1';
@@ -128,9 +129,29 @@ describe('deleteGroupAndBroadcast - the groupDeleted notice', () => {
     await deleteGroupAndBroadcast({ mlsService, ...args, log: (m) => lines.push(m) });
 
     expect(mlsService.deleteGroupOnServer).toHaveBeenCalledWith(G);
-    expect(lines).toContainEqual(
+    // Emitted ONCE: through the console (the W line of the export), not again through `log`.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('groupDeleted notice for group-1… NOT delivered')
     );
+    expect(lines.filter((l) => l.includes('NOT delivered'))).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it('a 410 on the notice is an answer: already deleted, one quiet line, no warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mlsService = createMlsServiceStub({
+      getLocalGroups: vi.fn().mockReturnValue([G]),
+      sendMessage: vi.fn().mockRejectedValue(new GroupDeletedError(G)),
+    });
+    const lines: string[] = [];
+
+    await deleteGroupAndBroadcast({ mlsService, ...args, log: (m) => lines.push(m) });
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(lines.filter((l) => l.includes('already deleted server-side'))).toHaveLength(1);
+    expect(lines.some((l) => l.includes('NOT delivered'))).toBe(false);
+    expect(mlsService.deleteGroupOnServer).toHaveBeenCalledWith(G);
     warn.mockRestore();
   });
 });

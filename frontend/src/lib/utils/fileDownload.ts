@@ -97,11 +97,13 @@ async function writeIntoDocument(bytes: Uint8Array, target: string): Promise<voi
   }
   let written: number;
   let recorded: number | undefined;
+  let onDisk: number | undefined;
   try {
-    ({ written, recorded } = await invoke<{ written: number; recorded?: number }>(
-      galleryCommand('writeStagedDocument'),
-      { session, uri: target }
-    ));
+    ({ written, recorded, onDisk } = await invoke<{
+      written: number;
+      recorded?: number;
+      onDisk?: number;
+    }>(galleryCommand('writeStagedDocument'), { session, uri: target }));
   } catch (err) {
     // The command removes the staged copy on every path it runs; a rejection before it ran
     // (IPC, permission) would leave the copy behind, so discard it here - a no-op otherwise.
@@ -116,9 +118,17 @@ async function writeIntoDocument(bytes: Uint8Array, target: string): Promise<voi
     console.warn(
       `[download] the provider took ${written} bytes and states no size for the document`
     );
+  } else if (recorded !== written && onDisk === written) {
+    // THE FILE IS WHOLE, THE PROVIDER'S RECORD LAGS: its close listener runs on its own thread, so
+    // the size asked right after the close can still be the 0 the document was created with (Mi 9T,
+    // 2026-12-08: 2122183 bytes written and held, 0 recorded). Not a short file, so not an error; a
+    // warning because a picker that reads the record before it catches up still sees it short.
+    console.warn(
+      `[download] the document holds all ${written} bytes but its provider records ${recorded} when asked right after the close`
+    );
   } else if (recorded !== written) {
     console.error(
-      `[download] the provider took ${written} bytes but records ${recorded} - the document will read back short when picked`
+      `[download] the provider took ${written} bytes but records ${recorded} and the document holds ${onDisk ?? 'an unreadable size'} - it will read back short when picked`
     );
   } else {
     console.debug(
