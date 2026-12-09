@@ -37,5 +37,14 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    visible. Always off in the background, and under the Bruitages setting.
 6. **Silent, kept so:** a followed live starting, a Minesweeper win, likes, new posts, followers, the
    agenda.
+7. **Mail: "Tout selectionner" can select the whole folder or search, the Gmail pattern** (owner report:
+   only 50 mails at a time could be selected). After "Tout selectionner" a slim banner says the page is
+   selected and offers "Selectionner toutes les conversations de <dossier>"; the choice is a selection
+   MODE, and the bulk actions run on the server in 200-id batches through the usual `ConvActionRequest`
+   (deterministic, progress shown, a failed batch reported and the rest continue, no timer). Deleting or
+   trashing asks the confirm dialog naming N. Deviation from the first sketch: N is counted by walking the
+   pages, because Zimbra reports no conversation total before the action. Principle 1 (your messages are
+   yours): a destructive whole-folder action is never one press. Mechanism:
+   [mail-client](../mail-client.md#the-usual-tools-2026-12-08), entry removed with the change.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).

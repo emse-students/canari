@@ -1,4 +1,5 @@
 import { Log } from '$lib/utils/Log';
+import { collectAllIds, runInBatches, type BatchOutcome } from './mailWholeSelection';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { classifyMailFailure, MailError } from './mailErrors';
 import type { MailApi } from './mailApi';
@@ -316,6 +317,8 @@ export class MailStore {
     this.loading = false;
     this.error = null;
     this.selected = [];
+    this.wholeTotal = null;
+    this.wholeReading = null;
     this.foldersLoad = null;
     this.deviceAccount = null;
   }
@@ -401,6 +404,8 @@ export class MailStore {
     this.conversations = [];
     this.hasMore = false;
     this.selected = [];
+    this.wholeTotal = null;
+    this.wholeReading = null;
     this.loading = false;
     const generation = this.generation;
     const copy = folderId !== null && query.trim() === '' ? this.copy() : null;
@@ -499,12 +504,97 @@ export class MailStore {
   selectAll(): void {
     Log.d('MAIL-STORE', `select all: ${this.conversations.length} listed`);
     this.selected = this.conversations.map((c) => c.id);
+    this.wholeTotal = null;
   }
 
-  /** Clears the selection. */
+  /** Clears the selection (and the whole-folder mode with it). */
   clearSelection(): void {
     this.selected = [];
     this.rangeAnchor = null;
+    this.wholeTotal = null;
+  }
+
+  /**
+   * How many conversations the folder (or search) held when "select all N" was pressed, or `null`.
+   * Set only by {@link selectWhole}; reset by every other way the selection is rebuilt.
+   */
+  wholeTotal = $state<number | null>(null);
+  /** The whole list is being counted: how many ids were read so far, or `null` when idle. */
+  wholeReading = $state<number | null>(null);
+  /** A batched whole-folder action is running: how many ids were handled of the total, or `null`. */
+  wholeProgress = $state<{ handled: number; total: number } | null>(null);
+
+  /**
+   * The selection is the WHOLE folder / search (a mode, not a click count): every id counted is
+   * still selected. Toggling a row off leaves it, as does clearing.
+   */
+  get wholeSelected(): boolean {
+    return this.wholeTotal !== null && this.selected.length === this.wholeTotal;
+  }
+
+  /**
+   * Whether the banner offering the whole folder is shown: the loaded rows are all selected and the
+   * server holds more than what is loaded.
+   */
+  get canSelectWhole(): boolean {
+    return this.allSelected && this.hasMore && !this.wholeSelected && this.wholeReading === null;
+  }
+
+  /**
+   * "Select every conversation of the folder / search": walks the server's pages for the ids
+   * (Zimbra reports no conversation total, so the walk is the exact count) and selects them all.
+   * Nothing is selected when the list changed meanwhile; a failed walk is rethrown, typed.
+   */
+  async selectWhole(): Promise<void> {
+    const generation = this.generation;
+    const folderId = this.currentFolderId;
+    const query = this.query;
+    Log.d('MAIL-STORE', 'select the whole folder: counting');
+    this.wholeReading = this.conversations.length;
+    try {
+      const ids = await collectAllIds(
+        async (offset, limit) => {
+          const page = await this.api.conversations({ folderId, query, offset, limit });
+          return { ids: page.items.map((c) => c.id), hasMore: page.hasMore };
+        },
+        (read) => {
+          if (generation === this.generation) this.wholeReading = read;
+        }
+      );
+      if (generation !== this.generation) {
+        Log.d('MAIL-STORE', 'select the whole folder: the list changed meanwhile - dropped');
+        return;
+      }
+      this.selected = ids;
+      this.wholeTotal = ids.length;
+      Log.d('MAIL-STORE', `select the whole folder: ${ids.length} selected`);
+    } catch (err) {
+      const failure = classifyMailFailure(err);
+      Log.w('MAIL-STORE', `select the whole folder failed (${failure.kind})`);
+      throw failure;
+    } finally {
+      if (generation === this.generation) this.wholeReading = null;
+    }
+  }
+
+  /**
+   * Applies `run` (the same call the buttons make: `act`, `archive`) to the selected ids in
+   * server-sized batches, one after the other: a batch that fails is reported and the rest go on.
+   * Progress is {@link wholeProgress}. Resolves what was done and what failed.
+   */
+  async actWhole(
+    run: (batch: string[]) => Promise<unknown>,
+    ids: readonly string[] = this.selected
+  ): Promise<BatchOutcome> {
+    Log.d('MAIL-STORE', `whole-folder action on ${ids.length}`);
+    this.wholeProgress = { handled: 0, total: ids.length };
+    try {
+      return await runInBatches(ids, run, (handled, total) => {
+        this.wholeProgress = { handled, total };
+      });
+    } finally {
+      this.wholeProgress = null;
+    }
   }
 
   /**
