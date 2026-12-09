@@ -22,7 +22,7 @@ function svelteFiles(dir: string, out: string[] = []): string[] {
 /** Every `<input ...>` / `<textarea ...>` opening tag, ending at the first `>` outside quotes and braces. */
 function openingTags(src: string): string[] {
   const tags: string[] = [];
-  const start = /<(?:input|textarea)/g;
+  const start = /<(?:input|textarea)\b/g;
   for (let m = start.exec(src); m; m = start.exec(src)) {
     let depth = 0;
     let quote = '';

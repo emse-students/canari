@@ -62,6 +62,13 @@
     '[&_input]:bg-text-main/8 [&_input]:text-text-main [&_input]:h-10 [&_input]:min-h-10 [&_input]:w-full ' +
     '[&_input]:rounded-full [&_input]:border-transparent [&_input]:text-base [&_input]:outline-none';
 
+  /*
+   * SYMMETRIC INSET (owner, 2026-12-09): the magnifier's 16 px glyph is centred 22 px from the left
+   * end (`left-3.5`, 14 px + 8 px). The clear cross is the same glyph in a 32 px box (`w-8`) at
+   * `right-1.5` (6 px + 16 px), so it is centred 22 px from the right end: the cross never touches
+   * the rounded end. Both live here, so every search field draws them; the unit test holds the pair.
+   */
+
   /**
    * Focuses the input inside this wrapper as it mounts, when asked (the search page: the keyboard
    * opens on arrival). An action, so it runs once the field is in the DOM (see `focusOnMount`).
@@ -108,7 +115,7 @@
         <Button
           variant="bare"
           icon
-          class="text-text-muted hover:text-text-main absolute top-1/2 right-1 -translate-y-1/2 rounded-full"
+          class="text-text-muted hover:text-text-main absolute top-1/2 right-1.5 min-h-8 w-8 -translate-y-1/2 rounded-full p-0"
           aria-label={m.chat_clear_search_label()}
           data-search-row-clear
           onclick={() => {

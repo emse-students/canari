@@ -52,6 +52,17 @@ describe('SearchRow', () => {
     expect(t.querySelector('[data-search-row-clear]')).toBeNull();
   });
 
+  it('insets the clear cross as far from the right end as the magnifier is from the left (owner, 2026-12-09)', () => {
+    const t = render({ placeholder: 'Rechercher', value: 'Jgf' });
+    const clear = t.querySelector('[data-search-row-clear]') as HTMLElement;
+    const glass = t.querySelector('svg.lucide-search') as SVGElement;
+    // 16 px glyph at left-3.5 (14 px) = centre 22 px; 32 px box at right-1.5 (6 px) = centre 22 px.
+    expect(glass.classList.contains('left-3.5')).toBe(true);
+    expect(clear.classList.contains('right-1.5')).toBe(true);
+    expect(clear.classList.contains('w-8')).toBe(true);
+    expect(clear.classList.contains('right-1')).toBe(false);
+  });
+
   it('gives the link and the input the SAME field box, class for class', () => {
     const link = render({ href: '/search', placeholder: 'x' }).querySelector(
       '[data-search-row-field]'
