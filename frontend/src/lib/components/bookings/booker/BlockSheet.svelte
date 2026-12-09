@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { untrack } from 'svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import Input from '$lib/components/ui/Input.svelte';
@@ -175,8 +176,14 @@
   </div>
 
   {#snippet footer()}
+    <NeedsConnectionNote id="booking-needs-connection" class="mb-2 justify-end" />
     <div class="flex justify-end">
-      <Button disabled={submitting} onclick={submit}>
+      <Button
+        requiresServer
+        aria-describedby="booking-needs-connection"
+        disabled={submitting}
+        onclick={submit}
+      >
         {m.bookings_block_action()}
       </Button>
     </div>

@@ -112,6 +112,12 @@ export const IOS_NOTIFICATION_SOUND = {
   message: 'canari_gazouillis_message.wav',
   mention: 'canari_gazouillis_mention.wav',
   reaction: 'canari_gazouillis_reaction.wav',
+  /** A comment or a reply on the reader's own post or comment (owner, 2026-12-09). */
+  comment: 'canari_gazouillis_comment.wav',
+  /** A form or a booking notice (owner, 2026-12-09). */
+  confirm: 'canari_gazouillis_confirm.wav',
+  /** New school mail: never a server push (the device posts it), spelled here for the one table. */
+  mail: 'canari_gazouillis_mail.wav',
 } as const;
 
 /**
@@ -828,11 +834,17 @@ export function buildInternalApnsRequest(
  *
  * - a salon message: the "mention" trill when the server computed that it names this recipient
  *   (`mentioned`, from the sender's cleartext `mentionedUserIds`), the "message" trill otherwise -
- *   Android's `canari_mentions_v2` / `canari_messages_v2`;
+ *   Android's `canari_mentions_v3` / `canari_messages_v3`;
  * - a reaction to one of the recipient's messages (`reaction`): the "reaction" trill -
- *   `canari_reactions_v2`;
- * - everything else (a post, a comment, a form, the agenda): the system default, which is what
- *   Android's `canari_social` and `canari_forms` channels play.
+ *   `canari_reactions_v3`;
+ * - a comment, a reply or a mention in a comment (`commentId`, which no other social push carries):
+ *   the "comment" sound; a form or a booking notice (`form_reminder`): the "confirm" sound
+ *   (owner, 2026-12-09: every notification has a house sound), as Android's `canari_comments` and
+ *   `canari_forms` channels;
+ * - everything else (a post, the agenda, a trend, a reaction to a post): the system default. Android
+ *   keeps these on its silent `canari_social`; iOS still plays the platform sound for them, a
+ *   known asymmetry left for a decision (a post, a like or a follower is not announced by a Canari
+ *   sound either way, principle 3, docs/principes.md).
  */
 function internalApnsSound(data: Record<string, string>): string {
   if (data.channelId) {
@@ -841,6 +853,8 @@ function internalApnsSound(data: Record<string, string>): string {
       : IOS_NOTIFICATION_SOUND.message;
   }
   if (data.reaction === 'true') return IOS_NOTIFICATION_SOUND.reaction;
+  if (data.type === 'form_reminder') return IOS_NOTIFICATION_SOUND.confirm;
+  if (data.commentId) return IOS_NOTIFICATION_SOUND.comment;
   return 'default';
 }
 

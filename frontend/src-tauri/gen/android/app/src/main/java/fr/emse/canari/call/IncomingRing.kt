@@ -11,14 +11,16 @@ package fr.emse.canari.call
  */
 object IncomingRing {
     /**
-     * The incoming-call channel. `_v2` since the Canari ring: a channel's SOUND IS IMMUTABLE once
+     * The incoming-call channel. `_v3` since 2026-12-09, when `_v2`'s ring URI (a numeric resource id
+     * the next build renumbered) played the system default and, a sound being immutable, could only
+     * be replaced on a new id, now by name (`fr.emse.canari.sound.ChannelSound`). `_v2` since the Canari ring: a channel's SOUND IS IMMUTABLE once
      * created, so the tone could only reach phones that already had `canari_calls` (with the system
      * default ringtone) on a new id. The user can still pick another sound in its settings.
      */
-    const val CHANNEL_ID = "canari_calls_v2"
+    const val CHANNEL_ID = "canari_calls_v3"
 
     /** The ids the channel replaced, deleted at startup so they do not linger as a dead entry. */
-    val SUPERSEDED_CHANNEL_IDS: List<String> = listOf("canari_calls")
+    val SUPERSEDED_CHANNEL_IDS: List<String> = listOf("canari_calls_v2", "canari_calls")
 
     /**
      * The ring's vibration: on 800 ms, off 400 ms, three times - the channel's pattern, and the
@@ -57,7 +59,7 @@ object IncomingRing {
     const val IMPORTANCE_HIGH = 4
 
     /**
-     * The importance `canari_calls_v2` is created with: the one the user left on `canari_calls`, so
+     * The importance `canari_calls_v3` is created with: the one the user left on `canari_calls`, so
      * the new id does not undo their choice - a channel they turned off (`NONE`) stays off. A phone
      * with no old channel (a fresh install) gets [IMPORTANCE_HIGH].
      */
@@ -77,7 +79,7 @@ object IncomingRing {
     }
 
     /**
-     * Whether the page asks the user to grant `canari_calls_v2` "override Do Not Disturb" again.
+     * Whether the page asks the user to grant `canari_calls_v3` "override Do Not Disturb" again.
      * [owed]: the old channel had it and the user has not answered the ask yet. [granted]: the new
      * channel already has it - the user set it by hand, so asking would be noise. [askedThisLaunch]:
      * the ask was shown in this process - an unanswered one comes back at the next LAUNCH, never on

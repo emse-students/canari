@@ -368,7 +368,7 @@ describe('what the calls switches must never take with them', () => {
     expect(pushService).toMatch(
       /CHANNEL_CALLS\s*=\s*fr\.emse\.canari\.call\.IncomingRing\.CHANNEL_ID/
     );
-    expect(pushService).toMatch(/CHANNEL_MENTIONS\s*=\s*"canari_mentions_v2"/);
+    expect(pushService).toMatch(/CHANNEL_MENTIONS\s*=\s*"canari_mentions_v3"/);
   });
 
   it('gates the native rings at their single choke points, on the switch', () => {

@@ -100,10 +100,122 @@ const DELETED_ACCOUNT = '[deleted]';
  */
 export function journalPersonName(
   id: string,
-  users: readonly { id: string; displayName?: string | null }[]
+  users: readonly { id: string; displayName?: string | null }[],
+  namesUnavailable = false
 ): string {
   if (id === DELETED_ACCOUNT) return m.admin_users_journal_erased_person();
   const user = users.find((u) => u.id === id);
-  if (!user) return m.admin_users_journal_erased_person();
+  if (!user) {
+    return namesUnavailable
+      ? m.admin_people_names_unavailable()
+      : m.admin_users_journal_erased_person();
+  }
   return user.displayName?.trim() || m.admin_users_journal_unnamed_person();
+}
+
+/** One person of the admin people list, as `GET /api/users/admin/people` serves it. */
+export interface AdminPersonRow {
+  id: string;
+  displayName: string | null;
+  admin: boolean;
+}
+
+/** One page of the people list and the cursor of the next (`null` on the last). */
+interface AdminPeoplePage {
+  rows: AdminPersonRow[];
+  next: string | null;
+}
+
+/** The counts above the people list, over every account. */
+export interface AdminPeopleSummary {
+  total: number;
+  admins: number;
+}
+
+/**
+ * One page of the people list, searched and filtered on the server. `source` keys where the rows
+ * come from (only `members` today); `cursor` is the previous page's `next`. Throws on a transport
+ * or status failure: the caller says so.
+ */
+export async function fetchAdminPeople(opts: {
+  q?: string;
+  adminsOnly?: boolean;
+  cursor?: string | null;
+  source?: string;
+}): Promise<AdminPeoplePage> {
+  Log.d(
+    `admin.people fetch q=${(opts.q ?? '').length} admins=${!!opts.adminsOnly} paged=${!!opts.cursor}`
+  );
+  const params = new URLSearchParams();
+  params.set('source', opts.source ?? 'members');
+  if (opts.q?.trim()) params.set('q', opts.q.trim());
+  if (opts.adminsOnly) params.set('admins', 'true');
+  if (opts.cursor) params.set('cursor', opts.cursor);
+  const res = await apiFetch(`${coreUrl()}/api/users/admin/people?${params.toString()}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as AdminPeoplePage;
+}
+
+/** The counts above the list. Throws on a transport or status failure. */
+export async function fetchAdminPeopleSummary(): Promise<AdminPeopleSummary> {
+  Log.d('admin.people summary fetch');
+  const res = await apiFetch(`${coreUrl()}/api/users/admin/people-summary`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as AdminPeopleSummary;
+}
+
+interface PersonName {
+  id: string;
+  displayName: string | null;
+}
+
+/** The names read, and whether the read failed (the caller then says so rather than guessing). */
+interface PersonNamesResult {
+  names: PersonName[];
+  failed: boolean;
+}
+
+/**
+ * The names of the accounts a journal mentions, resolved by id on the server (at most 100 per
+ * call), so a journal never needs the whole list. A failure is logged as a warning and reported
+ * as `failed`: the journal then reads "names unavailable", never a wrong "a deleted account".
+ */
+export async function fetchPersonNames(ids: readonly string[]): Promise<PersonNamesResult> {
+  const unique = [...new Set(ids)].filter((id) => id && id !== DELETED_ACCOUNT).slice(0, 100);
+  Log.d(`admin.people names fetch asked=${ids.length} used=${unique.length}`);
+  if (unique.length === 0) return { names: [], failed: false };
+  try {
+    const res = await apiFetch(`${coreUrl()}/api/users/admin/people/names`, {
+      method: 'POST',
+      body: JSON.stringify({ ids: unique }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { names: (await res.json()) as PersonName[], failed: false };
+  } catch (e) {
+    Log.w('admin.people names failed, the journal shows "names unavailable"', e);
+    return { names: [], failed: true };
+  }
+}
+
+/** One row of a person's profile edit history: which fields changed, never the values. */
+export interface ProfileChangeRow {
+  id: string;
+  actorId: string;
+  requestId: string | null;
+  fields: string[];
+  at: string;
+}
+
+/** One page of a person's profile edit history, newest first. Throws on failure. */
+export async function fetchProfileChanges(
+  personId: string,
+  cursor?: string | null
+): Promise<{ rows: ProfileChangeRow[]; next: string | null }> {
+  Log.d(`admin.people profile changes fetch id=${personId.slice(0, 8)} paged=${!!cursor}`);
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  const res = await apiFetch(
+    `${coreUrl()}/api/users/admin/people/${encodeURIComponent(personId)}/profile-changes${query}`
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
 }

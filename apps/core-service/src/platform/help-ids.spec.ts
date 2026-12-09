@@ -21,7 +21,10 @@ describe('HELP_IDS', () => {
     expect([...HELP_IDS]).toEqual(contract.ids);
   });
 
-  it('keeps a retired news id acceptable: 1.9.0 clients still POST it', () => {
+  it('keeps a retired news id acceptable: 1.9.0, 1.9.1 and 1.9.2 clients still POST it', () => {
+    expect(isHelpId('whats-new-1-9-2')).toBe(true);
+    expect(isHelpId('whats-new-1-9-1')).toBe(true);
+    expect(isHelpId('whats-new-1-9-1-mail')).toBe(true);
     expect(isHelpId('whats-new-1-9-0')).toBe(true);
     expect(isHelpId('whats-new-1-9-0-mail')).toBe(true);
   });

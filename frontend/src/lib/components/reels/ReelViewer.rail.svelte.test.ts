@@ -5,6 +5,7 @@
  * entry that Back, Escape, the X and a tap above it close - before the viewer, never with it - the
  * send on the post menu's share, and a post of one picture drawn as a page with the same rail.
  */
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setEmojiStyle } from '$lib/utils/emojiStyle';
 import { flushSync, mount, tick, unmount } from 'svelte';
@@ -100,11 +101,13 @@ beforeAll(async () => {
 const mounted: Record<string, unknown>[] = [];
 
 beforeEach(() => {
+  signInForOwedWrites('alice');
   vi.mocked(addReaction).mockReset();
   vi.mocked(removeReaction).mockReset();
   vi.mocked(pushHistoryOverlay).mockClear();
 });
 afterEach(() => {
+  signOutOfOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
 });
@@ -360,7 +363,7 @@ it('a reaction kind this client does not know is named neutrally, never "J\'aime
   );
 });
 
-it('a request the server never answers is aborted by its deadline: rolled back, said, and the heart works again', async () => {
+it('a request the server never answers is aborted by its deadline: the like stays, owed and said so', async () => {
   // The request's own deadline (`apiFetch` -> `RequestDeadlineError`) aborts it; triggered by hand.
   let abort!: () => void;
   vi.mocked(addReaction).mockImplementationOnce(
@@ -379,11 +382,9 @@ it('a request the server never answers is aborted by its deadline: rolled back, 
   abort();
   await settle();
 
-  expect(q('[data-reel-rail-heart]')!.getAttribute('aria-pressed')).toBe('false');
-  expect(showToast).toHaveBeenCalledWith(expect.any(String), 'error');
-  vi.mocked(addReaction).mockResolvedValue({ ok: true, reactions: { alice: "J'aime" } });
-  await click('[data-reel-rail-heart]');
-  expect(addReaction).toHaveBeenCalledTimes(2);
+  // No answer is not a refusal: the like is owed to the device and the reader is told it is kept.
+  expect(q('[data-reel-rail-heart]')!.getAttribute('aria-pressed')).toBe('true');
+  expect(showToast).toHaveBeenCalledWith(m.post_reaction_owed(), 'info');
   warn.mockRestore();
 });
 

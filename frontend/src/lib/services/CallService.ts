@@ -1,3 +1,4 @@
+import { playAppSound } from '$lib/utils/appSound';
 import { writable, get } from 'svelte/store';
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import type { EventTime } from '$lib/utils/chat/visibleNotices';
@@ -2147,7 +2148,14 @@ export class CallService {
       // when the summary closes.
       this.writeEndReport();
       this.endedAt.set(Date.now());
+      const wasConnected = get(this.callState) === 'incall';
       this.callState.set('ended');
+      // `ended` releases the call's hold on the app's sound (callSoundGate), so the closing sound is
+      // played AFTER it, and only for a call that was connected (a ring cancelled has nothing to close).
+      if (wasConnected) {
+        appendLog('[Call] the call is over - the call-end sound');
+        playAppSound('callEnd');
+      }
       this.clearEndedSummaryTimer();
       this.endedSummaryTimer = window.setTimeout(() => {
         this.endedSummaryTimer = null;

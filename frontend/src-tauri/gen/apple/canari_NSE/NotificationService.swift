@@ -1354,14 +1354,25 @@ class NotificationService: UNNotificationServiceExtension {
       Self.conversationNicknameLookup(
         me: ctx.userId, salon: false, conversation: groupId, label: "[NOTIF_NAME]")(senderId)
       ?? senderName
-    let body =
-      decrypted?.text
-      ?? Self.fallbackText(
-        senderName: shownName, groupName: groupName, declared: isGroup, locale: ctx.locale)
-
     // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
     // group's sealed name, so a missing key is said once, not once per reader.
     let cacheKey = Self.retrieveNativeCacheKey()
+    // THE KIND, WHEN THE PUSH DID NOT SAY (a group row the server could not read): the device's own
+    // copy answers, since it lists groups only. A server that knows no group name sends an empty
+    // `groupName`, which on an undeclared kind read as a direct message and titled a renamed group
+    // with its sender (backlog p2). Neither declared nor held: said at error, the banner then keeps
+    // the sender's title because nothing says it is a group. Android twin: `kindIsGroup`.
+    let heldName: String? =
+      isGroup == nil ? heldGroupName(groupId, tag: "[GROUP_KIND]", cacheKey: cacheKey) : nil
+    let kindIsGroup: Bool? = isGroup ?? (heldName != nil ? true : nil)
+    if isGroup == nil, kindIsGroup == nil {
+      NseLog.log.warning("[CanariNSE] [GROUP_KIND] group=\(groupId.prefix(8), privacy: .public) the push declared no kind and the device holds no group name - titled as a direct message")
+    }
+    let body =
+      decrypted?.text
+      ?? Self.fallbackText(
+        senderName: shownName, groupName: groupName, declared: kindIsGroup, locale: ctx.locale)
+
     // Cache decrypted messages so the app can pre-inject them at boot. Do not cache
     // call signaling or empty fallback bodies. Android twin: writeFcmCache after the
     // call branches.
@@ -1380,14 +1391,21 @@ class NotificationService: UNNotificationServiceExtension {
     // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B), for EVERY group push:
     // the one Rust rule reads the App Group's copy, else a name the push still carries, else the
     // members' first names (owner, 2026-11-17). Android twin: `titleName` in `presentFrame`.
+    // A name statement in the plaintext is LEARNED into the device's copy by the title call
+    // (2026-12-09), and the held-name shortcut yields to it - BUT NEVER FOR A PUSH THE SERVER DECLARED
+    // A DM (`isGroup == false`): a DM peer holds the same MLS keys and can send a rename frame, and a
+    // DM's title is its peer's. Undeclared (nil) is a server fault (the row could not be read), rare, and healed at the next
+    // WebView restatement, which drops any id it no longer lists.
+    let learnsName = isGroup != false && !(decrypted?.nameStatementJson ?? "").isEmpty
     let titleName =
-      isGroup == true
-      ? (Self.groupTitle(
+      (kindIsGroup == true || learnsName)
+      ? ((learnsName ? nil : heldName) ?? Self.groupTitle(
         groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
-        cacheKey: cacheKey) ?? groupName)
+        cacheKey: cacheKey,
+        serverAtMs: Self.serverInstantMs(userInfo["createdAt"]), declaredGroup: isGroup) ?? groupName)
       : groupName
     applyMessageContent(
-      content: content, senderName: shownName, groupName: titleName, declaredGroup: isGroup,
+      content: content, senderName: shownName, groupName: titleName, declaredGroup: kindIsGroup,
       body: body,
       groupId: groupId, senderId: senderId, ctx: ctx, media: decrypted,
       level: Self.levelDecision(
@@ -1400,24 +1418,26 @@ class NotificationService: UNNotificationServiceExtension {
   /// the server cannot name (sealed names, slice C: the join-request push). The same Rust rule as
   /// `groupTitle`, asked with no members: only its `"source": "sealed"` answer is a name. Every
   /// reason there is none is said here. Android twin: `CanariFirebaseMessagingService.heldGroupName`.
-  private func heldGroupName(_ groupId: String) -> String? {
+  private func heldGroupName(
+    _ groupId: String, tag: String = "[JOIN_ASK]", cacheKey: String? = nil
+  ) -> String? {
     if groupId.isEmpty {
-      NseLog.log.notice("[CanariNSE] [JOIN_ASK] the push names no group - the fixed body")
+      NseLog.log.notice("[CanariNSE] \(tag, privacy: .public) the push names no group")
       return nil
     }
     guard let ctx = loadPushContext() else {
-      NseLog.log.notice("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) no push context - the fixed body")
+      NseLog.log.notice("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) no push context")
       return nil
     }
     guard let dir = Self.appGroupDir() else {
-      NseLog.log.error("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container - the fixed body")
+      NseLog.log.error("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container")
       return nil
     }
     guard
       let raw = canari_native_unnamed_group_title(
-        dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey())
+        dir.path, ctx.userId, groupId, "", ctx.locale, cacheKey ?? Self.retrieveNativeCacheKey(), "", 0, -1)
     else {
-      NseLog.log.error("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) ERROR the name call returned nothing - the fixed body")
+      NseLog.log.error("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) ERROR the name call returned nothing")
       return nil
     }
     let json = String(cString: raw)
@@ -1426,11 +1446,14 @@ class NotificationService: UNNotificationServiceExtension {
     if let label = (answer["label"] as? String).flatMap({ $0.isEmpty ? nil : $0 }),
       answer["source"] as? String == "sealed"
     {
-      NseLog.log.debug("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) named by the name the device holds (chars=\(label.count, privacy: .public))")
+      NseLog.log.debug("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) named by the name the device holds (chars=\(label.count, privacy: .public))")
       return label
     }
     let nameReason = answer["nameReason"] as? String ?? ""
-    NseLog.log.notice("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) no name held (\(nameReason, privacy: .public)) - the fixed body") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    // The kind probe says its own, louder line when nothing is held ([GROUP_KIND]).
+    if tag == "[JOIN_ASK]" {
+      NseLog.log.notice("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) no name held (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    }
     return nil
   }
 
@@ -1446,7 +1469,7 @@ class NotificationService: UNNotificationServiceExtension {
   /// `CanariFirebaseMessagingService.groupTitle`.
   private static func groupTitle(
     groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String,
-    cacheKey: String
+    cacheKey: String, serverAtMs: Int64, declaredGroup: Bool?
   ) -> String? {
     var members = ""
     if let decrypted = decrypted {
@@ -1464,7 +1487,9 @@ class NotificationService: UNNotificationServiceExtension {
     }
     guard
       let raw = canari_native_unnamed_group_title(
-        dir.path, ctx.userId, groupId, members, ctx.locale, cacheKey)
+        dir.path, ctx.userId, groupId, members, ctx.locale, cacheKey,
+        decrypted?.nameStatementJson ?? "", serverAtMs,
+        declaredGroup == nil ? -1 : (declaredGroup == true ? 1 : 0))
     else {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the title call returned nothing - the generic title")
       return nil
@@ -1472,6 +1497,10 @@ class NotificationService: UNNotificationServiceExtension {
     let json = String(cString: raw)
     canari_free_string(raw)
     let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    // The lesson is an outcome token, never a name; `learned` is the one that changes the copy.
+    if let lesson = answer["nameLesson"] as? String, !lesson.isEmpty {
+      NseLog.log.notice("[CanariNSE] [GROUP_NAME_LEARN] group=\(groupId.prefix(8), privacy: .public) lesson=\(lesson, privacy: .public)") // log-safe: nameLesson is a fixed Rust token, never a name
+    }
     let label = (answer["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     let nameReason = answer["nameReason"] as? String ?? ""
     if let label = label, answer["source"] as? String == "sealed" {
@@ -1858,6 +1887,10 @@ class NotificationService: UNNotificationServiceExtension {
     /// Rust's reason in `treeMembersError` when it could not read the tree.
     let treeMembersJson: String?
     let treeMembersError: String?
+    /// The name statement the plaintext carried (`groupRenamed` or `groupNamed`), re-serialised as a JSON
+    /// object as Rust read it (`nameStatement`): the push teaches the names copy (`groupTitle`). nil when
+    /// the frame carried none.
+    let nameStatementJson: String?
     /// True for an image/GIF message that carries everything needed to fetch + decrypt a thumbnail.
     var isImageMedia: Bool {
       mediaKind == "image" && !(mediaId ?? "").isEmpty && !(mediaKey ?? "").isEmpty
@@ -3887,7 +3920,25 @@ class NotificationService: UNNotificationServiceExtension {
       treeMembersJson: (dict["treeMembers"] as? [String]).flatMap {
         (try? JSONSerialization.data(withJSONObject: $0)).flatMap { String(data: $0, encoding: .utf8) }
       },
-      treeMembersError: nonEmpty("treeMembersError"))
+      treeMembersError: nonEmpty("treeMembersError"),
+      nameStatementJson: (dict["nameStatement"] as? [String: Any]).flatMap {
+        (try? JSONSerialization.data(withJSONObject: $0)).flatMap { String(data: $0, encoding: .utf8) }
+      })
+  }
+
+  /// A push's server `createdAt` as ms, 0 when absent or unreadable: a number of ms (the salon
+  /// payload) or ISO 8601 (the FCM data). An unreadable one is said: the name statement it dates is
+  /// then refused by Rust (`no-server-time`). Android twin: `serverInstantOf`.
+  static func serverInstantMs(_ raw: Any?) -> Int64 {
+    guard let text = string(raw), !text.isEmpty else { return 0 }
+    if let ms = Int64(text) { return max(ms, 0) }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text) {
+      return max(Int64(date.timeIntervalSince1970 * 1000), 0)
+    }
+    NseLog.log.notice("[CanariNSE] serverInstantMs: unreadable createdAt (\(text.count, privacy: .public) chars)")
+    return 0
   }
 
   /// What `mentionedUserIds(in:)` holds for a call to every member - never a user id (64 hex).

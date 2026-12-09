@@ -108,22 +108,18 @@ row-keyed one resolving the uuid and calling it.
 
 ## The token, and where it lives
 
-- **A second service account, `miconnect-canari-console`**, built by a new blueprint next to
-  `80-profile-editor.yaml`, with its own token read as `!Env MICONNECT_CONSOLE_TOKEN` (stack `.env`
-  AND the GitHub secret of the same name, declared `:?` in the stack's `compose.yml`, listed in
-  `env-manifest.tsv` as `warn` on production and `skip` on dev, absent from `docker-compose.dev.yml`
-  and asserted by `compose-wiring.test.sh`, exactly as the editor's). The value is never written in
-  the repository; `infrastructure/MIGRATION.md` gains the line.
-- **Why not widen the editor's token** (STILL OPEN, the owner asked "does widening change anything?").
-  It changes one thing: the blast radius of ONE leaked or misused token. The editor's token is held by
-  the same core-service code paths as the correction queue and the Alumni mark, and its write flow
-  today can only change a profile, a name and a mark. Widened, that SAME token could also deactivate
-  accounts and add anyone to (non-superuser) groups, so a flaw in the member-reachable paths, or a
-  leak of that one secret, would reach access control, not only a profile. With two accounts, a leak
-  of the editor's token still cannot lock anyone out or grant an application, and each account's
-  reach is proven by its own `test-*.py` that USES the token and its own `editor-reach.py` check.
-  The cost of two is one more blueprint, one secret and one flow to keep. Recommendation unchanged:
-  a separate token; widening is acceptable only if the owner prefers one secret to the smaller blast radius.
+- **ONE token: the editor's account and flow are WIDENED** (owner, 2026-12-09, against the
+  recommendation of a separate account; [decisions](decisions/owner-decisions-of-2026-12-09.md)). The
+  console reuses `MICONNECT_EDITOR_TOKEN` and the flow `miconnect-profile-write` of
+  `80-profile-editor.yaml`: its policy gains `is_active` and group membership, and its role gains
+  `view_group`. **The accepted blast radius:** a leak or a misuse of that ONE secret now reaches
+  account activation and (non-superuser) group membership, not only a profile, a name and a mark; the
+  editor's token is held by the correction queue and the Alumni mark paths too. **What the widening
+  must still refuse, enforced IN THE FLOW POLICY and proven by the token test (a `test-*.py` that
+  USES the token and a request that must fail):** a group with a superuser ancestry, and the console's
+  own group (a console that could add itself to a group would grant itself reach). No new secret, no
+  new blueprint, no `compose.yml` or `env-manifest.tsv` line; the editor-reach check and its token
+  test are extended instead of duplicated.
 - **Reads** keep the editor's role (`view_user`, `view_usersourceconnection`) and add `view_group`.
 - **Production only**, the same refusal as `assertAvailable`: dev and production share ONE MiConnect,
   so a dev write would change a real person. Consequence: the console cannot be driven on dev; its
@@ -186,6 +182,6 @@ row-keyed one resolving the uuid and calling it.
 
 ## Open questions
 
-See [the entry](backlog.d/miconnect-console-in-canari.md#open-design-questions): one remains open
-(one write path or two); groups, session end and links were answered by the owner on 2026-12-08
-([decisions](decisions/owner-decisions-of-2026-12-08.md)).
+See [the entry](backlog.d/miconnect-console-in-canari.md#open-design-questions): none remains open: groups, session end and links were answered by the owner on 2026-12-08
+([decisions](decisions/owner-decisions-of-2026-12-08.md)), the one write path (widen the editor's token)
+on 2026-12-09 ([decisions](decisions/owner-decisions-of-2026-12-09.md)).

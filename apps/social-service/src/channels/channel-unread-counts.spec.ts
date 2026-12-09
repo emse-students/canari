@@ -1,5 +1,5 @@
 import { Repository } from 'typeorm';
-import { ChannelService, UNREAD_TRACKED_SINCE_MS } from './channel.service';
+import { ChannelService, UNREAD_TRACKED_SINCE_MS, cleanMentionIds } from './channel.service';
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
@@ -190,5 +190,98 @@ describe('ChannelService - unread counts', () => {
     const { service, messageRepo } = makeService([], [], []);
     await expect(service.listUnreadCounts(ME)).resolves.toMatchObject({ counts: {} });
     expect(messageRepo.query).not.toHaveBeenCalled();
+  });
+  // 2026-12-08: a salon at `mentions` counts only the rows naming the member, read from the
+  // `channel_unread_mentions` table (migration 203) - never from a list on the message. The SQL itself
+  // runs in channel-unread-mentions.integration.spec.ts.
+  it('names the salons at `mentions` and hands them to the count', async () => {
+    const channels = [
+      { id: 'loud', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+      { id: 'pings', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+      { id: 'quiet', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+    ];
+    const { service, messageRepo } = makeService(
+      channels,
+      [],
+      [{ ...member, notifLevels: { pings: 'mentions', quiet: 'none' } }]
+    );
+
+    const answer = await service.listUnreadCounts(ME);
+
+    const [sql, params] = messageRepo.query.mock.calls[0] as [string, unknown[]];
+    expect(params[1]).toEqual(['loud', 'pings']);
+    expect(params[3]).toEqual(['pings']);
+    expect(answer.mentionsOnly).toEqual(['pings']);
+    // The row must have an entry for the member, or call everyone vouched; a row without the
+    // 'mentionsTracked' flag predates the table and is counted.
+    expect(sql).toMatch(/NOT \(ch\.id = ANY\(\$4::uuid\[\]\)\)/);
+    expect(sql).toMatch(/NOT \(m\.metadata \? 'mentionsTracked'\)/);
+    expect(sql).toMatch(
+      /FROM channel_unread_mentions n\s+WHERE n\."messageId" = m\.id AND n\."userId" = \$1/
+    );
+    // The list itself is never read from the message.
+    expect(sql).not.toMatch(/metadata -> 'mentions'/);
+    expect(sql).toMatch(/m\.metadata ->> 'mentionsEveryone' = 'true'/);
+  });
+
+  // THE SEND'S LOCK ORDER AND FRESH READ (review of 2026-12-08): the salon row is share-locked FIRST
+  // (the row an access edit locks first), the members after it in id order, and readability is
+  // judged on the FRESH row, never on the copy loaded before the transaction.
+  describe('namedReaders', () => {
+    type Probe = (
+      tx: unknown,
+      channel: object,
+      senderId: string,
+      input: { mentionedUserIds?: unknown[] }
+    ) => Promise<string[]>;
+
+    function run(fresh: object | null, memberRows: { userId: string }[]) {
+      const order: string[] = [];
+      const tx = {
+        getRepository: () => ({
+          findOne: jest.fn(async (opts: { lock?: { mode: string } }) => {
+            order.push(`channel:${opts.lock?.mode}`);
+            return fresh;
+          }),
+        }),
+        query: jest.fn(async (sql: string) => {
+          order.push(`members:${/ORDER BY id FOR SHARE/.test(sql) ? 'ordered-share' : 'other'}`);
+          return memberRows;
+        }),
+      };
+      const { service } = makeService([], []);
+      const call = (service as unknown as { namedReaders: Probe }).namedReaders.bind(service);
+      const stale = { id: 'c1', workspaceId: 'ws', isPrivate: true, allowedUsers: ['a', 'b'] };
+      return { order, result: call(tx, stale, 'sender', { mentionedUserIds: ['a', 'b'] }) };
+    }
+
+    it('locks the salon row before the members, in id order', async () => {
+      const { order, result } = run(
+        { id: 'c1', workspaceId: 'ws', isPrivate: true, allowedUsers: ['a', 'b'] },
+        [{ userId: 'a' }, { userId: 'b' }]
+      );
+      await expect(result).resolves.toEqual(['a', 'b']);
+      expect(order).toEqual(['channel:pessimistic_read', 'members:ordered-share']);
+    });
+
+    it('drops a name the FRESH row no longer allows, whatever the stale copy says', async () => {
+      const { result } = run(
+        { id: 'c1', workspaceId: 'ws', isPrivate: true, allowedUsers: ['a'] },
+        [{ userId: 'a' }, { userId: 'b' }]
+      );
+      await expect(result).resolves.toEqual(['a']);
+    });
+
+    it('records nobody when the salon is gone', async () => {
+      const { result } = run(null, [{ userId: 'a' }]);
+      await expect(result).resolves.toEqual([]);
+    });
+  });
+
+  it('cleans the sender mention list: lowercased, de-duplicated and bounded', () => {
+    expect(cleanMentionIds(undefined)).toEqual([]);
+    expect(cleanMentionIds([' AbC ', 'abc', '', 7, 'def'])).toEqual(['abc', 'def']);
+    const many = Array.from({ length: 900 }, (_, i) => `u${i}`);
+    expect(cleanMentionIds(many)).toHaveLength(500);
   });
 });

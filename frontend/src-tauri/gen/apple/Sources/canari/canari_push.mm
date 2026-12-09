@@ -237,6 +237,10 @@ static NSLock *g_cacheLock = nil;
 // reason in `treeMembersError` when it could not read the tree.
 @property(nonatomic, copy, nullable) NSString *treeMembersJson;
 @property(nonatomic, copy, nullable) NSString *treeMembersError;
+// The name statement the plaintext carried (`groupRenamed` or `groupNamed`), re-serialised as a JSON
+// object as Rust read it (`nameStatement`): the push teaches the names copy (CanariGroupTitle). nil
+// when the frame carried none.
+@property(nonatomic, copy, nullable) NSString *nameStatementJson;
 @end
 
 @implementation CanariDecryptedMessage
@@ -302,6 +306,13 @@ static CanariDecryptedMessage *_Nullable CanariParseDecryptedJson(NSString *json
   }
   id membersError = dict[@"treeMembersError"];
   msg.treeMembersError = [membersError isKindOfClass:[NSString class]] ? membersError : nil;
+  id nameStatement = dict[@"nameStatement"];
+  if ([nameStatement isKindOfClass:[NSDictionary class]]) {
+    NSData *statementData = [NSJSONSerialization dataWithJSONObject:nameStatement options:0 error:nil];
+    msg.nameStatementJson =
+        statementData == nil ? nil
+                             : [[NSString alloc] initWithData:statementData encoding:NSUTF8StringEncoding];
+  }
   CanariPopulateMediaFields(msg, dict);
   return msg;
 }
@@ -764,28 +775,28 @@ static NSString *CanariBuildFallbackText(NSString *senderName, NSString *groupNa
  * Every reason there is none is said here. Twins: the extension's `heldGroupName`, Android's
  * `CanariFirebaseMessagingService.heldGroupName`.
  */
-static NSString *_Nullable CanariHeldGroupName(NSString *groupId) {
+static NSString *_Nullable CanariHeldGroupName(NSString *groupId, NSString *tag,
+                                                      NSString *cacheKey) {
   if (groupId.length == 0) {
-    NSLog(@"[CanariPush] [JOIN_ASK] the push names no group - the fixed body");
+    NSLog(@"[CanariPush] %@ the push names no group", tag);
     return nil;
   }
   CanariPushContext *ctx = CanariLoadPushContext();
   if (ctx == nil) {
-    NSLog(@"[CanariPush] [JOIN_ASK] group=%@ WARN no push context - the fixed body", groupId);
+    NSLog(@"[CanariPush] %@ group=%@ WARN no push context", tag, groupId);
     return nil;
   }
   NSString *dir = CanariTauriDataDir();
   if (dir == nil) {
-    NSLog(@"[CanariPush] [JOIN_ASK] group=%@ ERROR no data directory - the fixed body", groupId);
+    NSLog(@"[CanariPush] %@ group=%@ ERROR no data directory", tag, groupId);
     return nil;
   }
   char *raw = canari_native_unnamed_group_title(dir.UTF8String, ctx.userId.UTF8String,
                                                 groupId.UTF8String, "",
                                                 (ctx.locale ?: @"").UTF8String,
-                                                CanariRetrieveNativeCacheKey().UTF8String);
+                                                cacheKey.UTF8String, "", 0, -1);
   if (raw == NULL) {
-    NSLog(@"[CanariPush] [JOIN_ASK] group=%@ ERROR the name call returned nothing - the fixed body",
-          groupId);
+    NSLog(@"[CanariPush] %@ group=%@ ERROR the name call returned nothing", tag, groupId);
     return nil;
   }
   NSString *json = [NSString stringWithUTF8String:raw];
@@ -796,13 +807,15 @@ static NSString *_Nullable CanariHeldGroupName(NSString *groupId) {
   id label = answer[@"label"];
   if ([label isKindOfClass:[NSString class]] && [(NSString *)label length] > 0 &&
       [answer[@"source"] isEqual:@"sealed"]) {
-    NSLog(@"[CanariPush] [JOIN_ASK] group=%@ named by the name the device holds", groupId);
+    NSLog(@"[CanariPush] %@ group=%@ named by the name the device holds", tag, groupId);
     return label;
   }
   NSString *nameReason =
       [answer[@"nameReason"] isKindOfClass:[NSString class]] ? answer[@"nameReason"] : @"";
-  NSLog(@"[CanariPush] [JOIN_ASK] group=%@ no name held (%@) - the fixed body", groupId,
-        nameReason); // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+  // The kind probe says its own, louder line when nothing is held ([GROUP_KIND]).
+  if ([tag isEqualToString:@"[JOIN_ASK]"])
+    NSLog(@"[CanariPush] %@ group=%@ no name held (%@)", tag, groupId,
+          nameReason); // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
   return nil;
 }
 
@@ -874,7 +887,7 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
   // carries (a server before slice C) comes next.
   if ([key isEqualToString:@"chat_join_ask"]) {
     NSString *groupId = [data[@"groupId"] isKindOfClass:[NSString class]] ? data[@"groupId"] : @"";
-    NSString *held = CanariHeldGroupName(groupId);
+    NSString *held = CanariHeldGroupName(groupId, @"[JOIN_ASK]", CanariRetrieveNativeCacheKey());
     *title = actor.length == 0
                  ? CanariLocalized(@"notif.social.join_ask_anon.title")
                  : [NSString stringWithFormat:CanariLocalized(@"notif.social.join_ask.title"), actor];
@@ -1692,11 +1705,15 @@ static void CanariUpdateAppBadge(void) {
 }
 
 // The palette-A trills (docs/wiki/frontend/sounds.md), bundled in the app from the Android raw
-// files the renderer writes. The same three names are spelled by `push-payload.ts` (the APNs
-// `sound`) and the extension; `iosNotificationSounds.test.ts` holds the four together.
+// files the renderer writes. The same names are spelled by `push-payload.ts` (the APNs
+// `sound`) and the extension; `iosNotificationSounds.test.ts` holds them together.
 static NSString *const kCanariSoundMessage = @"canari_gazouillis_message.wav";
 static NSString *const kCanariSoundMention = @"canari_gazouillis_mention.wav";
 static NSString *const kCanariSoundReaction = @"canari_gazouillis_reaction.wav";
+// A comment or a reply on the reader's own post or comment, and a form or a booking notice (owner,
+// 2026-12-09: every notification has a house sound; a post, a like, the agenda stay silent).
+static NSString *const kCanariSoundComment = @"canari_gazouillis_comment.wav";
+static NSString *const kCanariSoundConfirm = @"canari_gazouillis_confirm.wav";
 // Canari's incoming-call ring for CallKit (`CXProviderConfiguration.ringtoneSound`), rendered from
 // `soundPalette.RING_PHRASE` into `gen/apple/CallSounds/`, bundled in the app only.
 static NSString *const kCanariRingtoneSound = @"canari_ring_callkit.wav";
@@ -5034,6 +5051,24 @@ static void CanariCallKitSetup(void) {
   NSLog(@"[CanariCallKit] PushKit registry + CallKit provider installed");
 }
 
+// A push's server `createdAt` as ms, 0 when absent or unreadable: a number of ms or ISO 8601 (the
+// FCM data). An unreadable one is said: the name statement it dates is then refused by Rust
+// (`no-server-time`). Twin of the extension's `serverInstantMs` and Android's `serverInstantOf`.
+static int64_t CanariServerInstantMs(id raw) {
+  if ([raw isKindOfClass:[NSNumber class]]) return MAX([(NSNumber *)raw longLongValue], 0);
+  if (![raw isKindOfClass:[NSString class]] || [(NSString *)raw length] == 0) return 0;
+  NSString *text = raw;
+  NSScanner *scanner = [NSScanner scannerWithString:text];
+  long long ms = 0;
+  if ([scanner scanLongLong:&ms] && scanner.isAtEnd) return MAX(ms, 0);
+  NSISO8601DateFormatter *fractional = [[NSISO8601DateFormatter alloc] init];
+  fractional.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+  NSDate *date = [fractional dateFromString:text] ?: [[[NSISO8601DateFormatter alloc] init] dateFromString:text];
+  if (date != nil) return MAX((int64_t)([date timeIntervalSince1970] * 1000.0), 0);
+  NSLog(@"[CanariPush] CanariServerInstantMs: unreadable createdAt (%lu chars)", (unsigned long)text.length);
+  return 0;
+}
+
 // The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the name
 // the device holds for it, else `serverName` when the push still carries one (a server before sealed
 // names slice C), else its other members' first names. Composed by Rust
@@ -5046,7 +5081,9 @@ static void CanariCallKitSetup(void) {
 // Android's `CanariFirebaseMessagingService.groupTitle`.
 static NSString *_Nullable CanariGroupTitle(NSString *groupId,
                                             CanariDecryptedMessage *_Nullable decrypted,
-                                            NSString *serverName, NSString *cacheKey) {
+                                            NSString *serverName, NSString *cacheKey,
+                                            int64_t serverAtMs,
+                                            NSNumber *_Nullable declaredGroup) {
   NSString *members = @"";
   if (decrypted == nil) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ unreadable message - no tree to name, only a name the device holds",
@@ -5071,7 +5108,10 @@ static NSString *_Nullable CanariGroupTitle(NSString *groupId,
                                                 groupId.UTF8String,
                                                 members.UTF8String,
                                                 (ctx.locale ?: @"").UTF8String,
-                                                cacheKey.UTF8String);
+                                                cacheKey.UTF8String,
+                                                (decrypted.nameStatementJson ?: @"").UTF8String,
+                                                serverAtMs,
+                                                declaredGroup == nil ? -1 : (declaredGroup.boolValue ? 1 : 0));
   if (raw == NULL) {
     NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the title call returned nothing - the generic title",
           groupId);
@@ -5084,6 +5124,11 @@ static NSString *_Nullable CanariGroupTitle(NSString *groupId,
   NSDictionary *answer = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
   id label = answer[@"label"];
   BOOL hasLabel = [label isKindOfClass:[NSString class]] && [(NSString *)label length] > 0;
+  // The lesson is an outcome token, never a name; `learned` is the one that changes the copy.
+  id lesson = answer[@"nameLesson"];
+  if ([lesson isKindOfClass:[NSString class]] && [(NSString *)lesson length] > 0) {
+    NSLog(@"[CanariPush] [GROUP_NAME_LEARN] group=%@ lesson=%@", groupId, lesson); // log-safe: nameLesson is a fixed Rust token, never a name
+  }
   NSString *nameReason =
       [answer[@"nameReason"] isKindOfClass:[NSString class]] ? answer[@"nameReason"] : @"";
   if (hasLabel && [answer[@"source"] isEqual:@"sealed"]) {
@@ -5187,13 +5232,24 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
     // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
     // group's sealed name, so a missing key is said once, not once per reader.
     NSString *cacheKey = CanariRetrieveNativeCacheKey();
+    // THE KIND, WHEN THE PUSH DID NOT SAY (a group row the server could not read): the device's own
+    // copy answers, since it lists groups only. A server that knows no group name sends an empty
+    // `groupName`, which on an undeclared kind read as a direct message and titled a renamed group
+    // with its sender (backlog p2). Neither declared nor held: said at ERROR, the banner then keeps
+    // the sender's title because nothing says it is a group. Twins: the extension's and Android's
+    // `kindIsGroup`.
+    NSString *heldName = isGroup == nil ? CanariHeldGroupName(groupId, @"[GROUP_KIND]", cacheKey) : nil;
+    NSNumber *kindIsGroup = isGroup ?: (heldName != nil ? @YES : nil);
+    if (isGroup == nil && kindIsGroup == nil) {
+      NSLog(@"[CanariPush] [GROUP_KIND] group=%@ WARN the push declared no kind and the device holds no group name - titled as a direct message", groupId);
+    }
     NSString *body = decrypted.text;
     if (body.length == 0) {
       if (queuedMessageId.length > 0) {
         CanariRunBackgroundCleanup();
         NSLog(@"[CanariPush] decrypt failed - cleanup pending db");
       }
-      body = CanariBuildFallbackText(shownName, groupName, isGroup);
+      body = CanariBuildFallbackText(shownName, groupName, kindIsGroup);
     } else {
       CanariWriteFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, cacheKey);
     }
@@ -5202,15 +5258,23 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
     // the one Rust rule reads the copy in the data directory, else a name the push still carries,
     // else the members' first names (owner, 2026-11-17).
     NSString *titleName = groupName;
-    if (isGroup != nil && isGroup.boolValue) {
-      titleName = CanariGroupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName;
+    // A name statement in the plaintext is LEARNED into the device's copy by the title call
+    // (2026-12-09), and the held-name shortcut yields to it - BUT NEVER FOR A PUSH THE SERVER DECLARED
+    // A DM (isGroup false): a DM peer holds the same MLS keys and can send a rename frame, and a DM's
+    // title is its peer's. Undeclared (nil) is a server fault (the row could not be read), rare, and healed at the next
+    // WebView restatement, which drops any id it no longer lists.
+    BOOL declaredDm = isGroup != nil && !isGroup.boolValue;
+    BOOL learnsName = !declaredDm && decrypted.nameStatementJson.length > 0;
+    if ((kindIsGroup != nil && kindIsGroup.boolValue) || learnsName) {
+      titleName = (learnsName ? nil : heldName) ?: CanariGroupTitle(groupId, decrypted, groupName, cacheKey,
+                               CanariServerInstantMs(data[@"createdAt"]), isGroup) ?: groupName;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
       // MLS: the server cannot know who is mentioned, so the body scan inside decides. The
       // payload's `isGroup` decides the shape: an unnamed group is still a group.
       CanariShowMessageNotification(shownName, titleName, body, groupId, senderId, decrypted, NO,
-                                    shownName, NO, YES, nil, isGroup);
+                                    shownName, NO, YES, nil, kindIsGroup);
     });
 
     CanariPushContext *drainCtx = CanariLoadPushContext();
@@ -5565,7 +5629,18 @@ static void CanariHandleFcmData(NSDictionary *data) {
         [data[@"collapseId"] isKindOfClass:[NSString class]] ? data[@"collapseId"] : @"";
     BOOL quiet = collapseId.length > 0 && [data[@"quiet"] isKindOfClass:[NSString class]] &&
                  [(NSString *)data[@"quiet"] isEqualToString:@"true"];
-    CanariPostLocalNotification(title, body, deepLink, thread, 0, nil, nil, NO, nil, 0, nil,
+    // The house sound of the kind, chosen as `push-payload.ts` `internalApnsSound` chooses it: a form
+    // or booking notice `confirm`, a comment (it names its `commentId`) `comment`, anything else the
+    // system default.
+    NSString *commentId =
+        [data[@"commentId"] isKindOfClass:[NSString class]] ? data[@"commentId"] : @"";
+    NSString *houseSound = nil;
+    if ([msgType isEqualToString:@"form_reminder"]) {
+      houseSound = kCanariSoundConfirm;
+    } else if (commentId.length > 0) {
+      houseSound = kCanariSoundComment;
+    }
+    CanariPostLocalNotification(title, body, deepLink, thread, 0, nil, nil, NO, nil, 0, houseSound,
                                 collapseId.length > 0 ? collapseId : nil, quiet);
     return;
   }

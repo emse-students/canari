@@ -454,6 +454,26 @@ export function rowMentionsEveryone(row: Pick<ChannelMessage, 'metadata'>): bool
   return (row.metadata as { mentionsEveryone?: boolean } | null)?.mentionsEveryone === true;
 }
 
+/** The most mentioned ids one send may name: a bound on a client-supplied array. */
+const MAX_NAMED_MENTIONS = 500;
+
+/**
+ * The sender's cleartext mention list, trimmed, lowercased, de-duplicated and bounded. It is NEVER
+ * stored as a list: it feeds the push filter and ONE row per member who can read the salon in
+ * `channel_unread_mentions` (migration 203), which lives until that member has read the message -
+ * who mentioned whom is not kept for the lifetime of an encrypted salon's message (principle 1).
+ */
+export function cleanMentionIds(ids: readonly unknown[] | undefined): string[] {
+  const out = new Set<string>();
+  for (const id of ids ?? []) {
+    if (typeof id !== 'string') continue;
+    const clean = id.trim().toLowerCase();
+    if (clean) out.add(clean);
+    if (out.size >= MAX_NAMED_MENTIONS) break;
+  }
+  return [...out];
+}
+
 /** How far past the server's clock a `channel_read` `readAt` may be before it is clamped. */
 const READ_AT_SKEW_MS = 60_000;
 
@@ -1370,6 +1390,63 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
+   * Deletes the mention entries of `userId` in every salon of the community they leave, through the
+   * departure's transaction `m`: nothing about who named them outlives their membership
+   * (`channel_unread_mentions`, migration 203). A private salon they lose is handled by
+   * {@link stripFromChannels}.
+   */
+  private async dropMentionsOfLeaver(
+    m: EntityManager,
+    workspaceId: string,
+    userId: string
+  ): Promise<void> {
+    const dropped: unknown[] = await m.query(
+      `DELETE FROM channel_unread_mentions n
+        USING channels ch
+        WHERE ch.id = n."channelId" AND ch."workspaceId" = $1 AND n."userId" = $2
+       RETURNING 1`,
+      [workspaceId, userId]
+    );
+    this.logger.debug(
+      `[UNREAD] mentions dropped at departure workspace=${workspaceId} user=${userId.slice(0, 8)} rows=${dropped.length}`
+    );
+  }
+
+  /**
+   * Deletes the mention entries of `userId` whose message the member's read mark or
+   * private cleared mark has passed - the moment they stop being needed (migration 203; durable
+   * state, no clock). Scoped to `channelIds` when given. BEST EFFORT and never thrown: the count
+   * itself ignores a row at or below the mark, so a failed sweep leaves a row that is already inert,
+   * and it is swept at the next advance; it is logged because a sweep that never works keeps what it
+   * should have dropped.
+   */
+  private async sweepReadMentions(userId: string, channelIds?: readonly string[]): Promise<void> {
+    try {
+      const swept: unknown[] = await this.messageRepo.query(
+        `DELETE FROM channel_unread_mentions n
+          USING channels ch, channel_members cm
+          WHERE n."userId" = $1
+            AND ($2::uuid[] IS NULL OR n."channelId" = ANY($2::uuid[]))
+            AND ch.id = n."channelId"
+            AND cm."workspaceId" = ch."workspaceId" AND cm."userId" = n."userId"
+            AND floor(extract(epoch from n."createdAt") * 1000)::bigint <= GREATEST(
+                  COALESCE((cm."readMarks" ->> ch.id::text)::bigint, 0),
+                  COALESCE((cm."clearedMarks" ->> ch.id::text)::bigint, 0)
+                )
+         RETURNING 1`,
+        [userId, channelIds ? [...channelIds] : null]
+      );
+      this.logger.debug(
+        `[UNREAD] mentions swept user=${userId.slice(0, 8)} salons=${channelIds?.length ?? 'all'} rows=${swept.length}`
+      );
+    } catch (err) {
+      this.logger.warn(
+        `[UNREAD] mention sweep failed user=${userId.slice(0, 8)}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  /**
    * Removes `userId` from each salon's `allowedUsers`, through the departure's transaction `m`.
    *
    * EACH ROW IS RE-READ `FOR UPDATE` before it is written. `channels` was read before the lock, and
@@ -1383,6 +1460,13 @@ export class ChannelService implements OnApplicationBootstrap {
     userId: string
   ): Promise<void> {
     const normalised = userId.trim().toLowerCase();
+    // The mentions of a salon the account can no longer read go with the access (migration 203).
+    if (channels.length > 0) {
+      await m.query(
+        `DELETE FROM channel_unread_mentions WHERE "userId" = $1 AND "channelId" = ANY($2::uuid[])`,
+        [userId, channels.map((c) => c.id)]
+      );
+    }
     for (const channel of channels) {
       const locked = await m.getRepository(Channel).findOne({
         where: { id: channel.id },
@@ -1485,6 +1569,7 @@ export class ChannelService implements OnApplicationBootstrap {
       }
       if (guard) await guard(m);
       await this.stripFromChannels(m, held, userId);
+      await this.dropMentionsOfLeaver(m, workspaceId, userId);
       await closeNicknameReportsOfLeaving(m, workspaceId, userId);
       await m.getRepository(ChannelMember).delete({ workspaceId, userId });
     });
@@ -4240,6 +4325,19 @@ export class ChannelService implements OnApplicationBootstrap {
           locked.accessRevision += 1;
           await m.getRepository(Channel).save(locked);
           channel.accessRevision = locked.accessRevision;
+          // Whoever no longer reads the salon keeps no "named you" entry in it: the same departure
+          // as a removal ({@link stripFromChannels}), in THIS transaction, so the register's "loses
+          // the salon" holds. A salon going public takes sight from nobody.
+          if (isPrivate) {
+            const dropped = await m.query(
+              `DELETE FROM channel_unread_mentions
+                WHERE "channelId" = $1 AND NOT (lower("userId") = ANY($2::text[]))`,
+              [channelId, nextAllowed]
+            );
+            this.logger.debug(
+              `[CHANNEL_MENTIONS] access rewrite channel=${channelId} dropped=${Array.isArray(dropped) ? (dropped[1] ?? 0) : 0}`
+            );
+          }
           if (anyoneGains) {
             await this.floorUnreadAtGrant(
               m,
@@ -5834,11 +5932,29 @@ export class ChannelService implements OnApplicationBootstrap {
       metadata: {
         ...(pollMeta ? { poll: pollMeta } : {}),
         ...(everyone === 'vouched' ? { mentionsEveryone: true } : {}),
+        // A FLAG, NEVER THE LIST: this row was written by code that records whom it names in
+        // `channel_unread_mentions`, so a row WITHOUT it predates that and is counted at `mentions`
+        // (principle 2) while one with it and no entry for the caller is not (see `listUnreadCounts`).
+        mentionsTracked: true,
       },
       pinned: autoPin,
     });
 
-    const saved = await this.saveUnderUnusedKey(msg, input, this.fanoutPayloadOf(input));
+    // WHO THIS ROW NAMES, among the members who can read the salon: the only thing the count of a
+    // salon at `mentions` needs, written in the send's transaction and deleted once read. A silent
+    // row is never counted, so it names nobody here. The roster is read INSIDE that transaction
+    // (the resolver below), with the named members' rows share-locked: a departure that committed
+    // first is seen, one that comes after waits for this insert and then deletes it.
+    const resolveNamed =
+      input.silent === true
+        ? undefined
+        : (tx: EntityManager) => this.namedReaders(tx, channel, input.senderId, input);
+    const saved = await this.saveUnderUnusedKey(
+      msg,
+      input,
+      this.fanoutPayloadOf(input),
+      resolveNamed
+    );
     // Two repeats racing: the other one wrote the row, this one is answered with it.
     if (saved.replayed) {
       this.drainFanoutInBackground(saved.row.id);
@@ -5872,6 +5988,50 @@ export class ChannelService implements OnApplicationBootstrap {
         ? { seedFrame: input.seedFrame, seedGroupId: input.seedGroupId }
         : {}),
     };
+  }
+
+  /**
+   * The members this send names AND who can read the salon, as their stored user ids, read through
+   * the SEND'S transaction `tx`: one `find` of the named members' rows (share-locked, so a departure
+   * cannot slip between this read and the insert that uses it), then `channelIsReadableBy`. A name
+   * that is no member, a member who cannot read a private salon, and the author themselves are
+   * dropped - none of them could ever be counted, so nothing is kept about them.
+   */
+  private async namedReaders(
+    tx: EntityManager,
+    channel: Channel,
+    senderId: string,
+    input: Pick<SendChannelMessageDto, 'mentionedUserIds'>
+  ): Promise<string[]> {
+    const named = new Set(cleanMentionIds(input.mentionedUserIds));
+    named.delete(senderId.trim().toLowerCase());
+    if (named.size === 0) return [];
+    // THE SALON ROW FIRST, SHARE-LOCKED: the row `updateChannelAccess` locks first, so the two meet
+    // here in the same order and cannot deadlock, and an access edit that removes a name either
+    // committed before this read (the fresh row below shows it) or waits for this send. The
+    // `channel` argument was loaded before the transaction and is never trusted for readability.
+    const fresh = await tx.getRepository(Channel).findOne({
+      where: { id: channel.id },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (!fresh) {
+      this.logger.debug(`[UNREAD] mentions skipped channel=${channel.id}: the salon is gone`);
+      return [];
+    }
+    // Then the members, in id order after the channel lock (the access edit's order).
+    const rows: { userId: string }[] = await tx.query(
+      `SELECT "userId" FROM channel_members
+        WHERE "workspaceId" = $1 AND lower("userId") = ANY($2::text[])
+        ORDER BY id FOR SHARE`,
+      [fresh.workspaceId, [...named]]
+    );
+    const readers = rows
+      .map((r) => r.userId)
+      .filter((userId) => channelIsReadableBy(fresh, userId));
+    this.logger.debug(
+      `[UNREAD] mentions resolved channel=${channel.id} named=${named.size} readers=${readers.length}`
+    );
+    return readers;
   }
 
   /**
@@ -6141,10 +6301,11 @@ export class ChannelService implements OnApplicationBootstrap {
   private async saveUnderUnusedKey(
     msg: ChannelMessage,
     input: SendChannelMessageDto,
-    fanout: ChannelFanoutPayload
+    fanout: ChannelFanoutPayload,
+    resolveNamed?: (tx: EntityManager) => Promise<string[]>
   ): Promise<{ row: ChannelMessage; replayed: boolean }> {
     try {
-      const row = await this.saveUnlessDeleted(msg, msg.clientMessageId, fanout);
+      const row = await this.saveUnlessDeleted(msg, msg.clientMessageId, fanout, resolveNamed);
       return { row, replayed: false };
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -6261,7 +6422,8 @@ export class ChannelService implements OnApplicationBootstrap {
   private saveUnlessDeleted(
     msg: ChannelMessage,
     clientMessageId: string | null,
-    fanout: ChannelFanoutPayload
+    fanout: ChannelFanoutPayload,
+    resolveNamed?: (tx: EntityManager) => Promise<string[]>
   ): Promise<ChannelMessage> {
     return this.messageRepo.manager.transaction(async (tx) => {
       if (clientMessageId) {
@@ -6284,6 +6446,20 @@ export class ChannelService implements OnApplicationBootstrap {
         `INSERT INTO channel_message_fanout ("messageId", payload) VALUES ($1, $2::jsonb)`,
         [saved.id, JSON.stringify(fanout)]
       );
+      // WHO THE ROW NAMES commits with it (migration 203): a mention that was not written is a
+      // message the count of a salon at `mentions` would hide.
+      const namedMembers = resolveNamed ? await resolveNamed(tx) : [];
+      if (namedMembers.length > 0) {
+        await tx.query(
+          `INSERT INTO channel_unread_mentions ("messageId", "userId", "channelId", "createdAt")
+           SELECT $1, u, $2, $3 FROM unnest($4::text[]) AS u
+           ON CONFLICT DO NOTHING`,
+          [saved.id, saved.channelId, saved.createdAt, [...namedMembers]]
+        );
+        this.logger.debug(
+          `[UNREAD] mentions recorded channel=${saved.channelId} message=${saved.id} members=${namedMembers.length}`
+        );
+      }
       return saved;
     });
   }
@@ -6656,6 +6832,7 @@ export class ChannelService implements OnApplicationBootstrap {
       .setParameters({ channelId, at: bounded })
       .execute();
     if (!result.affected) return null;
+    await this.sweepReadMentions(userId, [channelId]);
 
     const audience = await this.channelAudience(channel);
     await this.redis.publishChannelEvent(
@@ -6720,10 +6897,18 @@ export class ChannelService implements OnApplicationBootstrap {
    * claim the member had read what they had not.
    *
    * A MUTED SALON COUNTS NOTHING (2026-10-18). `notifLevels[channel] = 'none'` is the member's own
-   * "do not bother me with this salon", and a badge on it contradicted that. `mentions` still counts:
-   * the row is encrypted, so the server cannot tell which rows mention the caller. The muted ids are
+   * "do not bother me with this salon", and a badge on it contradicted that. The muted ids are
    * returned beside the counts so a client's LIVE tally can stay silent for them too - the server's
    * zero alone would be re-raised by the next message that arrives while the app is open.
+   *
+   * A SALON AT `mentions` COUNTS ONLY THE ROWS THAT NAME THE CALLER (2026-12-08). This used to say the
+   * server could not tell which rows mention the member, and that was wrong: the sender's cleartext
+   * `mentionedUserIds` is what the push filter reads. It is NOT kept on the message: one row per named
+   * reader goes into `channel_unread_mentions` (migration 203) and is deleted once the member's mark
+   * passes it, and a vouched `@tous` is the per-message flag `metadata.mentionsEveryone` (it names
+   * nobody). A row without `metadata.mentionsTracked` predates all this and is counted (principle 2).
+   * Those salons are returned as `mentionsOnly`, for the same reason as `muted`: the client's live
+   * tally applies the rule too.
    *
    * A MEMBERSHIP NOTICE COUNTS NOTHING because the client now sends it `silent` (the row is opaque
    * here, so the sender must say so). Notices written before that stay counted until the salon is
@@ -6753,12 +6938,14 @@ export class ChannelService implements OnApplicationBootstrap {
     asOf: number;
     counts: Record<string, number>;
     muted: string[];
+    mentionsOnly: string[];
     lastAt: Record<string, number>;
     lastId: Record<string, string>;
   }> {
     const members = await this.memberRepo.find({ where: { userId } });
-    if (members.length === 0)
-      return { asOf: Date.now(), counts: {}, muted: [], lastAt: {}, lastId: {} };
+    if (members.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted: [], mentionsOnly: [], lastAt: {}, lastId: {} };
+    }
     const memberOf = new Map(members.map((m) => [m.workspaceId, m]));
     const channels = await this.channelRepo.find({
       where: { workspaceId: In([...memberOf.keys()]) },
@@ -6767,16 +6954,23 @@ export class ChannelService implements OnApplicationBootstrap {
       const member = memberOf.get(c.workspaceId);
       return !!member && this.canAccessChannel(c, member, userId);
     });
-    if (readable.length === 0)
-      return { asOf: Date.now(), counts: {}, muted: [], lastAt: {}, lastId: {} };
+    if (readable.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted: [], mentionsOnly: [], lastAt: {}, lastId: {} };
+    }
     const muted: string[] = [];
     const countable: string[] = [];
+    const mentionsOnly: string[] = [];
     for (const c of readable) {
-      if (memberOf.get(c.workspaceId)?.notifLevels?.[c.id] === 'none') muted.push(c.id);
-      else countable.push(c.id);
+      const level = memberOf.get(c.workspaceId)?.notifLevels?.[c.id];
+      if (level === 'none') muted.push(c.id);
+      else {
+        countable.push(c.id);
+        if (level === 'mentions') mentionsOnly.push(c.id);
+      }
     }
-    if (countable.length === 0)
-      return { asOf: Date.now(), counts: {}, muted, lastAt: {}, lastId: {} };
+    if (countable.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted, mentionsOnly: [], lastAt: {}, lastId: {} };
+    }
 
     // asOf is taken HERE, right before the count, not at the top of the method: the client adds
     // every live message newer than it, so each millisecond between the two is a window in which a
@@ -6803,6 +6997,19 @@ export class ChannelService implements OnApplicationBootstrap {
            WHERE m."channelId" = ch.id
              AND m.silent = false
              AND m."authorId" <> $1
+             -- A salon at 'mentions' counts only the rows that name the member (a
+             -- channel_unread_mentions entry) or call everyone (vouched). A row WITHOUT the
+             -- 'mentionsTracked' flag predates the table and is counted: unknown is never hidden
+             -- (principle 2); only a row that said it names nobody else is left out.
+             AND (
+               NOT (ch.id = ANY($4::uuid[]))
+               OR NOT (m.metadata ? 'mentionsTracked')
+               OR m.metadata ->> 'mentionsEveryone' = 'true'
+               OR EXISTS (
+                 SELECT 1 FROM channel_unread_mentions n
+                  WHERE n."messageId" = m.id AND n."userId" = $1
+               )
+             )
              -- Sargable pre-filter on migration 079's index: without it every row of the salon was
              -- read to be thrown away (300 ms on 1.5M rows, 6 ms with it). A superset of the exact
              -- test below, so it never contradicts it.
@@ -6812,7 +7019,7 @@ export class ChannelService implements OnApplicationBootstrap {
              AND floor(extract(epoch from m."createdAt") * 1000) > b.since
         ) u
         WHERE cm."userId" = $1 AND u.n > 0`,
-      [userId, countable, UNREAD_TRACKED_SINCE_MS]
+      [userId, countable, UNREAD_TRACKED_SINCE_MS, mentionsOnly]
     );
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.channelId] = Number(r.n);
@@ -6851,9 +7058,9 @@ export class ChannelService implements OnApplicationBootstrap {
       }
     }
     this.logger.debug(
-      `[UNREAD] user=${userId.slice(0, 8)} salons=${countable.length} unread=${Object.keys(counts).length} active=${Object.keys(lastAt).length} muted=${muted.length}`
+      `[UNREAD] user=${userId.slice(0, 8)} salons=${countable.length} unread=${Object.keys(counts).length} active=${Object.keys(lastAt).length} muted=${muted.length} mentionsOnly=${mentionsOnly.length}`
     );
-    return { asOf, counts, muted, lastAt, lastId };
+    return { asOf, counts, muted, mentionsOnly, lastAt, lastId };
   }
 
   /**
@@ -6942,6 +7149,7 @@ export class ChannelService implements OnApplicationBootstrap {
       `[CHANNEL_CLEAR] workspace=${workspaceId} user=${userId.slice(0, 8)} upTo=${upTo} salons=${readable.length} moved=${moved.length}`
     );
     if (moved.length === 0) return { cleared };
+    await this.sweepReadMentions(userId, moved);
 
     // THE CALLER'S OWN DEVICES ONLY: the other members learn nothing, which is the point of the
     // separate mark. One event for the whole community; each device re-reads its counts.

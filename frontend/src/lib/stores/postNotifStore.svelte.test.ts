@@ -13,7 +13,10 @@ import {
   forgetDeviceNotices,
   loadDeviceNotices,
 } from '$lib/utils/chat/deviceNotices.svelte';
+import { playAppSound } from '$lib/utils/appSound';
 import { postNotifStore } from './postNotifStore.svelte';
+
+vi.mock('$lib/utils/appSound', () => ({ playAppSound: vi.fn() }));
 
 vi.mock('$lib/posts/api', () => ({
   getPostNotifications: vi.fn(),
@@ -66,5 +69,35 @@ describe('postNotifStore.load', () => {
     await postNotifStore.load();
     await postNotifStore.load();
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('sounds once for a NEW comment or reply row, never for a like or a repeat', async () => {
+    const row = (id: string, type: string): PostNotification => ({
+      id,
+      type,
+      postId: 'p',
+      actorId: 'a',
+      actorName: 'A',
+      text: '',
+      read: false,
+      createdAt: '2026-12-09T10:00:00Z',
+    });
+    // The baseline answer (the module keeps its state between tests): what it holds is not an arrival.
+    load.mockResolvedValueOnce([row('c0', 'comment')]);
+    await postNotifStore.load();
+    vi.mocked(playAppSound).mockClear();
+
+    load.mockResolvedValueOnce([row('r1', 'reaction'), row('c0', 'comment')]);
+    await postNotifStore.load();
+    expect(playAppSound).not.toHaveBeenCalled();
+
+    load.mockResolvedValueOnce([row('c2', 'reply'), row('r1', 'reaction'), row('c0', 'comment')]);
+    await postNotifStore.load();
+    expect(playAppSound).toHaveBeenCalledTimes(1);
+    expect(playAppSound).toHaveBeenCalledWith('comment');
+
+    load.mockResolvedValueOnce([row('c2', 'reply'), row('r1', 'reaction'), row('c0', 'comment')]);
+    await postNotifStore.load();
+    expect(playAppSound).toHaveBeenCalledTimes(1);
   });
 });

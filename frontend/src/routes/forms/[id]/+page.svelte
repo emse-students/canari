@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { playAppSound } from '$lib/utils/appSound';
   import { navigateExternal } from '$lib/utils/openExternal';
   import { safeInternalPath } from '$lib/utils/internalPath';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
@@ -89,6 +90,8 @@
   import { isFormBlock, questionItemsOf, questionNumbers } from '$lib/forms/formBlocks';
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
+  import { mayRunServerAction } from '$lib/utils/needsConnection';
   import ProductGridOrderBar from '$lib/components/forms/ProductGridOrderBar.svelte';
   import PaymentMethodChoice from '$lib/components/forms/PaymentMethodChoice.svelte';
   import DeclaredIdentityFields from '$lib/components/forms/DeclaredIdentityFields.svelte';
@@ -766,11 +769,13 @@
     pendingCheckout = {
       submissionId,
       checkoutUrl,
-      reader: createPaymentReader(() =>
-        confirmSubmissionPayment(submissionId).then((answer) => {
-          paidOverCapacityInLine = answer.waitlisted === true;
-          return answer;
-        })
+      reader: createPaymentReader(
+        () =>
+          confirmSubmissionPayment(submissionId).then((answer) => {
+            paidOverCapacityInLine = answer.waitlisted === true;
+            return answer;
+          }),
+        checkoutUrl !== null
       ),
     };
   }
@@ -1091,6 +1096,7 @@
       Log.d('FormView', 'submit held: a preview sends nothing');
       return;
     }
+    if (!mayRunServerAction('form submit')) return;
     if (refusedWhileUploading()) return;
     if (isNotOpenYet) {
       error = form.opensAt
@@ -1168,6 +1174,7 @@
         await navigateExternal(res.checkoutUrl);
       } else {
         submitted = true;
+        playAppSound('confirm');
         // The answer took the seat the hold kept: the server spent the hold with it.
         holdEndsAtMs = null;
         holdLapsed = false;
@@ -1514,6 +1521,7 @@
   async function switchToCash(submissionId: string): Promise<void> {
     if (!form || submitting) return;
     Log.d('FormView', `switch to cash of ${submissionId}`);
+    if (!mayRunServerAction('form switch to cash')) return;
     error = '';
     submitting = true;
     const formShown = form.id;
@@ -1663,6 +1671,8 @@
       </p>
       <Button
         variant="secondary"
+        requiresServer
+        aria-describedby="form-needs-connection"
         disabled={submitting}
         loading={submitting}
         onclick={() => void switchToCash(target)}
@@ -1689,6 +1699,8 @@
   <Button
     variant="primary"
     class="shrink-0"
+    requiresServer={!preview}
+    aria-describedby="form-needs-connection"
     disabled={preview ||
       submitting ||
       isNotOpenYet ||
@@ -2283,6 +2295,9 @@
       ? 'sticky bottom-0 z-50 md:pb-5'
       : ''}"
   >
+    {#if !preview}
+      <NeedsConnectionNote id="form-needs-connection" class="mb-2 justify-center" />
+    {/if}
     {#if preview && shownTestReport}
       <p
         class="border-cn-border/60 bg-cn-surface text-text-main mb-2 rounded-2xl border px-4 py-3 text-sm shadow-lg"

@@ -315,11 +315,11 @@ const val MAIL_GROUP_SUMMARY_TAG = "canari_mail_group"
  */
 const val MAIL_GROUP_SUMMARY_WHEN: Long = 0L
 
-/** The new-mail channel (heads-up, owner 2026-11-30). `canari_mail` was created DEFAULT and cannot be raised. */
-const val MAIL_CHANNEL_ID = "canari_mail_v2"
+/** The new-mail channel (heads-up, owner 2026-11-30). `canari_mail` was created DEFAULT and cannot be raised; `_v3` (2026-12-09) because `_v2` was created with NO sound (the system default) and carries the message trill by name. */
+const val MAIL_CHANNEL_ID = "canari_mail_v3"
 
 /** The channels [MAIL_CHANNEL_ID] replaces: read for the user's choice, then deleted. */
-val SUPERSEDED_MAIL_CHANNEL_IDS: List<String> = listOf("canari_mail")
+val SUPERSEDED_MAIL_CHANNEL_IDS: List<String> = listOf("canari_mail_v2", "canari_mail")
 
 /** `NotificationManager.IMPORTANCE_*`, spelled here because this file may not import Android. */
 const val MAIL_IMPORTANCE_DEFAULT = 3

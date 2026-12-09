@@ -7,6 +7,8 @@ import {
   beginUnreadReconcile,
   clearSalonUnreadLocally,
   isSalonMuted,
+  isSalonMentionsOnly,
+  salonArrivalCounts,
   noteSalonNotificationLevel,
   communityUnreadUpTo,
   noteSalonOpened,
@@ -23,6 +25,7 @@ import {
 } from './salonUnread';
 
 const ME = 'me';
+const ME_UUID = 'b'.repeat(64);
 const SALON = 'channel_aaaaaaaa-0000-0000-0000-000000000001';
 const OTHER = 'channel_aaaaaaaa-0000-0000-0000-000000000002';
 
@@ -260,6 +263,7 @@ describe('parseSalonUnreadAnswer', () => {
       asOf: 5,
       counts: { abc: 2 },
       muted: [],
+      mentionsOnly: [],
       lastAt: {},
       lastId: {},
     });
@@ -777,5 +781,74 @@ describe('the proof of a salon last message is withdrawn', () => {
     expect(map.get(OTHER)?.serverLastMessageId).toBeUndefined();
     await run(map, async () => ({ asOf: 3, counts: {}, lastId: { [RAW]: 'm7' } }));
     expect(map.get(SALON)?.serverLastMessageId).toBe('m7');
+  });
+});
+
+/** 2026-12-08: a salon at `mentions` raises a badge only for an arrival that names the member. */
+describe('a salon at mentions', () => {
+  const RAW = 'aaaaaaaa-0000-0000-0000-000000000001';
+  beforeEach(() => resetSalonUnread());
+
+  it('counts an arrival only when it names the member', () => {
+    noteSalonNotificationLevel(SALON, 'mentions');
+    expect(salonArrivalCounts(SALON, false)).toBe(false);
+    expect(salonArrivalCounts(SALON, true)).toBe(true);
+    noteSalonNotificationLevel(SALON, 'all');
+    expect(salonArrivalCounts(SALON, false)).toBe(true);
+    noteSalonNotificationLevel(SALON, 'none');
+    expect(salonArrivalCounts(SALON, true)).toBe(false);
+  });
+
+  it('adds, after the server count, only the live rows naming the member', () => {
+    const map = new Map([
+      [
+        SALON,
+        convo({
+          messages: [
+            msg('plain', 2000),
+            msg('named', 2001, { content: `hello @[${ME_UUID}]` }),
+            msg('all-unvouched', 2002, { content: '@[everyone]' }),
+            msg('all-vouched', 2003, { content: '@[everyone]', everyoneVouched: true }),
+          ] as never,
+        }),
+      ],
+    ]);
+    reconcileSalonUnread(
+      map,
+      { asOf: 1000, counts: { [RAW]: 1 }, mentionsOnly: [RAW] },
+      null,
+      ME_UUID,
+      beginUnreadReconcile()
+    );
+    // The server's 1 plus the two live rows that name the member (a typed mention, a vouched @tous).
+    expect(map.get(SALON)?.unreadCount).toBe(3);
+    expect(isSalonMentionsOnly(SALON)).toBe(true);
+  });
+
+  it('counts every live row again once the level is back to all', () => {
+    const map = new Map([[SALON, convo({ messages: [msg('plain', 2000)] as never })]]);
+    reconcileSalonUnread(
+      map,
+      { asOf: 1000, counts: {}, mentionsOnly: [RAW] },
+      null,
+      ME,
+      beginUnreadReconcile()
+    );
+    expect(map.get(SALON)?.unreadCount).toBe(0);
+    reconcileSalonUnread(map, { asOf: 1000, counts: {} }, null, ME, beginUnreadReconcile());
+    expect(map.get(SALON)?.unreadCount).toBe(1);
+  });
+
+  it('keeps a level chosen here over an answer asked before it, and reads the wire', () => {
+    const map = new Map([[SALON, convo()]]);
+    const token = beginUnreadReconcile();
+    noteSalonNotificationLevel(RAW, 'mentions');
+    reconcileSalonUnread(map, { asOf: 1, counts: {}, mentionsOnly: [] }, null, ME, token);
+    expect(isSalonMentionsOnly(SALON)).toBe(true);
+    expect(
+      parseSalonUnreadAnswer({ asOf: 1, counts: {}, mentionsOnly: [RAW.toUpperCase(), 7] })
+        ?.mentionsOnly
+    ).toEqual([RAW]);
+    expect(parseSalonUnreadAnswer({ asOf: 1, counts: {} })?.mentionsOnly).toEqual([]);
   });
 });

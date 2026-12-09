@@ -17,8 +17,10 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
+import { Log } from '$lib/utils/Log';
 import {
   composeUnnamedGroupLabel,
+  labelCollationKey,
   memberUserIdsOfTree,
   otherMembersSorted,
   UNNAMED_GROUP_FACES,
@@ -147,6 +149,49 @@ export function unnamedGroupLabelOf(groupId: string, viewerId: string): string |
   return composeUnnamedGroupLabel(ids, viewerId, (id) =>
     getUserFirstNameSync(id, getUserDisplayNameSync(id, undefined, groupId), groupId)
   );
+}
+
+/** The stale stored names already reported, so a redraw never repeats the line (one per group and name). */
+const reportedStaleNames = new Set<string>();
+
+/**
+ * Whether `name`, held on an UNDATED row, is a MEMBER'S name written there by an older build - never
+ * a name the group was given.
+ *
+ * Before sealed names (slice C, 1.9.0-alpha.7) a Welcome labelled a new group row with the server's
+ * name or, failing that, THE INVITER'S ID, and a row keeps the name it has. Such a value sat in the
+ * list as that person's name on a group nobody had named, long after the tree said otherwise; only a
+ * device that restored an old row showed it (the web store was younger). The mark is DURABLE STATE,
+ * not a clock: the row carries no `nameAt` (no frame of the group ever dated it) AND the text is the
+ * id, the full name or the first name of someone the tree holds. A name the members gave is dated;
+ * an undated name that is NOT a member's is kept (a legacy real name, healed by the next statement).
+ * Asks for the first tree read on sight, like {@link unnamedGroupLabelOf}: until it lands, the
+ * stored text stands for one frame.
+ */
+export function isStaleMemberName(groupId: string, name: string): boolean {
+  const ids = membersByGroup.get(groupId);
+  if (!ids) {
+    ensureGroupTreeMembers(groupId);
+    return false;
+  }
+  const key = labelCollationKey(name.trim());
+  if (key === '') return false;
+  const stale = ids.some((id) => {
+    if (labelCollationKey(id) === key) return true;
+    const full = getUserDisplayNameSync(id, undefined, groupId);
+    return (
+      labelCollationKey(full) === key || labelCollationKey(getUserFirstNameSync(id, full)) === key
+    );
+  });
+  const mark = `${groupId}|${key}`;
+  if (stale && !reportedStaleNames.has(mark)) {
+    reportedStaleNames.add(mark);
+    Log.w(
+      'GROUP_LABEL',
+      `${groupId.slice(0, 8)}... holds an undated stored name that is a member's (written by a build before sealed names): ignored, the label is drawn from the tree`
+    );
+  }
+  return stale;
 }
 
 /**

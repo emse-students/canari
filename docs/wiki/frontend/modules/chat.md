@@ -220,10 +220,10 @@ live `conversations` map that `useMessaging` bumps on an incoming message and ze
 dot lights live and clears with the last read, with no second ledger. The state is spoken by the
 button's label (`sidebar_community_unread_label`), the dot is `aria-hidden`.
 
-**There is no mute filter, on purpose:** a salon's notification level (`all`/`mentions`/`none`) is a
+**The level feeds the dot too:** a salon's notification level (`all`/`mentions`/`none`) is a
 server-held PUSH preference read one channel at a time by the settings panel; the salon rows' badges
-ignore it too, so the dot agrees with what it summarises. Filtering it would need a new bulk read of
-a preference, decided with the user, not guessed. Read-receipt settings do not enter: the count is
+follow it too (a muted or `mentions`-only salon counts less, 2026-12-08), so the dot agrees with what it
+summarises. Read-receipt settings do not enter: the count is
 local and receipts are only what OTHERS see. `Sidebar.communityUnreadDot.svelte.test.ts`.
 
 ### Unread counts of salons: the server counts, this device only merges (2026-10-08)
@@ -8544,8 +8544,10 @@ wanted to read:
   the same tick counter as `openedAtTick`, so an answer asked BEFORE it and landing after cannot
   undo it. **Unmuting brings back what arrived while muted**: the server counts against the read
   mark, which muting never moved, so those messages re-enter the badge at the next count - a mute
-  silences, it does not read. **`mentions` still counts**: the
-  row is encrypted, the server cannot tell which rows mention the member. An older server sends no
+  silences, it does not read. **`mentions` counts only what names the member** (2026-12-08): the sender's cleartext
+  `mentionedUserIds` becomes one `channel_unread_mentions` entry per named member, deleted once read (never a list on the message),
+  the server count keeps a row at `mentions` only if the member has an entry (or `@tous`, or it predates the flag), and the live tally and the
+  arrival tone apply the same rule on the device ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)). An older server sends no
   `muted`, and nothing is muted then.
 
 Tests: `channel-unread-counts.spec.ts`, `channel.service.spec.ts`, `salonUnread.test.ts`,
@@ -8878,7 +8880,9 @@ choose, and the label is composed from what each device already holds.
   `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls for EVERY
   push that declares a group (`isGroup`; since sealed names slice B the device's own copy of the
   group's name, `group_names.json`, answers first, then a name the push still carries, then the
-  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device)):
+  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device));
+  the same call first LEARNS a name statement the push's own decrypt read, so a rename made while the app was
+  closed titles its banner, [sealed-names](../../protocols/sealed-names.md#the-native-copy-learns-a-name-while-the-app-is-closed-2026-12-09):
   the Android FCM service (`groupTitle`, through `nativeUnnamedGroupTitle`), and on iOS both the
   extension (`groupTitle`) and the app process (`CanariGroupTitle`, `canari_push.mm`, reading the
   copies in the app's data directory) through `canari_native_unnamed_group_title`;
@@ -8924,6 +8928,14 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 `a_changed_name_without_a_first_name_drops_the_stale_one` (`display_names.rs`). Nothing here runs
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
 [the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
+
+#### A stale member name stored by an older build (2026-12-08)
+
+**Cause of the owner's report: a group of two others titled by one member's full name (Android 1.9.0, web correct).** Until slice C of sealed names (`1.9.0-alpha.7`, #4537) a Welcome wrote `gData?.name ?? senderNorm` on the new group row: the server's name or the INVITER's id. A row keeps the name it has (`upsertConversation`), and the list takes any stored name that is not a raw id as the group's own (`resolveConversationListPresentation`), so a phone that restored such a row drew the inviter as the group's title for good; the web store was younger. The Welcome code is not at fault any more, only the old rows.
+
+**The rule.** A stored name counts only when a frame of the group dated it (`nameAt`). An UNDATED name that is the id, the full name or the first name of someone the tree holds (`isStaleMemberName`, `groupTreeMembers.ts`) is ignored and the title is drawn from the tree by the one label function; it is decided from durable state (no `nameAt`, the tree), never a clock, and said once per group at warn on `[GROUP_LABEL]`. An undated name that is nobody's is kept (a legacy real name). `nameAt` is a REQUIRED field of the resolver's input (`number | null`, `null` = undated), so a caller that forgets it fails `bun run check` - the open-chat header and the side panel once omitted it and dropped a DATED name that the sidebar kept. Only STORED names (`name`, `metaName`) are tested: `fallbackDisplayName` is an already resolved label, never filtered. **A group the user creates is dated at creation** (`createOwnedGroup`: the minted statement's own `sentAt`, at a statement's rank), because the creator's chosen name is deliberate: left undated, a group named after a member would show the tree label on its creator's own device until the statement landed, and for good if the send failed. The MLS statement stays the source of truth for the others, and its server time replaces that date UNCONDITIONALLY when it lands (`ownNameStatementOutcome`: landing is the only event that replaces a pending mint, so a creator's clock running ahead never keeps a future date; a skip that remains elsewhere is logged). Renames and answers outrank the rank-0 mint whatever the clocks (`groupNameSupersedes` compares rank first), so the local date cannot shadow them. The Rust push composer's title for a dead app is NOT covered here.
+
+**The discovery line.** Removed rows awaiting their person's deletion were said once PER ROW per start (six lines for six rows, by design a log is a session); they are now one line naming the count and what to do.
 
 #### A group held as a 1:1 is re-typed from the server's `isGroup` (2026-12-03)
 

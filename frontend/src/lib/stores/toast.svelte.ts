@@ -5,6 +5,7 @@
  * renders and auto-dismisses them.
  */
 import { m } from '$lib/paraglide/messages';
+import { playErrorSoundForUserAction } from '$lib/utils/appSound';
 
 /** One button a toast carries - the "Undo" of a change that saved at once. */
 export interface ToastAction {
@@ -49,6 +50,7 @@ export function showToast(
 ): void {
   const id = _nextId++;
   _toasts = [..._toasts, { id, message, type, action, onClose }];
+  if (type === 'error') playErrorSoundForUserAction();
   setTimeout(() => dismissToast(id), durationMs);
 }
 
