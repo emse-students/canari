@@ -67,6 +67,8 @@
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import { emptyConfirmText } from '$lib/mail/mailEmpty';
+  import { wholeConfirmText } from '$lib/mail/mailWholeConfirm';
+  import { goesInBatches } from '$lib/mail/mailWholeSelection';
   import type { MailMessage, MailActionOp, OutgoingMessage } from '$lib/mail/mailTypes';
   import {
     activeView,
@@ -78,6 +80,7 @@
   import { flattenFolders } from '$lib/mail/zimbraParse';
   import { overlayLayout } from '$lib/stores/phoneViewport.svelte';
   import { startSchoolMailActivation } from '$lib/stores/auth';
+  import MailSelectBanner from './MailSelectBanner.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { showToast, showUndoToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
@@ -432,9 +435,11 @@
     switch (action) {
       case 'select_all':
         event.preventDefault();
+        if (refuseDuringRun('select all')) return;
         store.selectAll();
         return;
       case 'escape':
+        if (selecting && refuseDuringRun('clear the selection')) return;
         if (selecting) store.clearSelection();
         else if (conversationId) onNavigate(null);
         else return;
@@ -505,12 +510,17 @@
 
   /** Applies `action` to `ids` in ONE call; says a failure; closes the conversation if it left. */
   async function apply(action: MailUiAction, ids: string[]) {
+    if (refuseDuringRun(`action ${action}`)) return;
     if (action === 'move') {
       sheet = { kind: 'move', ids, flagged: false };
       return;
     }
     sheet = null;
     Log.d('MAIL-UI', `action ${action} on ${ids.length}`);
+    if (isWholeTarget(ids)) {
+      await applyWhole(action, ids);
+      return;
+    }
     const listedFolderId = store.currentFolderId;
     const moved = await messagesBefore(action, ids, listedFolderId);
     try {
@@ -521,6 +531,80 @@
       if (outcome === 'queued') showToast(m.mail_action_queued(), 'info');
       else offerUndo(action, listedFolderId, undefined, moved);
       if (conversationId && ids.includes(conversationId) && LEAVES.has(action)) onNavigate(null);
+    } catch (err) {
+      showToast(mailErrorText(classifyMailFailure(err).kind));
+    }
+  }
+
+  /**
+   * A batched run is going: a press (button, shortcut, sheet) is refused, never queued behind it. The
+   * run shrinks the selection after each batch, so a press now would send what is left in ONE request.
+   */
+  function refuseDuringRun(what: string): boolean {
+    if (store.wholeProgress === null) return false;
+    Log.d('MAIL-UI', `${what} refused: a batched run is going`);
+    return true;
+  }
+
+  /**
+   * Whether `ids` goes out in batches, with the count confirmed when destructive: the WHOLE folder
+   * selection (the mode), or ANY selection larger than a batch - SIZE decides, so a retry of the ids
+   * that failed (no longer the "whole" mode, the run shrank the selection) is batched and confirmed too.
+   */
+  function isWholeTarget(ids: readonly string[]): boolean {
+    return goesInBatches(ids.length, store.wholeSelected && ids.length === store.wholeTotal);
+  }
+
+  /**
+   * A bulk action on the whole folder / search: confirmed when destructive (the dialog names N),
+   * then run in server-sized batches (`store.actWhole`) through the SAME `act` / `archive` the
+   * buttons use. A failed batch is counted and said; the rest go on. No undo is offered (N messages
+   * would have to be read first).
+   */
+  async function applyWhole(action: MailUiAction, ids: string[], folderId?: string) {
+    const count = ids.length;
+    Log.d('MAIL-UI', `whole-folder action ${action} on ${count}`);
+    const confirmText = wholeConfirmText(action, count);
+    if (confirmText !== null) {
+      const confirmed = await showConfirm(confirmText, {
+        danger: true,
+        confirmLabel: m.mail_select_whole_confirm_label(),
+      });
+      if (!confirmed) {
+        Log.d('MAIL-UI', `whole-folder ${action}: declined`);
+        return;
+      }
+    }
+    const outcome = await store.actWhole((batch) =>
+      action === 'archive'
+        ? store.archive(batch)
+        : store.act(action as MailActionOp, batch, folderId ?? spamDestination(action))
+    );
+    const failed = outcome.failed.reduce((n, f) => n + f.ids.length, 0);
+    Log.d('MAIL-UI', `whole-folder ${action}: ${outcome.done.length} done, ${failed} failed`);
+    if (outcome.stopped !== null) {
+      // What stopped it, and how many stay selected (the failed batch and the ones never sent).
+      const left = failed + outcome.notAttempted.length;
+      showToast(
+        m.mail_select_whole_stopped({ count: left, reason: mailErrorText(outcome.stopped) })
+      );
+      Log.w(
+        'MAIL-UI',
+        `whole-folder ${action}: stopped (${outcome.stopped}), ${left} stay selected`
+      );
+    } else if (failed > 0) {
+      showToast(m.mail_select_whole_partial({ count: failed }));
+      Log.w('MAIL-UI', `whole-folder ${action}: ${outcome.failed.length} batch(es) failed`);
+    }
+    if (conversationId && outcome.done.includes(conversationId) && LEAVES.has(action)) {
+      onNavigate(null);
+    }
+  }
+
+  /** "Select all N": counts the folder's conversations from the server, says a failure. */
+  async function selectWhole() {
+    try {
+      await store.selectWhole();
     } catch (err) {
       showToast(mailErrorText(classifyMailFailure(err).kind));
     }
@@ -592,6 +676,11 @@
     const ids = sheet?.ids ?? [];
     sheet = null;
     Log.d('MAIL-UI', `move ${ids.length}`);
+    if (refuseDuringRun('move')) return;
+    if (isWholeTarget(ids)) {
+      await applyWhole('move', ids, folderId);
+      return;
+    }
     const listedFolderId = store.currentFolderId;
     const moved = await messagesBefore('move', ids, listedFolderId, folderId);
     try {
@@ -745,17 +834,23 @@
       mode="selection"
       count={store.selected.length}
       anyUnread={anySelectedUnread}
+      busy={store.wholeProgress !== null}
       canArchive={!inArchive}
       onBack={() => store.clearSelection()}
       onAction={(action) => void apply(action, [...store.selected])}
       onMore={() =>
         (sheet = { kind: 'more', ids: [...store.selected], flagged: false, selection: true })}
     />
-    {#if store.allSelected && store.hasMore}
-      <p class="text-text-muted px-4 pb-1 text-xs" role="status" data-mail-select-loaded-only>
-        {m.mail_select_all_loaded_only()}
-      </p>
-    {/if}
+    <MailSelectBanner
+      offerWhole={store.canSelectWhole}
+      wholeTotal={store.wholeSelected ? store.wholeTotal : null}
+      reading={store.wholeReading}
+      progress={store.wholeProgress}
+      loaded={store.conversations.length}
+      folderName={listTitle}
+      onSelectWhole={() => void selectWhole()}
+      onCancel={() => store.clearSelection()}
+    />
   {:else}
     <header class="flex items-center gap-2 {wide ? 'px-4 py-3' : 'min-h-12 px-3 py-2'}">
       {#if !wide}
@@ -1042,6 +1137,7 @@
       onSelect={(key) => {
         if (key === SELECT_ALL_KEY) {
           sheet = null;
+          if (refuseDuringRun('select all toggle')) return;
           if (store.allSelected) store.clearSelection();
           else store.selectAll();
         } else void apply(key as MailUiAction, ids);
