@@ -53,6 +53,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import LiveOverlay from '$lib/components/live/LiveOverlay.svelte';
+  import SearchLinkButton from '$lib/components/navigation/SearchLinkButton.svelte';
   import FeedTabRow from '$lib/components/posts/FeedTabRow.svelte';
   import { SEARCH_PATH } from '$lib/search/searchPagePath';
   import { isSearchShortcut } from '$lib/search/shortcut';
@@ -916,6 +917,7 @@
   <div class="hidden md:block">
     <PageHeader title={m.posts_page_title()}>
       {#snippet actions()}
+        <SearchLinkButton />
         <span class="inline-flex" use:guideAnchor={'posts.compose'}>
           <Button onclick={() => (showCreateModal = true)}>
             <SquarePen size={16} class="mr-1" />

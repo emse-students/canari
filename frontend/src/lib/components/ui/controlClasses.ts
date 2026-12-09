@@ -23,6 +23,12 @@ const BASE =
   'bg-(--cn-surface) transition-colors outline-none disabled:opacity-50';
 
 /**
+ * A native `<select>` is not text entry: it has no caret, so without a ring keyboard focus would be
+ * invisible. Only the keyboard ring (`focus-visible`) is added, never on a text field.
+ */
+const SELECT_FOCUS = 'focus-visible:ring-2 focus-visible:ring-accent';
+
+/**
  * How much room the control takes.
  *
  * `compact` is a real variant rather than a padding override at the call site because three call
@@ -48,14 +54,19 @@ const QUIET =
   'ui-control ui-control--quiet text-text-main placeholder:text-text-muted/60 w-full ' +
   'bg-transparent text-base outline-none';
 
-/** Returns the full class string for a text input or a select. An invalid field is never quiet. */
+/**
+ * Returns the full class string for a text input or a select. An invalid field is never quiet.
+ * `select` adds the keyboard focus ring a caret-less control needs (see `SELECT_FOCUS`).
+ */
 export function controlClass(
   invalid = false,
   density: ControlDensity = 'default',
-  quiet = false
+  quiet = false,
+  select = false
 ): string {
   if (quiet && !invalid) return QUIET;
-  return invalid ? `${BASE} ${DENSITY[density]} ${EDGE_INVALID}` : `${BASE} ${DENSITY[density]}`;
+  const base = select ? `${BASE} ${SELECT_FOCUS}` : BASE;
+  return invalid ? `${base} ${DENSITY[density]} ${EDGE_INVALID}` : `${base} ${DENSITY[density]}`;
 }
 
 /** The label above a control. */

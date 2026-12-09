@@ -284,6 +284,29 @@ describe('text fields carry no focus highlight', () => {
   });
 });
 
+describe('a select keeps a keyboard focus ring', () => {
+  it('a select styled by controlClass has a focus-visible ring, valid or invalid', () => {
+    for (const invalid of [false, true]) {
+      const cls = controlClass(invalid, 'default', false, true);
+      expect(cls).toMatch(/(?:^|\s)focus-visible:ring-\d/);
+      expect(cls).not.toMatch(/(?:^|\s)focus:/);
+    }
+    // The text-field variant stays bare.
+    expect(controlClass()).not.toContain('focus-visible:ring');
+  });
+
+  it('every <select> in the app wears the select variant of controlClass', () => {
+    const offenders: string[] = [];
+    for (const { file, src } of FILES) {
+      if (!file.endsWith('.svelte')) continue;
+      for (const m of src.matchAll(/<select\b[^>]*?class=\{controlClass\(([^)]*)\)\}/g)) {
+        if (!/,\s*true\s*$/.test(m[1])) offenders.push(`${file}: controlClass(${m[1]})`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe('the guard itself', () => {
   it('reads every variant spelling', () => {
     for (const bad of [

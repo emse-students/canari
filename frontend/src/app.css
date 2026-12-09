@@ -3775,9 +3775,10 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 }
 
 /* No focus outline on a text-entry field (owner, 2026-12-09): the caret is the signal. Buttons, links
-   and toggles keep their `focus-visible` rings. */
+   and toggles keep their `focus-visible` rings. A readonly input has no caret, so it keeps the browser's own ring. */
 textarea:focus,
 input:not(
+    [readonly],
     [type='checkbox'],
     [type='radio'],
     [type='range'],

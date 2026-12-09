@@ -31,7 +31,7 @@ full-screen page with a back arrow, as Instagram's.
   same decision (`leave()`). No new mechanism: `search/page.svelte.test.ts`.
 - **Ways in, all to the same page:** the feed has NO search row (owner, 2026-12-09: the #4618 row made
   the tab pill overlap the field on a phone; the magnifier alone is the feed's entry, the bar belongs
-  to the tabs whose field filters in place), the phone header's magnifier (on `/posts` only, owner 2026-12-08), and
+  to the tabs whose field filters in place), the magnifier on BOTH phone and desktop (`SearchLinkButton`: the phone app header on `/posts` only, owner 2026-12-08, and the desktop feed heading beside the publish button), and
   `/` or Ctrl/Cmd+K on the feed (`isSearchShortcut`, `search/shortcut.ts`, one predicate read by the
   feed and by the page).
 - **`/search?q=words` opens it prefilled** - the URL the SEO `SearchAction` advertises (`seo/jsonLd.ts`).
