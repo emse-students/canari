@@ -11,12 +11,12 @@
    */
   import { Archive, Check, Mail, MailOpen, Paperclip, Star } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import MailSenderAvatar from './MailSenderAvatar.svelte';
+  import MailRowFaces from './MailRowFaces.svelte';
   import { longPress } from '$lib/actions/longPress';
   import { m } from '$lib/paraglide/messages';
   import type { ConversationSummary } from '$lib/mail/mailTypes';
   import type { MailSwipeAction } from '$lib/mail/mailGestures';
-  import { displayNameOf, mailListDate, sendersLine } from '$lib/mail/mailFormat';
+  import { mailListDate, rowFaces, sendersLine } from '$lib/mail/mailFormat';
 
   interface Props {
     conversation: ConversationSummary;
@@ -60,8 +60,7 @@
   }: Props = $props();
 
   const unread = $derived(conversation.unreadCount > 0 || conversation.flags.unread);
-  const firstSender = $derived(conversation.senders[0] ?? null);
-  const firstSenderName = $derived(firstSender ? displayNameOf(firstSender) : '');
+  const faces = $derived(rowFaces(conversation.senders, self));
   const senders = $derived(sendersLine(conversation.senders, self));
   const subject = $derived(conversation.subject || m.mail_no_subject());
 
@@ -140,12 +139,7 @@
         </span>
       {:else}
         <span class="relative block">
-          <MailSenderAvatar
-            address={firstSender?.address ?? null}
-            name={firstSenderName}
-            seed={conversation.id}
-            class="h-11 w-11 rounded-full text-base"
-          />
+          <MailRowFaces {faces} seed={conversation.id} />
           <!-- Desktop: the circle that says "this selects" appears over the avatar on hover. -->
           <span
             class="border-cn-border bg-cn-surface absolute inset-0 hidden rounded-full border-2 md:group-hover:block"

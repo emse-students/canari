@@ -385,6 +385,26 @@ Every list asks Partage for `sortBy: dateDesc` and the client never re-sorts or 
 pagination append keeps the server's order). An opened conversation is parsed newest first
 (`parseConversation`), the newest is the one open, and the reply bar answers it. There is no setting.
 
+## A row's names and faces (owner, 2026-12-09)
+
+**Zimbra lists a conversation's participants OLDEST first** (`SearchResponse` `c.e`, type `f`: the
+order they first wrote; reported on the web 2026-12-09 - a thread Arnauld, Jacques, Anne showed
+"Arnauld" and his photo - and zm-mailbox's `SenderList`, which appends as messages arrive; read from
+source, not re-measured on Partage). The summary has NO date per participant (only the conversation's
+own `d`), so `rowParticipants` (`lib/mail/mailFormat.ts`) reverses the server's list: newest first, each
+person once, the account ("moi") always last. A person who wrote first AND last stands where they first
+wrote, the one thing the summary cannot tell. `ConversationSummary.senders` stays in Zimbra's order.
+
+- **Names** (`sendersLine`): at most three, then "+N" (`mail_senders_more`) counting the rest, "moi"
+  included when cut off. ONE other person: their full display name ("Sandrine BONNY, moi"); two or
+  more others: FIRST names, like an unnamed group of the chat (`mailFirstName`, the first word, trimmed
+  by the chat's own `trimLabelName`): "Anne, Jacques, Arnauld"; "Marc, Léa, Anne +2".
+- **Faces** (`rowFaces`, `MailRowFaces.svelte`): the OTHER participants, never the account. One is
+  one face (the Canari photo, Gravatar or coloured initials, `MailSenderAvatar`); two or more are the
+  two most recent stacked as in the chat's unnamed group, the most recent in front. The account's own
+  face only when it is the only participant.
+- The thread view stays newest on top: that is the decision above (2026-12-05), not a defect.
+
 ## What was measured (2026-11-27)
 
 From public DNS, anonymous probes, and the owner's own account with the owner's approval. A session

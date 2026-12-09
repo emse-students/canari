@@ -7732,6 +7732,7 @@
   "mail_date_yesterday": "Yesterday",
   "mail_sender_me": "me",
   "mail_sender_unknown": "Unknown sender",
+  "mail_senders_more": "+{count}",
   "mail_no_subject": "(no subject)",
   "mail_signin_title": "School mail",
   "mail_signin_address_label": "Email address",

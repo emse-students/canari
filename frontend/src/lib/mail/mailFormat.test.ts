@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { MailAddress } from './mailTypes';
 import { m } from '$lib/paraglide/messages';
 import {
   attachmentFileName,
@@ -8,6 +9,7 @@ import {
   mailListDate,
   mailListQuery,
   sendersLine,
+  rowFaces,
   foldRecipients,
   initiallyExpanded,
 } from './mailFormat';
@@ -22,20 +24,65 @@ describe('senders', () => {
     expect(displayNameOf({ address: 'bde@example.test', name: null })).toBe('bde');
   });
 
-  it('the account is "moi" (any case), each person once, three names at most', () => {
-    expect(isSelf({ address: 'Camille.Martin@etu.example.test', name: null }, SELF)).toBe(true);
-    const line = sendersLine(
-      [
-        { address: 'a@example.test', name: 'Alix' },
-        { address: 'camille.martin@etu.example.test', name: 'Camille' },
-        { address: 'A@example.test', name: 'Alix again' },
-        { address: 'b@example.test', name: 'Bastien' },
-        { address: 'c@example.test', name: 'Chloé' },
-      ],
-      SELF
+  const who = (first: string, family = 'NOM'): MailAddress => ({
+    address: `${first.toLowerCase()}@example.test`,
+    name: `${first} ${family}`,
+  });
+  const me: MailAddress = { address: 'Camille.Martin@etu.example.test', name: 'Camille' };
+
+  it('the account is "moi" (any case) and is recognised by an alias too', () => {
+    expect(isSelf(me, SELF)).toBe(true);
+  });
+
+  it('Zimbra lists senders OLDEST first: the row reads newest first, faces in that order', () => {
+    const thread = [who('Arnauld'), who('Jacques'), who('Anne')];
+    expect(sendersLine(thread, SELF)).toBe('Anne, Jacques, Arnauld');
+    expect(rowFaces(thread, SELF).map((a) => a.address)).toEqual([
+      'anne@example.test',
+      'jacques@example.test',
+    ]);
+  });
+
+  it('"moi" is always last, one other is named in full, and counts as one face', () => {
+    const line = sendersLine([me, who('Sandrine', 'BONNY')], SELF);
+    expect(line).toBe(`Sandrine BONNY, ${m.mail_sender_me()}`);
+    expect(sendersLine([who('Bruno', 'MAYORGAS'), me, who('Bruno', 'MAYORGAS')], SELF)).toBe(
+      `Bruno MAYORGAS, ${m.mail_sender_me()}`
     );
-    expect(line).toBe(`Alix, ${m.mail_sender_me()}, Bastien`);
+    expect(rowFaces([me, who('Sandrine', 'BONNY')], SELF).map((a) => a.address)).toEqual([
+      'sandrine@example.test',
+    ]);
+    // Even when "moi" wrote last, it stays at the end.
+    expect(sendersLine([who('Anne'), who('Paul'), me], SELF)).toBe(
+      `Paul, Anne, ${m.mail_sender_me()}`
+    );
+  });
+
+  it('a lone sender is named in full; the account alone is "moi" with its own face', () => {
+    expect(sendersLine([who('Laurent', 'PERIER-CAMBY')], SELF)).toBe('Laurent PERIER-CAMBY');
+    expect(sendersLine([me], SELF)).toBe(m.mail_sender_me());
+    expect(rowFaces([me], SELF)).toEqual([me]);
     expect(sendersLine([], SELF)).toBe(m.mail_sender_unknown());
+    expect(rowFaces([], SELF)).toEqual([]);
+  });
+
+  it('past three names the rest are counted, "moi" included when cut off', () => {
+    const five = [me, who('Paul'), who('Anne'), who('Léa'), who('Marc')];
+    expect(sendersLine(five, SELF)).toBe(`Marc, Léa, Anne ${m.mail_senders_more({ count: 2 })}`);
+    expect(rowFaces(five, SELF).map((a) => a.address)).toEqual([
+      'marc@example.test',
+      'léa@example.test',
+    ]);
+    // Three others and "moi": "moi" is the one counted.
+    expect(sendersLine([me, who('Anne'), who('Léa'), who('Marc')], SELF)).toBe(
+      `Marc, Léa, Anne ${m.mail_senders_more({ count: 1 })}`
+    );
+  });
+
+  it('each person once, whatever the case of the address', () => {
+    expect(sendersLine([who('Alix'), { ...who('Alix'), address: 'ALIX@example.test' }], SELF)).toBe(
+      'Alix NOM'
+    );
   });
 });
 
