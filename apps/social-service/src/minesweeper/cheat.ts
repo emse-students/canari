@@ -526,8 +526,6 @@ export interface CheatWatch {
   /** Natural log of the probability that an honest player survived every guess seen: 0 is no doubt. */
   logOdds: number;
   guesses: number;
-  /** The times of the last {@link SUSTAINED_LIMIT_MOVES} + 1 moves, for the sustained pace. */
-  recentLong: number[];
   /** The analysis of the position the last reveal was made in, kept while no cell opens. */
   seen: { opened: number; analysis: Analysis } | null;
 }
