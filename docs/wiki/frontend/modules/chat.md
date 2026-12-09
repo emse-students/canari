@@ -342,7 +342,7 @@ notification is raised, no `POST /read` leaves; reader returns: count cleared, o
 ### Mark all as read on the Discussions and Communities lists (owner, 2026-12-09)
 
 A quiet "Tout marquer comme lu" button (the same ghost `Button` as Mail's, top of the list, shown only
-while something is unread) on Discussions and Communautes. **No receipt, ever** (principle 1).
+while something is unread) on Discussions and Communautes. **No receipt, ever** (principle 1). Decision: [mark-all-read-is-one-local-action-per-list](../../decisions/2026-12-09/mark-all-read-is-one-local-action-per-list.md).
 Discussions: `markAllDiscussionsRead` (`useConversations`, pure part `utils/chat/discussionsRead.ts`)
 raises each DM/group/self thread's count-only `localReadSeed` over the unread rows it holds (an undated
 row only up to the server time seen), moves no watermark, saves the row; THIS DEVICE ONLY, other

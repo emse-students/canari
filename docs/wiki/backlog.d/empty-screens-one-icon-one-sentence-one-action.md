@@ -2,6 +2,6 @@
 
 target: 1.10.0
 
-Owner decision 2026-12-09 ([decisions](../decisions/owner-decisions-of-2026-12-09.md), item 14), part of
+Owner decision 2026-12-09 ([decision](../decisions/2026-12-09/every-empty-screen-one-icon-one-sentence-one-action.md)), part of
 the homogeneity programme: the same pattern on every empty screen of the app. Inventory the empty
 states, give them one shared component and the same three parts, and test that no screen draws its own.

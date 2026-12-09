@@ -54,21 +54,3 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     another session's. In [CLAUDE.md](../../../CLAUDE.md) and
     [durable-rules](../durable-rules.md#release-and-ci---cicd).
 11. **THE IN-APP "QUOI DE NEUF" IS AT MOST THREE ONE-LINE ITEMS** (owner: *"texte trop long, il faut mettre des limites, la c'est incomprehensible (plein de choses anecdotiques/techniques, pas de nouvelle fonctionnalite)"*). Each item is an icon and one sentence (60 characters at most, French and English), only what a member can SEE or DO that is new: no fix, nothing technical, no settings tweak. A version with no real novelty shows NO what's-new (`NO_NEWS_FOR` in `guides/index.ts` names it). `store/whats-new.txt` may be more detailed (visible fixes), and is no longer required to equal the in-app text; it stays short and plain. Mechanism: [guided-help](../frontend/guided-help.md#whats-new-in-1100). Principle 3 (attention is not for sale): a long notice is noise.
-12. **"Tout marquer comme lu" is ONE action per list, local only, and a discreet text link.** On
-   Discussions, Communautes and Mail alike it is the same quiet ghost button (Mail's own component and
-   styling) at the TOP of the list, shown only while the list holds an unread item. It clears the
-   reader's own badges and sends NO read receipt ("Vu") to anyone (principle 1). Discussions: a
-   count-only local seed per DM, group or self thread, this device only. Communautes: the existing
-   private clear, one request per community that has a badge. Mechanism:
-   [chat](../frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09).
-   **The owner wants Discussions to sync across the member's OWN devices too, still with no receipt:**
-   not in this pull request, planned in `1.10.1`, entry
-   [mark-all-read-discussions-syncs-across-own-devices](../backlog.d/mark-all-read-discussions-syncs-across-own-devices.md).
-13. **The bottom tab bar stays ICONS ONLY.** No labels under the icons; the names stay as accessible
-   names.
-14. **Every empty screen is one soft icon, one short sentence and one useful action**, the same pattern
-   everywhere. Feeds the `1.10.0` homogeneity work, entry
-   [empty-screens-one-icon-one-sentence-one-action](../backlog.d/empty-screens-one-icon-one-sentence-one-action.md).
-15. **A dedicated dark-mode pass in `1.10.0`** (contrast, shadows, glass), with before and after
-    screenshots shown to the owner, entry
-    [dark-mode-pass-contrast-shadows-glass](../backlog.d/dark-mode-pass-contrast-shadows-glass.md).
