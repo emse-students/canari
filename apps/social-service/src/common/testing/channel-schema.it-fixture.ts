@@ -23,8 +23,15 @@ export const DEPARTURES_MIGRATION = read('108_distribution_departures.sql');
 /** `channel_unread_mentions`: written by a send, swept by a read, deleted by a leave. */
 export const MENTIONS_MIGRATION = read('203_channel_unread_mentions.sql');
 
+/** `media_delete_outbox`: a community image write claims its id (locks it, un-queues it) first. */
+export const MEDIA_OUTBOX_MIGRATION = read('204_media_delete_outbox.sql');
+
 /** In dependency order. */
-export const CHANNEL_SIDE_TABLE_MIGRATIONS = [DEPARTURES_MIGRATION, MENTIONS_MIGRATION];
+export const CHANNEL_SIDE_TABLE_MIGRATIONS = [
+  DEPARTURES_MIGRATION,
+  MENTIONS_MIGRATION,
+  MEDIA_OUTBOX_MIGRATION,
+];
 
 /** Creates every side table in the spec's schema, after `ds.synchronize()` made channels and messages. */
 export async function applyChannelSideTables(

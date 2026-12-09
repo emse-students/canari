@@ -32,7 +32,11 @@ import { GroupMember } from '../entities/group-member.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { tombstoneGroups, tombstoneGroupsIf, totalGroupOwnedRows } from '../utils/group-purge';
-import { queueAvatarRelease, uploadedByCaller } from '../utils/group-avatar-media';
+import {
+  claimAvatarReference,
+  queueAvatarRelease,
+  uploadedByCaller,
+} from '../utils/group-avatar-media';
 import {
   assertCallerActsOnGroup,
   isKeyDistributionGroup,
@@ -586,6 +590,9 @@ export class GroupsController {
     // A picture is only ever a picture THE CALLER uploaded (or the one this group already shows):
     // an id is not a secret, and a group that stores someone else's image would later release it.
     if (mediaId !== null && mediaId !== previous?.imageMediaId) {
+      // Claimed against the delete queue FIRST (lock + un-queue), so the existence check below sees
+      // an object the queue's drain has either finished deleting or will no longer touch.
+      await claimAvatarReference(mediaId);
       if (!headerUserId || !(await uploadedByCaller(headerUserId, mediaId))) {
         this.logger.warn(
           `[SET_GROUP_IMAGE] group=${safeGroupId} refused: ${mediaId} was not uploaded by the caller`

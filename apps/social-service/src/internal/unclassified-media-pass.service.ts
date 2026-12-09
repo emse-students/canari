@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { InjectDataSource } from '@nestjs/typeorm';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import { firstValueFrom } from 'rxjs';
 import { mediaUrl } from './service-urls';
 import { applyMediaRetentionClass, type MediaRetentionClass } from './media-retention-class';
@@ -248,10 +248,14 @@ export class UnclassifiedMediaPass {
    * `report`: then a table that fails (a timeout on a big one) is RECORDED in it and the scan goes on,
    * so the caller sees per table what was read, how long it took, and which one it could not read.
    * A report with a failed table means "cannot decide": the caller deletes nothing on it.
+   *
+   * With `manager` (a transaction), each table scan runs in a SAVEPOINT of that transaction, so the
+   * read happens under the locks the caller holds and one unreadable table does not abort it.
    */
   async findReferences(
     ids: string[],
-    report?: ScanReport
+    report?: ScanReport,
+    manager?: EntityManager
   ): Promise<Map<string, Set<ReferenceLabel>>> {
     const found = new Map<string, Set<ReferenceLabel>>();
     if (ids.length === 0) return found;
@@ -289,7 +293,7 @@ export class UnclassifiedMediaPass {
         try {
           // A statement timeout per scan (SET LOCAL, so it ends with the transaction): the pass is
           // a full read of every table and must never hold the shared database for long.
-          rows = await this.db.transaction(async (tx) => {
+          rows = await (manager ?? this.db).transaction(async (tx) => {
             await tx.query(`SET LOCAL statement_timeout = ${SCAN_TIMEOUT_MS}`);
             return tx.query(
               `SELECT DISTINCT lower(m[1]) AS id

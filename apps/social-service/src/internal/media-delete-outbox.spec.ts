@@ -1,5 +1,11 @@
 import { of, throwError } from 'rxjs';
-import { MediaDeleteOutbox, RECLAIM_GRACE_MS, queueMediaDeletes } from './media-delete-outbox';
+import {
+  MediaDeleteOutbox,
+  OUTBOX_CHUNK,
+  RECLAIM_GRACE_MS,
+  claimMediaReferences,
+  queueMediaDeletes,
+} from './media-delete-outbox';
 
 /**
  * The reliable-delete outbox: a queued id is deleted unless a row cites it, a failed delete is kept
@@ -220,5 +226,143 @@ describe('MediaDeleteOutbox.reclaimPublicImages', () => {
     expect(s.queued).toBe(1);
     const insert = queries.find((q) => q.sql.includes('INSERT INTO media_delete_outbox'));
     expect(insert?.params?.[0]).toEqual([A]);
+  });
+});
+
+/**
+ * The lock protocol, behaviourally: a stateful fake of the outbox table, so the order of lock,
+ * un-queue, scan and HTTP call is what is asserted, not the SQL text.
+ */
+describe('writer claim and drain chunk protocol', () => {
+  function fake(queued: string[], onScan?: (ids: string[]) => void) {
+    const table = new Set(queued);
+    const events: string[] = [];
+    const run = async (sql: string, params?: unknown[]) => {
+      if (sql.includes('pg_advisory_xact_lock')) {
+        events.push(`lock:${String(params?.[0]).replace('media-ref:', '')}`);
+        return [];
+      }
+      if (sql.startsWith('DELETE FROM media_delete_outbox') && sql.includes('RETURNING')) {
+        const gone = ((params?.[0] ?? []) as string[]).filter((i) => table.delete(i));
+        events.push(`unqueue:${gone.length}`);
+        return gone.map((mediaId) => ({ mediaId }));
+      }
+      if (sql.startsWith('SELECT "mediaId" FROM media_delete_outbox WHERE "mediaId" = ANY')) {
+        return ((params?.[0] ?? []) as string[])
+          .filter((i) => table.has(i))
+          .map((mediaId) => ({ mediaId }));
+      }
+      if (sql.includes('FROM media_delete_outbox')) {
+        return [...table].map((mediaId) => ({ mediaId, reason: 'r', vault: false, attempts: 0 }));
+      }
+      return [];
+    };
+    const db = {
+      query: jest.fn(run),
+      transaction: jest.fn(async (work: (tx: { query: typeof run }) => Promise<unknown>) =>
+        work({ query: run })
+      ),
+    };
+    const post = jest.fn((_u: string, body: { mediaIds: string[] }) => {
+      events.push('http');
+      return of({ data: { deleted: body.mediaIds } });
+    });
+    const references = {
+      findReferences: jest.fn(async (ids: string[]) => {
+        events.push('scan');
+        onScan?.(ids);
+        return new Map<string, Set<string>>();
+      }),
+      addAvatarReferences: jest.fn(async () => undefined),
+    };
+    const outbox = new MediaDeleteOutbox(
+      db as never,
+      { post, get: jest.fn() } as never,
+      references as never
+    );
+    return { table, events, outbox, post, references, run };
+  }
+
+  it('a writer claim un-queues the id, so the drain makes NO delete call for it', async () => {
+    const f = fake([A, B]);
+    // The batch SELECT has read both rows; the writer claims A before the chunk transaction.
+    const drain = f.outbox.drain(true);
+    await claimMediaReferences({ query: f.run } as never, logger, [A]);
+    const s = await drain;
+    expect(f.table.has(A)).toBe(false);
+    expect(s.keptCited).toBeGreaterThanOrEqual(0);
+    expect(f.post.mock.calls.flatMap((c) => c[1].mediaIds)).not.toContain(A);
+  });
+
+  it('the chunk takes every lock in sorted order, then re-reads the queue, then scans, then deletes', async () => {
+    const f = fake([B, A]);
+    await f.outbox.drain(true);
+    const first = f.events.filter((e) => e.startsWith('lock:')).slice(0, 2);
+    expect(first).toEqual([`lock:${A}`, `lock:${B}`]);
+    expect(f.events.indexOf('http')).toBeGreaterThan(f.events.lastIndexOf('scan') - 1);
+    expect(f.events.indexOf(`lock:${B}`)).toBeLessThan(f.events.indexOf('http'));
+  });
+
+  it('a reference that lands inside the transaction scan keeps the object', async () => {
+    const f = fake([A]);
+    f.references.findReferences
+      .mockImplementationOnce(async () => new Map())
+      .mockImplementation(async () => new Map([[A, new Set(['posts'])]]));
+    const s = await f.outbox.drain(true);
+    expect(f.post).not.toHaveBeenCalled();
+    expect(s.keptCited).toBe(1);
+  });
+
+  it('scans once per chunk, not once per id', async () => {
+    const ids = Array.from(
+      { length: OUTBOX_CHUNK },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    );
+    const f = fake(ids);
+    await f.outbox.drain(true);
+    // One batch scan plus one in-transaction scan for the single chunk.
+    expect(f.references.findReferences).toHaveBeenCalledTimes(2);
+  });
+
+  it('claim ignores non-UUIDs and does nothing for an empty list', async () => {
+    const q = jest.fn().mockResolvedValue([]);
+    expect(await claimMediaReferences({ query: q } as never, logger, [null, 'x'])).toEqual([]);
+    expect(q).not.toHaveBeenCalled();
+  });
+
+  it('the dry run pages through the queue by cursor and wraps when a page is short', async () => {
+    const seen: unknown[] = [];
+    const db = {
+      query: jest.fn(async (sql: string, params?: unknown[]) => {
+        if (sql.includes('FROM media_delete_outbox')) {
+          seen.push(params?.[1]);
+          return seen.length === 1
+            ? Array.from({ length: 200 }, (_, i) => ({
+                mediaId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+                reason: 'r',
+                vault: false,
+                attempts: 0,
+              }))
+            : [];
+        }
+        return [];
+      }),
+      transaction: jest.fn(),
+    };
+    const references = {
+      findReferences: jest.fn(async () => new Map()),
+      addAvatarReferences: jest.fn(),
+    };
+    const outbox = new MediaDeleteOutbox(
+      db as never,
+      { post: jest.fn(), get: jest.fn() } as never,
+      references as never
+    );
+    await outbox.drain(false);
+    await outbox.drain(false);
+    await outbox.drain(false);
+    expect(seen[0]).toBeNull();
+    expect(seen[1]).not.toBeNull();
+    expect(seen[2]).toBeNull();
   });
 });

@@ -57,7 +57,7 @@ import { mediaUrl } from '../internal/service-urls';
 import { MEMBER_CHANGED_MEANWHILE } from '../channels/permissions';
 import { refusedMediaOf } from '../internal/reel-media';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
-import { queueMediaDeletes } from '../internal/media-delete-outbox';
+import { claimMediaReferences, queueMediaDeletes } from '../internal/media-delete-outbox';
 import { releaseUncitedPosters } from '../bookings/booking-poster-media';
 import type { SpaceSelection } from './directory-query';
 import {
@@ -5532,22 +5532,9 @@ ${rejectionReason}`
 
     // The stored object must be one the caller uploaded: the row is what later releases it, and
     // the `association` class is applied only after this check (ids are not secrets).
-    let refused: string[];
-    try {
-      refused = await refusedMediaOf(this.httpService, [dto.mediaId], userId);
-    } catch (e) {
-      this.logger.error(
-        `Vault document refused, ownership of ${sanitizeLog(dto.mediaId)} could not be read: ${sanitizeLog(String(e))}`
-      );
-      throw new ServiceUnavailableException('The file could not be checked, try again');
-    }
-    if (refused.length > 0) {
-      this.logger.warn(
-        `Vault document refused: ${sanitizeLog(dto.mediaId)} is not the caller's upload`
-      );
-      throw new ForbiddenException('That file is not yours to add');
-    }
-
+    // Claimed first and written in the SAME transaction: the claim takes the lock the delete drain
+    // takes (a delete in progress on this id finishes first, and the ownership check then finds the
+    // object gone) and un-queues the id; the lock ends only once the row is committed.
     const doc = this.docRepo.create({
       associationId,
       name: dto.name.trim(),
@@ -5560,7 +5547,25 @@ ${rejectionReason}`
       visibility: 'private',
       originalFilename: dto.originalFilename?.trim() || dto.name.trim(),
     });
-    const saved = await this.docRepo.save(doc);
+    const saved = await this.docRepo.manager.transaction(async (m) => {
+      await claimMediaReferences(m, this.logger, [dto.mediaId]);
+      let refused: string[];
+      try {
+        refused = await refusedMediaOf(this.httpService, [dto.mediaId], userId);
+      } catch (e) {
+        this.logger.error(
+          `Vault document refused, ownership of ${sanitizeLog(dto.mediaId)} could not be read: ${sanitizeLog(String(e))}`
+        );
+        throw new ServiceUnavailableException('The file could not be checked, try again');
+      }
+      if (refused.length > 0) {
+        this.logger.warn(
+          `Vault document refused: ${sanitizeLog(dto.mediaId)} is not the caller's upload`
+        );
+        throw new ForbiddenException('That file is not yours to add');
+      }
+      return m.save(doc);
+    });
     this.logger.debug(
       `Vault document "${sanitizeLog(saved.name)}" (${sanitizeLog(saved.id)}) created for asso ${sanitizeLog(associationId)}`
     );

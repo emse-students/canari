@@ -8,9 +8,10 @@ import { AssociationsService } from './associations.service';
  * the caller's own upload. A refusal writes nothing and classifies nothing.
  */
 const ASSO = '11111111-1111-4111-8111-111111111111';
+const MEDIA = '22222222-2222-4222-8222-222222222222';
 const dto = {
   name: 'Statutes',
-  mediaId: 'media-1',
+  mediaId: MEDIA,
   mimeType: 'application/pdf',
   size: 10,
 } as never;
@@ -23,10 +24,24 @@ function make(post: jest.Mock) {
     getOne: jest.fn().mockResolvedValue(null),
     getRawOne: jest.fn().mockResolvedValue({ total: '0' }),
   };
+  // The transaction runs its callback; `events` records the order lock -> ownership -> write.
+  const events: string[] = [];
+  const tx = {
+    query: jest.fn(async (sql: string) => {
+      if (sql.includes('pg_advisory_xact_lock')) events.push('lock');
+      if (sql.startsWith('DELETE FROM media_delete_outbox')) events.push('unqueue');
+      return [];
+    }),
+    save: jest.fn(async (v: object) => {
+      events.push('write');
+      return { id: 'd1', ...v };
+    }),
+  };
   const docRepo = {
     createQueryBuilder: jest.fn(() => qb),
     create: jest.fn((v: object) => v),
-    save: jest.fn(async (v: object) => ({ id: 'd1', ...v })),
+    save: tx.save,
+    manager: { transaction: jest.fn(async (work: (m: typeof tx) => unknown) => work(tx)) },
   };
   const assoRepo = { findOne: jest.fn().mockResolvedValue({ id: ASSO, documentQuotaBytes: 1e9 }) };
   const service = new AssociationsService(
@@ -48,14 +63,15 @@ function make(post: jest.Mock) {
   jest.spyOn(service['logger'], 'error').mockImplementation(() => undefined);
   jest.spyOn(service['logger'], 'warn').mockImplementation(() => undefined);
   jest.spyOn(service['logger'], 'debug').mockImplementation(() => undefined);
-  return { service, docRepo };
+  return { service, docRepo, events };
 }
 
+let events: string[] = [];
 const urlsOf = (post: jest.Mock) => post.mock.calls.map((c) => String(c[0]));
 
 describe('createDocument ownership', () => {
   it('refuses an object the caller did not upload, writes nothing and never classifies', async () => {
-    const post = jest.fn(() => of({ data: { owned: [], refused: ['media-1'] } }));
+    const post = jest.fn(() => of({ data: { owned: [], refused: [MEDIA] } }));
     const { service, docRepo } = make(post);
     await expect(service.createDocument(ASSO, dto, 'u1')).rejects.toBeInstanceOf(
       ForbiddenException
@@ -73,10 +89,23 @@ describe('createDocument ownership', () => {
     expect(docRepo.save).not.toHaveBeenCalled();
   });
 
+  it('takes the delete queue lock and un-queues the id BEFORE the ownership question and the write', async () => {
+    const post = jest.fn((url: string) => {
+      if (url.includes('internal/owned')) events.push('owned');
+      return of({
+        data: url.includes('internal/owned') ? { owned: [MEDIA], refused: [] } : { changed: 1 },
+      });
+    });
+    const { service, events: seen } = make(post as never);
+    events = seen;
+    await service.createDocument(ASSO, dto, 'u1');
+    expect(events.slice(0, 4)).toEqual(['lock', 'unqueue', 'owned', 'write']);
+  });
+
   it('classifies only after the ownership answer, for the caller own upload', async () => {
     const post = jest.fn((url: string) =>
       of({
-        data: url.includes('internal/owned') ? { owned: ['media-1'], refused: [] } : { changed: 1 },
+        data: url.includes('internal/owned') ? { owned: [MEDIA], refused: [] } : { changed: 1 },
       })
     );
     const { service, docRepo } = make(post as never);

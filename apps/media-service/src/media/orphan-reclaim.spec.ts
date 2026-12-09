@@ -3,6 +3,7 @@
  * index entry is re-registered as unclassified, never deleted; a live entry, an upload in flight and
  * an owed delete are left alone.
  */
+import { Readable } from 'stream';
 import { MediaService } from './media.service';
 import { memoryIndex } from './media-index-memory';
 import {
@@ -87,7 +88,8 @@ describe('planOrphanReclaim', () => {
 
 function serviceWith(
   items: Record<string, Record<string, unknown>>,
-  stored: ReturnType<typeof obj>[]
+  stored: ReturnType<typeof obj>[],
+  heads: Record<string, Buffer> = {}
 ) {
   const service = Object.create(MediaService.prototype) as MediaService;
   const deleted: string[] = [];
@@ -96,6 +98,8 @@ function serviceWith(
   internals.meta = memoryIndex(items);
   internals.storage = {
     listObjects: () => Promise.resolve(stored),
+    getRange: (i: string) =>
+      Promise.resolve(heads[i] ? Readable.from([heads[i]]) : Readable.from([Buffer.alloc(12, 7)])),
     delete: (i: string) => {
       if (failing.has(i)) return Promise.reject(new Error('store down'));
       deleted.push(i);
@@ -129,9 +133,23 @@ describe('MediaService.reclaimOrphans', () => {
     const out = await service.reclaimOrphans(true, NOW);
     expect(deleted).toEqual([]);
     expect(out.registered).toBe(1);
-    expect(items[id(1)]).toMatchObject({ size: 42, createdAt: OLD });
+    expect(items[id(1)]).toMatchObject({ size: 42, createdAt: OLD, lastAccessAt: NOW });
+    expect(items[id(1)].publicAsset).toBeUndefined();
     expect(items[id(1)].retentionClass).toBeUndefined();
     expect(items[id(1)].purgedAt).toBeUndefined();
+  });
+
+  it('apply gives a plaintext public image its public flag back, so it keeps being served', async () => {
+    const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 ')]);
+    const { service, items } = serviceWith({}, [obj(1, OLD, 42)], { [id(1)]: webp });
+    await service.reclaimOrphans(true, NOW);
+    expect(items[id(1)]).toMatchObject({
+      publicAsset: true,
+      contentType: 'image/webp',
+      lastAccessAt: NOW,
+    });
+    // The uploader is unknown: nothing claims it, so an ownership check refuses the id.
+    expect(items[id(1)].publicUploadedBy).toBeUndefined();
   });
 
   it('apply deletes a settled tombstone and never a live or owed one', async () => {

@@ -640,6 +640,7 @@ services:
     environment:
       # Media delete queue and unclassified-object pass: off (dry-run report only) by default.
       MEDIA_RECLAIM_APPLY: ${MEDIA_RECLAIM_APPLY:-}
+      MEDIA_CLASSIFY_APPLY: ${MEDIA_CLASSIFY_APPLY:-}
       MEDIA_DELETE_OUTBOX_APPLY: ${MEDIA_DELETE_OUTBOX_APPLY:-}
       # Bun keeps a resolved address 30 s by default: a recreated mesh would be dialled at its old one
       # that long. The resolver lifetime instead (deploy-replace.test.sh holds them equal).

@@ -12,6 +12,7 @@ import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import * as avatarMedia from '../utils/group-avatar-media';
 
 jest.mock('../utils/group-avatar-media', () => ({
+  claimAvatarReference: jest.fn(async () => undefined),
   uploadedByCaller: jest.fn(async () => true),
   queueAvatarRelease: jest.fn(async () => 'queued'),
 }));
@@ -419,6 +420,33 @@ describe('the group routes enforce membership', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(t.groupRepo.update).not.toHaveBeenCalled();
     expect(avatarMedia.queueAvatarRelease).not.toHaveBeenCalled();
+  });
+
+  it('claims the id against the delete queue BEFORE it checks ownership and writes', async () => {
+    const order: string[] = [];
+    (avatarMedia.claimAvatarReference as jest.Mock).mockImplementationOnce(async () => {
+      order.push('claim');
+    });
+    (avatarMedia.uploadedByCaller as jest.Mock).mockImplementationOnce(async () => {
+      order.push('owned');
+      return true;
+    });
+    t.groupRepo.update.mockImplementationOnce(async () => {
+      order.push('write');
+      return { affected: 1 };
+    });
+    await groups.setGroupImage(GROUP, { mediaId: 'media-2' }, MEMBER);
+    expect(order).toEqual(['claim', 'owned', 'write']);
+  });
+
+  it('a claim that cannot be made refuses the change: nothing is written', async () => {
+    (avatarMedia.claimAvatarReference as jest.Mock).mockRejectedValueOnce(
+      new Error('queue unreachable')
+    );
+    await expect(groups.setGroupImage(GROUP, { mediaId: 'media-3' }, MEMBER)).rejects.toThrow(
+      'queue unreachable'
+    );
+    expect(t.groupRepo.update).not.toHaveBeenCalled();
   });
 
   it('a group that is no key-distribution group keeps "any admitted member" for both routes', async () => {

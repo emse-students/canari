@@ -1946,6 +1946,7 @@ through the variable.
 | `MEDIA_MEMBER_DAILY_UPLOAD_BYTES`       | no       | Per-member bound per rolling 24 h on every class and every MEMBER upload route together (plain, legacy chunked, resumable sessions; default 2 GB). Outside it on purpose: public assets (no owner), and the server-to-server routes `internal/form-file` and `internal/live`, which have their own caps; a refusal is a 422 with `code: member-upload-over-budget` (a 422 because an app older than the code retries an attachment's 429 each minute and fails a 422 for good) and one `[MEMBER_UPLOAD_BUDGET]` WARN line Chosen from 60 days of production's index read on 2026-11-13 (853 uploads by 123 members; per member per day p50 1, p95 8, max 22 uploads, 100 MB a file at most). The refusal is a 422 carrying `code: member-upload-over-budget`, not a 429, because an app released before the code retries a 429 without end and fails a 422 for good. Read on production on 2026-11-14, three hours after the `1.6.12` deploy that carries it: no `[MEMBER_UPLOAD_BUDGET]` line, and the largest total one member had uploaded with a recorded size was 0.7 MB. A refusal writes that WARN line with the member's uploads and bytes of the day; one for an ordinary day of use means the value is too low. |
 | `MEDIA_ORPHAN_RECLAIM_APPLY`            | no       | `1` lets the orphan reconciler DELETE (see [reclaiming](#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09)); anything else is a dry-run that only logs counts. Flipped by the lead after the dev reading |
 | `MEDIA_RECLAIM_APPLY`                   | no       | Read by social-service: `1` lets its daily public-image reclaim queue deletes; anything else is a dry-run |
+| `MEDIA_CLASSIFY_APPLY`                  | no       | Read by social-service: `1` lets the classification pass write classes; anything else runs an `apply` request as a dry run |
 | `MEDIA_DELETE_OUTBOX_APPLY`             | no       | Read by social-service: `1` lets the hourly drain delete; anything else only reports |
 | `MEDIA_RETENTION_SWEEP_MS`              | no       | Retention sweep interval (default 1 h); also the upload-session sweep's                                                                                                                                      |
 | `MEDIA_UPLOAD_SESSION_DIR`              | no       | Where sessions stage (default `./upload_sessions`, NOT a volume: see the residuals of [sessions](#upload-sessions-streamed-resumable-every-body-under-8-mib-wp-s1-2026-10-10))                               |
@@ -2055,11 +2056,20 @@ referenced object survives and a failed delete is retried.
   the `association` class is applied; the delete path then releases that id through the queue.
 - **The public-image reclaim** (social-service, daily 03:27): lists `GET /api/media/internal/public-images`,
   keeps what a row cites, skips images under 7 days, queues the rest. Dry-run unless `MEDIA_RECLAIM_APPLY=1`.
+- **The reference lock protocol**: every writer that stores a client-named media id in a row (community
+  image, vault document, and the group avatar through `POST internal/media/claim-references`) first takes
+  the per-id advisory lock the drain takes and un-queues the id, then checks ownership and existence, then
+  writes, all in one transaction. The drain locks a chunk of ids in sorted order, keeps only the ids still
+  queued, re-scans the references once for the chunk INSIDE that transaction, and only then deletes, so a
+  reference committed before the lock is released is always seen. The dry-run drain pages through the whole
+  queue with a keyset cursor.
 - **The orphan reconciler** (media-service, end of every sweep, `POST /api/media/internal/reclaim-orphans`
   for a manual run): objects with no index entry, or tombstoned and still present. Allowlist: UUID-shaped
   key, older than the grace (twice the upload-session TTL, 24 h by default). Only a SETTLED `tombstone`
   is deleted. An object with no index entry is never deleted: it is registered as an unclassified entry
-  (so the normal rules and the classification pass see it). Each delete is re-judged in the index
+  (so the normal rules and the classification pass see it) with its retention clock starting at the
+  re-registration; a plaintext public image (recognised by its file signature) also gets its public flag
+  and type back, so it keeps being served. Each delete is re-judged in the index
   section right before it. At most 500 a run. Dry-run unless `MEDIA_ORPHAN_RECLAIM_APPLY=1`; the manual
   route refuses `apply:true` while the switch is off. Each run logs one report line; each delete a warn.
 - **Classification, measured first**: `POST /api/internal/media/classify-unclassified` with

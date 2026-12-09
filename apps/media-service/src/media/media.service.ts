@@ -32,6 +32,11 @@ import {
   type IndexVerdict,
   type OrphanReclaimPlan,
 } from './orphan-reclaim';
+import {
+  IMAGE_SIGNATURE_BYTES,
+  publicImageFormatOf,
+  type PublicImageFormat,
+} from './image-signature';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
 import { Readable } from 'stream';
@@ -1898,21 +1903,27 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     let failed = 0;
     if (apply) {
       for (const item of plan.toRegister) {
+        // A public image (plaintext, recognised by its signature) gets its flag and type back, so
+        // `GET /media/public/:id` keeps serving it; anything else stays plain unclassified. The
+        // uploader is unknown, so no `publicUploadedBy` is written: ownership checks refuse it.
+        const format = await this.publicImageFormatOfObject(item.id);
         // Registered in a section that re-checks the absence: an upload that registered the id
-        // meanwhile keeps its own entry.
+        // meanwhile keeps its own entry. `lastAccessAt` is NOW: the retention clock starts at the
+        // re-registration, so an old object is not expired by the next sweep before its class is known.
         const done = await this.meta.section(() => {
           if (this.verdictOfInSection(item.id) !== 'absent') return false;
           this.meta.putItem(item.id, {
             createdAt: item.lastModifiedMs,
-            lastAccessAt: item.lastModifiedMs,
+            lastAccessAt: now,
             size: item.size,
+            ...(format ? { publicAsset: true, contentType: `image/${format}` } : {}),
           });
           return true;
         });
         if (done) {
           registered += 1;
           this.logger.warn(
-            `[ORPHAN_RECLAIM] ${item.id} had no index entry: registered as unclassified (${item.size} bytes), its class is decided from the rows that cite it`
+            `[ORPHAN_RECLAIM] ${item.id} had no index entry: registered as unclassified${format ? ` public ${format} image` : ''} (${item.size} bytes), its class is decided from the rows that cite it`
           );
         } else {
           this.logger.warn(`[ORPHAN_RECLAIM] ${item.id} gained an index entry meanwhile - kept`);
@@ -1946,6 +1957,26 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, registered ${registered}, deleted ${deleted}, failed ${failed}`
     );
     return { ...plan, deleted, registered, failed, applied: apply };
+  }
+
+  /**
+   * The public image format an object's first bytes name, or null (ciphertext, a vault document, an
+   * unreadable object). A read failure is logged and answered null: the object is then registered
+   * as plain unclassified, never published on a guess.
+   */
+  private async publicImageFormatOfObject(id: string): Promise<PublicImageFormat | null> {
+    try {
+      const stream = await this.storage.getRange(id, 0, IMAGE_SIGNATURE_BYTES);
+      if (!stream) return null;
+      return publicImageFormatOf(await this.readStreamToBuffer(stream));
+    } catch (err) {
+      this.logger.warn(
+        `[ORPHAN_RECLAIM] ${id}: its first bytes could not be read, registered without the public flag: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+      return null;
+    }
   }
 
   /** What the index says about an id; inside a section. A tombstone that owes a delete is not an orphan. */

@@ -353,9 +353,11 @@ Generate strong values: `openssl rand -hex 32` (secrets), `openssl rand -base64 
 (the state of both estates), media-service uses its default, 2 GB
 ([media-service](../docs/wiki/services/media-service.md)). The three compose files forward it.
 
-**Three switches, all unset (off) on both estates until their dry-run report has been read:**
-`MEDIA_RECLAIM_APPLY` (social-service: classifies old unclassified objects), `MEDIA_DELETE_OUTBOX_APPLY`
-(social-service: lets the delete queue act; unset it only queues and reports) and
+**Four switches, all unset (off) on both estates until their dry-run report has been read:**
+`MEDIA_RECLAIM_APPLY` (social-service: lets the daily public-image reclaim QUEUE the unreferenced old
+images for deletion; unset it only counts), `MEDIA_DELETE_OUTBOX_APPLY` (social-service: lets the delete
+queue act; unset it only reports what it would delete), `MEDIA_CLASSIFY_APPLY` (social-service: lets the
+one-off classification pass write classes; unset, an `apply` request runs as a dry run) and
 `MEDIA_ORPHAN_RECLAIM_APPLY` (media-service: lets the orphan reconciler register and delete). Set to `1`
 to turn one on ([storage-and-retention](../docs/wiki/infrastructure/storage-and-retention.md)).
 
