@@ -1088,22 +1088,29 @@
           <tr>
             <td>Fichiers envoyés dans une conversation (chiffrés)</td>
             <td>
-              {durationLabel(retention.days.idleFileDays)} sans consultation ; CanaReels de conversation
-              : {durationLabel(retention.days.chatReelDays)} après l'envoi. Les fichiers envoyés avant
-              octobre 2026, ou par une version de l'application antérieure, sont pour l'instant conservés
-              sans limite. Un CanaReel (de conversation, ou envoyé au fil et pas encore publié) supprimé
-              à la fin de son délai laisse pendant 90 jours une trace sans contenu qui nomme son auteur,
-              pour lui dire de l'envoyer à nouveau ; elle est effacée avec le compte. Quand un compte
-              est supprimé, une empreinte de son identifiant calculée avec une clé secrète (HMAC) est
-              gardée un jour avec l'heure de la suppression : c'est une donnée pseudonyme, qui sert à
-              refuser un envoi de fichier commencé avant la suppression et qui se terminerait après. Passé
-              ce jour, il n'en reste qu'une marque d'effacement sans l'heure, supprimée 7 jours plus tard.
+              {durationLabel(retention.days.idleFileDays)} sans consultation, chaque ouverture remettant
+              le délai à zéro. Supprimer un message ou quitter une conversation n'efface pas le fichier
+              aussitôt : il est effacé après ce délai sans consultation. CanaReels de conversation : {durationLabel(
+                retention.days.chatReelDays
+              )} après l'envoi. Les fichiers envoyés avant octobre 2026, ou par une version de l'application
+              antérieure, sont pour l'instant conservés sans limite. Un CanaReel (de conversation, ou
+              envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse pendant 90 jours
+              une trace sans contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau ; elle
+              est effacée avec le compte. Quand un compte est supprimé, une empreinte de son identifiant
+              calculée avec une clé secrète (HMAC) est gardée un jour avec l'heure de la suppression :
+              c'est une donnée pseudonyme, qui sert à refuser un envoi de fichier commencé avant la suppression
+              et qui se terminerait après. Passé ce jour, il n'en reste qu'une marque d'effacement sans
+              l'heure, supprimée 7 jours plus tard.
             </td>
           </tr>
           <tr>
             <td>Publications, commentaires, médias des publications</td>
             <td>
-              Jusqu'à leur suppression ou celle du compte ; CanaReels du fil :
+              Les textes et commentaires : jusqu'à leur suppression ou celle du compte. Les médias
+              d'une publication supprimée sont effacés au plus tard {durationLabel(
+                retention.days.idleFileDays
+              )}
+              après la suppression, sans consultation entre-temps. CanaReels du fil :
               {durationLabel(retention.days.reelDays)} après leur publication
             </td>
           </tr>
@@ -1229,8 +1236,8 @@
           <tr>
             <td>Fichiers déposés dans un formulaire</td>
             <td>
-              1 à 30 jours selon le formulaire (7 jours par défaut), puis jusqu'à 6 mois dans les
-              sauvegardes
+              1 à 30 jours selon le formulaire (7 jours par défaut), puis jusqu'à 2 mois environ
+              dans les sauvegardes
             </td>
           </tr>
           <tr>
@@ -1256,7 +1263,7 @@
               Supprimés automatiquement N jours après la fin du créneau (N est choisi par
               l'organisateur, entre 1 et 30 jours, 7 par défaut, et indiqué sous chaque question «
               fichier ») ; un fichier envoyé sans réservation est supprimé après un jour ; les
-              fichiers subsistent ensuite jusqu'à 6 mois dans les sauvegardes
+              fichiers subsistent ensuite jusqu'à 2 mois environ dans les sauvegardes
             </td>
           </tr>
           <tr>
@@ -1342,16 +1349,17 @@
         La base de données est sauvegardée chaque nuit et chaque sauvegarde est gardée 14 jours :
         une donnée supprimée peut donc subsister jusqu'à 14 jours dans les sauvegardes, puis
         disparaît. Les fichiers sont sauvegardés à part, dans un dépôt chiffré, avec des copies
-        quotidiennes, hebdomadaires et mensuelles : un fichier supprimé peut y subsister
-        <strong>jusqu'à 6 mois</strong>. La plupart des fichiers sont chiffrés sur votre appareil
-        avant l'envoi ; les fichiers déposés dans un formulaire et les logos des associations ne le
-        sont pas. Un direct ou une rediffusion qui existe au moment d'une sauvegarde nocturne peut y
-        laisser ses lignes de base de données (dont le chat chiffré et la clé du direct, elle-même
-        chiffrée par un secret du serveur qui n'est pas dans la base), pour les durées ci-dessus :
-        une rediffusion supprimée peut ainsi subsister jusqu'à 14 jours dans les sauvegardes de la
-        base, sous la forme de sa publication (titre, auteur, durée, commentaires), jamais de ses
-        images ni de son son. Les images et le son des directs et des rediffusions ne sont jamais
-        sauvegardés. Une sauvegarde n'est relue que pour restaurer le service.
+        quotidiennes (14 jours) et hebdomadaires (8 semaines) : un fichier effacé du serveur
+        disparaît des sauvegardes au bout d'<strong>environ 2 mois</strong>. La plupart des fichiers
+        sont chiffrés sur votre appareil avant l'envoi ; les fichiers déposés dans un formulaire et
+        les logos des associations ne le sont pas. Un direct ou une rediffusion qui existe au moment
+        d'une sauvegarde nocturne peut y laisser ses lignes de base de données (dont le chat chiffré
+        et la clé du direct, elle-même chiffrée par un secret du serveur qui n'est pas dans la
+        base), pour les durées ci-dessus : une rediffusion supprimée peut ainsi subsister jusqu'à 14
+        jours dans les sauvegardes de la base, sous la forme de sa publication (titre, auteur,
+        durée, commentaires), jamais de ses images ni de son son. Les images et le son des directs
+        et des rediffusions ne sont jamais sauvegardés. Une sauvegarde n'est relue que pour
+        restaurer le service.
       </p>
     </div>
   </section>
@@ -1395,6 +1403,18 @@
               >Sur l'appareil, jusqu'à l'effacement des données de l'application ou sa
               désinstallation</td
             >
+          </tr>
+          <tr>
+            <td
+              >Copie des fichiers déjà ouverts et des logos d'association (stockage du navigateur)</td
+            >
+            <td>
+              Les fichiers restent chiffrés ; la copie évite de les télécharger à nouveau. Sa taille
+              est plafonnée (500 Mo par défaut, réglable dans Paramètres) et les logos sont limités
+              à 200. Elle est vidée à la suppression du compte et à la révocation de l'appareil
+              quand aucun autre compte n'y est installé, et sur demande dans les Paramètres
+            </td>
+            <td>Jusqu'au plafond, à la suppression du compte ou à la révocation de l'appareil</td>
           </tr>
           <tr>
             <td>Préférences et brouillons (stockage local)</td>
@@ -1594,6 +1614,15 @@
         suppression, notamment vos réponses aux formulaires, vos commentaires et réactions sur les
         publications d'autres membres et l'historique des modifications de votre profil : leur
         intégration est en cours, et vous pouvez en demander l'effacement par e-mail dès maintenant.
+      </p>
+      <p>
+        Les fichiers que vous avez envoyés : les images et documents publics que vous avez déposés
+        (logos, affiches, images de formulaires) sont effacés avec le compte quand rien ne les
+        utilise plus, sauf les documents d'une association, qui lui appartiennent et restent. Les
+        fichiers envoyés dans des conversations et les médias de vos publications ne sont pas
+        effacés à l'instant même : ils le sont après {durationLabel(retention.days.idleFileDays)}
+        sans consultation, et personne ne peut plus les déchiffrer sans vous. Sur l'appareil, la copie
+        des fichiers déjà ouverts (voir section 7) est vidée à la suppression du compte.
       </p>
       <p class="legal-fineprint">
         Les données supprimées subsistent dans les sauvegardes pendant la durée indiquée en section

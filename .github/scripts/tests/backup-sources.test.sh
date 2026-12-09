@@ -4,7 +4,7 @@
 #
 # WHY. The owner decided on 2026-11-09 that live replays are NEVER in backups (D2,
 # docs/wiki/live-replays.md): a replay is promised gone three days after its live, and a nightly
-# restic snapshot kept 14 days, 8 weeks and 6 months would keep it for half a year. Garage stores an
+# restic snapshot kept 14 days and 8 weeks (6 months before 2026-12-09) would keep it for two months. Garage stores an
 # object as content-addressed blocks, so no prefix of `garage_data` can be excluded - the live
 # segments therefore live on a volume of their own, `live_segments`, written by media-service
 # (WP-R3). What keeps them out of the backup is that `backup-objects.sh` mounts volumes BY NAME. A
