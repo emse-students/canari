@@ -3,7 +3,7 @@ import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
-import { encodeMoveLog } from './moveLog';
+import { packMoves } from './movePacking';
 import type { ReplaySource, TimedMove } from './replay';
 
 export interface MinesweeperChallengeResponse {
@@ -177,8 +177,8 @@ export async function submitMinesweeperChallenge(
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
     body: JSON.stringify({
-      // ONE string, never the array: a body over 1000 JSON leaves is refused by the host's WAF.
-      moveLog: encodeMoveLog(moves),
+      // Packed (`movePacking.ts`): the JSON log was 20-40 KB and a filter in front of the service refused it.
+      packedMoves: packMoves(moves),
       claimedDurationMs,
       ...(domTampered === undefined ? {} : { domTampered }),
     }),

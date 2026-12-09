@@ -36,11 +36,6 @@ export interface PendingSubmit {
   /** Absent in entries written before 2026-11-30: a submit. */
   kind?: 'submit';
   challengeId: string;
-  /**
-   * The log as the game recorded it, stored as an array by every build. It is compacted into the wire
-   * string at SEND time (`submitMinesweeperChallenge`), so an entry written by an older build goes out
-   * in the format the shared host's WAF lets through (docs/wiki/infrastructure/request-body-ceiling.md).
-   */
   moves: TimedMove[];
   claimedDurationMs: number;
   /** Something other than the game drew on the board (`domAudit.ts`): evidence for a moderator, sent with the win. */

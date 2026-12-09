@@ -786,19 +786,16 @@ floor refuses them. The column still holds what older builds wrote, until slice 
 - **Measured by.** `[CREATE_GROUP] ... REFUSED a group name stated` in chat-delivery's log: zero is
   expected (a build the floor admits never sends one); any line is a forged call or a bug of ours.
 
-### Removal once `minClientVersion` passes the release carrying the compact move log - the Minesweeper submit's `moves` array (2026-12-09, dated 2027-02-01)
+### Removal once `minClientVersion` passes the stable carrying `packedMoves` - the Minesweeper submit's `moves` array (2026-12-09, dated 2027-02-01)
 
 - **What.** `SubmitMinesweeperDto.moves` (`apps/social-service/src/minesweeper/dto/submit-minesweeper.dto.ts`)
-  and the `[LEGACY]` branch of `movesOfSubmit` (`move-log.ts`). A build before the compact log sends
-  the moves as an array of four-leaf objects; the shared host's WAF refuses any body above 1000 leaves,
-  so such a build already loses its long games, but a short one still arrives and must still be read.
-  Exactly one of `moveLog` and `moves` is accepted. The client's pending-resend path encodes at send
-  time, so it never sends the legacy shape. Wire format and the ceiling:
-  [request-body-ceiling](infrastructure/request-body-ceiling.md).
-- **Removal condition.** `minClientVersion` on both estates passes the stable carrying the compact
-  log, and no sooner than 2027-02-01. Then delete the `moves` property, the `[LEGACY]` branch, the
-  `exemptProperties` entry of the four `request-body-leaves.baseline.json` files, and make `moveLog`
-  required.
+  and the `[LEGACY]` branch of `MinesweeperController.submit`. A build before 1.9.3 sends the moves as an
+  array of four-leaf objects; the shared host's WAF refuses any body above 1000 leaves, so such a build
+  already loses its long games, but a short one still arrives and must still be read. Newer builds send
+  `packedMoves`. Wire format and the ceiling: [request-body-ceiling](infrastructure/request-body-ceiling.md).
+- **Removal condition.** `minClientVersion` on both estates passes the stable carrying `packedMoves`, and
+  no sooner than 2027-02-01. Then delete the `moves` input path, the `[LEGACY]` branch, and the
+  `exemptProperties` entry of the four `request-body-leaves.baseline.json` files.
 - **Measured by.** The `[LEGACY] submit carries the moves array` line, logged at `log` (info) level so
   production keeps it, falls silent in the social-service log.
 

@@ -14,6 +14,7 @@ vi.mock('$lib/utils/apiUrl', () => ({ socialUrl: () => '' }));
 vi.mock('$lib/utils/appVersion', () => ({ withClientVersionHeader: (h = {}) => h }));
 
 import { submitMinesweeperChallenge } from './api';
+import { unpackMoves } from './movePacking';
 import type { TimedMove } from './replay';
 
 const leaves = (v: unknown): number =>
@@ -24,7 +25,7 @@ const leaves = (v: unknown): number =>
 beforeEach(() => apiFetch.mockReset());
 
 describe('submitMinesweeperChallenge', () => {
-  it('sends 5000 moves as a body of a few leaves, with moveLog and no moves array', async () => {
+  it('sends 5000 moves as a body of a few leaves, with packedMoves and no moves array', async () => {
     apiFetch.mockResolvedValue(new Response('{}', { status: 200 }));
     const moves: TimedMove[] = Array.from({ length: 5000 }, (_, i) => ({
       type: 'reveal',
@@ -35,8 +36,7 @@ describe('submitMinesweeperChallenge', () => {
     await submitMinesweeperChallenge('c1', moves, 120_000, true);
     const body = JSON.parse(apiFetch.mock.calls[0][1].body as string);
     expect(body.moves).toBeUndefined();
-    expect(body.moveLog.split(',')).toHaveLength(5000);
-    expect(body.moveLog.startsWith('r0.0.0,r1.1.1,')).toBe(true);
+    expect(unpackMoves(body.packedMoves)).toHaveLength(5000);
     expect(leaves(body)).toBeLessThanOrEqual(10);
     expect(body.claimedDurationMs).toBe(120_000);
     expect(body.domTampered).toBe(true);

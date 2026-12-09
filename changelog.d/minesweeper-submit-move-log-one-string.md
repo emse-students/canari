@@ -1,3 +1,3 @@
-### Fixed - a long ranked Minesweeper game reaches the leaderboard again
+### Fixed - a long poster-map write and every API body now stay under the host firewall's 1000-value ceiling
 
-The host firewall refuses a request body of more than 1000 values, which silently dropped every game of 250 moves or more; the move log now travels as one compact string, a CI guard keeps every API body under that ceiling, and the poster entries are capped ([request body ceiling](docs/wiki/infrastructure/request-body-ceiling.md)).
+The host firewall refuses a request body of more than 1000 values with a silent 403. A CI guard in each NestJS app now keeps every body DTO under it, the poster entries are capped and written in batches, and the legacy Minesweeper `moves` array is measured at info level for its removal ([request body ceiling](docs/wiki/infrastructure/request-body-ceiling.md)).

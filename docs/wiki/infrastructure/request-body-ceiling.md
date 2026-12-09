@@ -20,9 +20,11 @@ The sibling limit, on the size of a body in bytes, is [host-waf-body-limit](host
 
 `POST /api/minesweeper/challenges/:id/submit` sent the move log as `[{type, x, y, t}, ...]`: four
 leaves a move, so a game of 250 moves or more was refused, and a long ranked game never reached the
-leaderboard. The submit now carries the log as ONE string, `moveLog` (one leaf): see
-[minesweeper](../frontend/modules/minesweeper.md#the-submit-wire-format-2026-12-09). The legacy
-`moves` array is still accepted for old builds ([legacy-compatibility](../legacy-compatibility.md)).
+leaderboard. The submit now carries the log as ONE string, `packedMoves` (one leaf; the packing was shipped the same
+day for a size filter, #4661, and also satisfies this ceiling): see
+[minesweeper](../frontend/modules/minesweeper.md). The legacy `moves` array is still accepted for old
+builds ([legacy-compatibility](../legacy-compatibility.md)); its DTO property is an `exemptProperties`
+entry of the guard until that shim goes.
 
 ## The guard (NestJS apps)
 

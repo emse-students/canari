@@ -955,6 +955,25 @@ is read by a person. Three additions make that read cheap and the lazy script co
   deduction takes about 2.2 times the player's usual gap), distance does (a move over 12 cells is about 5 times
   slower than a neighbouring one).
 
+**The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
+`declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,
+20 KB for a typical game and 40 KB for a long one, and a filter in front of the service answered 403 to those
+bodies before the service saw them (it logged nothing). The client now sends `packedMoves`: a type bit and two 6-bit
+coordinates in two bytes, then the time since the previous move as a zigzag varint, in base64url (about 5
+characters a move, 2.5 KB for the same game). The controller unpacks it into `moves` before the service reads
+anything, a text that does not unpack is a 400, and a plain `moves` body (builds before 1.9.3) is still accepted.
+A server must be deployed before a client that sends the packed form.
+
+**The stored log** (migration 204, owner, 2026-12-09). A replay is kept packed too: `minesweeper_replays."packedMoves"`.
+The migration packs every log already stored IN SQL, with the same encoding, and a gated spec
+(`minesweeper.replays-packed.integration.spec.ts`) pins the SQL text to `packMoves` on logs that cover both
+move types, the cell bounds, a repeated time, a time that goes back and a long gap (the SQL was also compared to the
+codec on 448 real games, identical). The jsonb column `moves` is NOT cleared: it keeps every log written before the
+migration so an older image still reads its replays, and the replay read falls back to it, logged, for a row an older
+image wrote after the migration. Dropping it (and the fallback) is a later destructive migration, once this one has
+served; that is also when the storage is actually reclaimed. A moderator's read unpacks with the same codec; a text
+that does not unpack answers 500 and is logged, never an invented log.
+
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`
 (digs with no trusted input are trapped even at a human pace), `page.moderation.svelte.test.ts` (the badge).
@@ -1078,20 +1097,3 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 **A failed ranked start is told.** Any failure of the start other than a ban or an update-required sets `minesweeper_start_failed`; it is logged at debug when the transport failed (offline play is expected) and at WARN otherwise.
 
 **Tests.** Client: `pendingSubmits.test.ts`, `spareChallenge.test.ts` (offline start on the spare, one held, older generator dropped), `pendingResend.test.ts` (session, online, foreground), the modal's stats-settings test (a lost answer resent on the next mount, a terminal refusal dropped, the failed start told, a ranked start offline on the spare). Server: `minesweeper.replay.spec.ts` (a late, a superseded and a spare-long-held challenge accepted at the claimed time; an unverifiable one still refused and stored `rejected`; the minimum on the claim; the pace warning; the idempotent answer) and `minesweeper.timings.spec.ts`.
-
-## The submit wire format (2026-12-09)
-
-`POST /api/minesweeper/challenges/:id/submit` carries the move log as ONE string, `moveLog`, not an
-array of objects: the host's WAF refuses a body of more than 1000 JSON leaves and a move was four
-([request-body-ceiling](../../infrastructure/request-body-ceiling.md)).
-
-- **Grammar.** Moves joined by `,`; a move is `r` (reveal) or `f` (flag), then `x.y.t` in plain
-  decimal: `r3.4.120,f5.1.980`. `x` and `y` 0 to 63, `t` (ms since the first move) 0 to 7 200 000,
-  1 to 20 000 moves, no leading zero, no sign, no space.
-- **One encoder, one decoder.** `frontend/src/lib/minesweeper/moveLog.ts` (`encodeMoveLog`) and
-  `apps/social-service/src/minesweeper/move-log.ts` (`decodeMoveLog`, `movesOfSubmit`), each unit-tested
-  (round trip, malformed input, every bound). The decoder answers a 400 on a malformed log.
-- **Exactly one of `moveLog` and `moves`** is accepted; both or neither is a 400. The array is the
-  legacy shape for old builds, retired by [legacy-compatibility](../../legacy-compatibility.md).
-- **The pending resend** stores the array and encodes at SEND time (`submitMinesweeperChallenge`), so an
-  entry written by an older build goes out in the new format. Pinned by `api.submit.test.ts`.

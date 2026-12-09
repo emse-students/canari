@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  InternalServerErrorException,
   HttpException,
   Injectable,
   Logger,
@@ -14,11 +15,11 @@ import { clientVersionAtLeast, clientVersionCore } from '../common/client-versio
 import { isUniqueViolation } from '../common/pg-errors';
 import { inReviewCohortSql, isInReviewCohort, sameSideOfReviewCohort } from '../review-cohort';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
-import { movesOfSubmit } from './move-log';
 import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
+import { packMoves, unpackMoves } from './movePacking';
 import {
   cheatVerdict,
   createCheatWatch,
@@ -316,7 +317,6 @@ export class MinesweeperService {
    * `submitted` are final.
    */
   async submit(userId: string, challengeId: string, dto: SubmitMinesweeperDto) {
-    const timedMoves = movesOfSubmit(dto);
     await this.assertNotBanned(userId);
     const challenge = await this.challenges.findOne({ where: { id: challengeId } });
     if (!challenge) throw new NotFoundException('Challenge not found');
@@ -354,11 +354,11 @@ export class MinesweeperService {
 
     // The timestamps must describe ONE game of the length claimed. Checked before the replay: it is the
     // cheaper test, and a log that fails it is no record of a game whatever the board says.
-    const fault = timingsFault(timedMoves, dto.claimedDurationMs);
+    const fault = timingsFault(dto.moves, dto.claimedDurationMs);
     if (fault !== null) {
       await this.rejectChallenge(challenge, userId);
       this.logger.warn(
-        `minesweeper reject ${fault} user=${userId} id=${challengeId} claimed=${dto.claimedDurationMs} last=${timedMoves[timedMoves.length - 1]?.t ?? 'none'}`
+        `minesweeper reject ${fault} user=${userId} id=${challengeId} claimed=${dto.claimedDurationMs} last=${dto.moves[dto.moves.length - 1]?.t ?? 'none'}`
       );
       throw new BadRequestException(`Move timings do not match the game: ${fault}`);
     }
@@ -366,10 +366,10 @@ export class MinesweeperService {
     // A pace, hops between distant regions, or a rhythm no hand makes, that no hand holds (`cheat.ts`, owner 2026-12-02): a loop opening
     // the board from the console. Checked before the replay, which is the expensive part, and refused
     // whatever the board says.
-    const rhythm = rhythmFault(timedMoves);
-    const handFault = paceFault(timedMoves.map((m) => m.t))
+    const rhythm = rhythmFault(dto.moves);
+    const handFault = paceFault(dto.moves.map((m) => m.t))
       ? 'impossible_pace'
-      : leapFault(timedMoves)
+      : leapFault(dto.moves)
         ? 'impossible_leaps'
         : rhythm
           ? `impossible_${rhythm}`
@@ -377,12 +377,12 @@ export class MinesweeperService {
     if (handFault) {
       await this.rejectChallenge(challenge, userId);
       this.logger.warn(
-        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${timedMoves.length} claimed=${dto.claimedDurationMs}`
+        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs}`
       );
       throw new BadRequestException('Solve verification failed: implausible');
     }
 
-    const moves: MinesweeperMove[] = timedMoves.map((m) => ({
+    const moves: MinesweeperMove[] = dto.moves.map((m) => ({
       type: m.type,
       x: m.x,
       y: m.y,
@@ -455,7 +455,7 @@ export class MinesweeperService {
         `minesweeper late submit accepted user=${userId} id=${challengeId} gap=${gapMs}ms`
       );
     }
-    await this.warnImplausiblePace(userId, challengeId, timedMoves, durationMs);
+    await this.warnImplausiblePace(userId, challengeId, dto.moves, durationMs);
 
     // Snapshot standing before insert so we can report ranks gained.
     const previousBest = await this.getPersonalBest(userId);
@@ -473,7 +473,7 @@ export class MinesweeperService {
       witnessed,
       honestOdds: Math.exp(watch.logOdds),
       domTampered: dto.domTampered ?? null,
-      travelRho: travelRho(timedMoves),
+      travelRho: travelRho(dto.moves),
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -491,7 +491,7 @@ export class MinesweeperService {
       }
       throw err;
     }
-    await this.keepReplay(score.id, timedMoves);
+    await this.keepReplay(score.id, dto.moves);
     this.logger.log(
       `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed}`
     );
@@ -570,6 +570,24 @@ export class MinesweeperService {
   }
 
   /**
+   * The timed log of a stored replay. A packed one is unpacked; a row an older image wrote between migration
+   * 204 and this build has only the jsonb log, which is returned as it is and logged, because it means an old
+   * image was still writing.
+   */
+  private replayMoves(replay: MinesweeperReplay): TimedMove[] {
+    if (replay.packedMoves) {
+      const moves = unpackMoves(replay.packedMoves);
+      if (moves) return moves;
+      this.logger.error(
+        `minesweeper replay unreadable score=${replay.scoreId}: packedMoves does not unpack`
+      );
+      throw new InternalServerErrorException('The stored replay is unreadable');
+    }
+    this.logger.warn(`minesweeper replay read from the pre-204 jsonb log score=${replay.scoreId}`);
+    return replay.moves ?? [];
+  }
+
+  /**
    * Keeps the timed log of a verified win for a moderator's replay. The win is already recorded, so a
    * failure here must not turn an honest solve into an error for the player: it is logged loudly (a
    * score with no replay cannot be checked) and the submit goes on.
@@ -579,7 +597,8 @@ export class MinesweeperService {
       await this.replays.save(
         this.replays.create({
           scoreId,
-          moves: moves.map((m) => ({ type: m.type, x: m.x, y: m.y, t: m.t })),
+          packedMoves: packMoves(moves),
+          moves: null,
         })
       );
     } catch (err) {
@@ -919,7 +938,7 @@ export class MinesweeperService {
       seed: challenge.seed,
       generatorVersion: challenge.generatorVersion,
       config: { width: challenge.width, height: challenge.height, mineCount: challenge.mineCount },
-      moves: replay.moves,
+      moves: this.replayMoves(replay),
       // What the ranking cannot tell: whether the server saw the game begin. A moderator's to read.
       ...(isAdmin ? { witnessed: score.witnessed } : {}),
     };
