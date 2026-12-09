@@ -281,6 +281,20 @@ describe('a conversation read in one TAB of a browser', () => {
     expect(c.localReadSeed).toBe(seed);
     expect(c.unreadCount).toBe(0);
   });
+
+  it('a STALE relay (older seed than the one held here) never lowers the seed or raises the count', () => {
+    const other = dmDevice(true);
+    const c0 = other.get('g1')!;
+    const held = c0.lastMessageAt;
+    // This tab already holds a newer clear of its own.
+    other.set('g1', { ...c0, localReadSeed: held, unreadCount: 0 });
+    // A relay from a tab that cleared earlier arrives late: older seed, older readAt.
+    publishConversationRead('g1', held - 1, undefined, held - 1);
+    for (const event of tabChannel) deliverOne(event, other, 'me', () => false);
+    const c = other.get('g1')!;
+    expect(c.localReadSeed).toBe(held);
+    expect(c.unreadCount).toBe(0);
+  });
 });
 
 /** A device holding one salon `channel_s1` the server counted three unread messages in. */
