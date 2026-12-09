@@ -1104,17 +1104,9 @@ export class AssociationsController {
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.EDIT_PROFILE)
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/logo')
-  async deleteLogo(
-    @Param('id') id: string,
-    @Headers('authorization') authorization: string | undefined,
-    @Query('slot') slot?: string
-  ) {
+  async deleteLogo(@Param('id') id: string, @Query('slot') slot?: string) {
     return toAssociationView(
-      await this.service.clearStoredLogo(
-        id,
-        authorization,
-        slot === 'second' ? 'second' : 'primary'
-      )
+      await this.service.clearStoredLogo(id, slot === 'second' ? 'second' : 'primary')
     );
   }
 
@@ -1429,11 +1421,10 @@ export class AssociationsController {
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga: string | undefined,
     @Param('id') id: string,
-    @Param('eventId') eventId: string,
-    @Headers('authorization') authorization: string | undefined
+    @Param('eventId') eventId: string
   ) {
     const tier = await this.assertMayRewriteEvent(userId, ga, id, eventId);
-    return this.service.clearEventImage(id, eventId, authorization, tier);
+    return this.service.clearEventImage(id, eventId, tier);
   }
 
   // ── Document vault (MANAGE_DOCUMENTS flag) ───────────────────────────────
@@ -1499,12 +1490,8 @@ export class AssociationsController {
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/documents/:docId')
-  deleteDocument(
-    @Param('id') id: string,
-    @Param('docId') docId: string,
-    @Headers('authorization') authorization: string | undefined
-  ) {
-    return this.service.deleteDocument(id, docId, authorization);
+  deleteDocument(@Param('id') id: string, @Param('docId') docId: string) {
+    return this.service.deleteDocument(id, docId);
   }
 
   /** Returns the association's vault-encrypted shared notepad (opaque ciphertext). */
@@ -1877,12 +1864,8 @@ export class AssociationsController {
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/products/:productId/icon')
-  deleteProductIcon(
-    @Param('id') id: string,
-    @Param('productId') productId: string,
-    @Headers('authorization') authorization: string | undefined
-  ) {
-    return this.productsService.clearProductIcon(id, productId, authorization);
+  deleteProductIcon(@Param('id') id: string, @Param('productId') productId: string) {
+    return this.productsService.clearProductIcon(id, productId);
   }
 
   /**
@@ -2037,12 +2020,8 @@ export class AssociationsController {
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PARTNERSHIPS)
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/partnerships/:cardId/icon')
-  deletePartnershipIcon(
-    @Param('id') id: string,
-    @Param('cardId') cardId: string,
-    @Headers('authorization') authorization: string | undefined
-  ) {
-    return this.partnershipsService.clearCardIcon(id, cardId, authorization);
+  deletePartnershipIcon(@Param('id') id: string, @Param('cardId') cardId: string) {
+    return this.partnershipsService.clearCardIcon(id, cardId);
   }
 
   /** Bulk-adds codes to a code_pool partnership card's stock. Requires MANAGE_PARTNERSHIPS. */

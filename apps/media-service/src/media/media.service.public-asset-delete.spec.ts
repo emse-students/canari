@@ -61,4 +61,30 @@ describe('MediaService.removePublicAssets', () => {
     expect(deletedBlobs).toEqual([]);
     expect(items[GONE]).toEqual(tomb);
   });
+
+  it('deletes a vault document only when the caller widens the allowlist', async () => {
+    const VAULT = '66666666-6666-4666-8666-666666666666';
+    const { service, deletedBlobs } = serviceWith({
+      [VAULT]: { createdAt: 1, lastAccessAt: 1, retentionClass: 'association' },
+      [PRIVATE]: { createdAt: 1, lastAccessAt: 1, retentionClass: 'ephemeral' },
+    });
+    expect(await service.removePublicAssets([VAULT])).toEqual({ deleted: [], refused: [VAULT] });
+    const out = await service.removePublicAssets([VAULT, PRIVATE], { includeVault: true });
+    expect(out).toEqual({ deleted: [VAULT], refused: [PRIVATE] });
+    expect(deletedBlobs).toEqual([VAULT]);
+  });
+});
+
+describe('MediaService.listPublicImages', () => {
+  it('lists only live public images, ordered, and pages with after', async () => {
+    const { service } = serviceWith({
+      [PUBLIC]: { createdAt: 1, lastAccessAt: 1, publicAsset: true, contentType: 'image/webp' },
+      [PRIVATE]: { createdAt: 1, lastAccessAt: 1, retentionClass: 'ephemeral' },
+      [GONE]: { createdAt: 1, lastAccessAt: 1, publicAsset: true, purgedAt: 3 },
+    });
+    expect(await service.listPublicImages(undefined, 10)).toEqual([
+      { mediaId: PUBLIC, createdAt: 1 },
+    ]);
+    expect(await service.listPublicImages(PUBLIC, 10)).toEqual([]);
+  });
 });

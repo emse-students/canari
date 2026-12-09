@@ -744,14 +744,35 @@ export class MediaController {
   async listUnclassified(
     @Query('after') after: string | undefined,
     @Query('limit') limit: string | undefined,
+    @Query('scope') scope: string | undefined,
     @Headers('x-internal-secret') internalSecret: string | undefined
-  ): Promise<{ items: Array<{ mediaId: string; createdAt: number; lastAccessAt: number }> }> {
+  ): Promise<{
+    items: Array<{ mediaId: string; createdAt: number; lastAccessAt: number; size?: number }>;
+  }> {
     assertInternalSecret(internalSecret);
     const parsed = Number(limit ?? RETENTION_CLASS_MAX_IDS);
     const bounded = Number.isInteger(parsed)
       ? Math.min(Math.max(parsed, 1), RETENTION_CLASS_MAX_IDS)
       : RETENTION_CLASS_MAX_IDS;
-    return { items: await this.mediaService.listUnclassified(after, bounded) };
+    return { items: await this.mediaService.listUnclassified(after, bounded, scope === 'all') };
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET /media/internal/public-images - the live public images, for the reclaim reconciler
+  // ---------------------------------------------------------------------------
+  /** One page, ordered by id (`after` is the last id of the previous page). Read-only. */
+  @Get('internal/public-images')
+  async listPublicImages(
+    @Query('after') after: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ items: Array<{ mediaId: string; createdAt: number }> }> {
+    assertInternalSecret(internalSecret);
+    const parsed = Number(limit ?? RETENTION_CLASS_MAX_IDS);
+    const bounded = Number.isInteger(parsed)
+      ? Math.min(Math.max(parsed, 1), RETENTION_CLASS_MAX_IDS)
+      : RETENTION_CLASS_MAX_IDS;
+    return { items: await this.mediaService.listPublicImages(after, bounded) };
   }
 
   // ---------------------------------------------------------------------------
@@ -795,21 +816,42 @@ export class MediaController {
   /**
    * Deletes the named PUBLIC assets and nothing else ({@link MediaService.removePublicAssets}).
    * Sole consumer: social-service's form question images, released once no form cites them
-   * (`form-item-images.service.ts`). Secret-gated with no user JWT, because the hourly
+   * (`form-item-images.service.ts`) and the media delete outbox (`includeVault` adds the
+   * associations' vault documents to the allowlist). Secret-gated with no user JWT, because the hourly
    * reconciliation that calls it acts for nobody.
    */
   @Post('internal/public-asset-delete')
   async removePublicAssets(
-    @Body() body: { mediaIds?: unknown },
+    @Body() body: { mediaIds?: unknown; includeVault?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ deleted: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
     const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
-    const result = await this.mediaService.removePublicAssets(ids);
+    const result = await this.mediaService.removePublicAssets(ids, {
+      includeVault: body?.includeVault === true,
+    });
     this.logger.log(
       `Public assets deleted: ${result.deleted.length}, refused: ${result.refused.length}`
     );
     return result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /media/internal/reclaim-orphans - objects the index proves nobody owns
+  // ---------------------------------------------------------------------------
+  /**
+   * Reports (default) or deletes (`apply: true`) the stored objects with no live index entry
+   * ({@link MediaService.reclaimOrphans}). Secret-gated, acts for nobody; the hourly sweep runs the
+   * same thing, in dry-run until `MEDIA_ORPHAN_RECLAIM_APPLY=1`.
+   */
+  @Post('internal/reclaim-orphans')
+  async reclaimOrphans(
+    @Body() body: { apply?: unknown },
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ) {
+    assertInternalSecret(internalSecret);
+    this.logger.log(`reclaim-orphans asked (apply: ${body?.apply === true})`);
+    return this.mediaService.reclaimOrphans(body?.apply === true);
   }
 
   // ---------------------------------------------------------------------------

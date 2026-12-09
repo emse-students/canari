@@ -15,12 +15,13 @@ export class UnclassifiedMediaPassController {
 
   @Post('classify-unclassified')
   async classify(
-    @Body() body: { apply?: unknown } | undefined,
+    @Body() body: { apply?: unknown; scope?: unknown } | undefined,
     @Headers('x-internal-secret') secret: string | undefined
   ): Promise<PassSummary> {
     assertInternalSecret(secret);
     const apply = body?.apply === true;
-    this.logger.log(`[MEDIA-CLASS] requested, ${apply ? 'apply' : 'dry-run'}`);
-    return this.pass.run(apply);
+    const scope = body?.scope === 'all' ? 'all' : 'recreated';
+    this.logger.log(`[MEDIA-CLASS] requested, ${apply ? 'apply' : 'dry-run'}, scope ${scope}`);
+    return this.pass.run(apply, Date.now(), scope);
   }
 }

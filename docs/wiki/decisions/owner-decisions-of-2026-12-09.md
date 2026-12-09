@@ -39,3 +39,38 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
+
+Items 7 to 13, stored media: what is deleted, when, and how a delete is made reliable. Charter
+principles 1 (your messages are yours), 2 (the essential is never lost) and 8 (durability).
+Mechanism and the readings owed: [media-service](../services/media-service.md#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09).
+
+7. **Public images are deleted when replaced and when their owner is deleted, on every path.** Group
+   avatars, community, association, event, product and partner images. The paths: community image
+   replace, group avatar replace, association remove, product delete, event delete, community delete.
+   A daily catch-up lists the public images no live row references, built from the REAL references
+   (every text, uuid and json column of every table, plus chat-delivery's group avatars), and queues
+   those older than 7 days. **Dry-run first**; it applies only once `MEDIA_RECLAIM_APPLY=1`, which the
+   lead flips after the dev reading.
+8. **Vault documents and every best-effort media delete get RELIABLE deletion, by ONE shared
+   mechanism.** A delete is a row of `media_delete_outbox`, written in the caller's transaction when it
+   has one, retried hourly until media-service confirms, logged at warn on every failure. Before any
+   delete the references are read again: an id some row cites is never deleted. A vault document is
+   deleted only when its row says so, and only if its class is `association`.
+9. **Orphans in storage get an automatic reconciler with an allowlist.** An object the index does not
+   know, or one tombstoned and still present, is deleted only when it is UUID-shaped, older than 48 h
+   (the in-flight upload window) and proven unreferenced by the index, re-judged in the index's own
+   section right before each delete. A circuit breaker refuses a run where more than 20 % of the
+   objects (at least 25) are untracked: that is an index loss, not garbage. **Dry-run by default**
+   (`MEDIA_ORPHAN_RECLAIM_APPLY=1` applies); each run emits a report line.
+10. **Old unclassified (before 2026-10-01) and ownerless (before 2026-08-11) objects are classified
+    from durable state, measured first.** An object not provably referenced becomes `ephemeral`, so
+    the normal 90-day idle rule applies; nothing else changes. The existing classification pass takes
+    `scope: "all"` and reports counts per inferred class and bytes in its dry-run. Reclassifying is a
+    separate, explicit step. It is an endpoint, not a migration, so nothing is HELD.
+11. **A message deleted for everyone, and a conversation left by all its members, change nothing:
+    the 90-day idle rule stays.** Documentation only.
+12. **Recorded, built elsewhere: object backup retention drops to about two months** (14 daily and 8
+    weekly copies, no monthly).
+13. **Recorded, built elsewhere: a device's media caches are emptied on account deletion and on device
+    revocation, the logo cache is capped, and the register of processing is updated.**
+

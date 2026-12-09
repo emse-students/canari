@@ -55,6 +55,7 @@ import {
 } from './review-cohort-community';
 import { DELIVERY_TIMEOUT_MS, deliveryUrl } from '../internal/service-urls';
 import { fetchUserDeviceCount } from '../internal/delivery.client';
+import { queueMediaDeletes } from '../internal/media-delete-outbox';
 import {
   cancelDistributionDeparture,
   channelScope,
@@ -1678,7 +1679,7 @@ export class ChannelService implements OnApplicationBootstrap {
 
     const workspace = await this.workspaceRepo.findOne({
       where: { id: workspaceId },
-      select: { id: true, distributionGroupId: true },
+      select: { id: true, distributionGroupId: true, imageMediaId: true },
     });
     const groupIds = [
       workspace?.distributionGroupId,
@@ -1699,6 +1700,14 @@ export class ChannelService implements OnApplicationBootstrap {
       await mgr.delete(ChannelRole, { workspaceId });
       await mgr.delete(WorkspaceInvite, { workspaceId });
       await mgr.delete(Workspace, { id: workspaceId });
+      // The community's image is owed a delete, in the same transaction (the outbox's drain checks
+      // that nothing else cites it first).
+      await queueMediaDeletes(
+        mgr,
+        this.logger,
+        [workspace?.imageMediaId],
+        'a community was deleted'
+      );
     });
 
     this.logger.log(
@@ -3857,6 +3866,16 @@ export class ChannelService implements OnApplicationBootstrap {
       );
 
     await this.updateWorkspaceColumns(workspaceId, { imageMediaId: mediaId }, 'image');
+    // The replaced image is owed a delete (the id is the one THIS row stored, never a client's).
+    if (workspace.imageMediaId && workspace.imageMediaId !== mediaId) {
+      await queueMediaDeletes(
+        this.workspaceRepo.manager,
+        this.logger,
+        [workspace.imageMediaId],
+        'a community image was replaced',
+        { swallow: true }
+      );
+    }
 
     const workspaceMemberIds = await this.getWorkspaceMemberIds(workspaceId);
     await this.redis.publishChannelEvent(

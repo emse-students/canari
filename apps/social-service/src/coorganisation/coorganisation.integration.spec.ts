@@ -978,9 +978,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       const upload = jest
         .spyOn(media, 'uploadLogoToMedia')
         .mockResolvedValue('media-partner' as never);
-      const cleanup = jest
-        .spyOn(media, 'deleteMediaBestEffort')
-        .mockResolvedValue(undefined as never);
+      const cleanup = jest.spyOn(media, 'releaseMedia').mockResolvedValue(undefined as never);
       try {
         const tier = await associations.assertMayRegulateEvent('coEd', false, A3, P);
         expect(tier.side).toBe('partner');
@@ -1001,7 +999,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         );
         expect(await posterOf()).toEqual({ imageMediaId: 'media-partner', status: 'validated' });
 
-        await associations.clearEventImage(A3, P, 'Bearer t', tier);
+        await associations.clearEventImage(A3, P, tier);
         expect(await posterOf()).toEqual({ imageMediaId: null, status: 'validated' });
         expect(upload).toHaveBeenCalledTimes(1);
         expect(cleanup).toHaveBeenCalledTimes(1);

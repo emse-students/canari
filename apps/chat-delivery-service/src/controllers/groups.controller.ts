@@ -32,6 +32,7 @@ import { GroupMember } from '../entities/group-member.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { tombstoneGroups, tombstoneGroupsIf, totalGroupOwnedRows } from '../utils/group-purge';
+import { releaseGroupAvatar } from '../utils/release-group-avatar';
 import {
   assertCallerActsOnGroup,
   isKeyDistributionGroup,
@@ -578,8 +579,16 @@ export class GroupsController {
     if (mediaId !== null && !/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId format');
     }
+    const previous = await this.groupRepo.findOne({
+      select: { id: true, imageMediaId: true },
+      where: { id: safeGroupId },
+    });
     await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
+    // The replaced (or removed) avatar is deleted from the store, never left there.
+    await releaseGroupAvatar(previous?.imageMediaId, mediaId, (id) =>
+      this.groupRepo.count({ where: { imageMediaId: id } })
+    );
     return { status: 'updated', imageMediaId: mediaId };
   }
 

@@ -26,6 +26,7 @@ import { MediaIndex } from './media-index';
 import { ObservatoryAccumulator, kindOfClass, type MediaObservatory } from './media-observatory';
 import { PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
+import { planOrphanReclaim, type IndexVerdict, type OrphanReclaimPlan } from './orphan-reclaim';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
 import { Readable } from 'stream';
@@ -1591,25 +1592,55 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * One page of the UNCLASSIFIED entries, for the one-off classification pass (register C6): live,
-   * not a public asset, no class, no hold, no pending delete. Ordered by id so the caller pages with
-   * `after` and a re-run starts from the same place. Read-only - it classifies nothing itself.
+   * One page of the live PUBLIC IMAGES (the allowlist class a delete may reclaim), ordered by id, for
+   * social-service's reconciler that keeps the ones some row still cites. Read-only.
    */
-  listUnclassified(
+  listPublicImages(
     after: string | undefined,
     limit: number
-  ): Promise<Array<{ mediaId: string; createdAt: number; lastAccessAt: number }>> {
-    this.logger.log(`listUnclassified after ${after ?? 'start'}, limit ${limit}`);
+  ): Promise<Array<{ mediaId: string; createdAt: number }>> {
+    this.logger.log(`listPublicImages after ${after ?? 'start'}, limit ${limit}`);
     return this.meta.section(() =>
       Object.entries(this.meta.items)
         .filter(
           ([mediaId, entry]) =>
             (after === undefined || mediaId > after) &&
             !entry.purgedAt &&
-            // Only the entries a read re-created (no size: every upload records one). An old
-            // client's upload with no class is left unclassified ON PURPOSE (a feed photo a
-            // backfill has not claimed yet), and is not this pass's to touch.
-            entry.size === undefined &&
+            // The delete's own allowlist, so nothing is listed that the delete would refuse.
+            entry.publicAsset === true
+        )
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .slice(0, limit)
+        .map(([mediaId, entry]) => ({ mediaId, createdAt: entry.createdAt }))
+    );
+  }
+
+  /**
+   * One page of the UNCLASSIFIED entries, for the one-off classification pass (register C6): live,
+   * not a public asset, no class, no hold, no pending delete. Ordered by id so the caller pages with
+   * `after` and a re-run starts from the same place. Read-only - it classifies nothing itself.
+   *
+   * `includeSized` (owner, 2026-12-09) widens the page to the OLD uploads with no class too (entries
+   * that recorded a size): their classification is the same explicit, dry-run-first step.
+   */
+  listUnclassified(
+    after: string | undefined,
+    limit: number,
+    includeSized = false
+  ): Promise<Array<{ mediaId: string; createdAt: number; lastAccessAt: number; size?: number }>> {
+    this.logger.log(
+      `listUnclassified after ${after ?? 'start'}, limit ${limit}${includeSized ? ', sized entries included' : ''}`
+    );
+    return this.meta.section(() =>
+      Object.entries(this.meta.items)
+        .filter(
+          ([mediaId, entry]) =>
+            (after === undefined || mediaId > after) &&
+            !entry.purgedAt &&
+            // By default only the entries a read re-created (no size: every upload records one):
+            // an old client's upload with no class is left unclassified ON PURPOSE (a feed photo
+            // a backfill has not claimed yet) unless the caller asks for the sized ones too.
+            (includeSized || entry.size === undefined) &&
             !entry.retentionClass &&
             !entry.holds &&
             !entry.deletePending &&
@@ -1621,6 +1652,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           mediaId,
           createdAt: entry.createdAt,
           lastAccessAt: entry.lastAccessAt,
+          ...(entry.size === undefined ? {} : { size: entry.size }),
         }))
     );
   }
@@ -1768,8 +1800,16 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * file, a reel, a poster or an object whose class is unknown is REFUSED, whatever id the caller
    * names. An id already tombstoned answers `deleted` (the work is done, and its tombstone keeps its
    * own date and reason); an id with no entry is refused, since nothing proves it public.
+   * `includeVault` widens the allowlist to the associations' vault documents (class `association`),
+   * the one other class whose deletion a service owes durably (social-service's media delete outbox).
    */
-  async removePublicAssets(mediaIds: string[]): Promise<{ deleted: string[]; refused: string[] }> {
+  async removePublicAssets(
+    mediaIds: string[],
+    options: { includeVault?: boolean } = {}
+  ): Promise<{ deleted: string[]; refused: string[] }> {
+    this.logger.log(
+      `public-asset delete asked for ${mediaIds.length} id(s)${options.includeVault ? ' (vault documents allowed)' : ''}`
+    );
     const deleted: string[] = [];
     const refused: string[] = [];
     for (const mediaId of mediaIds) {
@@ -1785,8 +1825,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         deleted.push(mediaId);
         continue;
       }
-      if (entry?.publicAsset !== true) {
-        this.logger.warn(`media ${mediaId}: public-asset delete refused - not a public asset`);
+      // THE ALLOWLIST: a public asset, and only when the caller says so a vault document (class
+      // `association`, the associations' own files: nothing else a caller names is ever deleted).
+      const allowed =
+        entry?.publicAsset === true ||
+        (options.includeVault === true && entry?.retentionClass === 'association');
+      if (!entry || !allowed) {
+        this.logger.warn(`media ${mediaId}: public-asset delete refused - not on the allowlist`);
         refused.push(mediaId);
         continue;
       }
@@ -1800,6 +1845,72 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       deleted.push(mediaId);
     }
     return { deleted, refused };
+  }
+
+  /**
+   * THE ORPHAN RECLAIM (owner, 2026-12-09): deletes objects the index PROVES nobody owns, or only
+   * reports them. The plan is {@link planOrphanReclaim} (its allowlist, grace window and circuit
+   * breaker); this method asks the index, deletes, and says so.
+   *
+   * DRY-RUN BY DEFAULT: `apply` is true only when the caller passes it, and the hourly sweep passes
+   * it only while `MEDIA_ORPHAN_RECLAIM_APPLY=1` - the report line is emitted either way, so the
+   * counts are read on dev before anything is deleted.
+   *
+   * Each deletion is judged AGAIN in its own section just before it happens (an upload may have
+   * registered the id meanwhile), logged with its id, kind and size, and a failed one is logged and
+   * left for the next run - the object is still orphaned, so the next listing finds it again.
+   */
+  async reclaimOrphans(
+    apply: boolean,
+    now = Date.now()
+  ): Promise<OrphanReclaimPlan & { deleted: number; failed: number; applied: boolean }> {
+    this.logger.log(`[ORPHAN_RECLAIM] run started (${apply ? 'apply' : 'dry-run'})`);
+    const objects = await this.storage.listObjects();
+    const verdictOf = (id: string): IndexVerdict => this.verdictOfInSection(id);
+    // The verdicts are read in one section so the plan sees one consistent index.
+    const plan = await this.meta.section(() => planOrphanReclaim(objects, verdictOf, now));
+    let deleted = 0;
+    let failed = 0;
+    if (plan.refused) {
+      this.logger.error(`[ORPHAN_RECLAIM] REFUSED: ${plan.refused}`);
+    } else if (apply) {
+      for (const item of plan.toDelete) {
+        const stillOrphan = await this.meta.section(() => {
+          const verdict = this.verdictOfInSection(item.id);
+          return verdict === 'absent' || verdict === 'tombstone';
+        });
+        if (!stillOrphan) {
+          this.logger.warn(`[ORPHAN_RECLAIM] ${item.id} gained an index entry meanwhile - kept`);
+          continue;
+        }
+        try {
+          await this.storage.delete(item.id);
+          deleted += 1;
+          this.logger.warn(
+            `[ORPHAN_RECLAIM] deleted ${item.kind} object ${item.id} (${item.size} bytes, ${Math.round(item.ageMs / 86_400_000)} days old)`
+          );
+        } catch (err) {
+          failed += 1;
+          this.logger.error(
+            `[ORPHAN_RECLAIM] delete of ${item.id} failed, the next run finds it again: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+    }
+    this.logger.log(
+      `[ORPHAN_RECLAIM] ${apply ? 'applied' : 'dry-run'}: untracked ${plan.untracked.count} (${plan.untracked.bytes} bytes), tombstoned ${plan.tombstoned.count} (${plan.tombstoned.bytes} bytes), deferred ${plan.deferred}, deleted ${deleted}, failed ${failed}${plan.refused ? ', REFUSED' : ''}`
+    );
+    return { ...plan, deleted, failed, applied: apply && !plan.refused };
+  }
+
+  /** What the index says about an id; inside a section. A tombstone that owes a delete is not an orphan. */
+  private verdictOfInSection(id: string): IndexVerdict {
+    const entry = this.meta.items[id];
+    if (!entry) return 'absent';
+    if (!entry.purgedAt) return 'live';
+    return entry.deletePending ? 'tombstone-owed' : 'tombstone';
   }
 
   /**
@@ -3730,6 +3841,15 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         this.logger.log(
           `Forgot ${forgottenOwners} erased owner record(s): ${Math.round(ERASED_OWNER_KEPT_MS / 3_600_000)} h past their latest erasure call, no upload of theirs running`
         );
+    }
+
+    // After the sweep's own work: dry-run until the lead flips the switch on the dev reading.
+    try {
+      await this.reclaimOrphans(process.env.MEDIA_ORPHAN_RECLAIM_APPLY === '1');
+    } catch (err) {
+      this.logger.error(
+        `[ORPHAN_RECLAIM] the run failed and stopped: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 
