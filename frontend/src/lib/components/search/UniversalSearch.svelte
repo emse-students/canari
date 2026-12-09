@@ -116,18 +116,12 @@
    * can check): an icon and a short label that fit one phone line, the whole sentence as the
    * tooltip and as what a screen reader says.
    */
-  const SOURCES: Record<
-    SearchSource,
-    { icon: Component<{ size?: number }>; short: () => string; full: () => string }
-  > = {
-    device: {
-      icon: Smartphone,
-      short: m.search_source_device_short,
-      full: m.search_source_device,
-    },
-    list: { icon: ListFilter, short: m.search_source_list_short, full: m.search_source_list },
-    server: { icon: Cloud, short: m.search_source_server_short, full: m.search_source_server },
-  };
+  const SOURCES: Record<SearchSource, { icon: Component<{ size?: number }>; full: () => string }> =
+    {
+      device: { icon: Smartphone, full: m.search_source_device },
+      list: { icon: ListFilter, full: m.search_source_list },
+      server: { icon: Cloud, full: m.search_source_server },
+    };
 
   let search = $state<UniversalSearch | null>(null);
   let wiring: UniversalSearchWiring | null = null;
@@ -467,15 +461,15 @@
               <h2 id="search-section-{id}" class="text-text-main shrink-0 text-base font-bold">
                 {TITLES[id]()}
               </h2>
-              <p
-                class="text-text-muted flex min-w-0 shrink-0 items-center gap-1 text-xs"
+              <span
+                class="text-text-muted text-2xs inline-flex shrink-0 items-center"
+                role="img"
                 data-search-source={search.sourceOf(id)}
+                aria-label={source.full()}
                 title={source.full()}
               >
-                <span class="inline-flex" aria-hidden="true"><SourceIcon size={12} /></span>
-                <span aria-hidden="true">{source.short()}</span>
-                <span class="sr-only">{source.full()}</span>
-              </p>
+                <SourceIcon size={12} />
+              </span>
             </header>
 
             {#if id === 'posts' && search.focus === 'posts'}

@@ -226,11 +226,15 @@ describe('UniversalSearch', () => {
     expect(people.querySelector('[data-search-show-all="people"]')?.textContent).toContain(
       m.search_show_all_count({ count: 8 })
     );
-    // A short label on one line; the whole sentence for a tooltip and a screen reader.
+    // An icon only, no text; the whole sentence for the tooltip and the screen reader.
     const server = root.querySelector('[data-search-source="server"]')!;
-    expect(server.textContent).toContain(m.search_source_server_short());
+    expect(server.textContent?.trim()).toBe('');
+    expect(server.querySelector('svg')).not.toBeNull();
+    expect(server.getAttribute('role')).toBe('img');
+    expect(server.getAttribute('aria-label')).toBe(m.search_source_server());
     expect(server.getAttribute('title')).toBe(m.search_source_server());
-    expect(server.querySelector('.sr-only')?.textContent).toBe(m.search_source_server());
+    expect(server.className).toContain('text-text-muted');
+    expect(server.className).toContain('text-2xs');
     expect(root.querySelector('[data-search-source="device"]')?.getAttribute('title')).toBe(
       m.search_source_device()
     );

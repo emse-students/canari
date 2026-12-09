@@ -95,8 +95,9 @@ Tests: `search/recentSearches.test.ts`, `components/search/UniversalSearch.recen
 | Paramètres | **device** | a static index built from the settings page's own control labels (`settingsSearchIndex()`) | tiers, then the page's order |
 
 **The three sources are said on the page**, beside each section heading, because principle 1 is a
-promise a reader should be able to check. A phone line is short, so the heading carries an icon and a
-short label (a phone "Sur l'appareil", a filter "Filtré ici", a cloud "Serveur Canari"), and the whole
+promise a reader should be able to check. A phone line is short, so the heading carries ONLY a small
+muted icon (owner, 2026-12-09: the text labels were not useful; a phone, a filter, a cloud, in
+`text-2xs` `text-text-muted`, `role="img"`), and the whole
 sentence ("Cherché sur cet appareil : rien n'est envoyé.", "Liste lue une fois, filtrée sur cet
 appareil : vos mots ne sont pas envoyés.", "Cherché par le serveur de Canari.") is the label's tooltip
 and what a screen reader says (review of 2026-11-27: the sentence wrapped into three lines on a
