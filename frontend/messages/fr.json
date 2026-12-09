@@ -121,6 +121,8 @@
   "user_deleted_label": "Compte supprimé",
   "user_selector_remove_label": "Retirer cet utilisateur",
   "nav_main_landmark": "Navigation principale",
+  "nav_more_label": "Plus",
+  "nav_more_menu_label": "Autres sections",
   "nav_conversations_landmark": "Liste des conversations",
   "sidebar_community_unread_label": "messages non lus",
   "sidebar_community_menu_label": "Actions pour {name}",

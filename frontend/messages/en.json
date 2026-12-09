@@ -121,6 +121,8 @@
   "user_deleted_label": "Deleted account",
   "user_selector_remove_label": "Remove this user",
   "nav_main_landmark": "Main navigation",
+  "nav_more_label": "More",
+  "nav_more_menu_label": "More places",
   "nav_conversations_landmark": "Conversation list",
   "sidebar_community_unread_label": "has unread messages",
   "sidebar_community_menu_label": "Actions for {name}",
