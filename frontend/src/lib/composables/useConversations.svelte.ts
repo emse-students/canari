@@ -3693,23 +3693,24 @@ export function useConversations() {
    */
   async function markAllDiscussionsRead(ctx: ConversationContext): Promise<void> {
     Log.d('READ', 'mark all discussions read: requested');
-    const changed = markAllDiscussionsReadLocally(
-      conversations,
-      ctx.userId,
-      serverTimeSeen(ctx.userId)
-    );
+    const me = ctx.userId.toLowerCase();
+    const changed = markAllDiscussionsReadLocally(conversations, me, serverTimeSeen(me));
+    let failed = 0;
     for (const key of changed) {
+      // The other tabs of this browser drop the badge too: the selection form of the tab channel (no
+      // mark), which zeroes it only when nothing newer arrived there. No receipt, no network.
+      publishConversationRead(key, conversations.get(key)?.lastMessageAt ?? 0);
       try {
         await saveConversation(key, ctx);
       } catch (error) {
+        failed += 1;
         Log.w(
           'READ',
           `mark all discussions read: save of ${key.slice(0, 12)} failed: ${String(error)}`
         );
-        showToast(chat_mark_all_read_failed(), 'error');
-        return;
       }
     }
+    if (failed > 0) showToast(chat_mark_all_read_failed(), 'error');
   }
 
   return {

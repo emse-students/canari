@@ -817,7 +817,7 @@
           }}
         />
       {:else if activeSidebarTab === 'discussions'}
-        {#if onMarkAllDiscussionsRead && hasUnreadDiscussions(conversations)}
+        {#if onMarkAllDiscussionsRead && hasUnreadDiscussions(conversations, currentUserId)}
           <div class="flex px-1 pb-2" data-mark-all-read-row>
             <Button
               size="compact"
@@ -905,26 +905,24 @@
           </div>
         {/if}
       {:else}
+        {#if onMarkAllCommunitiesRead && channelWorkspaces.some( (w) => communityHasUnread(w.channels, conversations) )}
+          <div class="flex px-3 pt-2" data-mark-all-read-row>
+            <Button
+              size="compact"
+              variant="ghost"
+              class="shrink-0 rounded-full"
+              onclick={onMarkAllCommunitiesRead}
+              data-mark-all-read
+            >
+              {m.chat_mark_all_read()}
+            </Button>
+          </div>
+        {/if}
         {@const currentWorkspace = channelWorkspaces.find(
           (w) => w.id === selectedCommunityWorkspaceId
         )}
         {#if currentWorkspace}
           {@const canReorderChannels = currentWorkspace.viewerCanManageChannels === true}
-          {#if onMarkAllCommunitiesRead && channelWorkspaces.some( (w) => communityHasUnread(w.channels, conversations) )}
-            <div class="px-2 pt-2">
-              <div class="flex px-1 pb-2" data-mark-all-read-row>
-                <Button
-                  size="compact"
-                  variant="ghost"
-                  class="shrink-0 rounded-full"
-                  onclick={onMarkAllCommunitiesRead}
-                  data-mark-all-read
-                >
-                  {m.chat_mark_all_read()}
-                </Button>
-              </div>
-            </div>
-          {/if}
           <div class="px-2 py-2">
             <p class="sr-only" aria-live="polite">{channelMoveAnnouncement}</p>
             {#if canReorderChannels}

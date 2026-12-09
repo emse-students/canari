@@ -7,17 +7,34 @@ import {
   parseLocalReadSeed,
   readOrderKey,
 } from '$lib/utils/chat/readState';
+import { isHiddenFromList } from '$lib/utils/chat/noHolder.svelte';
+import { serverTimeSeen } from '$lib/utils/chat/serverClock';
 import { Log } from '$lib/utils/Log';
 
-/** True for a row of the Discussions list: a DM, a group or the self thread - never a salon. */
-function isDiscussion(key: string): boolean {
-  return !isChannelConversationId(key);
+/**
+ * True for a row the Discussions list DRAWS: a DM, a group or the self thread - never a salon, and
+ * never one the list hides (a conversation this device can no longer open). The link's visibility and
+ * the clear both use it, so the link never offers a press that changes nothing.
+ */
+function isListedDiscussion(key: string, convo: Conversation): boolean {
+  return !isChannelConversationId(key) && !isHiddenFromList(convo.id || key, convo.lifecycle);
 }
 
-/** Whether any discussion holds an unread count: what offers "Tout marquer comme lu" there. */
-export function hasUnreadDiscussions(conversations: ReadonlyMap<string, Conversation>): boolean {
+/**
+ * Whether any listed discussion would CHANGE on "Tout marquer comme lu": the same predicate the clear
+ * applies ({@link withAllRowsReadLocally}), so a count only an undated row ahead of the server clock
+ * holds - which the clear leaves - does not offer the link.
+ */
+export function hasUnreadDiscussions(
+  conversations: ReadonlyMap<string, Conversation>,
+  userId: string
+): boolean {
+  const me = userId.toLowerCase();
+  const serverSeen = serverTimeSeen(me);
   for (const [key, convo] of conversations) {
-    if (isDiscussion(key) && (convo.unreadCount ?? 0) > 0) return true;
+    if (!isListedDiscussion(key, convo)) continue;
+    if (withAllRowsReadLocally(convo, me, serverSeen).unreadCount !== convo.unreadCount)
+      return true;
   }
   return false;
 }
@@ -38,6 +55,7 @@ export function withAllRowsReadLocally(
   serverSeen: number
 ): Conversation {
   if ((convo.unreadCount ?? 0) <= 0) return convo;
+  userId = userId.toLowerCase();
   const point = countingReadPoint(convo, userId);
   let cover = 0;
   for (const msg of convo.messages) {
@@ -68,7 +86,7 @@ export function markAllDiscussionsReadLocally(
   Log.d('READ', `mark all discussions read: ${conversations.size} conversation(s) held`);
   const changed: string[] = [];
   for (const [key, convo] of conversations) {
-    if (!isDiscussion(key)) continue;
+    if (!isListedDiscussion(key, convo)) continue;
     const next = withAllRowsReadLocally(convo, userId, serverSeen);
     if (next === convo || next.unreadCount === convo.unreadCount) continue;
     conversations.set(key, next);

@@ -37,7 +37,8 @@ const workspaces = [
 function mountSidebar(
   viewMode: 'chat' | 'communities',
   conversations: SvelteMap<string, Conversation>,
-  handlers: { onMarkAllDiscussionsRead?: () => void; onMarkAllCommunitiesRead?: () => void }
+  handlers: { onMarkAllDiscussionsRead?: () => void; onMarkAllCommunitiesRead?: () => void },
+  extra: Record<string, unknown> = {}
 ) {
   const target = document.createElement('div');
   document.body.appendChild(target);
@@ -54,6 +55,7 @@ function mountSidebar(
       onSelectConversation: () => {},
       currentUserId: 'me',
       ...handlers,
+      ...extra,
     },
   });
   mounted.push(() => unmount(app));
@@ -92,6 +94,32 @@ describe('Discussions: Tout marquer comme lu', () => {
   });
 });
 
+describe('Discussions: the link offers only what the press would change', () => {
+  it('is absent when the only count is an undated row ahead of the server clock', () => {
+    const map = new SvelteMap<string, Conversation>([
+      [
+        'me::peer',
+        {
+          id: 'me::peer',
+          name: 'me::peer',
+          unreadCount: 1,
+          messages: [
+            {
+              id: 'u',
+              senderId: 'peer',
+              content: 'x',
+              timestamp: new Date(9_000_000_000_000),
+              isOwn: false,
+            },
+          ],
+        } as unknown as Conversation,
+      ],
+    ]);
+    mountSidebar('chat', map, { onMarkAllDiscussionsRead: vi.fn() });
+    expect(pill()).toBeNull();
+  });
+});
+
 describe('Communautes: Tout marquer comme lu', () => {
   const salon = (unread: number) =>
     new SvelteMap<string, Conversation>([
@@ -117,5 +145,21 @@ describe('Communautes: Tout marquer comme lu', () => {
     expect(pill()).not.toBeNull();
     pill()!.click();
     expect(onMarkAllCommunitiesRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('sits at the top of the list while a community is selected too', () => {
+    const onMarkAllCommunitiesRead = vi.fn();
+    mountSidebar(
+      'communities',
+      salon(3),
+      { onMarkAllCommunitiesRead },
+      {
+        selectedCommunityWorkspaceId: 'w1',
+      }
+    );
+    const row = document.querySelector('[data-mark-all-read-row]');
+    expect(row).not.toBeNull();
+    expect(document.querySelectorAll('[data-mark-all-read]')).toHaveLength(1);
+    expect(row!.nextElementSibling?.textContent ?? '').toContain('general');
   });
 });

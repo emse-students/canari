@@ -5,6 +5,7 @@ import {
   markAllDiscussionsReadLocally,
   withAllRowsReadLocally,
 } from './discussionsRead';
+import { hideUnopenable } from './noHolder.svelte';
 import { derivedUnreadCount } from './readState';
 
 const ME = 'me';
@@ -62,9 +63,33 @@ describe('markAllDiscussionsReadLocally', () => {
 });
 
 describe('hasUnreadDiscussions', () => {
+  const has = (entries: [string, Conversation][]) => hasUnreadDiscussions(new Map(entries), ME);
+
   it('is true only for a non-salon row with a count', () => {
-    expect(hasUnreadDiscussions(new Map([['channel_s', convo('channel_s', [], 3)]]))).toBe(false);
-    expect(hasUnreadDiscussions(new Map([['me::p', convo('me::p', [], 0)]]))).toBe(false);
-    expect(hasUnreadDiscussions(new Map([['me::p', convo('me::p', [], 2)]]))).toBe(true);
+    expect(has([['channel_s', convo('channel_s', [], 3)]])).toBe(false);
+    expect(has([['me::p', convo('me::p', [], 0)]])).toBe(false);
+    expect(has([['me::p', convo('me::p', [msg('a', 1000)], 2)]])).toBe(true);
+  });
+
+  it('is false when the only count is one the clear would leave (undated row ahead of the clock)', () => {
+    const undated = msg('u', 9_000_000_000_000, { serverTimestamp: undefined });
+    const c = convo('me::p', [undated], 1);
+    expect(has([['me::p', c]])).toBe(false);
+    const map = new Map([['me::p', c]]);
+    expect(markAllDiscussionsReadLocally(map, ME, 5000)).toEqual([]);
+  });
+
+  it('is false for a row the list hides', () => {
+    hideUnopenable(ME, 'me::gone');
+    const c = { ...convo('me::gone', [msg('a', 1000)], 2), lifecycle: 'removed' } as Conversation;
+    expect(has([['me::gone', c]])).toBe(false);
+    const map = new Map([['me::gone', c]]);
+    expect(markAllDiscussionsReadLocally(map, ME, 5000)).toEqual([]);
+    expect(c.unreadCount).toBe(2);
+  });
+
+  it('lowercases the user id like the rest of the read state', () => {
+    const c = convo('me::p', [msg('a', 1000, { senderId: 'Peer' })], 1);
+    expect(markAllDiscussionsReadLocally(new Map([['me::p', c]]), 'ME', 5000)).toEqual(['me::p']);
   });
 });

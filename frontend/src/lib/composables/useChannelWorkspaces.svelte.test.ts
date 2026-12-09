@@ -36,6 +36,8 @@ vi.mock('$lib/stores/auth', async (importOriginal) => ({
 vi.mock('$lib/paraglide/messages', () => ({
   m: {
     channel_action_community_load: vi.fn(() => 'Loading communities'),
+    chat_mark_all_read_failed: vi.fn(() => 'mark-all-failed'),
+    channel_action_community_mark_read: vi.fn(() => 'Marking community read'),
     channel_action_message_react: vi.fn(() => 'Reacting'),
     channel_action_channels_reorder: vi.fn(() => 'Reordering channels'),
     channel_action_community_reorder: vi.fn(() => 'Reordering communities'),
@@ -2750,6 +2752,35 @@ describe('useChannelWorkspaces - markAllCommunitiesRead (owner, 2026-12-09)', ()
     expect(clearWorkspaceUnread.mock.calls[0][0]).toBe('ws1');
     expect((ctx.conversations.get('channel_a1') as { unreadCount: number }).unreadCount).toBe(0);
     expect((ctx.conversations.get('channel_a2') as { unreadCount: number }).unreadCount).toBe(0);
+  });
+
+  it('one refused community never drops the others, and ONE toast is raised', async () => {
+    listUserWorkspaces.mockResolvedValue([
+      makeWorkspaceDto('ws1', 'Alpha', 'alpha'),
+      makeWorkspaceDto('ws2', 'Beta', 'beta'),
+      makeWorkspaceDto('ws3', 'Gamma', 'gamma'),
+    ]);
+    listChannels.mockImplementation(async (id: string) => [makeChannelDto(`${id}-c`, 'one')]);
+    clearWorkspaceUnread.mockReset().mockImplementation(async (id: string) => {
+      if (id === 'ws1') throw new Error('refused');
+      return {};
+    });
+    vi.mocked(showToast).mockClear();
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    for (const id of ['ws1', 'ws2', 'ws3']) {
+      ctx.conversations.set(`channel_${id}-c`, {
+        id: `channel_${id}-c`,
+        unreadCount: 1,
+        messages: [{ id: `${id}-m`, senderId: 'peer', timestamp: new Date(5_000), isOwn: false }],
+      } as never);
+    }
+
+    await expect(store.markAllCommunitiesRead(ctx)).resolves.toBeUndefined();
+
+    expect(clearWorkspaceUnread).toHaveBeenCalledTimes(3);
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('mark-all-failed', 'error');
   });
 
   it('sends nothing when no community has a badge', async () => {

@@ -346,9 +346,16 @@ while something is unread) on Discussions and Communautes. **No receipt, ever** 
 Discussions: `markAllDiscussionsRead` (`useConversations`, pure part `utils/chat/discussionsRead.ts`)
 raises each DM/group/self thread's count-only `localReadSeed` over the unread rows it holds (an undated
 row only up to the server time seen), moves no watermark, saves the row; THIS DEVICE ONLY, other
-devices keep their badge until read there. Communautes: `markAllCommunitiesRead`
+devices keep their badge until read there. The link and the clear share ONE predicate (a row is
+offered only if the clear would change it; rows the list hides and undated rows ahead of the server
+clock never offer it), the user id is lowercased like the rest of the read state, a failed save of one
+row is logged and the loop goes on (one toast at the end), and the other TABS of this browser drop the
+badge through the count-only form of `publishConversationRead` (no mark; that tab's zero is not
+persisted by the relay, the saved row is). Communautes: `markAllCommunitiesRead`
 (`useChannelWorkspaces`) calls `markCommunityRead` for each community with a badge, so one
-`unread/clear` request per such community (below), private `clearedMarks`, synced to the other devices.
+`unread/clear` request per such community (below), private `clearedMarks`, synced to the other devices;
+`Promise.allSettled`, so one refused community never drops the others, and ONE toast however many refuse.
+The Communautes link sits at the top of the list whether or not a community is open.
 
 ### Mark a whole community as read (2026-10-13)
 
