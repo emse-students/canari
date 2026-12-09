@@ -23,6 +23,7 @@ import { MailStore } from './mailStore.svelte';
 import { hasRememberedMailPassword, readRememberedMailPassword } from './sealedMailPassword';
 import { onSchoolMailWritten } from '$lib/stores/auth';
 import { ZimbraSoapClient } from './soapClient';
+import { loadMailTlsEngine } from './tlsConnection';
 
 /**
  * THE MAIL CLIENT OF THE SIGNED-IN CANARI ACCOUNT, AND WHETHER ITS TAB IS SHOWN
@@ -130,12 +131,30 @@ export class MailClient {
    */
   async warmUp(): Promise<void> {
     Log.d('MAIL', 'warm up');
+    const started = performance.now();
+    // THE DEVICE COPY DOES NOT WAIT FOR THE NETWORK: it is sealed under the device key, so it is drawn
+    // as soon as the key is held, in parallel with the resume, and the session's answer replaces it.
+    const copyDrawn = this.drawCopyWhileResuming(started);
     try {
-      if (await this.session.resume()) await this.store.ensureFolders();
+      const resumed = await this.session.resume();
+      await copyDrawn;
+      if (resumed) {
+        const ready = performance.now() - started;
+        await this.store.ensureFolders();
+        Log.i(
+          'MAIL',
+          `timing: session ready ${Math.round(ready)} ms, folder tree ${Math.round(performance.now() - started)} ms after the warm-up began (copy drawn: ${this.copyDrawnMs === null ? 'none' : `${this.copyDrawnMs} ms`})`
+        );
+      } else {
+        this.store.dropDeviceCopy();
+      }
       this.lastOpenFailure = null;
     } catch (err) {
+      await copyDrawn;
       const failure = classifyMailFailure(err);
       this.lastOpenFailure = failure.kind;
+      // A copy drawn while resuming stays only when the NETWORK is what failed (shown as offline then).
+      if (!mailFailureWaits(failure.kind)) this.store.dropDeviceCopy();
       this.store.error = failure;
       Log.w(
         'MAIL',
@@ -146,6 +165,31 @@ export class MailClient {
       if (mailFailureWaits(failure.kind)) {
         await this.store.showDeviceCopy(await this.rememberedMailbox());
       }
+    }
+  }
+
+  /** Milliseconds from the warm-up's start to the copy being drawn, for the timing line (`null`: none). */
+  private copyDrawnMs: number | null = null;
+
+  /**
+   * Draws the device copy while the session resumes (never throws). Nothing is drawn when the session
+   * is already open, when the device key is not held yet (the key's arrival warms up again,
+   * `resumeOnDeviceKey`), or when no mailbox is remembered.
+   */
+  private async drawCopyWhileResuming(started: number): Promise<void> {
+    try {
+      if (this.session.state.kind === 'ready') return;
+      const mailbox = await this.rememberedMailbox();
+      if (!mailbox) {
+        Log.d('MAIL', 'no device copy drawn before the session: no mailbox readable yet');
+        return;
+      }
+      if (await this.store.showDeviceCopy(mailbox, true)) {
+        this.copyDrawnMs = Math.round(performance.now() - started);
+        Log.i('MAIL', `timing: the device copy was drawn ${this.copyDrawnMs} ms into the warm-up`);
+      }
+    } catch (err) {
+      Log.w('MAIL', 'ERROR: the device copy could not be drawn while resuming', err);
     }
   }
 
@@ -249,6 +293,21 @@ function buildClient(userId: string): MailClient {
   );
   client.retireConnectionOffScreen((reason) => soap.retire(reason));
   client.followReconnect();
+  // THE TLS WASM IS FETCHED WHILE THE ELIGIBILITY IS READ, not after the first request is queued: a
+  // mailbox remembered here WILL open, and the ~0.6 s download used to sit in the path of every reload.
+  if (hasRememberedMailPassword(userId, localStorage)) {
+    Log.d(
+      'MAIL',
+      'a mailbox is remembered: the mail-tls WASM is fetched ahead of its first request'
+    );
+    loadMailTlsEngine().catch((err) =>
+      Log.w(
+        'MAIL',
+        'ERROR: the mail-tls WASM could not be fetched ahead (the first call asks again)',
+        err
+      )
+    );
+  }
   return client;
 }
 

@@ -7717,6 +7717,7 @@
   "mail_not_open_yet": "The school mailbox is not open in Canari yet.",
   "mail_retry": "Retry",
   "mail_loading": "Loading…",
+  "mail_refreshing": "Refreshing…",
   "mail_unread_count_label": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

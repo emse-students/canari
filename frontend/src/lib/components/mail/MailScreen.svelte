@@ -25,6 +25,7 @@
     FolderInput,
     Inbox,
     Keyboard,
+    LoaderCircle,
     Mail,
     MailX,
     Menu,
@@ -782,9 +783,18 @@
       {/if}
     </header>
   {/if}
-  {#if store.offline}
+  {#if store.copyBanner}
     <p class="text-text-muted px-4 pb-1 text-sm" role="status" data-mail-device-copy>
       {m.mail_device_copy_banner()}
+    </p>
+  {:else if store.offline && store.resuming}
+    <!-- The copy is drawn while the mailbox opens: small, non-blocking, gone once the server answers. -->
+    <p
+      class="text-text-muted flex items-center gap-2 px-4 pb-1 text-sm"
+      role="status"
+      data-mail-refreshing
+    >
+      <LoaderCircle size={14} class="animate-spin" aria-hidden="true" />{m.mail_refreshing()}
     </p>
   {/if}
   {#if owedSends > 0}
@@ -958,7 +968,7 @@
         onRetry={() => void client.warmUp()}
       />
     {:else}
-      <MailStatePanel Icon={Mail} title={m.mail_loading()} />
+      <MailStatePanel Icon={LoaderCircle} spin title={m.mail_loading()} />
     {/if}
   {:else if addressRead}
     <MailSignIn
