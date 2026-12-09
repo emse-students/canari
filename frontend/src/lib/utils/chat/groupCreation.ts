@@ -1670,7 +1670,7 @@ export function startNewConversation(
   // nothing yet, and creating a second group (2026-12-09: two live 1:1s with one person, the first
   // creation having stalled behind a slow block-status and an app hand-off). The window is not a
   // timer: the entry is removed when the promise settles, whatever it settled to.
-  const flightKey = `${deps.userId} ${contact}`;
+  const flightKey = `${deps.userId}|${contact}`;
   const flying = startsInFlight.get(flightKey);
   if (flying) {
     deps.log(`[1v1] A start for ${contact} is already running - joining it, not creating again.`);
