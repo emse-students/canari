@@ -4,7 +4,7 @@ import { classifyMailFailure, type MailErrorKind } from './mailErrors';
 /** Conversation ids asked per search page while the whole folder is counted. */
 export const WHOLE_PAGE_SIZE = 500;
 /** Conversations acted on per request: one failed batch loses at most this many. */
-export const WHOLE_BATCH_SIZE = 200;
+const WHOLE_BATCH_SIZE = 200;
 /**
  * Whether `count` ids go out in batches, with the count confirmed when destructive: the whole-folder
  * mode, OR any selection larger than one batch. SIZE decides, never the mode alone: a run shrinks the
@@ -67,7 +67,7 @@ const TRANSIENT_KINDS: ReadonlySet<MailErrorKind> = new Set([
 ]);
 
 /** Whether a failed batch is one the run goes on after (typed by kind, never by message). */
-export function isTransientBatchFailure(kind: MailErrorKind): boolean {
+function isTransientBatchFailure(kind: MailErrorKind): boolean {
   return TRANSIENT_KINDS.has(kind);
 }
 

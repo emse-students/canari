@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MailError } from './mailErrors';
-import {
-  collectAllIds,
-  goesInBatches,
-  runInBatches,
-  WHOLE_BATCH_SIZE,
-  WHOLE_PAGE_SIZE,
-} from './mailWholeSelection';
+import { collectAllIds, goesInBatches, runInBatches, WHOLE_PAGE_SIZE } from './mailWholeSelection';
 
 describe('collectAllIds', () => {
   it('walks every page until the server says there is no more, each id kept once', async () => {
@@ -115,11 +109,11 @@ describe('runInBatches', () => {
 describe('goesInBatches', () => {
   it('SIZE decides: more than one batch goes in batches even outside the whole mode (a retry)', () => {
     expect(goesInBatches(450, false)).toBe(true);
-    expect(goesInBatches(WHOLE_BATCH_SIZE + 1, false)).toBe(true);
+    expect(goesInBatches(201, false)).toBe(true);
   });
 
   it('a small selection goes out as one request, unless it is the whole-folder mode', () => {
-    expect(goesInBatches(WHOLE_BATCH_SIZE, false)).toBe(false);
+    expect(goesInBatches(200, false)).toBe(false);
     expect(goesInBatches(3, false)).toBe(false);
     expect(goesInBatches(3, true)).toBe(true);
   });

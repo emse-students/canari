@@ -7855,7 +7855,7 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "La conversation de cette page est sélectionnée.",
+        "countPlural=one": "{count} conversation de cette page est sélectionnée.",
         "countPlural=other": "Les {count} conversations de cette page sont sélectionnées."
       }
     }
@@ -7876,7 +7876,7 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "La conversation est sélectionnée.",
+        "countPlural=one": "{count} conversation est sélectionnée.",
         "countPlural=other": "Les {count} conversations sont sélectionnées."
       }
     }
@@ -7908,7 +7908,7 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Supprimer la conversation sélectionnée ? Cette action est irréversible.",
+        "countPlural=one": "Supprimer {count} conversation sélectionnée ? Cette action est irréversible.",
         "countPlural=other": "Supprimer les {count} conversations sélectionnées ? Cette action est irréversible."
       }
     }
@@ -7918,7 +7918,7 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Mettre la conversation sélectionnée à la corbeille ?",
+        "countPlural=one": "Mettre {count} conversation sélectionnée à la corbeille ?",
         "countPlural=other": "Mettre les {count} conversations sélectionnées à la corbeille ?"
       }
     }
