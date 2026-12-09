@@ -4,6 +4,7 @@
  * `onFlag`, a right click (or the Menu key) asks `onMenu`, and the menu's entries name the action
  * the screen's own handler runs.
  */
+import { SELECT_ALL_KEY, selectionMenuSection } from '$lib/mail/mailSelectionMenu';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { m } from '$lib/paraglide/messages';
@@ -126,8 +127,8 @@ describe('MailRow selection gestures (desktop, no long press)', () => {
   });
 });
 
-describe('MailActionBar select all', () => {
-  function renderBar(allSelected: boolean, onToggleAll: () => void) {
+describe('MailActionBar selection layout', () => {
+  function renderBar() {
     const target = document.createElement('div');
     document.body.appendChild(target);
     const app = mount(MailActionBar, {
@@ -135,9 +136,7 @@ describe('MailActionBar select all', () => {
       props: {
         mode: 'selection',
         count: 1,
-        allSelected,
-        onToggleAll,
-        anyUnread: false,
+        anyUnread: true,
         canArchive: true,
         onBack: () => {},
         onAction: () => {},
@@ -149,16 +148,37 @@ describe('MailActionBar select all', () => {
     return target;
   }
 
-  it('asks to select all, and names the opposite once everything is selected', () => {
-    const onToggleAll = vi.fn();
-    const some = renderBar(false, onToggleAll);
-    const button = some.querySelector<HTMLElement>('[data-mail-select-all]')!;
-    expect(button.getAttribute('aria-label')).toBe(m.mail_select_all());
-    button.click();
-    expect(onToggleAll).toHaveBeenCalledTimes(1);
-    const all = renderBar(true, onToggleAll);
-    expect(all.querySelector('[data-mail-select-all]')!.getAttribute('aria-label')).toBe(
-      m.mail_unselect_all()
+  it('keeps the count on one line', () => {
+    const count = renderBar().querySelector<HTMLElement>('[data-mail-selection-count]')!;
+    expect(count.className).toContain('whitespace-nowrap');
+    expect(count.className).toContain('truncate');
+  });
+
+  it('shows only close, archive, delete and the menu as buttons', () => {
+    const labels = [...renderBar().querySelectorAll('button')].map((b) =>
+      b.getAttribute('aria-label')
+    );
+    expect(labels).toEqual([
+      m.mail_selection_close(),
+      m.mail_action_archive(),
+      m.mail_action_trash(),
+      m.mail_action_more(),
+    ]);
+  });
+});
+
+describe('selectionMenuSection', () => {
+  it('names select all and the opposite once everything is selected', () => {
+    const some = selectionMenuSection({ allSelected: false, anyUnread: true });
+    expect(some.items[0]).toMatchObject({ key: SELECT_ALL_KEY, label: m.mail_select_all() });
+    const all = selectionMenuSection({ allSelected: true, anyUnread: true });
+    expect(all.items[0].label).toBe(m.mail_unselect_all());
+  });
+
+  it('marks read while any is unread, unread otherwise', () => {
+    expect(selectionMenuSection({ allSelected: false, anyUnread: true }).items[1].key).toBe('read');
+    expect(selectionMenuSection({ allSelected: false, anyUnread: false }).items[1].key).toBe(
+      'unread'
     );
   });
 });

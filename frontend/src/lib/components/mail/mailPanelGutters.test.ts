@@ -32,10 +32,10 @@ describe('the Mail panels gutters', () => {
 });
 
 describe('the Mail create button', () => {
-  it('is the "+" of the search row everywhere: no floating button, none atop the folder column', () => {
+  it('is the "+" of the search row on phones, the big button atop the folder column on desktop', () => {
     expect(screen).not.toContain('data-mail-compose-fab');
-    expect(screen).toContain("onCompose={() => openCompose('new')}");
+    expect(screen).toContain("onCompose={wide ? undefined : () => openCompose('new')}");
     const aside = screen.slice(screen.indexOf('<aside'), screen.indexOf('</aside>'));
-    expect(aside).not.toContain('mail_compose_open');
+    expect(aside).toContain('mail_compose_open');
   });
 });

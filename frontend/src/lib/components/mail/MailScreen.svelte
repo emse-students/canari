@@ -29,6 +29,7 @@
     MailX,
     Menu,
     OctagonAlert,
+    Pencil,
     ShieldCheck,
     Star,
     StarOff,
@@ -45,6 +46,7 @@
   import type { MovedMessage } from '$lib/mail/mailMovedMessages';
   import type { MailRowMenuKey } from '$lib/mail/mailRowMenu';
   import MailActionBar from './MailActionBar.svelte';
+  import { SELECT_ALL_KEY, selectionMenuSection } from '$lib/mail/mailSelectionMenu';
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
   import MailList from './MailList.svelte';
@@ -114,7 +116,12 @@
   let search = $state(untrack(() => client.store.searchText));
   const filter = $derived(store.filter);
   /** The ids a "Plus d'actions" or "Déplacer vers" sheet acts on, and whether they are flagged. */
-  let sheet = $state<{ kind: 'more' | 'move'; ids: string[]; flagged: boolean } | null>(null);
+  let sheet = $state<{
+    kind: 'more' | 'move';
+    ids: string[];
+    flagged: boolean;
+    selection?: boolean;
+  } | null>(null);
   /** The keyboard shortcuts sheet ("?"). */
   let helpOpen = $state(false);
   /** The thread drawn, so R, A and F answer its newest message. */
@@ -664,6 +671,9 @@
     const junk = currentFolder?.role === 'junk';
     const trash = currentFolder?.role === 'trash';
     return [
+      ...(sheet.selection
+        ? [selectionMenuSection({ allSelected: store.allSelected, anyUnread: anySelectedUnread })]
+        : []),
       {
         items: [
           { key: 'move', label: m.mail_action_move(), Icon: FolderInput },
@@ -734,12 +744,11 @@
       mode="selection"
       count={store.selected.length}
       anyUnread={anySelectedUnread}
-      allSelected={store.allSelected}
-      onToggleAll={() => (store.allSelected ? store.clearSelection() : store.selectAll())}
       canArchive={!inArchive}
       onBack={() => store.clearSelection()}
       onAction={(action) => void apply(action, [...store.selected])}
-      onMore={() => (sheet = { kind: 'more', ids: [...store.selected], flagged: false })}
+      onMore={() =>
+        (sheet = { kind: 'more', ids: [...store.selected], flagged: false, selection: true })}
     />
     {#if store.allSelected && store.hasMore}
       <p class="text-text-muted px-4 pb-1 text-xs" role="status" data-mail-select-loaded-only>
@@ -759,7 +768,7 @@
           <Menu size={22} />
         </Button>
       {/if}
-      <h1 class="text-text-main min-w-0 flex-1 truncate text-base font-bold" data-mail-list-title>
+      <h1 class="text-text-main min-w-0 flex-1 text-base font-bold" data-mail-list-title>
         {listTitle}
       </h1>
       {#if wide}
@@ -859,7 +868,7 @@
     onSwipe={swiped}
     onRefresh={refresh}
     onActivate={activate}
-    onCompose={() => openCompose('new')}
+    onCompose={wide ? undefined : () => openCompose('new')}
   />
 {/snippet}
 
@@ -892,7 +901,10 @@
   {#if session.kind === 'ready' || store.deviceAccount}
     {#if wide}
       <div class="flex min-h-0 flex-1" data-mail-layout="wide">
-        <aside class="sidebar-panel bg-cn-surface flex w-60 shrink-0 flex-col p-2">
+        <aside class="sidebar-panel bg-cn-surface flex w-60 shrink-0 flex-col gap-2 p-2">
+          <Button class="justify-start rounded-2xl" onclick={() => openCompose('new')}>
+            <Pencil size={18} aria-hidden="true" />{m.mail_compose_open()}
+          </Button>
           <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
             {@render folderColumn()}
           </div>
@@ -1017,7 +1029,13 @@
     <MenuList
       sections={sheetSections}
       label={m.mail_action_more()}
-      onSelect={(key) => void apply(key as MailUiAction, ids)}
+      onSelect={(key) => {
+        if (key === SELECT_ALL_KEY) {
+          sheet = null;
+          if (store.allSelected) store.clearSelection();
+          else store.selectAll();
+        } else void apply(key as MailUiAction, ids);
+      }}
     />
   {/if}
 </ModalOverlay>

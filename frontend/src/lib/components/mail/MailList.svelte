@@ -67,8 +67,11 @@
      * refusal (4005), the only message whose remedy is not a retry.
      */
     onActivate: () => Promise<void>;
-    /** The "+" beside the search field, as Discussions: opens the composer. */
-    onCompose: () => void;
+    /**
+     * The "+" beside the search field, as Discussions: opens the composer. PHONES ONLY: on desktop
+     * the folder column keeps the big "Écrire un mail" button (owner, 2026-12-09), so it is omitted.
+     */
+    onCompose?: () => void;
   }
 
   let {
@@ -200,17 +203,19 @@
       onclear={clearedSearch}
     >
       {#snippet trailing()}
-        <Button
-          variant="secondary"
-          icon
-          class="rounded-full"
-          onclick={onCompose}
-          title={m.mail_compose_open()}
-          aria-label={m.mail_compose_open()}
-          data-mail-compose
-        >
-          <Plus size={16} />
-        </Button>
+        {#if onCompose}
+          <Button
+            variant="secondary"
+            icon
+            class="rounded-full"
+            onclick={onCompose}
+            title={m.mail_compose_open()}
+            aria-label={m.mail_compose_open()}
+            data-mail-compose
+          >
+            <Plus size={16} />
+          </Button>
+        {/if}
       {/snippet}
     </SearchRow>
   </form>

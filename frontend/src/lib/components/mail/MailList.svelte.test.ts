@@ -19,7 +19,7 @@ afterEach(() => {
 function render(
   kind: string,
   onActivate = vi.fn(async () => {}),
-  onCompose = vi.fn()
+  onCompose: (() => void) | null = vi.fn()
 ): HTMLElement {
   const target = document.createElement('div');
   document.body.appendChild(target);
@@ -46,7 +46,7 @@ function render(
       onRefresh: vi.fn(async () => {}),
       onActivate,
       onRowAction: vi.fn(),
-      onCompose,
+      onCompose: onCompose ?? undefined,
     },
   });
   mounted.push(() => void unmount(app));
@@ -81,5 +81,10 @@ describe('MailList create button', () => {
     plus.click();
     expect(onCompose).toHaveBeenCalledOnce();
     expect(root.querySelector('[data-mail-compose-fab]')).toBeNull();
+  });
+
+  it('is absent without onCompose (desktop keeps the folder column button)', () => {
+    const root = render('relay_not_eligible', undefined, null);
+    expect(root.querySelector('[data-mail-compose]')).toBeNull();
   });
 });

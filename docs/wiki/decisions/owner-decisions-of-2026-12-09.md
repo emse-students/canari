@@ -82,3 +82,18 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     also reduced, inviting the click; selected, the photo stays at reduced opacity under a
     full-opacity check; with a selection active every row shows the faint check. Touch is
     unchanged (long press). Opacity utilities only (`MailRow`, guarded in `MailRow.svelte.test.ts`).
+13. **The selection bar is one short row** (owner, 2026-12-09, desktop and phone): "1 sélectionné"
+    wrapped on two lines under the row of icons. The bar is now close (x), the count on ONE line
+    (`whitespace-nowrap`, truncated if ever needed), then Archive and Delete as icons and "...";
+    "Tout sélectionner", "Marquer lu / non lu", "Déplacer" and the rest are in the "..." menu
+    (`MailActionBar`, `mailSelectionMenu.ts`, tested in `MailRow.svelte.test.ts`). The open thread's
+    bar keeps its read toggle.
+14. **The phone header has one icon rule** (owner, 2026-12-09): every tab shows the same global set,
+    the bell, the launcher grid and the avatar; tab actions live in the tab's own row ("+" and the
+    search of Mail, Discussions). The home feed has no row, so it adds "+" and the magnifier to the
+    header (another PR removes the Fil search row). The set is ONE function,
+    `phoneHeaderControls(pathname)`, rendered by `MobileHeader`; no page adds markup to it.
+15. **Mail on desktop keeps the big "Écrire un mail" button** atop the folder column (owner,
+    2026-12-09, overriding the "+ everywhere" of item 10 for desktop): the "+" beside the search is
+    for phones only (`MailList` `onCompose` is omitted when wide). Item 10(c)'s desktop sentence is
+    reversed by this.
