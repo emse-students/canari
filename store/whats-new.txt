@@ -1,2 +1,2 @@
-version: 1.9.2
-Un salon réglé sur « Mentions » reste vraiment silencieux : plus de son, de pastille ni de compteur pour un message qui ne vous nomme pas. Le mail de l'école gagne les outils habituels : tout sélectionner, raccourcis clavier, vider la corbeille, annuler un déplacement, et votre recherche reste en place. La recherche a sa propre page et montre l'avatar de chaque discussion. Après deux « Plus tard », l'appli ne vous redemande plus d'activer les notifications.
+version: 1.10.0
+Sept nouveaux sons de notification et d'appli : mail, commentaire, paiement, confirmation, fin d'appel, erreur, message remis. Les notifications nomment un groupe renommé même appli fermée. Réaction, vote, agenda et profil marchent hors ligne et partent au retour du réseau. La liste des personnes, en administration, se cherche et se pagine côté serveur. Dans Réglages, la carte « notifications désactivées » tient en une ligne avec un seul bouton « Activer ».
