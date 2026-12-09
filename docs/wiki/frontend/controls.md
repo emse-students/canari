@@ -41,6 +41,16 @@ size on the iPhone 12) keeps its old height with a `min-h-*` utility.
 An invalid field has a red halo, at rest and on focus, as well as the red edge: a 1 px red line alone
 reads as decoration.
 
+### No focus highlight on a text field (owner, 2026-12-09)
+
+A focused text-entry field looks like the resting one: no yellow border, glow, ring or fill ("le regard
+est deja la, pas besoin de le souligner"); the caret is the signal. It is done at the source:
+`controlClass` (Input, Select) and `.ui-textarea` carry no focus style, `app.css` ends with one
+`outline: none` rule for text inputs, and the hand-styled fields lost their `focus:` classes. The
+invalid halo is the one exception and is the same at rest and on focus. `focus-visible` rings stay on
+buttons, links, tabs and toggles. Guard: `ui/noFieldFocusHighlight.test.ts` scans every `<input>` and
+`<textarea>` tag and the shared classes.
+
 They are read by ONE class, `.ui-control` (with `--compact` and `--icon`), in the components layer
 of `app.css`. It carries geometry only; colour and type belong to each component. A call-site
 utility (`w-full`, `px-8`) still wins over it, but a call site should never spell a height, a

@@ -134,13 +134,16 @@ describe('the feed commands of the app header', () => {
     expect(composer()).not.toBeNull();
   });
 
-  it('draws the search row as a LINK to the search page, with no inline field to expand', async () => {
+  it('draws NO search row: the tab row is the first element of the column (owner, 2026-12-09)', async () => {
     open('feed=all');
     await settle();
 
-    const field = document.querySelector('a[data-feed-search-row][data-search-row-field]');
-    expect(field?.getAttribute('href')).toBe('/search');
+    expect(document.querySelector('[data-search-row]')).toBeNull();
+    expect(document.querySelector('[data-feed-search-row]')).toBeNull();
     expect(document.getElementById('posts-search')).toBeNull();
+    const tabs = document.querySelector('[data-feed-tabs-collapsible]');
+    expect(tabs).not.toBeNull();
+    expect(tabs?.previousElementSibling?.querySelector('[data-search-row]') ?? null).toBeNull();
   });
 
   it('drops the command, without accusing, when another navigation overtakes the strip', async () => {

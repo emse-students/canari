@@ -250,7 +250,6 @@
 
   .group-name:focus {
     outline: none;
-    border-bottom-color: var(--text-main);
   }
 
   .group-name-missing {

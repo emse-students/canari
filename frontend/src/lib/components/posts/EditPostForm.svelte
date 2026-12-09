@@ -534,7 +534,7 @@
 </script>
 
 <article
-  class="bg-cn-surface focus-within:border-accent/30 relative overflow-hidden rounded-lg border border-black/5 shadow-sm transition-all duration-300 focus-within:shadow-lg dark:border-white/10"
+  class="bg-cn-surface relative overflow-hidden rounded-lg border border-black/5 shadow-sm transition-all duration-300 dark:border-white/10"
 >
   <!-- Header: what this is, and - since the identity cannot change - who it is published as. -->
   <div class="border-cn-border border-b px-5 py-3">

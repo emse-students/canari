@@ -1430,11 +1430,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   color: color-mix(in srgb, var(--text-muted) 50%, transparent);
 }
 
-.ui-textarea:focus {
-  border-color: var(--cn-yellow);
-  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.15);
-}
-
 .ui-textarea:disabled {
   opacity: 0.5;
   background: color-mix(in srgb, var(--cn-border) 20%, transparent);
@@ -1813,7 +1808,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 
 .price-input:focus {
   outline: none;
-  border-bottom-color: var(--text-main);
 }
 
 /* The corner of a cell: makes it unavailable, or brings it back. */
@@ -3680,4 +3674,11 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   .ui-control--icon.ui-control--compact {
     width: var(--control-height-compact);
   }
+}
+
+/* No focus outline on a text-entry field (owner, 2026-12-09): the caret is the signal. Buttons, links
+   and toggles keep their `focus-visible` rings. */
+textarea:focus,
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):focus {
+  outline: none;
 }

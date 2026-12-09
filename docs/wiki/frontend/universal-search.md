@@ -29,8 +29,9 @@ full-screen page with a back arrow, as Instagram's.
   `backLinkTaken`: it walks history when the reader came from the feed, which puts the feed back at its
   scroll position (`scrollMemory`); a cold open goes up to `/posts`. Escape on an empty field makes the
   same decision (`leave()`). No new mechanism: `search/page.svelte.test.ts`.
-- **Three ways in, all to the same page:** the feed's search row (`SearchRow href="/search"`, a LINK,
-  so nothing expands in place), the phone header's magnifier (on `/posts` only, owner 2026-12-08), and
+- **Ways in, all to the same page:** the feed has NO search row (owner, 2026-12-09: the #4618 row made
+  the tab pill overlap the field on a phone; the magnifier alone is the feed's entry, the bar belongs
+  to the tabs whose field filters in place), the phone header's magnifier (on `/posts` only, owner 2026-12-08), and
   `/` or Ctrl/Cmd+K on the feed (`isSearchShortcut`, `search/shortcut.ts`, one predicate read by the
   feed and by the page).
 - **`/search?q=words` opens it prefilled** - the URL the SEO `SearchAction` advertises (`seo/jsonLd.ts`).
@@ -41,9 +42,9 @@ full-screen page with a back arrow, as Instagram's.
   search's own state, so every answer that landed re-ran it and asked every section again
   (`UniversalSearch.initialQuery.svelte.test.ts`).
 - **ONE ROW, three tabs (owner, 2026-12-08):** `components/search/SearchRow.svelte` is the rounded grey
-  field of Fil (link to this page), Discussions (the filter, with the "+" beside it, no "Discussions"
-  title row, no separate magnifier) and Mail (search mail). One height, one spacing, one field style;
-  Communautes keeps no row. A per-tab copy is a defect (`SearchRow.svelte.test.ts` holds the link and the
+  field of Discussions (the filter, with the "+" beside it, no "Discussions"
+  title row, no separate magnifier) and Mail (search mail); the Fil has none. One height, one spacing, one field style;
+  Communautes keeps no row. The `href` (link) form stays supported but no tab uses it now. A per-tab copy is a defect (`SearchRow.svelte.test.ts` holds the link and the
   input to the same box).
 - **On a desktop, the chat sidebar's header has the Discussions row** ([below](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)).
 

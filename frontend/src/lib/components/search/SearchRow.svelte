@@ -57,12 +57,10 @@
    * unit test fails when one has a class the other lacks.
    */
   const LINK_BOX =
-    'bg-text-main/8 text-text-main h-10 min-h-10 w-full rounded-full border-transparent text-base outline-none ' +
-    'focus-visible:ring-accent/50 focus-visible:ring-2';
+    'bg-text-main/8 text-text-main h-10 min-h-10 w-full rounded-full border-transparent text-base outline-none';
   const INPUT_BOX =
     '[&_input]:bg-text-main/8 [&_input]:text-text-main [&_input]:h-10 [&_input]:min-h-10 [&_input]:w-full ' +
-    '[&_input]:rounded-full [&_input]:border-transparent [&_input]:text-base [&_input]:outline-none ' +
-    '[&_input]:focus-visible:ring-accent/50 [&_input]:focus-visible:ring-2';
+    '[&_input]:rounded-full [&_input]:border-transparent [&_input]:text-base [&_input]:outline-none';
 
   /**
    * Focuses the input inside this wrapper as it mounts, when asked (the search page: the keyboard

@@ -7,12 +7,16 @@
  * `Select.svelte` both render exactly this, so a change to the control style is one edit.
  */
 
-/** Border/focus colours, split out because only these differ between valid and invalid. */
-const EDGE_OK = 'focus:border-accent-icon focus:shadow-[0_0_0_4px_rgba(250,204,21,0.15)]';
-/** A red halo at rest AND on focus: a 1px red edge alone is too weak to read as an error. */
+/**
+ * NO FOCUS HIGHLIGHT ON A TEXT FIELD (owner, 2026-12-09: "le regard est deja dessus, pas besoin de le
+ * souligner"): the caret is the signal, so a field looks the same focused or not. Only the INVALID
+ * halo remains, and it is the same at rest and on focus. A guard test scans every text field for a
+ * focus ring, border, shadow or fill.
+ */
+const EDGE_OK = '';
+/** A red halo, identical at rest and on focus: a 1px red edge alone is too weak to read as an error. */
 const EDGE_INVALID =
-  'border-red-err shadow-[0_0_0_3px_color-mix(in_srgb,var(--red-err)_25%,transparent)] ' +
-  'focus:border-red-err focus:shadow-[0_0_0_4px_color-mix(in_srgb,var(--red-err)_30%,transparent)]';
+  'border-red-err shadow-[0_0_0_3px_color-mix(in_srgb,var(--red-err)_25%,transparent)]';
 
 /** Everything that depends on neither validity nor density. */
 const BASE =
