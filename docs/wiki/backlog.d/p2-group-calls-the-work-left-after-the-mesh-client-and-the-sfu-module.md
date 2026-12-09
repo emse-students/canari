@@ -1,6 +1,8 @@
 ## P2 - group calls: what is left after the mesh client half and the SFU leg module
 
-target: 1.9.2
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 _2026-12-08 (later): `CallService` joins a `cloudflare` room ([calls](../frontend/modules/calls.md#callservice-joins-the-cloudflare-relay-wp-gc4-client-2026-12-08)): step 1 below is wired for that flavour only and NOT done (no `syncRoster` caller, see the item); the SFU flavour, a mid-call camera and the video ladder on a relay call remain._
 

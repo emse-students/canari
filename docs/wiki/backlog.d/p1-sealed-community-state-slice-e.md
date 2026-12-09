@@ -1,6 +1,8 @@
 ## P1 - sealed community state (slice E of the sealed names): the readers move to the device, the server stops, the held migration
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 Split off on 2026-12-07 (owner: "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md))
 from [slice E of the names entry](p1-encrypt-the-names-of-groups-communities-and-salons.md), so that

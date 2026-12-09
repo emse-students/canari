@@ -1,6 +1,8 @@
 ## P2 - a hand-off hold that rejects across the MLS port makes the leave return unreleased and unparked
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _2026-12-07: narrowed from "a failed hold only postpones the race" when #4547 closed the in-process half._
 
