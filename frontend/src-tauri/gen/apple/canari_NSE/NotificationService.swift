@@ -1354,14 +1354,25 @@ class NotificationService: UNNotificationServiceExtension {
       Self.conversationNicknameLookup(
         me: ctx.userId, salon: false, conversation: groupId, label: "[NOTIF_NAME]")(senderId)
       ?? senderName
-    let body =
-      decrypted?.text
-      ?? Self.fallbackText(
-        senderName: shownName, groupName: groupName, declared: isGroup, locale: ctx.locale)
-
     // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
     // group's sealed name, so a missing key is said once, not once per reader.
     let cacheKey = Self.retrieveNativeCacheKey()
+    // THE KIND, WHEN THE PUSH DID NOT SAY (a group row the server could not read): the device's own
+    // copy answers, since it lists groups only. A server that knows no group name sends an empty
+    // `groupName`, which on an undeclared kind read as a direct message and titled a renamed group
+    // with its sender (backlog p2). Neither declared nor held: said at error, the banner then keeps
+    // the sender's title because nothing says it is a group. Android twin: `kindIsGroup`.
+    let heldName: String? =
+      isGroup == nil ? heldGroupName(groupId, tag: "[GROUP_KIND]", cacheKey: cacheKey) : nil
+    let kindIsGroup: Bool? = isGroup ?? (heldName != nil ? true : nil)
+    if isGroup == nil, kindIsGroup == nil {
+      NseLog.log.warning("[CanariNSE] [GROUP_KIND] group=\(groupId.prefix(8), privacy: .public) the push declared no kind and the device holds no group name - titled as a direct message")
+    }
+    let body =
+      decrypted?.text
+      ?? Self.fallbackText(
+        senderName: shownName, groupName: groupName, declared: kindIsGroup, locale: ctx.locale)
+
     // Cache decrypted messages so the app can pre-inject them at boot. Do not cache
     // call signaling or empty fallback bodies. Android twin: writeFcmCache after the
     // call branches.
@@ -1381,13 +1392,13 @@ class NotificationService: UNNotificationServiceExtension {
     // the one Rust rule reads the App Group's copy, else a name the push still carries, else the
     // members' first names (owner, 2026-11-17). Android twin: `titleName` in `presentFrame`.
     let titleName =
-      isGroup == true
-      ? (Self.groupTitle(
+      kindIsGroup == true
+      ? (heldName ?? Self.groupTitle(
         groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
         cacheKey: cacheKey) ?? groupName)
       : groupName
     applyMessageContent(
-      content: content, senderName: shownName, groupName: titleName, declaredGroup: isGroup,
+      content: content, senderName: shownName, groupName: titleName, declaredGroup: kindIsGroup,
       body: body,
       groupId: groupId, senderId: senderId, ctx: ctx, media: decrypted,
       level: Self.levelDecision(
@@ -1400,24 +1411,26 @@ class NotificationService: UNNotificationServiceExtension {
   /// the server cannot name (sealed names, slice C: the join-request push). The same Rust rule as
   /// `groupTitle`, asked with no members: only its `"source": "sealed"` answer is a name. Every
   /// reason there is none is said here. Android twin: `CanariFirebaseMessagingService.heldGroupName`.
-  private func heldGroupName(_ groupId: String) -> String? {
+  private func heldGroupName(
+    _ groupId: String, tag: String = "[JOIN_ASK]", cacheKey: String? = nil
+  ) -> String? {
     if groupId.isEmpty {
-      NseLog.log.notice("[CanariNSE] [JOIN_ASK] the push names no group - the fixed body")
+      NseLog.log.notice("[CanariNSE] \(tag, privacy: .public) the push names no group")
       return nil
     }
     guard let ctx = loadPushContext() else {
-      NseLog.log.notice("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) no push context - the fixed body")
+      NseLog.log.notice("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) no push context")
       return nil
     }
     guard let dir = Self.appGroupDir() else {
-      NseLog.log.error("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container - the fixed body")
+      NseLog.log.error("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container")
       return nil
     }
     guard
       let raw = canari_native_unnamed_group_title(
-        dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey())
+        dir.path, ctx.userId, groupId, "", ctx.locale, cacheKey ?? Self.retrieveNativeCacheKey())
     else {
-      NseLog.log.error("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) ERROR the name call returned nothing - the fixed body")
+      NseLog.log.error("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) ERROR the name call returned nothing")
       return nil
     }
     let json = String(cString: raw)
@@ -1426,11 +1439,14 @@ class NotificationService: UNNotificationServiceExtension {
     if let label = (answer["label"] as? String).flatMap({ $0.isEmpty ? nil : $0 }),
       answer["source"] as? String == "sealed"
     {
-      NseLog.log.debug("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) named by the name the device holds (chars=\(label.count, privacy: .public))")
+      NseLog.log.debug("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) named by the name the device holds (chars=\(label.count, privacy: .public))")
       return label
     }
     let nameReason = answer["nameReason"] as? String ?? ""
-    NseLog.log.notice("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) no name held (\(nameReason, privacy: .public)) - the fixed body") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    // The kind probe says its own, louder line when nothing is held ([GROUP_KIND]).
+    if tag == "[JOIN_ASK]" {
+      NseLog.log.notice("[CanariNSE] \(tag, privacy: .public) group=\(groupId.prefix(8), privacy: .public) no name held (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    }
     return nil
   }
 

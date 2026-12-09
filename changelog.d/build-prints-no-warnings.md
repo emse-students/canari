@@ -1,3 +1,0 @@
-### Fixed - the web build prints no warnings, and the seen-trend record is no longer overwritten on open
-
-The build printed INEFFECTIVE_DYNAMIC_IMPORT warnings (openExternal, chatReelWriter, confirm, ReelViewer, `@tauri-apps/api/core`) and a chunk-size warning; those modules are static everywhere now, a list-based test fails if one goes dynamic again, and the chunk limit is the measured size. Also fixed a race: a post noted right as the device copy opened wrote a partial seen-posts record over it, so earlier seen posts could be lost and a trend post announced again; the write now waits for the merge. See [build warnings](docs/wiki/build-warnings.md#dynamic-imports).

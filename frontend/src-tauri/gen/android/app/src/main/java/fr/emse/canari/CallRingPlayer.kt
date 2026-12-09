@@ -1,5 +1,6 @@
 package fr.emse.canari
 
+import fr.emse.canari.sound.ChannelSound
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -180,7 +181,7 @@ object CallRingPlayer {
             // Another app holds the focus (a call of its own): the ring still sounds, over it.
             Log.w(TAG, "play: transient audio focus NOT granted ($granted)")
         }
-        val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.canari_ring}")
+        val uri = Uri.parse(ChannelSound.uri(context.packageName, ChannelSound.RAW_RING))
         val mp = MediaPlayer()
         try {
             mp.setAudioAttributes(ringAttributes)

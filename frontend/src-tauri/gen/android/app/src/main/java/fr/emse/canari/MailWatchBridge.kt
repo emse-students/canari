@@ -30,6 +30,7 @@ import fr.emse.canari.mail.MailSummary
 import fr.emse.canari.mail.NativeVaultRecord
 import fr.emse.canari.mail.OldMailChannel
 import fr.emse.canari.mail.SUPERSEDED_MAIL_CHANNEL_IDS
+import fr.emse.canari.sound.ChannelSound
 import fr.emse.canari.mail.armMailOp
 import fr.emse.canari.mail.nativeAddress
 import fr.emse.canari.mail.mailBridgeMessageAccepted
@@ -340,15 +341,15 @@ object MailWatchBridge {
         val importance = mailChannelImportance(oldChoice)
         // The language chosen in the app, not the phone's - the rule every native string follows.
         val res = appLocaleContext(context)
+        val houseAttrs = android.media.AudioAttributes.Builder()
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+            .build()
         val channel = NotificationChannel(CHANNEL_ID, res.getString(R.string.notif_channel_mail_name), importance).apply {
             description = res.getString(R.string.notif_channel_mail_desc)
-            if (old != null) {
-                // The reader's sound: none, a ringtone they picked, or the default the app left.
-                setSound(old.sound, old.audioAttributes)
-                enableVibration(old.shouldVibrate())
-                lockscreenVisibility = old.lockscreenVisibility
-                setShowBadge(old.canShowBadge())
-            }
+            // The reader's sound (None, or one they picked) is kept; the system default the old channel
+            // fell back to becomes the message trill, by name (owner: every notification has a house sound).
+            ChannelSoundAndroid.apply(this, context, old, ChannelSound.RAW_MESSAGE, houseAttrs)
         }
         manager.createNotificationChannel(channel)
         deleteSupersededMailChannels(manager)

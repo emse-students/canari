@@ -123,7 +123,7 @@ export const DND_REGRANT_TOAST_MS = 15_000;
 
 /**
  * Called once per page load on Android, AFTER the user is in (logged in and past the PIN), never on
- * the login screen. Canari's ring moved to a new channel (`canari_calls_v2`), and the "override Do
+ * the login screen. Canari's ring moved to a new channel (`canari_calls_v3`), and the "override Do
  * Not Disturb" a user had granted the old one cannot be carried by the app - only the user grants
  * it. Native records that the grant is owed when it deletes the old channel; this asks, with a
  * button to the channel's settings, until the user ANSWERS - the button, or closing the notice. A

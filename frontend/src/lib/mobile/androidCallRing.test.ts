@@ -111,7 +111,7 @@ describe('the Android ring reaches its one sequencer', () => {
   });
 });
 
-describe('canari_calls_v2 inherits canari_calls', () => {
+describe('canari_calls_v3 inherits the superseded calls channel', () => {
   it('reads the old channel BEFORE deleting it, and creates v2 with its importance', () => {
     const ensure = body(application, 'ensureChannels');
     expect(ensure.indexOf('supersededCallsChannel(context, manager)')).toBeLessThan(
@@ -120,11 +120,15 @@ describe('canari_calls_v2 inherits canari_calls', () => {
     expect(ensure).toContain('IncomingRing.inheritedImportance(oldCalls?.importance)');
   });
 
-  it('keeps a sound set to None silent, and carries the lock-screen visibility and the badge', () => {
+  it('hands the old channel to the sound carry: None stays silent, the lock-screen and badge are kept', () => {
     const ensure = body(application, 'ensureChannels');
-    expect(ensure).toContain('if (oldCalls?.silent == true) setSound(null, null)');
-    expect(ensure).toContain('lockscreenVisibility = it.lockscreenVisibility');
-    expect(ensure).toContain('setShowBadge(it.showBadge)');
+    expect(ensure).toContain(
+      'ChannelSoundAndroid.apply(this, context, oldCalls?.channel, ChannelSound.RAW_RING, ringAttrs)'
+    );
+    const android = read('ChannelSoundAndroid.kt');
+    expect(android).toContain('ChannelSound.Carry.SILENT -> channel.setSound(null, null)');
+    expect(android).toContain('channel.lockscreenVisibility = old.lockscreenVisibility');
+    expect(android).toContain('channel.setShowBadge(old.canShowBadge())');
   });
 
   it('logs what it read, and owes the user a Do Not Disturb ask until it is answered', () => {
