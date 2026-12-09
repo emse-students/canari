@@ -5300,6 +5300,7 @@
   "channel_action_poll_close": "Closing the poll",
   "channel_action_pin": "Pinning the message",
   "channel_pin_error": "Could not change the pin",
+  "channel_closed_not_listed": "This channel is no longer available: it was deleted or your access was removed.",
   "chat_salon_attachment_lost": "A file waiting to be sent could not be sent: it is no longer on this device.",
   "chat_salon_attachment_not_kept": "File sending, but it will not resume if you close the app before it ends.",
   "chat_salon_attachment_not_kept_quota": "Not enough space to keep the file: it will not resume if you close the app before it ends.",
