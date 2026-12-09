@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
-import { SEARCH_SECTIONS, type SearchProvider } from '$lib/search/types';
+import { SEARCH_CHIP_SECTIONS, type SearchProvider } from '$lib/search/types';
 import type { UniversalSearchWiring } from '$lib/search/wiring';
 import { readRecentSearches, recordRecentSearch } from '$lib/search/recentSearches';
 
@@ -73,7 +73,7 @@ afterEach(() => {
 });
 
 describe('the search page before anything is typed', () => {
-  it('shows the recent searches, newest first, and a chip per section', () => {
+  it('shows the recent searches, newest first, and the five chips', () => {
     recordRecentSearch('user-a', 'gala');
     recordRecentSearch('user-a', 'bureau');
     const root = render();
@@ -84,7 +84,14 @@ describe('the search page before anything is typed', () => {
     expect(root.querySelector('#search-recents')?.textContent?.trim()).toBe(
       m.search_recent_title()
     );
-    expect(root.querySelectorAll('[data-search-chip]')).toHaveLength(SEARCH_SECTIONS.length);
+    expect(
+      [...root.querySelectorAll('[data-search-chip]')].map((c) =>
+        c.getAttribute('data-search-chip')
+      )
+    ).toEqual([...SEARCH_CHIP_SECTIONS]);
+    expect(root.querySelector('[data-search-chips]')?.children).toHaveLength(
+      SEARCH_CHIP_SECTIONS.length + 1
+    );
   });
 
   it('draws no recent section, and no prose, when nothing was searched', () => {

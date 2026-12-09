@@ -234,7 +234,7 @@ describe('UniversalSearch', () => {
     expect(root.querySelector('[data-search-source="device"]')?.getAttribute('title')).toBe(
       m.search_source_device()
     );
-    expect(root.querySelectorAll('[data-search-chip]')).toHaveLength(10);
+    expect(root.querySelectorAll('[data-search-chip]')).toHaveLength(4);
   });
 
   it('opens a whole section from "Tout afficher", its chip pressed', async () => {
@@ -249,7 +249,7 @@ describe('UniversalSearch', () => {
     expect(root.querySelectorAll('[data-search-hit]')).toHaveLength(8);
   });
 
-  it('draws a post as a row in the overview, and as the feed card in its chip', async () => {
+  it('draws a post as a row in the overview, and as the feed card once opened from "Tout afficher"', async () => {
     const post = {
       id: 'p-1',
       markdown: 'Le gala',
@@ -260,13 +260,16 @@ describe('UniversalSearch', () => {
       publishedAt: '2026-11-20T10:00:00.000Z',
       createdAt: '2026-11-20T10:00:00.000Z',
     } as unknown as PostEntity;
-    const root = render([], [post]);
+    const root = render(
+      [],
+      [post, ...[2, 3, 4, 5].map((n) => ({ ...post, id: `p-${n}` }) as PostEntity)]
+    );
     await type('gala');
     const row = root.querySelector('[data-search-section="posts"] [data-search-hit]');
     expect(row?.getAttribute('href')).toBe('/posts/p-1');
     expect(row?.textContent).toContain('Camille Galand');
     expect(root.querySelector('[data-search-section="posts"] [data-post-card]')).toBeNull();
-    (root.querySelector('[data-search-chip="posts"]') as HTMLElement).click();
+    (root.querySelector('[data-search-show-all="posts"]') as HTMLElement).click();
     await new Promise((r) => setTimeout(r, 0));
     flushSync();
     expect(root.querySelector('[data-search-section="posts"] [data-post-card]')?.textContent).toBe(

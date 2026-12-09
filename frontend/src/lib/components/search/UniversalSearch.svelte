@@ -53,7 +53,12 @@
     recordRecentSearch,
   } from '$lib/search/recentSearches';
   import { currentUserId } from '$lib/stores/user';
-  import { SEARCH_SECTIONS, type SearchSectionId, type SearchSource } from '$lib/search/types';
+  import {
+    SEARCH_CHIP_SECTIONS,
+    SEARCH_SECTIONS,
+    type SearchSectionId,
+    type SearchSource,
+  } from '$lib/search/types';
   import type { PostEntity } from '$lib/posts/api';
   import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 
@@ -365,7 +370,7 @@
           aria-pressed={(search?.focus ?? null) === null}
           onclick={() => scopeTo(null)}>{m.search_chip_all()}</Button
         >
-        {#each SEARCH_SECTIONS as id (id)}
+        {#each SEARCH_CHIP_SECTIONS as id (id)}
           <Button
             size="compact"
             variant={search?.focus === id ? 'primary' : 'secondary'}

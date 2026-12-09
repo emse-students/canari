@@ -71,8 +71,8 @@ Empty until one types, and it shows only what comes from the member
   `ACCOUNT_KEY.recentSearches`, so logout and the account wipe erase it); never sent to the server. A
   search is recorded when it is submitted (Enter, a tapped recent, `?q=`) or a result is opened, not on a
   keystroke. A tap runs it. No recent search = the section is absent, with no prose.
-- **Type shortcuts**: the chip row of the results (`Tout` and one per section: Personnes, Discussions,
-  Communautes, Associations, Posts, Commentaires, Evenements, Salles, Formulaires, Reglages) is drawn
+- **Type shortcuts**: the chip row of the results (FIVE chips, owner 2026-12-09: `Tout`, Personnes, Discussions, Associations,
+  Evenements - `SEARCH_CHIP_SECTIONS`; every other kind is still searched and found under `Tout`) is drawn
   from the start. A tap scopes the search (the existing `setFocus`) and hands over the field; typing then
   asks only that section.
 - **Nothing pushed**: no trend, no popular or suggested content.
@@ -133,7 +133,7 @@ would offer a wrong hit for most short queries. Every typed word must be a subst
   "Tout afficher (N)" button when there are more. A section with no match is not drawn; a section
   that failed says so in its own place (a provider throws, it never answers an empty list for a
   failure) and the others are not affected.
-- **A chip per section**, plus "Tout". A chip shows that section alone, 30 rows at a time
+- **A chip for four sections** (`SEARCH_CHIP_SECTIONS`: people, discussions, associations, events), plus "Tout". A chip shows that section alone, 30 rows at a time
   (`SECTION_PAGE`), with "Afficher plus". "Tout afficher" is the same as tapping that chip.
 - **Inside the Posts chip, "Personne" and "Association" are filters** - the `1.8.2` post filters
   (`PostSearchFilters.svelte`), unchanged: a person or an association alone, each with words, both
