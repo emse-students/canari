@@ -28,6 +28,7 @@ import type {
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import {
   chat_group_remove_member_confirm,
+  chat_mark_all_read_failed,
   chat_system_removed_from_group,
   chat_unopenable_start_again_failed,
   common_delete_button,
@@ -143,6 +144,8 @@ import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalErr
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
+import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
+import { serverTimeSeen } from '$lib/utils/chat/serverClock';
 import { mergeMessagePage } from '$lib/utils/chat/messageMerge';
 import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { nextEchoMessages } from '$lib/utils/chat/salonEcho';
@@ -494,9 +497,21 @@ export function useConversations() {
   }
 
   /** The state every way out of a thread ends: the selection, the drawer, the landing, the salon. */
-  function leaveThread() {
+  function leaveThread(reason: 'back' | 'navigation' = 'back') {
     // Backing out of the thread ends any landing, or the target would be re-selected instantly.
-    endLandingUnlessTarget(null);
+    // A NAVIGATION out of the thread ends it too, EXCEPT while the landing is still EN ROUTE: then
+    // the navigation is the landing's own route request (a tap on a notification while another
+    // conversation is open drains this very overlay in `beforeNavigate`), and ending the landing
+    // there lost the tap - the page arrived on the right tab with nothing selected and nothing
+    // logged (Mi 9T, 2026-12-09). Once the landing has ARRIVED, a navigation is the reader walking
+    // away by hand and releases it, or a later return to the tab would re-open the target.
+    if (reason === 'back' || !notifNav.enRoute) endLandingUnlessTarget(null);
+    else if (notifNav.pending) {
+      Log.d(
+        'conversations',
+        `a navigation closed the thread; the landing for ${notifNav.pending.slice(0, 8)}... stays pending`
+      );
+    }
     selectedContact = null;
     isConversationDrawerOpen = false;
     threadLeftListener?.();
@@ -535,7 +550,7 @@ export function useConversations() {
       // MEASURED ON AN ANDROID HANDSET 2026-09-21: after the tap, the first Back press left the app
       // in the foreground still showing the conversation, and the second exited. Nothing on screen
       // said a press had been consumed at all.
-      leaveThread();
+      leaveThread(reason ?? 'back');
     };
     pushHistoryOverlay(mobileConvoHistoryClose);
   }
@@ -3683,7 +3698,35 @@ export function useConversations() {
 
   // ── Exposed API ───────────────────────────────────────────────────────────
 
+  /**
+   * "Tout marquer comme lu" on the Discussions list: every DM, group and self thread with a badge is
+   * covered LOCALLY (count-only seed) and saved. It sends NO read receipt - the reader cleared a
+   * badge, nobody learns they looked (principle 1; `read-receipt-privacy.md`). A failed save is said.
+   */
+  async function markAllDiscussionsRead(ctx: ConversationContext): Promise<void> {
+    Log.d('READ', 'mark all discussions read: requested');
+    const me = ctx.userId.toLowerCase();
+    const changed = markAllDiscussionsReadLocally(conversations, me, serverTimeSeen(me));
+    // The other tabs of this browser drop the badge too: the selection form of the tab channel (no
+    // mark), which zeroes it only when nothing newer arrived there. No receipt, no network.
+    for (const key of changed) {
+      const row = conversations.get(key);
+      publishConversationRead(
+        key,
+        row?.lastMessageAt ?? 0,
+        undefined,
+        row?.localReadSeed ?? undefined
+      );
+    }
+    await saveClearedRows(
+      changed,
+      (key) => saveConversation(key, ctx),
+      () => showToast(chat_mark_all_read_failed(), 'error')
+    );
+  }
+
   return {
+    markAllDiscussionsRead,
     /** The leader half of a follower tab's gestures - registered by the session (`tabCommitDelegation`). */
     delegatedCommitExecutors,
     /** Reactive SvelteMap of all conversations keyed by conversation name. */

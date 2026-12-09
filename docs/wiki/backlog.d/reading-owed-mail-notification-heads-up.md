@@ -1,6 +1,6 @@
 ## Reading owed - a new school mail pops up on the Mi 9T, the shade does not flicker, the watch notice is a title only (2026-11-30)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
