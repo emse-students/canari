@@ -194,11 +194,13 @@ export const HISTORY_BATCH_MAX_GROUPS = 50;
 export const GROUP_ROSTERS_MAX_GROUPS = 200;
 
 /**
- * MIRRORS `REVOKED_LEAVES_MAX_IDENTITIES` in chat-delivery-service's `members.controller.ts`: the
- * most leaf identities one `POST /api/mls/groups/:groupId/revoked-leaves` carries. Chunked by it,
- * so the limit is never learnt by being refused.
+ * The most leaf identities this client puts in one `POST /api/mls/groups/:groupId/revoked-leaves`.
+ * Chat-delivery-service accepts 1000 (`REVOKED_LEAVES_MAX_IDENTITIES` in `members.controller.ts`), but
+ * the edge WAF refuses a JSON body of more than 1000 leaf values (`jsonLeafBudget.ts`), and the body
+ * is these identities plus its wrapper - so the client chunks lower, below both, and never learns a
+ * limit by being refused.
  */
-export const REVOKED_LEAVES_MAX_IDENTITIES = 1000;
+export const REVOKED_LEAVES_MAX_IDENTITIES = 500;
 
 /** What one {@link MlsDeliveryApi.fetchGroupRosters} read answered. */
 export interface GroupRosterBatch {

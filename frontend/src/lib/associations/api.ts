@@ -1,5 +1,6 @@
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
+import { chunkForLeafBudget } from '$lib/utils/jsonLeafBudget';
 import { Log } from '$lib/utils/Log';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl } from '$lib/utils/apiUrl';
@@ -3486,10 +3487,18 @@ export async function setPosterEntries(
   projectId: string,
   entries: { associationId: string; enabled?: boolean; zoneId?: string | null }[]
 ): Promise<PosterEntry[]> {
-  return request<PosterEntry[]>(
-    `/api/associations/poster/${encodeURIComponent(projectId)}/entries`,
-    { method: 'PUT', body: JSON.stringify({ entries }) }
-  );
+  // Up to 500 entries of three leaves each: over the edge WAF's 1000-leaf wall, so sent in chunks.
+  // Each chunk is its own idempotent write; the answers are the saved rows, concatenated.
+  const saved: PosterEntry[] = [];
+  for (const part of chunkForLeafBudget(entries, 3)) {
+    saved.push(
+      ...(await request<PosterEntry[]>(
+        `/api/associations/poster/${encodeURIComponent(projectId)}/entries`,
+        { method: 'PUT', body: JSON.stringify({ entries: part }) }
+      ))
+    );
+  }
+  return saved;
 }
 
 /** Creates a poster project owned by the caller. Admins / BDE super-admins only. */
@@ -3507,9 +3516,14 @@ export async function updatePosterProject(
   id: string,
   payload: UpdatePosterProjectPayload
 ): Promise<PosterProject> {
+  // The layout travels as TEXT (`layoutText`): a drawn map has thousands of JSON leaves and the edge
+  // WAF refuses a body of over 1000 (`jsonLeafBudget.ts`).
+  const { layout, ...rest } = payload;
   return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(
+      layout === undefined ? rest : { ...rest, layoutText: JSON.stringify(layout) }
+    ),
   });
 }
 
@@ -3535,7 +3549,9 @@ export async function publishPosterProject(
 ): Promise<PosterProject> {
   return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}/publish`, {
     method: 'POST',
-    body: JSON.stringify({ carte: payload, fingerprint }),
+    // The document travels as TEXT: a populated map has thousands of JSON leaves and the edge WAF
+    // refuses a body of over 1000 (`jsonLeafBudget.ts`). The server reads either form.
+    body: JSON.stringify({ carte: JSON.stringify(payload), fingerprint }),
   });
 }
 
@@ -3685,10 +3701,19 @@ export async function addPartnershipCodes(
   cardId: string,
   codes: string[]
 ): Promise<{ added: number; totalCodes: number }> {
-  return request<{ added: number; totalCodes: number }>(
-    `/api/associations/${encodeURIComponent(associationId)}/partnerships/${encodeURIComponent(cardId)}/codes`,
-    { method: 'POST', body: JSON.stringify({ codes }) }
-  );
+  // A pasted stock can hold thousands of codes, one leaf each: sent in chunks under the edge WAF's
+  // 1000-leaf wall (`jsonLeafBudget.ts`). `added` is summed, `totalCodes` is the last answer's.
+  let added = 0;
+  let totalCodes = 0;
+  for (const part of chunkForLeafBudget(codes, 1)) {
+    const answer = await request<{ added: number; totalCodes: number }>(
+      `/api/associations/${encodeURIComponent(associationId)}/partnerships/${encodeURIComponent(cardId)}/codes`,
+      { method: 'POST', body: JSON.stringify({ codes: part }) }
+    );
+    added += answer.added;
+    totalCodes = answer.totalCodes;
+  }
+  return { added, totalCodes };
 }
 
 /** Lists claimed codes for a partnership card with claimant names (requires MANAGE_PARTNERSHIPS). */

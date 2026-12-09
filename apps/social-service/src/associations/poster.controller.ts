@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -22,6 +23,23 @@ import {
 } from './dto/poster.dto';
 import type { CarteCaller } from './poster-scope';
 import { RouteParams } from '../common/route-params';
+
+/**
+ * The layout a client sent as JSON text (`UpdatePosterProjectDto.layoutText`), as an object. Anything
+ * that is not a JSON object is a 400: the service only ever sees what a plain `layout` could be.
+ */
+export function parseLayoutText(text: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new BadRequestException('layoutText is not valid JSON');
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new BadRequestException('layoutText must be a JSON object');
+  }
+  return parsed as Record<string, unknown>;
+}
 
 /** The caller as the carte scope reads it (`poster-scope.ts`). */
 function caller(userId: string, ga: string | undefined): CarteCaller {
@@ -85,6 +103,10 @@ export class PosterController {
     @Headers('x-global-admin') ga: string | undefined,
     @Body() dto: UpdatePosterProjectDto
   ) {
+    if (dto.layoutText !== undefined) {
+      dto.layout = parseLayoutText(dto.layoutText);
+      delete dto.layoutText;
+    }
     return this.service.update(id, dto, caller(userId, ga));
   }
 
