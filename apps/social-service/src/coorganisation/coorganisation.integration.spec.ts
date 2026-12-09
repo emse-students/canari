@@ -29,6 +29,7 @@ import {
 } from '../associations/entities/association-member.entity';
 import { AssociationCalendarEvent } from '../associations/entities/association-calendar-event.entity';
 import { AssociationCalendarEventCoOwner } from '../associations/entities/association-calendar-event-co-owner.entity';
+import { AssociationDocument } from '../associations/entities/association-document.entity';
 import { Form } from '../forms/entities/form.entity';
 import { Submission } from '../forms/entities/submission.entity';
 import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
@@ -157,6 +158,8 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         Form,
         Submission,
         FormSeatHold,
+        // The vault documents an association delete reads, and the erasure anonymises.
+        AssociationDocument,
       ],
       synchronize: false,
       extra: { options: `-c search_path=${schema},public`, application_name: schema },
@@ -208,8 +211,6 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       "associationId" uuid NOT NULL, "iconMediaId" varchar)`);
     await q(`CREATE TABLE partnership_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "associationId" uuid NOT NULL, "iconMediaId" varchar)`);
-    await q(`CREATE TABLE association_documents (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      "associationId" uuid NOT NULL, "mediaId" varchar)`);
     await q(migration('204_media_delete_outbox.sql'));
     for (const [id, name] of [
       [A1, 'Organiser'],
