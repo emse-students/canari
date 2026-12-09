@@ -112,6 +112,7 @@ replay apps/core-service/src/migrations/043_admin_flag_changes.sql CREATE TABLE,
 replay apps/core-service/src/migrations/044_avatar_choices.sql transaction wrapper, SET timeout, CREATE TABLE
 replay apps/core-service/src/migrations/045_platform_config_changes.sql CREATE TABLE, CREATE INDEX
 replay apps/core-service/src/migrations/046_users_people_order_index.sql CREATE INDEX
+replay apps/core-service/src/migrations/047_app_log_submissions.sql CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/003_media_upload_sessions.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS
