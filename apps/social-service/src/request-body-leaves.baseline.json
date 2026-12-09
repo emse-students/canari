@@ -3,7 +3,10 @@
     "SubmitMinesweeperDto.moves": "legacy array of builds before 2026-12-09; removal dated in docs/wiki/legacy-compatibility.md"
   },
   "over": {
-    "CreateSpaceDto": "the creation wizard may send 200 availability lines plus 50 questions; a call that large exceeds 1000 leaves, needs the hours moved onto the PUT of the availability (backlog entry waf-body-ceiling-debts)"
+    "CreateSpaceDto": {
+      "leaves": 1930,
+      "reason": "the creation wizard may send 200 availability lines plus 50 questions; a call that large exceeds 1000 leaves, needs the hours moved onto the PUT of the availability (backlog entry waf-body-ceiling-debts)"
+    }
   },
   "unbounded": [
     "AddPartnershipCodesDto.codes",

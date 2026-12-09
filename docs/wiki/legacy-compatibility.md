@@ -799,8 +799,8 @@ floor refuses them. The column still holds what older builds wrote, until slice 
   log, and no sooner than 2027-02-01. Then delete the `moves` property, the `[LEGACY]` branch, the
   `exemptProperties` entry of the four `request-body-leaves.baseline.json` files, and make `moveLog`
   required.
-- **Measured by.** The `[LEGACY] submit carries the moves array` debug line in the
-  social-service log falls silent.
+- **Measured by.** The `[LEGACY] submit carries the moves array` line, logged at `log` (info) level so
+  production keeps it, falls silent in the social-service log.
 
 ### Removal once `minClientVersion` passes the stable carrying sealed names slice C - a group push title from a `groupName` the push carries (2026-12-06, dated 2027-01-15)
 

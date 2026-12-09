@@ -41,11 +41,14 @@ ceiling is ONE constant, `WAF_BODY_LEAF_LIMIT`, in that file.
   existed the day the guard landed are recorded with the reason, a NEW one fails the build, and an entry
   that is no longer true fails too, so the file only shrinks. `exemptProperties` names a property that is
   deliberately beyond the ceiling and why (today only the legacy `SubmitMinesweeperDto.moves`).
+  An `over` entry records the DTO's worst case TODAY (`{ leaves, reason }`): it may not grow, and a lower
+  real count must be written back. A nested DTO is followed through its `@Type()`, else its
+  `design:type`, so a missing `@Type()` does not hide its leaves.
 - Two controls in the spec prove the walk finds bodies at all and that it measures a hand-built DTO, so
   a guard that silently measures nothing fails.
 
 **Found by the first run.** `SetPosterEntriesDto` (500 entries of three fields, 1500 leaves) is fixed: it
-is capped at `POSTER_ENTRIES_MAX = 330` (990 leaves). `CreateSpaceDto` (up to 1930: 200 availability
+is capped at `POSTER_ENTRIES_MAX = 330` (990 leaves). The carte editor writes in batches of the same number (`posterEntryBatches.ts`, pinned equal by `poster.dto.spec.ts`), so a larger map is several requests, not a 400. `CreateSpaceDto` (up to 1930: 200 availability
 lines plus 50 questions) is baselined as a real debt; the fix is moving the hours onto the availability
 `PUT`. The unbounded and untyped bodies are baselined too and burned down by the backlog entry
 [waf-body-ceiling-debts](../backlog.d/waf-body-ceiling-debts.md).

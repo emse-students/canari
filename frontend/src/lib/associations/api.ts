@@ -21,6 +21,7 @@ import type { PriceMatrix } from '$lib/pricing/priceMatrix';
 import type { InstitutionReach, ReachSpace } from '$lib/posts/institutionReach';
 import type { Campus, Formation } from '$lib/profile/miconnectProfile';
 import { assertWithinRequestBudget } from '$lib/utils/mediaRequestLimits';
+import { posterEntryBatches } from './posterEntryBatches';
 import { downloadSheetMedia, type SheetMediaRef } from '$lib/calendar/monthMedia';
 
 /**
@@ -3486,10 +3487,20 @@ export async function setPosterEntries(
   projectId: string,
   entries: { associationId: string; enabled?: boolean; zoneId?: string | null }[]
 ): Promise<PosterEntry[]> {
-  return request<PosterEntry[]>(
-    `/api/associations/poster/${encodeURIComponent(projectId)}/entries`,
-    { method: 'PUT', body: JSON.stringify({ entries }) }
-  );
+  const batches = posterEntryBatches(entries);
+  Log.d('associations.setPosterEntries', { rows: entries.length, batches: batches.length });
+  const written: PosterEntry[] = [];
+  // Sequential: each batch is its own server transaction, and a refusal stops the rest instead of
+  // writing later rows behind an earlier failed one.
+  for (const batch of batches) {
+    written.push(
+      ...(await request<PosterEntry[]>(
+        `/api/associations/poster/${encodeURIComponent(projectId)}/entries`,
+        { method: 'PUT', body: JSON.stringify({ entries: batch }) }
+      ))
+    );
+  }
+  return written;
 }
 
 /** Creates a poster project owned by the caller. Admins / BDE super-admins only. */

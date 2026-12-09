@@ -37,5 +37,11 @@ for (const app of APPS) {
       process.exit(1);
     }
   }
+  for (const [dto, entry] of Object.entries(baseline.over)) {
+    if (!Number.isInteger(entry?.leaves) || entry.leaves <= 1000) {
+      console.error(`${app}: over.${dto} must record its worst case as "leaves" (> 1000)`);
+      process.exit(1);
+    }
+  }
 }
 console.log(`request-body-leaves: ${APPS.length} identical copies`);

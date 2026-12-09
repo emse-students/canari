@@ -30,13 +30,14 @@ const WAF_BODY_LEAF_LIMIT = 1000;
  * that differs between apps). A RATCHET, not an allowlist to grow: a finding that is not in it fails,
  * and an entry that no longer matches a finding fails too, so the file can only shrink.
  *  - `exemptProperties`: `Class.property` counted as ZERO leaves, with the reason and the removal date;
- *  - `over`: `Dto` -> reason, a DTO known to be able to exceed the limit;
+ *  - `over`: `Dto` -> `{ leaves, reason }`, a DTO known to exceed the limit, with its worst case TODAY:
+ *    the count may not grow, and a lower real count must be written back (the debt only shrinks);
  *  - `unbounded`: `Class.property`, an array with no `@ArrayMaxSize` or an object with no declared shape;
  *  - `untyped`: `Controller.handler`, a body that is no DTO class (checked by hand, or not at all).
  */
 interface Baseline {
   exemptProperties: Record<string, string>;
-  over: Record<string, string>;
+  over: Record<string, { leaves: number; reason: string }>;
   unbounded: string[];
   untyped: string[];
 }
@@ -108,9 +109,20 @@ const validationsOf = (cls: Function): Validation[] =>
     false
   ) as unknown as Validation[];
 
+/** What `design:type` says for a property that is no class worth walking into. */
+const OPAQUE_DESIGN_TYPES = new Set<unknown>([Object, Array, Function, Symbol, BigInt, Promise]);
+
+/**
+ * The class a property nests: its `@Type()` when there is one, else its `design:type`. A nested DTO
+ * with `@ValidateNested()` and no `@Type()` is still validated as that class by the pipe's metadata,
+ * and must not be counted as one leaf (an array's `design:type` is `Array`, which names no element).
+ */
 const nestedTypeOf = (cls: Function, property: string): Function | undefined => {
   const meta = defaultMetadataStorage.findTypeMetadata(cls, property);
-  return meta ? (meta.typeFunction() as Function) : undefined;
+  if (meta) return meta.typeFunction() as Function;
+  const design = Reflect.getMetadata('design:type', cls.prototype, property) as unknown;
+  if (typeof design !== 'function' || OPAQUE_DESIGN_TYPES.has(design)) return undefined;
+  return design as Function;
 };
 
 /** Every property a class declares to the validator or to the transformer. */
@@ -241,9 +253,52 @@ describe('request bodies stay under the WAF argument ceiling', () => {
     expect(worstCase(Unbounded).unknown.join()).toContain('no @ArrayMaxSize');
   });
 
+  it('control: a nested DTO with no @Type() is measured through design:type, not as one leaf', () => {
+    class Inner {
+      a!: number;
+      b!: number;
+      c!: number;
+    }
+    IsInt()(Inner.prototype, 'a');
+    IsInt()(Inner.prototype, 'b');
+    IsInt()(Inner.prototype, 'c');
+
+    class Outer {
+      inner!: Inner;
+    }
+    ValidateNested()(Outer.prototype, 'inner');
+    Reflect.defineMetadata('design:type', Inner, Outer.prototype, 'inner');
+    expect(worstCase(Outer).leaves).toBe(3);
+
+    class Dated {
+      at!: Date;
+    }
+    ValidateNested()(Dated.prototype, 'at');
+    Reflect.defineMetadata('design:type', Date, Dated.prototype, 'at');
+    expect(worstCase(Dated).leaves).toBe(1);
+  });
+
+  it('control: an `over` debt that grows or shrinks is flagged, only an equal count passes', () => {
+    expect(overDrift(1930, 1930)).toBeNull();
+    expect(overDrift(2000, 1930)).toContain('grew');
+    expect(overDrift(1500, 1930)).toContain('lower');
+  });
+
+  /** A baselined `over` debt may neither grow (a regression) nor linger above its real count. */
+  function overDrift(found: number, recorded: number): string | null {
+    if (found > recorded) return `grew from ${recorded} to ${found} leaves`;
+    if (found < recorded)
+      return `shrank to ${found} leaves: lower the recorded count from ${recorded}`;
+    return null;
+  }
+
+  /** The worst case of each over-limit DTO of the last `findings()` run, by DTO name. */
+  const overFound = new Map<string, number>();
+
   /** Every problem of every body, keyed so the same DTO used by two handlers is one finding. */
   function findings(): Map<string, string> {
     const out = new Map<string, string>();
+    overFound.clear();
     for (const { where, type } of bodies) {
       const handler = where.split('(')[0];
       if (where.includes('(')) continue; // @Body('field'): one named value, not a shape
@@ -260,6 +315,7 @@ describe('request bodies stay under the WAF argument ceiling', () => {
         out.set(`unbounded:${name}`, `${where} (${type.name}): ${u}`);
       }
       if (w.leaves > WAF_BODY_LEAF_LIMIT) {
+        overFound.set(type.name, Math.max(w.leaves, overFound.get(type.name) ?? 0));
         out.set(
           `over:${type.name}`,
           `${where}: up to ${w.leaves} JSON leaves, over ${WAF_BODY_LEAF_LIMIT} - ${w.detail}`
@@ -278,6 +334,19 @@ describe('request bodies stay under the WAF argument ceiling', () => {
   it('every body is a DTO whose worst case is bounded and within the limit, or a recorded debt', () => {
     const fresh = [...findings()].filter(([key]) => !baselined(key)).map(([, msg]) => msg);
     expect(fresh).toEqual([]);
+  });
+
+  it('a recorded over-limit DTO keeps exactly its recorded worst case', () => {
+    findings();
+    const drift = Object.entries(BASELINE.over)
+      .map(([name]) => [name, overFound.get(name)] as const)
+      .filter(([, found]) => found !== undefined)
+      .map(
+        ([name, found]) => [name, overDrift(found as number, BASELINE.over[name].leaves)] as const
+      )
+      .filter(([, d]) => d !== null)
+      .map(([name, d]) => `${name} ${d}`);
+    expect(drift).toEqual([]);
   });
 
   it('the recorded debts are all still real, so the baseline only shrinks', () => {

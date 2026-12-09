@@ -55,6 +55,6 @@ export function movesOfSubmit(dto: SubmitMinesweeperDto): TimedMove[] {
     throw new BadRequestException('Send exactly one of moveLog or moves');
   }
   if (hasLog) return decodeMoveLog(dto.moveLog as string);
-  logger.debug(`[LEGACY] submit carries the moves array (${dto.moves?.length ?? 0})`);
+  logger.log(`[LEGACY] submit carries the moves array (${dto.moves?.length ?? 0})`);
   return dto.moves as TimedMove[];
 }
