@@ -186,16 +186,6 @@ export function isFullScreenPlace(pathname: string): boolean {
   );
 }
 
-/**
- * Whether the phone's Canari app header is NOT drawn on this path because the screen carries its
- * own top bar. The Mail tab is the case: its folder title IS the page header (menu, folder name,
- * search, as Gmail draws it), and the brand bar above it made two stacked headers (owner,
- * 2026-12-08). Chat does the same while a conversation is open. The tab bar stays.
- */
-export function hidesPhoneHeader(pathname: string): boolean {
-  return pathname === '/mail' || pathname.startsWith('/mail/');
-}
-
 /** Returns the active place ID for the given pathname, or null if no place matches. */
 export function resolveActivePlaceId(pathname: string): string | null {
   const exact = APP_PLACES.find(
