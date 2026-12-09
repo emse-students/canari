@@ -16,6 +16,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { BanMinesweeperUserDto } from './dto/ban-minesweeper-user.dto';
 import { StartMinesweeperDto } from './dto/start-minesweeper.dto';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
+import { unpackMoves } from './movePacking';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
 
@@ -53,6 +54,11 @@ export class MinesweeperController {
     @Param('id') challengeId: string,
     @Body() dto: SubmitMinesweeperDto
   ) {
+    if (dto.packedMoves !== undefined) {
+      const moves = unpackMoves(dto.packedMoves);
+      if (!moves) throw new BadRequestException('packedMoves is not a valid move log');
+      dto.moves = moves;
+    }
     return this.minesweeperService.submit(userId, challengeId, dto);
   }
 
