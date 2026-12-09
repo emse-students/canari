@@ -43,6 +43,15 @@
 export const PACE_LIMIT_MOVES = 12;
 const PACE_WINDOW_MS = 1000;
 
+/**
+ * SUSTAINED PACE (owner, 2026-12-09: a 93 s game of 899 moves, 9.7 a second held for a minute and a half). More
+ * than {@link SUSTAINED_LIMIT_MOVES} moves inside {@link SUSTAINED_WINDOW_MS} is no hand: the fastest 30 s of
+ * 448 ranked wins held 115 moves (3.8 a second) and the fastest whole game 2.6 a second, so 5 a second sits
+ * well clear of them. The one-second rule above cannot see a program that stays just under its limit.
+ */
+export const SUSTAINED_LIMIT_MOVES = 150;
+const SUSTAINED_WINDOW_MS = 30_000;
+
 /** Two moves closer in time than this are one gesture's reach; farther in space than {@link LEAP_CELLS}, a leap. */
 const LEAP_GAP_MS = 100;
 const LEAP_CELLS = 15;
@@ -83,6 +92,14 @@ export interface WatchedBoard {
 export function paceFault(times: readonly number[]): boolean {
   for (let i = 0; i + PACE_LIMIT_MOVES < times.length; i++) {
     if (times[i + PACE_LIMIT_MOVES] - times[i] < PACE_WINDOW_MS) return true;
+  }
+  return false;
+}
+
+/** Whether the moves, in order, ever put {@link SUSTAINED_LIMIT_MOVES} + 1 inside {@link SUSTAINED_WINDOW_MS}. */
+export function sustainedPaceFault(times: readonly number[]): boolean {
+  for (let i = 0; i + SUSTAINED_LIMIT_MOVES < times.length; i++) {
+    if (times[i + SUSTAINED_LIMIT_MOVES] - times[i] < SUSTAINED_WINDOW_MS) return true;
   }
   return false;
 }
@@ -497,6 +514,9 @@ export interface CheatWatch {
   /** The timestamps of the last {@link PACE_LIMIT_MOVES} + 1 moves. */
   recent: number[];
   paceBreach: boolean;
+  /** The timestamps of the last {@link SUSTAINED_LIMIT_MOVES} + 1 moves, and whether they fit inside the window. */
+  recentLong: number[];
+  sustainedBreach: boolean;
   /** The last move seen, and how many leaps (`isLeap`) the game has made so far. */
   last: PlacedMove | null;
   leaps: number;
@@ -506,6 +526,8 @@ export interface CheatWatch {
   /** Natural log of the probability that an honest player survived every guess seen: 0 is no doubt. */
   logOdds: number;
   guesses: number;
+  /** The times of the last {@link SUSTAINED_LIMIT_MOVES} + 1 moves, for the sustained pace. */
+  recentLong: number[];
   /** The analysis of the position the last reveal was made in, kept while no cell opens. */
   seen: { opened: number; analysis: Analysis } | null;
 }
@@ -514,6 +536,8 @@ export function createCheatWatch(): CheatWatch {
   return {
     recent: [],
     paceBreach: false,
+    recentLong: [],
+    sustainedBreach: false,
     last: null,
     leaps: 0,
     gapSeries: createGapSeries(),
@@ -538,6 +562,14 @@ export function watchMove(watch: CheatWatch, t: number, x: number, y: number): v
   ) {
     watch.paceBreach = true;
   }
+  watch.recentLong.push(t);
+  if (watch.recentLong.length > SUSTAINED_LIMIT_MOVES + 1) watch.recentLong.shift();
+  if (
+    watch.recentLong.length === SUSTAINED_LIMIT_MOVES + 1 &&
+    watch.recentLong[SUSTAINED_LIMIT_MOVES] - watch.recentLong[0] < SUSTAINED_WINDOW_MS
+  ) {
+    watch.sustainedBreach = true;
+  }
 }
 
 /**
@@ -559,8 +591,9 @@ export function watchReveal(watch: CheatWatch, board: WatchedBoard, index: numbe
 /** Why the game is judged a cheat, or null when it is not. */
 export function cheatVerdict(
   watch: CheatWatch
-): 'pace' | 'leaps' | 'regular' | 'periodic' | 'odds' | null {
+): 'pace' | 'sustained' | 'leaps' | 'regular' | 'periodic' | 'odds' | null {
   if (watch.paceBreach) return 'pace';
+  if (watch.sustainedBreach) return 'sustained';
   if (watch.leaps >= LEAP_LIMIT) return 'leaps';
   if (watch.rhythm) return watch.rhythm;
   return watch.logOdds < LOG_ODDS_FLOOR ? 'odds' : null;

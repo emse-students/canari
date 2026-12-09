@@ -26,11 +26,13 @@ import {
   leapFault,
   paceFault,
   rhythmFault,
+  sustainedPaceFault,
   watchReveal,
 } from './cheat';
 import {
   implausiblePace,
   travelRho,
+  gapTailShare,
   timingsFault,
   witnessedStart,
   type TimedMove,
@@ -367,13 +369,16 @@ export class MinesweeperService {
     // the board from the console. Checked before the replay, which is the expensive part, and refused
     // whatever the board says.
     const rhythm = rhythmFault(dto.moves);
-    const handFault = paceFault(dto.moves.map((m) => m.t))
+    const times = dto.moves.map((m) => m.t);
+    const handFault = paceFault(times)
       ? 'impossible_pace'
-      : leapFault(dto.moves)
-        ? 'impossible_leaps'
-        : rhythm
-          ? `impossible_${rhythm}`
-          : null;
+      : sustainedPaceFault(times)
+        ? 'impossible_sustained_pace'
+        : leapFault(dto.moves)
+          ? 'impossible_leaps'
+          : rhythm
+            ? `impossible_${rhythm}`
+            : null;
     if (handFault) {
       await this.rejectChallenge(challenge, userId);
       this.logger.warn(
@@ -474,6 +479,7 @@ export class MinesweeperService {
       honestOdds: Math.exp(watch.logOdds),
       domTampered: dto.domTampered ?? null,
       travelRho: travelRho(dto.moves),
+      gapTail: gapTailShare(dto.moves),
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -634,6 +640,7 @@ export class MinesweeperService {
       honestOdds: number | null;
       domTampered: boolean | null;
       travelRho: number | null;
+      gapTail: number | null;
     }> = await this.scores.query(
       `
       SELECT DISTINCT ON (s."userId")
@@ -645,7 +652,8 @@ export class MinesweeperService {
         s.witnessed AS witnessed,
         s."honestOdds" AS "honestOdds",
         s."domTampered" AS "domTampered",
-        s."travelRho" AS "travelRho"
+        s."travelRho" AS "travelRho",
+        s."gapTail" AS "gapTail"
       FROM minesweeper_scores s
       WHERE NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
         AND ${sameSideAsSql(viewerId, 's."userId"')}
@@ -684,6 +692,7 @@ export class MinesweeperService {
         honestOdds: r.honestOdds ?? null,
         domTampered: r.domTampered ?? null,
         travelRho: r.travelRho ?? null,
+        gapTail: r.gapTail ?? null,
         rejections: refused.get(r.userId) ?? 0,
       });
 
