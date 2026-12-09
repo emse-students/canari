@@ -2455,6 +2455,24 @@ describe('useChannelWorkspaces - a live removal is noted for the pages in hand',
   });
 });
 
+describe('useChannelWorkspaces - a deleted message is never the salon preview', () => {
+  it('clears the salon last-message id when that very row is removed live', () => {
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    ctx.conversations.set('channel_c1', {
+      id: 'channel_c1',
+      messages: [],
+      serverLastMessageId: 'row-last',
+    } as never);
+
+    store.handleChannelMessageDeleted({ channelId: 'c1', messageId: 'row-other' }, ctx);
+    expect(ctx.conversations.get('channel_c1')?.serverLastMessageId).toBe('row-last');
+
+    store.handleChannelMessageDeleted({ channelId: 'c1', messageId: 'row-last' }, ctx);
+    expect(ctx.conversations.get('channel_c1')?.serverLastMessageId).toBeUndefined();
+  });
+});
+
 describe('useChannelWorkspaces - the key-group version a load hands each pass', () => {
   // The version is what a converged pass is recorded against (`keyGroupConvergence.ts`), so it must
   // be read BEFORE the pass reads anything, and the checks that guard the pass - the session, a

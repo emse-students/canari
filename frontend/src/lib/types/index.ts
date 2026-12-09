@@ -366,6 +366,13 @@ export interface Conversation {
    */
   serverLastMessageAt?: number;
   /**
+   * SALONS ONLY, in memory only: the id of the salon's newest visible row, as the server's
+   * unread-counts answer last said (`lastId`). It is the PROOF a stored copy's row is the salon's
+   * current last message (`storedSalonPreview.ts`): cleared the moment that row is removed live
+   * (`markChannelMessageDeleted`), so a deleted message is never a preview.
+   */
+  serverLastMessageId?: string;
+  /**
    * Whether a real message was ever held, restored from `ConversationMeta.hasRealMessage`: the tier of
    * a stub whose messages are not loaded yet (`conversationHasActivity`). Absent: not stated.
    */

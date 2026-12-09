@@ -50,6 +50,7 @@ import { createLoadGenerations } from '$lib/utils/chat/loadGenerations';
 import { whenSalonEntryDecided } from '$lib/utils/graine/salonSendGate';
 import { salonKeysNow } from '$lib/utils/graine/salonReadGate';
 import { watchSalonRemovals } from '$lib/utils/chat/salonRemovals';
+import { readStoredSalonPage } from '$lib/utils/chat/storedSalonPage';
 import type { ChannelPollMeta } from '$lib/services/ChannelService';
 import { applyChannelReactionFrame } from '$lib/stores/reactionStore.svelte';
 import { takeOwedLiveDecision } from '$lib/utils/chat/owedLiveFrames';
@@ -147,7 +148,11 @@ import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { nextEchoMessages } from '$lib/utils/chat/salonEcho';
 import { clearUnsentSalonTexts } from '$lib/utils/chat/salonUnsent';
 import { conversationBeingRead } from '$lib/utils/chat/arrivalRuntime';
-import { noteSalonOpened, reconcileSalonUnreadFromServer } from '$lib/utils/chat/salonUnread';
+import {
+  noteSalonOpened,
+  reconcileSalonUnreadFromServer,
+  withdrawAllSalonLastMessageProofs,
+} from '$lib/utils/chat/salonUnread';
 import {
   flushSalonReadMarks,
   forgetDmReadMark,
@@ -274,6 +279,11 @@ export function useConversations() {
   // instead of resurrecting stale rows from their own snapshot. Reset at sign-out
   // (`invalidateRestores`), when the map is cleared.
   let conversationsRestored = $state(false);
+  // True once THIS session's restore SUCCEEDED, replay included: every row's `unreadCount` is then
+  // the derived one (`publishBootCount`), not the 0 a restored row starts at. Set false when a pass
+  // begins (its rows restart at 0) and at sign-out. The seen-dot baseline reads it: a total
+  // observed before it is "not counted yet", never "everything was read".
+  let unreadCountsPublished = $state(false);
   /**
    * How many startup/resume passes that can still ADD a conversation are running.
    *
@@ -440,7 +450,13 @@ export function useConversations() {
    */
   async function noteLiveStreamTransition(connected: boolean, ctx: ConversationContext) {
     invalidateChannelHistoryCache();
-    if (!connected) return;
+    if (!connected) {
+      // A delete or an edit made while the stream is down reaches this device by no path, and a
+      // stored copy would stay drawn over it: nothing is proven again until the answer that follows
+      // the return (below). Deterministic, no timer.
+      withdrawAllSalonLastMessageProofs(conversations);
+      return;
+    }
     // WHAT ARRIVED WHILE THE SOCKET WAS DOWN reached no salon row and so raised no badge. The server
     // counted it against the reader's marks; ask before anything else, for every salon.
     const { channelService } = await import('$lib/services/ChannelService');
@@ -938,19 +954,15 @@ export function useConversations() {
       Log.d('CHANNEL', `${salonTag} stored page not drawn - rows already on screen`);
       return;
     }
-    let stored: Awaited<ReturnType<NonNullable<ConversationContext['storage']>['getMessagesPage']>>;
-    try {
-      stored = await ctx.storage.getMessagesPage(
-        channelConversationId,
-        ctx.deviceKeyB64,
-        INITIAL_MESSAGES_PAGE
-      );
-    } catch (e) {
-      ctx.log(
-        `[CHANNEL] stored page of ${salonTag} not read - the server page draws it: ${String(e)}`
-      );
-      return;
-    }
+    const stored = await readStoredSalonPage({
+      storage: ctx.storage,
+      salonId: channelConversationId,
+      deviceKeyB64: ctx.deviceKeyB64,
+      limit: INITIAL_MESSAGES_PAGE,
+      log: ctx.log,
+    });
+    // A store that cannot be read costs the early draw (said by the helper): the server page draws.
+    if (!stored) return;
     // An empty stored page is every first open of a salon: nothing to draw is no event, and the
     // server page that follows is what draws (and logs) the salon.
     if (stored.length === 0) return;
@@ -1726,6 +1738,7 @@ export function useConversations() {
     // session's to set, and a reader asking before then (the share-sheet suggestions, a deep-link
     // landing) must wait for that session's restore rather than trust the one that left.
     conversationsRestored = false;
+    unreadCountsPublished = false;
     Log.i(
       'RESTORE',
       `generation ${retired.id} retired (running=${retired.running !== null}, queued asks=${retired.queuedAsks})`
@@ -1801,6 +1814,8 @@ export function useConversations() {
     // The restore supersedes any local preview: from here the map is the session's.
     landingPreviewKey = null;
     landingPreviewOwner = null;
+    // The rows are rebuilt at 0 below: their counts are not the real ones until the pass says so.
+    unreadCountsPublished = false;
     // THE CLIENT THIS PASS RESTORED INTO, named once: asking `ensureMls()` again at the end would
     // CREATE a client if a sign-out retired this one meanwhile.
     let mlsService: IMlsService | null = null;
@@ -1829,6 +1844,8 @@ export function useConversations() {
       // the client it would wake belongs to the account that left.
       if (!gen.retired) {
         conversationsRestored = true;
+        // Only a pass that ran to its end published every count; a failed one left rows at 0.
+        unreadCountsPublished = restored;
         // A frame that reached the handler while this map was still empty was left in the server
         // queue rather than dropped. The restore finishing is what makes it readable, so it is the
         // trigger to ask again - there is no timer waiting to notice.
@@ -3674,6 +3691,14 @@ export function useConversations() {
     /** True once the initial IndexedDB restore finished; the map is then authoritative. */
     get conversationsRestored() {
       return conversationsRestored;
+    },
+    /**
+     * True once this session's restore ran to its end and published every row's real unread count
+     * (stored page and replay). Before it a 0 means "not counted yet"; the tab's seen baseline waits
+     * on it (`navigation/placeBadge`).
+     */
+    get unreadCountsPublished() {
+      return unreadCountsPublished;
     },
     /**
      * True once every pass that can add a conversation has finished - the restore AND the FCM

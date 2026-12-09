@@ -10,6 +10,7 @@ import {
   communityUnreadUpTo,
   noteUncountedSalonArrival,
   reconcileSalonUnreadFromServer,
+  withdrawSalonLastMessageProof,
 } from '$lib/utils/chat/salonUnread';
 import { flushSalonReadMarks } from '$lib/utils/chat/salonReadMarkQueue';
 import { ChannelApiError, ChannelService } from '$lib/services/ChannelService';
@@ -2411,8 +2412,15 @@ export function useChannelWorkspaces() {
     ctx: WorkspacePurgeContext
   ) {
     noteSalonRowRemoved(messageId);
-    const convo = ctx.conversations.get(channelConversationId);
+    let convo = ctx.conversations.get(channelConversationId);
     if (!convo) return;
+    // A DELETED MESSAGE IS NEVER A PREVIEW: the home card draws a stored row only while its id is the
+    // salon's proven last one, and the removed row is that no more.
+    if (
+      withdrawSalonLastMessageProof(ctx.conversations, channelConversationId, messageId, 'removed')
+    ) {
+      convo = ctx.conversations.get(channelConversationId) ?? convo;
+    }
     const idx = convo.messages.findIndex((msg) => msg.id === messageId);
     if (idx === -1) return;
     const messages = [...convo.messages];
@@ -2472,6 +2480,9 @@ export function useChannelWorkspaces() {
     ctx: ChannelWorkspaceContext
   ) {
     const userId = currentUserId();
+    // An edited message is no longer what a stored copy holds: the home card must not draw it. First,
+    // before the conversation is read, so the write below carries the withdrawal.
+    withdrawSalonLastMessageProof(ctx.conversations, channelConversationId, messageId, 'edited');
     const convo = ctx.conversations.get(channelConversationId);
     const target = convo?.messages.find((msg) => msg.id === messageId);
     if (

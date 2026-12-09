@@ -78,7 +78,8 @@
     communityAvatar?: { id: string; imageMediaId: string | null; name: string };
     /**
      * What the row says when no message is loaded, in place of the "E2E channel established" line
-     * (true of a conversation, and a claim a salon row has no business making). Absent keeps it.
+     * (true of a conversation, and a claim a salon row has no business making). Absent keeps it;
+     * an empty string leaves the line empty.
      */
     previewFallback?: string;
     /** Callback fired when the user clicks the tile. */

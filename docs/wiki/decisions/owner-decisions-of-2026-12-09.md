@@ -50,8 +50,16 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
    homogeneity with the other tabs). *"L'en-tete commun oui, mais le titre 'Boite de reception' en
    enorme va devoir retrecir et changer du coup. Prends exemple sur les autres onglets, on veut
    quelque chose qui ne jure pas avec le reste."* `hidesPhoneHeader` is gone; the list title takes
-   the page-title step (`text-xl font-bold`, the other pages' `h1`), not the display face at 28 px.
+   the section-title style of Discussions and Communautes (`text-base font-bold`, truncating), on
+   phone and desktop, not the display face at 28 px.
    Same item, the desktop layout: *"L'espace entre les sections de l'onglet mail n'est pas le meme
    partout : il doit etre le meme que partout dans l'app."* The folder and list cards, both
    `.sidebar-panel`, were 0.375rem apart where every other pair is 0.75rem; `.sidebar-panel +
    .sidebar-panel` now carries the missing half (`mailPanelGutters.test.ts`).
+9. **Owner's graphic precisions, 2026-12-09.** (a) The glass name pill (avatar and name) HUGS ITS
+   CONTENT, never stretched across the free width (*"on etire pas tout du long, ce n'est vraiment
+   pas beau"*); it grows only up to the space between back and menu, then the full name ends with an
+   ellipsis; DMs and groups alike. (b) The Mail folder title under the common header has the SAME
+   section-title style, size and placement as the other tabs, no big title. (c) The Mail desktop
+   columns stay SEPARATE CARDS with the same gap between all columns and the same top and bottom
+   insets as Discussions and Communautes.
