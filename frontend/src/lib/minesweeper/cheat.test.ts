@@ -9,7 +9,9 @@ import {
   leapFault,
   paceFault,
   REGULAR_WINDOW,
+  SUSTAINED_LIMIT_MOVES,
   rhythmFault,
+  sustainedPaceFault,
   watchMove,
   watchReveal,
 } from './cheat';
@@ -36,6 +38,30 @@ describe('the pace test', () => {
 
   it('has nothing to say about a short game', () => {
     expect(paceFault([0, 1, 2, 3])).toBe(false);
+  });
+});
+
+describe('the sustained pace test (owner, 2026-12-09: 899 moves in 93 s)', () => {
+  const evenlyEvery = (n: number, gap: number) => Array.from({ length: n }, (_, i) => i * gap);
+
+  it('refuses more than 150 moves in 30 s, a rate no one held in 448 ranked wins', () => {
+    expect(sustainedPaceFault(evenlyEvery(SUSTAINED_LIMIT_MOVES + 1, 190))).toBe(true);
+    expect(sustainedPaceFault(evenlyEvery(900, 103))).toBe(true);
+  });
+
+  it('lets 150 moves in 30 s through, and the fastest hand measured (3.8 a second)', () => {
+    expect(sustainedPaceFault(evenlyEvery(SUSTAINED_LIMIT_MOVES + 1, 200))).toBe(false);
+    expect(sustainedPaceFault(evenlyEvery(900, 262))).toBe(false);
+  });
+
+  it('has nothing to say of a game shorter than the limit', () => {
+    expect(sustainedPaceFault(evenlyEvery(100, 20))).toBe(false);
+  });
+
+  it('turns the live verdict to "sustained" while the one-second pace stays quiet', () => {
+    const watch = createCheatWatch();
+    for (let i = 0; i <= SUSTAINED_LIMIT_MOVES; i++) watchMove(watch, i * 150, 0, 0);
+    expect(cheatVerdict(watch)).toBe('sustained');
   });
 });
 

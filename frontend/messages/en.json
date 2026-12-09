@@ -4065,6 +4065,7 @@
   "minesweeper_review_unwitnessed": "start not seen by the server",
   "minesweeper_review_low_odds": "unlikely run of moves",
   "minesweeper_review_no_travel_time": "move times do not follow the distance",
+  "minesweeper_review_no_long_pauses": "no long pause between the moves",
   "minesweeper_review_dom_tampered": "the board was drawn on by something else",
   "minesweeper_review_repeated_rejections": "submits refused again and again",
   "minesweeper_admin_remove_score": "Remove this score",

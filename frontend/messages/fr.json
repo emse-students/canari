@@ -4093,6 +4093,7 @@
   "minesweeper_review_unwitnessed": "départ non vu par le serveur",
   "minesweeper_review_low_odds": "enchaînement de coups improbable",
   "minesweeper_review_no_travel_time": "temps des coups indépendants de la distance",
+  "minesweeper_review_no_long_pauses": "aucune longue pause entre les coups",
   "minesweeper_review_dom_tampered": "plateau modifié par autre chose que le jeu",
   "minesweeper_review_repeated_rejections": "soumissions refusées à répétition",
   "minesweeper_admin_remove_score": "Retirer ce score",
