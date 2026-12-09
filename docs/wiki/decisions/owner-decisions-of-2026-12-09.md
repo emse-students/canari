@@ -53,12 +53,13 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     inactive worktrees; clean the scratch directory; stop the processes the session started, never
     another session's. In [CLAUDE.md](../../../CLAUDE.md) and
     [durable-rules](../durable-rules.md#release-and-ci---cicd).
-11. **The desktop rail is the phone's places plus Notifications and Agenda, and "Tableau de bord"
+11. **THE IN-APP "QUOI DE NEUF" IS AT MOST THREE ONE-LINE ITEMS** (owner: *"texte trop long, il faut mettre des limites, la c'est incomprehensible (plein de choses anecdotiques/techniques, pas de nouvelle fonctionnalite)"*). Each item is an icon and one sentence (60 characters at most, French and English), only what a member can SEE or DO that is new: no fix, nothing technical, no settings tweak. A version with no real novelty shows NO what's-new (`NO_NEWS_FOR` in `guides/index.ts` names it). `store/whats-new.txt` may be more detailed (visible fixes), and is no longer required to equal the in-app text; it stays short and plain. Mechanism: [guided-help](../frontend/guided-help.md#whats-new-in-1100). Principle 3 (attention is not for sale): a long notice is noise.
+12. **The desktop rail is the phone's places plus Notifications and Agenda, and "Tableau de bord"
    becomes "Menu".** Rail order: Feed, Communities, Chats, Mail (gated as today), Notifications,
    Agenda, Menu; Settings stays pinned at the bottom; Forms, Bookings and Shop leave the rail and live
    in the Menu. Expressed by a `desktopNav` flag in the one places registry. The label is "Menu" in
    French and English everywhere user-visible; the route stays `/dashboard`.
-12. **The Menu page is a grid of icons in two headed groups.** "Vie du campus" (Agenda, Associations,
+13. **The Menu page is a grid of icons in two headed groups.** "Vie du campus" (Agenda, Associations,
    Lists, Institutions, Directory) and "Services" (Shop, Forms, Bookings, Games), as Facebook's Menu.
    Notifications leaves it (it is the bell). Identity, managed groups, administration, documents and the
    account group keep their rows and gating (the managed rows stay rows: they carry names). Mechanism:
