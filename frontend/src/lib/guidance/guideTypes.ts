@@ -41,6 +41,15 @@ export type GuideGesture = 'swipe-right';
  */
 export type ByLayout<T> = T | { readonly byLayout: (layout: GuideLayout) => T };
 
+/** One line of a version's news: an icon and ONE short sentence (a Paraglide message). */
+export interface GuideNewsItem {
+  readonly icon: Component<{ size?: number }>;
+  readonly text: () => string;
+}
+
+/** The most items a version's news may list (owner, 2026-12-09). */
+export const NEWS_MAX_ITEMS = 3;
+
 export interface GuideStep {
   /** Stable within the help: the logs name it, the tests address it. */
   readonly id: string;
@@ -52,8 +61,13 @@ export interface GuideStep {
   readonly anchor: ByLayout<string | null>;
   /** The bubble's heading - a Paraglide message, called at render time. */
   readonly title: ByLayout<() => string>;
-  /** The bubble's text - a Paraglide message, called at render time. */
-  readonly body: ByLayout<() => string>;
+  /** The bubble's text - a Paraglide message, called at render time. Absent on a news step. */
+  readonly body?: ByLayout<() => string>;
+  /**
+   * A "what's new" step's content: at most `NEWS_MAX_ITEMS` one-line items (icon + sentence), drawn
+   * as a compact list in place of `body` (guides/whatsNew.test.ts pins the count and the length).
+   */
+  readonly items?: readonly GuideNewsItem[];
   /** Default `auto`. By layout when a control sits in a rail on one layout and a bar on another. */
   readonly placement?: ByLayout<GuidePlacement>;
   /**
