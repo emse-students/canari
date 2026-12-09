@@ -215,7 +215,7 @@ stub_checks() { # <dir>: every check the push plans for this fixture, as a stub,
   mkdir -p "$dir/.github/scripts/tests"
   local stub="import { existsSync } from 'node:fs';
 if (existsSync('FAIL_ME')) { console.log('stub: FAIL_ME is present'); process.exit(1); }"
-  for name in wiki-links docs-merge-artefacts backlog-plan backlog-fragments backlog-closed claude-md-cap \
+  for name in wiki-links docs-merge-artefacts backlog-plan backlog-fragments decisions-one-file-each backlog-closed claude-md-cap \
     docs-private-guard executable-bit pipefail-early-reader migration-numbers image-scan-allowlist \
     control-characters no-nul-in-source line-endings; do
     printf '%s\n' "$stub" >"$dir/.github/scripts/tests/$name.test.mjs"
