@@ -304,14 +304,14 @@ const GROUP_ORDER: readonly DashboardGroupKey[] = [
   'account',
 ];
 
+/** Groups drawn as a grid of icon tiles (the rest are lists of rows). */
+const GRID_GROUPS: readonly DashboardGroupKey[] = ['campus', 'services'];
+
 /**
  * Groups drawn with no visible heading: the identity row stands alone, and the admin and review
  * groups' one row already says what the heading would, so a heading would repeat it. The label
  * still names the list for assistive technology.
  */
-/** Groups drawn as a grid of icon tiles (the rest are lists of rows). */
-const GRID_GROUPS: readonly DashboardGroupKey[] = ['campus', 'services'];
-
 const HEADINGLESS: readonly DashboardGroupKey[] = ['identity', 'admin', 'review'];
 
 /** One group as the page draws it. */

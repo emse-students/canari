@@ -8,8 +8,12 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 vi.mock('$lib/stores/postNotifStore.svelte', () => ({
   postNotifStore: { unread: 0, load: vi.fn(async () => {}) },
 }));
-vi.mock('$lib/utils/backgroundPausableInterval', () => ({
-  createPausableInterval: () => () => {},
+const poll = vi.hoisted(() => ({ acquire: vi.fn(), release: vi.fn() }));
+vi.mock('$lib/notifications/unreadPoll', () => ({
+  acquireUnreadPoll: () => {
+    poll.acquire();
+    return poll.release;
+  },
 }));
 
 import { mount, unmount, flushSync } from 'svelte';
@@ -23,6 +27,18 @@ afterEach(() => {
 });
 
 describe('PostNotificationBell', () => {
+  it('acquires the shared unread poll while mounted (its badge depends on it)', () => {
+    poll.acquire.mockClear();
+    poll.release.mockClear();
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const comp = mount(PostNotificationBell, { target });
+    flushSync();
+    expect(poll.acquire).toHaveBeenCalledTimes(1);
+    void unmount(comp);
+    expect(poll.release).toHaveBeenCalledTimes(1);
+  });
+
   it('links to /notifications', () => {
     const target = document.createElement('div');
     document.body.appendChild(target);

@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { SlidersHorizontal } from '@lucide/svelte';
+  import { Ellipsis, SlidersHorizontal } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import FloatingSurface from '$lib/components/ui/FloatingSurface.svelte';
+  import MenuList from '$lib/components/ui/MenuList.svelte';
+  import { OverflowMenuState } from '$lib/components/ui/overflowMenuState.svelte';
+  import type { MenuListSection } from '$lib/components/ui/menuList';
+  import { gotoAppPath } from '$lib/navigation/gotoAppPath';
+  import { railVisibleCount } from '$lib/navigation/railFit';
+  import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
   import { afterNavigate } from '$app/navigation';
   import { preloadRouteOnView } from '$lib/actions/preloadRouteOnView';
@@ -13,6 +21,7 @@
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
+  import { aggregateBadges, type PlaceBadge } from '$lib/navigation/placeSeenState';
   import { page } from '$app/state';
   import { fade } from 'svelte/transition';
   import { onMount } from 'svelte';
@@ -22,6 +31,7 @@
   // Shop, forms and bookings live in the Menu: they are not rail places, so the Menu is lit there.
   const activePlaceId = $derived(railActivePlaceId(resolveActivePlaceId(pathname)));
 
+  const SETTINGS_KEY = 'settings';
   let isExpanded = $state(false);
   let isHovering = false; // Tracks whether the cursor is physically over the sidebar.
   let expandTimer: ReturnType<typeof setTimeout>;
@@ -41,6 +51,9 @@
   function handleMouseLeave() {
     isHovering = false;
     clearTimeout(expandTimer);
+    // The "Plus" menu is portalled out of the rail: moving onto it leaves the rail, which must
+    // stay open under it until the menu closes (`closeMore` then folds it).
+    if (moreMenu.open) return;
     isExpanded = false;
   }
 
@@ -63,6 +76,117 @@
   // The Mail place is drawn while its gate is open (D10, D12), like the bottom bar's tab.
   watchMailTab();
   const sidebarPlaces = $derived(desktopNavPlaces({ mail: mailTabVisible() }));
+
+  // OVERFLOW (owner, 2026-12-09): the entries that do not fit the rail's height go into a "Plus"
+  // menu, in the same order. The entries are the places and, when signed in, Settings as the LAST
+  // one: it stays pinned at the bottom while everything fits and is the first pushed into "Plus"
+  // otherwise, so every destination stays reachable. The room is measured by a ResizeObserver on
+  // the list (no timer), the item height from a rendered button, so zoom and window height are
+  // both honoured. `null` = not measured yet, which is not the same as no room (0).
+  let navEl = $state<HTMLElement | null>(null);
+  let availableHeight = $state<number | null>(null);
+  let itemHeight = $state(0);
+  let gap = $state(0);
+  const moreMenu = new OverflowMenuState();
+  const settingsActive = $derived(pathname.startsWith('/settings'));
+
+  function measure() {
+    if (!navEl) return;
+    const cs = getComputedStyle(navEl);
+    const room =
+      navEl.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+    gap = parseFloat(cs.rowGap) || 0;
+    const item = navEl.querySelector<HTMLElement>(
+      '[data-app-place], [data-nav-settings], [data-nav-more]'
+    );
+    // Kept when no button is drawn (zero entries visible): the last measure stays true.
+    if (item && item.offsetHeight > 0) itemHeight = item.offsetHeight;
+    availableHeight = room;
+  }
+
+  $effect(() => {
+    if (!navEl || typeof ResizeObserver === 'undefined') return;
+    const el = navEl;
+    measure();
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  const entryCount = $derived(sidebarPlaces.length + (globalSession.isLoggedIn ? 1 : 0));
+  const visibleCount = $derived(
+    railVisibleCount({ total: entryCount, available: availableHeight, itemHeight, gap })
+  );
+  // Logged only when the count changes: a derived does not re-run its readers for an equal value.
+  $effect(() => {
+    Log.d('AppSidebar', `rail draws ${visibleCount} of ${entryCount} entries`);
+  });
+  const railPlaces = $derived(sidebarPlaces.slice(0, visibleCount));
+  const morePlaces = $derived(sidebarPlaces.slice(visibleCount));
+  const settingsShown = $derived(globalSession.isLoggedIn && visibleCount >= entryCount);
+  const settingsInMore = $derived(globalSession.isLoggedIn && !settingsShown);
+  const moreVisible = $derived(visibleCount < entryCount);
+  // Visual only: the Plus button is a menu trigger, not a page, so it is never aria-current.
+  const moreActive = $derived(
+    morePlaces.some((p) => p.id === activePlaceId) || (settingsInMore && settingsActive)
+  );
+  // A place pushed into Plus keeps its badge: each row shows its own, and the button shows them all.
+  const moreBadges = $derived(
+    morePlaces.map((p) => ({ place: p, badge: placeBadge(p.id, p.id === activePlaceId) }))
+  );
+  const moreBadge = $derived(aggregateBadges(moreBadges.map((b) => b.badge)));
+  const moreBadgeLabel = $derived(
+    [
+      m.nav_more_label(),
+      ...moreBadges
+        .filter((b) => b.badge.kind !== 'none')
+        .map((b) => placeBadgeLabel(b.place.id, b.badge)),
+    ].join(', ')
+  );
+  const moreSections = $derived<MenuListSection[]>([
+    {
+      items: [
+        ...moreBadges.map(({ place: p, badge }) => ({
+          key: p.id,
+          label: p.label(),
+          Icon: PLACE_ICONS[p.icon],
+          selected: p.id === activePlaceId,
+          badge:
+            badge.kind === 'none'
+              ? undefined
+              : { kind: badge.kind, count: badge.count, label: placeBadgeLabel(p.id, badge) },
+        })),
+        ...(settingsInMore
+          ? [
+              {
+                key: SETTINGS_KEY,
+                label: m.settings_page_title(),
+                Icon: SlidersHorizontal,
+                selected: settingsActive,
+              },
+            ]
+          : []),
+      ],
+    },
+  ]);
+
+  /** Closes the "Plus" menu; the rail folds back unless the pointer is over it. */
+  function closeMore(refocus = false) {
+    moreMenu.close(refocus);
+    if (!isHovering) isExpanded = false;
+  }
+
+  function selectMore(key: string) {
+    const place = morePlaces.find((p) => p.id === key);
+    const href = key === SETTINGS_KEY && settingsInMore ? '/settings' : place?.href;
+    Log.d('AppSidebar', `more menu -> ${key}`);
+    closeMore();
+    if (!href) {
+      Log.w('AppSidebar', `more menu: unknown entry ${key}`);
+      return;
+    }
+    void gotoAppPath(href);
+  }
 </script>
 
 <!-- Dimmed backdrop shown when the sidebar is expanded (smooth transition). -->
@@ -133,8 +257,41 @@
     ? 'w-[21rem]'
     : 'w-[4.5rem]'}"
 >
-  <nav class="flex flex-1 flex-col gap-1.5 p-3">
-    {#each sidebarPlaces as place (place.id)}
+  <!-- The rail's badge, ONE drawing for a place and for the Plus button that folds several (collapsed: a dot; unfolded: the count). -->
+  {#snippet collapsedDot(badge: PlaceBadge, label: string)}
+    {#if badge.kind !== 'none' && !isExpanded}
+      <span
+        class="dark:ring-cn-ink absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full ring-2 ring-(--surface-elevated) {badge.kind ===
+        'seen'
+          ? 'bg-accent'
+          : 'bg-red-500'}"
+        data-badge-kind={badge.kind}
+        role="img"
+        aria-label={label}
+      ></span>
+    {/if}
+  {/snippet}
+  {#snippet expandedBadge(badge: PlaceBadge, label: string)}
+    {#if badge.kind === 'new'}
+      <span
+        data-badge-kind="new"
+        class="text-2xs ml-auto inline-flex shrink-0 items-center justify-center rounded-full bg-red-500 px-2 py-0.5 leading-none font-bold text-white shadow-sm shadow-red-500/30 transition-all duration-300
+ {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
+      >
+        {badge.count > 99 ? '99+' : badge.count}
+      </span>
+    {:else if badge.kind === 'seen'}
+      <span
+        data-badge-kind="seen"
+        role="img"
+        aria-label={label}
+        class="bg-accent ml-auto h-2.5 w-2.5 shrink-0 rounded-full transition-all duration-300
+ {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
+      ></span>
+    {/if}
+  {/snippet}
+  <nav bind:this={navEl} class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-3">
+    {#each railPlaces as place (place.id)}
       {@const PlaceIcon = getIcon(place.icon)}
       {@const isActive = place.id === activePlaceId}
       {@const badge = placeBadge(place.id, isActive)}
@@ -165,17 +322,7 @@
           <PlaceIcon size={22} strokeWidth={isActive ? 2.5 : 2} />
 
           <!-- Red dot mini-badge shown when the sidebar is collapsed. -->
-          {#if badge.kind !== 'none' && !isExpanded}
-            <span
-              class="dark:ring-cn-ink absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full ring-2 ring-(--surface-elevated) {badge.kind ===
-              'seen'
-                ? 'bg-accent'
-                : 'bg-red-500'}"
-              data-badge-kind={badge.kind}
-              role="img"
-              aria-label={placeBadgeLabel(place.id, badge)}
-            ></span>
-          {/if}
+          {@render collapsedDot(badge, placeBadgeLabel(place.id, badge))}
         </span>
 
         <!-- Label with slide-in animation and a short delay to avoid clipping during collapse.
@@ -199,38 +346,62 @@
         </span>
 
         <!-- Full count badge, visible only when the sidebar is expanded. -->
-        {#if badge.kind === 'new'}
-          <span
-            data-badge-kind="new"
-            class="text-2xs ml-auto inline-flex shrink-0 items-center justify-center rounded-full bg-red-500 px-2 py-0.5 leading-none font-bold text-white shadow-sm shadow-red-500/30 transition-all duration-300
- {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
-          >
-            {badge.count > 99 ? '99+' : badge.count}
-          </span>
-        {:else if badge.kind === 'seen'}
-          <span
-            data-badge-kind="seen"
-            role="img"
-            aria-label={placeBadgeLabel(place.id, badge)}
-            class="bg-accent ml-auto h-2.5 w-2.5 shrink-0 rounded-full transition-all duration-300
- {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
-          ></span>
-        {/if}
+        {@render expandedBadge(badge, placeBadgeLabel(place.id, badge))}
       </a>
     {/each}
-  </nav>
 
-  <!-- Settings, pinned at the bottom (desktop entry point to /settings). -->
-  {#if globalSession.isLoggedIn}
-    {@const settingsActive = pathname.startsWith('/settings')}
-    <div class="border-t border-black/5 p-3 dark:border-white/10">
+    <!-- Always drawn when something overflowed: the places that do not fit, in the same order. -->
+    {#if moreVisible}
+      <span bind:this={moreMenu.anchor} class="flex w-full shrink-0">
+        <Button
+          variant="bare"
+          data-nav-more
+          title={isExpanded ? undefined : m.nav_more_label()}
+          aria-haspopup="menu"
+          aria-expanded={moreMenu.open}
+          data-active={moreActive ? 'true' : undefined}
+          onclick={() => moreMenu.toggle()}
+          class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
+ {moreActive
+            ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
+            : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"
+        >
+          {#if moreActive}
+            <div
+              class="bg-accent absolute top-1/2 left-0 h-6 w-1 -translate-y-1/2 rounded-r-full shadow-[0_0_8px_color-mix(in_srgb,var(--accent)_60%,transparent)]"
+            ></div>
+          {/if}
+          <span
+            class="relative flex w-7 shrink-0 items-center justify-center transition-transform duration-300 group-hover:scale-110"
+          >
+            <Ellipsis size={22} strokeWidth={moreActive ? 2.5 : 2} />
+            {@render collapsedDot(moreBadge, moreBadgeLabel)}
+          </span>
+          <span
+            class="min-w-0 flex-1 overflow-hidden
+ {isExpanded
+              ? 'translate-x-0 opacity-100 [transition:color_200ms_ease-out,opacity_300ms_ease-out_75ms,transform_300ms_ease-out_75ms]'
+              : '-translate-x-4 opacity-0 [transition:color_200ms_ease-out,opacity_300ms_ease-out,transform_300ms_ease-out]'}"
+          >
+            <span class="block truncate text-sm leading-tight font-bold whitespace-nowrap">
+              {m.nav_more_label()}
+            </span>
+          </span>
+          {@render expandedBadge(moreBadge, moreBadgeLabel)}
+        </Button>
+      </span>
+    {/if}
+
+    <!-- Settings: the LAST entry of the measured list, pinned at the bottom while it fits, the first one pushed into "Plus" otherwise (owner, 2026-12-09: every destination stays reachable). -->
+    {#if settingsShown}
       <a
         href="/settings"
+        data-nav-settings
         use:preloadRouteOnView={'/settings'}
         title={isExpanded ? undefined : m.settings_page_title()}
         aria-current={settingsActive ? 'page' : undefined}
-        class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
- {settingsActive
+        class="group relative mt-auto flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
+   {settingsActive
           ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
           : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"
       >
@@ -248,7 +419,7 @@
 
         <span
           class="min-w-0 flex-1 overflow-hidden
- {isExpanded
+   {isExpanded
             ? 'translate-x-0 opacity-100 [transition:color_200ms_ease-out,opacity_300ms_ease-out_75ms,transform_300ms_ease-out_75ms]'
             : '-translate-x-4 opacity-0 [transition:color_200ms_ease-out,opacity_300ms_ease-out,transform_300ms_ease-out]'}"
         >
@@ -262,6 +433,17 @@
           </span>
         </span>
       </a>
-    </div>
-  {/if}
+    {/if}
+  </nav>
 </aside>
+
+<FloatingSurface
+  open={moreMenu.open}
+  asSheet={moreMenu.asSheet}
+  anchor={moreMenu.anchor}
+  label={m.nav_more_menu_label()}
+  popoverWidth="content"
+  onClose={closeMore}
+>
+  <MenuList sections={moreSections} label={m.nav_more_menu_label()} onSelect={selectMore} />
+</FloatingSurface>
