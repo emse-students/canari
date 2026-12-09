@@ -1,6 +1,8 @@
 ## The mail client for the school mailbox (Partage), in four lots (owner, 2026-11-27)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 **Decided by the owner on 2026-11-27**, with the mockups validated the same day. The design, the
 charter citations, the twelve decisions and every measurement are on [mail-client](../mail-client.md),
