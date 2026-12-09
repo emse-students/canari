@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { InjectDataSource } from '@nestjs/typeorm';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import { firstValueFrom } from 'rxjs';
 import { mediaUrl } from './service-urls';
 import { applyMediaRetentionClass, type MediaRetentionClass } from './media-retention-class';
@@ -36,8 +36,9 @@ import { callDelivery } from './delivery.client';
  * fails the pass refuses, exactly like an unreadable table. core-service, call-service and
  * chat-gateway hold no media-id column (audited 2026-12-08), so nothing else is asked.
  *
- * Only entries a read re-created (no size) are listed by the media service: an old client's upload
- * left unclassified on purpose is out of scope. Each write is guarded (`onlyIfUnclassified`), so an
+ * By default only entries a read re-created (no size) are listed by the media service; `scope: 'all'`
+ * (owner, 2026-12-09) lists the old uploads that never got a class too, since a decision on each is
+ * the same read of the same references. Each write is guarded (`onlyIfUnclassified`), so an
  * entry classified since the listing keeps the class it got.
  *
  * Idempotent: it lists only entries still unclassified, so a second run sees what the first left
@@ -55,7 +56,15 @@ const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** What a reference was found in. `reel` is a post of kind reel; the rest are table names. */
 export type ReferenceLabel = string;
 
-export type Candidate = { mediaId: string; createdAt: number; lastAccessAt: number };
+export type Candidate = {
+  mediaId: string;
+  createdAt: number;
+  lastAccessAt: number;
+  size?: number;
+};
+
+/** `recreated`: the entries a read re-created; `all`: every unclassified one, old uploads included. */
+export type PassScope = 'recreated' | 'all';
 
 export type Decision = MediaRetentionClass | 'skip-reel' | 'skip-young';
 
@@ -76,11 +85,25 @@ export type PassSummary = {
   applied: boolean;
   scanned: number;
   counts: Record<Decision, number>;
+  /** Stored bytes per decision (the sized entries only: a re-created entry has no size). */
+  bytes: Record<Decision, number>;
+  /** Bytes of the `ephemeral` entries the sweep takes at its next run. */
+  ephemeralDueNowBytes: number;
   /** `ephemeral` entries already idle for the whole window: the sweep takes them at its next run. */
   ephemeralDueNow: number;
   /** Entries the media service did not change when asked (gone or already classified meanwhile). */
   changed: Partial<Record<MediaRetentionClass, number | null>>;
 };
+
+/** What a reference scan read, table by table: its time, and the error of one that could not be read. */
+export interface ScanReport {
+  tables: Array<{ table: string; label: string; ms: number; failed?: string }>;
+}
+
+/** True when every table of the scan was read: only then does "cited by nothing" mean anything. */
+export function scanComplete(report: ScanReport): boolean {
+  return report.tables.every((t) => t.failed === undefined);
+}
 
 @Injectable()
 export class UnclassifiedMediaPass {
@@ -91,10 +114,19 @@ export class UnclassifiedMediaPass {
     private readonly http: HttpService
   ) {}
 
-  /** Runs the pass. `apply: false` (the default of the controller) only counts. */
-  async run(apply: boolean, now = Date.now()): Promise<PassSummary> {
-    this.logger.log(`[MEDIA-CLASS] pass start, ${apply ? 'APPLY' : 'dry-run'}`);
-    const candidates = await this.listCandidates();
+  /**
+   * Runs the pass. `apply: false` (the default of the controller) only counts, with the bytes per
+   * decision - the MEASURE that comes before any reclassification (owner, 2026-12-09). `scope: 'all'`
+   * widens the listing to the old uploads that never got a class: an object not provably cited by
+   * anything is presumably a chat attachment and takes `ephemeral` (the normal idle rule).
+   */
+  async run(
+    apply: boolean,
+    now = Date.now(),
+    scope: PassScope = 'recreated'
+  ): Promise<PassSummary> {
+    this.logger.log(`[MEDIA-CLASS] pass start, ${apply ? 'APPLY' : 'dry-run'}, scope ${scope}`);
+    const candidates = await this.listCandidates(scope);
     const ids = candidates.map((c) => c.mediaId);
     const references = await this.findReferences(ids);
     await this.addAvatarReferences(ids, references);
@@ -107,19 +139,29 @@ export class UnclassifiedMediaPass {
       'skip-reel': 0,
       'skip-young': 0,
     };
+    const bytes: Record<Decision, number> = {
+      association: 0,
+      archive: 0,
+      ephemeral: 0,
+      'skip-reel': 0,
+      'skip-young': 0,
+    };
     const byClass: Record<MediaRetentionClass, string[]> = {
       association: [],
       archive: [],
       ephemeral: [],
     };
     let ephemeralDueNow = 0;
+    let ephemeralDueNowBytes = 0;
     for (const c of candidates) {
       const decision = decideClass(references.get(c.mediaId) ?? new Set(), c.createdAt, now);
       counts[decision] += 1;
+      bytes[decision] += c.size ?? 0;
       if (decision === 'skip-reel' || decision === 'skip-young') continue;
       byClass[decision].push(c.mediaId);
       if (decision === 'ephemeral' && now - c.lastAccessAt >= idleFileDays * 86_400_000) {
         ephemeralDueNow += 1;
+        ephemeralDueNowBytes += c.size ?? 0;
       }
     }
 
@@ -144,7 +186,9 @@ export class UnclassifiedMediaPass {
       applied: apply,
       scanned: candidates.length,
       counts,
+      bytes,
       ephemeralDueNow,
+      ephemeralDueNowBytes,
       changed,
     };
     this.logger.log(`[MEDIA-CLASS] pass done: ${JSON.stringify(summary)}`);
@@ -177,13 +221,17 @@ export class UnclassifiedMediaPass {
   }
 
   /** Every unclassified entry, paged from media-service. A failed page aborts: no partial picture. */
-  private async listCandidates(): Promise<Candidate[]> {
+  private async listCandidates(scope: PassScope): Promise<Candidate[]> {
     const all: Candidate[] = [];
     let after: string | undefined;
     for (;;) {
       const res = await firstValueFrom(
         this.http.get<{ items: Candidate[] }>(mediaUrl('media/internal/unclassified'), {
-          params: { limit: PAGE, ...(after ? { after } : {}) },
+          params: {
+            limit: PAGE,
+            ...(after ? { after } : {}),
+            ...(scope === 'all' ? { scope } : {}),
+          },
           headers: { 'x-internal-secret': process.env.INTERNAL_SECRET ?? '' },
         })
       );
@@ -196,14 +244,26 @@ export class UnclassifiedMediaPass {
 
   /**
    * For each candidate id, the labels of what cites it. Reads every text-like column of every table
-   * but the media service's own. Throws on any table that cannot be read.
+   * but the media service's own. Throws on any table that cannot be read - unless the caller passes a
+   * `report`: then a table that fails (a timeout on a big one) is RECORDED in it and the scan goes on,
+   * so the caller sees per table what was read, how long it took, and which one it could not read.
+   * A report with a failed table means "cannot decide": the caller deletes nothing on it.
+   *
+   * With `manager` (a transaction), each table scan runs in a SAVEPOINT of that transaction, so the
+   * read happens under the locks the caller holds and one unreadable table does not abort it.
    */
-  async findReferences(ids: string[]): Promise<Map<string, Set<ReferenceLabel>>> {
+  async findReferences(
+    ids: string[],
+    report?: ScanReport,
+    manager?: EntityManager
+  ): Promise<Map<string, Set<ReferenceLabel>>> {
     const found = new Map<string, Set<ReferenceLabel>>();
     if (ids.length === 0) return found;
     const wanted = ids.map((id) => id.toLowerCase());
 
-    const columns: Array<{ table_name: string; column_name: string }> = await this.db.query(
+    const columns: Array<{ table_name: string; column_name: string }> = await (
+      manager ?? this.db
+    ).query(
       `SELECT c.table_name, c.column_name
          FROM information_schema.columns c
          JOIN information_schema.tables t
@@ -235,7 +295,7 @@ export class UnclassifiedMediaPass {
         try {
           // A statement timeout per scan (SET LOCAL, so it ends with the transaction): the pass is
           // a full read of every table and must never hold the shared database for long.
-          rows = await this.db.transaction(async (tx) => {
+          rows = await (manager ?? this.db).transaction(async (tx) => {
             await tx.query(`SET LOCAL statement_timeout = ${SCAN_TIMEOUT_MS}`);
             return tx.query(
               `SELECT DISTINCT lower(m[1]) AS id
@@ -246,16 +306,28 @@ export class UnclassifiedMediaPass {
             );
           });
         } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (report) {
+            this.logger.error(
+              `[MEDIA-CLASS] table ${table} (${scan.label}) could not be read in ${Date.now() - started} ms, the scan is INCOMPLETE and decides nothing: ${message}`
+            );
+            report.tables.push({
+              table,
+              label: scan.label,
+              ms: Date.now() - started,
+              failed: message.slice(0, 200),
+            });
+            continue;
+          }
           this.logger.error(
-            `[MEDIA-CLASS] table ${table} could not be read, the pass refuses to go on: ${
-              err instanceof Error ? err.message : String(err)
-            }`
+            `[MEDIA-CLASS] table ${table} could not be read, the pass refuses to go on: ${message}`
           );
           throw err;
         }
         this.logger.log(
           `[MEDIA-CLASS] scanned ${table} (${scan.label}) in ${Date.now() - started} ms`
         );
+        report?.tables.push({ table, label: scan.label, ms: Date.now() - started });
         for (const { id } of rows) {
           found.set(id, (found.get(id) ?? new Set()).add(scan.label));
         }
