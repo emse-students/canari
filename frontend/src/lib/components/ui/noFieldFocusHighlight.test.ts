@@ -22,7 +22,7 @@ function svelteFiles(dir: string, out: string[] = []): string[] {
 /** Every `<input ...>` / `<textarea ...>` opening tag, ending at the first `>` outside quotes and braces. */
 function openingTags(src: string): string[] {
   const tags: string[] = [];
-  const start = /<(?:input|textarea)\b/g;
+  const start = /<(?:input|textarea)\b/gi;
   for (let m = start.exec(src); m; m = start.exec(src)) {
     let depth = 0;
     let quote = '';
@@ -51,6 +51,20 @@ describe('text fields carry no focus highlight', () => {
         const hit = FOCUS_HIGHLIGHT.exec(tag);
         if (hit) offenders.push(`${file}: ${hit[0]}`);
       }
+    }
+    expect(offenders).toEqual([]);
+  }, 60_000);
+
+  it('no wrapper highlights a field area with focus-within (a ring, border, shadow or fill)', () => {
+    // The poster picker is a file chooser, not text entry: its keyboard ring is the one allowed.
+    const allowed = new Set(['SpacePosterField.svelte']);
+    const offenders: string[] = [];
+    for (const file of svelteFiles('src')) {
+      if (allowed.has(file.split(/[\\/]/).pop() ?? '')) continue;
+      const hit = /focus-within:(?:ring|border|shadow|bg)[^\s'"`]*/.exec(
+        readFileSync(file, 'utf8')
+      );
+      if (hit) offenders.push(`${file}: ${hit[0]}`);
     }
     expect(offenders).toEqual([]);
   }, 60_000);

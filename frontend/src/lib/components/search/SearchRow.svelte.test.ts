@@ -56,10 +56,12 @@ describe('SearchRow', () => {
     const t = render({ placeholder: 'Rechercher', value: 'Jgf' });
     const clear = t.querySelector('[data-search-row-clear]') as HTMLElement;
     const glass = t.querySelector('svg.lucide-search') as SVGElement;
-    // 16 px glyph at left-3.5 (14 px) = centre 22 px; 32 px box at right-1.5 (6 px) = centre 22 px.
+    // The glyph is 16 px at left-3.5 (0.875rem): its centre is 0.875rem + 0.5rem = 5.5 units from the
+    // left. The cross is CENTRED (translate-x-1/2) at right-5.5, the same distance from the right,
+    // whatever the button's width (28 px with a mouse, 44 px on touch).
     expect(glass.classList.contains('left-3.5')).toBe(true);
-    expect(clear.classList.contains('right-1.5')).toBe(true);
-    expect(clear.classList.contains('w-8')).toBe(true);
+    expect(clear.classList.contains('right-5.5')).toBe(true);
+    expect(clear.classList.contains('translate-x-1/2')).toBe(true);
     expect(clear.classList.contains('right-1')).toBe(false);
   });
 

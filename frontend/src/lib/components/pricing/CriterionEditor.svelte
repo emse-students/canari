@@ -248,10 +248,6 @@
     border-bottom: 1px solid var(--cn-border);
   }
 
-  .group-name:focus {
-    outline: none;
-  }
-
   .group-name-missing {
     border-bottom-color: var(--red-err);
   }

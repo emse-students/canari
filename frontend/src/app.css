@@ -1806,10 +1806,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   text-align: right;
 }
 
-.price-input:focus {
-  outline: none;
-}
-
 /* The corner of a cell: makes it unavailable, or brings it back. */
 .price-corner {
   position: absolute;
@@ -3679,6 +3675,17 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 /* No focus outline on a text-entry field (owner, 2026-12-09): the caret is the signal. Buttons, links
    and toggles keep their `focus-visible` rings. */
 textarea:focus,
-input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):focus {
-  outline: none;
+input:not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='color'],
+    [type='file'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='image']
+  ):focus {
+  /* Transparent, not none: forced-colors mode still paints it, so keyboard focus stays visible there. */
+  outline: 2px solid transparent;
 }
