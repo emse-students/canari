@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../ui/Button.svelte';
   import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   /**
    * The full-screen viewer over a LIST of a conversation's images and videos: previous and next
@@ -29,6 +30,7 @@
   import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import { QUICK_REACTION_EMOJIS } from '$lib/utils/chat/messageActions';
 
   interface Props {
     /** In navigation order: index - 1 is "previous" (the arrow on the left). */
@@ -38,9 +40,29 @@
     onClose: () => void;
     /** An item the caller already decrypted: shown as is, and never released here (it is theirs). */
     known?: { key: string; url: string } | null;
+    /**
+     * Reacts to the ONE item on screen (a stack's member: the thread reacts to the whole send, the
+     * viewer to a single photo, owner 2026-12-09). Omit and the viewer has no reaction bar.
+     */
+    onReact?: (messageId: string, emoji: string) => void;
+    /** The emojis the reader already put on a message, to highlight them in the bar. */
+    reactedBy?: (messageId: string) => string[];
   }
 
-  let { items, startKey, onClose, known = null }: Props = $props();
+  let { items, startKey, onClose, known = null, onReact, reactedBy }: Props = $props();
+
+  /** Bumped on each reaction so the highlight re-reads `reactedBy` (the map behind it is not reactive here). */
+  let reactionTick = $state(0);
+  const mine = $derived.by(() => {
+    void reactionTick;
+    return current && reactedBy ? reactedBy(current.messageId) : [];
+  });
+  function react(emoji: string) {
+    if (!current || !onReact) return;
+    Log.d('ConversationMediaViewer', `react ${emoji} on item ${current.messageId.slice(0, 8)}`);
+    onReact(current.messageId, emoji);
+    reactionTick += 1;
+  }
 
   // svelte-ignore state_referenced_locally
   let currentKey = $state(startKey);
@@ -167,6 +189,32 @@
       <div
         class="h-10 w-10 animate-spin rounded-full border-4 border-white/70 border-t-transparent"
       ></div>
+    {/if}
+    {#if onReact}
+      <div
+        data-viewer-reactions
+        class="absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 gap-1 rounded-full bg-black/60 px-2 py-1"
+      >
+        {#each QUICK_REACTION_EMOJIS as emoji (emoji)}
+          <Button
+            variant="bare"
+            type="button"
+            aria-label={emoji}
+            aria-pressed={mine.includes(emoji)}
+            onclick={(e) => {
+              e.stopPropagation();
+              react(emoji);
+            }}
+            class="rounded-full px-1.5 py-0.5 text-xl transition-transform hover:scale-110 {mine.includes(
+              emoji
+            )
+              ? 'bg-white/25'
+              : ''}"
+          >
+            {emoji}
+          </Button>
+        {/each}
+      </div>
     {/if}
   </MediaLightbox>
 {/if}

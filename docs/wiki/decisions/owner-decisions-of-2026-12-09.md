@@ -39,3 +39,13 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
+7. **The photos and videos of one send show as ONE stack in the thread ("feuilles superposees").** From
+   two media sent in one gesture: the first in front, the next ones slightly offset and turned
+   behind it (two sheets at most), a count pill ("4"), a tap opening the full-screen viewer on that
+   batch and swiping between its items. Two separate sends stay two messages, whatever the gap: no
+   time-based grouping. A long-press on the stack acts on the WHOLE batch like a single message
+   (reply, react, forward, delete target the first message of the send; the reaction shows under the
+   stack), and inside the viewer a member is reacted to ONE photo at a time. Mechanism, edge cases
+   and the readings owed: [media batch stack](../frontend/modules/media-batch-stack.md).
+8. **The round download button on each thumbnail is removed.** Download lives in the full-screen
+   viewer and in the long-press menu (the hover menu on a desktop) of the media.

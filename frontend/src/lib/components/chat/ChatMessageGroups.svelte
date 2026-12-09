@@ -29,6 +29,8 @@
   import { salonEchoSettleable } from '$lib/utils/chat/salonEcho';
   import { quotedIdOf, quotedVisualMedia } from '$lib/utils/chat/quotedMedia';
   import { textWaitOf } from '$lib/utils/chat/uploadProgress.svelte';
+  import { activeReactions } from '$lib/utils/chat/messageReactions';
+  import { collapseMediaBatches } from '$lib/utils/chat/mediaBatchGrouping';
 
   interface Props {
     /** Slice of message groups currently rendered in the DOM. */
@@ -170,6 +172,36 @@
     new Map(visibleMessageGroups.filter(isMessageGroupRow).map((g) => [g.message.id, g.message]))
   );
 
+  /**
+   * The thread as it is drawn: the messages of one multi-media send collapse into ONE row (the lead,
+   * carrying the stack), the other members are not rows. `heldMessages` above still sees them all.
+   */
+  const collapsed = $derived(collapseMediaBatches(visibleMessageGroups));
+  const rows = $derived(collapsed.rows);
+
+  /** Member message id -> its stack's lead id: a hidden member's receipt and status land on the lead. */
+  const leadOfMember = $derived(
+    new Map(
+      [...collapsed.stacks.values()].flatMap((stack) =>
+        stack.members.map(({ message }) => [message.id, stack.leadId] as const)
+      )
+    )
+  );
+  const rowIdOf = (id: string | null): string | null => (id ? (leadOfMember.get(id) ?? id) : null);
+
+  /** The heads sitting under any member of the stack `leadId` (or under the lone message). */
+  const seenByRow = (msg: ChatMessage): string[] => {
+    const stack = collapsed.stacks.get(msg.id);
+    const ids = stack ? stack.members.map(({ message }) => message.id) : [msg.id];
+    return [...new Set(ids.flatMap((id) => seenBy?.get(id) ?? []))];
+  };
+
+  /** What the viewer's user already put on a stack member: highlights the full-screen reaction bar. */
+  const reactedByMe = (messageId: string): string[] =>
+    activeReactions(messageReactions?.get(messageId) ?? [])
+      .filter((r) => r.userId === currentUserId)
+      .map((r) => r.emoji);
+
   const pinnedSet = $derived(new Set(pinnedIds));
 
   let resolvedSenderNames = $state<Record<string, string>>({});
@@ -221,7 +253,7 @@
 <!-- NO TRAILING SPACE HERE: the clearance above the composer belongs to the thread's LAST row, which
      is the typing indicator's permanent wrapper in ChatArea, not this block (chatTypingBubble.test). -->
 <div class="flex flex-col gap-1">
-  {#each visibleMessageGroups as group, index (group?.type === 'message' ? (group.message?.renderKey ?? group.message?.id) : `${group?.type ?? ''}-${index}`)}
+  {#each rows as group, index (group?.type === 'message' ? (group.message?.renderKey ?? group.message?.id) : `${group?.type ?? ''}-${index}`)}
     <!-- Svelte 5 teardown race: group can be null when the {#key} parent destroys this component
          while the {#each} key expression is still being evaluated. All accesses use ?. -->
     <!-- Date and hour separators: ONE plain muted style, as Messenger draws them (design audit Q6). -->
@@ -244,10 +276,9 @@
     {:else if group?.type === 'message' && group.message}
       {@const msg = group.message}
       {@const reactions = messageReactions?.get(msg.id) || []}
-      {@const prevGroup = index > 0 ? visibleMessageGroups[index - 1] : null}
+      {@const prevGroup = index > 0 ? rows[index - 1] : null}
       {@const prevMsg = prevGroup?.type === 'message' ? prevGroup.message : null}
-      {@const nextGroup =
-        index < visibleMessageGroups.length - 1 ? visibleMessageGroups[index + 1] : null}
+      {@const nextGroup = index < rows.length - 1 ? rows[index + 1] : null}
       {@const nextMsg = nextGroup?.type === 'message' ? nextGroup.message : null}
       {@const continuesFromPrev =
         !!prevMsg &&
@@ -364,8 +395,10 @@
               replyToMedia={quotedVisualMedia(heldMessages, quotedIdOf(msg) ?? '')}
               {reactions}
               readBy={readersOfMessage(msg)}
-              isLastOwn={msg.id === lastOwnMessageId}
-              isReadReceiptAnchor={msg.id === lastReadOwnMessageId}
+              isLastOwn={msg.id === rowIdOf(lastOwnMessageId)}
+              isReadReceiptAnchor={msg.id === rowIdOf(lastReadOwnMessageId)}
+              mediaStack={collapsed.stacks.get(msg.id)}
+              stackReactedBy={reactedByMe}
               isEdited={msg.isEdited}
               restoredUnverified={msg.restoredUnverified}
               reelPurgedAt={msg.mediaPurgedAt}
@@ -414,11 +447,11 @@
             />
           </div>
         </div>
-        {#if seenBy?.has(msg.id)}
+        {#if seenByRow(msg).length > 0}
           <!-- Who stopped reading HERE, whoever wrote it: the Messenger placement, right-aligned
                under the row whichever side the bubble is on. -->
           <div data-seen-by={msg.id} class="flex w-full justify-end px-0.5">
-            <SeenByHeads readers={seenBy.get(msg.id) ?? []} {nicknameScope} />
+            <SeenByHeads readers={seenByRow(msg)} {nicknameScope} />
           </div>
         {/if}
       {/if}
