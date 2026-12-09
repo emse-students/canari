@@ -743,7 +743,16 @@
   "msg_open_image_fullscreen_label": "Open image fullscreen",
   "msg_video_load_label": "Load the video ({size})",
   "msg_shared_image_alt": "Shared image",
-  "msg_download_image_label": "Download image",
+  "msg_media_stack_count_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} photo or video sent together",
+        "countPlural=other": "{count} photos and videos sent together"
+      }
+    }
+  ],
   "msg_media_expired_label": "Media expired.",
   "msg_image_load_error": "Could not load image.",
   "msg_video_expired_label": "Video expired.",
@@ -3883,7 +3892,7 @@
   "games_load_error": "The ranking could not be loaded.",
   "nav_shop_label": "Shop",
   "nav_shop_desc": "Products and memberships",
-  "nav_dashboard_label": "Dashboard",
+  "nav_dashboard_label": "Menu",
   "nav_settings_desc": "Preferences, security, devices",
   "nav_dashboard_desc": "Application overview",
   "error_not_found_message": "This page could not be found.",
@@ -4564,7 +4573,8 @@
   "assoc_new_create_btn": "Create association",
   "dashboard_subtitle": "Quick access to all sections",
   "dashboard_account_heading": "Account",
-  "dashboard_explore_heading": "Explore",
+  "dashboard_campus_heading": "Campus life",
+  "dashboard_services_heading": "Services",
   "dashboard_identity_summary": "View my profile",
   "dashboard_profile_label": "My profile",
   "dashboard_managed_heading": "My associations",
@@ -7235,7 +7245,7 @@
   "guide_camera_body": "From the feed, swipe right to film or shoot a CanaReel.",
   "guide_agenda_title": "The agenda",
   "guide_agenda_body_desktop": "Every upcoming association event, in one place.",
-  "guide_agenda_body_phone": "The agenda, forms and room bookings are in the dashboard.",
+  "guide_agenda_body_phone": "The agenda, forms and room bookings are in the Menu.",
   "guide_profile_title": "Your profile",
   "guide_profile_body": "Your profile and your settings. You can replay this tour from Settings, Preferences.",
   "guide_replay_label": "Guided tour",
@@ -7740,6 +7750,7 @@
   "mail_date_yesterday": "Yesterday",
   "mail_sender_me": "me",
   "mail_sender_unknown": "Unknown sender",
+  "mail_senders_more": "+{count}",
   "mail_no_subject": "(no subject)",
   "mail_signin_title": "School mail",
   "mail_signin_address_label": "Email address",
@@ -7853,7 +7864,80 @@
   "mail_unselect": "Unselect",
   "mail_select_all": "Select all",
   "mail_unselect_all": "Unselect all",
-  "mail_select_all_loaded_only": "Only the conversations already loaded are selected.",
+  "mail_select_page_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation on this page is selected.",
+        "countPlural=other": "All {count} conversations on this page are selected."
+      }
+    }
+  ],
+  "mail_select_whole_offer": "Select all conversations in {folder}",
+  "mail_select_whole_reading": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Counting conversations: {count}...",
+        "countPlural=other": "Counting conversations: {count}..."
+      }
+    }
+  ],
+  "mail_select_whole_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation is selected.",
+        "countPlural=other": "All {count} conversations are selected."
+      }
+    }
+  ],
+  "mail_select_whole_cancel": "Clear selection",
+  "mail_select_whole_progress": "{handled} / {total} conversations done...",
+  "mail_select_whole_partial": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation could not be processed. Try again.",
+        "countPlural=other": "{count} conversations could not be processed. Try again."
+      }
+    }
+  ],
+  "mail_select_whole_stopped": [
+    {
+      "declarations": ["input count", "input reason", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation stays selected: {reason}",
+        "countPlural=other": "{count} conversations stay selected: {reason}"
+      }
+    }
+  ],
+  "mail_select_whole_delete_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Permanently delete {count} selected conversation? This cannot be undone.",
+        "countPlural=other": "Permanently delete the {count} selected conversations? This cannot be undone."
+      }
+    }
+  ],
+  "mail_select_whole_trash_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Move {count} selected conversation to the trash?",
+        "countPlural=other": "Move the {count} selected conversations to the trash?"
+      }
+    }
+  ],
+  "mail_select_whole_confirm_label": "Confirm",
   "mail_empty_trash": "Empty the trash",
   "mail_empty_junk": "Empty spam",
   "mail_empty_trash_confirm": "Permanently delete every mail in the trash? This cannot be undone.",

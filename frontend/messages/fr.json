@@ -780,7 +780,16 @@
   "msg_open_image_fullscreen_label": "Ouvrir l'image en plein écran",
   "msg_video_load_label": "Charger la vidéo ({size})",
   "msg_shared_image_alt": "Image partagée",
-  "msg_download_image_label": "Télécharger l'image",
+  "msg_media_stack_count_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} photo ou vidéo envoyée ensemble",
+        "countPlural=other": "{count} photos et vidéos envoyées ensemble"
+      }
+    }
+  ],
   "msg_media_expired_label": "Média expiré.",
   "msg_image_load_error": "Impossible de charger l'image.",
   "msg_video_expired_label": "Vidéo expirée.",
@@ -3911,7 +3920,7 @@
   "games_load_error": "Le classement n'a pas pu être chargé.",
   "nav_shop_label": "Boutique",
   "nav_shop_desc": "Produits et cotisations",
-  "nav_dashboard_label": "Tableau de bord",
+  "nav_dashboard_label": "Menu",
   "nav_settings_desc": "Préférences, sécurité, appareils",
   "nav_dashboard_desc": "Vue d'ensemble de l'application",
   "error_not_found_message": "Cette page est introuvable.",
@@ -4592,7 +4601,8 @@
   "assoc_new_create_btn": "Créer l'association",
   "dashboard_subtitle": "Accès rapide à toutes les sections",
   "dashboard_account_heading": "Compte",
-  "dashboard_explore_heading": "Explorer",
+  "dashboard_campus_heading": "Vie du campus",
+  "dashboard_services_heading": "Services",
   "dashboard_identity_summary": "Voir mon profil",
   "dashboard_profile_label": "Mon profil",
   "dashboard_managed_heading": "Mes associations",
@@ -7235,7 +7245,7 @@
   "guide_camera_body": "Depuis le fil, glissez vers la droite pour filmer ou photographier un CanaReel.",
   "guide_agenda_title": "L'agenda",
   "guide_agenda_body_desktop": "Tous les événements à venir des associations, au même endroit.",
-  "guide_agenda_body_phone": "L'agenda, les formulaires et les réservations de salles sont dans le tableau de bord.",
+  "guide_agenda_body_phone": "L'agenda, les formulaires et les réservations de salles sont dans le Menu.",
   "guide_profile_title": "Votre profil",
   "guide_profile_body": "Votre profil et vos réglages. Cette visite peut être revue depuis Réglages, Préférences.",
   "guide_replay_label": "Visite guidée",
@@ -7740,6 +7750,7 @@
   "mail_date_yesterday": "Hier",
   "mail_sender_me": "moi",
   "mail_sender_unknown": "Expéditeur inconnu",
+  "mail_senders_more": "+{count}",
   "mail_no_subject": "(sans objet)",
   "mail_signin_title": "Mail de l'école",
   "mail_signin_address_label": "Adresse mail",
@@ -7853,7 +7864,80 @@
   "mail_unselect": "Désélectionner",
   "mail_select_all": "Tout sélectionner",
   "mail_unselect_all": "Tout désélectionner",
-  "mail_select_all_loaded_only": "Seules les conversations déjà chargées sont sélectionnées.",
+  "mail_select_page_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation de cette page est sélectionnée.",
+        "countPlural=other": "Les {count} conversations de cette page sont sélectionnées."
+      }
+    }
+  ],
+  "mail_select_whole_offer": "Sélectionner toutes les conversations de {folder}",
+  "mail_select_whole_reading": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Comptage des conversations : {count}...",
+        "countPlural=other": "Comptage des conversations : {count}..."
+      }
+    }
+  ],
+  "mail_select_whole_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation est sélectionnée.",
+        "countPlural=other": "Les {count} conversations sont sélectionnées."
+      }
+    }
+  ],
+  "mail_select_whole_cancel": "Annuler la sélection",
+  "mail_select_whole_progress": "{handled} / {total} conversations traitées...",
+  "mail_select_whole_partial": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation n'a pas pu être traitée. Réessayez.",
+        "countPlural=other": "{count} conversations n'ont pas pu être traitées. Réessayez."
+      }
+    }
+  ],
+  "mail_select_whole_stopped": [
+    {
+      "declarations": ["input count", "input reason", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation reste sélectionnée : {reason}",
+        "countPlural=other": "{count} conversations restent sélectionnées : {reason}"
+      }
+    }
+  ],
+  "mail_select_whole_delete_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Supprimer {count} conversation sélectionnée ? Cette action est irréversible.",
+        "countPlural=other": "Supprimer les {count} conversations sélectionnées ? Cette action est irréversible."
+      }
+    }
+  ],
+  "mail_select_whole_trash_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Mettre {count} conversation sélectionnée à la corbeille ?",
+        "countPlural=other": "Mettre les {count} conversations sélectionnées à la corbeille ?"
+      }
+    }
+  ],
+  "mail_select_whole_confirm_label": "Confirmer",
   "mail_empty_trash": "Vider la corbeille",
   "mail_empty_junk": "Vider le spam",
   "mail_empty_trash_confirm": "Supprimer définitivement tous les mails de la corbeille ? Cette action est irréversible.",

@@ -957,7 +957,7 @@ in Rust), whitespace is collapsed first, and it is capped at 60 code points with
 quote is also cut by `cutReplyPreview`. Cosmetic edges (`is_invisible`): Rust strips per character,
 TS per grapheme, so a name's emoji joiners (ZWJ), Arabic/Syriac/Indic joiners (ZWNJ/ZWJ) and a
 subdivision flag's tag characters (U+E0020-U+E007F) survive in the app and not in a banner. The text-GIF preview (a pasted GIF link) keeps `[GIF]`.
-A media envelope holds ONE file (several files are several messages), so there is no `N photos` line.
+A media envelope holds ONE file (several files are several messages), so there is no `N photos` line. Several files of one send are drawn as one stack since 2026-12-09 ([media batch stack](media-batch-stack.md)); a stack member still previews as its own message.
 **A reply quote already stored as `[Média]` stays as persisted:** it is written once, into the reply,
 and is not rebuilt. Tests: `envelope.mediaPreview.test.ts`, and `push_text.rs` / `proto_fields.rs`.
 **Read on both phones (2026-11-22, `1.7.3-alpha.5`; Mi 9T 2026-11-20 in French, iPhone 12 in English):** the list row, the reply strip and the stored quote, and the native banner give the same words (`GIF`, `Video: caption`, `File: name`; a file with a caption drops its name, `Attachment: caption`).
@@ -9595,3 +9595,7 @@ Re-encodes of a conversation's staged photos run one at a time (`photoSyncByConv
 RUNS and encodes only the entries whose `hd` marker differs from it, so the last requested state wins whatever order the encodes
 finish in. A pick that finished after the switch moved queues a pass as well. The flag is kept only while photos are staged (set
 only with something staged, deleted when the staging empties, cleared at sign-out).
+
+### The sidebar search also offers members with no conversation (owner, 2026-12-09)
+
+While words are typed in the Discussions field, a "Personnes" section under the conversation rows lists matching members with no direct conversation (never the reader, an existing DM peer or a blocked account); a tap starts the DM through `Sidebar`'s `handleStartDirect`, the "+" panel's own path (`onAddContact`), and a refusal is a toast. The list also lost its top padding on that tab (the band under the field). Mechanism: [universal-search](../universal-search.md#people-with-no-conversation-yet-and-the-gap-under-the-field-owner-2026-12-09).
