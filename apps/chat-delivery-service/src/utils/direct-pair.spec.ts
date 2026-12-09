@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { GroupsController } from '../controllers/groups.controller';
+import { Group } from '../entities/group.entity';
 import { directPairLockKey, parseDirectKey } from './direct-pair';
 
 /**
@@ -10,8 +11,10 @@ import { directPairLockKey, parseDirectKey } from './direct-pair';
  * the first COMMITS, and a read that sees only committed rows. A creation that read before taking the
  * lock would interleave here as it did on the phone (2026-12-09, two groups for one person).
  */
-function fakeDatabase() {
+function fakeDatabase(opts: { seatOnCommit?: boolean } = {}) {
   const rows: Array<Record<string, unknown>> = [];
+  /** `dm_group_members`: `groupId:userId` for every seat held. */
+  const seats = new Set<string>();
   const lockQueues = new Map<string, Promise<void>>();
   let reads = 0;
   const manager = {
@@ -28,38 +31,53 @@ function fakeDatabase() {
           held.push(release);
           await previous;
         },
-        getRepository: () => ({
-          async findOne({ where }: { where: Array<Record<string, unknown>> }) {
-            reads++;
-            // A yield between the lock and the read: any interleaving window a missing lock leaves.
-            await new Promise((r) => setImmediate(r));
-            return (
-              rows.find((row) =>
-                where.some(
-                  (w) =>
-                    w.name === row.name && w.createdBy === row.createdBy && row.deletedAt === null
-                )
-              ) ?? null
-            );
-          },
-          create: (v: Record<string, unknown>) => ({ deletedAt: null, ...v }),
-          async save(v: Record<string, unknown>) {
-            await new Promise((r) => setImmediate(r));
-            pending.push(v);
-            return v;
-          },
-        }),
+        getRepository: (entity: unknown) =>
+          entity === Group
+            ? {
+                async find({ where }: { where: Array<Record<string, unknown>> }) {
+                  reads++;
+                  // A yield between the lock and the read: any interleaving window a missing lock leaves.
+                  await new Promise((r) => setImmediate(r));
+                  // `ILike` is a FindOperator whose `value` is the pattern.
+                  const wanted = (w: Record<string, unknown>) =>
+                    String((w.name as { value: string }).value).toLowerCase();
+                  return rows.filter((row) =>
+                    where.some(
+                      (w) =>
+                        wanted(w) === String(row.name).toLowerCase() &&
+                        w.createdBy === row.createdBy &&
+                        row.deletedAt === null
+                    )
+                  );
+                },
+                create: (v: Record<string, unknown>) => ({ deletedAt: null, ...v }),
+                async save(v: Record<string, unknown>) {
+                  await new Promise((r) => setImmediate(r));
+                  pending.push(v);
+                  return v;
+                },
+              }
+            : {
+                async find({ where }: { where: { groupId: { value: string[] }; userId: string } }) {
+                  return where.groupId.value
+                    .filter((id) => seats.has(`${id}:${where.userId}`))
+                    .map((groupId) => ({ groupId }));
+                },
+              },
       };
       try {
         const out = await run(tx);
         rows.push(...pending); // COMMIT, then release the lock
+        // The creator's seat (`registerMember`) lands before the next creation asks, as it does
+        // after a normal create: the lock is what makes the racing one wait to see it.
+        if (opts.seatOnCommit) pending.forEach((r) => seats.add(`${r.id}:${r.createdBy}`));
         return out;
       } finally {
         held.forEach((r) => r());
       }
     },
   };
-  return { rows, manager, reads: () => reads };
+  return { rows, seats, manager, reads: () => reads };
 }
 
 function controller(manager: unknown) {
@@ -85,7 +103,7 @@ describe('one live direct conversation per (creator, peer)', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('a racing second create answers the existing group, and exactly one row lands', async () => {
-    const db = fakeDatabase();
+    const db = fakeDatabase({ seatOnCommit: true });
     const c = controller(db.manager);
     const create = () =>
       c.createGroup({ name: 'alice::bob', createdBy: 'alice', isGroup: false }, 'alice');
@@ -112,7 +130,7 @@ describe('one live direct conversation per (creator, peer)', () => {
   });
 
   it('a different peer, a tombstoned group and a group chat are not blocked', async () => {
-    const db = fakeDatabase();
+    const db = fakeDatabase({ seatOnCommit: true });
     const c = controller(db.manager);
     await c.createGroup({ name: 'alice::bob', createdBy: 'alice', isGroup: false }, 'alice');
     await c.createGroup({ name: 'alice::carol', createdBy: 'alice', isGroup: false }, 'alice');
@@ -120,5 +138,35 @@ describe('one live direct conversation per (creator, peer)', () => {
     await c.createGroup({ name: 'alice::bob', createdBy: 'alice', isGroup: false }, 'alice');
 
     expect(db.rows).toHaveLength(3);
+  });
+
+  it('a live row the caller created but never seated in does not count: the create succeeds', async () => {
+    const db = fakeDatabase();
+    const c = controller(db.manager);
+    const first = await c.createGroup(
+      { name: 'alice::bob', createdBy: 'alice', isGroup: false },
+      'alice'
+    );
+    // The app was killed before registerMember: no seat for the creator (the peer may hold one).
+    db.seats.add(`${first.groupId}:bob`);
+
+    const second = await c.createGroup(
+      { name: 'alice::bob', createdBy: 'alice', isGroup: false },
+      'alice'
+    );
+
+    expect(second.groupId).not.toBe(first.groupId);
+    expect(db.rows).toHaveLength(2);
+  });
+
+  it('the key spelled with other capitals still meets the seated row', async () => {
+    const db = fakeDatabase({ seatOnCommit: true });
+    const c = controller(db.manager);
+    await c.createGroup({ name: 'Alice::Bob', createdBy: 'alice', isGroup: false }, 'alice');
+
+    await expect(
+      c.createGroup({ name: 'alice::bob', createdBy: 'alice', isGroup: false }, 'alice')
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(parseDirectKey('Alice::BOB')).toEqual({ first: 'alice', second: 'bob' });
   });
 });

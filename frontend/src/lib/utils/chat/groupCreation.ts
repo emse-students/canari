@@ -1682,10 +1682,12 @@ export function startNewConversation(
       return outcome;
     });
   }
+  // A start that never settles (a request that hangs) is joined by every later tap until the page
+  // reloads: a request timeout is out of scope here (backlog, one-direct-conversation-per-peer).
   const promise: Promise<ConversationOutcome> = runStartNewConversation(
     contact,
     deps,
-    false
+    'first'
   ).finally(() => {
     if (startsInFlight.get(flightKey)?.promise === promise) startsInFlight.delete(flightKey);
   });
@@ -1700,15 +1702,17 @@ const startsInFlight = new Map<
 >();
 
 /**
- * The body of {@link startNewConversation}. `afterExists` is true on the ONE re-run after the server
- * answered that a live 1:1 with this peer already stands (`DirectConversationExistsError`): the
- * server-group lookup below then finds it, and a second answer of that kind is a refusal, never a
- * loop.
+ * The body of {@link startNewConversation}. `stage` bounds the 409 handling to TWO more runs, never a
+ * loop: `first`; `afterExists`, the re-run after the server answered that a live 1:1 with this peer
+ * already stands (`DirectConversationExistsError`), whose server-group lookup then finds it; and
+ * `afterRepair`, the one re-run after the group the 409 named was NOT found by that lookup (the
+ * server counts only groups the caller is seated in, so this is a stale or racing row) and was ended
+ * by its creator's unseated shortcut. A 409 in `afterRepair` is a refusal.
  */
 async function runStartNewConversation(
   contactName: string,
   deps: GroupCreationDeps,
-  afterExists: boolean
+  stage: 'first' | 'afterExists' | 'afterRepair'
 ): Promise<ConversationOutcome> {
   const { mlsService, userId, conversations, selectConversation, saveConversation, log } = deps;
   const silent = deps.silent ?? false;
@@ -1931,11 +1935,28 @@ async function runStartNewConversation(
   } catch (_e: unknown) {
     // The server already holds a live 1:1 of ours with this peer (a creation of another device won
     // the race): nothing was written here (`groupId` is unset), so look the group up and open it.
-    if (_e instanceof DirectConversationExistsError && !groupId && !afterExists) {
+    if (_e instanceof DirectConversationExistsError && !groupId && stage === 'first') {
       log(
         `[1v1] The server already holds a live 1:1 with ${contact} (${_e.groupId}) - opening it.`
       );
-      return runStartNewConversation(contact, deps, true);
+      return runStartNewConversation(contact, deps, 'afterExists');
+    }
+    if (_e instanceof DirectConversationExistsError && !groupId && stage === 'afterExists') {
+      // The lookup of the re-run did not find the group the server named. End it ONLY through the
+      // creator's unseated shortcut (`onlyIfUnseated`): the server refuses any group a seat exists
+      // in, the peer's included, and that refusal is FINAL - logged, no retry, no loop.
+      log(
+        `[1v1] The 409 named ${_e.groupId}, which the lookup does not find - asking the server to end it if nobody holds a seat.`
+      );
+      try {
+        await mlsService.deleteGroupOnServer(_e.groupId, undefined, true);
+      } catch (deleteError: unknown) {
+        log(
+          `[1v1] The server kept ${_e.groupId} (${String(deleteError)}) - it is someone's conversation, not an orphan; refusing the creation.`
+        );
+        return { ok: false, reason: creationRefusal(_e) };
+      }
+      return runStartNewConversation(contact, deps, 'afterRepair');
     }
     log(`Creation error: ${String(_e)}`);
     if (groupId) conversations.delete(groupId);

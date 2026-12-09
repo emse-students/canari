@@ -51,6 +51,10 @@ abstract class HandOffHarness extends BaseMlsService {
     super('web');
     (this as unknown as { delivery: unknown }).delivery = {
       postApplicationMessage: async () => {},
+      createRemoteGroup: async () => {
+        this.remoteCreates++;
+        return 'g-remote';
+      },
     };
   }
 
@@ -58,6 +62,7 @@ abstract class HandOffHarness extends BaseMlsService {
     return [];
   }
   createCalls = 0;
+  remoteCreates = 0;
   protected async createGroupImpl(): Promise<void> {
     this.createCalls++;
   }
@@ -132,6 +137,19 @@ describe('BaseMlsService.holdForHandOff - nothing advances the ratchet between t
     svc.releaseHandOff('test');
     await creating;
     expect(svc.createCalls).toBe(1);
+  });
+
+  it('the server row of a new group is not written while handed off either: a kill while parked leaves nothing', async () => {
+    // Parked only at `createGroup`, the server row (`createRemoteGroup`, the start flow's first step)
+    // would already stand with no local state and no seat.
+    const svc = new FakeMlsService();
+    await svc.holdForHandOff();
+    const creating = svc.createRemoteGroup('alice::bob', false);
+    await turns();
+    expect(svc.remoteCreates).toBe(0);
+    svc.releaseHandOff('test');
+    expect(await creating).toBe('g-remote');
+    expect(svc.remoteCreates).toBe(1);
   });
 
   it('an operation under the MLS mutex raised after the hand-off waits for the take-back', async () => {

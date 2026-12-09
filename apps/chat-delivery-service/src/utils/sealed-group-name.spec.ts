@@ -64,7 +64,7 @@ describe('sealed names, slice C', () => {
       const tx = {
         query: jest.fn(),
         getRepository: () => ({
-          findOne: jest.fn(async () => null),
+          find: jest.fn(async () => []),
           create: (v: unknown) => v,
           save,
         }),

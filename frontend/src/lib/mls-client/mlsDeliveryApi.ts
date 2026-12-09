@@ -3055,8 +3055,16 @@ export class MlsDeliveryApi {
    * reported done with nothing deleted. Any non-2xx is `GroupExitRefusedError`, held by the caller;
    * a 2xx that is not the API's JSON is `NotFromApiError`, a transport failure.
    */
-  async deleteGroupOnServer(groupId: string, kind?: 'self'): Promise<void> {
-    const query = kind === 'self' ? '?kind=self' : '';
+  async deleteGroupOnServer(
+    groupId: string,
+    kind?: 'self',
+    onlyIfUnseated?: boolean
+  ): Promise<void> {
+    const params = [
+      kind === 'self' ? 'kind=self' : '',
+      onlyIfUnseated ? 'only=unseated' : '',
+    ].filter(Boolean);
+    const query = params.length > 0 ? `?${params.join('&')}` : '';
     const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}${query}`, {
       method: 'DELETE',
       headers: await this.auth(),

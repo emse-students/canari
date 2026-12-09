@@ -369,8 +369,8 @@ export class GroupsController {
           tx.getRepository(Group).save(tx.getRepository(Group).create(row))
         );
         if ('existingId' in outcome) {
-          this.logger.warn(
-            `[CREATE_GROUP][${traceId}] REFUSED direct caller=${cutUserId(caller!)} - a live 1:1 with this peer exists (${outcome.existingId}); no group row was written`
+          this.logger.log(
+            `[CREATE_GROUP][${traceId}] ANSWERED 409 direct caller=${cutUserId(caller!)} - a live seated 1:1 with this peer exists (${outcome.existingId}); no group row was written`
           );
           throw new ConflictException(
             refusalBody(
@@ -685,7 +685,8 @@ export class GroupsController {
   async deleteGroup(
     @Param('groupId') groupId: string,
     @Headers('x-user-id') headerUserId?: string,
-    @Query('kind') statedKind?: string
+    @Query('kind') statedKind?: string,
+    @Query('only') only?: string
   ) {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
     const header = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
@@ -717,6 +718,18 @@ export class GroupsController {
       return { status: 'deleted' };
     }
 
+    // `?only=unseated` asks for the creator's shortcut ALONE: a group a seat exists in is refused here,
+    // never ended through the ordinary member path (a client repairing a stale row must not be able to
+    // delete a conversation someone holds).
+    if (only === 'unseated') {
+      throw refuseNotAMember(
+        this.logger,
+        'DELETE_GROUP',
+        safeGroupId,
+        caller ?? 'none',
+        ' - only=unseated, and the group is not an unseated creation of the caller'
+      );
+    }
     await this.assertMayEditConversation('DELETE_GROUP', safeGroupId, headerUserId);
     await this.assertSelfKindStated(safeGroupId, caller, statedKind);
     const counts = await tombstoneGroups(manager, this.redis, [safeGroupId]);

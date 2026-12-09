@@ -155,14 +155,40 @@ describe('a server that already holds the 1:1 is opened, not duplicated', () => 
     expect(d.mlsService.deleteGroupOnServer).not.toHaveBeenCalled();
   });
 
-  it('gives up with a refusal when the server keeps answering that a group exists but none is listed', async () => {
+  it('a 409 naming a group the lookup does not find: that unseated group is ended once, then the create runs once', async () => {
     const d = dmDeps();
-    d.mlsService.createRemoteGroup.mockRejectedValue(new DirectConversationExistsError('g-live'));
+    d.mlsService.createRemoteGroup
+      .mockRejectedValueOnce(new DirectConversationExistsError('g-orphan'))
+      .mockRejectedValueOnce(new DirectConversationExistsError('g-orphan'));
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledTimes(1);
+    expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledWith('g-orphan', undefined, true);
+    expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(3);
+    expect(outcome.ok).toBe(true);
+  });
+
+  it('if the server refuses to end it (the PEER is seated in it), that is final: no create, no loop', async () => {
+    const d = dmDeps();
+    d.mlsService.createRemoteGroup.mockRejectedValue(new DirectConversationExistsError('g-peers'));
+    d.mlsService.deleteGroupOnServer.mockRejectedValue(new Error('403 NOT_A_MEMBER'));
 
     const outcome = await startNewConversation('peer', d.args as never);
 
     expect(outcome).toEqual({ ok: false, reason: 'creation-failed' });
+    expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledTimes(1);
     expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(2);
-    expect(d.mlsService.deleteGroupOnServer).not.toHaveBeenCalled();
+  });
+
+  it('a 409 again after the repair is a refusal: one repair, never a loop', async () => {
+    const d = dmDeps();
+    d.mlsService.createRemoteGroup.mockRejectedValue(new DirectConversationExistsError('g-x'));
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    expect(outcome).toEqual({ ok: false, reason: 'creation-failed' });
+    expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledTimes(1);
+    expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(3);
   });
 });
