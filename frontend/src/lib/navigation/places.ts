@@ -229,3 +229,13 @@ export function resolveActivePlaceId(pathname: string): string | null {
   );
   return exact?.id ?? null;
 }
+
+/**
+ * The place the desktop rail lights for a resolved place id: a place the rail does not draw (shop,
+ * forms, bookings) lives in the Menu, so the Menu is lit rather than nothing.
+ */
+export function railActivePlaceId(placeId: string | null): string | null {
+  if (placeId === null) return null;
+  const place = APP_PLACES.find((p) => p.id === placeId);
+  return place && !place.desktopNav ? 'dashboard' : placeId;
+}

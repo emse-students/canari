@@ -113,3 +113,15 @@ describe('every tab the bottom bar draws has a name it does not show', () => {
     }
   });
 });
+
+describe('the desktop rail active state', () => {
+  it('lights the Menu on the places that live in it, and leaves the rail places alone', async () => {
+    const { railActivePlaceId } = await import('./places');
+    for (const href of ['/shop', '/forms', '/bookings']) {
+      expect(railActivePlaceId(resolveActivePlaceId(href))).toBe('dashboard');
+    }
+    expect(railActivePlaceId(resolveActivePlaceId('/notifications'))).toBe('notifications');
+    expect(railActivePlaceId(resolveActivePlaceId('/dashboard'))).toBe('dashboard');
+    expect(railActivePlaceId(null)).toBeNull();
+  });
+});

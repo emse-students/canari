@@ -17,7 +17,7 @@
   to a row on a phone and more on a wide screen. A tile is a real link, so Back, reload and sharing
   behave as in a `SectionHub` row; the card radius and the tokens are the hub's.
 -->
-<ul aria-label={label} class="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-5">
+<ul role="list" aria-label={label} class="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-5">
   {#each rows as row (row.key)}
     {#if row.href && row.icon}
       {@const Icon = row.icon}

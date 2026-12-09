@@ -4,16 +4,24 @@
   import { afterNavigate } from '$app/navigation';
   import { preloadRouteOnView } from '$lib/actions/preloadRouteOnView';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
-  import { desktopNavPlaces, resolveActivePlaceId } from '$lib/navigation/places';
+  import {
+    desktopNavPlaces,
+    railActivePlaceId,
+    resolveActivePlaceId,
+  } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
   import { page } from '$app/state';
   import { fade } from 'svelte/transition';
+  import { onMount } from 'svelte';
+  import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
+  import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
 
   const pathname = $derived(page.url.pathname);
-  const activePlaceId = $derived(resolveActivePlaceId(pathname));
+  // Shop, forms and bookings live in the Menu: they are not rail places, so the Menu is lit there.
+  const activePlaceId = $derived(railActivePlaceId(resolveActivePlaceId(pathname)));
 
   let isExpanded = $state(false);
   let isHovering = false; // Tracks whether the cursor is physically over the sidebar.
@@ -45,6 +53,13 @@
     if (!isHovering) {
       isExpanded = false;
     }
+  });
+
+  // The rail's Notifications badge reads this store and no other desktop surface loads it (the phone
+  // bell does its own): the Menu page used to, and no longer carries Notifications.
+  onMount(() => {
+    void postNotifStore.load();
+    return createPausableInterval(() => void postNotifStore.load(), 60_000);
   });
 
   // The Mail place is drawn while its gate is open (D10, D12), like the bottom bar's tab.
