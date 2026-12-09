@@ -39,3 +39,5 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
+
+7. **On the iPhone the kinds silent on Android are silent too** (owner, 2026-12-09): a followed live starting, a Minesweeper win, likes, new posts, new followers and the agenda carry NO `sound` in their APNs payload (the key is omitted, never `"default"`) and their local twin posts none; they still show as banners. Messages, mentions, reactions, comments, forms, mail and calls keep their sounds. Principle 3 (your attention is not for sale): one rule on both platforms, no sound for what nobody asked to be told aloud. Mechanism: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).

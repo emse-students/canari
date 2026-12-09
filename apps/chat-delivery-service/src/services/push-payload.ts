@@ -816,7 +816,7 @@ export function buildInternalApnsRequest(
       aps: {
         'mutable-content': 1,
         alert: { title: title || 'Canari', body: body || apnsFallbackBody(locale) },
-        ...(quiet ? { 'interruption-level': 'passive' } : { sound: internalApnsSound(data) }),
+        ...(quiet ? { 'interruption-level': 'passive' } : internalApnsSoundField(data)),
         'thread-id': threadId,
       },
       ...data,
@@ -841,12 +841,13 @@ export function buildInternalApnsRequest(
  *   the "comment" sound; a form or a booking notice (`form_reminder`): the "confirm" sound
  *   (owner, 2026-12-09: every notification has a house sound), as Android's `canari_comments` and
  *   `canari_forms` channels;
- * - everything else (a post, the agenda, a trend, a reaction to a post): the system default. Android
- *   keeps these on its silent `canari_social`; iOS still plays the platform sound for them, a
- *   known asymmetry left for a decision (a post, a like or a follower is not announced by a Canari
- *   sound either way, principle 3, docs/principes.md).
+ * - everything else (a post, the agenda, a trend, a reaction to a post, a like, a follower): NO sound
+ *   at all - the `sound` key is omitted, never `"default"` (owner, 2026-12-09, decision 7 of
+ *   docs/wiki/decisions/owner-decisions-of-2026-12-09.md; principle 3, docs/principes.md). Android
+ *   keeps these on its silent `canari_social` channel, so both platforms are silent for the same
+ *   kinds; `iosNotificationSounds.test.ts` holds the two lists together. They still show as banners.
  */
-function internalApnsSound(data: Record<string, string>): string {
+function internalApnsSound(data: Record<string, string>): string | undefined {
   if (data.channelId) {
     return data.mentioned === 'true'
       ? IOS_NOTIFICATION_SOUND.mention
@@ -855,7 +856,13 @@ function internalApnsSound(data: Record<string, string>): string {
   if (data.reaction === 'true') return IOS_NOTIFICATION_SOUND.reaction;
   if (data.type === 'form_reminder') return IOS_NOTIFICATION_SOUND.confirm;
   if (data.commentId) return IOS_NOTIFICATION_SOUND.comment;
-  return 'default';
+  return undefined;
+}
+
+/** The `aps` fragment of {@link internalApnsSound}: `{ sound }` for a kind with a house sound, `{}` for a silent one. */
+function internalApnsSoundField(data: Record<string, string>): { sound?: string } {
+  const sound = internalApnsSound(data);
+  return sound === undefined ? {} : { sound };
 }
 
 /** One platform's half of an internal push, and whether the inline group made it in. */
