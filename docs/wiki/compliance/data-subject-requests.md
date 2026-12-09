@@ -174,7 +174,7 @@ de bout en bout : il n'est lisible que sur vos appareils, et sa sauvegarde se fa
 l'application (Paramètres > Sauvegarde).
 
 [Effacement :] Votre compte et les données associées ont été supprimés le [date]. Certaines
-données subsistent dans nos sauvegardes pendant 14 jours au plus (6 mois pour les fichiers,
+données subsistent dans nos sauvegardes pendant 14 jours au plus (environ 2 mois pour les fichiers,
 dans un dépôt chiffré), puis disparaissent ; vos achats restent dans la comptabilité des associations,
 détachés de votre compte.
 

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { ACCOUNT_KEY, accountIdsIn } from '$lib/utils/accountLocalKeys';
 
 /**
  * Every `[userId, deviceId]` this device recorded (`mls_device_id_<userId>`): the accounts that ever
@@ -53,4 +53,31 @@ export async function otherAccountOnInstall(userId: string, tag: string): Promis
     return true;
   }
   return false;
+}
+
+/**
+ * Whether `localStorage` shows an account other than `userId` on this install, FAILING CLOSED: a
+ * store that cannot be read, or the absence of any store, is "another account may be here", logged
+ * at WARN, because the one caller (the device-wide media cache purge) destroys sole ciphertext
+ * copies when it reads "alone". Wider than {@link recordedDeviceIds}: an account that signed in
+ * without recording a device id still leaves a PIN, workspace or visitor key.
+ *
+ * @param tag the caller's log tag
+ */
+export function otherAccountInLocalStorage(userId: string, tag: string): boolean {
+  try {
+    if (typeof localStorage === 'undefined') {
+      console.warn(`${tag} no localStorage to read the install's accounts from - taken as shared`);
+      return true;
+    }
+    const others = [...accountIdsIn(localStorage)].filter((id) => id !== userId);
+    if (others.length > 0) {
+      console.log(`${tag} ${others.length} other account(s) hold keys on this install`);
+      return true;
+    }
+    return false;
+  } catch (e) {
+    console.warn(`${tag} the install's accounts could not be read - taken as shared:`, e);
+    return true;
+  }
 }

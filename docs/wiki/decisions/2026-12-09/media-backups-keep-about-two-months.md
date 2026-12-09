@@ -13,6 +13,11 @@ Asked directly whether object backups should keep monthly snapshots, the owner a
 - Charter principle 1 ([your messages are yours](../../../principes.md)): a user who deletes a file or an account must see it gone from backups in a bounded, stated time. Six monthly points kept it for about 6 months.
 - Charter principle 2 ([the essential is never lost](../../../principes.md)): the 14 daily and 8 weekly points still cover a recovery after an accident, so nothing essential is lost by dropping the monthly tier.
 
+## To verify before the next prune
+
+- Verify that the host env does not pin `RESTIC_KEEP_MONTHLY` (the script default is 0; a pinned value would keep the monthly points).
+- The next prune may delete the existing monthly snapshots; that is the decision.
+
 ## Where it is written
 
 - Mechanism and numbers: [backup](../../infrastructure/backup.md).

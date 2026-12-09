@@ -153,7 +153,7 @@ touch, not a denylist of what to avoid.
 or revoking a device empties both buckets and the ledger through `purgeMediaCachesOfAccount`, but only
 when no other account lives on the install: the entries are keyed by content and the ledger holds no
 owner, so a per-account purge is impossible and a shared one would cut another account's cache. A
-sign-out keeps them. User avatars are not in Cache Storage. The decision:
+sign-out keeps them. User avatars are not in Cache Storage. The test for "alone" fails CLOSED (review of #4675): the question is asked of every per-account key family in `localStorage` (`accountIdsIn`, so an account that signed in without a recorded device id counts) and of the native install list, and an unreadable store or any doubt means "not alone, keep", logged at warn. A purge that does run also revokes the idle decrypted and raw blob URLs (`dropIdleMediaBlobUrls`; the wipe does not always reload, held URLs are revoked by their holder on release) The decision:
 [media retention](../decisions/media-retention-2026-12-06.md) (2026-12-09 device-cache item).
 
 #### There is NO multi-statement transaction here, because the connection is not yours (WP-SQLTXN-1)

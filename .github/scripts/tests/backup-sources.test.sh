@@ -51,6 +51,7 @@ EOF
 chmod +x "$TMP/bin/docker"
 
 echo "backup-objects.sh mounts an allowlist of volumes"
+unset RESTIC_KEEP_MONTHLY
 DOCKER_LOG="$TMP/docker.log" \
   PATH="$TMP/bin:$PATH" \
   BACKUP_SSH_HOST="" \
@@ -77,6 +78,13 @@ case " $mounted " in
   *" live_segments "*) fail "it mounts live_segments: every replay would be in the snapshots" ;;
   *) pass "it never mounts live_segments" ;;
 esac
+
+echo "the retention keeps NO monthly point by default (about 2 months, owner 2026-12-09)"
+monthly="$(awk 'prev == "--keep-monthly" { print } { prev = $0 }' "$TMP/docker.log" | sort -u | tr '
+' ' ')"
+if [ "$monthly" = "0 " ]; then pass "--keep-monthly defaults to 0"; else
+  fail "--keep-monthly is [$monthly], the default must be 0 (docs/wiki/decisions/2026-12-09/media-backups-keep-about-two-months.md)"
+fi
 
 echo "no backup script names the live segments volume (its README says why it is not backed up)"
 if grep -rln --exclude='*.md' 'live_segments' "$SRC" >/dev/null 2>&1; then

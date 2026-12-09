@@ -620,3 +620,15 @@ export async function acquireRawMediaBlobUrl(
 export function releaseRawMediaBlobUrl(mediaId: string): void {
   rawPool.release(mediaId);
 }
+
+/**
+ * Revokes every IDLE decrypted and raw blob URL now. Called when the media caches are emptied for a
+ * deleted or revoked account: the Cache Storage copies are gone, and a warm idle entry would keep
+ * the plaintext alive for its five minutes of grace. A HELD entry (an `<img>` still points at it)
+ * is left to its holder, whose `release` drops it - the account's screens are torn down by then.
+ */
+export function dropIdleMediaBlobUrls(): void {
+  console.log('[mediaBlobCache] dropping the idle decrypted and raw blob URLs');
+  decryptedPool.dropIdle();
+  rawPool.dropIdle();
+}

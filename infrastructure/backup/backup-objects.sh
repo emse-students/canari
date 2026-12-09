@@ -40,8 +40,8 @@ ENV_FILE="$INFRA_DIR/.env"
 
 # Retention: 14 full days (aligned with the tar), then one point per week for 8 weeks and NO
 # monthly point: a file erased from the server leaves the backups in about 2 months (owner,
-# 2026-12-09, docs/wiki/decisions/media-retention-2026-12-06.md). It was 6 monthly points. The
-# first prune after this change removes the older monthly snapshots.
+# 2026-12-09, docs/wiki/decisions/2026-12-09/media-backups-keep-about-two-months.md). It was 6
+# monthly points. The first prune after this change removes the older monthly snapshots.
 KEEP_DAILY="${RESTIC_KEEP_DAILY:-14}"
 KEEP_WEEKLY="${RESTIC_KEEP_WEEKLY:-8}"
 KEEP_MONTHLY="${RESTIC_KEEP_MONTHLY:-0}"

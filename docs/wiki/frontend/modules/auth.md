@@ -1553,7 +1553,7 @@ fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   (`accountMediaCachePurge.ts`, step `the media caches`), the media cache (`canari-media-ciphertext-v1`
   with its ledger, plus `canari-association-logos-v1`) WHEN NO OTHER ACCOUNT lives on the install
   (the entries name contents, not owners, so none can be attributed to one account; with another
-  account present they are kept, capped, and the skip is logged). It keeps what the browser shares
+  account present they are kept, capped, and the skip is logged; an unreadable store counts as "another account is there", warned, and an account with no recorded device id still counts, review of #4675). It keeps what the browser shares
   between accounts: those caches in that case (CIPHERTEXT only - each blob's key lived in the wiped
   database, so what stays is unreadable, though its sizes and count remain), the in-app log (it may name the account's ids and
   conversation ids) and the preferences shared by the install. The whole-browser

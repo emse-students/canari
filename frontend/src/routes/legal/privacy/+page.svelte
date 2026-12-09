@@ -1091,8 +1091,9 @@
               {durationLabel(retention.days.idleFileDays)} sans consultation, chaque ouverture remettant
               le délai à zéro. Supprimer un message ou quitter une conversation n'efface pas le fichier
               aussitôt : il est effacé après ce délai sans consultation. Les fichiers envoyés avant octobre
-              2026, ou par une version de l'application antérieure, suivent la même règle. CanaReels de
-              conversation :
+              2026, ou par une version de l'application antérieure, sont gardés tant qu'un passage de
+              classement n'a pas eu lieu ; ensuite, la même règle s'applique. CanaReels de conversation
+              :
               {durationLabel(retention.days.chatReelDays)} après l'envoi. Un CanaReel (de conversation,
               ou envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse pendant 90
               jours une trace sans contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau
@@ -1107,10 +1108,11 @@
             <td>Publications, commentaires, médias des publications</td>
             <td>
               Les textes et commentaires : jusqu'à leur suppression ou celle du compte. Les médias
-              d'une publication supprimée sont effacés au plus tard {durationLabel(
+              d'une publication supprimée sont libérés à sa suppression, puis effacés après {durationLabel(
                 retention.days.idleFileDays
               )}
-              après la suppression, sans consultation entre-temps. CanaReels du fil :
+              sans consultation. Cette libération est faite au mieux : si elle échoue, le fichier est
+              gardé plus longtemps. CanaReels du fil :
               {durationLabel(retention.days.reelDays)} après leur publication
             </td>
           </tr>
