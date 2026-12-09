@@ -2,9 +2,9 @@
   /**
    * THE RESULTS OF THE CHAT LIST'S FILTER FIELD, drawn in place of the conversation tiles while
    * words are typed: conversation names first, then message contents (the order the shared
-   * Discussions provider answers in). A row is the universal search's own `SearchHitRow`.
+   * Discussions provider answers in), then the members with no conversation yet ("Personnes"). A row is the universal search's own `SearchHitRow`.
    */
-  import { MessageSquare, Search } from '@lucide/svelte';
+  import { MessageSquare, Search, User } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import { m } from '$lib/paraglide/messages';
   import SearchHitRow from '$lib/components/search/SearchHitRow.svelte';
@@ -22,7 +22,7 @@
 <div data-chat-search-results>
   {#if search.failed}
     <p class="text-text-muted px-4 py-8 text-center text-sm">{m.search_section_failed()}</p>
-  {:else if search.hits.length === 0 && !search.partial}
+  {:else if search.hits.length === 0 && search.people.length === 0 && !search.partial}
     <p class="text-text-muted px-4 py-8 text-center text-sm font-medium">
       {m.search_no_results({ query: search.query.trim() })}
     </p>
@@ -37,6 +37,19 @@
         {m.search_discussions_reading()}
       </p>
     {/if}
+  {/if}
+  {#if search.people.length > 0 && !search.failed}
+    <!-- Members with no conversation yet: a tap starts the direct conversation (owner, 2026-12-09). -->
+    <section data-chat-search-people aria-label={m.search_section_people()}>
+      <h3 class="text-text-muted px-2 pt-3 pb-1 text-xs font-semibold">
+        {m.search_section_people()}
+      </h3>
+      <ul class="flex flex-col gap-0.5">
+        {#each search.people as hit (hit.key)}
+          <SearchHitRow {hit} icon={User} {onFollowed} />
+        {/each}
+      </ul>
+    </section>
   {/if}
   <!-- The last row of every answer, even an empty one: the same words in the whole app. -->
   <a

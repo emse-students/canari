@@ -7,10 +7,12 @@
  * device; the decrypted message index lives only while words are typed and is dropped on clear.
  */
 import type { DiscussionsWiring } from './wiring';
-import type { SearchHit } from './types';
+import { MIN_QUERY_LENGTH, type SearchHit } from './types';
 
 /** The rows the filter lists at most: a list to scan, not a page to scroll for ever. */
 const CHAT_SEARCH_LIMIT = 50;
+/** The people offered under the conversations: a few to pick from, not a directory page. */
+const CHAT_PEOPLE_LIMIT = 8;
 
 /** The reactive state of the filter, driven by the sidebar's header field. */
 export class ChatListSearch {
@@ -18,11 +20,18 @@ export class ChatListSearch {
   query = $state('');
   /** The rows for the settled words: names first, then messages. */
   hits = $state<SearchHit[]>([]);
+  /**
+   * Members matching the words who have no direct conversation yet (owner, 2026-12-09); a row
+   * starts the conversation. Empty while the words are shorter than the search minimum.
+   */
+  people = $state<SearchHit[]>([]);
   /** The device is still reading messages: more rows may arrive. */
   partial = $state(false);
   /** A search failed; the field says so rather than showing an empty list as an answer. */
   failed = $state(false);
 
+  /** The words {@link people} answers: a re-run for the same words (the index read further) keeps them. */
+  private peopleFor = '';
   private wiring: Promise<DiscussionsWiring> | null = null;
   private generation = 0;
 
@@ -54,6 +63,8 @@ export class ChatListSearch {
     this.query = '';
     this.generation++;
     this.hits = [];
+    this.people = [];
+    this.peopleFor = '';
     this.partial = false;
     this.failed = false;
     this.wiring
@@ -96,6 +107,34 @@ export class ChatListSearch {
       this.failed = false;
     } catch (e) {
       this.fail(mine, e);
+      return;
+    }
+    await this.runPeople(ready);
+  }
+
+  /**
+   * The members with no conversation yet. A failure is logged and leaves the list as the
+   * conversations answered it: the people are an addition, never the reason the search failed.
+   */
+  private async runPeople(ready: DiscussionsWiring): Promise<void> {
+    const words = this.query.trim();
+    if (!ready.people || words.length < MIN_QUERY_LENGTH) {
+      this.people = [];
+      this.peopleFor = '';
+      return;
+    }
+    if (words === this.peopleFor) return;
+    this.peopleFor = words;
+    try {
+      const answer = await ready.people.search({ query: words, limit: CHAT_PEOPLE_LIMIT });
+      // Same WORDS, not the same run: a re-run for these words skipped its own ask and waits on this one.
+      if (this.query.trim() !== words) return;
+      this.people = answer.hits;
+    } catch (e) {
+      this.peopleFor = '';
+      if (this.query.trim() !== words) return;
+      console.error(`[CHAT-SEARCH] the people search failed: ${String(e).slice(0, 200)}`);
+      this.people = [];
     }
   }
 
@@ -104,6 +143,7 @@ export class ChatListSearch {
     if (mine !== this.generation) return;
     console.error(`[CHAT-SEARCH] the search failed: ${String(e).slice(0, 200)}`);
     this.hits = [];
+    this.people = [];
     this.failed = true;
   }
 }

@@ -405,3 +405,25 @@ itself is unchanged and the phone header's magnifier still opens it.
 - **Held by:** `chatListSearch.svelte.test.ts` (names before contents, filter per keystroke, clear
   drops the index, failure is shown), `Sidebar.chatSearch.svelte.test.ts` (typing swaps the tiles,
   clear and Escape bring them back).
+
+### People with no conversation yet, and the gap under the field (owner, 2026-12-09)
+
+- **"Personnes" under the conversations.** With two letters or more, `ChatListSearch` also asks
+  `discussionPeopleProvider` (`providers.ts`, built by `wireDiscussionsSearch` only when the sidebar
+  hands it `startDirect`): the SAME directory query as the universal search's Personnes, minus the
+  reader, anyone who already has a direct conversation (those rows are above) and the accounts the
+  reader blocked (the server already hides blocked accounts both ways; the client adds its own list).
+  The query leaves the device exactly as in the universal search (charter principle 1 is unchanged:
+  messages stay on the device). A re-run for the same words (the index read further) does not ask
+  the server again; a failed people ask is logged and leaves the conversations answer standing.
+- **A tap starts the DM through `handleStartDirect`**, the "+" panel's own path (`onAddContact`): no
+  second creation path, no duplicate (an existing DM is shown above and never offered). A refusal
+  is a toast, since no panel is open to read it.
+- **The gap.** The phone Discussions list sat 18 px of list padding (`p-2.5`) under the search row's
+  own 8 px bottom padding, on top of the tile's inner space: three stacked paddings. The list now
+  has no top padding on the Discussions tab (`pt-0`), so the first row sits one standard gap (8 px)
+  under the field, as Mail's list under its chips. Held by `Sidebar.chatSearch.svelte.test.ts`.
+- **Held by:** `providers.test.ts` (people without a DM; never self, an existing DM or a blocked
+  account), `chatListSearch.svelte.test.ts` (asked once, short words, failure isolated),
+  `Sidebar.chatSearch.svelte.test.ts` (people after the conversations, a tap calls `onAddContact`
+  once).

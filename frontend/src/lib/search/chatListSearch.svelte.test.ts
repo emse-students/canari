@@ -204,4 +204,45 @@ describe('the chat list filter', () => {
     expect(search.hits).toEqual([]);
     error.mockRestore();
   });
+
+  describe('the people with no conversation yet', () => {
+    const wiringWith = (people: ReturnType<typeof vi.fn>) =>
+      new ChatListSearch(async () => ({
+        provider: { section: 'discussions', source: 'device', search: async () => ({ hits: [] }) },
+        people: { section: 'people', source: 'server', search: people as never },
+        close: () => {},
+      }));
+
+    it('asks once for the words, keeps them across a re-run, and skips a one-letter query', async () => {
+      const people = vi.fn(async () => ({ hits: [{ key: 'bob', title: 'Bob' }] }));
+      const search = wiringWith(people);
+      search.setQuery('b');
+      await settle();
+      expect(people).not.toHaveBeenCalled();
+      expect(search.people).toEqual([]);
+      search.setQuery('bo');
+      await settle();
+      search.setQuery('bo');
+      await settle();
+      expect(people).toHaveBeenCalledTimes(1);
+      expect(search.people.map((h) => h.key)).toEqual(['bob']);
+      search.clear();
+      expect(search.people).toEqual([]);
+    });
+
+    it('a failing people search leaves the conversations answer standing', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const search = wiringWith(
+        vi.fn(async () => {
+          throw new Error('503');
+        })
+      );
+      search.setQuery('bo');
+      await settle();
+      expect(search.failed).toBe(false);
+      expect(search.people).toEqual([]);
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
+    });
+  });
 });

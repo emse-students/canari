@@ -8,6 +8,14 @@ import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 
 const wiring = vi.hoisted(() => ({
   close: vi.fn(),
+  people: vi.fn(async (_q?: unknown) => ({
+    hits: [{ key: 'bob', title: 'Bob Martin', avatarUserId: 'bob' }] as {
+      key: string;
+      title: string;
+      avatarUserId: string;
+      open?: () => void;
+    }[],
+  })),
   search: vi.fn(async ({ query }: { query: string }) => ({
     hits: [
       { key: 'conversation/alice', title: `name:${query}`, open: () => {} },
@@ -16,8 +24,16 @@ const wiring = vi.hoisted(() => ({
   })),
 }));
 vi.mock('$lib/search/wiring', () => ({
-  wireDiscussionsSearch: () => ({
+  wireDiscussionsSearch: (_changed: () => void, start: (peerId: string) => void) => ({
     provider: { section: 'discussions', source: 'device', search: wiring.search },
+    people: {
+      section: 'people',
+      source: 'server',
+      search: async (q: unknown) => {
+        const a = await wiring.people(q as never);
+        return { hits: a.hits.map((h) => ({ ...h, open: () => start(h.key) })) };
+      },
+    },
     close: wiring.close,
   }),
 }));
@@ -47,7 +63,7 @@ afterEach(() => {
   wiring.search.mockClear();
 });
 
-function mountSidebar() {
+function mountSidebar(onAddContact: (id: string) => Promise<unknown> = async () => ({ ok: true })) {
   seedUserDisplayName('alice', 'alice', 'alice');
   const alice = {
     id: 'alice',
@@ -69,7 +85,7 @@ function mountSidebar() {
     props: {
       conversations: new SvelteMap([[alice.id, alice]]),
       selectedContact: null,
-      onAddContact: async () => ({ ok: true }) as never,
+      onAddContact: onAddContact as never,
       onCreateGroup: async () => ({ ok: true }) as never,
       onSelectConversation: () => {},
       currentUserId: 'me',
@@ -92,6 +108,18 @@ async function type(t: HTMLElement, value: string) {
 }
 const settled = () => new Promise((r) => setTimeout(r, 0));
 
+describe('the gap under the search row', () => {
+  it('the list adds no top padding of its own: the row meets the search row at its standard gap', () => {
+    const t = mountSidebar();
+    const list = t.querySelector('[data-conversation-tile]')!.closest('.overflow-y-auto')!;
+    // THE CAUSE OF THE 2026-12-09 BAND: the list wore p-2.5 on top of the search row's own bottom
+    // padding (and the tile's inner space), stacking three paddings under the field.
+    expect(list.classList.contains('pt-0')).toBe(true);
+    expect(list.classList.contains('p-2.5')).toBe(false);
+    expect(list.classList.contains('pt-2.5')).toBe(false);
+  });
+});
+
 describe('the chat list filter field', () => {
   it('swaps the tiles for the results while typing, names row first', async () => {
     const t = mountSidebar();
@@ -100,7 +128,9 @@ describe('the chat list filter field', () => {
     await settled();
     flushSync();
     expect(t.querySelector('[data-conversation-tile]')).toBeNull();
-    const rows = [...t.querySelectorAll('[data-chat-search-results] [data-search-hit]')];
+    const rows = [...t.querySelectorAll('[data-chat-search-results] [data-search-hit]')].filter(
+      (r) => !r.closest('[data-chat-search-people]')
+    );
     expect(rows.map((r) => r.textContent?.trim().slice(0, 8))).toEqual(['name:al', 'Alice he']);
     expect(wiring.search).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'al' }));
   });
@@ -127,6 +157,24 @@ describe('the chat list filter field', () => {
     expect(t.querySelector('[data-conversation-tile]')).not.toBeNull();
     await settled();
     expect(wiring.close).toHaveBeenCalled();
+  });
+
+  it('lists the people with no conversation under the conversations, and a tap starts the DM once', async () => {
+    const add = vi.fn(async () => ({ ok: true }));
+    const t = mountSidebar(add);
+    await type(t, 'bo');
+    await vi.waitFor(() => {
+      flushSync();
+      expect(t.querySelector('[data-chat-search-people] [data-search-hit]')).not.toBeNull();
+    });
+    const section = t.querySelector('[data-chat-search-people]')!;
+    expect(section.textContent).toContain('Bob Martin');
+    // The people come AFTER the conversation rows.
+    const all = [...t.querySelectorAll('[data-search-hit]')];
+    expect(all[all.length - 1]).toBe(section.querySelector('[data-search-hit]'));
+    (section.querySelector('[data-search-hit]') as HTMLElement).click();
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(1));
+    expect(add).toHaveBeenCalledWith('bob');
   });
 
   it('Escape clears the words', async () => {
