@@ -24,11 +24,7 @@
   import MobileHeader from '$lib/components/navigation/MobileHeader.svelte';
   import AppSidebar from '$lib/components/navigation/AppSidebar.svelte';
   import BottomNav from '$lib/components/navigation/BottomNav.svelte';
-  import {
-    hidesPhoneHeader,
-    isFullScreenPlace,
-    resolveActivePlaceId,
-  } from '$lib/navigation/places';
+  import { isFullScreenPlace, resolveActivePlaceId } from '$lib/navigation/places';
   import { watchPlaceSeen } from '$lib/navigation/placeBadge.svelte';
   import NativeTabBar, { nativeTabBar } from '$lib/components/navigation/NativeTabBar.svelte';
   import { screenCover } from '$lib/actions/coversScreen.svelte';
@@ -989,7 +985,7 @@
       >
         {#if !isLoginPage && !isKeyboardOpen && !isFullScreen && !heldForCall}
           <Navbar />
-          {#if !isMobileConvoOpen && !hidesPhoneHeader(pathname)}
+          {#if !isMobileConvoOpen}
             <MobileHeader />
           {/if}
         {/if}

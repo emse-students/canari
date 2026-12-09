@@ -494,9 +494,21 @@ export function useConversations() {
   }
 
   /** The state every way out of a thread ends: the selection, the drawer, the landing, the salon. */
-  function leaveThread() {
+  function leaveThread(reason: 'back' | 'navigation' = 'back') {
     // Backing out of the thread ends any landing, or the target would be re-selected instantly.
-    endLandingUnlessTarget(null);
+    // A NAVIGATION out of the thread ends it too, EXCEPT while the landing is still EN ROUTE: then
+    // the navigation is the landing's own route request (a tap on a notification while another
+    // conversation is open drains this very overlay in `beforeNavigate`), and ending the landing
+    // there lost the tap - the page arrived on the right tab with nothing selected and nothing
+    // logged (Mi 9T, 2026-12-09). Once the landing has ARRIVED, a navigation is the reader walking
+    // away by hand and releases it, or a later return to the tab would re-open the target.
+    if (reason === 'back' || !notifNav.enRoute) endLandingUnlessTarget(null);
+    else if (notifNav.pending) {
+      Log.d(
+        'conversations',
+        `a navigation closed the thread; the landing for ${notifNav.pending.slice(0, 8)}... stays pending`
+      );
+    }
     selectedContact = null;
     isConversationDrawerOpen = false;
     threadLeftListener?.();
@@ -535,7 +547,7 @@ export function useConversations() {
       // MEASURED ON AN ANDROID HANDSET 2026-09-21: after the tap, the first Back press left the app
       // in the foreground still showing the conversation, and the second exited. Nothing on screen
       // said a press had been consumed at all.
-      leaveThread();
+      leaveThread(reason ?? 'back');
     };
     pushHistoryOverlay(mobileConvoHistoryClose);
   }
