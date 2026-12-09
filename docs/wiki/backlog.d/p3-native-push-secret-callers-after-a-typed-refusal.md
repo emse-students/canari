@@ -1,6 +1,8 @@
 ## P3 - the iOS callers of a PushSecret route are not shown to stop, or drop the secret, on the typed 403 `push_secret_rejected`
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 The server answers a refused PushSecret with a typed 403 (`push_secret_rejected`), and the Android
 drain stops on it (`QueuedSendAnswer.kt`, `CREDENTIAL_REFUSED`). The other callers were read on

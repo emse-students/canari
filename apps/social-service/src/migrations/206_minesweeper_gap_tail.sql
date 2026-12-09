@@ -1,4 +1,4 @@
--- Migration 205 : a ranked Minesweeper win keeps the share of its gaps that are long pauses (owner, 2026-12-09: a
+-- Migration 206 : a ranked Minesweeper win keeps the share of its gaps that are long pauses (owner, 2026-12-09: a
 -- rule for the review list, measured on 448 ranked wins).
 --
 -- docs/wiki/frontend/modules/minesweeper.md, "The review list". A hand hesitates, so a game always holds a few gaps

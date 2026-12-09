@@ -1027,8 +1027,14 @@
     </div>
   {/if}
 
-  <!-- 4px from the edge on a phone: the controls' own 40px boxes are the margin, as on Messenger. -->
-  <div class="pointer-events-auto flex flex-col gap-2 px-1 sm:px-4 md:px-6">
+  <!-- THE PHONE APPS: the side inset of the glass header's pieces (`--chat-side-inset`, owner,
+       2026-12-09), so the "+" and Send line up with back and the menu. Elsewhere 4px: the controls'
+       own 40px boxes are the margin, as on Messenger. -->
+  <div
+    class="pointer-events-auto flex flex-col gap-2 {appChrome
+      ? 'px-(--chat-side-inset)'
+      : 'px-1'} sm:px-4 md:px-6"
+  >
     <!-- A picked video being re-encoded on the device, before it joins the strip below. -->
     {#if videoPreparation && videoPreparation.fraction !== null}
       <VideoPreparationProgress

@@ -960,7 +960,7 @@ is read by a person. Three additions make that read cheap and the lazy script co
   fastest 30 s of 448 ranked wins held 115 moves (3.8 a second) and the fastest whole game 2.6 a second, so 5 a second
   sits well clear. The one-second rule (12 moves) cannot see a program that stays under its limit. The honest fixtures of
   the specs are paced at 400 ms for it.
-- **Long pauses** (`gapTail`, `gapTailShare` in `minesweeper.timings.ts`, migration 205, owner, 2026-12-09). A hand
+- **Long pauses** (`gapTail`, `gapTailShare` in `minesweeper.timings.ts`, migration 206, owner, 2026-12-09). A hand
   hesitates: the share of the gaps over 5 times the median was 0.016 to 0.177 in every one of 448 ranked wins (median
   0.077); a program jittering a delay uniformly or gaussianly has none (0 on every simulated one, whatever its mean).
   Kept per score for games of 100 moves or more, `no_long_pauses` on the review list below 0.01. A measurement, never
