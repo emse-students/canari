@@ -57,7 +57,7 @@ scroller, safe-area top padded) and the results are the ONE scroller (`[data-sea
 `flex-1 min-h-0 overflow-y-auto`), padded at the foot by `--keyboard-layout-inset-bottom` (the Android
 WebView is covered, not resized; on iOS and the web the shell shrinks and the term is 0) plus the
 bottom safe area. `search/page.svelte.test.ts` pins it: header outside the scroller, one vertical
-scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPhone).
+scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPhone). The same day, the shared wrapper's bottom while the keyboard is up became ONE rule (`app.css`, `keyboardBottomInset.test.ts`): the keyboard inset and no tab-bar reserve, which had left a grey band on Mail and every tab page.
 
 ## The page before anything is typed (owner, 2026-12-09)
 
