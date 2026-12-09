@@ -5,7 +5,7 @@
  * a lone photo is an ordinary media, and a failed member keeps its own bubble (its retry).
  */
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import { writable } from 'svelte/store';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
@@ -42,6 +42,8 @@ import ChatMessageGroups from './ChatMessageGroups.svelte';
 import { serializeEnvelope, mkMediaEnvelope } from '$lib/envelope';
 import type { ChatMessage } from '$lib/types';
 import type { MediaRef } from '$lib/media';
+import { patchUpload, clearUpload } from '$lib/utils/chat/uploadProgress.svelte';
+import * as m from '$lib/paraglide/messages.js';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
 afterAll(adoptTransitionAnimations());
@@ -152,4 +154,66 @@ it('the stack shows the reaction an old client put on a hidden member', () => {
     messageReactions: { get: (id: string) => reactions.get(id) },
   });
   expect(target.textContent).toContain('🔥');
+});
+
+/** Opens the desktop menu of the stack's bubble and returns its menu items. */
+function menuItems(): HTMLButtonElement[] {
+  document
+    .querySelector<HTMLButtonElement>(`[aria-label="${m.msg_more_actions_label()}"]`)
+    ?.click();
+  flushSync();
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+}
+
+const ticks = async () => {
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve();
+    await tick();
+  }
+  flushSync();
+};
+
+const own = (batchId: string, extra: Partial<ChatMessage> = {}) =>
+  photo(batchId, { isOwn: true, senderId: 'me', ...extra });
+
+it('deleting my stack calls the delete once per member, in thread order', async () => {
+  const messages = [own('a'), own('a'), own('a')];
+  const onDelete = vi.fn();
+  draw(messages, undefined, { onDelete, isMobile: false });
+  const del = menuItems().find((el) => el.textContent?.includes(m.common_delete_button()));
+  expect(del).toBeDefined();
+  del!.click();
+  await ticks();
+  [...document.querySelectorAll<HTMLButtonElement>('button')]
+    .filter((b) => b.getAttribute('role') !== 'menuitem')
+    .find((b) => b.textContent?.trim() === m.common_delete_button())!
+    .click();
+  await ticks();
+  expect(onDelete.mock.calls.map((c) => c[0])).toEqual(messages.map((x) => x.id));
+});
+
+it('offers no delete on the stack while a member still awaits its server id', () => {
+  const messages = [own('a'), own('a', { awaitingServerId: true }), own('a')];
+  draw(messages, undefined, { onDelete: vi.fn(), isMobile: false });
+  const items = menuItems();
+  expect(items.some((el) => el.textContent?.includes(m.common_delete_button()))).toBe(false);
+});
+
+it('cancelling one in-flight upload on a stack row never runs the whole-stack delete', async () => {
+  const lead = own('a', { status: 'sending' });
+  // An upload still on the device: its media has no server id yet.
+  lead.content = lead.content.replace(/"mediaId":"[^"]*"/, '"mediaId":""');
+  const messages = [lead, own('a'), own('a')];
+  const onDelete = vi.fn();
+  patchUpload(messages[0].id, { phase: 'uploading', loaded: 1, total: 10 });
+  draw(messages, undefined, { onDelete, isMobile: false });
+  const cancel = document.querySelector<HTMLButtonElement>(
+    `button[aria-label="${m.upload_cancel_label()}"]`
+  );
+  expect(cancel).not.toBeNull();
+  cancel!.click();
+  await ticks();
+  clearUpload(messages[0].id);
+  // Only the message whose upload it is, never the other members of its send.
+  expect(onDelete.mock.calls.map((c) => c[0])).toEqual([messages[0].id]);
 });

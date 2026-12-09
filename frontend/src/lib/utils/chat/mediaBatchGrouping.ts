@@ -184,21 +184,25 @@ export function stackReactions(
  * has a batch deletion, so this is the one deterministic loop; every member is logged, and a member
  * whose deletion throws is logged and does not stop the others (a retry of the rest is the user's).
  *
+ * Each member is AWAITED in order (the real delete is async: it sends an MLS message and writes the
+ * tombstone, and the next member reads the conversation the previous one left), and an async
+ * rejection is logged per member just like a throw.
+ *
  * @returns the ids it tried, in order.
  */
-export function deleteStackMembers(
+export async function deleteStackMembers(
   stack: MediaBatchStack,
-  deleteOne: (messageId: string) => void
-): string[] {
+  deleteOne: (messageId: string) => void | Promise<void>
+): Promise<string[]> {
   Log.d('mediaBatch', `delete stack ${stack.leadId.slice(0, 8)}: ${stack.members.length} members`);
   const tried: string[] = [];
   for (const { message } of stack.members) {
     tried.push(message.id);
     Log.d('mediaBatch', `delete stack member ${message.id.slice(0, 8)}`);
     try {
-      deleteOne(message.id);
+      await deleteOne(message.id);
     } catch (error) {
-      Log.w('mediaBatch', `stack member ${message.id.slice(0, 8)} delete threw, going on`, error);
+      Log.w('mediaBatch', `stack member ${message.id.slice(0, 8)} delete failed, going on`, error);
     }
   }
   return tried;

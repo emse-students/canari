@@ -46,9 +46,14 @@ feature.
   of any member are drawn once, under the stack.
 - **Delete:** deleting the stack (its author, or a moderator) deletes EVERY member, so no N-1
   photos stay re-stacked under a new lead. There is no batch deletion in the server or MLS, so it
-  is one deletion per member through the existing path, in one loop in thread order that logs per
-  member (`deleteStackMembers`); a member whose deletion throws does not stop the others. It is
-  withheld while a member still awaits its server id.
+  is one deletion per member through the existing path, in one loop in thread order that AWAITS each
+  member and logs per member (`deleteStackMembers`); a member whose deletion throws or rejects does
+  not stop the others. It is withheld while a member still awaits its server id. Cancelling one
+  in-flight upload never takes this route: it deletes that message alone (`onDeleteOne`).
+  **Tombstones:** the deleted stack leaves N "deleted" rows, one per member. A tombstone replaces the
+  message body, so the batch id is gone, and keeping it through every tombstone path and the stored
+  row is not a small change; folding them by a time gap is a clock heuristic and is refused (owner
+  rule: identity from durable state, never a clock). N rows is accepted.
 - **Stability:** the grouping never depends on the visible slice: the render window is widened to
   whole runs (`sliceAlignedToBatchRuns`), and the row key is the batch id, so a member arriving
   late changes neither the key nor the reactions. The pill shows

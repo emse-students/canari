@@ -239,8 +239,8 @@
     onVotePoll?: (messageId: string, optionIds: string[]) => void;
     /** Callback fired when the poll's author or a moderator closes it early (channels only). */
     onClosePoll?: (messageId: string) => void;
-    /** Callback to delete a message by ID. */
-    onDelete?: (messageId: string) => void;
+    /** Callback to delete a message by ID (the real one returns its promise: a stack awaits it). */
+    onDelete?: (messageId: string) => void | Promise<void>;
     /** "Annuler partout" / "Supprimer partout" on the sender's own chat reel (reels-in-chat 15.7). */
     onDeleteReelEverywhere?: (messageId: string) => void;
     /** Re-sends a salon message whose send failed (WP-OFF-2); the row offers it on `error`. */

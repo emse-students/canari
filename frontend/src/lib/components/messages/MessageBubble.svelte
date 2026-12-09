@@ -178,6 +178,11 @@
     /** Called when the user confirms message deletion. */
     onDelete?: (messageId: string) => void;
     /**
+     * The delete of THIS message alone, never a stack's: what cancelling its own upload falls back to.
+     * On a stack row `onDelete` deletes every member, which a cancel must never do.
+     */
+    onDeleteOne?: (messageId: string) => void;
+    /**
      * "Annuler partout" / "Supprimer partout" on the sender's own chat reel (reels-in-chat 15.2,
      * 15.7): ends every message its take was queued as. Offered in the delete confirmation only when
      * this device's outbox says the take names two messages or more. Omit to never offer it.
@@ -259,6 +264,7 @@
     onVotePoll,
     onClosePoll,
     onDelete,
+    onDeleteOne,
     onDeleteReelEverywhere,
     canModerate = false,
     onBeginEdit,
@@ -1470,7 +1476,7 @@
                   uploadFailed={uploadFailed || retiredForGroup}
                   {uploadFailedLabel}
                   onCancelUpload={uploadCancelOf(messageId) ??
-                    (onDelete ? () => onDelete(messageId) : undefined)}
+                    (onDeleteOne ? () => onDeleteOne(messageId) : undefined)}
                   onRetryUpload={() => retryUpload(messageId)}
                 />
               {:else}

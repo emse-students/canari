@@ -58,8 +58,8 @@
     onVotePoll?: (messageId: string, optionIds: string[]) => void;
     /** Callback fired when the poll author closes their poll early (channels only). */
     onClosePoll?: (messageId: string) => void;
-    /** Callback to delete a message by ID. */
-    onDelete?: (messageId: string) => void;
+    /** Callback to delete a message by ID (the real one returns its promise: a stack awaits it). */
+    onDelete?: (messageId: string) => void | Promise<void>;
     /** "Annuler partout" / "Supprimer partout" on the sender's own chat reel (reels-in-chat 15.7). */
     onDeleteReelEverywhere?: (messageId: string) => void;
     /** Re-sends a salon message whose send failed (WP-OFF-2); the row offers it on `error`. */
@@ -220,7 +220,7 @@
     if (!onDelete) return undefined;
     if (!stack) return msg.awaitingServerId ? undefined : onDelete;
     if (stack.members.some(({ message }) => message.awaitingServerId)) return undefined;
-    return () => deleteStackMembers(stack, onDelete);
+    return () => void deleteStackMembers(stack, onDelete);
   }
 
   const pinnedSet = $derived(new Set(pinnedIds));
@@ -448,6 +448,7 @@
               onVotePoll={msg.awaitingServerId ? undefined : onVotePoll}
               onClosePoll={msg.awaitingServerId ? undefined : onClosePoll}
               onDelete={deleteHandlerFor(msg, stack)}
+              onDeleteOne={msg.awaitingServerId ? undefined : onDelete}
               onDeleteReelEverywhere={msg.awaitingServerId ? undefined : onDeleteReelEverywhere}
               {canModerate}
               onBeginEdit={msg.awaitingServerId ? undefined : onBeginEdit}

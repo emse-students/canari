@@ -239,25 +239,50 @@ describe('stackReactions - the stack shows every member reactions', () => {
 });
 
 describe('deleteStackMembers', () => {
-  it('deletes EVERY member, once each, in thread order', () => {
+  it('deletes EVERY member, once each, in thread order', async () => {
     const [a, b, c] = [msg('s'), msg('s'), msg('s')];
     const { stacks } = collapseMediaBatches([a, b, c].map(row));
     const deleted: string[] = [];
-    const tried = deleteStackMembers(stacks.get(a.id)!, (id) => deleted.push(id));
+    const tried = await deleteStackMembers(stacks.get(a.id)!, (id) => {
+      deleted.push(id);
+    });
     expect(deleted).toEqual([a.id, b.id, c.id]);
     expect(tried).toEqual(deleted);
   });
 
-  it('a member whose deletion throws does not stop the others', () => {
+  it('a member whose deletion throws does not stop the others', async () => {
     const [a, b, c] = [msg('s'), msg('s'), msg('s')];
     const { stacks } = collapseMediaBatches([a, b, c].map(row));
     const deleted: string[] = [];
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    deleteStackMembers(stacks.get(a.id)!, (id) => {
+    await deleteStackMembers(stacks.get(a.id)!, (id) => {
       if (id === b.id) throw new Error('boom');
       deleted.push(id);
     });
     warn.mockRestore();
     expect(deleted).toEqual([a.id, c.id]);
+  });
+
+  it('awaits each member in order, and logs an async rejection without stopping the rest', async () => {
+    const [a, b, c] = [msg('s'), msg('s'), msg('s')];
+    const { stacks } = collapseMediaBatches([a, b, c].map(row));
+    const events: string[] = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const tried = await deleteStackMembers(stacks.get(a.id)!, async (id) => {
+      events.push(`start ${id}`);
+      await Promise.resolve();
+      if (id === b.id) throw new Error('async boom');
+      events.push(`end ${id}`);
+    });
+    warn.mockRestore();
+    // Strictly sequential: a member starts only once the one before it settled.
+    expect(events).toEqual([
+      `start ${a.id}`,
+      `end ${a.id}`,
+      `start ${b.id}`,
+      `start ${c.id}`,
+      `end ${c.id}`,
+    ]);
+    expect(tried).toEqual([a.id, b.id, c.id]);
   });
 });

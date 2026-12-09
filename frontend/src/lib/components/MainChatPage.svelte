@@ -1939,12 +1939,8 @@
           }}
           onDelete={isSelectedChannel
             ? (msgId) =>
-                void channels.deleteChannelMessage(
-                  convs.selectedContact ?? '',
-                  msgId,
-                  channelsCtx()
-                )
-            : (msgId) => void messaging.handleDeleteMessage(msgId, msgCtx())}
+                channels.deleteChannelMessage(convs.selectedContact ?? '', msgId, channelsCtx())
+            : (msgId) => messaging.handleDeleteMessage(msgId, msgCtx())}
           onDeleteReelEverywhere={isSelectedChannel
             ? undefined
             : (msgId) =>
