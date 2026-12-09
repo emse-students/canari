@@ -199,7 +199,9 @@ describe('request bodies stay under the WAF argument ceiling', () => {
 
   beforeAll(async () => {
     process.env.POSTGRES_URL ??= 'postgres://never-opened.invalid/metadata-only';
-    const appModule = (await import('./app.module')).AppModule;
+    // A variable specifier: a literal one is resolved by tsc, and the apps disagree on module mode.
+    const specifier = './app.module';
+    const appModule = ((await import(specifier)) as { AppModule: unknown }).AppModule;
     bodies = controllersOf(appModule).flatMap(bodyTypesOf);
   });
 
