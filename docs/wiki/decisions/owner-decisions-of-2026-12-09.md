@@ -39,13 +39,31 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
-7. **The photos and videos of one send show as ONE stack in the thread ("feuilles superposees").** From
+7. **The `1.10.0` stable waits until everything in flight is ready**, the Menu and navigation redesign
+   and the association settings reorganisation included, even if it slips one or two days.
+8. **The fix for a notification tap that opens the tab but not the conversation (app backgrounded)
+   ships in `1.10.0`, even if that delays it**; its second half, the instant open from a cold start
+   with the tapped message shown at once, ships too. Entry:
+   [a notification tap with the app backgrounded](../backlog.d/p2-a-notification-tap-with-the-app-backgrounded-opens-the-tab-not-the-conversation.md).
+9. **The media-retention work may ship in `1.10.0` with every deletion switch off by default**; a
+   switch is flipped only after a pass on dev.
+10. **The cleanup rule** (owner, 2026-12-09: *"on doit toujours nettoyer (dossier, stockage,
+    scratchpad si nécessaire, ram, processus...)"*): after a merge, remove the pull request's worktree
+    and its local branch; delete the build outputs (`node_modules`, `target`, `dist`, `.svelte-kit`) of
+    inactive worktrees; clean the scratch directory; stop the processes the session started, never
+    another session's. In [CLAUDE.md](../../../CLAUDE.md) and
+    [durable-rules](../durable-rules.md#release-and-ci---cicd).
+11. **THE IN-APP "QUOI DE NEUF" IS AT MOST THREE ONE-LINE ITEMS** (owner: *"texte trop long, il faut mettre des limites, la c'est incomprehensible (plein de choses anecdotiques/techniques, pas de nouvelle fonctionnalite)"*). Each item is an icon and one sentence (60 characters at most, French and English), only what a member can SEE or DO that is new: no fix, nothing technical, no settings tweak. A version with no real novelty shows NO what's-new (`NO_NEWS_FOR` in `guides/index.ts` names it). `store/whats-new.txt` may be more detailed (visible fixes), and is no longer required to equal the in-app text; it stays short and plain. Mechanism: [guided-help](../frontend/guided-help.md#whats-new-in-1100). Principle 3 (attention is not for sale): a long notice is noise.
+12. **The photos and videos of one send show as ONE stack in the thread ("feuilles superposees").** From
    two media sent in one gesture: the first in front, the next ones slightly offset and turned
    behind it (two sheets at most), a count pill ("4"), a tap opening the full-screen viewer on that
    batch and swiping between its items. Two separate sends stay two messages, whatever the gap: no
-   time-based grouping. A long-press on the stack acts on the WHOLE batch like a single message
-   (reply, react, forward, delete target the first message of the send; the reaction shows under the
-   stack), and inside the viewer a member is reacted to ONE photo at a time. Mechanism, edge cases
-   and the readings owed: [media batch stack](../frontend/modules/media-batch-stack.md).
-8. **The round download button on each thumbnail is removed.** Download lives in the full-screen
-   viewer and in the long-press menu (the hover menu on a desktop) of the media.
+   time-based grouping. **A send behaves like ONE message, and a reaction applies to the whole
+   group** (owner, 2026-12-09): reply, react, forward and delete target the first message of the
+   send, in the thread AND in the viewer (the viewer reacts to the whole send, never to the photo on
+   screen). The stack SHOWS the aggregate of every member's reactions, so a reaction an old client put
+   on any member stays visible. Deleting the stack (its author, or a moderator) deletes EVERY member.
+   Mechanism, edge cases and the readings owed: [media batch stack](../frontend/modules/media-batch-stack.md).
+13. **The round download button on each thumbnail is removed.** Download lives in the full-screen
+    viewer (per photo: it saves the photo on screen) and in the long-press menu (the hover menu on a
+    desktop) of the media.

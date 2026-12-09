@@ -1,6 +1,6 @@
 ## P3 - Reading owed - A mail from someone who is not on Canari shows their Gravatar: the reading
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

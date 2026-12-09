@@ -1,6 +1,8 @@
 ## P3 - Post-stable proposal for the user: a partial unique index on tier keys (2026-10-26)
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 A tier key derived from its label is kept unique by an association-level advisory lock around the
 sibling read and the insert ([cotisations](../cotisations.md#a-new-tiers-key-is-derived-from-its-label-server-2026-10-26)).
