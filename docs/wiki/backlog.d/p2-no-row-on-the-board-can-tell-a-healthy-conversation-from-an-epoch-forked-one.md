@@ -1,6 +1,8 @@
 ## P2 - no row on the board can tell a healthy conversation from an epoch-forked one (2026-08-29)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
 
 _2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 

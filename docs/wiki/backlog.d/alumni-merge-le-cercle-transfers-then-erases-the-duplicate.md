@@ -1,6 +1,8 @@
 ## P2 - Le Cercle: an Alumni duplicate's account is transferred to the real account, then erased
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
 
 _2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 

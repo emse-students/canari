@@ -1,6 +1,8 @@
 ## P3 - the video speaker does not follow the device volume (owner, 2026-11-09)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
 
 The owner's sound decision for the shared video player includes *"follow the device volume where the
 platform exposes it (muted glyph at volume 0)"* - Instagram does, measured on the Mi 9T: at volume 0

@@ -1,6 +1,8 @@
 ## P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
 
 _2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 

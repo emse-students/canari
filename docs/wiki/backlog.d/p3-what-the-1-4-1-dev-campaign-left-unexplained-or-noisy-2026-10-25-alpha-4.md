@@ -1,6 +1,8 @@
 ## P3 - what the 1.4.1 dev campaign left unexplained or noisy (2026-10-25, alpha.4)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
 
 _2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 

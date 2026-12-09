@@ -1,6 +1,8 @@
 ## P3 - Edges of the community removal lock, left by the review of #2284 (2026-10-24)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
 
 _2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 

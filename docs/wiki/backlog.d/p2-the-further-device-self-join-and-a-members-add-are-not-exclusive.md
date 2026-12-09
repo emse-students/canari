@@ -1,6 +1,8 @@
 ## P2 - before D1 opens: a further device's self-join and a member's Add of it are not exclusive on the server
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.2`, shipped)._
 
 _2026-12-09: retargeted from `1.9.2` (shipped 2026-12-09)._
 

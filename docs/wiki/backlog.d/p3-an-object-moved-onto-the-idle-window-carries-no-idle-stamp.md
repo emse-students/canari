@@ -1,6 +1,8 @@
 ## P3 - an object moved onto the idle window after upload carries no stamp, so the idle-file setting never governs it
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
 
 _2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 

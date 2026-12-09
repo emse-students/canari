@@ -1,6 +1,8 @@
 ## P2 - a re-admitted device calls its own exclusion window a loss, and reconciles for it (2026-08-26, widened 2026-08-30)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
 
 _2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 

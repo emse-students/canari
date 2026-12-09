@@ -1,6 +1,8 @@
 ## P3 - the iOS native push refresh re-sends an unchanged token 3-4 times per launch: 3 084 `[PUSH_REFRESH]` a day from 182 devices (production sweep, 2026-11-13)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
 
 **What the sweep read.** 3 084 `[PUSH_REFRESH] user= device= fcm= voip=` lines a day
 (`controllers/push.controller.ts`) from 182 devices - about 17 per device per day, 3-4 per launch.

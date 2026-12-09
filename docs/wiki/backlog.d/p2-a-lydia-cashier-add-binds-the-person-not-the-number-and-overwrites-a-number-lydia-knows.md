@@ -1,6 +1,8 @@
 ## P2 - a Lydia cashier add binds the person and not the number, and overwrites a number Lydia already knows
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
 
 _2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 

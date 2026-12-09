@@ -1,6 +1,8 @@
 ## P3 - MiConnect's unused Docker service connection fails its monitor every few minutes (owner decided 2026-10-31: delete it; the lead does it)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
 
 Authentik keeps a "Local Docker connection" object although the Docker socket was removed from the
 worker on 2026-09-24 ([authentik compose](../../../infrastructure/authentik/compose.yml), the comment on

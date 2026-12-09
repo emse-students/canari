@@ -1,6 +1,8 @@
 ## P3 - Split the shared ~1 MB app chunk, then drop the raised chunk-size limit
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
 
 The web build's shared app chunk measures 1,058.59 kB (324 kB gzip, 2026-12-08), which is why
 `build.chunkSizeWarningLimit` is 1060 in `frontend/vite.config.js` instead of Vite's 500

@@ -1,6 +1,8 @@
 ## P3 - "Seen up to": one server-side date per account, for the "Nouveau" badge and a real "unseen" first in Pour toi (owner, 2026-11-10, after 1.6.9)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.10.0`)._
 
 **Decided by the owner on 2026-11-10 (decision B of the 1.6.9 feed tabs). To build AFTER the
 `1.6.9` stable; not built.**

@@ -1,6 +1,8 @@
 ## P1 - content-free push: the production week of `wake` (G6) and step 2, the internal pushes
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
 
 _2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 

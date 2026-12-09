@@ -1,6 +1,8 @@
 ## P2 - governance follows reach: an association reaching two BDEs' spaces is governed by either (proposal written 2026-11-02)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
 
 _2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 

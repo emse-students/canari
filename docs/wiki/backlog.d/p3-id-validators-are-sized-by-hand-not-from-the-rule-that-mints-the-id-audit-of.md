@@ -1,6 +1,8 @@
 ## P3 - Id validators are sized by hand, not from the rule that mints the id (audit of 2026-10-28)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: planned `1.10.1`: `1.10.0` holds in-flight work only (was `1.9.1`, shipped)._
 
 _2026-12-09: retargeted from `1.9.1` (shipped 2026-12-08)._
 
