@@ -25,6 +25,7 @@
     FolderInput,
     Inbox,
     Keyboard,
+    LoaderCircle,
     Mail,
     MailX,
     Menu,
@@ -880,9 +881,18 @@
       {/if}
     </header>
   {/if}
-  {#if store.offline}
+  {#if store.copyBanner}
     <p class="text-text-muted px-4 pb-1 text-sm" role="status" data-mail-device-copy>
       {m.mail_device_copy_banner()}
+    </p>
+  {:else if store.offline && store.resuming}
+    <!-- The copy is drawn while the mailbox opens: small, non-blocking, gone once the server answers. -->
+    <p
+      class="text-text-muted flex items-center gap-2 px-4 pb-1 text-sm"
+      role="status"
+      data-mail-refreshing
+    >
+      <LoaderCircle size={14} class="animate-spin" aria-hidden="true" />{m.mail_refreshing()}
     </p>
   {/if}
   {#if owedSends > 0}
@@ -1037,8 +1047,8 @@
     >
       <Button variant="link" onclick={() => (signInAsked = true)}>{m.mail_signin_again()}</Button>
     </MailStatePanel>
-  {:else if session.kind === 'signed_out' && client.session.resumeOwed}
-    <!-- A reload with a remembered password: the resume decides, the form never flashes. -->
+  {:else if client.session.resumeOwed}
+    <!-- A resume owed (signed out, or the device key not held yet) with a remembered password: the resume decides, the form never flashes. -->
     {#if store.error}
       <MailStatePanel
         Icon={Wrench}
@@ -1047,7 +1057,7 @@
         onRetry={() => void client.warmUp()}
       />
     {:else}
-      <MailStatePanel Icon={Mail} title={m.mail_loading()} />
+      <MailStatePanel Icon={LoaderCircle} spin title={m.mail_loading()} />
     {/if}
   {:else if addressRead}
     <MailSignIn

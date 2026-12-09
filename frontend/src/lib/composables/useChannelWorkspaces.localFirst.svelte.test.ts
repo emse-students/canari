@@ -579,3 +579,86 @@ describe('F1 - the saved community list', () => {
     expect(localStorage.getItem('canari_workspace_snapshot:v1:user-alice')).toBeNull();
   });
 });
+
+describe('a tap on a salon the rail names is selectable before any listing (2026-12-09)', () => {
+  function railWith(channels: Array<{ id: string; name: string; hasAccess?: boolean }>) {
+    storeWorkspaceSnapshot(
+      ALICE,
+      serializeWorkspaceSnapshot(ALICE, [
+        {
+          id: 'one',
+          name: 'One',
+          workspaceDbId: 'ws1',
+          avatarUserId: 'One',
+          imageMediaId: null,
+          channels,
+        },
+      ])
+    );
+    const store = useChannelWorkspaces();
+    store.hydrateFromSnapshot(ALICE, vi.fn());
+    return store;
+  }
+
+  it('gives a known salon its row from the rail alone: no listing, no MLS', () => {
+    const store = railWith([{ id: 'channel_known', name: 'general' }]);
+    const conversations = new SvelteMap<string, never>();
+
+    expect(store.drawSalonFromRail(conversations as never, 'channel_known', vi.fn())).toBe('drawn');
+
+    expect(conversations.get('channel_known')).toMatchObject({
+      name: 'general',
+      conversationType: 'channel',
+    });
+    expect(listUserWorkspaces).not.toHaveBeenCalled();
+    // Idempotent: the second ask finds the row and leaves it.
+    expect(store.drawSalonFromRail(conversations as never, 'channel_known', vi.fn())).toBe('held');
+  });
+
+  it('draws nothing for a salon the rail does not name, so it stays unknown and still refreshes', () => {
+    const store = railWith([{ id: 'channel_known', name: 'general' }]);
+    const conversations = new SvelteMap<string, never>();
+
+    expect(store.drawSalonFromRail(conversations as never, 'channel_new', vi.fn())).toBe(
+      'not-on-rail'
+    );
+    expect(conversations.size).toBe(0);
+  });
+
+  it('draws nothing for a salon the viewer may only see', () => {
+    const store = railWith([{ id: 'channel_seen', name: 'private', hasAccess: false }]);
+    const conversations = new SvelteMap<string, never>();
+
+    expect(store.drawSalonFromRail(conversations as never, 'channel_seen', vi.fn())).toBe(
+      'not-on-rail'
+    );
+  });
+
+  it('the listing that no longer names the salon closes the open view, and says why', async () => {
+    const { showToast } = await import('$lib/stores/toast.svelte');
+    const store = railWith([{ id: 'channel_closed', name: 'closed-to-me' }]);
+    const ctx = makeContext({ getSelectedConversationId: () => 'channel_closed' });
+    store.drawSalonFromRail(ctx.conversations as never, 'channel_closed', vi.fn());
+    listUserWorkspaces.mockResolvedValue([ws('ws1', 'One', 'one')]);
+    listChannels.mockResolvedValue([salon('c1', 'general')]);
+
+    await store.loadChannelWorkspacesFromBackend(ctx);
+
+    expect(ctx.conversations.has('channel_closed')).toBe(false);
+    expect(showToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('a listing that still names the salon keeps the view and says nothing', async () => {
+    const { showToast } = await import('$lib/stores/toast.svelte');
+    const store = railWith([{ id: 'channel_c1', name: 'general' }]);
+    const ctx = makeContext({ getSelectedConversationId: () => 'channel_c1' });
+    store.drawSalonFromRail(ctx.conversations as never, 'channel_c1', vi.fn());
+    listUserWorkspaces.mockResolvedValue([ws('ws1', 'One', 'one')]);
+    listChannels.mockResolvedValue([salon('c1', 'general')]);
+
+    await store.loadChannelWorkspacesFromBackend(ctx);
+
+    expect(ctx.conversations.has('channel_c1')).toBe(true);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+});

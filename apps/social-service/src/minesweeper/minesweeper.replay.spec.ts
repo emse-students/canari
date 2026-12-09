@@ -379,8 +379,17 @@ describe('submitting a timed log', () => {
     const { service, challenges } = build();
     challenges.findOne.mockResolvedValue(challengeRow());
     const warn = jest.spyOn(Logger.prototype, 'warn');
-    // Ten moves a second all game long: a median gap under 120 ms, but under the limit of a hand.
-    const moves = honestWin(seed, 2, [x, y], 100);
+    // Bursts of fast moves between long pauses: a median gap under 120 ms, but a mean of ~2 a second, under every
+    // limit of a hand (a rate held all game long, 5 a second or more, is refused since 2026-12-09).
+    let at = 0;
+    let seedState = 12345;
+    const moves = winningLog().map((mv, i) => {
+      // An LCG, not the golden-ratio hash: that one is a single frequency, which the periodicity test refuses.
+      seedState = (seedState * 1664525 + 1013904223) % 4294967296;
+      const draw = seedState / 4294967296;
+      at += i === 0 ? 0 : draw < 0.6 ? 105 + Math.floor(draw * 20) : 900 + Math.floor(draw * 400);
+      return { ...mv, t: at };
+    });
     const result = await service.submit('user-1', 'challenge-1', {
       moves,
       claimedDurationMs: moves[moves.length - 1].t,
@@ -402,6 +411,26 @@ describe('submitting a timed log', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_pace'));
+    }, 60_000);
+
+    it('REFUSES a sustained pace no hand holds, though no second ever holds twelve moves (owner, 2026-12-09)', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      const log = winningLog();
+      // A move every 150 ms (6.7 a second): never twelve in one second, more than 150 in 30 s.
+      const moves = log.map((mv, i) => ({ ...mv, t: i * 150 }));
+      expect(moves.length).toBeGreaterThan(160);
+      await expect(
+        service.submit('user-1', 'challenge-1', {
+          moves,
+          claimedDurationMs: moves[moves.length - 1].t,
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('reject impossible_sustained_pace')
+      );
     }, 60_000);
 
     it('REFUSES hops between distant regions faster than a hand, though the pace never tops twelve a second', async () => {
@@ -429,8 +458,8 @@ describe('submitting a timed log', () => {
       const { service, challenges, savedChallenges } = build();
       challenges.findOne.mockResolvedValue(challengeRow());
       const warn = jest.spyOn(Logger.prototype, 'warn');
-      // The honest win, its moves exactly 150 ms apart: a program sleeping a fixed time between clicks.
-      const moves = winningLog().map((mv, i) => ({ ...mv, t: i * 150 }));
+      // The honest win, its moves exactly 400 ms apart: a program sleeping a fixed time between clicks.
+      const moves = winningLog().map((mv, i) => ({ ...mv, t: i * 400 }));
       await expect(
         service.submit('user-1', 'challenge-1', {
           moves,
@@ -733,6 +762,7 @@ describe('keeping what the client saw of its board (owner, 2026-12-07)', () => {
       expect(storedScores.get('score-1')?.domTampered).toBe(kept);
       // The fixture's log is machine-timed (one fixed gap): the correlation is stored, as a number, never NaN.
       expect(typeof storedScores.get('score-1')?.travelRho).toBe('number');
+      expect(typeof storedScores.get('score-1')?.gapTail).toBe('number');
     },
     60_000
   );
