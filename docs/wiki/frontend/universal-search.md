@@ -61,6 +61,8 @@ which /search, a full-screen place, is not excluded from) ends the page where th
 scroller must not add it again. `search/page.svelte.test.ts` pins it: header outside the scroller, one vertical
 scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPhone). The same day, the shared wrapper's bottom while the keyboard is up became ONE rule (`app.css`): the wrapper's padding is 0 (no tab-bar reserve, the bar is unmounted), the `bottom` rule above carrying the inset; `keyboardBottomInset.test.ts` computes the effective dead band per case (Mail, /search, chat) so a double count fails. The reserve had left a grey band on Mail and every tab page.
 
+**The page paints no ground of its own (owner, 2026-12-10).** The header and the column each carried a flat `bg-cn-bg`, a leftover from when the header was sticky and results scrolled under it. Over the app's tinted ground (`--app-bg-gradient`, a yellow radial at the top of the screen), that drew a grey band as wide as the column: two backgrounds on one screen, plainest on a desktop. Nothing moves under the header since the fixed layout, so neither needs a fill; the test asserts no `bg-` class on either.
+
 ## The page before anything is typed (owner, 2026-12-09)
 
 Empty until one types, and it shows only what comes from the member

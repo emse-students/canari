@@ -75,6 +75,6 @@
 <!-- A COLUMN AS TALL AS THE SCREEN, NOT A PAGE COLUMN: the shell's wrapper does not scroll on a
      full-screen place, so the page owns its layout - the header pinned, the results the one scroller
      (`UniversalSearch`). `PageContainer`'s `min-h-full` + padding grew past the wrapper and was clipped. -->
-<div class="bg-cn-bg mx-auto h-full w-full {PAGE_WIDTHS.reading}" data-search-page>
+<div class="mx-auto h-full w-full {PAGE_WIDTHS.reading}" data-search-page>
   <UniversalSearch {initialQuery} onClose={leave} leading={backArrow} post={resultPost} />
 </div>
