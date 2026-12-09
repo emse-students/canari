@@ -326,6 +326,7 @@
     );
     return {
       displayName: pres.displayName,
+      unnamedGroup: pres.unnamedGroup === true,
       contactName: c.contactName ?? pres.contactId,
       isGroup: (c.conversationType ?? 'group') === 'group',
     };
@@ -2035,6 +2036,7 @@
         {:else if sidePanelKind === 'conversation'}
           <ChatGroupPanel
             effectiveDisplayName={activeView?.displayName ?? ''}
+            unnamedGroup={activeView?.unnamedGroup ?? false}
             contactName={activeView?.contactName ?? ''}
             groupId={activeConversation?.id ?? ''}
             inviteName={inviteLinkName(activeConversation)}

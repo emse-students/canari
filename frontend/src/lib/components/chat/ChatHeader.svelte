@@ -37,6 +37,8 @@
     groupId?: string;
     /** Human-readable name displayed in the header. */
     displayName: string;
+    /** A group with no name of its own: the avatar draws its members' faces (phone pill and desktop alike). */
+    unnamedGroup?: boolean;
     /** Whether the MLS session is fully established. */
     isReady: boolean;
     /** Whether the conversation is a group (vs. a direct message). */
@@ -99,6 +101,7 @@
     contactName,
     groupId = '',
     displayName,
+    unnamedGroup = false,
     isReady,
     isGroupConversation = true,
     isChannel = false,
@@ -337,7 +340,14 @@
         </span>
       {:else if isGroupConversation}
         <span class="flex h-8 w-8 shrink-0 items-center justify-center">
-          <GroupAvatar id={groupId} {imageMediaId} name={displayName} size="md" shape="circle" />
+          <GroupAvatar
+            id={groupId}
+            {imageMediaId}
+            name={displayName}
+            size="md"
+            shape="circle"
+            unnamed={unnamedGroup}
+          />
         </span>
       {:else}
         <span class="relative flex h-8 w-8 shrink-0 items-center justify-center">
@@ -397,7 +407,7 @@
     </div>
   {:else if isGroupConversation}
     <div class="flex h-10 w-10 shrink-0 items-center justify-center">
-      <GroupAvatar id={groupId} {imageMediaId} name={displayName} fill />
+      <GroupAvatar id={groupId} {imageMediaId} name={displayName} unnamed={unnamedGroup} fill />
     </div>
   {:else}
     <div class="relative flex h-10 w-10 shrink-0 items-center justify-center">
