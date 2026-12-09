@@ -351,7 +351,10 @@ offered only if the clear would change it; rows the list hides and undated rows 
 clock never offer it), the user id is lowercased like the rest of the read state, a failed save of one
 row is logged and the loop goes on (one toast at the end), and the other TABS of this browser drop the
 badge through the count-only form of `publishConversationRead` (no mark; that tab's zero is not
-persisted by the relay, the saved row is). Communautes: `markAllCommunitiesRead`
+persisted by the relay, the saved row is - and it SHOULD NOT be: the zero is a display of a count that is
+derived from the messages and the `localReadSeed`, so a bare persisted zero without the seed is recomputed to the old count on the next load and persists nothing;
+the clearing tab already saved the row WITH the seed, and a second tab writing the same row races it (last writer wins, and could drop the seed or a message that landed meanwhile). One writer, one durable row).
+`saveClearedRows` is the per-row save loop (exported so it is tested). Communautes: `markAllCommunitiesRead`
 (`useChannelWorkspaces`) calls `markCommunityRead` for each community with a badge, so one
 `unread/clear` request per such community (below), private `clearedMarks`, synced to the other devices;
 `Promise.allSettled`, so one refused community never drops the others, and ONE toast however many refuse.

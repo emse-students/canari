@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, Conversation } from '$lib/types';
 import {
   hasUnreadDiscussions,
   markAllDiscussionsReadLocally,
+  saveClearedRows,
   withAllRowsReadLocally,
 } from './discussionsRead';
 import { hideUnopenable } from './noHolder.svelte';
@@ -91,5 +92,27 @@ describe('hasUnreadDiscussions', () => {
   it('lowercases the user id like the rest of the read state', () => {
     const c = convo('me::p', [msg('a', 1000, { senderId: 'Peer' })], 1);
     expect(markAllDiscussionsReadLocally(new Map([['me::p', c]]), 'ME', 5000)).toEqual(['me::p']);
+  });
+});
+
+describe('saveClearedRows', () => {
+  it('a failing row does not stop the others and raises exactly one toast', async () => {
+    const saved: string[] = [];
+    const save = vi.fn(async (key: string) => {
+      if (key === 'b' || key === 'd') throw new Error('disk full');
+      saved.push(key);
+    });
+    const onFailed = vi.fn();
+    const failed = await saveClearedRows(['a', 'b', 'c', 'd', 'e'], save, onFailed);
+    expect(failed).toBe(2);
+    expect(saved).toEqual(['a', 'c', 'e']);
+    expect(save).toHaveBeenCalledTimes(5);
+    expect(onFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing when every row saved', async () => {
+    const onFailed = vi.fn();
+    expect(await saveClearedRows(['a', 'b'], async () => {}, onFailed)).toBe(0);
+    expect(onFailed).not.toHaveBeenCalled();
   });
 });

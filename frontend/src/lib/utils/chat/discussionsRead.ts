@@ -95,3 +95,30 @@ export function markAllDiscussionsReadLocally(
   Log.d('READ', `mark all discussions read: ${changed.length} badge(s) cleared locally`);
   return changed;
 }
+
+/**
+ * Saves each cleared row on its own: a row whose save throws is logged and the loop carries on, so one
+ * failure never leaves the later rows unsaved; `onFailed` runs ONCE at the end when any row failed
+ * (one toast, not one per row). Returns the failure count.
+ */
+export async function saveClearedRows(
+  keys: readonly string[],
+  save: (key: string) => Promise<void>,
+  onFailed: () => void
+): Promise<number> {
+  let failed = 0;
+  for (const key of keys) {
+    try {
+      await save(key);
+    } catch (error) {
+      failed += 1;
+      Log.w(
+        'READ',
+        `mark all discussions read: save of ${key.slice(0, 12)} failed: ${String(error)}`
+      );
+    }
+  }
+  Log.d('READ', `mark all discussions read: ${keys.length - failed}/${keys.length} saved`);
+  if (failed > 0) onFailed();
+  return failed;
+}

@@ -2783,6 +2783,35 @@ describe('useChannelWorkspaces - markAllCommunitiesRead (owner, 2026-12-09)', ()
     expect(showToast).toHaveBeenCalledExactlyOnceWith('mark-all-failed', 'error');
   });
 
+  it('a community whose clear THROWS is logged and counted; the others still go out', async () => {
+    listUserWorkspaces.mockResolvedValue([
+      makeWorkspaceDto('ws1', 'Alpha', 'alpha'),
+      makeWorkspaceDto('ws2', 'Beta', 'beta'),
+    ]);
+    listChannels.mockImplementation(async (id: string) => [makeChannelDto(`${id}-c`, 'one')]);
+    clearWorkspaceUnread.mockReset().mockResolvedValue({});
+    vi.mocked(showToast).mockClear();
+    const log = vi.fn((line: string) => {
+      if (line.includes('community ws1:') && line.includes('upTo=')) throw new Error('log boom');
+    });
+    const store = useChannelWorkspaces();
+    const ctx = makeContext({ log });
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    for (const id of ['ws1', 'ws2']) {
+      ctx.conversations.set(`channel_${id}-c`, {
+        id: `channel_${id}-c`,
+        unreadCount: 1,
+        messages: [{ id: `${id}-m`, senderId: 'peer', timestamp: new Date(5_000), isOwn: false }],
+      } as never);
+    }
+
+    await expect(store.markAllCommunitiesRead(ctx)).resolves.toBeUndefined();
+
+    expect(clearWorkspaceUnread).toHaveBeenCalledWith('ws2', expect.any(Number));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('community alpha clear threw'));
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('mark-all-failed', 'error');
+  });
+
   it('sends nothing when no community has a badge', async () => {
     listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Alpha', 'alpha')]);
     listChannels.mockResolvedValue([makeChannelDto('a1', 'one')]);

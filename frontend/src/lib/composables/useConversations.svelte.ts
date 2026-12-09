@@ -144,7 +144,7 @@ import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalErr
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
-import { markAllDiscussionsReadLocally } from '$lib/utils/chat/discussionsRead';
+import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
 import { serverTimeSeen } from '$lib/utils/chat/serverClock';
 import { mergeMessagePage } from '$lib/utils/chat/messageMerge';
 import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
@@ -3695,22 +3695,16 @@ export function useConversations() {
     Log.d('READ', 'mark all discussions read: requested');
     const me = ctx.userId.toLowerCase();
     const changed = markAllDiscussionsReadLocally(conversations, me, serverTimeSeen(me));
-    let failed = 0;
+    // The other tabs of this browser drop the badge too: the selection form of the tab channel (no
+    // mark), which zeroes it only when nothing newer arrived there. No receipt, no network.
     for (const key of changed) {
-      // The other tabs of this browser drop the badge too: the selection form of the tab channel (no
-      // mark), which zeroes it only when nothing newer arrived there. No receipt, no network.
       publishConversationRead(key, conversations.get(key)?.lastMessageAt ?? 0);
-      try {
-        await saveConversation(key, ctx);
-      } catch (error) {
-        failed += 1;
-        Log.w(
-          'READ',
-          `mark all discussions read: save of ${key.slice(0, 12)} failed: ${String(error)}`
-        );
-      }
     }
-    if (failed > 0) showToast(chat_mark_all_read_failed(), 'error');
+    await saveClearedRows(
+      changed,
+      (key) => saveConversation(key, ctx),
+      () => showToast(chat_mark_all_read_failed(), 'error')
+    );
   }
 
   return {
