@@ -1648,6 +1648,16 @@ export async function loginImpl(
   let earlyHardwareKey: Promise<void> | null = null;
   /** This login attempt, as its early key read sees it: ended in the `finally` below. */
   const attempt = beginLoginAttempt(loginId);
+  // THE PUSH CACHE IS TAKEN AT MOST ONCE PER LOGIN, whoever asks first: the landing preview, which
+  // wants the tapped message on screen with its conversation, or the restore's own take below. The
+  // later asker gets the same result, so the in-memory merge after the restore still has its
+  // messages and placeholders (a second take would find the files already acknowledged).
+  let pushCacheTake: Promise<Awaited<ReturnType<typeof consumeFcmCache>>> | null = null;
+  const takePushCache = (storage: IStorage, deviceKey: string) =>
+    (pushCacheTake ??= consumeFcmCache(deviceKey, storage, ctx.getUserId()).catch(() => ({
+      messages: [],
+      placeholders: new Map<string, PushPlaceholder>(),
+    })));
   const startLandingPreview = (storage: Promise<IStorage>, previewKey: string): void => {
     const preview = cb.previewLandingTarget;
     if (!preview) return;
@@ -1661,6 +1671,7 @@ export async function loginImpl(
           storeOpenMs: Math.round(performance.now() - askedAt),
           owner: loginId,
           isCurrent: () => !previewWithdrawn,
+          takePushCache: () => takePushCache(s, previewKey),
         })
       )
       .then(() => markBoot('landing-preview-read'))
@@ -2884,11 +2895,7 @@ export async function loginImpl(
         // THE PLACEHOLDERS TRAVEL WITH THE MESSAGES: the restore below reads the placeholder row for
         // a group joined in the background, so a first message from a new correspondent has its row.
         beginStartupCatchupPhase('fcm_cache');
-        fcmInjected = await consumeFcmCache(
-          ctx.getDeviceKey(),
-          ctx.getStorage()!,
-          ctx.getUserId()
-        ).catch(() => ({ messages: [], placeholders: new Map<string, PushPlaceholder>() }));
+        fcmInjected = await takePushCache(ctx.getStorage()!, ctx.getDeviceKey());
         endStartupCatchupPhase({ messageCount: fcmInjected.messages.length });
         stopIfSignedOut('fcm-cache');
         beginStartupCatchupPhase('load_conversations');

@@ -97,6 +97,12 @@ export interface ChatSessionCallbacks extends Pick<
     owner: number;
     /** False once that login has given up - a read landing afterwards draws nothing. */
     isCurrent: () => boolean;
+    /**
+     * Takes the native push cache into the store (memoized by the login, so it is taken once): the
+     * message a notification showed is then a stored row the preview's read already includes. Asked
+     * only for a conversation target, before the read.
+     */
+    takePushCache?: () => Promise<unknown>;
   }) => Promise<void>;
   /**
    * Removes whatever {@link previewLandingTarget} drew for login `owner`: that login did not

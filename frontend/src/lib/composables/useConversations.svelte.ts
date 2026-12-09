@@ -1918,10 +1918,29 @@ export function useConversations() {
      * read, so a withdrawal never has to wait for a read in flight: the read lands on nothing.
      */
     isCurrent?: () => boolean;
+    /**
+     * Takes the native push cache into the store, once per login (`sessionAuth`). Asked here, BEFORE
+     * the read and only for a conversation target: the message the notification carried (decrypted
+     * natively, never needing MLS) is then a stored row the read draws, so the tapped message is on
+     * screen with the conversation. The write goes through the store's own writer and its
+     * compare-and-set (`fcmCache.ts`); the login's later merge is idempotent by message id.
+     */
+    takePushCache?: () => Promise<unknown>;
   }): Promise<void> {
     const targetId = notifNav.pending;
     if (!targetId) return;
     if (conversations.has(targetId)) return;
+    if (!isChannelConversationId(targetId) && input.takePushCache) {
+      const takeStart = performance.now();
+      try {
+        await input.takePushCache();
+        input.log(
+          `[TAP #${notifNav.landing}] push cache taken before the read (${Math.round(performance.now() - takeStart)} ms)`
+        );
+      } catch (e) {
+        input.log(`[LANDING_PREVIEW] push cache not taken before the read: ${String(e)}`);
+      }
+    }
     const readStart = performance.now();
     const preview = await readLandingPreview({
       storage: input.storage,
@@ -1957,7 +1976,7 @@ export function useConversations() {
       landingPreviewOwner = input.owner ?? null;
     }
     input.log(
-      `[LANDING_PREVIEW] ${targetId.slice(0, 8)} drawn from the local store ` +
+      `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${targetId.slice(0, 8)} drawn from the local store ` +
         `(${preview.messageCount} message(s); store open ${input.storeOpenMs ?? '?'} ms, ` +
         `read ${Math.round(performance.now() - readStart)} ms) ${sessionUp ? 'after' : 'before'} ` +
         'the session is up'
@@ -1977,6 +1996,19 @@ export function useConversations() {
     if (landingPreviewKey !== key) return;
     selectedContact = key;
     ensureMobileConvoHistory();
+  }
+
+  /**
+   * Marks a salon row drawn from the rail (`drawSalonFromRail`) as the landing's preview while no
+   * session owns the map, so it is selected without acting ({@link previewSelect}) and removed
+   * again by the same paths as any preview ({@link discardLandingPreview}): a refused login, a
+   * landing left. No login owns it - it was drawn by the landing itself, at router-ready.
+   */
+  function adoptRailPreview(key: string, log: (msg: string) => void) {
+    if (!conversations.has(key)) return;
+    landingPreviewKey = key;
+    landingPreviewOwner = null;
+    log(`[LANDING_PREVIEW] ${key.slice(0, 8)} drawn from the rail before the session is up`);
   }
 
   /** The session is up and now owns the previewed row: it stays, and stops being a preview. */
@@ -2002,7 +2034,7 @@ export function useConversations() {
   ) {
     const key = landingPreviewKey;
     if (key === null) return;
-    if (owner !== undefined && owner !== landingPreviewOwner) {
+    if (owner !== undefined && landingPreviewOwner !== null && owner !== landingPreviewOwner) {
       log(
         `[LANDING_PREVIEW] ${key.slice(0, 8)} kept: drawn by another login than the one ending (${reason})`
       );
@@ -3734,6 +3766,7 @@ export function useConversations() {
     },
     previewLandingTarget,
     previewSelect,
+    adoptRailPreview,
     endLandingPreview,
     discardLandingPreview,
 

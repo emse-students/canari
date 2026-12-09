@@ -20,6 +20,7 @@
  * landing is abandoned (channel revoked, unknown conversation once the map has settled).
  */
 import type { LandingCause } from '$lib/utils/chat/selectionCause';
+import { appendLog } from '$lib/utils/sessionLog';
 import { dropCarriedConversation } from '$lib/utils/chat/selectionAcrossReload';
 import { advanceSelectionTurn } from '$lib/utils/chat/selectionTurn';
 
@@ -55,6 +56,9 @@ export const notifNav = {
    */
   navigate(id: string, from: LandingCause) {
     landingSeq += 1;
+    // THE TAP'S ID is the landing number: every line of this landing's way to the screen carries
+    // `[TAP #n]`, so one grep gives the timeline (tap, router ready, selected, rows drawn).
+    appendLog(`[TAP #${landingSeq}] ${from} on ${id.slice(0, 8)}`);
     pendingConvoId = id;
     landingFrom = from;
     advanceSelectionTurn();

@@ -225,6 +225,7 @@
   "channel_action_poll_close": "Clôture du sondage",
   "channel_action_pin": "Épinglage du message",
   "channel_pin_error": "Impossible de modifier l'épingle",
+  "channel_closed_not_listed": "Ce salon n'est plus accessible : il a été supprimé ou votre accès a été retiré.",
   "chat_salon_attachment_lost": "Un fichier en attente n'a pas pu être envoyé : il n'est plus sur cet appareil.",
   "chat_salon_attachment_not_kept": "Fichier envoyé, mais il ne sera pas repris si vous fermez l'application avant la fin.",
   "chat_salon_attachment_not_kept_quota": "Plus assez de place pour garder le fichier : il ne sera pas repris si vous fermez l'application avant la fin.",

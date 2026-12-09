@@ -215,3 +215,135 @@ describe('the landing preview in the conversation store', () => {
     expect(convs.conversations.has(GROUP_ID)).toBe(true);
   });
 });
+
+describe('a salon the rail names is selected before MLS, and the listing may still correct it', () => {
+  const SALON = 'channel_5c1a7e00-0000-4000-8000-00000000aaaa';
+
+  it('selects the rail-drawn row with MLS init still pending: no history request, no read mark', () => {
+    const convs = useConversations();
+    // MLS init is a promise nobody resolves in this test: the selection must not wait for it.
+    const mlsInit = new Promise<never>(() => {});
+    const ensureMls = vi.fn(() => mlsInit);
+    // The row `drawSalonFromRail` builds from the rail (pinned in its own tests).
+    convs.conversations.set(SALON, {
+      id: SALON,
+      name: 'general',
+      conversationType: 'channel',
+      messages: [],
+    } as never);
+    notifNav.navigate(SALON, 'tap');
+
+    convs.adoptRailPreview(SALON, vi.fn());
+    convs.previewSelect(SALON);
+
+    expect(convs.selectedContact).toBe(SALON);
+    expect(convs.landingPreviewKey).toBe(SALON);
+    expect(ensureMls).not.toHaveBeenCalled();
+    expect(publishConversationRead).not.toHaveBeenCalled();
+  });
+
+  it('a refused login removes the rail-drawn row it never owned, and closes the view', () => {
+    const convs = useConversations();
+    convs.conversations.set(SALON, { id: SALON, name: 'general', messages: [] } as never);
+    notifNav.navigate(SALON, 'tap');
+    convs.adoptRailPreview(SALON, vi.fn());
+    convs.previewSelect(SALON);
+
+    convs.discardLandingPreview('session expired', new ReactionsByConversation(), vi.fn(), 7);
+
+    expect(convs.conversations.has(SALON)).toBe(false);
+    expect(convs.selectedContact).toBeNull();
+  });
+
+  it('adopts nothing for a row the map does not hold', () => {
+    const convs = useConversations();
+    convs.adoptRailPreview(SALON, vi.fn());
+    expect(convs.landingPreviewKey).toBeNull();
+  });
+});
+
+describe('the tapped message is drawn with the conversation, and never twice', () => {
+  const PUSHED = {
+    id: 'm3',
+    conversationId: GROUP_ID,
+    senderId: 'peer',
+    content: 'the tapped one',
+    timestamp: 3_000,
+    serverTimestamp: 3_000,
+    isFcmPreview: true,
+  };
+
+  /** A store whose page includes the pushed row only once the cache has been taken into it. */
+  function storageFilledByTheTake() {
+    let taken = false;
+    const { storage } = fakeStorage();
+    const s = storage as unknown as { getMessagesPage: ReturnType<typeof vi.fn> };
+    const base = s.getMessagesPage.getMockImplementation()! as (id: string) => Promise<unknown>;
+    s.getMessagesPage.mockImplementation(async (id: string) => {
+      const rows = (await base(id)) as unknown[];
+      return taken ? [...rows, PUSHED] : rows;
+    });
+    return { storage, markTaken: () => (taken = true) };
+  }
+
+  it('takes the push cache BEFORE the read, so the page already holds the tapped message', async () => {
+    const convs = useConversations();
+    const { storage, markTaken } = storageFilledByTheTake();
+    const takePushCache = vi.fn(async () => markTaken());
+    notifNav.navigate(GROUP_ID, 'tap');
+
+    await convs.previewLandingTarget({ ...previewInput(storage), takePushCache });
+
+    expect(takePushCache).toHaveBeenCalledTimes(1);
+    expect(convs.conversations.get(GROUP_ID)?.messages.map((m) => m.id)).toEqual([
+      'm1',
+      'm2',
+      'm3',
+    ]);
+  });
+
+  it('is not duplicated when the login merges the same take into memory afterwards', async () => {
+    const { mergeFcmMessagesIntoConversations } = await import('$lib/utils/chat/fcmMemoryMerge');
+    const convs = useConversations();
+    const { storage, markTaken } = storageFilledByTheTake();
+    notifNav.navigate(GROUP_ID, 'tap');
+    await convs.previewLandingTarget({
+      ...previewInput(storage),
+      takePushCache: async () => markTaken(),
+    });
+
+    mergeFcmMessagesIntoConversations([PUSHED as never], convs.conversations as never, USER);
+
+    const ids = convs.conversations.get(GROUP_ID)?.messages.map((m) => m.id) ?? [];
+    expect(ids).toEqual(['m1', 'm2', 'm3']);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('never takes the push cache for a salon target: the native cache holds MLS pushes only', async () => {
+    const convs = useConversations();
+    const { storage } = fakeStorage();
+    const takePushCache = vi.fn(async () => {});
+    notifNav.navigate('channel_x', 'tap');
+
+    await convs.previewLandingTarget({ ...previewInput(storage), takePushCache });
+
+    expect(takePushCache).not.toHaveBeenCalled();
+  });
+
+  it('a take that fails costs the early draw only: the stored page is still drawn, and it is said', async () => {
+    const convs = useConversations();
+    const { storage } = fakeStorage();
+    const input = previewInput(storage);
+    notifNav.navigate(GROUP_ID, 'tap');
+
+    await convs.previewLandingTarget({
+      ...input,
+      takePushCache: async () => {
+        throw new Error('native read refused');
+      },
+    });
+
+    expect(convs.conversations.get(GROUP_ID)?.messages).toHaveLength(2);
+    expect(input.log).toHaveBeenCalledWith(expect.stringContaining('push cache not taken'));
+  });
+});
