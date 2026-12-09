@@ -1,4 +1,4 @@
-## P2 - a reaction, a vote, a follow, a block, a preference or a join tapped offline is discarded; it must be an owed write that survives a kill (2026-11-30)
+## P2 - a comment like, a follow, a block, a preference or a join tapped offline is discarded; it must be an owed write that survives a kill (2026-11-30)
 
 target: 1.9.2
 
@@ -23,3 +23,7 @@ server refuses (the poll closed meanwhile, the post is gone) says so ("your vote
 the server's answer winning. A block that cannot reach the server is told, never silent: it is a safety
 act. This reverses "no offline queue is added" of 2026-10-15 in [posts](../frontend/modules/posts.md),
 superseded by decision 12 of [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md).
+
+### Done and what remains (2026-12-08)
+
+The durable base exists (`owedWrites.ts`, #4334). **Shipped on it:** the post reaction (rows 18, 25 for the reel double tap) and the poll vote (row 19), kinds `post-reaction` and `post-vote` in `posts/postSetWritesOwed.ts` ([offline-and-weak-network](../frontend/offline-and-weak-network.md#post-reactions-and-poll-votes-are-owed-2026-12-08)). **Remains, one kind and one handler each:** comment like (21; the comment ADD is the sibling entry), follow, unfollow and follow request (22), block, mute and unblock (55; a block that cannot reach the server must be TOLD, a safety act), notification preferences (41), joining an association (36), bell mark-read (44).

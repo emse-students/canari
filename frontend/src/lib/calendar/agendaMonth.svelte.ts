@@ -3,6 +3,7 @@ import { onMount } from 'svelte';
 import { SvelteDate } from 'svelte/reactivity';
 import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import { calendarDayOf } from '$lib/calendar/feedEvents';
+import { readAgendaWindow } from '$lib/calendar/agendaCopy';
 import { m } from '$lib/paraglide/messages';
 import {
   SCHEDULE_AGENDA_QUERY,
@@ -152,6 +153,11 @@ export interface AgendaMonthContext {
    * to two different sentences for the same event.
    */
   load: (range: MonthRangeISO) => Promise<AssociationCalendarFeedEvent[]>;
+  /**
+   * What makes one answer THIS surface's: its name and every filter that changes the rows. The
+   * device keeps the last answer per key and draws it when the server cannot be reached.
+   */
+  copyKey: () => string;
 }
 
 /**
@@ -203,6 +209,8 @@ export interface AgendaMonthState {
   selectedDay: number | null;
   readonly events: AssociationCalendarFeedEvent[];
   readonly loading: boolean;
+  /** The events drawn are the device's saved copy: the server could not be reached. */
+  readonly fromCopy: boolean;
   /** Writable: a delete or a validation that failed belongs in the same banner as a failed load. */
   loadError: string;
   /** Visible month and year, locale-aware. */
@@ -241,6 +249,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
   let selectedDay = $state<number | null>(null);
   let events = $state<AssociationCalendarFeedEvent[]>([]);
   let loading = $state(true);
+  let fromCopy = $state(false);
   let loadError = $state('');
   let detailEvent = $state<AssociationCalendarFeedEvent | null>(null);
   let detailModalOpen = $state(false);
@@ -304,6 +313,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
   async function reload(): Promise<void> {
     loading = true;
     loadError = '';
+    fromCopy = false;
     stalled = false;
     if (scheduleLayout) {
       windowStart = currentCalendarDay();
@@ -314,10 +324,19 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
     try {
       if (scheduleLayout) {
         const count = nextChunkSize();
-        events = await ctx.load(rollingChunkRangeISO(windowStart, 0, count));
+        const read = await readAgendaWindow(`${ctx.copyKey()}|list|0`, () =>
+          ctx.load(rollingChunkRangeISO(windowStart, 0, count))
+        );
+        events = read.events;
+        fromCopy = read.fromCopy;
         loadedMonths = count;
       } else {
-        events = await ctx.load(monthRangeISO(focusDate));
+        const month = `${focusDate.getFullYear()}-${focusDate.getMonth() + 1}`;
+        const read = await readAgendaWindow(`${ctx.copyKey()}|grid|${month}`, () =>
+          ctx.load(monthRangeISO(focusDate))
+        );
+        events = read.events;
+        fromCopy = read.fromCopy;
       }
     } catch {
       loadError = m.common_load_error();
@@ -334,8 +353,11 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
     loadingMore = true;
     const count = nextChunkSize();
     try {
-      const chunk = await ctx.load(rollingChunkRangeISO(windowStart, loadedMonths, count));
-      events = mergeEventsById(events, chunk);
+      const read = await readAgendaWindow(`${ctx.copyKey()}|list|${loadedMonths}`, () =>
+        ctx.load(rollingChunkRangeISO(windowStart, loadedMonths, count))
+      );
+      if (read.fromCopy) fromCopy = true;
+      events = mergeEventsById(events, read.events);
       loadedMonths += count;
       loadError = '';
     } catch {
@@ -405,6 +427,9 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
     },
     get loading() {
       return loading;
+    },
+    get fromCopy() {
+      return fromCopy;
     },
     get loadError() {
       return loadError;
