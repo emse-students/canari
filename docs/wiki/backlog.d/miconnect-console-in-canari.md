@@ -17,8 +17,9 @@ correction and only the Canari-row half exists.
 
 ### Build order
 
-1. The console service account, its blueprint and its token (`MICONNECT_CONSOLE_TOKEN`), proven by a
-   CI test that uses it; `MIGRATION.md` and `env-manifest.tsv` updated.
+1. Widen the editor's flow policy and role (`is_active`, group membership, `view_group`), still
+   refusing superuser-ancestry groups and the console's own group, proven by a CI test that uses the
+   token (owner, 2026-12-09: ONE token, no second service account).
 2. Reads for a person with no Canari row (listing by uuid), then the profile edit by uuid.
 3. Audit table `miconnect_admin_actions`, erasure statements, register row C1.
 4. The "end sessions" action first (prerequisite), then groups, then activation with the Canari session end, then the merge mark for never-signed-in
@@ -33,8 +34,8 @@ ancestry and the console's own group); deactivation ends the person's Canari ses
 request (the "end sessions" action is a prerequisite); links and merges are the existing Alumni
 mark-and-merge only, opened to never-signed-in duplicates.
 
-**STILL OPEN - 1. One write path or two?** Widen the editor's token and flow, or a separate console
-account and token. The owner asked whether widening changes anything: yes, the blast radius of one
-secret (a leaked or misused editor token would then reach account activation and group membership,
-not only a profile). **Recommended: a separate account and token**, at the cost of one more
-blueprint and secret. See [the design](../miconnect-console.md#the-token-and-where-it-lives).
+**ANSWERED, 2026-12-09 - 1. One write path or two?** The owner chose to WIDEN the editor's token and
+flow (against the recommendation of a separate account), accepting the larger blast radius of one
+secret; the widened flow policy must still refuse superuser-ancestry groups and the console's own
+group, and the token test proves it ([decisions](../decisions/owner-decisions-of-2026-12-09.md),
+[the design](../miconnect-console.md#the-token-and-where-it-lives)).
