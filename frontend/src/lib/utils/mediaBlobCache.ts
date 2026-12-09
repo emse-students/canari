@@ -18,6 +18,7 @@ import {
   resolveMediaCredential,
 } from './mediaErrors';
 import { noteMediaCacheHit } from './mediaTouch';
+import { markDeadlineIfSuspended, suspensionStamp } from './suspensionEpoch';
 import { mediaLoadHint } from './mediaLoadPolicy';
 import { readBodyUnderProgressDeadline } from './mediaBodyReader';
 import { GateRank, mediaRequestGate, type GateLane, type LoadHint } from './requestGate';
@@ -247,11 +248,14 @@ async function requestMedia<T = undefined>(
       };
       if (from !== undefined) headers.Range = `bytes=${from}-`;
       let res: Response;
+      const stamp = suspensionStamp();
       try {
         res = await fetch(url, { headers, signal });
       } catch (err) {
         // An abandoned load is not an unreachable link: its own abort goes up unchanged.
         if (signal?.aborted) throw err;
+        // A request the app's suspension cut is told at the throw (`suspensionEpoch.ts`).
+        if (err instanceof Error) markDeadlineIfSuspended(stamp, err);
         throw new MediaUnreachableError(err);
       }
       if (!res.ok && !(from !== undefined && res.status === 416)) {

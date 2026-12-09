@@ -19,6 +19,7 @@
  */
 
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from './apiRefusal';
+import { isSuspendedFailure, markDeadlineIfSuspended, suspensionStamp } from './suspensionEpoch';
 import { SegmentedMediaError, isWrittenByNewerClient } from '$lib/mediaSegmented';
 import { isTransportFailure } from './transportFailure';
 import { m } from '$lib/paraglide/messages';
@@ -87,10 +88,14 @@ export async function resolveMediaCredential<T>(resolve: () => Promise<T>): Prom
  * @param signal The holder's abort signal, to tell an abandoned load from a lost link.
  */
 export async function readMediaBody<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const stamp = suspensionStamp();
   try {
     return await read();
   } catch (err) {
     if (signal?.aborted) throw err;
+    // A body cut while the app was off screen is the suspension's, told at the throw (a 4 MB
+    // download cut at a network handover with the app hidden, 1.9.2 log 2026-12-09).
+    if (err instanceof Error) markDeadlineIfSuspended(stamp, err);
     throw new MediaUnreachableError(err);
   }
 }
@@ -175,7 +180,12 @@ export function logMediaFailure(
   err: unknown
 ): void {
   const line = `[${where}] media not shown (${cause})`;
-  if (cause === 'unreachable') {
+  if (cause === 'unreachable' && isSuspendedFailure(err)) {
+    console.info(
+      `${line} - cut by the app's suspension, not the media service; Retry draws it again`,
+      mediaId
+    );
+  } else if (cause === 'unreachable') {
     console.warn(
       `${line} - the media service got no answer, Retry draws it again`,
       mediaId,

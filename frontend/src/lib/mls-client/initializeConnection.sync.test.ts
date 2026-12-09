@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 vi.mock('$lib/mls-client/tabLeader', () => ({
   getIsTabLeader: () => true,
 }));
@@ -498,5 +499,90 @@ describe('syncConnectionAfterWsOpen - a stranded roster seat is repaired by the 
   it('leaves an active seat, and a server that does not say, untouched', async () => {
     expect((await syncWith(seat({ status: 'active' }))).onStrandedSeat).not.toHaveBeenCalled();
     expect((await syncWith(undefined)).onStrandedSeat).not.toHaveBeenCalled();
+  });
+});
+
+describe('syncConnectionAfterWsOpen - the stray comparison never starts off screen', () => {
+  /**
+   * Owner's Android log, 2026-12-09: 23 of 156 stray passes started while the app was hidden, and each
+   * roster read of ~170 groups was cut by the OS (`[ROSTER] batch ... could not be sent`). The pass is
+   * deferred to the return, which compares from the durable tree and roster - no clock.
+   */
+  const setScreen = (onScreen: boolean) => {
+    (window as unknown as Record<string, unknown>).__canariForeground = onScreen;
+    window.dispatchEvent(
+      new CustomEvent('canari:foreground', { detail: { foreground: onScreen } })
+    );
+  };
+  afterEach(() => setScreen(true));
+
+  const build = () => {
+    const removeDepartedMembers = vi.fn().mockResolvedValue(undefined);
+    const mls = {
+      generateKeyPackage: vi.fn().mockResolvedValue(undefined),
+      reconcilePublishedKeyPackages: vi.fn().mockResolvedValue(undefined),
+      getUserGroups: vi
+        .fn()
+        .mockResolvedValue([{ groupId: 'g-live', name: 'Live', isGroup: true }]),
+      getLocalGroups: vi.fn().mockReturnValue(['g-live']),
+      getGroupMemberIdentities: vi.fn().mockResolvedValue(['u1:dev-1', 'gone:web-7']),
+      getGroupUserMembers: vi.fn().mockResolvedValue([{ userId: 'u1' }]),
+      getGroupRosters: vi.fn().mockResolvedValue({
+        rosters: new Map([['g-live', ['u1']]]),
+        refused: new Set(),
+        revoked: new Map(),
+        awaiting: new Map(),
+      }),
+      removeDepartedMembers,
+      getEpoch: vi.fn().mockReturnValue(9),
+      ...forgetPair(),
+      persistCheckpoint: vi.fn().mockResolvedValue(undefined),
+      getDeviceId: vi.fn().mockReturnValue('dev-1'),
+      isDistributionGroup: vi.fn().mockReturnValue(false),
+      waitForMessageQueueIdle: vi.fn().mockResolvedValue(undefined),
+    };
+    const log = vi.fn();
+    const sync = () =>
+      syncConnectionAfterWsOpen({
+        mlsService: mls as any,
+        userId: 'u1',
+        deviceKeyB64: 'pin1',
+        processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
+        onGroupMissing: vi.fn().mockResolvedValue(undefined),
+        onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+        log,
+      });
+    return { mls, log, sync };
+  };
+
+  it('reads no roster while hidden, and compares once at the return', async () => {
+    const { mls, log, sync } = build();
+    setScreen(false);
+    await sync();
+
+    expect(mls.getGroupRosters).not.toHaveBeenCalled();
+    expect(mls.removeDepartedMembers).not.toHaveBeenCalled();
+    expect(log.mock.calls.some((c) => String(c[0]).includes('[STRAY] not started'))).toBe(true);
+
+    setScreen(true);
+    await vi.waitFor(() => expect(mls.removeDepartedMembers).toHaveBeenCalledOnce());
+    expect(mls.getGroupRosters).toHaveBeenCalledExactlyOnceWith(['g-live']);
+    expect(mls.persistCheckpoint).toHaveBeenCalled();
+
+    // Once: a second return owes nothing.
+    setScreen(false);
+    setScreen(true);
+    await Promise.resolve();
+    expect(mls.getGroupRosters).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sync that runs on screen supersedes the deferred comparison', async () => {
+    const { mls, sync } = build();
+    setScreen(false);
+    await sync();
+    setScreen(true);
+    await vi.waitFor(() => expect(mls.getGroupRosters).toHaveBeenCalledTimes(1));
+    await sync();
+    expect(mls.getGroupRosters).toHaveBeenCalledTimes(2);
   });
 });

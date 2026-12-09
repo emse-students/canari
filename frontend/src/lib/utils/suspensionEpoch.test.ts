@@ -180,6 +180,20 @@ describe('a deadline expiry that straddles a suspension', () => {
   });
 });
 
+describe('a deadline expiry while the app is STILL off screen', () => {
+  // The 1.9.2 log: five GETs sent on screen, the app left, an answer to another request arrived,
+  // each GET expired at 20 s as "slow, not unreachable" - and every answer came in one burst at the return.
+  it('is marked even when another request was answered since the edge', async () => {
+    const parked = startRequest();
+    foregroundEdge(false);
+    await answerFromApi();
+    parked.settle(new RequestDeadlineError('read', 20000, 'GET', '/x', 0));
+    const thrown = await parked.outcome;
+    expect(epoch.isSuspendedFailure(thrown)).toBe(true);
+    expect(connectivity.isOffline).toBe(false);
+  });
+});
+
 describe('what the suspension says about itself', () => {
   const said = (info: { mock: { calls: unknown[][] } }): string[] =>
     info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[SUSPENSION]'));
