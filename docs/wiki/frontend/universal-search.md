@@ -44,8 +44,7 @@ full-screen page with a back arrow, as Instagram's.
 - **ONE ROW, three tabs (owner, 2026-12-08):** `components/search/SearchRow.svelte` is the rounded grey
   field of Discussions (the filter, with the "+" beside it, no "Discussions"
   title row, no separate magnifier) and Mail (search mail); the Fil has none. One height, one spacing, one field style;
-  Communautes keeps no row. The `href` (link) form stays supported but no tab uses it now. A per-tab copy is a defect (`SearchRow.svelte.test.ts` holds the link and the
-  input to the same box).
+  Communautes keeps no row. The row is an input only (its old `href` link form had no user once the Fil lost its row, and was removed). A per-tab copy is a defect.
 - **On a desktop, the chat sidebar's header has the Discussions row** ([below](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)).
 
 ## The sections, their sources, and their ranking

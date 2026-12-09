@@ -46,10 +46,19 @@ reads as decoration.
 A focused text-entry field looks like the resting one: no yellow border, glow, ring or fill ("le regard
 est deja la, pas besoin de le souligner"); the caret is the signal. It is done at the source:
 `controlClass` (Input, Select) and `.ui-textarea` carry no focus style, `app.css` ends with one
-`outline: none` rule for text inputs, and the hand-styled fields lost their `focus:` classes. The
+transparent-outline rule for text inputs, and the hand-styled fields lost their `focus:` classes. The
 invalid halo is the one exception and is the same at rest and on focus. `focus-visible` rings stay on
-buttons, links, tabs and toggles. Guard: `ui/noFieldFocusHighlight.test.ts` scans every `<input>` and
-`<textarea>` tag and the shared classes.
+buttons, links, tabs and toggles. `contenteditable` editors (`MentionComposerInput`, behind
+`MarkdownComposerField`) carry only `outline-none`, and a caller's `editorClass` is a field class too.
+
+Guard: `ui/noFieldFocusHighlight.test.ts` reads Tailwind variants token by token (`focus:`,
+`focus-visible:`, `focus-within:`, `group-focus:`, `peer-focus:`, `has-[:focus]:`, `[&:focus]:`,
+`[&_input]:focus:` on a wrapper) on every `<input>`, `<textarea>`, `Input`, `Textarea`,
+`contenteditable` and `editorClass`/`inputClass` tag (a literal `type` of checkbox, radio, range,
+color, file, button, submit, reset or image is not a text field; a dynamic `type={}` is). It follows
+a class constant or helper those tags use, in the same file or exported from another `.ts` or
+`.svelte`, and reads every `<style>` block and stylesheet for a `:focus` rule that paints. The
+helpers are self-tested on synthetic sources.
 
 They are read by ONE class, `.ui-control` (with `--compact` and `--icon`), in the components layer
 of `app.css`. It carries geometry only; colour and type belong to each component. A call-site

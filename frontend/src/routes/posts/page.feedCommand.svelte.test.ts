@@ -141,9 +141,20 @@ describe('the feed commands of the app header', () => {
     expect(document.querySelector('[data-search-row]')).toBeNull();
     expect(document.querySelector('[data-feed-search-row]')).toBeNull();
     expect(document.getElementById('posts-search')).toBeNull();
-    const tabs = document.querySelector('[data-feed-tabs-collapsible]');
+    const tabs = document.querySelector('[data-feed-tabs-collapsible]') as HTMLElement;
     expect(tabs).not.toBeNull();
-    expect(tabs?.previousElementSibling?.querySelector('[data-search-row]') ?? null).toBeNull();
+    // On a phone the first thing the column draws is the tab row: every sibling before it is the
+    // `md`-up page heading (`hidden`), holding no field and no link to the search page.
+    const before: Element[] = [];
+    for (let el = tabs.previousElementSibling; el; el = el.previousElementSibling) before.push(el);
+    expect(before.length).toBeGreaterThan(0);
+    for (const el of before) {
+      expect(el.classList.contains('hidden'), el.outerHTML.slice(0, 80)).toBe(true);
+      expect(el.querySelector('input, [data-search-row], a[href="/search"]')).toBeNull();
+    }
+    // It cancels the column's top padding because nothing visible precedes it.
+    expect(tabs.className).toContain('-mt-(--page-column-top)');
+    expect(tabs.querySelector('input')).toBeNull();
   });
 
   it('drops the command, without accusing, when another navigation overtakes the strip', async () => {

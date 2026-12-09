@@ -13,7 +13,6 @@
  * halo remains, and it is the same at rest and on focus. A guard test scans every text field for a
  * focus ring, border, shadow or fill.
  */
-const EDGE_OK = '';
 /** A red halo, identical at rest and on focus: a 1px red edge alone is too weak to read as an error. */
 const EDGE_INVALID =
   'border-red-err shadow-[0_0_0_3px_color-mix(in_srgb,var(--red-err)_25%,transparent)]';
@@ -56,7 +55,7 @@ export function controlClass(
   quiet = false
 ): string {
   if (quiet && !invalid) return QUIET;
-  return `${BASE} ${DENSITY[density]} ${invalid ? EDGE_INVALID : EDGE_OK}`;
+  return invalid ? `${BASE} ${DENSITY[density]} ${EDGE_INVALID}` : `${BASE} ${DENSITY[density]}`;
 }
 
 /** The label above a control. */

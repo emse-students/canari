@@ -1,6 +1,8 @@
 ## P3 - a group call answered while its handed-off caller is away ends as an empty room (found 2026-12-06)
 
-target: 1.9.2
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 When a release hands a ringing group call to the next call-service replica, the window opens at the
 TAKE-OUT: the deploy moves the list to the new replica, reads the old one quiet, then sends it

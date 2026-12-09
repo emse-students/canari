@@ -39,13 +39,27 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
-7. **The feed has no search row** ("Loupe seule dans le fil, barre dans les autres, elles n'ont pas le
+7. **The `1.10.0` stable waits until everything in flight is ready**, the Menu and navigation redesign
+   and the association settings reorganisation included, even if it slips one or two days.
+8. **The fix for a notification tap that opens the tab but not the conversation (app backgrounded)
+   ships in `1.10.0`, even if that delays it**; its second half, the instant open from a cold start
+   with the tapped message shown at once, ships too. Entry:
+   [a notification tap with the app backgrounded](../backlog.d/p2-a-notification-tap-with-the-app-backgrounded-opens-the-tab-not-the-conversation.md).
+9. **The media-retention work may ship in `1.10.0` with every deletion switch off by default**; a
+   switch is flipped only after a pass on dev.
+10. **The cleanup rule** (owner, 2026-12-09: *"on doit toujours nettoyer (dossier, stockage,
+    scratchpad si nécessaire, ram, processus...)"*): after a merge, remove the pull request's worktree
+    and its local branch; delete the build outputs (`node_modules`, `target`, `dist`, `.svelte-kit`) of
+    inactive worktrees; clean the scratch directory; stop the processes the session started, never
+    another session's. In [CLAUDE.md](../../../CLAUDE.md) and
+    [durable-rules](../durable-rules.md#release-and-ci---cicd).
+11. **The feed has no search row** ("Loupe seule dans le fil, barre dans les autres, elles n'ont pas le
    meme role"). Pull request 4618 had put a `SearchRow` above the Fil's tab row; on a phone the tab
    row cancels the column's top padding as if it were first, so its pill covered the bottom of the
    field. The row is removed: the app header's magnifier (and `/`, Ctrl/Cmd+K) is the feed's entry to
    search, and the tab row is the first element again. Discussions and Mail keep their `SearchRow`
    (their field filters in place). Mechanism: [universal-search](../frontend/universal-search.md).
-8. **No focus highlight on a text field** ("enleve cette surbrillance quand la barre est selectionnee
+12. **No focus highlight on a text field** ("enleve cette surbrillance quand la barre est selectionnee
    ... le regard est deja dessus, pas besoin de le souligner"): the yellow border, glow, ring or fill a
    focused field wore is gone from every text-entry field - the caret is the signal. Rings stay on
    buttons, links, tabs and toggles (`focus-visible`, keyboard access). Rule and guard:
