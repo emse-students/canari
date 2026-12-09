@@ -21,6 +21,7 @@
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
+  import { aggregateBadges, type PlaceBadge } from '$lib/navigation/placeSeenState';
   import { page } from '$app/state';
   import { fade } from 'svelte/transition';
   import { onMount } from 'svelte';
@@ -129,14 +130,31 @@
   const moreActive = $derived(
     morePlaces.some((p) => p.id === activePlaceId) || (settingsInMore && settingsActive)
   );
+  // A place pushed into Plus keeps its badge: each row shows its own, and the button shows them all.
+  const moreBadges = $derived(
+    morePlaces.map((p) => ({ place: p, badge: placeBadge(p.id, p.id === activePlaceId) }))
+  );
+  const moreBadge = $derived(aggregateBadges(moreBadges.map((b) => b.badge)));
+  const moreBadgeLabel = $derived(
+    [
+      m.nav_more_label(),
+      ...moreBadges
+        .filter((b) => b.badge.kind !== 'none')
+        .map((b) => placeBadgeLabel(b.place.id, b.badge)),
+    ].join(', ')
+  );
   const moreSections = $derived<MenuListSection[]>([
     {
       items: [
-        ...morePlaces.map((p) => ({
+        ...moreBadges.map(({ place: p, badge }) => ({
           key: p.id,
           label: p.label(),
           Icon: PLACE_ICONS[p.icon],
           selected: p.id === activePlaceId,
+          badge:
+            badge.kind === 'none'
+              ? undefined
+              : { kind: badge.kind, count: badge.count, label: placeBadgeLabel(p.id, badge) },
         })),
         ...(settingsInMore
           ? [
@@ -239,6 +257,39 @@
     ? 'w-[21rem]'
     : 'w-[4.5rem]'}"
 >
+  <!-- The rail's badge, ONE drawing for a place and for the Plus button that folds several (collapsed: a dot; unfolded: the count). -->
+  {#snippet collapsedDot(badge: PlaceBadge, label: string)}
+    {#if badge.kind !== 'none' && !isExpanded}
+      <span
+        class="dark:ring-cn-ink absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full ring-2 ring-(--surface-elevated) {badge.kind ===
+        'seen'
+          ? 'bg-accent'
+          : 'bg-red-500'}"
+        data-badge-kind={badge.kind}
+        role="img"
+        aria-label={label}
+      ></span>
+    {/if}
+  {/snippet}
+  {#snippet expandedBadge(badge: PlaceBadge, label: string)}
+    {#if badge.kind === 'new'}
+      <span
+        data-badge-kind="new"
+        class="text-2xs ml-auto inline-flex shrink-0 items-center justify-center rounded-full bg-red-500 px-2 py-0.5 leading-none font-bold text-white shadow-sm shadow-red-500/30 transition-all duration-300
+ {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
+      >
+        {badge.count > 99 ? '99+' : badge.count}
+      </span>
+    {:else if badge.kind === 'seen'}
+      <span
+        data-badge-kind="seen"
+        role="img"
+        aria-label={label}
+        class="bg-accent ml-auto h-2.5 w-2.5 shrink-0 rounded-full transition-all duration-300
+ {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
+      ></span>
+    {/if}
+  {/snippet}
   <nav bind:this={navEl} class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-3">
     {#each railPlaces as place (place.id)}
       {@const PlaceIcon = getIcon(place.icon)}
@@ -271,17 +322,7 @@
           <PlaceIcon size={22} strokeWidth={isActive ? 2.5 : 2} />
 
           <!-- Red dot mini-badge shown when the sidebar is collapsed. -->
-          {#if badge.kind !== 'none' && !isExpanded}
-            <span
-              class="dark:ring-cn-ink absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full ring-2 ring-(--surface-elevated) {badge.kind ===
-              'seen'
-                ? 'bg-accent'
-                : 'bg-red-500'}"
-              data-badge-kind={badge.kind}
-              role="img"
-              aria-label={placeBadgeLabel(place.id, badge)}
-            ></span>
-          {/if}
+          {@render collapsedDot(badge, placeBadgeLabel(place.id, badge))}
         </span>
 
         <!-- Label with slide-in animation and a short delay to avoid clipping during collapse.
@@ -305,23 +346,7 @@
         </span>
 
         <!-- Full count badge, visible only when the sidebar is expanded. -->
-        {#if badge.kind === 'new'}
-          <span
-            data-badge-kind="new"
-            class="text-2xs ml-auto inline-flex shrink-0 items-center justify-center rounded-full bg-red-500 px-2 py-0.5 leading-none font-bold text-white shadow-sm shadow-red-500/30 transition-all duration-300
- {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
-          >
-            {badge.count > 99 ? '99+' : badge.count}
-          </span>
-        {:else if badge.kind === 'seen'}
-          <span
-            data-badge-kind="seen"
-            role="img"
-            aria-label={placeBadgeLabel(place.id, badge)}
-            class="bg-accent ml-auto h-2.5 w-2.5 shrink-0 rounded-full transition-all duration-300
- {isExpanded ? 'scale-100 opacity-100 delay-100' : 'scale-75 opacity-0'}"
-          ></span>
-        {/if}
+        {@render expandedBadge(badge, placeBadgeLabel(place.id, badge))}
       </a>
     {/each}
 
@@ -332,6 +357,7 @@
           variant="bare"
           data-nav-more
           title={isExpanded ? undefined : m.nav_more_label()}
+          aria-haspopup="menu"
           aria-expanded={moreMenu.open}
           data-active={moreActive ? 'true' : undefined}
           onclick={() => moreMenu.toggle()}
@@ -349,6 +375,7 @@
             class="relative flex w-7 shrink-0 items-center justify-center transition-transform duration-300 group-hover:scale-110"
           >
             <Ellipsis size={22} strokeWidth={moreActive ? 2.5 : 2} />
+            {@render collapsedDot(moreBadge, moreBadgeLabel)}
           </span>
           <span
             class="min-w-0 flex-1 overflow-hidden
@@ -360,6 +387,7 @@
               {m.nav_more_label()}
             </span>
           </span>
+          {@render expandedBadge(moreBadge, moreBadgeLabel)}
         </Button>
       </span>
     {/if}

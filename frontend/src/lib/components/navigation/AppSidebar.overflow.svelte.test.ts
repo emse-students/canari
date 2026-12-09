@@ -15,9 +15,12 @@ const go = vi.hoisted(() => ({ gotoAppPath: vi.fn() }));
 vi.mock('$app/state', () => route);
 vi.mock('$app/navigation', () => nav);
 vi.mock('$lib/navigation/gotoAppPath', () => go);
+const badges = vi.hoisted(() => ({
+  byPlace: {} as Record<string, { kind: 'none' | 'seen' | 'new'; count: number }>,
+}));
 vi.mock('$lib/navigation/placeBadge.svelte', () => ({
-  placeBadge: () => ({ kind: 'none', count: 0 }),
-  placeBadgeLabel: () => 'label',
+  placeBadge: (id: string) => badges.byPlace[id] ?? { kind: 'none', count: 0 },
+  placeBadgeLabel: (id: string) => `label:${id}`,
 }));
 vi.mock('$lib/mail/mailClient.svelte', () => ({
   mailTabVisible: () => false,
@@ -44,6 +47,7 @@ const APP_PLACES = desktopNavPlaces({ mail: false });
 
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
+  badges.byPlace = {};
   room.px = 2000;
   session.isLoggedIn = false;
   route.page.url = new URL('http://localhost/posts');
@@ -120,6 +124,66 @@ describe('AppSidebar overflow', () => {
       e.getAttribute('data-menu-item')
     );
     expect(keys).toEqual(APP_PLACES.slice(3).map((p) => p.id));
+  });
+
+  it('keeps the badge of a place pushed into More: on the button and on its menu row', async () => {
+    room.px = 192; // 3 places + More: Notifications falls into More
+    badges.byPlace = { notifications: { kind: 'new', count: 4 } };
+    const c = await draw();
+    const more = c.querySelector<HTMLButtonElement>('[data-nav-more]')!;
+    const onButton = [...more.querySelectorAll('[data-badge-kind="new"]')];
+    expect(onButton.length).toBeGreaterThan(0);
+    expect(more.textContent).toContain('4');
+    more.click();
+    flushSync();
+    await tick();
+    const row = document.body.querySelector('[data-menu-item="notifications"]')!;
+    expect(row.querySelector('[data-badge-kind="new"]')?.textContent?.trim()).toBe('4');
+    expect(row.querySelector('[data-badge-kind="new"]')?.getAttribute('aria-label')).toBe(
+      'label:notifications'
+    );
+  });
+
+  it('shows no badge on More when nothing folded into it has one', async () => {
+    room.px = 192;
+    badges.byPlace = { posts: { kind: 'new', count: 9 } }; // a place still on the rail
+    const c = await draw();
+    expect(c.querySelector('[data-nav-more] [data-badge-kind]')).toBeNull();
+  });
+
+  it('sums the new counts of the folded places on More, and falls back to a seen dot', async () => {
+    room.px = 192;
+    badges.byPlace = {
+      notifications: { kind: 'new', count: 2 },
+      dashboard: { kind: 'new', count: 3 },
+    };
+    let c = await draw();
+    expect(c.querySelector('[data-nav-more]')!.textContent).toContain('5');
+    while (cleanup.length) cleanup.pop()!();
+    badges.byPlace = { notifications: { kind: 'seen', count: 6 } };
+    c = await draw();
+    expect(c.querySelector('[data-nav-more] [data-badge-kind="seen"]')).not.toBeNull();
+    expect(c.querySelector('[data-nav-more] [data-badge-kind="new"]')).toBeNull();
+  });
+
+  it('marks More as a menu trigger, and Escape closes the menu and refocuses it', async () => {
+    room.px = 192;
+    const c = await draw();
+    const more = c.querySelector<HTMLButtonElement>('[data-nav-more]')!;
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    more.click();
+    flushSync();
+    await tick();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    document.body
+      .querySelector('[data-menu-item]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+    await tick();
+    // The menu leaves with a fade: the trigger's state is what says it is closed.
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(more);
   });
 
   it('shows the active state on More when the current place is inside it', async () => {
