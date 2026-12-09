@@ -1036,7 +1036,7 @@ export class AssociationsController {
       }
     }
 
-    const updated = await this.service.update(id, patch);
+    const updated = await this.service.update(id, patch, userId);
     // The caller who wrote `neutralEventColor` proved EDIT_PROFILE above, so the answer may carry it
     // back - the member view never does (`toAssociationView`, review of #3539).
     // Read like `rightsAskedBy` reads it: a key carrying `undefined` asked no right, so it earns nothing.

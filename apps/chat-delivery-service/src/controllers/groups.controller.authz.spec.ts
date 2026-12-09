@@ -12,7 +12,6 @@ import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import * as avatarMedia from '../utils/group-avatar-media';
 
 jest.mock('../utils/group-avatar-media', () => ({
-  claimAvatarReference: jest.fn(async () => undefined),
   uploadedByCaller: jest.fn(async () => true),
   queueAvatarRelease: jest.fn(async () => 'queued'),
 }));
@@ -422,31 +421,43 @@ describe('the group routes enforce membership', () => {
     expect(avatarMedia.queueAvatarRelease).not.toHaveBeenCalled();
   });
 
-  it('claims the id against the delete queue BEFORE it checks ownership and writes', async () => {
+  it('cites the id, writes, then cites again: the order that clears a late reservation', async () => {
     const order: string[] = [];
-    (avatarMedia.claimAvatarReference as jest.Mock).mockImplementationOnce(async () => {
-      order.push('claim');
-    });
-    (avatarMedia.uploadedByCaller as jest.Mock).mockImplementationOnce(async () => {
-      order.push('owned');
-      return true;
-    });
+    (avatarMedia.uploadedByCaller as jest.Mock)
+      .mockImplementationOnce(async () => (order.push('cite'), true))
+      .mockImplementationOnce(async () => (order.push('cite-again'), true));
     t.groupRepo.update.mockImplementationOnce(async () => {
       order.push('write');
       return { affected: 1 };
     });
     await groups.setGroupImage(GROUP, { mediaId: 'media-2' }, MEMBER);
-    expect(order).toEqual(['claim', 'owned', 'write']);
+    expect(order).toEqual(['cite', 'write', 'cite-again']);
   });
 
-  it('a claim that cannot be made refuses the change: nothing is written', async () => {
-    (avatarMedia.claimAvatarReference as jest.Mock).mockRejectedValueOnce(
-      new Error('queue unreachable')
+  it('a second citation that is refused takes the write back and answers 403', async () => {
+    (avatarMedia.uploadedByCaller as jest.Mock)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    await expect(
+      groups.setGroupImage(GROUP, { mediaId: 'media-3' }, MEMBER)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(t.groupRepo.update).toHaveBeenLastCalledWith(
+      { id: GROUP, imageMediaId: 'media-3' },
+      { imageMediaId: null }
     );
-    await expect(groups.setGroupImage(GROUP, { mediaId: 'media-3' }, MEMBER)).rejects.toThrow(
-      'queue unreachable'
+  });
+
+  it('a second citation that cannot be made takes the write back and rethrows', async () => {
+    (avatarMedia.uploadedByCaller as jest.Mock)
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error('media unreachable'));
+    await expect(groups.setGroupImage(GROUP, { mediaId: 'media-4' }, MEMBER)).rejects.toThrow(
+      'media unreachable'
     );
-    expect(t.groupRepo.update).not.toHaveBeenCalled();
+    expect(t.groupRepo.update).toHaveBeenLastCalledWith(
+      { id: GROUP, imageMediaId: 'media-4' },
+      { imageMediaId: null }
+    );
   });
 
   it('a group that is no key-distribution group keeps "any admitted member" for both routes', async () => {

@@ -822,18 +822,62 @@ export class MediaController {
    */
   @Post('internal/public-asset-delete')
   async removePublicAssets(
-    @Body() body: { mediaIds?: unknown; includeVault?: unknown },
+    @Body() body: { mediaIds?: unknown; includeVault?: unknown; token?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
-  ): Promise<{ deleted: string[]; refused: string[] }> {
+  ): Promise<{ deleted: string[]; refused: string[]; reservationLost: string[] }> {
     assertInternalSecret(internalSecret);
     const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
+    const token = this.reservationToken(body?.token, false);
     const result = await this.mediaService.removePublicAssets(ids, {
+      includeVault: body?.includeVault === true,
+      ...(token ? { token } : {}),
+    });
+    this.logger.log(
+      `Public assets deleted: ${result.deleted.length}, refused: ${result.refused.length}, reservation lost: ${result.reservationLost.length}`
+    );
+    return result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /media/internal/public-asset-reservation - the first half of the delete protocol
+  // ---------------------------------------------------------------------------
+  /**
+   * `action: 'reserve'` marks the named ids for the caller's `token` in the index section;
+   * `action: 'release'` drops that token's marks. A reserved id is deleted only by
+   * `public-asset-delete` carrying the same token, and a citation (`owned-public`) clears the mark
+   * ({@link MediaService.reserveAssetDeletes}). Secret-gated, acts for nobody.
+   */
+  @Post('internal/public-asset-reservation')
+  async reserveAssetDeletes(
+    @Body()
+    body: { mediaIds?: unknown; includeVault?: unknown; token?: unknown; action?: unknown },
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ reserved: string[]; gone: string[]; refused: string[]; released: number }> {
+    assertInternalSecret(internalSecret);
+    const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
+    const token = this.reservationToken(body?.token, true);
+    if (body?.action === 'release') {
+      const released = await this.mediaService.releaseAssetReservations(ids, token);
+      return { reserved: [], gone: [], refused: [], released };
+    }
+    if (body?.action !== 'reserve')
+      throw new BadRequestException('action must be reserve or release');
+    const result = await this.mediaService.reserveAssetDeletes(ids, token, {
       includeVault: body?.includeVault === true,
     });
     this.logger.log(
-      `Public assets deleted: ${result.deleted.length}, refused: ${result.refused.length}`
+      `Delete reservation: reserved ${result.reserved.length}, gone ${result.gone.length}, refused ${result.refused.length}`
     );
-    return result;
+    return { ...result, released: 0 };
+  }
+
+  /** A reservation token: a bounded printable string; absent only where `required` is false. */
+  private reservationToken(raw: unknown, required: boolean): string {
+    if (raw === undefined && !required) return '';
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(raw)) {
+      throw new BadRequestException('token must be 8-64 characters of [A-Za-z0-9_-]');
+    }
+    return raw;
   }
 
   // ---------------------------------------------------------------------------
@@ -866,8 +910,9 @@ export class MediaController {
   // POST /media/internal/owned-public - which public images did this member upload (read-only)
   // ---------------------------------------------------------------------------
   /**
-   * Sole consumer: chat-delivery, before a group stores the picture id a member names. Changes
-   * nothing - the rule is {@link MediaService.ownedPublicBy}.
+   * Consumers: chat-delivery (a group picture) and social-service (the citing writers). It is the
+   * CITATION CALL of the delete protocol: an owned id's delete reservation is cleared in the same
+   * section ({@link MediaService.ownedPublicBy}); nothing else changes.
    */
   @Post('internal/owned-public')
   ownedPublic(

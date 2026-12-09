@@ -11,7 +11,15 @@ const IMG = '22222222-2222-4222-8222-222222222222';
 
 function build(current: string | null) {
   const events: string[] = [];
+  const workspaceRow = { id: WS, imageMediaId: current };
   const tx = {
+    // The FOR UPDATE re-read of the workspace row inside the transaction.
+    getRepository: () => ({
+      findOne: jest.fn(async (opts: { lock?: { mode: string } }) => {
+        events.push(opts.lock?.mode === 'pessimistic_write' ? 'reread-for-update' : 'reread');
+        return workspaceRow;
+      }),
+    }),
     query: jest.fn(async (sql: string) => {
       if (sql.includes('pg_advisory_xact_lock')) events.push('lock');
       if (sql.startsWith('DELETE FROM media_delete_outbox')) events.push('unqueue');
@@ -53,11 +61,12 @@ describe('ChannelService.updateWorkspaceImage ownership', () => {
       async () => new Response(JSON.stringify({ owned, refused: [] }), { status: 200 })
     ) as unknown as typeof fetch);
 
-  it('claims, then asks ownership, then writes', async () => {
+  it('re-reads the row FOR UPDATE, locks, asks ownership, then writes', async () => {
     const { service, events } = build(null);
     answer([IMG]);
     await service.updateWorkspaceImage(WS, 'actor', IMG);
-    expect(events.slice(0, 3)).toEqual(['lock', 'unqueue', 'write']);
+    expect(events.slice(0, 3)).toEqual(['reread-for-update', 'lock', 'write']);
+    expect(events).not.toContain('unqueue');
   });
 
   it('refuses an image the actor did not upload and writes nothing', async () => {
@@ -85,6 +94,7 @@ describe('ChannelService.updateWorkspaceImage ownership', () => {
     global.fetch = jest.fn() as unknown as typeof fetch;
     await service.updateWorkspaceImage(WS, 'actor', IMG);
     expect(global.fetch).not.toHaveBeenCalled();
-    expect(events).toEqual(['write']);
+    expect(events).not.toContain('lock');
+    expect(events).toContain('write');
   });
 });

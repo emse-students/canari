@@ -55,8 +55,8 @@ import {
 } from './review-cohort-community';
 import { DELIVERY_TIMEOUT_MS, deliveryUrl } from '../internal/service-urls';
 import { fetchUserDeviceCount } from '../internal/delivery.client';
-import { claimMediaReferences, queueMediaDeletes } from '../internal/media-delete-outbox';
-import { refusedPublicMediaOf } from '../internal/public-media-ownership';
+import { queueMediaDeletes } from '../internal/media-delete-outbox';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import {
   cancelDistributionDeparture,
   channelScope,
@@ -3872,30 +3872,37 @@ export class ChannelService implements OnApplicationBootstrap {
 
     // A cover image is only ever one THE ACTOR uploaded (or the one the community already shows): an
     // id is not a secret, and replacing a community's image queues the old one for deletion. The
-    // claim comes first and the write follows in the same transaction: the claim takes the lock the
-    // delete drain takes (a delete in progress on this id finishes first, and the ownership check
-    // then finds the object gone) and un-queues the id; the lock is released only once the new
+    // workspace row is re-read FOR UPDATE inside the transaction (what is replaced, and whether
+    // anything changed, is decided on the row as it is NOW, not on the read above), then the id is
+    // cited under the delete drain's lock: a delete in progress on this id finishes first (the
+    // ownership check then finds the object gone) and the lock is released only once the new
     // reference is committed, which is what the drain's last re-scan reads.
-    const changed = mediaId !== workspace.imageMediaId;
+    let replaced: string | null = null;
     await this.workspaceRepo.manager.transaction(async (m) => {
-      if (changed) {
-        await claimMediaReferences(m, this.logger, [mediaId]);
-        const refused = await refusedPublicMediaOf([mediaId], actorUserId);
-        if (refused.length > 0) {
-          this.logger.warn(
-            `[WORKSPACE] image refused workspace=${workspaceId}: ${sanitizeLog(mediaId)} was not uploaded by the actor`
-          );
-          throw new ForbiddenException('That image is not yours to use');
-        }
+      const current = await m
+        .getRepository(Workspace)
+        .findOne({ where: { id: workspaceId }, lock: { mode: 'pessimistic_write' } });
+      if (!current) {
+        throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+      }
+      if (mediaId !== current.imageMediaId) {
+        await citePublicMediaInTx(
+          m,
+          this.logger,
+          [mediaId],
+          actorUserId,
+          `workspace=${workspaceId}`
+        );
+        replaced = current.imageMediaId ?? null;
       }
       await this.updateWorkspaceColumns(workspaceId, { imageMediaId: mediaId }, 'image', m);
     });
     // The replaced image is owed a delete (the id is the one THIS row stored, never a client's).
-    if (workspace.imageMediaId && workspace.imageMediaId !== mediaId) {
+    if (replaced) {
       await queueMediaDeletes(
         this.workspaceRepo.manager,
         this.logger,
-        [workspace.imageMediaId],
+        [replaced],
         'a community image was replaced',
         { swallow: true }
       );

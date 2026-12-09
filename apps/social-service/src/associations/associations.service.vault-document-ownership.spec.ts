@@ -89,7 +89,7 @@ describe('createDocument ownership', () => {
     expect(docRepo.save).not.toHaveBeenCalled();
   });
 
-  it('takes the delete queue lock and un-queues the id BEFORE the ownership question and the write', async () => {
+  it('takes the reference lock BEFORE the ownership question and the write, and drops nothing from the queue', async () => {
     const post = jest.fn((url: string) => {
       if (url.includes('internal/owned')) events.push('owned');
       return of({
@@ -99,7 +99,8 @@ describe('createDocument ownership', () => {
     const { service, events: seen } = make(post as never);
     events = seen;
     await service.createDocument(ASSO, dto, 'u1');
-    expect(events.slice(0, 4)).toEqual(['lock', 'unqueue', 'owned', 'write']);
+    expect(events.slice(0, 3)).toEqual(['lock', 'owned', 'write']);
+    expect(events).not.toContain('unqueue');
   });
 
   it('classifies only after the ownership answer, for the caller own upload', async () => {

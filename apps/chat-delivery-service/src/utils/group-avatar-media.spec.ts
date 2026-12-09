@@ -1,5 +1,5 @@
 import { ServiceUnavailableException } from '@nestjs/common';
-import { claimAvatarReference, queueAvatarRelease, uploadedByCaller } from './group-avatar-media';
+import { queueAvatarRelease, uploadedByCaller } from './group-avatar-media';
 
 const OLD = 'old-avatar-id';
 
@@ -33,24 +33,6 @@ describe('group avatar media', () => {
     it('reports a failed hand-off instead of throwing (the daily reclaim is the net)', async () => {
       global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503 }) as never;
       expect(await queueAvatarRelease(OLD, 'new')).toBe('failed');
-    });
-  });
-
-  describe('claimAvatarReference: the writer half of the queue lock', () => {
-    it('asks social-service to lock and un-queue the id', async () => {
-      const fetchMock = jest.fn().mockResolvedValue({ ok: true, status: 201 });
-      global.fetch = fetchMock as never;
-      await claimAvatarReference('m1');
-      const [url, init] = fetchMock.mock.calls[0];
-      expect(String(url)).toContain('internal/media/claim-references');
-      expect(JSON.parse(init.body)).toEqual({ mediaIds: ['m1'] });
-    });
-
-    it('a claim that was not made is a 503, never a silent pass', async () => {
-      global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 500 }) as never;
-      await expect(claimAvatarReference('m1')).rejects.toBeInstanceOf(ServiceUnavailableException);
-      global.fetch = jest.fn().mockRejectedValue(new Error('connect refused')) as never;
-      await expect(claimAvatarReference('m1')).rejects.toBeInstanceOf(ServiceUnavailableException);
     });
   });
 

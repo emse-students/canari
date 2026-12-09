@@ -3,7 +3,7 @@ import {
   MediaDeleteOutbox,
   OUTBOX_CHUNK,
   RECLAIM_GRACE_MS,
-  claimMediaReferences,
+  lockMediaReferences,
   queueMediaDeletes,
 } from './media-delete-outbox';
 
@@ -21,7 +21,10 @@ const logger = { log: jest.fn(), error: jest.fn(), debug: jest.fn() };
 function harness(opts: {
   rows?: unknown[];
   cited?: string[];
+  /** The DELETE call (url public-asset-delete); the reservation call has its own default. */
   post?: jest.Mock;
+  /** The RESERVATION call (url public-asset-reservation). */
+  reserve?: jest.Mock;
   images?: unknown[];
   /** Ids cited only from the second look on (a citation that lands between the scan and the delete). */
   citedLater?: string[];
@@ -40,8 +43,24 @@ function harness(opts: {
       work({ query: run })
     ),
   };
+  const deletePost =
+    opts.post ??
+    jest.fn((_u: string, body: { mediaIds: string[] }, _cfg?: unknown) =>
+      of({ data: { deleted: body.mediaIds } })
+    );
+  const reservePost =
+    opts.reserve ??
+    jest.fn((_u: string, body: { mediaIds: string[]; action: string }, _cfg?: unknown) =>
+      of({ data: body.action === 'reserve' ? { reserved: body.mediaIds } : { released: 1 } })
+    );
   const http = {
-    post: opts.post ?? jest.fn(() => of({ data: { deleted: [A] } })),
+    post: jest.fn((url: string, body: never, cfg: never) =>
+      String(url).includes('public-asset-reservation')
+        ? reservePost(url, body, cfg)
+        : deletePost(url, body, cfg)
+    ),
+    deletePost,
+    reservePost,
     get: jest.fn(() => of({ data: { items: opts.images ?? [] } })),
   };
   let looks = 0;
@@ -102,35 +121,104 @@ describe('queueMediaDeletes', () => {
 describe('MediaDeleteOutbox.drain', () => {
   const row = (id: string, vault = false) => ({ mediaId: id, reason: 'r', vault, attempts: 0 });
 
-  it('deletes an unreferenced id and drops its row', async () => {
+  it('reserves, then deletes under the token, and drops the row', async () => {
     const { outbox, http, queries } = harness({ rows: [row(A)] });
     const s = await outbox.drain(true);
     expect(s.deleted).toBe(1);
-    expect(http.post.mock.calls[0][1]).toEqual({ mediaIds: [A], includeVault: false });
+    const reserve = http.reservePost.mock.calls[0][1];
+    expect(reserve).toMatchObject({ action: 'reserve', mediaIds: [A], includeVault: false });
+    const del = http.deletePost.mock.calls[0][1];
+    expect(del).toMatchObject({ mediaIds: [A], includeVault: false, token: reserve.token });
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(true);
   });
 
-  it('does not delete a referenced object: the call is never made and the row is dropped', async () => {
+  it('does not delete a referenced object: no delete call, the row is dropped, the reservation released', async () => {
     const { outbox, http, queries } = harness({ rows: [row(A)], cited: [A] });
     const s = await outbox.drain(true);
     expect(s.keptCited).toBe(1);
-    expect(http.post).not.toHaveBeenCalled();
+    expect(http.deletePost).not.toHaveBeenCalled();
+    expect(http.reservePost.mock.calls.map((c) => c[1].action)).toEqual(['reserve', 'release']);
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(true);
   });
 
-  it('retries a failed delete: the row stays with attempts + 1, the next drain succeeds', async () => {
+  it('NO HTTP delete runs inside the transaction: the order is lock, reserve, scan, commit, delete', async () => {
+    const events: string[] = [];
+    const h = harness({ rows: [row(A)] });
+    h.db.transaction.mockImplementation(async (work: (tx: never) => Promise<unknown>) => {
+      events.push('tx-begin');
+      await work({
+        query: async () => {
+          events.push('tx-query');
+          return [{ mediaId: A }];
+        },
+      } as never);
+      events.push('tx-commit');
+    });
+    h.http.post.mockImplementation((url: string, body: { action?: string }) => {
+      events.push(String(url).includes('reservation') ? `reserve:${body.action}` : 'delete');
+      return of({
+        data: String(url).includes('reservation') ? { reserved: [A] } : { deleted: [A] },
+      });
+    });
+    h.references.findReferences.mockImplementation(async () => {
+      events.push('scan');
+      return new Map();
+    });
+    await h.outbox.drain(true);
+    expect(events.filter((e) => !e.startsWith('tx-query'))).toEqual([
+      'tx-begin',
+      'reserve:reserve',
+      'scan',
+      'tx-commit',
+      'delete',
+    ]);
+  });
+
+  it('a reservation lost to a citation leaves the row for the next scan and counts no failure', async () => {
+    const post = jest.fn(() => of({ data: { deleted: [], reservationLost: [A] } }));
+    const { outbox, queries } = harness({ rows: [row(A)], post });
+    const s = await outbox.drain(true);
+    expect(s).toMatchObject({ deleted: 0, failed: 0, keptCited: 1 });
+    expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
+    expect(queries.some((q) => q.sql.includes('attempts = attempts + 1'))).toBe(false);
+  });
+
+  it('a delete call that times out keeps the row with attempts + 1; the next drain finds it gone', async () => {
     const post = jest
       .fn()
-      .mockReturnValueOnce(throwError(() => new Error('media down')))
-      .mockReturnValueOnce(of({ data: { deleted: [B] } }));
-    const { outbox, queries } = harness({ rows: [row(B, true)], post });
+      .mockReturnValueOnce(throwError(() => new Error('timeout of 20000ms exceeded')));
+    const reserve = jest
+      .fn()
+      .mockReturnValueOnce(of({ data: { reserved: [B] } }))
+      .mockReturnValueOnce(of({ data: { gone: [B] } }));
+    const { outbox, queries } = harness({ rows: [row(B, true)], post, reserve });
     const first = await outbox.drain(true);
     expect(first.failed).toBe(1);
     expect(queries.some((q) => q.sql.includes('attempts = attempts + 1'))).toBe(true);
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
+    // The late completion tombstoned it: the next reservation answers `gone`, the row is dropped.
     const second = await outbox.drain(true);
     expect(second.deleted).toBe(1);
-    expect(post.mock.calls[1][1]).toEqual({ mediaIds: [B], includeVault: true });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(true);
+  });
+
+  it('a failed reservation call keeps every row of the chunk with attempts + 1 and deletes nothing', async () => {
+    const reserve = jest.fn(() => throwError(() => new Error('media down')));
+    const { outbox, http } = harness({ rows: [row(A), row(B)], reserve });
+    const s = await outbox.drain(true);
+    expect(s.failed).toBe(2);
+    expect(http.deletePost).not.toHaveBeenCalled();
+  });
+
+  it('vault rows are reserved and deleted with includeVault, public rows without', async () => {
+    const { outbox, http } = harness({ rows: [row(A, false), row(B, true)] });
+    await outbox.drain(true);
+    const flags = http.deletePost.mock.calls.map((c) => [c[1].mediaIds, c[1].includeVault]);
+    expect(flags).toEqual([
+      [[A], false],
+      [[B], true],
+    ]);
   });
 
   it('asks chat-delivery for the group avatars too: a drain that skipped them would take a live picture', async () => {
@@ -139,11 +227,10 @@ describe('MediaDeleteOutbox.drain', () => {
     expect(references.addAvatarReferences).toHaveBeenCalledWith([A], expect.any(Map));
   });
 
-  it('re-checks the references inside a per-id advisory lock right before the delete', async () => {
-    const { outbox, http, queries, db } = harness({ rows: [row(A)], citedLater: [A] });
+  it('re-checks the references inside the lock, after the reservation', async () => {
+    const { outbox, http, queries, db } = harness({ rows: [row(A)], cited: [A] });
     const s = await outbox.drain(true);
-    // Cited between the batch scan and the delete: the call is never made.
-    expect(http.post).not.toHaveBeenCalled();
+    expect(http.deletePost).not.toHaveBeenCalled();
     expect(s.keptCited).toBe(1);
     expect(db.transaction).toHaveBeenCalled();
     expect(queries.some((q) => q.sql.includes('pg_advisory_xact_lock(hashtextextended'))).toBe(
@@ -151,7 +238,7 @@ describe('MediaDeleteOutbox.drain', () => {
     );
   });
 
-  it('with the switch off it deletes and drops NOTHING, and reports what it would do', async () => {
+  it('with the switch off it reserves, deletes and drops NOTHING, and reports what it would do', async () => {
     const { outbox, http, queries } = harness({ rows: [row(A)] });
     const s = await outbox.drain(false);
     expect(s).toMatchObject({ applied: false, wouldDelete: 1, deleted: 0 });
@@ -169,19 +256,20 @@ describe('MediaDeleteOutbox.drain', () => {
       expect(http.post).not.toHaveBeenCalled();
       process.env.MEDIA_DELETE_OUTBOX_APPLY = '1';
       expect((await outbox.drain()).applied).toBe(true);
-      expect(http.post).toHaveBeenCalled();
+      expect(http.deletePost).toHaveBeenCalled();
     } finally {
       if (saved === undefined) delete process.env.MEDIA_DELETE_OUTBOX_APPLY;
       else process.env.MEDIA_DELETE_OUTBOX_APPLY = saved;
     }
   });
 
-  it('a table the scan cannot read decides nothing: no delete, no throw, the table is named', async () => {
+  it('a table the scan cannot read decides nothing: no delete, no throw, the table is named, reservations released', async () => {
     const { outbox, http, queries } = harness({ rows: [row(A)], unreadable: 'big_table' });
     const s = await outbox.drain(true);
     expect(s.undecided).toBe(1);
     expect(s.scan.failed).toEqual(['big_table']);
-    expect(http.post).not.toHaveBeenCalled();
+    expect(http.deletePost).not.toHaveBeenCalled();
+    expect(http.reservePost.mock.calls.map((c) => c[1].action)).toEqual(['reserve', 'release']);
     expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
   });
 
@@ -194,9 +282,10 @@ describe('MediaDeleteOutbox.drain', () => {
   });
 
   it('drops a row media-service refuses (no entry, not on its allowlist)', async () => {
-    const post = jest.fn(() => of({ data: { deleted: [] } }));
-    const { outbox } = harness({ rows: [row(A)], post });
+    const reserve = jest.fn(() => of({ data: { refused: [A] } }));
+    const { outbox, http } = harness({ rows: [row(A)], reserve });
     expect((await outbox.drain(true)).refused).toBe(1);
+    expect(http.deletePost).not.toHaveBeenCalled();
   });
 });
 
@@ -231,10 +320,10 @@ describe('MediaDeleteOutbox.reclaimPublicImages', () => {
 
 /**
  * The lock protocol, behaviourally: a stateful fake of the outbox table, so the order of lock,
- * un-queue, scan and HTTP call is what is asserted, not the SQL text.
+ * scan and HTTP calls is what is asserted, not the SQL text.
  */
-describe('writer claim and drain chunk protocol', () => {
-  function fake(queued: string[], onScan?: (ids: string[]) => void) {
+describe('writer lock and drain chunk protocol', () => {
+  function fake(queued: string[]) {
     const table = new Set(queued);
     const events: string[] = [];
     const run = async (sql: string, params?: unknown[]) => {
@@ -242,10 +331,10 @@ describe('writer claim and drain chunk protocol', () => {
         events.push(`lock:${String(params?.[0]).replace('media-ref:', '')}`);
         return [];
       }
-      if (sql.startsWith('DELETE FROM media_delete_outbox') && sql.includes('RETURNING')) {
-        const gone = ((params?.[0] ?? []) as string[]).filter((i) => table.delete(i));
-        events.push(`unqueue:${gone.length}`);
-        return gone.map((mediaId) => ({ mediaId }));
+      if (sql.startsWith('DELETE FROM media_delete_outbox')) {
+        events.push('drop-row');
+        for (const i of [params?.[0]].flat() as string[]) table.delete(i);
+        return [];
       }
       if (sql.startsWith('SELECT "mediaId" FROM media_delete_outbox WHERE "mediaId" = ANY')) {
         return ((params?.[0] ?? []) as string[])
@@ -263,14 +352,14 @@ describe('writer claim and drain chunk protocol', () => {
         work({ query: run })
       ),
     };
-    const post = jest.fn((_u: string, body: { mediaIds: string[] }) => {
-      events.push('http');
-      return of({ data: { deleted: body.mediaIds } });
+    const post = jest.fn((url: string, body: { mediaIds: string[] }) => {
+      const reservation = String(url).includes('reservation');
+      events.push(reservation ? 'reserve' : 'delete');
+      return of({ data: reservation ? { reserved: body.mediaIds } : { deleted: body.mediaIds } });
     });
     const references = {
-      findReferences: jest.fn(async (ids: string[]) => {
+      findReferences: jest.fn(async () => {
         events.push('scan');
-        onScan?.(ids);
         return new Map<string, Set<string>>();
       }),
       addAvatarReferences: jest.fn(async () => undefined),
@@ -283,34 +372,30 @@ describe('writer claim and drain chunk protocol', () => {
     return { table, events, outbox, post, references, run };
   }
 
-  it('a writer claim un-queues the id, so the drain makes NO delete call for it', async () => {
-    const f = fake([A, B]);
-    // The batch SELECT has read both rows; the writer claims A before the chunk transaction.
-    const drain = f.outbox.drain(true);
-    await claimMediaReferences({ query: f.run } as never, logger, [A]);
-    const s = await drain;
-    expect(f.table.has(A)).toBe(false);
-    expect(s.keptCited).toBeGreaterThanOrEqual(0);
-    expect(f.post.mock.calls.flatMap((c) => c[1].mediaIds)).not.toContain(A);
+  it('a writer lock drops NOTHING: a vault row queued for deletion survives a citation request', async () => {
+    const f = fake([A]);
+    const dropped = await lockMediaReferences({ query: f.run } as never, logger, [A]);
+    expect(dropped).toEqual([A]);
+    expect(f.table.has(A)).toBe(true);
+    expect(f.events).toEqual([`lock:${A}`]);
   });
 
-  it('the chunk takes every lock in sorted order, then re-reads the queue, then scans, then deletes', async () => {
+  it('the chunk takes every lock in sorted order, then reserves, then scans, then (outside the transaction) deletes', async () => {
     const f = fake([B, A]);
     await f.outbox.drain(true);
-    const first = f.events.filter((e) => e.startsWith('lock:')).slice(0, 2);
-    expect(first).toEqual([`lock:${A}`, `lock:${B}`]);
-    expect(f.events.indexOf('http')).toBeGreaterThan(f.events.lastIndexOf('scan') - 1);
-    expect(f.events.indexOf(`lock:${B}`)).toBeLessThan(f.events.indexOf('http'));
+    const locks = f.events.filter((e) => e.startsWith('lock:')).slice(0, 2);
+    expect(locks).toEqual([`lock:${A}`, `lock:${B}`]);
+    expect(f.events.indexOf('reserve')).toBeLessThan(f.events.indexOf('scan'));
+    expect(f.events.indexOf('scan')).toBeLessThan(f.events.indexOf('delete'));
   });
 
-  it('a reference that lands inside the transaction scan keeps the object', async () => {
+  it('a reference that lands before the in-transaction scan keeps the object and drops the row', async () => {
     const f = fake([A]);
-    f.references.findReferences
-      .mockImplementationOnce(async () => new Map())
-      .mockImplementation(async () => new Map([[A, new Set(['posts'])]]));
+    f.references.findReferences.mockImplementation(async () => new Map([[A, new Set(['posts'])]]));
     const s = await f.outbox.drain(true);
-    expect(f.post).not.toHaveBeenCalled();
+    expect(f.post.mock.calls.some((c) => !String(c[0]).includes('reservation'))).toBe(false);
     expect(s.keptCited).toBe(1);
+    expect(f.table.has(A)).toBe(false);
   });
 
   it('scans once per chunk, not once per id', async () => {
@@ -320,13 +405,24 @@ describe('writer claim and drain chunk protocol', () => {
     );
     const f = fake(ids);
     await f.outbox.drain(true);
-    // One batch scan plus one in-transaction scan for the single chunk.
-    expect(f.references.findReferences).toHaveBeenCalledTimes(2);
+    expect(f.references.findReferences).toHaveBeenCalledTimes(1);
   });
 
-  it('claim ignores non-UUIDs and does nothing for an empty list', async () => {
+  it('takes the locks in ONE batch per transaction: a second call on the same manager throws', async () => {
+    const manager = { query: jest.fn().mockResolvedValue([]) };
+    await lockMediaReferences(manager as never, logger, [B, A]);
+    await expect(lockMediaReferences(manager as never, logger, [A])).rejects.toThrow(
+      /ONE sorted batch/
+    );
+    expect(manager.query.mock.calls.map((c) => c[1][0])).toEqual([
+      `media-ref:${A}`,
+      `media-ref:${B}`,
+    ]);
+  });
+
+  it('ignores non-UUIDs and does nothing for an empty list', async () => {
     const q = jest.fn().mockResolvedValue([]);
-    expect(await claimMediaReferences({ query: q } as never, logger, [null, 'x'])).toEqual([]);
+    expect(await lockMediaReferences({ query: q } as never, logger, [null, 'x'])).toEqual([]);
     expect(q).not.toHaveBeenCalled();
   });
 

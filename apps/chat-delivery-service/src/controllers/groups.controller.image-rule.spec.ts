@@ -7,9 +7,8 @@ import { GroupsController } from './groups.controller';
  * THE GROUP PICTURE RULE, END TO END THROUGH THE REAL HELPERS.
  *
  * `groups.controller.authz.spec.ts` mocks the ownership helper to test membership. This file does
- * not: it stubs only `fetch`, with a small fake of the two peers (social-service's claim route and
- * media-service's `owned-public`), so the request bodies the helpers build are what decides - the
- * caller id travels as `ownerId`, the claim comes first, and an image somebody else uploaded is a 403
+ * not: it stubs only `fetch`, with a small fake of media-service's `owned-public`, so the request bodies the helpers build are what decides - the
+ * caller id travels as `ownerId`, the citation is asked before AND after the write, and an image somebody else uploaded is a 403
  * with nothing written.
  */
 const GROUP = '00000000-0000-4000-8000-00000000c0a3';
@@ -29,9 +28,6 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
     global.fetch = jest.fn(async (url: string, init: { body: string }) => {
       const body = JSON.parse(init.body) as Record<string, unknown>;
       calls.push({ url: String(url), body });
-      if (String(url).includes('claim-references')) {
-        return { ok: true, status: 201, json: async () => ({ claimed: 1 }) };
-      }
       // media-service: only OWNER uploaded IMAGE.
       const mine = body.ownerId === OWNER && (body.mediaIds as string[]).includes(IMAGE);
       return {
@@ -67,10 +63,10 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
     jest.restoreAllMocks();
   });
 
-  it('the uploader may set it: claim first, then the ownership question, then the write', async () => {
+  it('the uploader may set it: cite, write, cite again', async () => {
     await groups.setGroupImage(GROUP, { mediaId: IMAGE }, OWNER);
     expect(calls.map((c) => c.url.replace(/^.*internal\//, ''))).toEqual([
-      'media/claim-references',
+      'owned-public',
       'owned-public',
     ]);
     expect(calls[1].body).toEqual({ mediaIds: [IMAGE], ownerId: OWNER });

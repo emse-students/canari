@@ -261,7 +261,9 @@ export class UnclassifiedMediaPass {
     if (ids.length === 0) return found;
     const wanted = ids.map((id) => id.toLowerCase());
 
-    const columns: Array<{ table_name: string; column_name: string }> = await this.db.query(
+    const columns: Array<{ table_name: string; column_name: string }> = await (
+      manager ?? this.db
+    ).query(
       `SELECT c.table_name, c.column_name
          FROM information_schema.columns c
          JOIN information_schema.tables t

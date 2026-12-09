@@ -57,7 +57,8 @@ import { mediaUrl } from '../internal/service-urls';
 import { MEMBER_CHANGED_MEANWHILE } from '../channels/permissions';
 import { refusedMediaOf } from '../internal/reel-media';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
-import { claimMediaReferences, queueMediaDeletes } from '../internal/media-delete-outbox';
+import { lockMediaReferences, queueMediaDeletes } from '../internal/media-delete-outbox';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import { releaseUncitedPosters } from '../bookings/booking-poster-media';
 import type { SpaceSelection } from './directory-query';
 import {
@@ -1011,6 +1012,11 @@ export class AssociationsService {
     placement?: AssociationPlacement
   ) {
     return this.assoRepo.manager.transaction(async (manager) => {
+      // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
+      // lock before the row that stores it is written (ids are not secrets).
+      if (dto.logoMediaId2) {
+        await citePublicMediaInTx(manager, this.logger, [dto.logoMediaId2], userId, 'create logo2');
+      }
       // Its base cotisation tag must never coincide with another association's tag names.
       await assertCotisationStemFree(manager, null, asso.slug);
       const dependency = await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
@@ -1399,7 +1405,7 @@ export class AssociationsService {
   }
 
   /** Partially updates an association (blank text fields normalised to null) and invalidates post-list caches. */
-  async update(id: string, dto: UpdateAssociationDto) {
+  async update(id: string, dto: UpdateAssociationDto, actorUserId?: string) {
     const asso = await this.findById(id);
     // Enabling a cotisation creates a product: only an entity that may collect now (an
     // association, or a list through an approved delegate). Disabling one (or editing a stored
@@ -1489,7 +1495,16 @@ export class AssociationsService {
       patch.cotisationExpiresAt =
         dto.cotisationMode === 'dated' ? deriveCotisationTag(asso.slug, 'dated').expiresAt : null;
     }
-    if (dto.archived !== undefined || dto.cotisationMode === null) {
+    // A second logo id the client NAMES, and that is not the one already stored, is cited under the
+    // delete drain's lock in the same transaction as the write (ids are not secrets: only the
+    // actor's own upload may be stored).
+    const citedLogo2 =
+      typeof dto.logoMediaId2 === 'string' &&
+      dto.logoMediaId2 !== '' &&
+      dto.logoMediaId2 !== asso.logoMediaId2
+        ? dto.logoMediaId2
+        : null;
+    if (dto.archived !== undefined || dto.cotisationMode === null || citedLogo2 !== null) {
       // Archiving is ordered against a purchase on the association ROW: `decidePurchase` reads it
       // FOR SHARE under the buyer's lock, so this write waits for a checkout already deciding, and a
       // checkout deciding after it reads `archived` committed (docs/wiki/cotisations.md).
@@ -1497,6 +1512,17 @@ export class AssociationsService {
       // (`assertCotisationModeClearable`, 409 `COTISATION_MODE_IN_USE`), the order a members-only
       // save's `FOR SHARE` gate reads the mode in.
       await this.assoRepo.manager.transaction(async (manager) => {
+        if (citedLogo2 !== null) {
+          // No actor means no proof of ownership: refused, never stored on trust.
+          if (!actorUserId) throw new ForbiddenException('That image is not yours to use');
+          await citePublicMediaInTx(
+            manager,
+            this.logger,
+            [citedLogo2],
+            actorUserId,
+            'update logo2'
+          );
+        }
         if (dto.cotisationMode === null) {
           await assertCotisationModeClearable(manager, id, this.logger);
         } else {
@@ -1648,16 +1674,18 @@ export class AssociationsService {
       // flip). Read under the association's lock, with the same rows the cascade would take.
       const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE');
       this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers);
+      // Every arm is cast to text: these columns are uuid in some tables and varchar in others, and
+      // a UNION of the two is a type error that failed the whole delete.
       // The stored images and vault documents this association owns, read BEFORE the rows go and
       // queued in this transaction (below): the drain re-checks every id against the references, so
       // an image an archived form still cites is kept.
       const imageRows: { id: string | null }[] = await manager.query(
-        `SELECT "logoMediaId" AS id FROM associations WHERE id = $1
-         UNION ALL SELECT "logoMediaId2" FROM associations WHERE id = $1
-         UNION ALL SELECT "imageMediaId" FROM association_calendar_events WHERE "associationId" = $1
-         UNION ALL SELECT "iconMediaId" FROM association_products WHERE "associationId" = $1
-         UNION ALL SELECT "iconMediaId" FROM partnership_cards WHERE "associationId" = $1
-         UNION ALL SELECT "imageMediaId" FROM forms WHERE "associationId" = $1`,
+        `SELECT "logoMediaId"::text AS id FROM associations WHERE id = $1
+         UNION ALL SELECT "logoMediaId2"::text FROM associations WHERE id = $1
+         UNION ALL SELECT "imageMediaId"::text FROM association_calendar_events WHERE "associationId" = $1
+         UNION ALL SELECT "iconMediaId"::text FROM association_products WHERE "associationId" = $1
+         UNION ALL SELECT "iconMediaId"::text FROM partnership_cards WHERE "associationId" = $1
+         UNION ALL SELECT "imageMediaId"::text FROM forms WHERE "associationId" = $1`,
         [id]
       );
       const documentRows: { id: string | null }[] = await manager.query(
@@ -5532,9 +5560,10 @@ ${rejectionReason}`
 
     // The stored object must be one the caller uploaded: the row is what later releases it, and
     // the `association` class is applied only after this check (ids are not secrets).
-    // Claimed first and written in the SAME transaction: the claim takes the lock the delete drain
-    // takes (a delete in progress on this id finishes first, and the ownership check then finds the
-    // object gone) and un-queues the id; the lock ends only once the row is committed.
+    // Locked first and written in the SAME transaction: the lock is the one the delete drain takes
+    // (a delete in progress on this id finishes first, and the ownership check then finds the
+    // object gone); it ends only once the row is committed. Nothing is un-queued here: the drain
+    // drops its row itself once it sees this citation.
     const doc = this.docRepo.create({
       associationId,
       name: dto.name.trim(),
@@ -5548,7 +5577,7 @@ ${rejectionReason}`
       originalFilename: dto.originalFilename?.trim() || dto.name.trim(),
     });
     const saved = await this.docRepo.manager.transaction(async (m) => {
-      await claimMediaReferences(m, this.logger, [dto.mediaId]);
+      await lockMediaReferences(m, this.logger, [dto.mediaId]);
       let refused: string[];
       try {
         refused = await refusedMediaOf(this.httpService, [dto.mediaId], userId);

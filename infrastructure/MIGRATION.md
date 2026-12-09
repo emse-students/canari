@@ -360,6 +360,9 @@ queue act; unset it only reports what it would delete), `MEDIA_CLASSIFY_APPLY` (
 one-off classification pass write classes; unset, an `apply` request runs as a dry run) and
 `MEDIA_ORPHAN_RECLAIM_APPLY` (media-service: lets the orphan reconciler register and delete). Set to `1`
 to turn one on ([storage-and-retention](../docs/wiki/infrastructure/storage-and-retention.md)).
+No new secret and no migration for the delete ordering: the reservation lives in media-service's generic
+index JSON (`deleteReservation`), and the new internal route `public-asset-reservation` uses the existing
+internal secret. Deploy media-service and social-service together; every switch stays off.
 
 **Two more of the same kind, read by chat-gateway:** `WS_MAX_FRAME_BYTES` and
 `WS_MAX_FRAMES_PER_MINUTE`, the largest frame and the most frames per minute one socket may send.

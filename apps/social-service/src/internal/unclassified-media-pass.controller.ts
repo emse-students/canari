@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Headers, Logger, Post } from '@n
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { assertInternalSecret } from './internal-secret.util';
-import { claimMediaReferences, queueMediaDeletes } from './media-delete-outbox';
+import { queueMediaDeletes } from './media-delete-outbox';
 import { UnclassifiedMediaPass, type PassSummary } from './unclassified-media-pass.service';
 
 /** `MEDIA_CLASSIFY_APPLY=1`: the classification pass may write classes. Anything else: dry run only. */
@@ -40,35 +40,6 @@ export class UnclassifiedMediaPassController {
     }
     this.logger.log(`[MEDIA-CLASS] requested, ${apply ? 'apply' : 'dry-run'}, scope ${scope}`);
     return this.pass.run(apply, Date.now(), scope);
-  }
-
-  /**
-   * `POST /api/internal/media/claim-references` - another service is about to store these media ids
-   * in a row of its own (chat-delivery: a group picture). Takes the per-id lock the delete drain
-   * takes (waiting for a delete in progress on that very id) and un-queues the ids, then answers;
-   * the caller checks that the object still exists AFTER this answer and writes only then. A drain
-   * that deleted first leaves the object gone (the caller's check refuses); one that comes later
-   * finds no row to act on. Sole consumer: chat-delivery.
-   */
-  @Post('claim-references')
-  async claimReferences(
-    @Body() body: { mediaIds?: unknown } | undefined,
-    @Headers('x-internal-secret') secret: string | undefined
-  ): Promise<{ claimed: number }> {
-    assertInternalSecret(secret);
-    const ids = body?.mediaIds;
-    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50) {
-      throw new BadRequestException('mediaIds must hold 1 to 50 ids');
-    }
-    this.logger.log(`[MEDIA_OUTBOX] claim-references asked for ${ids.length} id(s)`);
-    const claimed = await this.db.transaction((tx) =>
-      claimMediaReferences(
-        tx,
-        this.logger,
-        ids.filter((i): i is string => typeof i === 'string')
-      )
-    );
-    return { claimed: claimed.length };
   }
 
   /**

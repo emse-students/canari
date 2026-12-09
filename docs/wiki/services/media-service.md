@@ -2056,20 +2056,33 @@ referenced object survives and a failed delete is retried.
   the `association` class is applied; the delete path then releases that id through the queue.
 - **The public-image reclaim** (social-service, daily 03:27): lists `GET /api/media/internal/public-images`,
   keeps what a row cites, skips images under 7 days, queues the rest. Dry-run unless `MEDIA_RECLAIM_APPLY=1`.
-- **The reference lock protocol**: every writer that stores a client-named media id in a row (community
-  image, vault document, and the group avatar through `POST internal/media/claim-references`) first takes
-  the per-id advisory lock the drain takes and un-queues the id, then checks ownership and existence, then
-  writes, all in one transaction. The drain locks a chunk of ids in sorted order, keeps only the ids still
-  queued, re-scans the references once for the chunk INSIDE that transaction, and only then deletes, so a
-  reference committed before the lock is released is always seen. The dry-run drain pages through the whole
-  queue with a keyset cursor.
+- **The delete ordering protocol** (ordering and hardening; the media-service index section is the ONE
+  ordering point, because no database transaction can span an HTTP call). The drain, per chunk: (1) RESERVE
+  the ids with a fresh token (`POST internal/public-asset-reservation`, action `reserve`; stored as
+  `deleteReservation` on the index entry, distinct from the existing `deletePending`); an id already
+  tombstoned answers `gone` and its row is dropped. (2) RESCAN the references under the per-id advisory locks
+  in a short transaction that ends BEFORE any HTTP delete; an id cited again is released
+  (`release`) and its row dropped. (3) DELETE with the token (`internal/public-asset-delete`, outside any
+  transaction). The tokened delete refuses (`reservationLost`) when the reservation was cleared or replaced,
+  writes the tombstone (`deletePending: true`) BEFORE `storage.delete`, and a store failure stays owed to
+  `retryPendingDeletes`, never resurrected. A CITATION CLEARS THE RESERVATION: `internal/owned` and
+  `internal/owned-public` are the citation calls every writer makes, so a writer that cites after the
+  reservation always wins, and one that cites before it is seen by the rescan.
+  Writers come in two orders. **Lock-holding writers** (social-service: community image, vault document,
+  association and tier logos) take `lockMediaReferences` (one SORTED batch per transaction, enforced by a
+  guard in code, so two writers can never lock in opposite orders), then make the citation call, then write,
+  then commit. **Lock-free writers** (chat-delivery group avatar) go CITE, WRITE, CITE AGAIN, and take the
+  write back (only while the row still names the new id) if the second citation is refused. The helper
+  drops no queue row; the drain drops a row itself when its scan sees the committed citation. The
+  dry-run drain pages through the whole queue with a keyset cursor, does one scan and a forecast, and
+  reserves and drops nothing.
 - **The orphan reconciler** (media-service, end of every sweep, `POST /api/media/internal/reclaim-orphans`
   for a manual run): objects with no index entry, or tombstoned and still present. Allowlist: UUID-shaped
   key, older than the grace (twice the upload-session TTL, 24 h by default). Only a SETTLED `tombstone`
-  is deleted. An object with no index entry is never deleted: it is registered as an unclassified entry
+  is deleted. An object with no index entry is never deleted: it is registered as a plain unclassified entry
   (so the normal rules and the classification pass see it) with its retention clock starting at the
-  re-registration; a plaintext public image (recognised by its file signature) also gets its public flag
-  and type back, so it keeps being served. Each delete is re-judged in the index
+  re-registration. A file signature never makes an object public: only a promotion (which refuses a
+  form file) or the classification from a row that cites it does. Each delete is re-judged in the index
   section right before it. At most 500 a run. Dry-run unless `MEDIA_ORPHAN_RECLAIM_APPLY=1`; the manual
   route refuses `apply:true` while the switch is off. Each run logs one report line; each delete a warn.
 - **Classification, measured first**: `POST /api/internal/media/classify-unclassified` with

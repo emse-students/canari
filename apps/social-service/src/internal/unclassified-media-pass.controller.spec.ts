@@ -41,35 +41,14 @@ describe('POST internal/media/queue-delete', () => {
   });
 });
 
-describe('POST internal/media/claim-references', () => {
-  it('takes the per-id lock then un-queues, inside one transaction', async () => {
-    const tx = { query: jest.fn().mockResolvedValue([]) };
-    const db = { transaction: jest.fn(async (w: (t: typeof tx) => unknown) => w(tx)) };
-    const controller = new UnclassifiedMediaPassController(
-      { run: jest.fn() } as never,
-      db as never
-    );
-    const out = await controller.claimReferences({ mediaIds: [A, 'junk'] }, 'queue-secret');
-    expect(out).toEqual({ claimed: 1 });
-    expect(db.transaction).toHaveBeenCalledTimes(1);
-    expect(tx.query.mock.calls[0][0]).toContain('pg_advisory_xact_lock');
-    expect(tx.query.mock.calls[1][0]).toContain('DELETE FROM media_delete_outbox');
-  });
-
-  it('refuses a wrong secret and a missing or oversized list, touching nothing', async () => {
-    const db = { transaction: jest.fn() };
-    const controller = new UnclassifiedMediaPassController(
-      { run: jest.fn() } as never,
-      db as never
-    );
-    await expect(controller.claimReferences({ mediaIds: [A] }, 'nope')).rejects.toBeDefined();
-    await expect(
-      controller.claimReferences({ mediaIds: [] }, 'queue-secret')
-    ).rejects.toBeInstanceOf(BadRequestException);
-    await expect(
-      controller.claimReferences({ mediaIds: Array.from({ length: 51 }, () => A) }, 'queue-secret')
-    ).rejects.toBeInstanceOf(BadRequestException);
-    expect(db.transaction).not.toHaveBeenCalled();
+describe('the cross-service claim route is gone', () => {
+  it('no controller method can un-queue an owed delete on a peer service request', () => {
+    // A claim that dropped the outbox row BEFORE the peer's own ownership check let any member
+    // cancel someone else's owed delete (vault rows included). Citations never touch the queue now:
+    // the drain drops a row itself once its scan sees the committed citation.
+    const methods = Object.getOwnPropertyNames(UnclassifiedMediaPassController.prototype);
+    expect(methods).not.toContain('claimReferences');
+    expect(methods.sort()).toEqual(['classify', 'constructor', 'queueDelete']);
   });
 });
 

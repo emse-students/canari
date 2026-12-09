@@ -12,36 +12,10 @@ const headers = () => ({
 });
 
 /**
- * Tells social-service's delete queue that `mediaId` is about to be cited by a group, BEFORE the
- * ownership check and the write: it takes the per-id lock the queue's drain takes (so a delete in
- * progress on that id finishes first) and un-queues the id. The caller then asks
- * {@link uploadedByCaller}, which finds a deleted object gone, and writes only if it still exists.
- * An answer that is not an answer is the 503 the client retries - a picture is never stored on a
- * claim that was not made.
- */
-export async function claimAvatarReference(mediaId: string): Promise<void> {
-  logger.log(`[GROUP_AVATAR] claiming ${mediaId} against the delete queue`);
-  try {
-    const res = await fetch(socialUrl('internal/media/claim-references'), {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({ mediaIds: [mediaId] }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok) throw new Error(`social-service answered ${res.status}`);
-  } catch (err) {
-    logger.error(
-      `[GROUP_AVATAR] ${mediaId} could not be claimed against the delete queue, the change is refused: ${
-        err instanceof Error ? err.message : String(err)
-      }`
-    );
-    throw new ServiceUnavailableException('The image could not be checked, try again');
-  }
-}
-
-/**
  * Did `userId` upload the public image `mediaId`? Asked of media-service before a group stores the
- * id, so a group only ever names a picture its member put there. An answer that is not an answer
+ * id, so a group only ever names a picture its member put there. THE ASK IS ALSO A CITATION:
+ * media-service clears any delete reservation on the id when it answers, which is why the caller
+ * asks it a second time AFTER the write (this service holds no lock the delete queue shares). An answer that is not an answer
  * (media-service down, a 5xx, a malformed body) is the 503 the client retries - never a guess.
  */
 export async function uploadedByCaller(userId: string, mediaId: string): Promise<boolean> {

@@ -139,17 +139,20 @@ describe('MediaService.reclaimOrphans', () => {
     expect(items[id(1)].purgedAt).toBeUndefined();
   });
 
-  it('apply gives a plaintext public image its public flag back, so it keeps being served', async () => {
+  it('apply NEVER makes a re-registered image public: a signature proves a format, not a class', async () => {
+    // A form file is a plaintext image that is private; its bytes look exactly like a public one.
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
     const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 ')]);
-    const { service, items } = serviceWith({}, [obj(1, OLD, 42)], { [id(1)]: webp });
-    await service.reclaimOrphans(true, NOW);
-    expect(items[id(1)]).toMatchObject({
-      publicAsset: true,
-      contentType: 'image/webp',
-      lastAccessAt: NOW,
+    const { service, items } = serviceWith({}, [obj(1, OLD, 42), obj(2, OLD, 42)], {
+      [id(1)]: jpeg,
+      [id(2)]: webp,
     });
-    // The uploader is unknown: nothing claims it, so an ownership check refuses the id.
-    expect(items[id(1)].publicUploadedBy).toBeUndefined();
+    await service.reclaimOrphans(true, NOW);
+    for (const n of [1, 2]) {
+      expect(items[id(n)].publicAsset).toBeUndefined();
+      expect(items[id(n)].contentType).toBeUndefined();
+      expect(items[id(n)].publicUploadedBy).toBeUndefined();
+    }
   });
 
   it('apply deletes a settled tombstone and never a live or owed one', async () => {

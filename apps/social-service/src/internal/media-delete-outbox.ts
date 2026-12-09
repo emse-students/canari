@@ -3,6 +3,7 @@ import { HttpService } from '@nestjs/axios';
 import { Cron } from '@nestjs/schedule';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { firstValueFrom } from 'rxjs';
 import { mediaUrl } from './service-urls';
 import { describeHttpError } from '../common/http-error-log';
@@ -30,14 +31,23 @@ import {
  *     entry can never take a live object. The media-service side is an allowlist too (public assets,
  *     and vault documents only when the row says `vault`). A scan that could not read a table
  *     decides NOTHING: the rows wait, the failed table is named in the log and in the report.
- *  4. THE DELETES RUN IN CHUNKS, each in ONE transaction that first takes a per-id advisory lock
- *     (`pg_advisory_xact_lock`, ids in sorted order) for every id of the chunk, re-reads that the
- *     row is still queued, re-scans the references for the whole chunk IN THAT TRANSACTION (one scan
- *     per chunk, not per id), and only then calls media-service. EVERY WRITER that stores a
- *     client-named media id takes the same lock and un-queues the id first
- *     ({@link claimMediaReferences}), so the database serialises the two sides: a writer either
- *     commits before the re-scan (the scan sees the citation, the object is kept) or waits for the
- *     delete and then finds the object gone (its ownership check fails). Nothing is a clock.
+ *  4. THE DELETE PROTOCOL, ONE ORDERING POINT. media-service's index section is the single place
+ *     where "reserved", "cited" and "deleted" are ordered (`docs/wiki/services/media-service.md`,
+ *     "The delete reservation"). Per chunk of {@link OUTBOX_CHUNK} ids the drain
+ *       a. takes every id's advisory lock in ONE sorted batch ({@link lockMediaReferences}), inside
+ *          a short transaction, and keeps only ids still queued;
+ *       b. RESERVES the ids in media-service under a fresh token (one call, the reservation lives in
+ *          the index section);
+ *       c. re-scans the references for the chunk IN THE SAME TRANSACTION. A cited id gets its row
+ *          dropped and its reservation released; the transaction ends (no HTTP delete ever runs
+ *          inside it);
+ *       d. then deletes the still-uncited ids WITH the token. media-service refuses a token whose
+ *          reservation a citation cleared, and writes its tombstone before the bytes go. So a delete
+ *          that completes late, after this process gave up on it, can only be one nobody cited since
+ *          the scan; and a citation arriving after the reserve either waits for the lock (writers
+ *          here) or clears the reservation (a writer that holds no lock: it cites after it writes).
+ *     Nothing is a clock, and a writer is never able to cancel an owed delete: it only cites, and
+ *     the drain itself drops the row once the scan sees the committed citation.
  *  5. THE DRAIN IS GATED by `MEDIA_DELETE_OUTBOX_APPLY=1` (owner's go-ahead, flipped after the dev
  *     reading). Off, it still queues and reports what it WOULD do (counts, and the scan time per
  *     table) and touches no row.
@@ -59,8 +69,8 @@ import {
 export const OUTBOX_BATCH = 200;
 
 /**
- * Ids one delete transaction holds the locks of: a writer storing an id waits at most for one chunk
- * of HTTP calls, and the references are re-scanned once per chunk.
+ * Ids one check transaction holds the locks of: a writer storing an id waits at most for one
+ * reservation call and one scan, and the references are re-scanned once per chunk.
  */
 export const OUTBOX_CHUNK = 10;
 
@@ -68,6 +78,8 @@ export const OUTBOX_CHUNK = 10;
 export const RECLAIM_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const PAGE = 500;
+/** Bound on every call to media-service from the drain: a hung call must not hold a chunk for ever. */
+const MEDIA_HTTP_TIMEOUT_MS = 20_000;
 const internalHeaders = () => ({ 'x-internal-secret': process.env.INTERNAL_SECRET ?? '' });
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -125,20 +137,36 @@ interface QueuedRow {
 /** The advisory-lock key of one media id: the SAME key the drain and every reference writer take. */
 export const mediaRefLockKey = (mediaId: string): string => `media-ref:${mediaId.toLowerCase()}`;
 
+/** Managers (one per transaction) that already took their media-ref locks. */
+const lockedManagers = new WeakSet<object>();
+
 /**
- * THE WRITER'S HALF OF THE LOCK PROTOCOL. A writer about to store a client-named media id in a row
- * calls this INSIDE its transaction, BEFORE it checks the object still exists and BEFORE it writes:
- * it takes the per-id advisory lock (waiting for a drain that is deleting that very id), then drops
- * the id's outbox row, because the id is being cited again. Locks are taken in sorted order so two
- * writers can never deadlock. The lock ends with the writer's transaction, i.e. after its row is
- * committed, which is what the drain's in-transaction re-scan reads. Throws on a database failure
- * (the caller's transaction then rolls back: a write is never stored on an unverified id).
+ * THE LOCK HALF OF THE PROTOCOL, shared by the drain and by every writer that stores a client-named
+ * media id in a row here. Call it INSIDE the transaction, BEFORE the citation call to media-service
+ * and BEFORE the write: it takes the per-id advisory lock (waiting for a drain that is checking that
+ * very id), ids in SORTED order. The lock ends with the transaction, i.e. after the row is committed,
+ * which is what the drain's in-transaction re-scan reads.
+ *
+ * IT DROPS NOTHING. A writer never un-queues an owed delete: the row goes when the drain's scan sees
+ * the committed citation, or stays if the writer's transaction is refused and rolled back. (A claim
+ * that dropped the row let any caller cancel someone else's owed delete.)
+ *
+ * ONE CALL PER TRANSACTION, with every id the transaction will cite: two calls in one transaction
+ * could take their locks in opposite orders against another transaction and deadlock, so a second
+ * call on the same manager THROWS. Throws on a database failure too (the caller's transaction rolls
+ * back: a write is never stored on an unverified id).
  */
-export async function claimMediaReferences(
+export async function lockMediaReferences(
   manager: Pick<EntityManager, 'query'>,
   logger: Pick<Logger, 'log' | 'debug'>,
   mediaIds: ReadonlyArray<string | null | undefined>
 ): Promise<string[]> {
+  if (lockedManagers.has(manager)) {
+    throw new Error(
+      'media-ref locks were already taken in this transaction: take them in ONE sorted batch'
+    );
+  }
+  lockedManagers.add(manager);
   const ids = [
     ...new Set(
       mediaIds
@@ -147,18 +175,11 @@ export async function claimMediaReferences(
     ),
   ].sort();
   if (ids.length === 0) return ids;
-  logger.debug(`[MEDIA_OUTBOX] claiming ${ids.length} id(s) before they are cited`);
+  logger.debug(`[MEDIA_OUTBOX] locking ${ids.length} id(s) before they are cited`);
   for (const id of ids) {
     await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
       mediaRefLockKey(id),
     ]);
-  }
-  const dropped = (await manager.query(
-    `DELETE FROM media_delete_outbox WHERE "mediaId" = ANY($1::uuid[]) RETURNING "mediaId"`,
-    [ids]
-  )) as unknown[];
-  if (Array.isArray(dropped) && dropped.length > 0) {
-    logger.log(`[MEDIA_OUTBOX] ${dropped.length} queued id(s) are cited again - un-queued`);
   }
   return ids;
 }
@@ -193,6 +214,17 @@ export function summariseScan(report: ScanReport): DrainSummary['scan'] {
     totalMs: report.tables.reduce((sum, t) => sum + t.ms, 0),
     slowest: slowest ? `${slowest.table} (${slowest.ms} ms)` : null,
     failed: report.tables.filter((t) => t.failed !== undefined).map((t) => t.table),
+  };
+}
+
+/** Adds one chunk's scan facts to the drain's running ones (the slowest table is kept). */
+function mergeScans(total: DrainSummary['scan'], next: DrainSummary['scan']): DrainSummary['scan'] {
+  const ms = (label: string | null): number => Number(/\((\d+) ms\)/.exec(label ?? '')?.[1] ?? -1);
+  return {
+    tables: Math.max(total.tables, next.tables),
+    totalMs: total.totalMs + next.totalMs,
+    slowest: ms(next.slowest) > ms(total.slowest) ? next.slowest : total.slowest,
+    failed: [...new Set([...total.failed, ...next.failed])],
   };
 }
 
@@ -288,155 +320,258 @@ export class MediaDeleteOutbox {
     if (rows.length === 0) return summary;
     this.logger.log(`[MEDIA_OUTBOX] drain (${apply ? 'APPLY' : 'dry-run'}): ${rows.length} row(s)`);
 
-    // A reference scan that cannot complete DECIDES NOTHING: "cited by nothing" is never a guess.
-    const ids = rows.map((r) => r.mediaId.toLowerCase());
-    const report: ScanReport = { tables: [] };
-    const cited = await this.references.findReferences(ids, report);
-    summary.scan = summariseScan(report);
-    if (!scanComplete(report)) {
-      summary.undecided = rows.length;
-      this.logger.error(
-        `[MEDIA_OUTBOX] the reference scan could not read ${summary.scan.failed.join(', ')}: ${rows.length} row(s) wait, nothing is deleted`
-      );
+    if (!apply) {
+      // The forecast: one scan, nothing is reserved, deleted or dropped.
+      const ids = rows.map((r) => r.mediaId.toLowerCase());
+      const report: ScanReport = { tables: [] };
+      const cited = await this.references.findReferences(ids, report);
+      summary.scan = summariseScan(report);
+      if (!scanComplete(report)) {
+        summary.undecided = rows.length;
+        this.logger.error(
+          `[MEDIA_OUTBOX] the reference scan could not read ${summary.scan.failed.join(', ')}: ${rows.length} row(s) wait, nothing is deleted`
+        );
+      } else {
+        await this.references.addAvatarReferences(ids, cited);
+        for (const id of ids) {
+          if ((cited.get(id)?.size ?? 0) > 0) {
+            summary.keptCited += 1;
+            this.logger.warn(
+              `[MEDIA_OUTBOX] ${id} is cited by ${[...(cited.get(id) ?? [])].join(', ')} - kept (dry-run: row kept)`
+            );
+          } else {
+            summary.wouldDelete += 1;
+          }
+        }
+      }
       this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
       return summary;
     }
-    await this.references.addAvatarReferences(ids, cited);
-
-    const toDelete: QueuedRow[] = [];
-    for (const row of rows) {
-      const id = row.mediaId.toLowerCase();
-      if ((cited.get(id)?.size ?? 0) > 0) {
-        summary.keptCited += 1;
-        this.logger.warn(
-          `[MEDIA_OUTBOX] ${id} (${row.reason}) is cited again by ${[...(cited.get(id) ?? [])].join(', ')} - kept${apply ? ', row dropped' : ' (dry-run: row kept)'}`
-        );
-        if (apply) await this.dropRow(id);
-        continue;
-      }
-      if (!apply) {
-        summary.wouldDelete += 1;
-        continue;
-      }
-      toDelete.push(row);
-    }
-    for (let i = 0; i < toDelete.length; i += OUTBOX_CHUNK) {
-      await this.deleteChunk(toDelete.slice(i, i + OUTBOX_CHUNK), summary);
+    for (let i = 0; i < rows.length; i += OUTBOX_CHUNK) {
+      await this.deleteChunk(rows.slice(i, i + OUTBOX_CHUNK), summary);
     }
     this.logger.log(`[MEDIA_OUTBOX] drain done: ${JSON.stringify(summary)}`);
     return summary;
   }
 
   /**
-   * One chunk of deletes, in ONE transaction: take every id's advisory lock (sorted), keep only the
-   * ids still queued (a writer may have un-queued one: it is being cited), re-scan the references
-   * for the whole chunk INSIDE the transaction with one scan, then call media-service per id. The
-   * locks are held through the calls, so a writer citing one of these ids waits and then finds the
-   * object gone. A failure keeps the row (attempts + 1, stored error); it never rolls the
-   * bookkeeping of the other ids back.
+   * One chunk, in the order of the protocol (file header, point 4): [transaction: lock, still
+   * queued, RESERVE, re-scan, drop the cited rows and release their reservations] then [outside any
+   * transaction: DELETE with the token, settle each row]. A failure keeps the row (attempts + 1,
+   * stored error); a reservation lost to a citation leaves the row for the next drain's scan.
    */
   private async deleteChunk(chunk: QueuedRow[], summary: DrainSummary): Promise<void> {
-    const sorted = [...chunk].sort((a, b) =>
-      a.mediaId.toLowerCase() < b.mediaId.toLowerCase() ? -1 : 1
-    );
+    const token = randomUUID();
+    const toDelete: QueuedRow[] = [];
     await this.db.transaction(async (tx) => {
-      for (const row of sorted) {
-        await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-          mediaRefLockKey(row.mediaId),
-        ]);
-      }
+      const sorted = await lockMediaReferences(
+        tx,
+        this.logger,
+        chunk.map((r) => r.mediaId)
+      );
       const stillQueued = new Set(
         (
           (await tx.query(
             `SELECT "mediaId" FROM media_delete_outbox WHERE "mediaId" = ANY($1::uuid[])`,
-            [sorted.map((r) => r.mediaId.toLowerCase())]
+            [sorted]
           )) as Array<{ mediaId: string }>
         ).map((r) => r.mediaId.toLowerCase())
       );
-      const live = sorted.filter((r) => {
-        const queued = stillQueued.has(r.mediaId.toLowerCase());
-        if (!queued) {
-          summary.keptCited += 1;
-          this.logger.warn(
-            `[MEDIA_OUTBOX] ${r.mediaId} (${r.reason}) was un-queued by a writer citing it before the delete - kept`
-          );
-        }
-        return queued;
-      });
+      const live = chunk.filter((r) => stillQueued.has(r.mediaId.toLowerCase()));
       if (live.length === 0) return;
-      const ids = live.map((r) => r.mediaId.toLowerCase());
+
+      // RESERVE first: from here a citation that holds no lock clears the reservation.
+      const reserved = await this.reserve(tx, live, token, summary);
+      if (reserved.length === 0) return;
+      const ids = reserved.map((r) => r.mediaId.toLowerCase());
       const report: ScanReport = { tables: [] };
       const cited = await this.references.findReferences(ids, report, tx);
+      summary.scan = mergeScans(summary.scan, summariseScan(report));
       if (!scanComplete(report)) {
-        summary.undecided += live.length;
+        summary.undecided += reserved.length;
         this.logger.error(
-          `[MEDIA_OUTBOX] the last check of ${live.length} id(s) could not read ${report.tables
+          `[MEDIA_OUTBOX] the last check of ${reserved.length} id(s) could not read ${report.tables
             .filter((t) => t.failed !== undefined)
             .map((t) => t.table)
             .join(', ')} - kept, the rows wait`
         );
+        await this.release(reserved, token);
         return;
       }
       await this.references.addAvatarReferences(ids, cited);
-      for (const row of live) {
-        await this.deleteLocked(tx, row, cited, summary);
+      const citedRows: QueuedRow[] = [];
+      for (const row of reserved) {
+        const id = row.mediaId.toLowerCase();
+        if ((cited.get(id)?.size ?? 0) > 0) {
+          summary.keptCited += 1;
+          citedRows.push(row);
+          this.logger.warn(
+            `[MEDIA_OUTBOX] ${id} (${row.reason}) is cited by ${[...(cited.get(id) ?? [])].join(', ')} - kept, row dropped`
+          );
+          await tx.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [id]);
+        } else {
+          toDelete.push(row);
+        }
       }
+      await this.release(citedRows, token);
     });
+    for (const vault of [false, true]) {
+      const group = toDelete.filter((r) => r.vault === vault);
+      if (group.length > 0) await this.deleteReserved(group, vault, token, summary);
+    }
   }
 
-  /** One delete under the chunk's locks, once the in-transaction re-scan said whether it is cited. */
-  private async deleteLocked(
+  /**
+   * Reserves the chunk in media-service (one call per vault flag). Settles what needs no delete: an
+   * id media-service already ended (row dropped), one it will not touch (row dropped), a failed call
+   * (attempts + 1). Returns the rows that are reserved and still to be checked.
+   */
+  private async reserve(
     tx: Pick<EntityManager, 'query'>,
-    row: QueuedRow,
-    cited: Map<string, Set<string>>,
+    rows: QueuedRow[],
+    token: string,
+    summary: DrainSummary
+  ): Promise<QueuedRow[]> {
+    const reserved: QueuedRow[] = [];
+    for (const vault of [false, true]) {
+      const group = rows.filter((r) => r.vault === vault);
+      if (group.length === 0) continue;
+      const ids = group.map((r) => r.mediaId.toLowerCase());
+      try {
+        const { data } = await firstValueFrom(
+          this.http.post<{ reserved?: string[]; gone?: string[]; refused?: string[] }>(
+            mediaUrl('media/internal/public-asset-reservation'),
+            { action: 'reserve', mediaIds: ids, includeVault: vault, token },
+            { headers: internalHeaders(), timeout: MEDIA_HTTP_TIMEOUT_MS }
+          )
+        );
+        const gone = new Set(data?.gone ?? []);
+        const refused = new Set(data?.refused ?? []);
+        const got = new Set(data?.reserved ?? []);
+        for (const row of group) {
+          const id = row.mediaId.toLowerCase();
+          if (got.has(id)) {
+            reserved.push(row);
+          } else if (gone.has(id)) {
+            summary.deleted += 1;
+            this.logger.log(
+              `[MEDIA_OUTBOX] ${id} (${row.reason}) is already deleted - row dropped`
+            );
+            await tx.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [id]);
+          } else if (refused.has(id)) {
+            summary.refused += 1;
+            this.logger.warn(
+              `[MEDIA_OUTBOX] ${id} (${row.reason}) refused by media-service (no entry, or not an image or vault document) - row dropped`
+            );
+            await tx.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [id]);
+          } else {
+            await this.recordFailure(tx, row, summary, 'the reservation answer did not name it');
+          }
+        }
+      } catch (err) {
+        for (const row of group) {
+          await this.recordFailure(tx, row, summary, describeHttpError(err));
+        }
+      }
+    }
+    return reserved;
+  }
+
+  /** Drops this chunk's reservations on ids found cited (best effort: a stale one can never delete). */
+  private async release(rows: QueuedRow[], token: string): Promise<void> {
+    for (const vault of [false, true]) {
+      const ids = rows.filter((r) => r.vault === vault).map((r) => r.mediaId.toLowerCase());
+      if (ids.length === 0) continue;
+      try {
+        await firstValueFrom(
+          this.http.post(
+            mediaUrl('media/internal/public-asset-reservation'),
+            { action: 'release', mediaIds: ids, token },
+            { headers: internalHeaders(), timeout: MEDIA_HTTP_TIMEOUT_MS }
+          )
+        );
+      } catch (err) {
+        this.logger.warn(
+          `[MEDIA_OUTBOX] releasing ${ids.length} reservation(s) failed (harmless, the token is never reused): ${describeHttpError(err)}`
+        );
+      }
+    }
+  }
+
+  /**
+   * The delete itself, OUTSIDE any transaction, under the reservation token. media-service decides
+   * in its own section: a reservation a citation cleared answers `reservationLost` (the row stays,
+   * the next drain's scan decides); the tombstone is written before the bytes go, so a call that
+   * completes after a timeout here can only be a delete nobody cited since the scan, and the next
+   * drain finds the id `gone`.
+   */
+  private async deleteReserved(
+    rows: QueuedRow[],
+    vault: boolean,
+    token: string,
     summary: DrainSummary
   ): Promise<void> {
-    const id = row.mediaId.toLowerCase();
-    if ((cited.get(id)?.size ?? 0) > 0) {
-      summary.keptCited += 1;
-      this.logger.warn(
-        `[MEDIA_OUTBOX] ${id} (${row.reason}) was cited between the scan and the delete by ${[...(cited.get(id) ?? [])].join(', ')} - kept, row dropped`
-      );
-      await tx.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [id]);
-      return;
-    }
+    const ids = rows.map((r) => r.mediaId.toLowerCase());
     try {
       const { data } = await firstValueFrom(
-        this.http.post<{ deleted?: string[]; refused?: string[] }>(
+        this.http.post<{ deleted?: string[]; refused?: string[]; reservationLost?: string[] }>(
           mediaUrl('media/internal/public-asset-delete'),
-          { mediaIds: [id], includeVault: row.vault },
-          { headers: internalHeaders() }
+          { mediaIds: ids, includeVault: vault, token },
+          { headers: internalHeaders(), timeout: MEDIA_HTTP_TIMEOUT_MS }
         )
       );
-      if (data?.deleted?.includes(id)) {
-        summary.deleted += 1;
-        this.logger.log(
-          `[MEDIA_OUTBOX] ${id} deleted (${row.reason}, attempt ${row.attempts + 1})`
-        );
-      } else {
-        // No entry or not on the allowlist: media-service answers that it is not ours to delete.
-        summary.refused += 1;
-        this.logger.warn(
-          `[MEDIA_OUTBOX] ${id} (${row.reason}) refused by media-service (no entry, or not an image or vault document) - row dropped`
-        );
+      const deleted = new Set(data?.deleted ?? []);
+      const lost = new Set(data?.reservationLost ?? []);
+      const settled: string[] = [];
+      for (const row of rows) {
+        const id = row.mediaId.toLowerCase();
+        if (deleted.has(id)) {
+          summary.deleted += 1;
+          settled.push(id);
+          this.logger.log(
+            `[MEDIA_OUTBOX] ${id} deleted (${row.reason}, attempt ${row.attempts + 1})`
+          );
+        } else if (lost.has(id)) {
+          summary.keptCited += 1;
+          this.logger.warn(
+            `[MEDIA_OUTBOX] ${id} (${row.reason}) was cited after the check - the delete was refused, the row stays for the next scan`
+          );
+        } else {
+          summary.refused += 1;
+          settled.push(id);
+          this.logger.warn(
+            `[MEDIA_OUTBOX] ${id} (${row.reason}) refused by media-service (no entry, or not an image or vault document) - row dropped`
+          );
+        }
       }
-      await tx.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [id]);
+      if (settled.length > 0) {
+        await this.db.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = ANY($1::uuid[])`, [
+          settled,
+        ]);
+      }
     } catch (err) {
-      summary.failed += 1;
       const message = describeHttpError(err);
-      this.logger.warn(
-        `[MEDIA_OUTBOX] ${id} (${row.reason}) delete failed, attempt ${row.attempts + 1}, retried later: ${message}`
-      );
-      await tx.query(
-        `UPDATE media_delete_outbox SET attempts = attempts + 1, "lastError" = $2, "lastAttemptAt" = now()
-          WHERE "mediaId" = $1`,
-        [id, message.slice(0, 300)]
-      );
+      for (const row of rows) await this.recordFailure(this.db, row, summary, message);
     }
   }
 
-  private async dropRow(mediaId: string): Promise<void> {
-    await this.db.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [mediaId]);
+  /** A failed attempt: counted, logged, stored on the row (backoff reads it). */
+  private async recordFailure(
+    runner: Pick<EntityManager, 'query'>,
+    row: QueuedRow,
+    summary: DrainSummary,
+    message: string
+  ): Promise<void> {
+    const id = row.mediaId.toLowerCase();
+    summary.failed += 1;
+    this.logger.warn(
+      `[MEDIA_OUTBOX] ${id} (${row.reason}) delete failed, attempt ${row.attempts + 1}, retried later: ${message}`
+    );
+    await runner.query(
+      `UPDATE media_delete_outbox SET attempts = attempts + 1, "lastError" = $2, "lastAttemptAt" = now()
+        WHERE "mediaId" = $1`,
+      [id, message.slice(0, 300)]
+    );
   }
 
   /** Daily, at 03:27. Single-flight, never throws; dry-run unless `MEDIA_RECLAIM_APPLY=1`. */
