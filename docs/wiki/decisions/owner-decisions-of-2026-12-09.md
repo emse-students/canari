@@ -37,16 +37,6 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    visible. Always off in the background, and under the Bruitages setting.
 6. **Silent, kept so:** a followed live starting, a Minesweeper win, likes, new posts, followers, the
    agenda.
-7. **The search page is empty until one types, then shows only the member's own.** Before typing:
-   the member's last searches (up to 8, newest first, on the device only, per account, a cross each
-   and "Tout effacer"; recorded on submit or on opening a result, never sent to the server) and the
-   type shortcuts (FIVE chips: Tout, Personnes, Discussions, Associations, Evenements - the other kinds stay found by "Tout"; a tap scopes it). No trend, no popular or
-   suggested content. Principle 1 (a search is the member's own), principle 3 (attention is not for
-   sale). Same day, the page became one fixed layout (pinned header, one scroller down to the
-   keyboard) after a phone reading.
-
-Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
-
 7. **The `1.10.0` stable waits until everything in flight is ready**, the Menu and navigation redesign
    and the association settings reorganisation included, even if it slips one or two days.
 8. **The fix for a notification tap that opens the tab but not the conversation (app backgrounded)
@@ -62,3 +52,13 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     another session's. In [CLAUDE.md](../../../CLAUDE.md) and
     [durable-rules](../durable-rules.md#release-and-ci---cicd).
 11. **THE IN-APP "QUOI DE NEUF" IS AT MOST THREE ONE-LINE ITEMS** (owner: *"texte trop long, il faut mettre des limites, la c'est incomprehensible (plein de choses anecdotiques/techniques, pas de nouvelle fonctionnalite)"*). Each item is an icon and one sentence (60 characters at most, French and English), only what a member can SEE or DO that is new: no fix, nothing technical, no settings tweak. A version with no real novelty shows NO what's-new (`NO_NEWS_FOR` in `guides/index.ts` names it). `store/whats-new.txt` may be more detailed (visible fixes), and is no longer required to equal the in-app text; it stays short and plain. Mechanism: [guided-help](../frontend/guided-help.md#whats-new-in-1100). Principle 3 (attention is not for sale): a long notice is noise.
+
+12. **The search page is empty until one types, then shows only the member's own.** Before typing:
+   the member's last searches (up to 8, newest first, on the device only, per account, a cross each
+   and "Tout effacer"; recorded on submit or on opening a result, never sent to the server) and the
+   type shortcuts (FIVE chips: Tout, Personnes, Discussions, Associations, Evenements - the other kinds stay found by "Tout"; a tap scopes it). No trend, no popular or
+   suggested content. Principle 1 (a search is the member's own), principle 3 (attention is not for
+   sale). Same day, the page became one fixed layout (pinned header, one scroller down to the
+   keyboard) after a phone reading.
+
+Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
