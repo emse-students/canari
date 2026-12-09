@@ -1,6 +1,8 @@
 ## P3 - the iOS factory wipe leaves the App Group copies other than the names, the share and the seeds (2026-10-19)
 
-target: 1.9.2
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 **Re-read 2026-11-11: still true, and the list is longer.** On iOS, `wipe_native_app_data`
 (`storage.rs`) removes three things from the App Group (`wipe_app_group`): the names copy, the Share

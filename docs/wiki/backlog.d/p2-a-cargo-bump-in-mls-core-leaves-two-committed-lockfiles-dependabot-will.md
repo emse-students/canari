@@ -1,6 +1,8 @@
 ## P3 - `frontend/` holds three Cargo lockfiles that one `mls-core` bump must all move: one workspace
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
