@@ -121,7 +121,7 @@ describe('sealed names, slice C', () => {
 
       expect(groupRepo.save.mock.calls[0][0]).toMatchObject({ name: 'alice::bob', isGroup: false });
       expect(dm).toMatchObject({ name: 'alice::bob', isGroup: false });
-      expect(groupRepo.save.mock.calls[1][0].name).toBeUndefined();
+      expect((groupRepo.save.mock.calls[1][0] as { name?: string }).name).toBeUndefined();
       expect(group).toMatchObject({ name: '', isGroup: true });
     });
   });
