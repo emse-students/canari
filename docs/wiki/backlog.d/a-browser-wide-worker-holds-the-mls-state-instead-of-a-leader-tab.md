@@ -16,11 +16,11 @@ one worker per account, the owner locks kept origin-wide) and the gate of slice 
 the welcome recovered on events, the build name proved in the worker chunk) are built; the rest of
 slice 3 is five pull requests (approved plan, 2026-12-06): 1 the host interface with an in-page
 host and no behaviour change (built), 2 the worker hosts the real `WebMlsService` with the three
-page workers inline, 3 the socket and the persister move in, 4 the boot is wired (with the gate
+page workers inline (built, 2026-12-09, behind the switch; the service cannot yet RUN in a real worker, PR 3 and 4 own the rest), 3 the socket and the persister move in, 4 the boot is wired (with the gate
 review's three items), 5 the switch on for dev with the leader-tab deletion; then slices 4 and 5
 ([the slices](../frontend/mls-shared-worker.md#the-slices)). **PR 2 owes the port-side answer of
 [hand-off-hold-failure-stops-the-ratchet](hand-off-hold-failure-stops-the-ratchet.md)**: a hold the
-port rejects is a hold not taken, and the page stops its ratchet on it.
+port rejects is a hold not taken, and the page stops its ratchet on it (answered in PR 2, at the port host and again in the worker, tested).
 
 **What the spike settled** (Chrome 158, Firefox 161 and a WebKit build, measured with
 `tools/shared-worker-probe/`; sources for the rest are on the page):

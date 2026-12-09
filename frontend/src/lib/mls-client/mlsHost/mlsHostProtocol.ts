@@ -12,7 +12,7 @@
  * Bumped whenever a message below changes shape. Two builds never share a worker (its URL is
  * content-hashed per build), so a mismatch is a defect and is accused, never negotiated.
  */
-export const MLS_HOST_PROTOCOL = 2;
+export const MLS_HOST_PROTOCOL = 3;
 
 /** The prefix of the `SharedWorker` name, completed by the account key ({@link mlsHostWorkerName}). */
 const MLS_HOST_WORKER_NAME_PREFIX = 'canari-mls:';
@@ -104,7 +104,16 @@ export interface MlsHostSnapshot {
 export type MlsHostChange = { kind: 'phase'; phase: MlsHostPhase };
 
 /** The operations a tab may call. Grows with the slices. */
-export type MlsHostOp = 'describe';
+export type MlsHostOp = 'describe' | 'mls';
+
+/**
+ * The arguments of the `mls` op: one member of the host interface (`IMlsService`, enumerated by
+ * `MLS_HOST_MEMBERS`) and its arguments, which must survive structured clone.
+ */
+export interface MlsHostMlsCall {
+  member: string;
+  args: unknown[];
+}
 
 /**
  * Whether an op's meaning depends on what the tab showed. A view-bound op is refused `stale-view`
@@ -117,7 +126,27 @@ export const VIEW_BOUND_OPS: ReadonlySet<MlsHostOp> = new Set<MlsHostOp>();
  * call unanswered, and it MAY HAVE RUN (an `accepted` and the death proof travel on two channels
  * the browser does not order, so "never accepted" proves nothing) - never replayed blindly.
  */
-export type MlsHostRefusal = 'stale-view' | 'unknown-op' | 'worker-gone' | 'failed';
+export type MlsHostRefusal =
+  | 'stale-view'
+  | 'unknown-op'
+  | 'worker-gone'
+  | 'failed'
+  /** The worker does not own the state (yet, or any more): nothing was run. */
+  | 'not-owner'
+  /** The member or an argument cannot cross a port (a function, a lock held across a callback): nothing was run. */
+  | 'not-crossable'
+  /** A hand-off hold failed in the worker, so it runs no further member until the hold is released: nothing was run. */
+  | 'hold-failed'
+  /** The worker has no MLS service to run it on: nothing was run. */
+  | 'no-service';
+
+/**
+ * What a call answers. `errorName` is the thrown error's `name` when the member threw (`failed`):
+ * an error CLASS does not cross a port, so only its name and message do (wiki, "what crosses").
+ */
+export type MlsHostOutcome =
+  | { ok: true; value: unknown }
+  | { ok: false; refusal: MlsHostRefusal; detail: string; errorName?: string };
 
 export type TabToHost =
   | {
@@ -161,9 +190,7 @@ export type HostToTab =
       kind: 'result';
       id: number;
       version: number;
-      outcome:
-        | { ok: true; value: unknown }
-        | { ok: false; refusal: MlsHostRefusal; detail: string };
+      outcome: MlsHostOutcome;
     }
   | { protocol: number; kind: 'protocol-mismatch'; expected: number; got: number }
   /**

@@ -1,0 +1,188 @@
+/**
+ * THE `mls` OP OVER THE REAL CORE AND CONNECTION (slice 3, pull request 2): the worker serves the
+ * host interface only as the owner, answers every case, and the port host built on the connection
+ * stops the ratchet on a hold it was refused. Same lock model and in-memory ports as `mlsHost.test.ts`.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { IMlsService } from '$lib/mls-client/IMlsService';
+import {
+  FakeBroadcastChannel,
+  actAs,
+  fakeLockManager,
+  settle,
+} from '../tabLeaderDocuments.test-helper';
+import { MlsHostConnection } from './mlsHostConnection';
+import { MlsHostCore } from './mlsHostCore';
+import { createPortMlsHost, MlsHostHoldFailedError } from './mlsHostPort';
+import { createMlsHostServiceRunner } from './mlsHostService';
+import {
+  MLS_HOST_CHANNEL,
+  MLS_STATE_OWNER_LOCK,
+  MLS_STATE_SERVING_LOCK,
+  type HostChannel,
+  type HostPort,
+} from './mlsHostProtocol';
+
+const WORKER = 900;
+const TAB = 1;
+const OLD_TAB = 800;
+const ACCOUNT = 'account-1';
+
+const asEvent = (data: unknown) => ({ data }) as MessageEvent;
+
+function portPair(hostDoc: number, tabDoc: number) {
+  const ends: { host: HostPort | null; tab: HostPort | null } = { host: null, tab: null };
+  const make = (to: 'host' | 'tab', doc: number): HostPort => ({
+    onmessage: null,
+    postMessage(data: unknown) {
+      queueMicrotask(() => actAs(doc, () => ends[to]?.onmessage?.(asEvent(data))));
+    },
+  });
+  ends.tab = make('host', hostDoc);
+  ends.host = make('tab', tabDoc);
+  return { tabEnd: ends.tab, hostEnd: ends.host };
+}
+
+async function boot(service: Record<string, unknown> | null, opts: { blockOwner?: boolean } = {}) {
+  const browser = fakeLockManager();
+  if (opts.blockOwner) {
+    for (const name of [MLS_STATE_OWNER_LOCK, MLS_STATE_SERVING_LOCK]) {
+      void actAs(OLD_TAB, () => browser.locks.request(name, {}, () => new Promise(() => {})));
+    }
+    await settle();
+  }
+  const logs: string[] = [];
+  const create = vi.fn(async () => service as unknown as IMlsService);
+  const core = actAs(
+    WORKER,
+    () =>
+      new MlsHostCore({
+        locks: browser.locks,
+        log: (l) => logs.push(l),
+        workerId: 'w',
+        build: '1.9.1',
+        accountKey: ACCOUNT,
+        channel: new FakeBroadcastChannel(MLS_HOST_CHANNEL) as unknown as HostChannel,
+        readServedBuild: async () => null,
+        service: service
+          ? createMlsHostServiceRunner({ create, log: (l) => logs.push(l) })
+          : undefined,
+      })
+  );
+  void actAs(WORKER, () => core.start());
+  const { tabEnd, hostEnd } = portPair(WORKER, TAB);
+  actAs(WORKER, () => core.connect(hostEnd));
+  const connection = actAs(
+    TAB,
+    () =>
+      new MlsHostConnection({
+        port: tabEnd,
+        locks: browser.locks,
+        log: (l) => logs.push(l),
+        tabId: 'tab-1',
+        build: '1.9.1',
+        accountKey: ACCOUNT,
+        onWorkerGone: () => undefined,
+      })
+  );
+  void actAs(TAB, () => connection.open()).catch(() => undefined);
+  for (let i = 0; i < 5; i++) await settle();
+  return { browser, core, connection, create, logs };
+}
+
+afterEach(() => FakeBroadcastChannel.reset());
+
+describe('the mls op on the worker core', () => {
+  it('is refused not-owner while the worker waits for the locks, and builds nothing', async () => {
+    const { connection, create } = await boot(
+      { exportSecret: async () => 1 },
+      { blockOwner: true }
+    );
+    const out = await actAs(TAB, () =>
+      connection.call('mls', { member: 'exportSecret', args: [] })
+    );
+    expect(out).toMatchObject({ ok: false, refusal: 'not-owner' });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('serves a member once it owns the state, through the port', async () => {
+    const { connection, create } = await boot({ exportSecret: async (...a: unknown[]) => a });
+    const out = await actAs(TAB, () =>
+      connection.call('mls', { member: 'exportSecret', args: ['g', 3] })
+    );
+    expect(out).toEqual({ ok: true, value: ['g', 3] });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers no-service where the worker has no MLS service', async () => {
+    const { connection } = await boot(null);
+    const out = await actAs(TAB, () =>
+      connection.call('mls', { member: 'exportSecret', args: [] })
+    );
+    expect(out).toMatchObject({ ok: false, refusal: 'no-service' });
+  });
+
+  it('answers unknown-op to a malformed mls call, running nothing', async () => {
+    const { connection, create } = await boot({ exportSecret: async () => 1 });
+    const out = await actAs(TAB, () => connection.call('mls', { nothing: true }));
+    expect(out).toMatchObject({ ok: false, refusal: 'unknown-op' });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('answers failed, never silence, when the result cannot cross the port', async () => {
+    // A result that cannot be cloned makes the in-memory port's post throw like a real one.
+    const { connection, core } = await boot({ exportSecret: async () => ({ fn: () => 1 }) });
+    const real = (core as unknown as { post: (p: HostPort, m: unknown) => void }).post.bind(core);
+    (core as unknown as { post: unknown }).post = (
+      p: HostPort,
+      m: { kind?: string; outcome?: { value?: object } }
+    ) => {
+      if (m.kind === 'result' && m.outcome && 'value' in m.outcome) {
+        throw Object.assign(new Error('not cloneable'), { name: 'DataCloneError' });
+      }
+      real(p, m);
+    };
+    const out = await actAs(TAB, () =>
+      connection.call('mls', { member: 'exportSecret', args: [] })
+    );
+    expect(out).toMatchObject({ ok: false, refusal: 'failed', errorName: 'DataCloneError' });
+  });
+});
+
+describe('the port host over the real connection', () => {
+  it('runs no ratchet member before the reload once the worker refused the hold', async () => {
+    const ran: string[] = [];
+    const service = {
+      holdForHandOff: async () => {
+        throw new Error('park failed');
+      },
+      reloadStateFromDisk: async () => {
+        ran.push('reloadStateFromDisk');
+      },
+      sendMessage: async () => {
+        ran.push('sendMessage');
+      },
+      processIncomingMessage: async () => {
+        ran.push('processIncomingMessage');
+      },
+      addMember: async () => {
+        ran.push('addMember');
+      },
+    };
+    const { connection } = await boot(service);
+    const host = createPortMlsHost(
+      { call: (op, args) => actAs(TAB, () => connection.call(op, args)) },
+      () => undefined
+    ) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+
+    await expect(host.holdForHandOff()).rejects.toMatchObject({ refusal: 'failed' });
+    for (const member of ['sendMessage', 'processIncomingMessage', 'addMember']) {
+      await expect(host[member]()).rejects.toBeInstanceOf(MlsHostHoldFailedError);
+    }
+    expect(ran).toEqual([]);
+
+    await host.reloadStateFromDisk();
+    await host.sendMessage();
+    expect(ran).toEqual(['reloadStateFromDisk', 'sendMessage']);
+  });
+});
