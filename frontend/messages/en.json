@@ -7819,6 +7819,8 @@
   "mail_key_delete": "Delete",
   "mail_key_backspace": "Backspace",
   "mail_mark_all_read": "Mark all as read",
+  "chat_mark_all_read": "Mark all as read",
+  "chat_mark_all_read_failed": "Could not mark everything as read. Try again.",
   "mail_action_read": "Mark as read",
   "mail_action_unread": "Mark as unread",
   "mail_action_more": "More actions",

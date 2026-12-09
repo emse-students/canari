@@ -85,7 +85,7 @@
 </script>
 
 <li
-  class="group border-cn-border/60 relative overflow-hidden border-b"
+  class="group relative overflow-hidden"
   data-conversation-id={conversation.id}
   data-unread={unread ? '' : undefined}
 >
@@ -110,7 +110,7 @@
     </div>
   {/if}
   <div
-    class="relative flex items-start gap-3 px-4 py-2.5 {selected
+    class="relative flex h-18 items-center gap-3 px-3 {selected
       ? 'bg-accent/20'
       : active
         ? 'bg-cn-surface-alt'
@@ -131,54 +131,58 @@
       onmousedown={keepTextUnselected}
       data-mail-row-avatar
     >
-      {#if selected}
+      <!-- The photo stays; selecting fades it and draws a check over it (owner, 2026-12-09). -->
+      <span class="relative block">
+        <MailRowFaces
+          {faces}
+          seed={conversation.id}
+          class="transition-opacity {selected
+            ? 'opacity-50'
+            : selecting
+              ? 'opacity-60'
+              : 'md:group-hover:opacity-60'}"
+        />
         <span
-          class="bg-accent text-on-accent flex h-11 w-11 items-center justify-center rounded-full"
+          class="text-text-main pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity {selected
+            ? 'opacity-100'
+            : selecting
+              ? 'opacity-60'
+              : 'opacity-0 md:group-hover:opacity-60'}"
+          aria-hidden="true"
+          data-mail-row-check
         >
-          <Check size={22} strokeWidth={3} aria-hidden="true" />
+          <Check size={28} strokeWidth={3} />
         </span>
-      {:else}
-        <span class="relative block">
-          <MailRowFaces {faces} seed={conversation.id} />
-          <!-- Desktop: the circle that says "this selects" appears over the avatar on hover. -->
-          <span
-            class="border-cn-border bg-cn-surface absolute inset-0 hidden rounded-full border-2 md:group-hover:block"
-            aria-hidden="true"
-            data-mail-row-check
-          ></span>
-        </span>
-      {/if}
+      </span>
     </Button>
     <Button
       variant="bare"
-      class="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
+      class="flex min-w-0 flex-1 flex-col justify-center gap-0.5 text-left"
       onclick={press}
       onmousedown={keepTextUnselected}
       data-mail-row-open
     >
       <span class="flex items-baseline gap-2">
         <span
-          class="text-text-main min-w-0 flex-1 truncate text-base {unread
+          class="text-text-main min-w-0 flex-1 truncate text-sm {unread
             ? 'font-bold'
-            : 'font-normal'}">{senders}</span
+            : 'font-semibold'}">{senders}</span
         >
         <span class="shrink-0 text-xs {unread ? 'text-accent-text font-bold' : 'text-text-muted'}"
           >{mailListDate(conversation.date, now)}</span
         >
       </span>
+      <!-- LINE 2, AS A DISCUSSIONS ROW'S PREVIEW: the subject (main colour) then " · " and the
+           fragment (muted), ONE line with one ellipsis; the count digit stays after the subject. -->
       <span class="flex items-center gap-1.5">
-        <span
-          class="text-text-main min-w-0 flex-1 truncate text-sm {unread
-            ? 'font-bold'
-            : 'font-normal'}">{subject}</span
-        >
-        {#if conversation.messageCount > 1}
-          <span class="text-text-muted shrink-0 text-xs font-bold">{conversation.messageCount}</span
-          >
-        {/if}
-      </span>
-      <span class="flex items-center gap-1.5">
-        <span class="text-text-muted min-w-0 flex-1 truncate text-sm">{conversation.fragment}</span>
+        <span class="min-w-0 flex-1 truncate text-sm" data-mail-row-line2>
+          <span class="text-text-main {unread ? 'font-bold' : 'font-normal'}">{subject}</span
+          >{#if conversation.messageCount > 1}<span class="text-text-muted text-xs font-bold">
+              {conversation.messageCount}</span
+            >{/if}{#if conversation.fragment}<span class="text-text-muted"
+              >&nbsp;·&nbsp;{conversation.fragment}</span
+            >{/if}
+        </span>
         {#if conversation.flags.attachment}
           <Paperclip
             size={15}
@@ -192,7 +196,7 @@
     <!-- The star: always shown once flagged, else on hover or focus (desktop, as Gmail). -->
     <Button
       variant="bare"
-      class="mt-1 shrink-0 rounded-full p-1 {conversation.flags.flagged
+      class="shrink-0 rounded-full p-1 {conversation.flags.flagged
         ? ''
         : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:hidden'}"
       aria-label={conversation.flags.flagged ? m.mail_action_unflag() : m.mail_action_flag()}

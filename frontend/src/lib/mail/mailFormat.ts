@@ -97,11 +97,15 @@ export function rowParticipants(
  * The name a person is shown by next to others: the FIRST name, as an unnamed group of the chat
  * spells its members (same trim, `trimLabelName`): the display name's first word, else the
  * address's local part. A mail display name has no separate first-name column, so the first word
- * is the rule.
+ * is the rule, with one exception: "LAST, First" (a comma) gives the first word AFTER the comma.
+ * Trailing punctuation is stripped ("Anne-Marie Dupont" keeps its hyphen).
  */
 export function mailFirstName(address: MailAddress): string {
   const full = trimLabelName(displayNameOf(address));
-  return full.split(/\s+/)[0] || full;
+  const comma = full.indexOf(',');
+  const afterComma = comma >= 0 ? full.slice(comma + 1).trim() : '';
+  const word = (afterComma || full).split(/\s+/)[0].replace(/[,;.:]+$/u, '');
+  return word || full;
 }
 
 /**

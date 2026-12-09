@@ -10,6 +10,7 @@ import {
   mailListQuery,
   sendersLine,
   rowFaces,
+  mailFirstName,
   foldRecipients,
   initiallyExpanded,
 } from './mailFormat';
@@ -77,6 +78,16 @@ describe('senders', () => {
     expect(sendersLine([me, who('Anne'), who('Léa'), who('Marc')], SELF)).toBe(
       `Marc, Léa, Anne ${m.mail_senders_more({ count: 1 })}`
     );
+  });
+
+  it('a first name: the word after the comma of "LAST, First", else the first word', () => {
+    const named = (name: string): MailAddress => ({ address: 'x@example.test', name });
+    expect(mailFirstName(named('BONNY, Sandrine'))).toBe('Sandrine');
+    expect(mailFirstName(named('Anne-Marie Dupont'))).toBe('Anne-Marie');
+    expect(mailFirstName(named('Madonna'))).toBe('Madonna');
+    expect(
+      sendersLine([named('BONNY, Sandrine'), { ...named('MARC, Luc'), address: 'l@e.t' }], SELF)
+    ).toBe('Luc, Sandrine');
   });
 
   it('each person once, whatever the case of the address', () => {

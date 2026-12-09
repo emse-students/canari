@@ -1,19 +1,11 @@
 <script lang="ts">
   /**
    * THE ACTIONS ON A SELECTION OR ON THE OPEN CONVERSATION (mockups "Sélection multiple", "Lecture
-   * d'un fil"): archive, trash, read or unread, and "Plus d'actions" (move, flag, spam) in a sheet.
+   * d'un fil"): archive, trash and "Plus d'actions" (move, flag, spam) in a sheet; a thread also has the
+   * read toggle, a selection keeps it, and select all, in the sheet (`mailSelectionMenu`).
    * The bar only names what was pressed; the screen applies it in ONE call for every id.
    */
-  import {
-    Archive,
-    ArrowLeft,
-    Ellipsis,
-    ListChecks,
-    Mail,
-    MailOpen,
-    Trash2,
-    X,
-  } from '@lucide/svelte';
+  import { Archive, ArrowLeft, Ellipsis, Mail, MailOpen, Trash2, X } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailUiAction } from '$lib/mail/mailView';
@@ -24,11 +16,7 @@
     mode: 'selection' | 'thread';
     /** How many conversations are selected (selection mode). */
     count?: number;
-    /** Selection mode: every conversation listed is selected, so the control unselects them all. */
-    allSelected?: boolean;
-    /** Selection mode: "Tout selectionner" / "Tout deselectionner" (the screen toggles). */
-    onToggleAll?: () => void;
-    /** Whether any of them is unread: the read toggle marks read, otherwise unread. */
+    /** Thread mode: whether it is unread, so the read toggle marks read, otherwise unread. */
     anyUnread: boolean;
     /** The folder listed is the archive folder: no archive action. */
     canArchive: boolean;
@@ -47,8 +35,6 @@
   let {
     mode,
     count = 0,
-    allSelected = false,
-    onToggleAll,
     anyUnread,
     canArchive,
     showBack = true,
@@ -80,24 +66,15 @@
     </Button>
   {/if}
   {#if mode === 'selection'}
-    <span class="text-text-main flex-1 px-2 text-base font-extrabold" aria-live="polite">
+    <span
+      class="text-text-main min-w-0 flex-1 truncate px-2 text-base font-extrabold whitespace-nowrap"
+      aria-live="polite"
+      data-mail-selection-count
+    >
       {m.mail_selection_count({ count })}
     </span>
   {:else if !inline}
     <span class="flex-1"></span>
-  {/if}
-  {#if mode === 'selection' && onToggleAll}
-    <Button
-      variant="ghost"
-      icon
-      aria-label={allSelected ? m.mail_unselect_all() : m.mail_select_all()}
-      title={allSelected ? m.mail_unselect_all() : m.mail_select_all()}
-      aria-pressed={allSelected}
-      onclick={onToggleAll}
-      data-mail-select-all
-    >
-      <ListChecks size={22} />
-    </Button>
   {/if}
   {#if canArchive}
     <Button
@@ -118,19 +95,26 @@
   >
     <Trash2 size={22} />
   </Button>
-  {#if anyUnread}
-    <Button variant="ghost" icon aria-label={m.mail_action_read()} onclick={() => onAction('read')}>
-      <MailOpen size={22} />
-    </Button>
-  {:else}
-    <Button
-      variant="ghost"
-      icon
-      aria-label={m.mail_action_unread()}
-      onclick={() => onAction('unread')}
-    >
-      <Mail size={22} />
-    </Button>
+  {#if mode === 'thread'}
+    {#if anyUnread}
+      <Button
+        variant="ghost"
+        icon
+        aria-label={m.mail_action_read()}
+        onclick={() => onAction('read')}
+      >
+        <MailOpen size={22} />
+      </Button>
+    {:else}
+      <Button
+        variant="ghost"
+        icon
+        aria-label={m.mail_action_unread()}
+        onclick={() => onAction('unread')}
+      >
+        <Mail size={22} />
+      </Button>
+    {/if}
   {/if}
   <Button variant="ghost" icon aria-label={m.mail_action_more()} onclick={onMore}>
     <Ellipsis size={22} />
