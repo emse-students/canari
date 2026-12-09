@@ -49,15 +49,16 @@ ceiling is ONE constant, `WAF_BODY_LEAF_LIMIT`, in that file.
 - Two controls in the spec prove the walk finds bodies at all and that it measures a hand-built DTO, so
   a guard that silently measures nothing fails.
 
-**Found by the first run.** `SetPosterEntriesDto` (500 entries of three fields, 1500 leaves) is fixed: it
-is capped at `POSTER_ENTRIES_MAX = 330` (990 leaves). The carte editor writes in batches of the same number (`posterEntryBatches.ts`, pinned equal by `poster.dto.spec.ts`), so a larger map is several requests, not a 400. `CreateSpaceDto` (up to 1930: 200 availability
+**Found by the first run.** `SetPosterEntriesDto` (500 entries of three fields, 1500 leaves) is baselined as an `over`
+entry with reason "shaped by #4674": that change chunks the poster writes on the client under a body budget guard, and the
+poster DTO is its to shape. `CreateSpaceDto` (up to 1930: 200 availability
 lines plus 50 questions) is baselined as a real debt; the fix is moving the hours onto the availability
 `PUT`. The unbounded and untyped bodies are baselined too and burned down by the backlog entry
 [waf-body-ceiling-debts](../backlog.d/waf-body-ceiling-debts.md).
 
 **When you add a body DTO**: bound every array (`@ArrayMaxSize`), count the leaves of one element, and
 keep the product at or under 1000. A body that must be larger than that is split in the client, or
-carried as one compact string like the minesweeper log.
+carried as one compact string like the minesweeper `packedMoves`.
 
 ## The Rust services (audit of 2026-12-09)
 
