@@ -24,8 +24,23 @@ describe('railVisibleCount', () => {
   });
 
   it('draws everything while nothing is measured', () => {
-    expect(railVisibleCount({ total: 5, available: 0, itemHeight: 48, gap: 6 })).toBe(5);
+    expect(railVisibleCount({ total: 5, available: null, itemHeight: 48, gap: 6 })).toBe(5);
     expect(railVisibleCount({ total: 5, available: 100, itemHeight: 0, gap: 6 })).toBe(5);
     expect(railVisibleCount({ total: 0, available: 100, itemHeight: 48, gap: 6 })).toBe(0);
+  });
+});
+
+describe('railVisibleCount with no room', () => {
+  it('draws nothing but More when the measured room is 0', () => {
+    expect(railVisibleCount({ ...base, total: 6, available: 0 })).toBe(0);
+  });
+
+  it('draws nothing but More when the room is less than one button', () => {
+    expect(railVisibleCount({ ...base, total: 6, available: 30 })).toBe(0);
+    expect(railVisibleCount({ ...base, total: 1, available: 30 })).toBe(0);
+  });
+
+  it('keeps drawing everything until a first measure exists (null)', () => {
+    expect(railVisibleCount({ ...base, total: 6, available: null })).toBe(6);
   });
 });

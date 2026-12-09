@@ -23,6 +23,7 @@
   const pathname = $derived(page.url.pathname);
   const activePlaceId = $derived(resolveActivePlaceId(pathname));
 
+  const SETTINGS_KEY = 'settings';
   let isExpanded = $state(false);
   let isHovering = false; // Tracks whether the cursor is physically over the sidebar.
   let expandTimer: ReturnType<typeof setTimeout>;
@@ -42,6 +43,9 @@
   function handleMouseLeave() {
     isHovering = false;
     clearTimeout(expandTimer);
+    // The "Plus" menu is portalled out of the rail: moving onto it leaves the rail, which must
+    // stay open under it until the menu closes (`closeMore` then folds it).
+    if (moreMenu.open) return;
     isExpanded = false;
   }
 
@@ -59,14 +63,18 @@
   watchMailTab();
   const sidebarPlaces = $derived(shownPlaces(APP_PLACES, { mail: mailTabVisible() }));
 
-  // OVERFLOW (owner, 2026-12-09): the places that do not fit the rail's height go into a "More"
-  // menu, in the same order. The room is measured by a ResizeObserver on the list (no timer), the
-  // item height from a rendered button, so zoom and window height are both honoured.
+  // OVERFLOW (owner, 2026-12-09): the entries that do not fit the rail's height go into a "Plus"
+  // menu, in the same order. The entries are the places and, when signed in, Settings as the LAST
+  // one: it stays pinned at the bottom while everything fits and is the first pushed into "Plus"
+  // otherwise, so every destination stays reachable. The room is measured by a ResizeObserver on
+  // the list (no timer), the item height from a rendered button, so zoom and window height are
+  // both honoured. `null` = not measured yet, which is not the same as no room (0).
   let navEl = $state<HTMLElement | null>(null);
-  let availableHeight = $state(0);
+  let availableHeight = $state<number | null>(null);
   let itemHeight = $state(0);
   let gap = $state(0);
   const moreMenu = new OverflowMenuState();
+  const settingsActive = $derived(pathname.startsWith('/settings'));
 
   function measure() {
     if (!navEl) return;
@@ -74,13 +82,12 @@
     const room =
       navEl.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
     gap = parseFloat(cs.rowGap) || 0;
-    const item = navEl.querySelector<HTMLElement>('[data-app-place], [data-nav-more]');
-    // Kept when no button is drawn (zero places visible): the last measure stays true.
+    const item = navEl.querySelector<HTMLElement>(
+      '[data-app-place], [data-nav-settings], [data-nav-more]'
+    );
+    // Kept when no button is drawn (zero entries visible): the last measure stays true.
     if (item && item.offsetHeight > 0) itemHeight = item.offsetHeight;
-    if (room !== availableHeight) {
-      Log.d('AppSidebar', `rail room ${availableHeight} -> ${room}`);
-      availableHeight = room;
-    }
+    availableHeight = room;
   }
 
   $effect(() => {
@@ -92,37 +99,62 @@
     return () => ro.disconnect();
   });
 
+  const entryCount = $derived(sidebarPlaces.length + (globalSession.isLoggedIn ? 1 : 0));
   const visibleCount = $derived(
-    railVisibleCount({
-      total: sidebarPlaces.length,
-      available: availableHeight,
-      itemHeight,
-      gap,
-    })
+    railVisibleCount({ total: entryCount, available: availableHeight, itemHeight, gap })
   );
+  // Logged only when the count changes: a derived does not re-run its readers for an equal value.
+  $effect(() => {
+    Log.d('AppSidebar', `rail draws ${visibleCount} of ${entryCount} entries`);
+  });
   const railPlaces = $derived(sidebarPlaces.slice(0, visibleCount));
   const morePlaces = $derived(sidebarPlaces.slice(visibleCount));
-  const moreActive = $derived(morePlaces.some((p) => p.id === activePlaceId));
+  const settingsShown = $derived(globalSession.isLoggedIn && visibleCount >= entryCount);
+  const settingsInMore = $derived(globalSession.isLoggedIn && !settingsShown);
+  const moreVisible = $derived(visibleCount < entryCount);
+  // Visual only: the Plus button is a menu trigger, not a page, so it is never aria-current.
+  const moreActive = $derived(
+    morePlaces.some((p) => p.id === activePlaceId) || (settingsInMore && settingsActive)
+  );
   const moreSections = $derived<MenuListSection[]>([
     {
-      items: morePlaces.map((p) => ({
-        key: p.id,
-        label: p.label(),
-        Icon: PLACE_ICONS[p.icon],
-        selected: p.id === activePlaceId,
-      })),
+      items: [
+        ...morePlaces.map((p) => ({
+          key: p.id,
+          label: p.label(),
+          Icon: PLACE_ICONS[p.icon],
+          selected: p.id === activePlaceId,
+        })),
+        ...(settingsInMore
+          ? [
+              {
+                key: SETTINGS_KEY,
+                label: m.settings_page_title(),
+                Icon: SlidersHorizontal,
+                selected: settingsActive,
+              },
+            ]
+          : []),
+      ],
     },
   ]);
 
+  /** Closes the "Plus" menu; the rail folds back unless the pointer is over it. */
+  function closeMore(refocus = false) {
+    moreMenu.close(refocus);
+    if (!isHovering) isExpanded = false;
+  }
+
   function selectMore(key: string) {
     const place = morePlaces.find((p) => p.id === key);
+    const href = key === SETTINGS_KEY && settingsInMore ? '/settings' : place?.href;
     Log.d('AppSidebar', `more menu -> ${key}`);
-    moreMenu.close();
-    if (!place) {
-      Log.w('AppSidebar', `more menu: unknown place ${key}`);
+    closeMore();
+    if (!href) {
+      Log.w('AppSidebar', `more menu: unknown entry ${key}`);
       return;
     }
-    void gotoAppPath(place.href);
+    void gotoAppPath(href);
   }
 </script>
 
@@ -281,15 +313,14 @@
     {/each}
 
     <!-- Always drawn when something overflowed: the places that do not fit, in the same order. -->
-    {#if morePlaces.length > 0}
+    {#if moreVisible}
       <span bind:this={moreMenu.anchor} class="flex w-full shrink-0">
         <Button
           variant="bare"
           data-nav-more
           title={isExpanded ? undefined : m.nav_more_label()}
-          aria-haspopup="true"
           aria-expanded={moreMenu.open}
-          aria-current={moreActive ? 'true' : undefined}
+          data-active={moreActive ? 'true' : undefined}
           onclick={() => moreMenu.toggle()}
           class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
  {moreActive
@@ -319,19 +350,17 @@
         </Button>
       </span>
     {/if}
-  </nav>
 
-  <!-- Settings, pinned at the bottom (desktop entry point to /settings). -->
-  {#if globalSession.isLoggedIn}
-    {@const settingsActive = pathname.startsWith('/settings')}
-    <div class="border-t border-black/5 p-3 dark:border-white/10">
+    <!-- Settings: the LAST entry of the measured list, pinned at the bottom while it fits, the first one pushed into "Plus" otherwise (owner, 2026-12-09: every destination stays reachable). -->
+    {#if settingsShown}
       <a
         href="/settings"
+        data-nav-settings
         use:preloadRouteOnView={'/settings'}
         title={isExpanded ? undefined : m.settings_page_title()}
         aria-current={settingsActive ? 'page' : undefined}
-        class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
- {settingsActive
+        class="group relative mt-auto flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
+   {settingsActive
           ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
           : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"
       >
@@ -349,7 +378,7 @@
 
         <span
           class="min-w-0 flex-1 overflow-hidden
- {isExpanded
+   {isExpanded
             ? 'translate-x-0 opacity-100 [transition:color_200ms_ease-out,opacity_300ms_ease-out_75ms,transform_300ms_ease-out_75ms]'
             : '-translate-x-4 opacity-0 [transition:color_200ms_ease-out,opacity_300ms_ease-out,transform_300ms_ease-out]'}"
         >
@@ -363,8 +392,8 @@
           </span>
         </span>
       </a>
-    </div>
-  {/if}
+    {/if}
+  </nav>
 </aside>
 
 <FloatingSurface
@@ -373,7 +402,7 @@
   anchor={moreMenu.anchor}
   label={m.nav_more_menu_label()}
   popoverWidth="content"
-  onClose={(refocus) => moreMenu.close(refocus)}
+  onClose={closeMore}
 >
   <MenuList sections={moreSections} label={m.nav_more_menu_label()} onSelect={selectMore} />
 </FloatingSurface>

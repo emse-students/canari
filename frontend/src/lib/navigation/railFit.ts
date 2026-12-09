@@ -10,8 +10,8 @@
 interface RailFitInput {
   /** How many places the rail would draw. */
   total: number;
-  /** The room the list has, in px (its content box). */
-  available: number;
+  /** The room the list has, in px (its content box); `null` until the first measure. 0 is a measured "no room". */
+  available: number | null;
   /** The measured height of one place button; the "More" button is drawn at the same height. */
   itemHeight: number;
   /** The measured gap between two buttons. */
@@ -25,8 +25,8 @@ interface RailFitInput {
  */
 export function railVisibleCount({ total, available, itemHeight, gap }: RailFitInput): number {
   if (total <= 0) return 0;
-  // Not measured yet (or a collapsed layout): draw everything rather than hide on a guess.
-  if (!(itemHeight > 0) || !(available > 0)) return total;
+  // Not measured yet: draw everything rather than hide on a guess. A measured 0 is NOT this case.
+  if (available === null || !(itemHeight > 0)) return total;
   const all = total * itemHeight + (total - 1) * gap;
   if (all <= available) return total;
   // n places and the "More" button: (n + 1) buttons and n gaps.

@@ -23,7 +23,8 @@ vi.mock('$lib/mail/mailClient.svelte', () => ({
   mailTabVisible: () => false,
   watchMailTab: () => {},
 }));
-vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ globalSession: { isLoggedIn: false } }));
+const session = vi.hoisted(() => ({ isLoggedIn: false }));
+vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ globalSession: session }));
 vi.mock('$lib/actions/preloadRouteOnView', () => ({ preloadRouteOnView: () => ({}) }));
 vi.mock('$lib/guidance/guideAnchors.svelte', () => ({ guideAnchor: () => ({}) }));
 
@@ -37,6 +38,7 @@ const APP_PLACES = shownPlaces(ALL_PLACES, { mail: false });
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
   room.px = 2000;
+  session.isLoggedIn = false;
   route.page.url = new URL('http://localhost/posts');
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
@@ -93,6 +95,7 @@ describe('AppSidebar overflow', () => {
     expect(railIds(c)).toEqual(APP_PLACES.slice(0, 3).map((p) => p.href));
     const more = c.querySelector<HTMLButtonElement>('[data-nav-more]')!;
     expect(more).not.toBeNull();
+    expect(more.getAttribute('data-active')).toBeNull();
     expect(more.getAttribute('aria-current')).toBeNull();
     more.click();
     flushSync();
@@ -107,7 +110,8 @@ describe('AppSidebar overflow', () => {
     room.px = 192;
     route.page.url = new URL(`http://localhost${APP_PLACES[5].href}`);
     const c = await draw();
-    expect(c.querySelector('[data-nav-more]')!.getAttribute('aria-current')).toBe('true');
+    expect(c.querySelector('[data-nav-more]')!.getAttribute('data-active')).toBe('true');
+    expect(c.querySelector('[data-nav-more]')!.getAttribute('aria-current')).toBeNull();
   });
 
   it('re-fits when the room changes (zoom or resize)', async () => {
@@ -130,10 +134,72 @@ describe('AppSidebar overflow', () => {
     expect(go.gotoAppPath).toHaveBeenCalledWith(APP_PLACES[3].href);
   });
 
-  it('has no scroll container', async () => {
+  it('draws zero places and Plus when there is no room', async () => {
+    room.px = 0;
     const c = await draw();
-    const html = c.innerHTML;
-    expect(html).not.toMatch(/overflow-y-(auto|scroll)/);
-    expect(html).not.toMatch(/(^|[\s"])overflow-(auto|scroll)/);
+    expect(railIds(c)).toEqual([]);
+    expect(c.querySelector('[data-nav-more]')).not.toBeNull();
+  });
+
+  it('pins Settings at the bottom while everything fits', async () => {
+    session.isLoggedIn = true;
+    const c = await draw();
+    expect(c.querySelector('[data-nav-settings]')).not.toBeNull();
+    expect(c.querySelector('[data-nav-more]')).toBeNull();
+  });
+
+  it('pushes Settings into Plus first, with the last place that Plus displaces', async () => {
+    session.isLoggedIn = true;
+    // One button too many: Plus takes a slot, so the last place goes with Settings.
+    room.px = APP_PLACES.length * 48;
+    const c = await draw();
+    expect(c.querySelector('[data-nav-settings]')).toBeNull();
+    expect(railIds(c)).toEqual(APP_PLACES.slice(0, -1).map((p) => p.href));
+    c.querySelector<HTMLButtonElement>('[data-nav-more]')!.click();
+    flushSync();
+    await tick();
+    const keys = [...document.body.querySelectorAll('[data-menu-item]')].map((e) =>
+      e.getAttribute('data-menu-item')
+    );
+    expect(keys).toEqual([APP_PLACES[APP_PLACES.length - 1].id, 'settings']);
+  });
+
+  it('lists the overflowed places then Settings, in order, and opens /settings', async () => {
+    session.isLoggedIn = true;
+    room.px = 192;
+    const c = await draw();
+    c.querySelector<HTMLButtonElement>('[data-nav-more]')!.click();
+    flushSync();
+    await tick();
+    const keys = [...document.body.querySelectorAll('[data-menu-item]')].map((e) =>
+      e.getAttribute('data-menu-item')
+    );
+    expect(keys).toEqual([...APP_PLACES.slice(3).map((p) => p.id), 'settings']);
+    document.body.querySelector<HTMLButtonElement>('[data-menu-item="settings"]')!.click();
+    expect(go.gotoAppPath).toHaveBeenCalledWith('/settings');
+  });
+
+  it('shows the active state on Plus when /settings is inside it', async () => {
+    session.isLoggedIn = true;
+    room.px = APP_PLACES.length * 48;
+    route.page.url = new URL('http://localhost/settings');
+    const c = await draw();
+    expect(c.querySelector('[data-nav-more]')!.getAttribute('data-active')).toBe('true');
+  });
+
+  it('has no scroll container', async () => {
+    session.isLoggedIn = true;
+    room.px = 192;
+    const c = await draw();
+    const scrolling = (root: ParentNode) =>
+      [...root.querySelectorAll('*')].filter((e) =>
+        [...e.classList].some((k) => /^overflow(-y)?-(auto|scroll)$/.test(k))
+      );
+    // The detector itself catches one, so an empty result means something.
+    const probe = document.createElement('div');
+    probe.innerHTML = '<p class="overflow-y-auto"></p>';
+    expect(scrolling(probe)).toHaveLength(1);
+    expect(scrolling(c)).toEqual([]);
+    expect(c.querySelector('nav')!.classList.contains('overflow-hidden')).toBe(true);
   });
 });
