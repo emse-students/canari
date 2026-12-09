@@ -1,6 +1,6 @@
 ## Reading owed - a video is compressed on the device to 720p and leaves without its metadata (owner, 2026-11-29; principle 1)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
