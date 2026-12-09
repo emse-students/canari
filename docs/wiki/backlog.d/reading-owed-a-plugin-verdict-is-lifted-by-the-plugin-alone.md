@@ -1,6 +1,6 @@
 ## Reading owed - a verdict the plugin earned is lifted by the plugin alone, and a salon of the history flap is counted once
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

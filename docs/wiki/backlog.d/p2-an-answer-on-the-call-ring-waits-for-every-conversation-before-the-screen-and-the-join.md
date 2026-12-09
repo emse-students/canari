@@ -1,6 +1,6 @@
 ## P2 - Reading owed - An answer on the call ring waited for every conversation's catch-up before the screen and the join (2026-11-28)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
