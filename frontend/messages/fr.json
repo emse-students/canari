@@ -8057,5 +8057,6 @@
   "avatar_choice_saved_auto": "Photo de MiGallery rétablie",
   "avatar_choice_save_error": "Impossible d'enregistrer votre choix. Réessayez.",
   "settings_push_permission_hint": "Notifications désactivées sur cet appareil.",
-  "settings_push_permission_button": "Activer"
+  "settings_push_permission_button": "Activer",
+  "offline_saved_copy_notice": "Copie enregistrée sur cet appareil : le serveur est injoignable."
 }
