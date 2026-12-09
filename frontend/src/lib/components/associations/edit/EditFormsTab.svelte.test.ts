@@ -13,7 +13,7 @@ import { flushMacrotask } from '../../../../test/flush';
 const state = vi.hoisted(() => ({ forms: [] as unknown[] }));
 
 vi.mock('$app/state', () => ({
-  page: { url: new URL('https://canari.test/associations/club/edit/formulaires'), state: {} },
+  page: { url: new URL('https://canari.test/associations/club/edit/forms'), state: {} },
 }));
 vi.mock('$lib/associations/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/associations/api')>()),

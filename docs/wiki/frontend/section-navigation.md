@@ -201,3 +201,23 @@ gere"), Administration, Documents and Compte keep their rows and probe gating: t
 ROWS because they carry an organisation's name and role, which a tile cannot hold. Tested in
 `bottomNavNames.test.ts` (desktop set and order, mobile set unchanged), `dashboardSections.test.ts` and
 `routes/dashboard/page.svelte.test.ts`. Owed: a look at the web rail and at the phone tab bar and Menu grid.
+
+## The settings hub in five groups (owner, 2026-12-09)
+
+`lib/associations/editSections.ts` is the ONE registry of the association, list and institution settings (`/associations/<slug>/edit/[[section]]`, `/lists/<slug>/edit/[[section]]`). `EDIT_GROUPS` gives five headed groups in order - identity [profile], people [members, membership], money [shop, sales, collection], activities [forms, bookings, partnerships, collaborations], vault [documents] - and `EDIT_BOTTOM_SECTIONS` the separate `archive` zone (12 section keys). `editHubLayout(rights, kind)` drops what the reader or the kind cannot open, heading included; `buildEditHub` (`editSectionView.ts`) dresses it for `EditSectionHub.svelte`, shared by both routes.
+
+| Old key | Now | Gate (unchanged) |
+| --- | --- | --- |
+| payments | `shop` (boutique) + `collection` (Lydia block) | products / payout account |
+| achats | `sales` | products |
+| cotisations | `membership` | members or products |
+| delegation | `collection` (delegation block) | products |
+| formulaires | `forms` | forms |
+| reservations | `bookings` | bookings |
+| republications | `collaborations` | proposals |
+| audience | `profile` (audience block) | audience (platform admin or BDE super-admin) |
+| danger | `archive` | archive |
+
+`payments` redirects to `shop` in the loader, which cannot know the rights. The page's refusal guard asks `refusedSectionTarget` (the ONE place): a reader without the shop right but with the payout right (payout-only member) is moved on to `collection`, anyone else to the hub. `page.collectionWiring.svelte.test.ts` (association and list routes) pins the `showLydia` / `showDelegation` props and that move.
+
+Blocks (`EditBlock`: audience, lydia, delegation) carry the per-kind availability (`kindHasBlock`) and the right (`mayOpenEditBlock`) inside a section: a list has no Lydia block, an institution no delegation and no money group. `resolveEditSection` maps every old key (`LEGACY_EDIT_SECTIONS`), and both `+page.ts` loaders redirect it, `?section=` included. Known limit: the redirect is static (no rights at load), so an old `payments` link goes to `shop`; a reader with only the payout right lands on the hub and finds Encaissement there. Notification targets (`notificationTarget.ts`) point at the new keys. Tested in `editSections.test.ts`, `editSectionsGroups.test.ts` (old gate versus new block over every flag subset, tier and kind) and `page.load.test.ts`. Owed: a web look as an association admin, a list, an institution and a member holding one right.

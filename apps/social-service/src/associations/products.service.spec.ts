@@ -278,7 +278,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
     };
     const associationsService = {
       uploadPublicImage: jest.fn(() => Promise.resolve('media1')),
-      deleteMediaBestEffort: jest.fn(() => Promise.resolve()),
+      releaseMedia: jest.fn(() => Promise.resolve()),
       revertLydiaReadinessAfterRefusal: jest.fn(() => Promise.resolve()),
       noteLydiaRequestIssued: jest.fn(() => Promise.resolve()),
       // No bridge in these tests: a routing change is never a switch back (the 409 stands).
@@ -4133,9 +4133,9 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       expect(associationsService.uploadPublicImage).toHaveBeenCalledWith(file, 'Bearer token');
       expect(result.iconMediaId).toBe('new-media');
       expect(result.iconUrl).toContain('/api/media/public/new-media');
-      expect(associationsService.deleteMediaBestEffort).toHaveBeenCalledWith(
+      expect(associationsService.releaseMedia).toHaveBeenCalledWith(
         'old-media',
-        'Bearer token'
+        expect.any(String)
       );
     });
 
@@ -4170,13 +4170,13 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       const { service, productRepo, associationsService } = makeService();
       productRepo.findOne.mockResolvedValue(product({ iconMediaId: 'old-media' }));
 
-      const result = await service.clearProductIcon('asso1', 'prod1', 'Bearer token');
+      const result = await service.clearProductIcon('asso1', 'prod1');
 
       expect(result.iconMediaId).toBeNull();
       expect(result.iconUrl).toBeNull();
-      expect(associationsService.deleteMediaBestEffort).toHaveBeenCalledWith(
+      expect(associationsService.releaseMedia).toHaveBeenCalledWith(
         'old-media',
-        'Bearer token'
+        expect.any(String)
       );
     });
   });
