@@ -240,6 +240,32 @@ describe('a channel sound is never built from a numeric resource id (2026-12-09)
     expect(offenders).toEqual([]);
   });
 
+  it('res/raw/keep.xml keeps every raw name ChannelSound.kt declares (the release shrinker cannot see a by-name use)', () => {
+    const keep = readFileSync(resolve(ANDROID_MAIN, 'res/raw/keep.xml'), 'utf8');
+    const pattern = /tools:keep="@raw\/([^"]+)"/.exec(keep)?.[1] ?? '';
+    const matches = (name: string): boolean =>
+      pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern;
+    const names = [
+      ...readFileSync(resolve(javaDir, 'sound/ChannelSound.kt'), 'utf8').matchAll(
+        /const val RAW_\w+ = "([^"]+)"/g
+      ),
+    ].map((m) => m[1]);
+    expect(names.length).toBe(4);
+    for (const name of names) {
+      expect(matches(name), `${name} must match tools:keep="@raw/${pattern}"`).toBe(true);
+      expect(existsSync(resolve(ANDROID_MAIN, `res/raw/${name}.wav`))).toBe(true);
+    }
+  });
+
+  it('a channel that carries the user vibration choice never re-sets the pattern after apply', () => {
+    const app = readFileSync(resolve(javaDir, 'CanariApplication.kt'), 'utf8');
+    const after = app.split('ChannelSoundAndroid.apply(').slice(1);
+    for (const chunk of after) {
+      const body = chunk.slice(0, chunk.indexOf('\n                    )'));
+      expect(body.split('\n').slice(1).join('\n')).not.toContain('vibrationPattern =');
+    }
+  });
+
   it('the by-name form is raw/<name>, and the mail channel gets the house trill', () => {
     expect(channelSoundKt).toContain('"android.resource://$packageName/raw/$rawName"');
     const bridgeKt = readFileSync(

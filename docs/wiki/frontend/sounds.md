@@ -89,7 +89,7 @@ the listening prototype the user chose from, and live in ONE file,
   AFTER the new exist. What the user set is carried: importance if they changed it (`hasUserSetImportance`),
   vibration, lock-screen, badge, and the sound ONLY when it is the user's (None, or a sound of their own);
   our own resource URI (stale numeric) and the system default are NOT a choice (`ChannelSound.carry`),
-  so they become the house sound. The "override Do Not Disturb" grant cannot be carried, so the existing
+  so they become the house sound. **A user who picked the system default sound on an old channel therefore gets the house trill:** Android reports a channel left on the default as the `content://settings/system/` URI, the very value it substitutes when our frozen numeric id stops resolving, so the two cannot be told apart. **`res/raw/keep.xml` (`tools:keep="@raw/canari_*"`) keeps the wavs in the release APK:** the sounds are named by string only and the shrinker would otherwise drop them; `notificationChannels.test.ts` asserts the pattern covers every raw name `ChannelSound.kt` declares, and `android.yml` asserts the built APK holds at least four wavs. The "override Do Not Disturb" grant cannot be carried, so the existing
   one-time re-grant ask covers the calls channel again. **At startup, once per process,
   `ChannelSoundAndroid.auditOnce` reads each channel's stored sound and WARNS `[CHANNEL_SOUND]` when it
   is a stale own id or the system default, or the raw name does not resolve** - it never re-creates
