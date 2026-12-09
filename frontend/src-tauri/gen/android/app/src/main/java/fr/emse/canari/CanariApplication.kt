@@ -617,7 +617,6 @@ class CanariApplication : Application() {
                         vibrationPattern = IncomingRing.VIBRATION_PATTERN
                         // None stays None, the user's own sound stays; otherwise Canari's ring, by name.
                         ChannelSoundAndroid.apply(this, context, oldCalls?.channel, ChannelSound.RAW_RING, ringAttrs)
-                        vibrationPattern = IncomingRing.VIBRATION_PATTERN
                         setBypassDnd(true)
                     }
                 )
