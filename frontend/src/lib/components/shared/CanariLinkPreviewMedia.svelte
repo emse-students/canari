@@ -1,14 +1,31 @@
 <script lang="ts">
   import type { CanariLinkPreview } from '$lib/utils/canariLinkPreview';
+  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import { getInitials } from '$lib/utils/avatar';
+  import { Log } from '$lib/utils/Log';
+  import { m } from '$lib/paraglide/messages';
 
   interface Props {
     /** The in-app target's metadata; null draws the Canari logo (a form, a plain route). */
-    preview: Pick<CanariLinkPreview, 'imageUrl'> | null;
+    preview: Pick<CanariLinkPreview, 'imageUrl' | 'placeholder'> | null;
     /** Draws the pulsing placeholder: the metadata has not arrived. */
     loading?: boolean;
   }
 
   let { preview, loading = false }: Props = $props();
+
+  let loadFailedUrl = $state<string | null>(null);
+  const showImage = $derived(!!preview?.imageUrl && preview.imageUrl !== loadFailedUrl);
+
+  /** A thumbnail that does not load is never silent: log the kind of URL, then draw the placeholder. */
+  function onImageError(): void {
+    const url = preview?.imageUrl ?? '';
+    Log.d(
+      'LINK_PREVIEW',
+      `thumbnail failed to load (${url.startsWith('/') ? 'relative' : 'absolute'} url, ${preview?.placeholder ? 'placeholder' : 'logo'} fallback)`
+    );
+    loadFailedUrl = url;
+  }
 </script>
 
 <!--
@@ -29,12 +46,21 @@
 <!-- The CONTENT of the tile only: the box (size, corner, border) is `AttachmentCard`'s. -->
 {#if loading}
   <div class="absolute inset-0 animate-pulse bg-black/15 dark:bg-white/10" aria-hidden="true"></div>
-{:else if preview?.imageUrl}
+{:else if showImage && preview?.imageUrl}
   <img
     src={preview.imageUrl}
     alt=""
     class="absolute inset-0 h-full w-full object-cover"
     loading="lazy"
+    onerror={onImageError}
+  />
+{:else if preview?.placeholder}
+  <AvatarPlaceholder
+    seed={preview.placeholder.seed}
+    initials={preview.placeholder.name ? getInitials(preview.placeholder.name) : ''}
+    class="absolute inset-0"
+    title={preview.placeholder.name}
+    ariaLabel={m.link_label_community()}
   />
 {:else}
   <div
