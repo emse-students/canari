@@ -21,6 +21,12 @@ import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { packMoves, unpackMoves } from './movePacking';
 import {
+  KS_MIN_MOVES,
+  KS_MIN_REFERENCE_GAPS,
+  KS_MIN_REFERENCE_PLAYERS,
+  KS_REFERENCE_GAPS_MAX,
+  KS_REFUSAL_DISTANCE,
+  KS_REFUSAL_UNDER_MS,
   PROFILE_MIN_MOVES,
   gameFeatures,
   gapsOf,
@@ -53,6 +59,7 @@ import {
 import { journalModerationAct } from '../moderation/moderation-journal';
 import {
   REJECTION_WINDOW_MS,
+  REVIEW_TOP_RANKS,
   REPEATED_REJECTIONS,
   reviewReasons,
   type ReviewReason,
@@ -464,6 +471,10 @@ export class MinesweeperService {
     }
 
     const durationMs = dto.claimedDurationMs;
+    if (await this.rhythmFarFromEveryoneElse(userId, dto.moves, durationMs)) {
+      await this.rejectChallenge(challenge, userId);
+      throw new BadRequestException('Solve verification failed: implausible');
+    }
     const gapMs = serverDurationMs - durationMs;
     const witnessed = witnessedStart(challenge.playedAt ?? null, now, durationMs);
     if (now.getTime() > challenge.expiresAt.getTime()) {
@@ -604,6 +615,55 @@ export class MinesweeperService {
     }
     this.logger.warn(`minesweeper replay read from the pre-204 jsonb log score=${replay.scoreId}`);
     return replay.moves ?? [];
+  }
+
+  /**
+   * Whether the rhythm of a win is too far from every OTHER player's to be a hand (`KS_REFUSAL_DISTANCE`), for a win
+   * under four minutes or one that takes a place of the top ten, the only ones a cheater is after. The reference is
+   * the pooled gaps of the other players' stored replays, banned players left out; silent when it is too thin to
+   * mean anything. Logs the refusal with the numbers a moderator needs to weigh it.
+   */
+  private async rhythmFarFromEveryoneElse(
+    userId: string,
+    moves: ReadonlyArray<TimedMove>,
+    durationMs: number
+  ): Promise<boolean> {
+    if (moves.length < KS_MIN_MOVES) return false;
+    const inScope =
+      durationMs < KS_REFUSAL_UNDER_MS ||
+      (await this.rankForDurationMs(durationMs)) <= REVIEW_TOP_RANKS;
+    if (!inScope) return false;
+    const rows: Array<{
+      userId: string;
+      packedMoves: string | null;
+      moves: TimedMove[] | null;
+    }> = await this.scores.query(
+      `SELECT s."userId" AS "userId", r."packedMoves" AS "packedMoves", r.moves AS moves
+       FROM minesweeper_replays r JOIN minesweeper_scores s ON s.id = r."scoreId"
+       WHERE s."userId" <> $1
+         AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")`,
+      [userId]
+    );
+    const players = new Set<string>();
+    const reference: number[] = [];
+    for (const r of rows) {
+      const other = r.packedMoves ? unpackMoves(r.packedMoves) : r.moves;
+      if (!other) continue;
+      players.add(r.userId);
+      for (const g of gapsOf(other)) reference.push(g);
+    }
+    if (players.size < KS_MIN_REFERENCE_PLAYERS || reference.length < KS_MIN_REFERENCE_GAPS) {
+      this.logger.debug(
+        `minesweeper rhythm distance skipped user=${userId}: reference too thin players=${players.size} gaps=${reference.length}`
+      );
+      return false;
+    }
+    const distance = ksDistance(gapsOf(moves), thinned(reference, KS_REFERENCE_GAPS_MAX));
+    if (distance === null || distance <= KS_REFUSAL_DISTANCE) return false;
+    this.logger.warn(
+      `minesweeper reject impossible_rhythm_distance user=${userId} moves=${moves.length} duration=${durationMs} ks=${distance.toFixed(3)} reference_players=${players.size} reference_gaps=${reference.length}`
+    );
+    return true;
   }
 
   /**

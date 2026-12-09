@@ -983,6 +983,17 @@ gaps of a game are not independent and each player has a signature (96% of hones
 verdict: a forger who draws delays from a human distribution passes, and a very regular player can stand out. What it does
 not show yet: the order in which the cells were chosen (the nearest-first share), which needs the engine's replay.
 
+**The refusal on the rhythm's distance** (`rhythmFarFromEveryoneElse`, `KS_REFUSAL_*` in `minesweeper.profile.ts`, owner,
+2026-12-09: "bloquer avec ks pour les scores sous 4 minutes ou dans le top N"; chosen: refuse above 0.5, for a win under
+4 minutes OR taking a place of the top 10). The KS distance of the submitted gaps to the pooled gaps of every OTHER non-banned
+player's stored replays; above 0.5 the win is refused (`impossible_rhythm_distance`, challenge stored rejected, a 400 like
+the other faults). Silent without a reference (fewer than 5 other players or 5000 gaps) and under 100 moves; the reference
+is thinned to 60 000 gaps. Measured on the 448 wins: 0.32 at most for the 154 games under 4 minutes (4 players), 0.484 for
+a slow player holding about the tenth place, so **the margin is 0.016 and a slow honest player can be refused one day**:
+the refusal line carries the distance and the reference size, and the profile page shows the same number. What it catches
+that the rest does not: a narrow bounded noise at a human speed (a uniform 100 +- 30 ms is at 0.94, a gaussian 300 +- 100 at
+0.34 and a uniform 250-400 ms at 0.43 still pass); a forger drawing from a human distribution passes too.
+
 **The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
 `declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,
 20 KB for a typical game and 40 KB for a long one, and a filter in front of the service answered 403 to those
