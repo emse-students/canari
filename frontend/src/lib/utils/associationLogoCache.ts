@@ -4,6 +4,31 @@ import { BlobUrlPool } from '$lib/utils/blobUrlPool';
 export const CACHE_NAME = 'canari-association-logos-v1';
 
 /**
+ * How many logos the bucket keeps. Logos are small (tens of KB) and one is shown per association
+ * the member sees, so a few hundred covers any real session; beyond it the OLDEST-WRITTEN go
+ * first (`Cache.keys()` answers in insertion order). Without it the bucket only ever grew.
+ */
+export const LOGO_CACHE_MAX_ENTRIES = 200;
+
+/**
+ * Deletes the oldest-written entries beyond {@link LOGO_CACHE_MAX_ENTRIES}. Never throws: a failed
+ * trim leaves the bucket as it was, said in the log.
+ */
+export async function trimLogoCache(cache: Cache, max = LOGO_CACHE_MAX_ENTRIES): Promise<number> {
+  try {
+    const keys = await cache.keys();
+    const excess = keys.length - max;
+    if (excess <= 0) return 0;
+    console.log(`[associationLogoCache] ${keys.length} logos cached, evicting ${excess} oldest`);
+    await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+    return excess;
+  } catch (e) {
+    console.warn('[associationLogoCache] trim failed', e);
+    return 0;
+  }
+}
+
+/**
  * This module's own pool - the counting is shared, the STATE is not.
  *
  * `evictDelayMs: 0` because these bytes are not worth keeping past their last holder: the delayed
@@ -40,6 +65,7 @@ export async function resolveAssociationLogoDisplayUrl(
         return url;
       }
       await cache.put(url, fetched.clone());
+      await trimLogoCache(cache);
       response = fetched;
     }
     const blob = await response.blob();

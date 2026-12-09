@@ -45,7 +45,9 @@
   } from '$lib/utils/chat/conversations';
   import { pullToRefresh } from '$lib/actions/pullToRefresh';
   import type { Conversation } from '$lib/types';
+  import Button from '$lib/components/ui/Button.svelte';
   import { channelUnreadCount, communityHasUnread } from '$lib/utils/unreadTotal';
+  import { hasUnreadDiscussions } from '$lib/utils/chat/discussionsRead';
   import { m } from '$lib/paraglide/messages';
   import { moveById } from '$lib/utils/chat/channelOrder';
   import { createChannelPressTracker } from '$lib/utils/chat/channelPressGesture';
@@ -180,6 +182,10 @@
      * the menu is not offered at all.
      */
     onMarkCommunityRead?: (workspaceId: string) => void;
+    /** "Tout marquer comme lu" over the Discussions list: local only, no receipt. Absent before the session. */
+    onMarkAllDiscussionsRead?: () => void;
+    /** The same over every community: one clear per community, no receipt. Absent before the session. */
+    onMarkAllCommunitiesRead?: () => void;
     /** Callback fired when a salon manager rearranges a community's salons (drag or keyboard). */
     onReorderChannels?: (workspaceSlug: string, newOrder: ChannelItem[]) => void;
     /** Callback fired when the user selects a direct or group conversation. */
@@ -246,6 +252,8 @@
     onDeleteWorkspace,
     onReorderCommunities,
     onMarkCommunityRead,
+    onMarkAllDiscussionsRead,
+    onMarkAllCommunitiesRead,
     onReorderChannels,
     onSelectConversation,
     onOpenSelfConversation,
@@ -809,6 +817,19 @@
           }}
         />
       {:else if activeSidebarTab === 'discussions'}
+        {#if onMarkAllDiscussionsRead && hasUnreadDiscussions(conversations, currentUserId)}
+          <div class="flex px-1 pb-2" data-mark-all-read-row>
+            <Button
+              size="compact"
+              variant="ghost"
+              class="shrink-0 rounded-full"
+              onclick={onMarkAllDiscussionsRead}
+              data-mark-all-read
+            >
+              {m.chat_mark_all_read()}
+            </Button>
+          </div>
+        {/if}
         {#each filteredConversationEntries as { name, convo, resolved } (name)}
           {#if convo.conversationType === 'self'}
             <div class="relative" data-self-conversation-row>
@@ -884,6 +905,19 @@
           </div>
         {/if}
       {:else}
+        {#if onMarkAllCommunitiesRead && channelWorkspaces.some( (w) => communityHasUnread(w.channels, conversations) )}
+          <div class="flex px-3 pt-2" data-mark-all-read-row>
+            <Button
+              size="compact"
+              variant="ghost"
+              class="shrink-0 rounded-full"
+              onclick={onMarkAllCommunitiesRead}
+              data-mark-all-read
+            >
+              {m.chat_mark_all_read()}
+            </Button>
+          </div>
+        {/if}
         {@const currentWorkspace = channelWorkspaces.find(
           (w) => w.id === selectedCommunityWorkspaceId
         )}

@@ -128,7 +128,7 @@ that lands in the background within that window of an unrelated tap can still so
   followers and the agenda. A sound there would compete for the reader's attention for no reason they
   asked for (principle 3, your attention is not for sale), and a sound on everything makes the ones
   that matter (a message, a payment) indistinguishable (principle 2, the essential is never lost).
-  The iPhone is silent for them too (decision 11 of the [owner decisions](../decisions/owner-decisions-of-2026-12-09.md)):
+  The iPhone is silent for them too ([the owner decision](../decisions/2026-12-09/on-the-iphone-the-social-kinds-are-silent-as-on-android.md)):
   the APNs `sound` key is omitted (`internalApnsSound` in `push-payload.ts` answers `undefined`, never
   `"default"`) and the local twin in `canari_push.mm` posts an empty sound; the banner still shows.
 - **A mention inside a comment shares the comment sound**; no separate one was chosen.

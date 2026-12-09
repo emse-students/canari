@@ -1,3 +1,4 @@
+import { communityHasUnread } from '$lib/utils/unreadTotal';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
@@ -1526,12 +1527,16 @@ export function useChannelWorkspaces() {
    * clock, so a message posted while the menu was open stays unread. A refusal is a toast and a
    * re-read of the server's counts, which puts back exactly what the server still holds.
    */
-  async function markCommunityRead(workspaceSlug: string, ctx: ChannelWorkspaceContext) {
+  async function markCommunityRead(
+    workspaceSlug: string,
+    ctx: ChannelWorkspaceContext,
+    quiet = false
+  ): Promise<boolean> {
     const workspace = channelWorkspaces.find((ws) => ws.id === workspaceSlug);
     const workspaceDbId = workspace?.workspaceDbId;
     if (!workspaceDbId) {
       ctx.log(`[CHANNEL_CLEAR] community ${workspaceSlug} has no server id yet - nothing sent`);
-      return;
+      return true;
     }
     const keys = readableSalonKeys(workspaceSlug);
     const upTo = communityUnreadUpTo(ctx.conversations, keys);
@@ -1539,7 +1544,7 @@ export function useChannelWorkspaces() {
       ctx.log(
         `[CHANNEL_CLEAR] community ${workspaceDbId.slice(0, 8)}: nothing counted, nothing sent`
       );
-      return;
+      return true;
     }
     const changed = clearSalonUnreadLocally(ctx.conversations, keys, upTo, currentUserId() ?? '');
     ctx.log(
@@ -1547,10 +1552,40 @@ export function useChannelWorkspaces() {
     );
     try {
       await service.clearWorkspaceUnread(workspaceDbId, upTo);
+      return true;
     } catch (error) {
-      ctx.log(toUiActionError(m.channel_action_community_mark_read(), error));
+      // `quiet`: the caller of a whole-list clear raises ONE toast for all the refusals.
+      ctx.log(toUiActionError(m.channel_action_community_mark_read(), error, !quiet));
       await refreshSalonUnread(ctx, 'community clear refused');
+      return false;
     }
+  }
+
+  /**
+   * "Tout marquer comme lu" on the Communautes list: {@link markCommunityRead} for every community
+   * that still has a badge - one request per such community (the server clears one community per
+   * call), never one per salon. Same privacy as the rail menu: no read mark moves, no "Lu par".
+   * Each community answers for itself (a refusal is its own toast and re-read).
+   */
+  async function markAllCommunitiesRead(ctx: ChannelWorkspaceContext) {
+    const pending = channelWorkspaces.filter((ws) =>
+      communityHasUnread(ws.channels, ctx.conversations)
+    );
+    ctx.log(`[CHANNEL_CLEAR] all communities: ${pending.length} with a badge`);
+    // One community's throw or refusal never drops the others, nothing is left unhandled for the
+    // caller, and the member gets ONE toast however many refused.
+    const results = await Promise.allSettled(
+      pending.map((ws) => markCommunityRead(ws.id, ctx, true))
+    );
+    let failed = 0;
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled' && result.value) return;
+      failed += 1;
+      if (result.status === 'rejected') {
+        ctx.log(`[CHANNEL_CLEAR] community ${pending[i].id} clear threw: ${String(result.reason)}`);
+      }
+    });
+    if (failed > 0) showToast(m.chat_mark_all_read_failed(), 'error');
   }
 
   /**
@@ -3146,6 +3181,7 @@ export function useChannelWorkspaces() {
     refreshSalonUnreadForUncountedArrival,
     /** "Marquer tout comme lu" on a community: every salon's badge, one request, no receipt. */
     markCommunityRead,
+    markAllCommunitiesRead,
     /** Creates a new community (workspace) and logs the outcome. */
     createNewCommunity,
     /** Creates a new public channel in the given workspace and selects it. */

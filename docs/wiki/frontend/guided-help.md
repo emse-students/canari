@@ -298,10 +298,7 @@ Mi 9T and the iPhone 12.
 
 ## What's new in 1.10.0
 
-The what's-new (`guides/whatsNew1100.ts`), replacing 1.9.2's, saying what `store/whats-new.txt` says and no more.
-It is ONE id, `whats-new-1-10-0`, `news: true`, a centred "Aussi dans cette version" summary on `/posts`
-(seven new sounds, renamed groups named in native notifications, offline reaction, vote, agenda and profile,
-the server-paged admin people list, the one-line notifications card). Pinned in `guides/whatsNew1100.test.ts`.
+The what's-new (`guides/whatsNew1100.ts`), replacing 1.9.2's. **THE RULE (owner, 2026-12-09, [decisions](../decisions/owner-decisions-of-2026-12-09.md)): AT MOST 3 items, each ONE short line (icon + sentence, 60 characters at most in French and English), only what the member can see or do that is new - no fix, nothing technical.** A step carries `items: { icon, text }[]` (not a `body` paragraph), drawn by `GuideOverlay` as a compact list. A version with no real novelty declares `NO_NEWS_FOR = '<version>'` in `guides/index.ts` and shows nothing. `guideNews.test.ts` fails on more than 3 items, an over-long message, a paragraph key, or a stale id. 1.10.0 is ONE id, `whats-new-1-10-0`: mark everything read, simpler mail reply, new sounds. `store/whats-new.txt` may list visible fixes too and need not equal it. Pinned in `guides/whatsNew1100.test.ts`.
 The retirement rule below holds: 1.9.2's id stays on the allowlist for old clients.
 
 ## What's new in 1.9.2
@@ -343,7 +340,7 @@ the right.** Two mechanisms, both reading what the interface already draws by:
 | `hint-asso-shop` | `/associations/<slug>` | `asso.shop` (the Shop hub row) | any signed-in visitor of an association whose shop is non-empty: the hub draws the row only then (`mayOpenPublicSection`), else the step is left out | "La boutique de l'association" - buy products and tickets, pay the cotisation that makes you a cotisant, with the tariffs and offers reserved to cotisants |
 | `hint-asso-post-as` | `/posts` | `posts.compose` (the SAME opening control as `hint-create-post`: phone "+" or desktop "Publier"; never inside the modal, decision 1) | `eligible: canPostAsAssociation` (`lib/posts/postAsAccess.svelte.ts`), which asks `listPostAsAssociations()`, the list the "Publier en tant que" picker offers | "Publier au nom d'une association" - names the picker at the top of the form |
 | `hint-asso-manage` | `/associations/<slug>` | `asso.manage` (the "Gestion de l'asso" link, which OPENS the area), `asso.agenda` (Agenda hub row) | both marked only when `canManage` (the link's own condition); the agenda row also needs `canProposeEvent`, the agenda section's edit right | "Gérer l'association", "L'agenda de l'association" (en: "The association's calendar" - the hub row is labelled Calendar in English, Agenda in French; the hint names the row's own label) |
-| `hint-asso-manage-hub` | `/associations/<slug>/edit` | `asso.edit.members`, `asso.edit.audience` (hub rows) | the hub draws a row only for a reader who holds its right (`visibleEditSections`), so the audience step (platform admin or BDE super-admin) is left out for a manager without it | "Membres et droits", "Le public de l'association" |
+| `hint-asso-manage-hub` | `/associations/<slug>/edit` | `asso.edit.members` (Membres row), `asso.edit.audience` (Profil row) | the hub draws a row only for a reader who holds its right (`visibleEditSections`), so the audience step (platform admin or BDE super-admin) is left out for a manager without it | "Membres et droits", "Le public de l'association" |
 
 **Owner correction, 2026-11-04: one does not "join" an association.** One pays a cotisation in its
 shop; only its managers edit the member list. The first draft's `hint-asso-join` (follow, members,

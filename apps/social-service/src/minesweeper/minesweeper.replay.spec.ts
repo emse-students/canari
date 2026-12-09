@@ -20,6 +20,7 @@ import type { MinesweeperChallenge } from './entities/minesweeper-challenge.enti
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { QueryFailedError } from 'typeorm';
+import { packMoves } from './movePacking';
 
 const seed = '8601e326fcef5ef936a1c69d6ab6ac41';
 const [x, y] = [9, 16];
@@ -163,7 +164,8 @@ describe('submitting a timed log', () => {
     expect(result.accepted).toBe(true);
     expect(savedReplays).toHaveLength(1);
     expect(savedReplays[0].scoreId).toBe('score-1');
-    expect(savedReplays[0].moves).toEqual(moves);
+    expect(savedReplays[0].packedMoves).toBe(packMoves(moves));
+    expect(savedReplays[0].moves).toBeNull();
   }, 60_000);
 
   it('does not fail an honest win because its replay could not be stored, and says so', async () => {
@@ -757,7 +759,11 @@ describe('reading a replay', () => {
     storedScores.set('score-1', score);
     challenges.findOne.mockResolvedValue(challengeRow());
     const moves = winningLog().slice(0, 3);
-    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves });
+    replays.findOne.mockResolvedValue({
+      scoreId: 'score-1',
+      packedMoves: packMoves(moves),
+      moves: null,
+    });
     const replay = await service.replay('score-1', 'viewer-1', false);
     expect(replay).toEqual({
       scoreId: 'score-1',
@@ -772,11 +778,30 @@ describe('reading a replay', () => {
     });
   });
 
+  it('reads a replay stored before migration 204 from its jsonb log', async () => {
+    const { service, challenges, replays, storedScores } = build();
+    storedScores.set('score-1', score);
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const moves = winningLog().slice(0, 3);
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves });
+    expect((await service.replay('score-1', 'viewer-1', false)).moves).toEqual(moves);
+  });
+
+  it('refuses to invent a log when the packed text does not unpack', async () => {
+    const { service, challenges, replays, storedScores } = build();
+    storedScores.set('score-1', score);
+    challenges.findOne.mockResolvedValue(challengeRow());
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: 'AA', moves: null });
+    await expect(service.replay('score-1', 'viewer-1', false)).rejects.toThrow(
+      'The stored replay is unreadable'
+    );
+  });
+
   it('tells a global admin whether the server saw the game begin, and no one else', async () => {
     const { service, challenges, replays, storedScores } = build();
     storedScores.set('score-1', { ...score, witnessed: false } as MinesweeperScore);
     challenges.findOne.mockResolvedValue(challengeRow());
-    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves: [] });
     expect(await service.replay('score-1', 'admin-1', true)).toMatchObject({ witnessed: false });
     expect(await service.replay('score-1', 'viewer-1', false)).not.toHaveProperty('witnessed');
     // The admin read above logged at `log`; the next case asserts a member's read does not.
@@ -787,7 +812,7 @@ describe('reading a replay', () => {
     const { service, challenges, replays, storedScores } = build();
     storedScores.set('score-1', score);
     challenges.findOne.mockResolvedValue(challengeRow());
-    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves: [] });
     await service.replay('score-1', 'viewer-1', false);
     expect(readLog).toHaveBeenCalledWith(
       expect.stringContaining('replay read score=score-1 user=user-1 by=viewer-1')
@@ -799,7 +824,7 @@ describe('reading a replay', () => {
     const { service, challenges, replays, storedScores } = build();
     storedScores.set('score-1', score);
     challenges.findOne.mockResolvedValue(challengeRow());
-    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves: [] });
     await service.replay('score-1', 'admin-1', true);
     expect(infoLog).toHaveBeenCalledWith(
       expect.stringContaining('replay read score=score-1 user=user-1 by=admin-1 admin')
@@ -829,7 +854,7 @@ describe('reading a replay', () => {
       const ctx = build();
       ctx.storedScores.set('score-1', score);
       ctx.challenges.findOne.mockResolvedValue(challengeRow());
-      ctx.replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+      ctx.replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves: [] });
       (ctx.service as unknown as { bans: { count: () => Promise<number> } }).bans = {
         count: async () => (banned ? 1 : 0),
       };

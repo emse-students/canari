@@ -1956,7 +1956,8 @@ WaitSet loop as the notice (`MailWatcher`), not a second mechanism and never a t
   written BEFORE the notice, so the notice that failed is not posted twice. Only a run that ENDS (session
   gone) drops the flag; the screen's own rising edge then reads what was missed. `mailWatcher.test.ts` proves it.
 - The screen opening is a rising edge of `liveList`: one `refreshAfterChange` reads what it missed.
-- Limits: with two web tabs and notifications on, the live list is in the tab holding the watch lock. On
+- **Two web tabs (fixed 2026-12-09).** Only the tab holding the watch lock reads the delta, so the tab showing the Mail screen without the lock ran no wait at all: the notice came from the holder and its list stayed as it was until a reload. The holder now announces each change on a `BroadcastChannel` (`canari-mail-changed`, payload `{ userId }`, a delta-reading run only), and every tab refreshes as its own change would (`listenForChangeFromOtherTabs`). Also fixed: a change with the Mail screen NOT mounted refreshed nothing, so the rail badge stayed stale until the screen opened; the counts are now read (`MailStore.refreshCountsAfterChange`), and a change seen off screen is read once at the app's return on screen. Tests: `mailWatch.liveList.svelte.test.ts`.
+- Limits: the live list of a tab without the lock rides that announcement when notifications are on. On
   Android with the native watcher owning the watch, the open screen runs its own `live` wait beside it. The
   relay place caps and the 4008 retry ladder apply to both runs unchanged.
 - First opening: `MailNotifPrompt.svelte` offers "Activer" (the settings toggle's own gesture,
