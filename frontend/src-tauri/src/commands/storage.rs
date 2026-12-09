@@ -1101,6 +1101,12 @@ pub(crate) fn wipe_group_names(group: &std::path::Path) -> Result<(), String> {
         &mut removed,
         &mut failures,
     );
+    // The scratch file a killed write of that copy leaves holds names too.
+    remove_entry(
+        &group.join(crate::commands::group_names::GROUP_NAMES_TMP_FILE),
+        &mut removed,
+        &mut failures,
+    );
     // The record of the posts this device displayed (a campus trend for one shows nothing).
     remove_entry(
         &group.join(crate::commands::seen_posts::SEEN_POSTS_FILE),
@@ -2255,7 +2261,15 @@ mod tests {
         )
         .unwrap();
         std::fs::write(group.join("push_context.json"), b"{}").unwrap();
+        std::fs::write(
+            group.join(crate::commands::group_names::GROUP_NAMES_TMP_FILE),
+            b"leftover",
+        )
+        .unwrap();
         wipe_group_names(&group).unwrap();
+        assert!(!group
+            .join(crate::commands::group_names::GROUP_NAMES_TMP_FILE)
+            .exists());
         assert!(!group
             .join(crate::commands::seen_posts::SEEN_POSTS_FILE)
             .exists());

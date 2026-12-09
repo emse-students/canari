@@ -193,7 +193,9 @@
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
   import {
     heldGroupNames,
+    heldGroupStandings,
     mirrorGroupNames,
+    type GroupNameStandings,
     openGroupNameMirror,
   } from '$lib/utils/chat/groupNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
@@ -690,7 +692,11 @@
   // belong to, which tags the write (never the account signed in when the write runs).
   const groupNamesKey = $derived(
     globalSession.isLoggedIn && globalSession.userId
-      ? JSON.stringify([globalSession.userId, heldGroupNames(globalConvs.conversations)])
+      ? JSON.stringify([
+          globalSession.userId,
+          heldGroupNames(globalConvs.conversations),
+          heldGroupStandings(globalConvs.conversations),
+        ])
       : ''
   );
   // The mirror is OPENED once per signed-in session of an account, never by a later row change: a
@@ -703,13 +709,17 @@
       groupNameMirrorOpenFor = null;
       return;
     }
-    const [account, names] = JSON.parse(key) as [string, Record<string, string>];
+    const [account, names, standings] = JSON.parse(key) as [
+      string,
+      Record<string, string>,
+      GroupNameStandings,
+    ];
     untrack(() => {
       if (groupNameMirrorOpenFor !== account) {
         groupNameMirrorOpenFor = account;
         openGroupNameMirror(account);
       }
-      void mirrorGroupNames(account, names);
+      void mirrorGroupNames(account, names, standings);
     });
   });
   let pinLoading = $state(false);
