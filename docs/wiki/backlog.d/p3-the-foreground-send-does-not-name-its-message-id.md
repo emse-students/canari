@@ -1,6 +1,8 @@
 ## P3 - the foreground send does not name its messageId, so an adopted orphan can still be queued twice
 
-target: 1.9.2
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 Since migration 048 the server stores one message per `(group, sender, device, messageId)` and
 answers a repeat with the first copy's receive time
