@@ -48,7 +48,7 @@ agenda route, so the shell refuses that account as well. `access.test.ts` pins t
 | `/admin/spaces` | Every association, list and institution (searched, filtered, paged), its spaces, the BDE star, and the create form ([below](#the-catalogue-and-the-create-form-adminspaces-owner-2026-11-02)) | Platform admin |
 | `/admin/platform` | Maintenance, minimum client version | Platform admin |
 | `/admin/people` | People list (searched, "administrators only" filter), profile edit, the admin flag behind a confirmation, the journal of flag changes ([below](#user-management)); each row opens the person page ([decisions](../../decisions/owner-decisions-of-2026-12-06-admin-people.md)). `/admin/users` only redirects here (client `goto` with replace, query kept; `REDIRECT_ONLY_PATHS` in `adminSections.ts`) | Platform admin |
-| `/admin/people/[id]` | Person page v1 (S4): the profile header, a link to the public profile, the edit form, and "Roles et acces" (the admin flag behind the same confirmation). Reads only `GET /api/users/:id` and `GET /api/users/admin/list`; draws no message, block, follow, session, address or sign-in time (charter principle 1; register C31, C2). The profile page links to it, "Ouvrir dans l'admin", for a platform administrator only. Server guards asserted in `admin-person-page.guards.spec.ts` | Platform admin |
+| `/admin/people/[id]` | Person page v1 (S4): the profile header, a link to the public profile, the edit form, and "Roles et acces" (the admin flag behind the same confirmation). Reads `GET /api/users/:id`, the people list asked for this one id, and the profile change history (S5: which fields changed and by whom, never the values; register C1); draws no message, block, follow, session, address or sign-in time (charter principle 1; register C31, C2). The profile page links to it, "Ouvrir dans l'admin", for a platform administrator only. Server guards asserted in `admin-person-page.guards.spec.ts` | Platform admin |
 | `/admin/status` | Presence and connections (the hub row `observatory`, a placeholder until the observatory page lands) | Platform admin |
 | `/admin/cercle` | Cercle top-up product | Platform admin |
 | `/admin/storage` | Storage observatory ([below](#the-observatory-adminstorage-owner-2026-12-06)) | Platform admin |
@@ -634,7 +634,7 @@ display name. [Reporting and blocking](../../moderation-and-blocking.md)
 
 ## User management
 
-Global admins can list all users (`GET /api/users/admin/list`) and toggle admin status (`PATCH /api/users/:id/admin`). Nobody changes their own flag, either way: the server answers 403 (`ADMIN_SELF_DEMOTE` / `ADMIN_SELF_CHANGE`) and the page draws the own row's switch disabled.
+Global admins list users one server page at a time (`GET /api/users/admin/people`: search on submit, "administrators only" and the counts all answered by the server, "show more" following the cursor; journals resolve their names by id through `POST /api/users/admin/people/names`, so nothing loads every account) and toggle admin status (`PATCH /api/users/:id/admin`). Nobody changes their own flag, either way: the server answers 403 (`ADMIN_SELF_DEMOTE` / `ADMIN_SELF_CHANGE`) and the page draws the own row's switch disabled.
 
 **The admin flag asks first and is journaled (owner decision 3, 2026-12-06,
 [decisions](../../decisions/owner-decisions-of-2026-12-06-admin-people.md)).** The client side is

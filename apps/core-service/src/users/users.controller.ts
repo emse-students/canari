@@ -36,6 +36,8 @@ import {
   BlockUserDto,
   SetAdminDto,
   AdminFlagJournalQueryDto,
+  AdminPeopleQueryDto,
+  AdminPeopleNamesDto,
 } from './dto/user.dto';
 import { AuthSessionsService } from '../auth/auth-sessions.service';
 import { UserIdTakenError } from './user-write';
@@ -690,11 +692,48 @@ export class UsersController {
     });
   }
 
-  /** Returns all users with their admin status; requires global admin. */
+  /**
+   * One keyset page of the admin people list, searched and filtered ON THE SERVER (S5): the page
+   * never holds every account. `source` keys where the rows come from, so a later source (people who
+   * never signed in) is one more key and not a new route. Global admin only.
+   */
   @UseGuards(NginxAuthGuard, GlobalAdminGuard)
-  @Get('admin/list')
-  listAll() {
-    return this.usersService.listAll();
+  @Get('admin/people')
+  adminPeople(@Query() query: AdminPeopleQueryDto) {
+    return this.usersService.listPeople({
+      source: query.source,
+      q: query.q,
+      adminsOnly: query.admins,
+      limit: query.limit,
+      cursor: query.cursor || undefined,
+    });
+  }
+
+  /** The counts above the people list: every account and the administrators. Global admin only. */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Get('admin/people-summary')
+  adminPeopleSummary() {
+    return this.usersService.peopleSummary();
+  }
+
+  /** The names of the accounts a journal mentions, by id (at most 100). Global admin only. */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Post('admin/people/names')
+  adminPeopleNames(@Body() body: AdminPeopleNamesDto) {
+    return this.usersService.personNames(body.ids);
+  }
+
+  /**
+   * A person's profile edit history, newest first (owner decision 4, 2026-12-06; register C1): who
+   * changed which fields, and when. Global admin only.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Get('admin/people/:id/profile-changes')
+  adminProfileChanges(@Param('id') id: string, @Query() query: AdminFlagJournalQueryDto) {
+    return this.usersService.listProfileChanges(id, {
+      limit: query.limit,
+      cursor: query.cursor || undefined,
+    });
   }
 
   /**

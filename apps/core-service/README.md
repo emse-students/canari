@@ -48,7 +48,7 @@ User profiles, search, and directory:
 - **Search**: `GET /api/users/search?q=...` - autocomplete, accent- and case-insensitive, typo-tolerant via `pg_trgm` trigram similarity. Excludes accounts a block stands between, in either direction.
 - **Blocking**: `GET/POST /api/users/me/blocks`, `DELETE /api/users/me/blocks/:blockedId`, and `GET /api/users/:otherUserId/block-status`. A block closes the 1-to-1, group-add and salon-invitation paths between two people and leaves everything already shared untouched; it is enforced at the mutations in chat-delivery and social-service, never by the search exclusion alone. Nothing about a block reaches a moderator. See [moderation-and-blocking](../../docs/wiki/moderation-and-blocking.md).
 - **Directory**: `GET /api/users/directory` - paginated, filterable by promo, formation, association. Reuses the same fuzzy name search as the autocomplete endpoint.
-- **Admin list**: `GET /api/users/admin/list` - all users with their admin status.
+- **Admin people** (global admin): `GET /api/users/admin/people` - one keyset page of accounts with their admin status, searched (`q`), filtered (`admins=true`) and keyed by `source` on the server; `GET /api/users/admin/people-summary` - the counts; `POST /api/users/admin/people/names` - names by id (at most 100); `GET /api/users/admin/people/:id/profile-changes` - which profile fields changed, never the values.
 - **Admin toggle**: `PATCH /api/users/:id/admin` - set or clear the global admin flag (cannot self-revoke).
 
 Both `unaccent` and `pg_trgm` PostgreSQL extensions are enabled on boot.
