@@ -50,6 +50,7 @@ import { createLoadGenerations } from '$lib/utils/chat/loadGenerations';
 import { whenSalonEntryDecided } from '$lib/utils/graine/salonSendGate';
 import { salonKeysNow } from '$lib/utils/graine/salonReadGate';
 import { watchSalonRemovals } from '$lib/utils/chat/salonRemovals';
+import { readStoredSalonPage } from '$lib/utils/chat/storedSalonPage';
 import type { ChannelPollMeta } from '$lib/services/ChannelService';
 import { applyChannelReactionFrame } from '$lib/stores/reactionStore.svelte';
 import { takeOwedLiveDecision } from '$lib/utils/chat/owedLiveFrames';
@@ -147,7 +148,11 @@ import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { nextEchoMessages } from '$lib/utils/chat/salonEcho';
 import { clearUnsentSalonTexts } from '$lib/utils/chat/salonUnsent';
 import { conversationBeingRead } from '$lib/utils/chat/arrivalRuntime';
-import { noteSalonOpened, reconcileSalonUnreadFromServer } from '$lib/utils/chat/salonUnread';
+import {
+  noteSalonOpened,
+  reconcileSalonUnreadFromServer,
+  withdrawAllSalonLastMessageProofs,
+} from '$lib/utils/chat/salonUnread';
 import {
   flushSalonReadMarks,
   forgetDmReadMark,
@@ -440,7 +445,13 @@ export function useConversations() {
    */
   async function noteLiveStreamTransition(connected: boolean, ctx: ConversationContext) {
     invalidateChannelHistoryCache();
-    if (!connected) return;
+    if (!connected) {
+      // A delete or an edit made while the stream is down reaches this device by no path, and a
+      // stored copy would stay drawn over it: nothing is proven again until the answer that follows
+      // the return (below). Deterministic, no timer.
+      withdrawAllSalonLastMessageProofs(conversations);
+      return;
+    }
     // WHAT ARRIVED WHILE THE SOCKET WAS DOWN reached no salon row and so raised no badge. The server
     // counted it against the reader's marks; ask before anything else, for every salon.
     const { channelService } = await import('$lib/services/ChannelService');
@@ -938,19 +949,15 @@ export function useConversations() {
       Log.d('CHANNEL', `${salonTag} stored page not drawn - rows already on screen`);
       return;
     }
-    let stored: Awaited<ReturnType<NonNullable<ConversationContext['storage']>['getMessagesPage']>>;
-    try {
-      stored = await ctx.storage.getMessagesPage(
-        channelConversationId,
-        ctx.deviceKeyB64,
-        INITIAL_MESSAGES_PAGE
-      );
-    } catch (e) {
-      ctx.log(
-        `[CHANNEL] stored page of ${salonTag} not read - the server page draws it: ${String(e)}`
-      );
-      return;
-    }
+    const stored = await readStoredSalonPage({
+      storage: ctx.storage,
+      salonId: channelConversationId,
+      deviceKeyB64: ctx.deviceKeyB64,
+      limit: INITIAL_MESSAGES_PAGE,
+      log: ctx.log,
+    });
+    // A store that cannot be read costs the early draw (said by the helper): the server page draws.
+    if (!stored) return;
     // An empty stored page is every first open of a salon: nothing to draw is no event, and the
     // server page that follows is what draws (and logs) the salon.
     if (stored.length === 0) return;

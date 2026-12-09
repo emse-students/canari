@@ -3,6 +3,8 @@
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
+  import { noteSalonStreamState } from '$lib/utils/chat/salonUnread';
+  import { createLiveStreamProofEdge } from '$lib/utils/chat/liveStreamProofEdge';
   import { createLiveStreamGapEdge } from '$lib/utils/chat/liveStreamGapEdge';
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { drainNseOutcomes } from '$lib/mobile/nseOutcomes';
@@ -1988,16 +1990,28 @@
   // `noteLiveStreamTransition`. The first reading is a baseline, not a transition.
   let lastLiveStreamUp: boolean | null = null;
   const liveStreamGapEdge = createLiveStreamGapEdge();
+  const liveStreamProofEdge = createLiveStreamProofEdge();
   $effect(() => {
     const up = globalSession.isWsConnected;
     const loggedIn = globalSession.isLoggedIn;
+    // Every reading, the first included: a last-message proof is trusted only while the stream is up.
+    noteSalonStreamState(up && loggedIn);
     untrack(() => {
       const previous = lastLiveStreamUp;
       lastLiveStreamUp = up;
       // A gap loses every `channel.member.*` event by construction, so the RETURN from one re-lists
       // the communities; the first connect of a session is not a return (`liveStreamGapEdge.ts`).
       const isReturn = liveStreamGapEdge.observe(up, loggedIn);
-      if (previous === null || previous === up || !loggedIn) return;
+      // The proof of a salon's last message is asked once the stream is up and signed in, however it
+      // got there; a transition below asks it itself, a baseline reading or a login does not.
+      const proofOwed = liveStreamProofEdge.observe(up, loggedIn);
+      if (previous === null || previous === up || !loggedIn) {
+        if (proofOwed) {
+          appendLog('[UNREAD] the live stream is up at the first reading - asking the proofs once');
+          void globalConvs.noteLiveStreamTransition(true, convCtx());
+        }
+        return;
+      }
       void globalConvs.noteLiveStreamTransition(up, convCtx());
       if (isReturn) void globalChannels.resyncAfterLiveStreamGap(channelsCtx());
     });

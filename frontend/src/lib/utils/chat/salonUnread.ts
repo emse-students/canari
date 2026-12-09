@@ -25,6 +25,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { Conversation } from '$lib/types';
 import { salonMarksDeliveredCount } from '$lib/utils/chat/salonReadMarkQueue';
 import { Log } from '$lib/utils/Log';
+import { wasSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
 import { everyoneMentionOf, mentionsUser } from '$lib/notifications/conversationLevel';
 import { publishUnreadCounts } from '$lib/mls-client/tabMessageSync';
@@ -54,6 +55,11 @@ export interface SalonUnreadAnswer {
    * Orders the home "Discussions" card; applied to a salon's `serverLastMessageAt`.
    */
   lastAt?: Record<string, number>;
+  /**
+   * The id of each countable salon's newest visible row, keyed like `lastAt`: the proof a stored
+   * copy of that row is current. Absent from an older server: no stored copy is then proven.
+   */
+  lastId?: Record<string, string>;
 }
 
 /** A monotonic counter: every reconcile start and every salon opening takes the next value. */
@@ -129,6 +135,7 @@ export function resetSalonUnread(): void {
   replaceMuted([]);
   replaceMentionsOnly([]);
   lastAppliedAsOf = 0;
+  editedLastIds.clear();
 }
 
 /** True when the member muted this salon (`channel_<uuid>` or the raw id): its arrivals raise no badge. */
@@ -223,6 +230,13 @@ export function parseSalonUnreadAnswer(raw: unknown): SalonUnreadAnswer | null {
       if (typeof at === 'number' && Number.isFinite(at) && at > 0) lastAt[id.toLowerCase()] = at;
     }
   }
+  const lastId: Record<string, string> = {};
+  const rawId = (raw as { lastId?: unknown }).lastId;
+  if (rawId && typeof rawId === 'object') {
+    for (const [id, row] of Object.entries(rawId as Record<string, unknown>)) {
+      if (typeof row === 'string' && row) lastId[id.toLowerCase()] = row;
+    }
+  }
   // An older server sends no `mentionsOnly`: it counted every row of such a salon, so none is
   // narrowed here either.
   const mentionsOnly = Array.isArray((raw as { mentionsOnly?: unknown }).mentionsOnly)
@@ -232,7 +246,7 @@ export function parseSalonUnreadAnswer(raw: unknown): SalonUnreadAnswer | null {
         ) as string[]
       ).map((id) => id.toLowerCase())
     : [];
-  return { asOf, counts: clean, muted, mentionsOnly, lastAt };
+  return { asOf, counts: clean, muted, mentionsOnly, lastAt, lastId };
 }
 
 /**
@@ -257,6 +271,116 @@ export function applySalonLastActivity<C extends { serverLastMessageAt?: number 
     moved.push(key);
   }
   return moved;
+}
+
+/**
+ * WHETHER THE LIVE STREAM IS UP, as the layer holding the socket last said (`noteSalonStreamState`),
+ * and how many times it went down. A last-message proof (`lastId`) is TRUSTED only when its answer
+ * was asked while the stream was up AND the stream did not drop before it landed: a delete or edit
+ * made between that answer and the first connect, or during a gap, reaches this device by no path.
+ * An answer asked without the stream is applied for everything else; the proof waits for the answer
+ * that the stream coming up asks for. A flag and a counter, no clock. Starts down: nothing is proven
+ * before the stream is known to be up.
+ */
+let streamUp = false;
+let streamDrops = 0;
+
+/**
+ * Records the live stream coming up or going down. Called by the layer holding the socket on every
+ * reading, the first one included.
+ */
+export function noteSalonStreamState(up: boolean): void {
+  if (!up) streamDrops++;
+  if (up !== streamUp)
+    Log.d('UNREAD', `live stream ${up ? 'up' : 'down'} - last-message proofs follow it`);
+  streamUp = up;
+}
+
+/**
+ * The salon rows edited live this session: an answer counted before the edit still names the row as
+ * current, and its stored copy holds the text from before. Same shape as the removals ledger, kept
+ * apart because an edit is NOT a removal (pages in hand must keep the row). Bounded by the edits one
+ * session sees; cleared with the session.
+ */
+const editedLastIds = new Set<string>();
+
+/**
+ * Withdraws the proof of a salon's last message because that message just changed live: it was
+ * removed (`removed`) or edited, so a stored copy can no longer stand for it. Clears
+ * `serverLastMessageId` only when it names `messageId`; an edit is also noted so a stale answer
+ * cannot re-apply the id.
+ *
+ * @returns whether the proof was withdrawn.
+ */
+export function withdrawSalonLastMessageProof<C extends { serverLastMessageId?: string }>(
+  conversations: Map<string, C>,
+  key: string,
+  messageId: string,
+  why: 'removed' | 'edited'
+): boolean {
+  if (why === 'edited' && messageId) editedLastIds.add(messageId);
+  const convo = conversations.get(key);
+  if (
+    !convo ||
+    convo.serverLastMessageId === undefined ||
+    convo.serverLastMessageId !== messageId
+  ) {
+    return false;
+  }
+  const { serverLastMessageId: _gone, ...rest } = convo;
+  conversations.set(key, rest as C);
+  Log.d('UNREAD', `salon ${key.slice(0, 16)} last-message proof withdrawn: row ${why}`);
+  return true;
+}
+
+/**
+ * Withdraws EVERY salon's proof of its last message: the live stream is down, so a delete or an edit
+ * made meanwhile reaches this device by no path. Nothing is proven again until the next answer
+ * (`reconcileSalonUnreadFromServer`, run when the stream returns) - no timer.
+ *
+ * @returns how many salons lost their proof.
+ */
+export function withdrawAllSalonLastMessageProofs<C extends { serverLastMessageId?: string }>(
+  conversations: Map<string, C>
+): number {
+  let n = 0;
+  for (const [key, convo] of conversations.entries()) {
+    if (!isSalonKey(key) || convo.serverLastMessageId === undefined) continue;
+    const { serverLastMessageId: _gone, ...rest } = convo;
+    conversations.set(key, rest as C);
+    n++;
+  }
+  if (n > 0) Log.d('UNREAD', `live stream lost: ${n} salon last-message proof(s) withdrawn`);
+  return n;
+}
+
+/**
+ * Applies the server's newest-row ids (`lastId`) to the salon conversations: the proof the home card
+ * needs before it draws a stored row as a preview. A salon the answer does not name has no proven
+ * last message (an empty salon, or an older server), so its id is CLEARED. An id this session saw
+ * removed live is never applied: an answer counted before the removal must not bring it back.
+ *
+ * @returns the keys whose id changed, for logging.
+ */
+export function applySalonLastMessageIds<C extends { serverLastMessageId?: string }>(
+  conversations: Map<string, C>,
+  lastId: Record<string, string> | undefined
+): string[] {
+  const changed: string[] = [];
+  if (!lastId) return changed;
+  for (const [key, convo] of conversations.entries()) {
+    if (!isSalonKey(key)) continue;
+    const proposed = lastId[key.replace(/^channel_/, '').toLowerCase()];
+    const next =
+      proposed && !wasSalonRowRemoved(proposed) && !editedLastIds.has(proposed)
+        ? proposed
+        : undefined;
+    if (next === convo.serverLastMessageId) continue;
+    const { serverLastMessageId: _old, ...rest } = convo;
+    conversations.set(key, (next ? { ...rest, serverLastMessageId: next } : rest) as C);
+    changed.push(key);
+  }
+  return changed;
 }
 
 /**
@@ -325,14 +449,24 @@ let countsInFlight: {
   generation: number;
   deliveredAtStart: number;
   promise: Promise<unknown>;
+  /** The stream state when the request was SENT: a joiner inherits it, never its own (see below). */
+  streamUpAtSend: boolean;
+  dropsAtSend: number;
 } | null = null;
+
+/** The one request on the wire and the stream state it was sent under. */
+interface CountsRequest {
+  promise: Promise<unknown>;
+  streamUpAtSend: boolean;
+  dropsAtSend: number;
+}
 
 function countsRequest(
   fetchCounts: () => Promise<unknown>,
   startedIn: number,
   mayJoin: boolean,
   opts: { reason: string; log: (message: string) => void }
-): Promise<unknown> {
+): CountsRequest {
   // A request on the wire may be joined only if no salon mark reached the server after it was sent -
   // whoever delivered it (another caller's flush may still be running). A mark still owed at this
   // caller's own flush was resent by it, so a joiner owing nothing saw every earlier mark delivered
@@ -345,19 +479,21 @@ function countsRequest(
     countsInFlight.deliveredAtStart === salonMarksDeliveredCount()
   ) {
     opts.log(`[UNREAD] ${opts.reason}: joined the counts request already in flight`);
-    return countsInFlight.promise;
+    return countsInFlight;
   }
   const entry = {
     generation: startedIn,
     deliveredAtStart: salonMarksDeliveredCount(),
     promise: Promise.resolve().then(fetchCounts),
+    streamUpAtSend: streamUp,
+    dropsAtSend: streamDrops,
   };
   countsInFlight = entry;
   const release = () => {
     if (countsInFlight === entry) countsInFlight = null;
   };
   entry.promise.then(release, release);
-  return entry.promise;
+  return entry;
 }
 
 /**
@@ -402,12 +538,15 @@ export async function reconcileSalonUnreadFromServer(opts: {
   const token = beginUnreadReconcile();
   const startedIn = generation;
   try {
-    const raw = await countsRequest(
+    // THE TRUST BELONGS TO THE REQUEST, NOT TO ITS CALLER: a caller that joins a request sent while
+    // the stream was down must not trust its answer because the stream is up by now.
+    const request = countsRequest(
       opts.fetchCounts,
       startedIn,
       nothingOwed && opts.joinInFlight !== false,
       opts
     );
+    const raw = await request.promise;
     if (startedIn !== generation) {
       opts.log(
         `[UNREAD] ${opts.reason}: the session ended while the counts were in flight - dropped`
@@ -430,6 +569,16 @@ export async function reconcileSalonUnreadFromServer(opts: {
     );
     lastAppliedAsOf = Math.max(lastAppliedAsOf, answer.asOf);
     const activityMoved = applySalonLastActivity(opts.conversations, answer.lastAt);
+    const proofTrusted = request.streamUpAtSend && streamUp && request.dropsAtSend === streamDrops;
+    if (!proofTrusted) {
+      opts.log(
+        `[UNREAD] ${opts.reason}: the live stream was not up for the whole request - last-message proofs left unproven`
+      );
+    }
+    const idsMoved = proofTrusted
+      ? applySalonLastMessageIds(opts.conversations, answer.lastId)
+      : [];
+    if (idsMoved.length > 0) Log.d('UNREAD', `${idsMoved.length} salon last-message id(s) moved`);
     const movedAt = Object.fromEntries(
       activityMoved.map((key) => [
         key.replace(/^channel_/, '').toLowerCase(),
