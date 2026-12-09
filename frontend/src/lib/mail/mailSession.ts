@@ -170,10 +170,12 @@ export class MailSession {
    * while this holds (typed state, no timer; owner, 2026-12-08).
    */
   get resumeOwed(): boolean {
-    return (
-      this.current.kind === 'signed_out' &&
-      hasRememberedMailPassword(this.context.userId, this.store)
-    );
+    // `needs_password` for `device_locked` is the same wait: the key is not held yet, and its arrival
+    // resumes the mailbox (`resumeOnDeviceKey`) - the sign-in form there read as "disconnected".
+    const waiting =
+      this.current.kind === 'signed_out' ||
+      (this.current.kind === 'needs_password' && this.current.reason === 'device_locked');
+    return waiting && hasRememberedMailPassword(this.context.userId, this.store);
   }
 
   /**

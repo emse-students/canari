@@ -163,6 +163,12 @@ export class MailStore {
    * {@link showDeviceCopy}; cleared when the session turns ready or the store is reset.
    */
   deviceAccount = $state<MailAccount | null>(null);
+  /**
+   * Whether the copy in {@link deviceAccount} is drawn while the session is still RESUMING (the device
+   * key is held, the network answer is on its way): it is "being refreshed", not "offline", so no
+   * offline banner. Set by {@link showDeviceCopy}; cleared with the copy.
+   */
+  resuming = $state(false);
 
   /** The inbox's unread count: the navigation badge (D10). */
   readonly inboxUnread = $derived(this.folders.find((f) => f.role === 'inbox')?.unread ?? 0);
@@ -208,6 +214,7 @@ export class MailStore {
       'the mailbox is reachable again - the device copy is replaced by the server'
     );
     this.deviceAccount = null;
+    this.resuming = false;
     this.foldersLoad = null;
     void this.refreshFolders();
     if (this.opened) {
@@ -221,6 +228,11 @@ export class MailStore {
   /** Whether the lists come from the device copy alone (no session to ask). */
   get offline(): boolean {
     return this.deviceAccount !== null && this.sessionState.kind !== 'ready';
+  }
+
+  /** Whether the "offline, copy kept on this device" line is true: the copy alone, no resume under way. */
+  get copyBanner(): boolean {
+    return this.offline && !this.resuming;
   }
 
   /** The sealed copy of the mailbox shown (the session's, else the one shown offline), if any. */
@@ -237,9 +249,10 @@ export class MailStore {
   /**
    * Shows `mailbox` from the device copy alone: the session could not open (the network failed) and
    * the password is remembered, so what is owed can be replayed once it does. Resolves whether a copy
-   * of that mailbox was there to show.
+   * of that mailbox was there to show. `resuming`: the session is being opened right now, so the copy
+   * is shown as being refreshed (no offline line) and the server's answer replaces it.
    */
-  async showDeviceCopy(mailbox: string | null): Promise<boolean> {
+  async showDeviceCopy(mailbox: string | null, resuming = false): Promise<boolean> {
     if (!this.local || !mailbox || this.sessionState.kind === 'ready') return false;
     const generation = this.generation;
     const account = await this.local.copyFor(normalizeMailAddress(mailbox)).loadAccount();
@@ -249,11 +262,29 @@ export class MailStore {
       Log.d('MAIL-STORE', `no device copy shown (${account ? 'overtaken' : 'none kept'})`);
       return false;
     }
-    Log.i('MAIL-STORE', 'the mailbox is shown from the copy kept on this device');
+    Log.i(
+      'MAIL-STORE',
+      `the mailbox is shown from the copy kept on this device (${resuming ? 'refreshing, the session is resuming' : 'offline'})`
+    );
     this.deviceAccount = account;
+    this.resuming = resuming;
     // The offline banner says it; the failure that led here is not an error line under it.
     this.error = null;
     return true;
+  }
+
+  /**
+   * Withdraws a copy drawn while the session resumed, when the resume ended WITHOUT a mailbox (the
+   * password was refused, a non-network failure): what is shown must be what the session can back.
+   * Nothing to do when no copy is shown or the session opened.
+   */
+  dropDeviceCopy(): void {
+    if (this.deviceAccount === null || this.sessionState.kind === 'ready') return;
+    Log.i(
+      'MAIL-STORE',
+      'the resume ended without a mailbox - the copy drawn meanwhile is withdrawn'
+    );
+    this.reset();
   }
 
   /** The kept copy of conversation `id`, drawn before the server answers (`null`: none kept). */
@@ -318,6 +349,7 @@ export class MailStore {
     this.selected = [];
     this.foldersLoad = null;
     this.deviceAccount = null;
+    this.resuming = false;
   }
 
   /**
