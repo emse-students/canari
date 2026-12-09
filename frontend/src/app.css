@@ -2201,6 +2201,12 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   backdrop-filter: var(--glass-video-blur);
 }
 
+/* ONE SIDE INSET FOR THE PHONE CONVERSATION'S TOP AND BOTTOM CHROME (owner, 2026-12-09): the glass
+   header's back and menu pieces and the composer's "+" and Send sit this far from the screen edge. */
+:root {
+  --chat-side-inset: 0.75rem;
+}
+
 /* THE CONVERSATION'S CHROME FLOATS OVER THE THREAD IN THE PHONE APPS (`ChatArea` puts
    `.chat-glass-chrome` on the panel - `usesGlassChrome`; the website keeps it in the flow), so the
    thread scrolls under the header's glass. The layer lets touches through except on its own

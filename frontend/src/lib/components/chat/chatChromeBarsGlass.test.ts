@@ -68,3 +68,13 @@ describe('the glass name pill', () => {
     expect(header).toContain('flex min-w-0 flex-1 justify-center');
   });
 });
+
+describe('the phone conversation side inset', () => {
+  it('is ONE token, read by the glass header and by the composer (owner, 2026-12-09)', () => {
+    const header = readFileSync('src/lib/components/chat/ChatHeader.svelte', 'utf8');
+    const composer = readFileSync('src/lib/components/chat/ChatComposer.svelte', 'utf8');
+    expect(css).toMatch(/--chat-side-inset:\s*0\.75rem/);
+    expect(header).toMatch(/chat-header-phone[^"]*px-\(--chat-side-inset\)/);
+    expect(composer).toContain("'px-(--chat-side-inset)'");
+  });
+});

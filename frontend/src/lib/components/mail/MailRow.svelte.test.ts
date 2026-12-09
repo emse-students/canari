@@ -201,3 +201,21 @@ describe('MailRowMenu', () => {
     expect(picked).toEqual(['open', 'read', 'flag', 'archive', 'move', 'trash']);
   });
 });
+
+describe('MailRow is a Discussions row', () => {
+  it('has the Discussions height, avatar size and no divider; line 2 is subject, dot, fragment', () => {
+    const root = renderRow(false);
+    const li = root.querySelector('li')!;
+    expect(li.className).not.toMatch(/border-b/);
+    const box = li.querySelector('div')!;
+    // `ConversationTile`: h-18, gap-3, px-3, and the 'xl' avatar (w-14 h-14).
+    expect(box.className).toContain('h-18');
+    expect(box.className).toContain('px-3');
+    expect(li.querySelector('[data-mail-row-avatar] span')!.innerHTML).toBeTruthy();
+    const line2 = li.querySelector('[data-mail-row-line2]')!;
+    expect(line2.className).toContain('truncate');
+    expect(line2.textContent!.replace(/\s+/g, ' ').trim()).toBe('Gala · hello');
+    expect(line2.firstElementChild!.className).toContain('text-text-main');
+    expect(line2.lastElementChild!.className).toContain('text-text-muted');
+  });
+});

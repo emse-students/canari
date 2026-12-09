@@ -30,3 +30,12 @@ describe('the Mail panels gutters', () => {
     expect(wide.slice(0, wide.indexOf('</div>'))).not.toMatch(/class="[^"]*[ ]m[xy]?-\d/);
   });
 });
+
+describe('the Mail create button', () => {
+  it('is the "+" of the search row everywhere: no floating button, none atop the folder column', () => {
+    expect(screen).not.toContain('data-mail-compose-fab');
+    expect(screen).toContain("onCompose={() => openCompose('new')}");
+    const aside = screen.slice(screen.indexOf('<aside'), screen.indexOf('</aside>'));
+    expect(aside).not.toContain('mail_compose_open');
+  });
+});

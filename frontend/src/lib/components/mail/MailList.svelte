@@ -11,7 +11,7 @@
    * (`claimTouchMove`), because WebKit applies the vertical drift of a horizontal stroke to the
    * scroller otherwise.
    */
-  import { Inbox, LoaderCircle } from '@lucide/svelte';
+  import { Inbox, LoaderCircle, Plus } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import SearchRow from '$lib/components/search/SearchRow.svelte';
   import MailRow from './MailRow.svelte';
@@ -67,11 +67,8 @@
      * refusal (4005), the only message whose remedy is not a retry.
      */
     onActivate: () => Promise<void>;
-    /**
-     * The floating "Écrire" button sits over the bottom of the list (narrow layout): the list ends
-     * clear of it, so the last row and the line under it are never covered.
-     */
-    fabClearance?: boolean;
+    /** The "+" beside the search field, as Discussions: opens the composer. */
+    onCompose: () => void;
   }
 
   let {
@@ -90,7 +87,7 @@
     onSwipe,
     onRefresh,
     onActivate,
-    fabClearance = false,
+    onCompose,
   }: Props = $props();
 
   /** The reference instant of the row dates, taken when the list is (re)listed - never ticking. */
@@ -201,7 +198,21 @@
       id="mail-search"
       oninput={clearedSearch}
       onclear={clearedSearch}
-    />
+    >
+      {#snippet trailing()}
+        <Button
+          variant="secondary"
+          icon
+          class="rounded-full"
+          onclick={onCompose}
+          title={m.mail_compose_open()}
+          aria-label={m.mail_compose_open()}
+          data-mail-compose
+        >
+          <Plus size={16} />
+        </Button>
+      {/snippet}
+    </SearchRow>
   </form>
 
   <div class="flex gap-2 overflow-x-auto px-4 pb-2" data-mail-filters>
@@ -241,7 +252,7 @@
   </div>
 
   <div
-    class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain {fabClearance ? 'pb-20' : ''}"
+    class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
     use:pullToRefresh={{ onRefresh, enabled: () => store.selected.length === 0 }}
   >
     {#if store.error && store.conversations.length === 0}

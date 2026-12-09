@@ -306,7 +306,7 @@
   reverted); a long name is truncated by `min-w-0` + `max-w-full`.
 -->
 {#if glass}
-  <div class="chat-header-phone flex items-center gap-2 px-3 py-2 md:hidden">
+  <div class="chat-header-phone flex items-center gap-2 px-(--chat-side-inset) py-2 md:hidden">
     {#if onBack}
       <button
         type="button"

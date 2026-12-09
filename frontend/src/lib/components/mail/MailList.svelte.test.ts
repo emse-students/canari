@@ -16,7 +16,11 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function render(kind: string, onActivate = vi.fn(async () => {})): HTMLElement {
+function render(
+  kind: string,
+  onActivate = vi.fn(async () => {}),
+  onCompose = vi.fn()
+): HTMLElement {
   const target = document.createElement('div');
   document.body.appendChild(target);
   const store = {
@@ -42,6 +46,7 @@ function render(kind: string, onActivate = vi.fn(async () => {})): HTMLElement {
       onRefresh: vi.fn(async () => {}),
       onActivate,
       onRowAction: vi.fn(),
+      onCompose,
     },
   });
   mounted.push(() => void unmount(app));
@@ -63,5 +68,18 @@ describe('MailList error state', () => {
   it('any other failure carries no MiConnect link', () => {
     const root = render('relay_cap');
     expect(root.querySelector('[data-mail-activate]')).toBeNull();
+  });
+});
+
+describe('MailList create button', () => {
+  it('is the "+" beside the search field, as Discussions, named for the composer', () => {
+    const onCompose = vi.fn();
+    const root = render('relay_not_eligible', undefined, onCompose);
+    const plus = root.querySelector<HTMLButtonElement>('[data-mail-compose]')!;
+    expect(plus.getAttribute('aria-label')).toBe(m.mail_compose_open());
+    expect(plus.closest('form[role="search"]')).not.toBeNull();
+    plus.click();
+    expect(onCompose).toHaveBeenCalledOnce();
+    expect(root.querySelector('[data-mail-compose-fab]')).toBeNull();
   });
 });

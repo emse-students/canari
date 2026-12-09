@@ -141,7 +141,7 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   the native twins (`nativeGlassPiece`) and the `--chat-header-height` reserve are back as described
   below, with `chatChromeBarsGlass.test.ts` (which also pins the pill). The title pill HUGS its content, never stretched (owner, 2026-12-09), centred in the
   free width (`min-w-0 max-w-full`), so a name truncates only on a real overflow. The tab bar
-  reserve of #4620 is unchanged. **Owed: one phone reading** (glass header over a scrolling thread,
+  reserve of #4620 is unchanged. The composer shares the header's side inset (`--chat-side-inset`). **Owed: one phone reading** (glass header over a scrolling thread,
   light and dark, a long and a short name, on the Mi 9T and the iPhone 12 - the iOS native twin's
   width for a long name is the point to read).
 - **It floats over the thread.** `ChatArea` puts header, search, polls and pinned into one layer,

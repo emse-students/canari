@@ -29,7 +29,6 @@
     MailX,
     Menu,
     OctagonAlert,
-    Pencil,
     ShieldCheck,
     Star,
     StarOff,
@@ -860,7 +859,7 @@
     onSwipe={swiped}
     onRefresh={refresh}
     onActivate={activate}
-    fabClearance={!wide}
+    onCompose={() => openCompose('new')}
   />
 {/snippet}
 
@@ -893,10 +892,7 @@
   {#if session.kind === 'ready' || store.deviceAccount}
     {#if wide}
       <div class="flex min-h-0 flex-1" data-mail-layout="wide">
-        <aside class="sidebar-panel bg-cn-surface flex w-60 shrink-0 flex-col gap-2 p-2">
-          <Button class="justify-start rounded-2xl" onclick={() => openCompose('new')}>
-            <Pencil size={18} aria-hidden="true" />{m.mail_compose_open()}
-          </Button>
+        <aside class="sidebar-panel bg-cn-surface flex w-60 shrink-0 flex-col p-2">
           <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
             {@render folderColumn()}
           </div>
@@ -924,15 +920,6 @@
       {@render threadColumn(conversationId)}
     {:else}
       {@render listColumn()}
-      {#if !selecting}
-        <Button
-          class="absolute right-4 bottom-4 z-10 h-13 rounded-full px-5 shadow-lg"
-          onclick={() => openCompose('new')}
-          data-mail-compose-fab
-        >
-          <Pencil size={20} aria-hidden="true" />{m.mail_compose_open()}
-        </Button>
-      {/if}
     {/if}
   {:else if (session.kind === 'closed' || session.kind === 'unavailable') && !signInAsked}
     <MailStatePanel
