@@ -71,6 +71,24 @@ describe('the mail screen after a reload', () => {
     expect(target.textContent).toContain(m.mail_loading());
   });
 
+  it('a resume owed while the device key is not held shows the loading state, never the form', async () => {
+    await rememberMailPassword(USER, KEY, { account: ADDRESS, password: 'pw' });
+    let held = false;
+    const c = new MailClient(silentSoap, {
+      userId: USER,
+      deviceKey: () => (held ? KEY : null),
+      mailAddress: async () => ADDRESS,
+      noSchoolAddress: async () => false,
+    });
+    await c.warmUp();
+    expect(c.session.state).toMatchObject({ kind: 'needs_password', reason: 'device_locked' });
+    expect(c.session.resumeOwed).toBe(true);
+    const target = await screen(c);
+    expect(target.querySelector('[data-mail-signin]')).toBeNull();
+    expect(target.textContent).toContain(m.mail_loading());
+    held = true;
+  });
+
   it('with nothing remembered the form is drawn (the resume is decided impossible)', async () => {
     const target = await screen(client());
     expect(target.querySelector('[data-mail-signin]')).not.toBeNull();

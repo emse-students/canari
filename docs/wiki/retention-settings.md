@@ -255,7 +255,7 @@ on the item at creation; "sweep" = the job computes "now minus N" each run.
 | 42 | Account-erasure journal | 30 d after completion | `JOURNAL_RETENTION_DAYS` | sweep | no |
 | 43 | Online presence | 90 s | `PRESENCE_TTL_SECS` (gateway) | TTL | yes |
 | 44 | Database backups | 7 d local / 14 d offsite | `LOCAL_RETENTION_DAYS`, `BACKUP_RETENTION_DAYS` (`infrastructure/backup/backup.sh`) | file age | yes |
-| 45 | Object backups | 14 daily / 8 weekly / 6 monthly | `RESTIC_KEEP_*` | restic | yes |
+| 45 | Object backups | 14 daily / 8 weekly / 0 monthly | `RESTIC_KEEP_*` | restic | yes |
 
 Purely technical caches (access tokens, throttler windows, preview and GIF caches, the call
 service's in-memory rooms) are not retention of user data and are left out.

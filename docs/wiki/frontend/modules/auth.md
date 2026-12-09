@@ -1549,11 +1549,13 @@ fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   ([visitor-sign-in](../../visitor-sign-in.md)).
 
   **What the account-only wipe leaves in the browser, stated** (review of #4427): it removes the
-  account's message database, its vault slot and its per-account `localStorage` keys, and keeps what
-  the browser shares between accounts, which the owner's account also uses: the media cache
-  (`canari-media-ciphertext-v1`, CIPHERTEXT only - each blob's key lived in the wiped database, so
-  what stays is unreadable, though its sizes and count remain), the association logo cache
-  (`canari-association-logos-v1`, public images), the in-app log (it may name the account's ids and
+  account's message database, its vault slot and its per-account `localStorage` keys, and, since 2026-12-09
+  (`accountMediaCachePurge.ts`, step `the media caches`), the media cache (`canari-media-ciphertext-v1`
+  with its ledger, plus `canari-association-logos-v1`) WHEN NO OTHER ACCOUNT lives on the install
+  (the entries name contents, not owners, so none can be attributed to one account; with another
+  account present they are kept, capped, and the skip is logged; an unreadable store counts as "another account is there", warned, and an account with no recorded device id still counts, review of #4675). It keeps what the browser shares
+  between accounts: those caches in that case (CIPHERTEXT only - each blob's key lived in the wiped
+  database, so what stays is unreadable, though its sizes and count remain), the in-app log (it may name the account's ids and
   conversation ids) and the preferences shared by the install. The whole-browser
   reset, when no other account is recorded, takes all of them. Tracked by
   [the passing-computer metadata entry](../../backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).

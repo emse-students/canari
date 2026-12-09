@@ -1,0 +1,144 @@
+// @vitest-environment happy-dom
+/**
+ * THE ANSWER BUTTONS LIVE IN EACH MESSAGE'S HEADER (owner, 2026-12-09): reply, reply all (only when
+ * the message has other recipients) and forward, once per message - none under the thread.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import type { MailConversation, MailMessage } from '$lib/mail/mailTypes';
+vi.mock('./MailSenderAvatar.svelte', async () => ({
+  default: (await import('../reels/AvatarStub.test-helper.svelte')).default,
+}));
+
+import MailThread from './MailThread.svelte';
+
+const mounted: (() => void)[] = [];
+afterEach(() => {
+  while (mounted.length) mounted.pop()!();
+  document.body.innerHTML = '';
+});
+
+function message(id: string, to: number, cc = 0): MailMessage {
+  const addr = (i: number) => ({ address: `p${i}@etu.emse.fr`, name: null });
+  return {
+    id,
+    conversationId: 'c1',
+    folderId: '2',
+    subject: 'Gala',
+    fragment: 'frag',
+    date: Date.UTC(2026, 11, 9, 8, 29),
+    from: { address: 'bde@etu.emse.fr', name: 'BDE' },
+    to: Array.from({ length: to }, (_, i) => addr(i)),
+    cc: Array.from({ length: cc }, (_, i) => addr(10 + i)),
+    replyTo: [],
+    flags: {
+      unread: false,
+      flagged: false,
+      attachment: false,
+      replied: false,
+      forwarded: false,
+      draft: false,
+    },
+    messageIdHeader: `<${id}@x>`,
+    html: null,
+    text: 'Le gala est samedi.',
+    attachments: [],
+  };
+}
+
+async function render(messages: MailMessage[], selfAddresses: string[] = ['me@etu.emse.fr']) {
+  const conversation: MailConversation = { id: 'c1', subject: 'Gala', messages };
+  const client = {
+    store: {
+      offline: false,
+      keptThread: vi.fn(async () => null),
+      keepThread: vi.fn(),
+      act: vi.fn(),
+      onActed: vi.fn(() => () => {}),
+    },
+    session: { generation: 1, restartConnection: vi.fn() },
+    api: { conversation: vi.fn(async () => conversation) },
+    warmUp: vi.fn(),
+  };
+  const onCompose = vi.fn();
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  const app = mount(MailThread, {
+    target,
+    props: {
+      client: client as never,
+      conversationId: 'c1',
+      self: selfAddresses,
+      canArchive: true,
+      showBack: false,
+      onBack: vi.fn(),
+      onAction: vi.fn(),
+      onMore: vi.fn(),
+      onCompose,
+      onComposeMessage: vi.fn(),
+    },
+  });
+  mounted.push(() => void unmount(app));
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-mail-message-actions]')).not.toBeNull()
+  );
+  flushSync();
+  return { target, onCompose };
+}
+
+const labels = (root: Element) =>
+  [...root.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+
+describe('MailThread answer buttons', () => {
+  it('sit in the message header, and nothing is left under the thread', async () => {
+    const only = message('1', 0);
+    only.to = [{ address: 'me@etu.emse.fr', name: null }];
+    const { target } = await render([only]);
+    expect(target.querySelector('[data-mail-reply-bar]')).toBeNull();
+    const header = target.querySelector('[data-mail-message-actions]')!;
+    expect(labels(header)).toEqual(['Répondre', 'Transférer']);
+  });
+
+  it('offer reply all only when the message has other recipients', async () => {
+    const { target, onCompose } = await render([message('1', 2)]);
+    const header = target.querySelector('[data-mail-message-actions]')!;
+    expect(labels(header)).toEqual(['Répondre', 'Répondre à tous', 'Transférer']);
+    header.querySelectorAll('button')[1].click();
+    expect(onCompose).toHaveBeenCalledWith('reply_all', expect.objectContaining({ id: '1' }));
+  });
+
+  it('give each message of a thread its own set, acting on that message', async () => {
+    const { target, onCompose } = await render([
+      message('2', 1, 1),
+      { ...message('1', 1), flags: { ...message('1', 1).flags, unread: true } },
+    ]);
+    const sets = target.querySelectorAll('[data-mail-message-actions]');
+    expect(sets).toHaveLength(2);
+    sets[1].querySelector('button')!.click();
+    expect(onCompose).toHaveBeenCalledWith('reply', expect.objectContaining({ id: '1' }));
+  });
+});
+
+describe('MailThread reply all follows replyMessage', () => {
+  it('is hidden when the only other recipient is the account itself or its alias', async () => {
+    const msg = message('1', 0);
+    msg.to = [
+      { address: 'me@etu.emse.fr', name: null },
+      { address: 'me@emse.fr', name: null },
+    ];
+    const { target } = await render([msg], ['me@etu.emse.fr', 'me@emse.fr']);
+    expect(labels(target.querySelector('[data-mail-message-actions]')!)).toEqual([
+      'Répondre',
+      'Transférer',
+    ]);
+  });
+
+  it('is shown for a mail received through a list or Bcc with one other To', async () => {
+    const msg = message('1', 0);
+    msg.to = [{ address: 'list@etu.emse.fr', name: null }];
+    const { target } = await render([msg]);
+    expect(labels(target.querySelector('[data-mail-message-actions]')!)).toContain(
+      'Répondre à tous'
+    );
+  });
+});
