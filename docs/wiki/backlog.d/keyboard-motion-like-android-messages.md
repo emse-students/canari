@@ -1,5 +1,7 @@
 ## P3 - the conversation rises with the keyboard in one block; Android Messages rises with it frame by frame (owner, 2026-11-14) - a study, not built
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 The owner, 2026-11-14: Messenger stays the reference for the LAYOUT (every size and margin measured
 in [design-reference](../frontend/design-reference.md) holds), but Google Messages does the MOTION

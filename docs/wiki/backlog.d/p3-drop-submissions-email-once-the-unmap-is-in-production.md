@@ -1,6 +1,8 @@
 ## P3 - Drop `submissions.email` once the unmap is in production
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 Owner decision 2026-12-08: empty then drop. Measured on production the same day: 0 of 1566 submissions holds a non-empty `email`, so nothing is lost. The code no longer maps, writes or reads the column (PR #4611); [register C8](../compliance/register-of-processing.md) says "unmapped now, dropped later".
 
