@@ -14,6 +14,7 @@ vi.mock('$lib/utils/appVersion', () => ({ isMobileTauriRuntime: () => mobile }))
 
 const {
   heldGroupNames,
+  heldGroupStandings,
   mirrorGroupNames,
   flushGroupNameMirror,
   forgetGroupNameMirror,
@@ -55,12 +56,69 @@ describe('heldGroupNames', () => {
   });
 });
 
+describe('heldGroupStandings', () => {
+  it('carries the date and rank of each held name, and nothing for an undated or unheld one', () => {
+    const standings = heldGroupStandings([
+      ['g1', row({ conversationType: 'group', name: 'A', nameAt: 100 })],
+      ['g2', row({ conversationType: 'group', name: 'B', nameAt: 200, nameFromStatement: true })],
+      [
+        'g3',
+        row({
+          conversationType: 'group',
+          name: 'C',
+          nameAt: 300,
+          nameFromStatement: true,
+          nameRenameAt: 250,
+        }),
+      ],
+      ['g4', row({ conversationType: 'group', name: 'D' })],
+      ['g5', row({ conversationType: 'group', name: '', nameAt: 500 })],
+      ['d1', row({ conversationType: 'direct', name: 'Alice', nameAt: 600 })],
+    ]);
+    expect(standings).toEqual({
+      g1: { at: 100 },
+      g2: { at: 200, statement: true },
+      g3: { at: 300, statement: true, renameAt: 250 },
+    });
+  });
+
+  it('sends whole milliseconds only: a fractional date is not a standing (Rust refuses it too)', () => {
+    const standings = heldGroupStandings([
+      ['g1', row({ conversationType: 'group', name: 'A', nameAt: 100.5 })],
+      [
+        'g2',
+        row({
+          conversationType: 'group',
+          name: 'B',
+          nameAt: 200,
+          nameFromStatement: true,
+          nameRenameAt: 150.5,
+        }),
+      ],
+    ]);
+    expect(standings).toEqual({ g2: { at: 200, statement: true } });
+  });
+});
+
 describe('mirrorGroupNames', () => {
+  it('sends the standings, and rewrites when only a date changed', async () => {
+    await mirrorGroupNames(me, { g1: 'A' }, { g1: { at: 100 } });
+    expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
+      userId: me,
+      names: { g1: 'A' },
+      standings: { g1: { at: 100 } },
+    });
+    // Same name, newer date (a rename restating the same text): the copy must learn the date.
+    await mirrorGroupNames(me, { g1: 'A' }, { g1: { at: 200 } });
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
   it('restates the whole set for the signed-in account, once per change', async () => {
     await mirrorGroupNames(me, { g1: 'A', g2: 'B' });
     expect(invoke).toHaveBeenCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A', g2: 'B' },
+      standings: {},
     });
     // The same set, in another order: nothing to write.
     await mirrorGroupNames(me, { g2: 'B', g1: 'A' });
@@ -70,6 +128,7 @@ describe('mirrorGroupNames', () => {
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A2' },
+      standings: {},
     });
   });
 
@@ -83,6 +142,7 @@ describe('mirrorGroupNames', () => {
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A' },
+      standings: {},
     });
     warn.mockRestore();
   });
@@ -108,8 +168,8 @@ describe('mirrorGroupNames', () => {
     await first;
     await second;
     expect(invoke.mock.calls).toEqual([
-      ['store_group_names', { userId: a, names: { g1: 'A' } }],
-      ['store_group_names', { userId: b, names: { g2: 'B' } }],
+      ['store_group_names', { userId: a, names: { g1: 'A' }, standings: {} }],
+      ['store_group_names', { userId: b, names: { g2: 'B' }, standings: {} }],
     ]);
   });
 });
@@ -126,6 +186,7 @@ describe('a missing cache key', () => {
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A2' },
+      standings: {},
     });
     // Written: the same set again writes nothing.
     const calls = invoke.mock.calls.length;
@@ -148,6 +209,7 @@ describe('forgetGroupNameMirror', () => {
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A' },
+      standings: {},
     });
   });
 });
