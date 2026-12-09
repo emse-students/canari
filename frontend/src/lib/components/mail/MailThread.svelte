@@ -40,6 +40,7 @@
     mailListDate,
   } from '$lib/mail/mailFormat';
   import { isInlineImagePart } from '$lib/mail/mailHtml';
+  import { replyMessage } from '$lib/mail/mailCompose';
   import type { MailConversation, MailMessage, OutgoingMessage } from '$lib/mail/mailTypes';
   import type { MailUiAction } from '$lib/mail/mailView';
   import { formatFileSize } from '$lib/utils/fileSize';
@@ -186,6 +187,14 @@
     }
     onCompose(kind, newest);
     return true;
+  }
+  /**
+   * Whether "Reply all" differs from "Reply": decided by `replyMessage` itself (the ONE implementation,
+   * which drops the account and its aliases), so it never disagrees with what the button then does.
+   */
+  function offersReplyAll(message: MailMessage): boolean {
+    const account = { address: self[0] ?? '', aliases: self.slice(1) };
+    return replyMessage(message, 'reply_all', account).cc.length > 0;
   }
   const anyUnread = $derived(messages.some((msg) => msg.flags.unread));
   const flagged = $derived(messages.some((msg) => msg.flags.flagged));
@@ -404,7 +413,7 @@
                   >
                     <Reply size={20} />
                   </Button>
-                  {#if message.to.length + message.cc.length > 1}
+                  {#if offersReplyAll(message)}
                     <Button
                       variant="ghost"
                       icon

@@ -46,7 +46,7 @@ function message(id: string, to: number, cc = 0): MailMessage {
   };
 }
 
-async function render(messages: MailMessage[]) {
+async function render(messages: MailMessage[], selfAddresses: string[] = ['me@etu.emse.fr']) {
   const conversation: MailConversation = { id: 'c1', subject: 'Gala', messages };
   const client = {
     store: {
@@ -68,7 +68,7 @@ async function render(messages: MailMessage[]) {
     props: {
       client: client as never,
       conversationId: 'c1',
-      self: ['me@etu.emse.fr'],
+      self: selfAddresses,
       canArchive: true,
       showBack: false,
       onBack: vi.fn(),
@@ -91,7 +91,9 @@ const labels = (root: Element) =>
 
 describe('MailThread answer buttons', () => {
   it('sit in the message header, and nothing is left under the thread', async () => {
-    const { target } = await render([message('1', 1)]);
+    const only = message('1', 0);
+    only.to = [{ address: 'me@etu.emse.fr', name: null }];
+    const { target } = await render([only]);
     expect(target.querySelector('[data-mail-reply-bar]')).toBeNull();
     const header = target.querySelector('[data-mail-message-actions]')!;
     expect(labels(header)).toEqual(['Répondre', 'Transférer']);
@@ -114,5 +116,29 @@ describe('MailThread answer buttons', () => {
     expect(sets).toHaveLength(2);
     sets[1].querySelector('button')!.click();
     expect(onCompose).toHaveBeenCalledWith('reply', expect.objectContaining({ id: '1' }));
+  });
+});
+
+describe('MailThread reply all follows replyMessage', () => {
+  it('is hidden when the only other recipient is the account itself or its alias', async () => {
+    const msg = message('1', 0);
+    msg.to = [
+      { address: 'me@etu.emse.fr', name: null },
+      { address: 'me@emse.fr', name: null },
+    ];
+    const { target } = await render([msg], ['me@etu.emse.fr', 'me@emse.fr']);
+    expect(labels(target.querySelector('[data-mail-message-actions]')!)).toEqual([
+      'Répondre',
+      'Transférer',
+    ]);
+  });
+
+  it('is shown for a mail received through a list or Bcc with one other To', async () => {
+    const msg = message('1', 0);
+    msg.to = [{ address: 'list@etu.emse.fr', name: null }];
+    const { target } = await render([msg]);
+    expect(labels(target.querySelector('[data-mail-message-actions]')!)).toContain(
+      'Répondre à tous'
+    );
   });
 });

@@ -97,7 +97,6 @@
 
   // The composer works on its own copy; `initial` is only where it starts.
   // svelte-ignore state_referenced_locally
-  // svelte-ignore state_referenced_locally
   const initialSplit = splitQuote(initial);
   /** What the composer opened with, as the reader sees it: the quote is not in the field. */
   // svelte-ignore state_referenced_locally
@@ -125,9 +124,23 @@
   /** The field grows with its text: the dialog scrolls as ONE surface, never the field alone. */
   $effect(() => {
     void draft.text;
-    if (!bodyEl) return;
-    bodyEl.style.height = 'auto';
-    bodyEl.style.height = `${bodyEl.scrollHeight}px`;
+    const el = bodyEl;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    // A resize, a rotation or a font that loads re-wraps the text: measure again when the WIDTH changes.
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      Log.d('MAIL-UI', 'composer body re-measured after a width change');
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   });
 
   // --- The device copy of what is typed (sealed, `mailLocalDraft.ts`) ---
