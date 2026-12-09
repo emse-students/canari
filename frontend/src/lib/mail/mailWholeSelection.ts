@@ -1,9 +1,20 @@
 import { Log } from '$lib/utils/Log';
+import { classifyMailFailure, type MailErrorKind } from './mailErrors';
 
 /** Conversation ids asked per search page while the whole folder is counted. */
 export const WHOLE_PAGE_SIZE = 500;
 /** Conversations acted on per request: one failed batch loses at most this many. */
-const WHOLE_BATCH_SIZE = 200;
+export const WHOLE_BATCH_SIZE = 200;
+/**
+ * Whether `count` ids go out in batches, with the count confirmed when destructive: the whole-folder
+ * mode, OR any selection larger than one batch. SIZE decides, never the mode alone: a run shrinks the
+ * selection after each batch, so a retry of what failed is no longer "the whole folder" and must still
+ * not go out as one request.
+ */
+export function goesInBatches(count: number, wholeMode: boolean): boolean {
+  return wholeMode || count > WHOLE_BATCH_SIZE;
+}
+
 /** Hard stop on the pages read, so a server that never ends its list cannot loop forever. */
 const MAX_PAGES = 400;
 
@@ -43,16 +54,44 @@ export async function collectAllIds(
   return ids;
 }
 
-/** What a batched action did: the ids it applied to, and the batches that failed. */
-export interface BatchOutcome {
-  done: string[];
-  failed: { ids: string[]; error: unknown }[];
+/**
+ * Failures that say "later" and not "no": the network or the relay was not there for this batch, so
+ * the next may well go through. Every other kind (credentials, a lapsed session, a refused or
+ * unknown request) would fail the same way for every remaining batch: the run stops there.
+ */
+const TRANSIENT_KINDS: ReadonlySet<MailErrorKind> = new Set([
+  'transport',
+  'not_sent',
+  'try_again',
+  'relay_cap',
+  'relay_unavailable',
+  'maintenance',
+]);
+
+/** Whether a failed batch is one the run goes on after (typed by kind, never by message). */
+export function isTransientBatchFailure(kind: MailErrorKind): boolean {
+  return TRANSIENT_KINDS.has(kind);
 }
 
 /**
- * Runs `run` over `ids` in batches of `size`, in order, one at a time. A batch that throws is
- * recorded and the rest CONTINUE (never an all-or-nothing loop); `onProgress` is told after each
- * batch how many ids were handled. Deterministic and resumable: the caller re-runs on `failed`.
+ * What a batched action did: the ids it applied to, the batches that failed, and - when the run
+ * stopped on a non-transient failure - the kind that stopped it and the ids never attempted.
+ */
+export interface BatchOutcome {
+  done: string[];
+  failed: { ids: string[]; error: unknown }[];
+  /** The kind of the failure that ended the run early, or `null` when every batch was attempted. */
+  stopped: MailErrorKind | null;
+  /** The ids after the batch that stopped the run: never sent. */
+  notAttempted: string[];
+}
+
+/**
+ * Runs `run` over `ids` in batches of `size`, in order, one at a time. A TRANSIENT failure (network,
+ * relay) is recorded and the rest CONTINUE; a non-transient one (auth, a refused request) is recorded
+ * and the run STOPS, the rest reported as `notAttempted`: the same request would fail for each of
+ * them. `onProgress` is told after each batch how many ids were handled. Deterministic and
+ * resumable: the caller re-runs on what was not done.
  */
 export async function runInBatches(
   ids: readonly string[],
@@ -61,7 +100,7 @@ export async function runInBatches(
   size: number = WHOLE_BATCH_SIZE
 ): Promise<BatchOutcome> {
   Log.d('MAIL-WHOLE', `run ${ids.length} id(s) in batches of ${size}`);
-  const outcome: BatchOutcome = { done: [], failed: [] };
+  const outcome: BatchOutcome = { done: [], failed: [], stopped: null, notAttempted: [] };
   let handled = 0;
   for (let i = 0; i < ids.length; i += size) {
     const batch = ids.slice(i, i + size);
@@ -69,8 +108,21 @@ export async function runInBatches(
       await run(batch);
       outcome.done.push(...batch);
     } catch (error) {
-      Log.w('MAIL-WHOLE', `a batch of ${batch.length} failed - the rest continue`);
+      const kind = classifyMailFailure(error).kind;
       outcome.failed.push({ ids: batch, error });
+      handled += batch.length;
+      onProgress(handled, ids.length);
+      if (!isTransientBatchFailure(kind)) {
+        outcome.stopped = kind;
+        outcome.notAttempted = ids.slice(i + size);
+        Log.w(
+          'MAIL-WHOLE',
+          `a batch of ${batch.length} failed (${kind}) - the run stops, ${outcome.notAttempted.length} not attempted`
+        );
+        return outcome;
+      }
+      Log.w('MAIL-WHOLE', `a batch of ${batch.length} failed (${kind}) - the rest continue`);
+      continue;
     }
     handled += batch.length;
     onProgress(handled, ids.length);

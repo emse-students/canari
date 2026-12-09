@@ -1032,4 +1032,29 @@ describe('MailStore - select the whole folder', () => {
     expect(outcome.failed).toHaveLength(1);
     expect(store.wholeProgress).toBeNull();
   });
+
+  it('a press while a batched run is going is refused, and the folders reload ONCE after the run', async () => {
+    const { zimbra, session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.ensureFolders();
+    const folderLoads = () => zimbra.soapNames.filter((n) => n === 'GetFolderRequest').length;
+    const before = folderLoads();
+    const ids = Array.from({ length: 450 }, (_, i) => `x${i}`);
+    let second: Awaited<ReturnType<typeof store.actWhole>> | null = null;
+    const sent: number[] = [];
+    const first = await store.actWhole(async (batch) => {
+      sent.push(batch.length);
+      if (sent.length === 1) {
+        // Mid-run: the bar is busy, a second run is refused and sends nothing.
+        expect(store.wholeProgress).not.toBeNull();
+        second = await store.actWhole(async (b) => void sent.push(b.length), ['y1']);
+      }
+      await store.act('read', batch);
+    }, ids);
+    expect(sent).toEqual([200, 200, 50]);
+    expect(second).toEqual({ done: [], failed: [], stopped: null, notAttempted: ['y1'] });
+    expect(first.done).toHaveLength(450);
+    expect(store.wholeProgress).toBeNull();
+    expect(folderLoads() - before).toBe(1);
+  });
 });

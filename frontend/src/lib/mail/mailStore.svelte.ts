@@ -586,16 +586,27 @@ export class MailStore {
     run: (batch: string[]) => Promise<unknown>,
     ids: readonly string[] = this.selected
   ): Promise<BatchOutcome> {
+    if (this.wholeProgress !== null) {
+      Log.w('MAIL-STORE', `whole-folder action on ${ids.length} refused: a run is already going`);
+      return { done: [], failed: [], stopped: null, notAttempted: [...ids] };
+    }
     Log.d('MAIL-STORE', `whole-folder action on ${ids.length}`);
     this.wholeProgress = { handled: 0, total: ids.length };
+    this.batching = true;
     try {
       return await runInBatches(ids, run, (handled, total) => {
         this.wholeProgress = { handled, total };
       });
     } finally {
+      this.batching = false;
       this.wholeProgress = null;
+      // ONE reload of the folder counts for the whole run, not one per batch.
+      await this.refreshFolders();
     }
   }
+
+  /** A batched run is going: each of its `act` leaves the folder counts to the run's single reload. */
+  private batching = false;
 
   /**
    * Applies `op` to `ids` (the selection by default) in ONE call, then updates the list - in place
@@ -706,7 +717,7 @@ export class MailStore {
     if (op === 'read' || op === 'unread' || filtered) await this.reloadListed();
     else this.applyLocally(op, targets, folderId);
     this.keepListCopy();
-    await this.refreshFolders();
+    if (!this.batching) await this.refreshFolders();
     return 'applied';
   }
 

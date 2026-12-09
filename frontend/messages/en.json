@@ -7886,6 +7886,16 @@
       }
     }
   ],
+  "mail_select_whole_stopped": [
+    {
+      "declarations": ["input count", "input reason", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation stays selected: {reason}",
+        "countPlural=other": "{count} conversations stay selected: {reason}"
+      }
+    }
+  ],
   "mail_select_whole_delete_confirm": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

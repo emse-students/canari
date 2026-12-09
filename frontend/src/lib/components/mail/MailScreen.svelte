@@ -66,6 +66,7 @@
   import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import { emptyConfirmText } from '$lib/mail/mailEmpty';
   import { wholeConfirmText } from '$lib/mail/mailWholeConfirm';
+  import { goesInBatches } from '$lib/mail/mailWholeSelection';
   import type { MailMessage, MailActionOp, OutgoingMessage } from '$lib/mail/mailTypes';
   import {
     activeView,
@@ -500,6 +501,7 @@
 
   /** Applies `action` to `ids` in ONE call; says a failure; closes the conversation if it left. */
   async function apply(action: MailUiAction, ids: string[]) {
+    if (refuseDuringRun(`action ${action}`)) return;
     if (action === 'move') {
       sheet = { kind: 'move', ids, flagged: false };
       return;
@@ -525,9 +527,23 @@
     }
   }
 
-  /** Whether `ids` is the WHOLE folder / search selection (the mode, not a loaded page). */
+  /**
+   * A batched run is going: a press (button, shortcut, sheet) is refused, never queued behind it. The
+   * run shrinks the selection after each batch, so a press now would send what is left in ONE request.
+   */
+  function refuseDuringRun(what: string): boolean {
+    if (store.wholeProgress === null) return false;
+    Log.d('MAIL-UI', `${what} refused: a batched run is going`);
+    return true;
+  }
+
+  /**
+   * Whether `ids` goes out in batches, with the count confirmed when destructive: the WHOLE folder
+   * selection (the mode), or ANY selection larger than a batch - SIZE decides, so a retry of the ids
+   * that failed (no longer the "whole" mode, the run shrank the selection) is batched and confirmed too.
+   */
   function isWholeTarget(ids: readonly string[]): boolean {
-    return store.wholeSelected && ids.length === store.wholeTotal;
+    return goesInBatches(ids.length, store.wholeSelected && ids.length === store.wholeTotal);
   }
 
   /**
@@ -557,7 +573,17 @@
     );
     const failed = outcome.failed.reduce((n, f) => n + f.ids.length, 0);
     Log.d('MAIL-UI', `whole-folder ${action}: ${outcome.done.length} done, ${failed} failed`);
-    if (failed > 0) {
+    if (outcome.stopped !== null) {
+      // What stopped it, and how many stay selected (the failed batch and the ones never sent).
+      const left = failed + outcome.notAttempted.length;
+      showToast(
+        m.mail_select_whole_stopped({ count: left, reason: mailErrorText(outcome.stopped) })
+      );
+      Log.w(
+        'MAIL-UI',
+        `whole-folder ${action}: stopped (${outcome.stopped}), ${left} stay selected`
+      );
+    } else if (failed > 0) {
       showToast(m.mail_select_whole_partial({ count: failed }));
       Log.w('MAIL-UI', `whole-folder ${action}: ${outcome.failed.length} batch(es) failed`);
     }
@@ -641,6 +667,7 @@
     const ids = sheet?.ids ?? [];
     sheet = null;
     Log.d('MAIL-UI', `move ${ids.length}`);
+    if (refuseDuringRun('move')) return;
     if (isWholeTarget(ids)) {
       await applyWhole('move', ids, folderId);
       return;
@@ -796,6 +823,7 @@
       count={store.selected.length}
       anyUnread={anySelectedUnread}
       allSelected={store.allSelected}
+      busy={store.wholeProgress !== null}
       onToggleAll={() => (store.allSelected ? store.clearSelection() : store.selectAll())}
       canArchive={!inArchive}
       onBack={() => store.clearSelection()}

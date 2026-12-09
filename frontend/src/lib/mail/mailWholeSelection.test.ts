@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { collectAllIds, runInBatches, WHOLE_PAGE_SIZE } from './mailWholeSelection';
+import { MailError } from './mailErrors';
+import {
+  collectAllIds,
+  goesInBatches,
+  runInBatches,
+  WHOLE_BATCH_SIZE,
+  WHOLE_PAGE_SIZE,
+} from './mailWholeSelection';
 
 describe('collectAllIds', () => {
   it('walks every page until the server says there is no more, each id kept once', async () => {
@@ -50,11 +57,11 @@ describe('runInBatches', () => {
       [4, 5],
       [5, 5],
     ]);
-    expect(outcome).toEqual({ done: ids, failed: [] });
+    expect(outcome).toEqual({ done: ids, failed: [], stopped: null, notAttempted: [] });
   });
 
-  it('a failed batch is reported and the rest CONTINUE', async () => {
-    const boom = new Error('batch 2');
+  it('a TRANSIENT failed batch is reported and the rest CONTINUE', async () => {
+    const boom = new MailError('transport', 'socket');
     const outcome = await runInBatches(
       ids,
       async (batch) => {
@@ -65,11 +72,42 @@ describe('runInBatches', () => {
     );
     expect(outcome.done).toEqual(['1', '2', '5']);
     expect(outcome.failed).toEqual([{ ids: ['3', '4'], error: boom }]);
+    expect(outcome.stopped).toBeNull();
+  });
+
+  it('a NON-transient failure (auth, a refusal) STOPS the run: the rest is never sent', async () => {
+    const run = vi.fn(async (batch: string[]) => {
+      if (batch.includes('3')) throw new MailError('session_expired', 'auth');
+    });
+    const outcome = await runInBatches(ids, run, undefined, 2);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(outcome.done).toEqual(['1', '2']);
+    expect(outcome.failed.map((f) => f.ids)).toEqual([['3', '4']]);
+    expect(outcome.stopped).toBe('session_expired');
+    expect(outcome.notAttempted).toEqual(['5']);
   });
 
   it('no id, no batch', async () => {
     const run = vi.fn();
-    expect(await runInBatches([], run)).toEqual({ done: [], failed: [] });
+    expect(await runInBatches([], run)).toEqual({
+      done: [],
+      failed: [],
+      stopped: null,
+      notAttempted: [],
+    });
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('goesInBatches', () => {
+  it('SIZE decides: more than one batch goes in batches even outside the whole mode (a retry)', () => {
+    expect(goesInBatches(450, false)).toBe(true);
+    expect(goesInBatches(WHOLE_BATCH_SIZE + 1, false)).toBe(true);
+  });
+
+  it('a small selection goes out as one request, unless it is the whole-folder mode', () => {
+    expect(goesInBatches(WHOLE_BATCH_SIZE, false)).toBe(false);
+    expect(goesInBatches(3, false)).toBe(false);
+    expect(goesInBatches(3, true)).toBe(true);
   });
 });

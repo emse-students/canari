@@ -39,6 +39,8 @@
      * (Gmail), so there is no empty toolbar band above the title.
      */
     inline?: boolean;
+    /** A batched run is going: no action, and no change of the selection, until it ends. */
+    busy?: boolean;
     onBack: () => void;
     onAction: (action: MailUiAction) => void;
     onMore: () => void;
@@ -53,6 +55,7 @@
     canArchive,
     showBack = true,
     inline = false,
+    busy = false,
     onBack,
     onAction,
     onMore,
@@ -93,6 +96,7 @@
       aria-label={allSelected ? m.mail_unselect_all() : m.mail_select_all()}
       title={allSelected ? m.mail_unselect_all() : m.mail_select_all()}
       aria-pressed={allSelected}
+      disabled={busy}
       onclick={onToggleAll}
       data-mail-select-all
     >
@@ -104,6 +108,7 @@
       variant="ghost"
       icon
       aria-label={m.mail_action_archive()}
+      disabled={busy}
       onclick={() => onAction('archive')}
     >
       <Archive size={22} />
@@ -114,12 +119,19 @@
     icon
     aria-label={m.mail_action_trash()}
     title={m.mail_action_trash_titled({ key: trashKey })}
+    disabled={busy}
     onclick={() => onAction('trash')}
   >
     <Trash2 size={22} />
   </Button>
   {#if anyUnread}
-    <Button variant="ghost" icon aria-label={m.mail_action_read()} onclick={() => onAction('read')}>
+    <Button
+      variant="ghost"
+      icon
+      aria-label={m.mail_action_read()}
+      disabled={busy}
+      onclick={() => onAction('read')}
+    >
       <MailOpen size={22} />
     </Button>
   {:else}
@@ -127,12 +139,13 @@
       variant="ghost"
       icon
       aria-label={m.mail_action_unread()}
+      disabled={busy}
       onclick={() => onAction('unread')}
     >
       <Mail size={22} />
     </Button>
   {/if}
-  <Button variant="ghost" icon aria-label={m.mail_action_more()} onclick={onMore}>
+  <Button variant="ghost" icon aria-label={m.mail_action_more()} disabled={busy} onclick={onMore}>
     <Ellipsis size={22} />
   </Button>
 </div>
