@@ -1,6 +1,6 @@
 ## Reading owed - the iPhone is woken every ten minutes to check the school mailbox (iOS path A, lot 4c)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

@@ -489,9 +489,31 @@
               </span>
             {/if}
           </div>
-          <p id="guide-bubble-body" class="text-text-muted text-sm leading-relaxed">
-            {view.body()}
-          </p>
+          {#if view.items.length > 0}
+            <ul
+              id="guide-bubble-body"
+              role="list"
+              class="mt-3 flex flex-col gap-2"
+              data-guide-news-items
+            >
+              {#each view.items as item, i (i)}
+                {@const ItemIcon = item.icon}
+                <li class="text-text-main flex items-center gap-3 text-sm">
+                  <span
+                    class="bg-accent/15 text-guide-ink flex size-8 shrink-0 items-center justify-center rounded-lg"
+                    aria-hidden="true"
+                  >
+                    <ItemIcon size={18} />
+                  </span>
+                  <span class="min-w-0 flex-1">{item.text()}</span>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p id="guide-bubble-body" class="text-text-muted text-sm leading-relaxed">
+              {view.body()}
+            </p>
+          {/if}
           {#if view.step.gesture === 'swipe-right'}
             <div
               class="text-guide-ink mt-3 flex items-center justify-center"
