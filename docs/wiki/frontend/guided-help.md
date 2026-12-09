@@ -296,16 +296,21 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.10.0
+
+The what's-new (`guides/whatsNew1100.ts`), replacing 1.9.2's, saying what `store/whats-new.txt` says and no more.
+It is ONE id, `whats-new-1-10-0`, `news: true`, a centred "Aussi dans cette version" summary on `/posts`
+(seven new sounds, renamed groups named in native notifications, offline reaction, vote, agenda and profile,
+the server-paged admin people list, the one-line notifications card). Pinned in `guides/whatsNew1100.test.ts`.
+The retirement rule below holds: 1.9.2's id stays on the allowlist for old clients.
+
 ## What's new in 1.9.2
 
-The what's-new (`guides/whatsNew192.ts`), replacing 1.9.1's two ids, saying what `store/whats-new.txt` says and no more.
-It is ONE id, `whats-new-1-9-2`, `news: true`, a centred "Aussi dans cette version" summary on `/posts`
-(a salon at Mentions stays quiet, the school-mail tools, the search page with avatars, no more notification
-prompt after two "Plus tard"). No step waits on a server mode, so the `-mail` twin of 1.9.1 is not needed.
+Replaced by 1.10.0's (above); kept as the target of the 1.9.2 changelog. One centred id, `whats-new-1-9-2`: a salon at Mentions stays quiet, school-mail tools, the search page, no notification prompt after two "Plus tard".
 
-**Retirement rule:** a news id stays on the allowlist (JSON and both `HELP_IDS`) for good; once no guide declares it, it is simply never handed out again. Older clients still POST it, and an unlisted id is a 400 `HELP_ID_UNKNOWN` plus a server warning. 1.9.0's and 1.9.1's ids (the `-mail` ones included) are kept this way; `helpIds.contract.test.ts` and `help-ids.spec.ts` pin it. `guideNews.test.ts` still accepts a `-mail` twin of the version's id, for a later news that waits on a server mode (`guides/mailGate.ts` holds that predicate).
+**Retirement rule:** a news id stays on the allowlist (JSON and both `HELP_IDS`) for good; once no guide declares it, it is simply never handed out again. Older clients still POST it, and an unlisted id is a 400 `HELP_ID_UNKNOWN` plus a server warning. 1.9.0's, 1.9.1's and 1.9.2's ids (the `-mail` ones included) are kept this way; `helpIds.contract.test.ts` and `help-ids.spec.ts` pin it. `guideNews.test.ts` still accepts a `-mail` twin of the version's id, for a later news that waits on a server mode (`guides/mailGate.ts` holds that predicate).
 
-Pinned in `guides/whatsNew192.test.ts` (declared, one centred step, route, recorded as seen when the welcome tour is met first).
+Pinned in `guides/whatsNew1100.test.ts` (declared, one centred step, route, recorded as seen when the welcome tour is met first).
 
 **A NEW account meets the mail tab through the welcome tour**, not the news: the tour's `mail` step,
 after the chats step, on `nav.mail`, `when: mailTabIsOn` (an ineligible address leaves the step out).
