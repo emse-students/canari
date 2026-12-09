@@ -7663,8 +7663,6 @@
   "admin_alumni_manual_reason_count": "{length} / {max} characters",
   "admin_alumni_manual_submit": "Continue",
   "admin_alumni_manual_confirm": "Manual merge into {name}, with this reason:",
-  "admin_alumni_unpaired_title": "Alumni accounts with no match",
-  "admin_alumni_unpaired_desc": "These accounts an Alumni sign-in created match no existing account. If one is a person already registered under another name, merge it by hand.",
   "admin_alumni_mode_auto": "Unique match by name and promo",
   "admin_alumni_mode_manual": "Merged by hand: {reason}",
   "admin_alumni_closed_title": "Completed merges",

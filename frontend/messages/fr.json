@@ -7663,8 +7663,6 @@
   "admin_alumni_manual_reason_count": "{length} / {max} caractères",
   "admin_alumni_manual_submit": "Continuer",
   "admin_alumni_manual_confirm": "Rattachement à la main vers {name}, avec cette raison :",
-  "admin_alumni_unpaired_title": "Comptes Alumni sans correspondance",
-  "admin_alumni_unpaired_desc": "Ces comptes créés par une connexion Alumni ne ressemblent à aucun compte existant. S'il s'agit d'une personne déjà inscrite sous un autre nom, rattache-le à la main.",
   "admin_alumni_mode_auto": "Correspondance unique par nom et promo",
   "admin_alumni_mode_manual": "Rattaché à la main : {reason}",
   "admin_alumni_closed_title": "Rattachements terminés",

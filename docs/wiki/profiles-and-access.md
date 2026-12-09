@@ -1511,9 +1511,11 @@ build made:
   gone or completed under its lease is a broken invariant, at ERROR. A done `erase` whose merge row is
   gone deletes its own row.
 
-- **The admin page** lists every Alumni-created account not in an open merge: the flagged ones with
-  their targets, then those that match nobody, which only "Rattacher à un autre compte"
-  (`AlumniManualMerge.svelte`) can attach. The open merges show their mode and reason, the closed
+- **The admin page** lists every Alumni-created account with a candidate and not in an open merge, the
+  ones matching by name and promo first with their targets (an account matching nobody is no duplicate
+  and is not listed, [decision](decisions/2026-12-09/alumni-admin-page-shows-only-duplicates.md)); a
+  listed one with no name match is attached by "Rattacher à un autre compte"
+  (`AlumniManualMerge.svelte`). The open merges show their mode and reason, the closed
   ones their three site states and whether the reconciler completed them.
 
 **The three questions this design raised were answered by the owner on 2026-11-26**, each with the
