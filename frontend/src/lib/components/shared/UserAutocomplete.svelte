@@ -255,7 +255,7 @@
     onfocus={handleFocus}
     {placeholder}
     autocomplete="off"
-    class="border-cn-border focus:border-accent/60 focus:ring-accent/45 w-full rounded-xl border bg-(--cn-surface) py-2.5 pr-4 pl-9 text-sm outline-none focus:ring-2"
+    class="border-cn-border w-full rounded-xl border bg-(--cn-surface) py-2.5 pr-4 pl-9 text-sm outline-none"
   />
 
   {#if isLoading}

@@ -432,7 +432,7 @@
           type="text"
           bind:value={renameInput}
           onkeydown={handleRenameKey}
-          class="text-text-main bg-cn-surface focus:border-accent/50 focus:ring-accent/50 min-w-0 flex-1 rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold shadow-inner transition-all outline-none focus:ring-2 dark:border-white/10"
+          class="text-text-main bg-cn-surface min-w-0 flex-1 rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold shadow-inner transition-all outline-none dark:border-white/10"
         />
         <Button onclick={submitRename} aria-label={m.chat_group_validate_rename_label()}>
           <Check size={16} strokeWidth={3} />

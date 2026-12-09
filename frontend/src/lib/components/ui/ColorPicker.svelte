@@ -266,7 +266,7 @@
             onHexInput({ target: { value: '#' + raw } } as unknown as Event);
           }}
           maxlength={6}
-          class="border-cn-border bg-cn-bg text-text-main focus:ring-accent-icon min-w-0 flex-1 rounded-lg border px-2 py-1 font-mono text-xs focus:ring-1 focus:outline-none"
+          class="border-cn-border bg-cn-bg text-text-main min-w-0 flex-1 rounded-lg border px-2 py-1 font-mono text-xs focus:outline-none"
           placeholder="rrggbb"
           spellcheck="false"
         />
