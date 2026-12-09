@@ -5,6 +5,7 @@ import type {
   GuideDefinition,
   GuideEndReason,
   GuideLayout,
+  GuideNewsItem,
   GuidePlacement,
   GuideStep,
 } from './guideTypes';
@@ -85,6 +86,8 @@ export interface GuideView {
   readonly anchorId: string | null;
   readonly title: () => string;
   readonly body: () => string;
+  /** A news step's one-line items; empty for every other step. */
+  readonly items: readonly GuideNewsItem[];
   readonly placement: GuidePlacement;
   /** 1-based, among the steps this layout shows. */
   readonly position: number;
@@ -136,7 +139,8 @@ export class GuideEngine {
       step,
       anchorId: byLayout(step.anchor, run.layout),
       title: byLayout(step.title, run.layout),
-      body: byLayout(step.body, run.layout),
+      body: step.body ? byLayout(step.body, run.layout) : () => '',
+      items: step.items ?? [],
       placement: byLayout(step.placement ?? 'auto', run.layout),
       position: run.index + 1,
       total: run.steps.length,
