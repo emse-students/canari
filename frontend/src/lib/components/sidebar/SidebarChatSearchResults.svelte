@@ -23,7 +23,7 @@
 <div data-chat-search-results class="bg-cn-surface">
   {#if search.failed}
     <p class="text-text-muted px-4 py-8 text-center text-sm">{m.search_section_failed()}</p>
-  {:else if search.hits.length === 0 && search.people.length === 0 && !search.partial}
+  {:else if search.hits.length === 0 && search.people.length === 0 && !search.partial && !search.peopleLoading}
     <p class="text-text-muted px-4 py-8 text-center text-sm font-medium">
       {m.search_no_results({ query: search.query.trim() })}
     </p>

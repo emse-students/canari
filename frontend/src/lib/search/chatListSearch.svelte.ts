@@ -8,6 +8,7 @@
  */
 import type { DiscussionsWiring } from './wiring';
 import { MIN_QUERY_LENGTH, type SearchHit } from './types';
+import { isTransportFailure, transportFailureEvidence } from '$lib/utils/transportFailure';
 
 /** The rows the filter lists at most: a list to scan, not a page to scroll for ever. */
 const CHAT_SEARCH_LIMIT = 50;
@@ -29,6 +30,9 @@ export class ChatListSearch {
   partial = $state(false);
   /** A search failed; the field says so rather than showing an empty list as an answer. */
   failed = $state(false);
+
+  /** A people request is out: "no results" must not claim an answer the directory has not given. */
+  peopleLoading = $state(false);
 
   /** The words {@link people} answers: a re-run for the same words (the index read further) keeps them. */
   private peopleFor = '';
@@ -58,7 +62,8 @@ export class ChatListSearch {
     }
     // THE PEOPLE ROWS ANSWER THE WORDS THEY WERE ASKED FOR: once the words move on they are dropped,
     // so a tap can never start a conversation with someone who no longer matches.
-    if (value.trim() !== this.peopleFor && this.people.length > 0) this.people = [];
+    // The words are reset WITH the rows: a stored answer and the words it answers never disagree.
+    if (value.trim() !== this.peopleFor) this.dropPeople();
     void this.run();
   }
 
@@ -68,8 +73,7 @@ export class ChatListSearch {
     this.query = '';
     this.generation++;
     this.hits = [];
-    this.people = [];
-    this.peopleFor = '';
+    this.dropPeople();
     this.partial = false;
     this.failed = false;
     this.wiring
@@ -133,18 +137,25 @@ export class ChatListSearch {
       for (;;) {
         const words = this.query.trim();
         if (!ready.people || words.length < MIN_QUERY_LENGTH) {
-          this.people = [];
-          this.peopleFor = '';
+          this.dropPeople();
           return;
         }
         if (words === this.peopleFor) return;
-        this.people = [];
+        this.dropPeople();
+        this.peopleLoading = true;
         let hits: SearchHit[];
         try {
           hits = (await ready.people.search({ query: words, limit: CHAT_PEOPLE_LIMIT })).hits;
         } catch (e) {
-          console.error(`[CHAT-SEARCH] the people search failed: ${String(e).slice(0, 200)}`);
-          this.people = [];
+          if (isTransportFailure(e)) {
+            // Offline or unreachable is expected, not a defect: the conversations answer stands.
+            console.debug(
+              `[CHAT-SEARCH] the people search got no answer (${transportFailureEvidence(e as Error)})`
+            );
+          } else {
+            console.error(`[CHAT-SEARCH] the people search failed: ${String(e).slice(0, 200)}`);
+          }
+          this.dropPeople();
           return;
         }
         if (this.query.trim() !== words) {
@@ -157,7 +168,14 @@ export class ChatListSearch {
       }
     } finally {
       this.peopleInFlight = false;
+      this.peopleLoading = false;
     }
+  }
+
+  /** The ONE place the people are emptied: rows and the words they answer go together. */
+  private dropPeople(): void {
+    this.people = [];
+    this.peopleFor = '';
   }
 
   /** Shows a failure, unless a newer run already replaced this one. */
@@ -165,7 +183,7 @@ export class ChatListSearch {
     if (mine !== this.generation) return;
     console.error(`[CHAT-SEARCH] the search failed: ${String(e).slice(0, 200)}`);
     this.hits = [];
-    this.people = [];
+    this.dropPeople();
     this.failed = true;
   }
 }

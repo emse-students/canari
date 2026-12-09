@@ -7,6 +7,7 @@ import { discussionsProvider } from './providers';
 import { ChatListSearch } from './chatListSearch.svelte';
 import type { DiscussionsWiring } from './wiring';
 import type { SearchHit } from './types';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 
 /**
  * THE CHAT LIST'S FILTER FIELD runs the universal search's own Discussions provider: names first,
@@ -298,6 +299,40 @@ describe('the chat list filter', () => {
       expect(search.hits.map((h) => h.key)).toEqual(['c']);
       expect(search.people).toEqual([]);
       expect(calls).toHaveLength(1);
+    });
+
+    it('typing then backspacing during an in-flight request still lists the people of the final words', async () => {
+      const { calls, people } = pending();
+      const search = wiringWith(people);
+      search.setQuery('ab');
+      await settle();
+      calls[0].answer(['abel']);
+      await settle();
+      search.setQuery('abc');
+      await settle();
+      search.setQuery('ab');
+      await settle();
+      // 'abc' is still out: its answer is for words that moved on, and 'ab' is asked next.
+      calls[1].answer(['abc']);
+      await settle();
+      expect(calls.map((c) => c.words)).toEqual(['ab', 'abc', 'ab']);
+      calls[2].answer(['abel']);
+      await settle();
+      expect(search.people.map((h) => h.key)).toEqual(['abel']);
+    });
+
+    it('an offline reader is not logged as an error', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const search = wiringWith(
+        vi.fn(async () => {
+          throw new TransportFailureError(new TypeError('x'));
+        })
+      );
+      search.setQuery('bo');
+      await settle();
+      expect(search.people).toEqual([]);
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
     });
 
     it('a failing people search leaves the conversations answer standing', async () => {
