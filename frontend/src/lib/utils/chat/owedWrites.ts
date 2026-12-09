@@ -238,11 +238,15 @@ function settle(userId: string, entry: OwedWrite): void {
   );
 }
 
-async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
+/**
+ * One delivery attempt. True when a write that had been KEPT after a failure was finally delivered
+ * (the caller sounds once per sweep, never per write).
+ */
+async function deliverOne(userId: string, entry: OwedWrite): Promise<boolean> {
   const handler = handlers.get(entry.kind);
   if (!handler) {
     console.warn(`[OWED] ${entry.key} kept: no handler for kind "${entry.kind}" in this build`);
-    return;
+    return false;
   }
   const lk = listenerKey(userId, entry.clientId);
   try {
@@ -251,19 +255,19 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
     if (error instanceof OwedWriteNotReadyError) {
       console.log(`[OWED] ${entry.key} kept for the next trigger: ${error.message}`);
       keptOnce.add(lk);
-      return;
+      return false;
     }
     if (isTransportFailure(error)) {
       console.warn(`[OWED] ${entry.key} kept: no answer (${String(error)})`);
       keptOnce.add(lk);
-      return;
+      return false;
     }
     if (!isTerminalRefusal(error)) {
       console.warn(
         `[OWED] ${entry.key} kept for the next trigger: not a verdict (${String(error)})`
       );
       keptOnce.add(lk);
-      return;
+      return false;
     }
     console.error(`[OWED] ${entry.key} DROPPED: the server refused it - ${String(error)}`);
     settle(userId, entry);
@@ -271,15 +275,16 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
     const live = listeners.get(lk);
     listeners.delete(lk);
     live?.({ kind: 'dropped', error });
-    return;
+    return false;
   }
   console.log(`[OWED] ${entry.key} delivered (client id ${entry.clientId})`);
   settle(userId, entry);
-  // Finally delivered: it had been kept before. `playAppSound` says nothing unless the app is in view.
-  if (keptOnce.delete(lk)) playAppSound('delivered');
+  // Finally delivered after having been kept: the CALLER sounds, once per sweep.
+  const wasKept = keptOnce.delete(lk);
   const live = listeners.get(lk);
   listeners.delete(lk);
   live?.({ kind: 'sent' });
+  return wasKept;
 }
 
 /**
@@ -295,12 +300,13 @@ export async function flushOwedWrites(userId: string, why: string): Promise<void
   const entries = readAll(userId).filter((e) => !inFlight.has(`${userId}|${e.key}`));
   if (entries.length === 0) return;
   console.log(`[OWED] flush (${why}): ${entries.length} owed write(s) of this account`);
+  let deliveredAfterKept = 0;
   await Promise.all(
     entries.map(async (entry) => {
       const flight = `${userId}|${entry.key}`;
       inFlight.add(flight);
       try {
-        await deliverOne(userId, entry);
+        if (await deliverOne(userId, entry)) deliveredAfterKept++;
       } catch (e) {
         console.error(`[OWED] ${entry.key} threw on delivery:`, e);
       } finally {
@@ -313,6 +319,10 @@ export async function flushOwedWrites(userId: string, why: string): Promise<void
       }
     })
   );
+  if (deliveredAfterKept > 0) {
+    console.log(`[OWED] flush (${why}): ${deliveredAfterKept} kept write(s) delivered, one sound`);
+    playAppSound('delivered');
+  }
 }
 
 /**

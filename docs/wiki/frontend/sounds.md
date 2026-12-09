@@ -33,11 +33,11 @@ on Android. `onAppScreenChange` subscribes to both, and every release below uses
 | "Read" trill (palette A) | Messages the reader wrote are marked read | same | same |
 | "Mail" - three steps (palette A, 2026-12-09) | A new mail notice, when the mail tab is on screen (`notifyUnlessOnScreen`, [mailWatch](../../../frontend/src/lib/mail/mailWatch.svelte.ts)); otherwise the OS notice sounds | same, through `playAppSound` | same |
 | "Comment" - ti-ti-rou | A new unread comment or reply row on my post or comment (`postNotifStore.load`, via `hasNewCommentRow`); a like, a new post or a follower stay silent | same | same |
-| "Payment" - the long whistle | A Lydia payment I made is confirmed (`readPaymentReturnOnce`, `pollPaymentReturn`, `ProductPurchaseButton.readPending`) | same | same |
+| "Payment" - the long whistle | A Lydia payment I made is OBSERVED going unpaid to confirmed: `createPaymentReader` (the form page, which started the checkout), `pollPaymentReturn` (the success page and the guest receipt, only after an unpaid read in the same poll) and `ProductPurchaseButton.readPending`. An answer already paid on its first read (a reload of an old success page or receipt) is silent, and the shared read helpers never sound | same | same |
 | "Confirm" - pi-rou | A form or a booking is validated (`routes/forms/[id]`, `BookingSheet`) | same | same |
 | "Call end" - two descents | A call that had connected ends (`CallService`) | same, a `call`-class cue played AFTER the call gate is released | same |
 | "Error" - the question | A toast of type `error` raised while the user's own gesture is still active (`navigator.userActivation.isActive`, in `showToast`), so a background failure is never a surprise noise | same | same |
-| "Delivered" - pip-pip | An owed write kept after a failure is finally delivered (`owedWrites`), only if the screen is visible | same | same |
+| "Delivered" - pip-pip | An owed write kept after a failure is finally delivered (`owedWrites`), ONCE per flush sweep however many writes it delivered, only if the screen is visible | same | same |
 | Incoming-call ring (Canari's ring "C1", two canaries, 5 s loop - [below](#the-incoming-ring---c1-owners-choice-2026-11-01)) | An incoming call rings in the open app ([calls](modules/calls.md#the-incoming-ring-canaris-own-owner-2026-11-01)) | ANDROID: a native `MediaPlayer` on the RINGTONE stream (`CallRingPlayer.kt`, through `canariCall.ringStart`); elsewhere the shared tone output, the file `static/sounds/canari_ring.wav` looped by its own `AudioBufferSourceNode` ([callRing.ts](../../../frontend/src/lib/utils/callRing.ts)), as a `call` tone (exempt from the call gate) | at the answer, decline or end; on leaving the screen (Android hands the call to the native CallStyle ring; web, desktop and the iPhone's open app post ONE OS notification), restarted on return while the call still rings |
 | The caller's ringback (a canary roll and two falling whistles, 4 s loop) | The caller's invite has left and nobody answered yet (`CallService.ringingOut`) | a looping `<audio>` beside the call's voice in `CallOverlay` ([callRingback.ts](../../../frontend/src/lib/utils/callRingback.ts)), the file `static/sounds/canari_ringback.wav` | paused at the transition that ends the ring, and with the overlay |
 | Voice notes, audio attachments                        | The reader presses play                                                                                                       | an `<audio>` element, under [playbackArbiter](../../../frontend/src/lib/actions/playbackArbiter.ts) | paused by another media starting, and on leaving the screen on a native phone              |
@@ -110,9 +110,13 @@ payment (C "Le long sifflet"), confirm (C "Pi-rou"), call end (A "Deux descentes
 (`GAZOUILLIS`); every in-app one plays through `playAppSound` ([appSound.ts](../../../frontend/src/lib/utils/appSound.ts)),
 the ONE place that checks the Bruitages setting (`settings.soundsEnabled`), that the app is in view
 (no sound in the background) and a 600 ms rate limit per name, then hands the score to `playTone`,
-which already honours the call gate and the Android ringer. The error sound has a second gate,
-`playErrorSoundForUserAction`: it plays only while the click or key that started the action still
-holds a transient user activation, so a failure nobody provoked (a poll, a retry) is silent.
+which already honours the call gate and the Android ringer. **The 600 ms cap is a presentation cap
+only, never a dedupe**: a real duplicate is removed at its source (a payment sounds on the observed
+transition only, a flush sounds once), the cap just keeps two distinct events from stacking trills.
+The error sound has a second gate, `playErrorSoundForUserAction`, a HEURISTIC: it plays only while
+the browser's transient user activation holds (a tap or key within about five seconds). A failure
+that lands in the background within that window of an unrelated tap can still sound; an explicit
+`userInitiated` flag from every call site of `showToast` was judged too wide a change for this pass.
 
 - **OS notifications**: mail, comment and confirm also have a rendered WAV (`render.mjs`, `SHIPPED`).
   Android: `canari_mail_v3` plays it, the comment pushes (those carrying `commentId`) go to the new

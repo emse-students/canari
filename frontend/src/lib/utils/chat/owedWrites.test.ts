@@ -132,6 +132,18 @@ describe('the durable owed writes', () => {
     expect(playAppSound).toHaveBeenCalledWith('delivered');
   });
 
+  it('sounds "delivered" ONCE for a sweep that delivers several kept writes', async () => {
+    let up = false;
+    registerOwedHandler('late', () =>
+      up ? Promise.resolve() : Promise.reject(new TransportFailureError('offline'))
+    );
+    for (const t of ['x', 'y', 'z']) oweWrite(USER, { kind: 'late', target: t, payload: null });
+    await flushOwedWrites(USER, 'no answer');
+    up = true;
+    await flushOwedWrites(USER, 'back');
+    expect(playAppSound).toHaveBeenCalledTimes(1);
+  });
+
   it('does not sound "delivered" for a write the server dropped after keeping it', async () => {
     oweWrite(USER, { kind: 'late', target: 'c', payload: null });
     let refuse = false;

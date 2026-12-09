@@ -769,11 +769,13 @@
     pendingCheckout = {
       submissionId,
       checkoutUrl,
-      reader: createPaymentReader(() =>
-        confirmSubmissionPayment(submissionId).then((answer) => {
-          paidOverCapacityInLine = answer.waitlisted === true;
-          return answer;
-        })
+      reader: createPaymentReader(
+        () =>
+          confirmSubmissionPayment(submissionId).then((answer) => {
+            paidOverCapacityInLine = answer.waitlisted === true;
+            return answer;
+          }),
+        checkoutUrl !== null
       ),
     };
   }

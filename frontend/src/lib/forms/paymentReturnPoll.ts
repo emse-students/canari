@@ -51,6 +51,9 @@ export async function pollPaymentReturn<
   onRead: (answer: T) => void = () => {},
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms))
 ): Promise<PaymentReturnOutcome> {
+  // The sound is the TRANSITION's: an answer already paid on the first read (a reload of an old
+  // success page or receipt) is stale and silent; one read unpaid and then paid sounds once.
+  let sawUnpaid = false;
   for (let attempt = 0; attempt < RETURN_MAX_POLLS; attempt++) {
     const answer = await read();
     onRead(answer);
@@ -58,10 +61,10 @@ export async function pollPaymentReturn<
       paymentReturnVerdict(answer.paymentStatus, answer.requestState)
     );
     if (outcome) {
-      // The payer is looking at this page: the confirmation is the one moment the payment sounds.
-      if (outcome === 'confirmed') playAppSound('payment');
+      if (outcome === 'confirmed' && sawUnpaid) playAppSound('payment');
       return outcome;
     }
+    sawUnpaid = true;
     await sleep(RETURN_POLL_INTERVAL_MS);
   }
   return 'pending';
