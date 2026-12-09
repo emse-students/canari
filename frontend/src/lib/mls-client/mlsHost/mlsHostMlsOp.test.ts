@@ -17,6 +17,7 @@ import { createPortMlsHost, MlsHostHoldFailedError } from './mlsHostPort';
 import { createMlsHostServiceRunner } from './mlsHostService';
 import {
   MLS_HOST_CHANNEL,
+  MLS_HOST_PROTOCOL,
   MLS_STATE_OWNER_LOCK,
   MLS_STATE_SERVING_LOCK,
   type HostChannel,
@@ -129,7 +130,7 @@ describe('the mls op on the worker core', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('answers failed, never silence, when the result cannot cross the port', async () => {
+  it('answers ran-unanswered, never failed and never silence, when the result of a member that RAN cannot cross the port', async () => {
     // A result that cannot be cloned makes the in-memory port's post throw like a real one.
     const { connection, core } = await boot({ exportSecret: async () => ({ fn: () => 1 }) });
     const real = (core as unknown as { post: (p: HostPort, m: unknown) => void }).post.bind(core);
@@ -145,7 +146,33 @@ describe('the mls op on the worker core', () => {
     const out = await actAs(TAB, () =>
       connection.call('mls', { member: 'exportSecret', args: [] })
     );
-    expect(out).toMatchObject({ ok: false, refusal: 'failed', errorName: 'DataCloneError' });
+    expect(out).toMatchObject({
+      ok: false,
+      refusal: 'ran-unanswered',
+      errorName: 'DataCloneError',
+    });
+  });
+});
+
+describe('a port with no welcome', () => {
+  it('is refused not-attached and runs nothing, as one refused at hello would be', async () => {
+    const { core, create } = await boot({ exportSecret: async () => 1 });
+    const { tabEnd, hostEnd } = portPair(WORKER, 2);
+    const replies: { kind: string; outcome?: { refusal?: string } }[] = [];
+    tabEnd.onmessage = (e) => replies.push(e.data as never);
+    actAs(WORKER, () => core.connect(hostEnd));
+    tabEnd.postMessage({
+      protocol: MLS_HOST_PROTOCOL,
+      kind: 'call',
+      id: 1,
+      op: 'mls',
+      args: { member: 'exportSecret', args: [] },
+      basedOn: 0,
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(replies.map((r) => r.kind)).toEqual(['result']);
+    expect(replies[0].outcome?.refusal).toBe('not-attached');
+    expect(create).not.toHaveBeenCalled();
   });
 });
 

@@ -138,7 +138,15 @@ export type MlsHostRefusal =
   /** A hand-off hold failed in the worker, so it runs no further member until the hold is released: nothing was run. */
   | 'hold-failed'
   /** The worker has no MLS service to run it on: nothing was run. */
-  | 'no-service';
+  | 'no-service'
+  /** The call came on a port that never got a welcome (refused at hello): nothing was run. */
+  | 'not-attached'
+  /**
+   * The member RAN and its result could not be posted (it does not structured-clone): it may have
+   * advanced the ratchet. Never retried blindly, unlike `failed` (the member threw: it did not
+   * complete) - a caller that retried a commit or an encrypt here would advance the state twice.
+   */
+  | 'ran-unanswered';
 
 /**
  * What a call answers. `errorName` is the thrown error's `name` when the member threw (`failed`):

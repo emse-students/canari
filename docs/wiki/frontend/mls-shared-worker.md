@@ -360,14 +360,14 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
       implementing the same interface over `call` / `result`.
       - **What moved.** The three page workers' bodies are handlers (`mls*WorkerHandler.ts`) that the
         dedicated workers wire and `mlsInlineWorkers.ts` runs in the caller's own scope as a
-        `Worker`-shaped object (handled and answered on a later turn, in order, nothing after
+        `Worker`-shaped object (handled and answered in a microtask - synchronous work on the worker's own thread, so a long handler blocks every port - in order, nothing after
         `terminate()`). `WebMlsService(pageWorkers?)` takes the three factories; omitted, it starts the
         dedicated workers exactly as before, which a test pins. Protocol 3 adds the `mls` op
         (`{member, args}`): `mlsHostCore` answers it `not-owner` unless it holds both locks (a waiting
         worker builds and loads nothing), `no-service`, or runs it through `mlsHostService.ts`, which
         builds the service lazily at the first call (one build for concurrent first calls, a failed
         build retried and accused). `mlsHostPort.ts` is the port-backed `IMlsService`: each async
-        member is one `mls` call. A result that does not clone is answered `failed`, never silence.
+        member is one `mls` call. A result that does not clone after the member RAN is answered `ran-unanswered` (distinct from `failed`, so a caller never retries a commit or an encrypt that already advanced the ratchet), never silence. A call on a port that got no welcome (refused at hello) is `not-attached`. The stand-ins are linked into the MLS worker's bundle only (`workerStandIns.js` reads the bundle's entry), so a dedicated worker reaching the page still fails `workerScope.test.ts`.
       - **The hand-off hold fails closed, at both ends** (entry
         [hand-off-hold-failure-stops-the-ratchet](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)).
         A `holdForHandOff` the port rejects (worker gone, tab not open, or the worker's own failure)
@@ -383,12 +383,31 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         the three auth error classes moved to `stores/authErrors.ts` (re-exported from `auth.ts`).
         Running `create()` needs the inbound pipeline and the socket moved (pull request 3) and the
         token handed over the port (pull request 4). Nothing builds the port host or calls the `mls`
-        op yet, and `mlsHostStart` is not reachable, so the production bundle is unchanged.
+        op yet, and `mlsHostStart` is not reachable, so the production bundle is semantically unchanged, proven by reading.
       - **Left to later pull requests:** the typed-error CLASSES do not cross a port (only name and
         message: callers matching `instanceof` need pull request 4); the optional members
         `processIncomingMessagesBatch` and `fetchHistoryBatch` are defined on the port host and
         answered `failed` by a worker without them; the production worker pass honouring
         `worker.plugins` is untested until the chunk is emitted.
+      - **GATES BEFORE THE SWITCH goes on** (found by the deep review of pull request 2; each is a
+        scenario a later pull request must close with a test):
+        1. **`aliasWindowToGlobal` makes the page detectors take the page branch.** The worker
+           aliases `window` to its own global for the WASM glue, so code testing `typeof window` or
+           `window.addEventListener` believes it is in a page: `WebMlsService`'s `pagehide` and
+           `pageshow` handlers, `tabLeader`'s `holdLeaderLockUntilUnload`, and
+           `initializeConnection`. Scenario: the worker, as owner, takes a page-only branch (a leader
+           lock held until an unload that never comes, a lifecycle handler on a scope with no such event).
+        2. **`retire()` neither drains in-flight `mls` work nor destroys the service.** A deploy
+           hand-over in the middle of a commit leaves the old worker's member running while the new
+           one takes the locks: two writers. Scenario: retire during `addMember`.
+        3. **`holdFailed` is per worker, not per tab, and the hold guard is checked only when a call
+           arrives.** A hold refused for one tab fails every tab's ratchet until the hold ends, and a
+           call already past the check when the hold fails is not stopped. Scenario: two tabs, one
+           failed hold, a call in flight.
+        4. **Inline crypto and key-package work blocks every port and shares WASM memory.** The page
+           workers run on the shared worker's own thread: a mint or a catch-up page stalls every tab's
+           calls, and `terminate()` cannot stop a mint that is running. Scenario: a 50-package mint
+           with a tab waiting on `describe`.
    3. **The socket and the persister move into the worker.**
    4. **The boot is wired**, with the gate review's three items: "a gesture" is any `pointerdown` or
       `keydown`; an immediate re-attach once the dead worker PROVED progress; an `onConnection` hook.

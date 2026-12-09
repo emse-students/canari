@@ -53,6 +53,25 @@ describe('the port-backed MLS host', () => {
     });
   });
 
+  it('answers not-crossable, logged, when the call cannot be posted (an argument that does not clone)', async () => {
+    const logs: string[] = [];
+    const host = createPortMlsHost(
+      {
+        call: async () => {
+          throw Object.assign(new Error('not cloneable'), { name: 'DataCloneError' });
+        },
+      },
+      (l) => logs.push(l)
+    ) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    await expect(host.exportSecret('g', () => 1)).rejects.toMatchObject({
+      name: 'MlsHostCallError',
+      member: 'exportSecret',
+      refusal: 'not-crossable',
+      errorName: 'DataCloneError',
+    });
+    expect(logs.some((l) => l.includes('ERROR') && l.includes('could not be sent'))).toBe(true);
+  });
+
   it('throws not-crossable for a callback member, a sync member and the handler', () => {
     const { host } = setup();
     expect(() => host.runUnderMlsLock()).toThrow(MlsHostNotCrossableError);

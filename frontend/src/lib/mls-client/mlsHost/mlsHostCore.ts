@@ -459,6 +459,21 @@ export class MlsHostCore {
     args: unknown,
     basedOn: number
   ): Promise<void> {
+    if (!this.ports.has(port)) {
+      // A port refused at hello (other account or build, alive lock refused) is no tab of this worker.
+      this.deps.log(`[MLS-HOST] call ${id} ${op} refused: its port has no welcome`);
+      this.post(port, {
+        kind: 'result',
+        id,
+        version: this.snapshot.version,
+        outcome: {
+          ok: false,
+          refusal: 'not-attached',
+          detail: 'no welcome was given to this port',
+        },
+      });
+      return;
+    }
     this.post(port, { kind: 'accepted', id });
     const version = this.snapshot.version;
     if (VIEW_BOUND_OPS.has(op) && basedOn !== version) {
@@ -508,7 +523,7 @@ export class MlsHostCore {
    * The `mls` op: one member of the host interface run on the worker's MLS service. Refused
    * `not-owner` unless this worker holds both locks (so a waiting worker loads and runs nothing),
    * and `no-service` where no service was wired. The result's version is the one NOW: the member may
-   * have moved the snapshot while it ran. A result the port cannot clone is answered `failed`.
+   * have moved the snapshot while it ran. A result the port cannot clone is answered `ran-unanswered` (the member RAN, so it is never retried blindly).
    */
   private async runMlsCall(port: HostPort, id: number, args: unknown): Promise<void> {
     const answer = (outcome: MlsHostOutcome): void => {
@@ -522,8 +537,8 @@ export class MlsHostCore {
           ...message,
           outcome: {
             ok: false,
-            refusal: 'failed',
-            detail: 'the result does not cross the port',
+            refusal: 'ran-unanswered',
+            detail: 'the member ran; its result does not cross the port',
             errorName: (error as Error)?.name,
           },
         });

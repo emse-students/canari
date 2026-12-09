@@ -16,10 +16,25 @@ export const WORKER_STAND_INS = [
   ['utils/openExternal', 'workers/standIns/openExternal'],
 ];
 
+/** The ONLY worker entry that links the stand-ins: the browser-wide MLS worker. */
+export const STAND_IN_ENTRY = 'src/lib/workers/mlsHost.sharedworker.ts';
+
+/** @param {unknown} input rollup's `input` option: a string, an array or a name-to-path record. */
+function inputPaths(input) {
+  if (typeof input === 'string') return [input];
+  if (Array.isArray(input)) return input.map(String);
+  return input && typeof input === 'object' ? Object.values(input).map(String) : [];
+}
+
 /**
  * Vite plugin: resolves each page module of {@link WORKER_STAND_INS} to its stand-in, whatever
  * spelling the importer used (`$lib/stores/auth`, `./auth`, `../stores/auth`), because it compares
  * what the import RESOLVES to.
+ *
+ * ONLY FOR THE BROWSER-WIDE MLS WORKER'S BUNDLE ({@link STAND_IN_ENTRY}): it is that worker whose
+ * service closure is the page app on purpose. In any other worker pass the plugin does nothing, so a
+ * dedicated worker that reaches `stores/auth` still fails `workerScope.test.ts`, as the page runtime
+ * must never be linked silently into a worker (the `1.4.1-alpha.2` class of defect).
  *
  * @returns {import('vite').Plugin}
  */
@@ -31,11 +46,16 @@ export function workerStandIns() {
       path.join(lib, `${standIn}.ts`),
     ])
   );
+  let active = false;
   return {
     name: 'worker-stand-ins',
     enforce: 'pre',
+    options(options) {
+      active = inputPaths(options.input).some((p) => posix(p).endsWith(STAND_IN_ENTRY));
+      return null;
+    },
     async resolveId(source, importer, options) {
-      if (!importer || options?.isEntry) return null;
+      if (!active || !importer || options?.isEntry) return null;
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
       const standIn = resolved && swaps.get(posix(resolved.id));
       return standIn ? posix(standIn) : null;

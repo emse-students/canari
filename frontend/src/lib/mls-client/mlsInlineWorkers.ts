@@ -26,7 +26,8 @@ type Listener = (event: never) => void;
  * already off the main thread.
  *
  * It keeps what the callers rely on and nothing else: a request is handled on a LATER turn (never
- * re-entrantly inside `postMessage`), replies are delivered on a later turn, in order, and after
+ * re-entrantly inside `postMessage`: a MICROTASK, still synchronous work on the worker's own thread,
+ * so a long handler blocks every port of the worker), replies are delivered on a microtask, in order, and after
  * `terminate()` nothing is handled or delivered. There is no copy of transferred buffers: a caller
  * hands them over and does not read them again, as with a real transfer. A handler that throws
  * is answered as an `error` event, never swallowed - the handlers catch their own failures and post

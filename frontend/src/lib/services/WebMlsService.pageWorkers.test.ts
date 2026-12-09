@@ -62,4 +62,28 @@ describe('WebMlsService page workers', () => {
     await seal(new WebMlsService());
     expect(sealWebMlsState.mock.calls[1][2].workerFactory).toBeUndefined();
   });
+
+  it('passes the injected crypto factory to the catch-up session, and none when not injected', async () => {
+    vi.stubGlobal('Worker', class {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createMlsCryptoWorkerSession.mockReset().mockRejectedValue(new Error('stop here'));
+    const run = async (pageWorkers?: MlsPageWorkers) => {
+      const service = new WebMlsService(pageWorkers) as unknown as Record<string, any>;
+      service.useCryptoWorker = true;
+      service.userId = 'u';
+      service.deviceId = 'd';
+      service.client = { save_state: () => new Uint8Array([1]) };
+      service.messageScheduler = { acquireMlsLock: async () => () => {} };
+      service.beginCatchUpAfterSends = async () => {};
+      service.endCatchUp = () => {};
+      // The sequential fallback after the stubbed failure is not under test.
+      await service.createDecryptSession('group-1').catch(() => undefined);
+    };
+    const crypto = vi.fn(() => fake('crypto'));
+    await run({ crypto } as unknown as MlsPageWorkers);
+    expect(createMlsCryptoWorkerSession.mock.calls[0][1]).toBe(crypto);
+    await run();
+    expect(createMlsCryptoWorkerSession.mock.calls[1][1]).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
 });
