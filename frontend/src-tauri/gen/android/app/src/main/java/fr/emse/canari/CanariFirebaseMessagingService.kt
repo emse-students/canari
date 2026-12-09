@@ -6063,6 +6063,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
         // group's sealed name, so a missing key is said once, not once per reader.
         val cacheKey = NativeCacheKey.retrieve(this)
+        // THE KIND, WHEN THE PUSH DID NOT SAY (a group row the server could not read): the device's own
+        // copy answers, since it lists groups only. A server that knows no group name sends an empty
+        // `groupName`, which on an undeclared kind read as a direct message and titled a renamed group
+        // with its sender (backlog p2). Neither declared nor held: said at WARN, the banner then
+        // keeps the sender's title because nothing says it is a group.
+        val heldName: String? = if (isGroup == null) heldGroupName(groupId, "[GROUP_KIND]", cacheKey) else null
+        val kindIsGroup: Boolean? = ConversationShape.resolveDeclared(isGroup, heldName != null)
+        if (isGroup == null && kindIsGroup == null) {
+            Log.w(TAG, "[GROUP_KIND] group=${ConversationRef.of(groupId)} the push declared no kind and the device holds no group name - titled as a direct message")
+        }
         // THE MEMBER'S LEVEL FOR THIS CONVERSATION, DECIDED ONCE, HERE. `none` never arrives as a
         // visible frame (the server sends it silent); `mentions` arrives as `notifLevel=mentions`
         // because only this device can read who the message names. Decided BEFORE the fallback
@@ -6115,7 +6125,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 if (outcome is PushDecrypt.Refused && !queuedMessageId.isNullOrEmpty()) {
                     enqueueRefusedFrameWorker()
                 }
-                buildFallbackText(appLocaleContext(this), shownName, groupName, isGroup)
+                buildFallbackText(appLocaleContext(this), shownName, groupName, kindIsGroup)
                     .also { Log.w(TAG, "Fallback notification: shown chars=${it.length} named=${shownName.isNotEmpty()} group=${ConversationRef.of(groupId)}") }
             }
 
@@ -6143,8 +6153,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // no longer means "unnamed" - the one Rust rule reads the WebView's copy, else a name the push
         // still carries (a server before slice C), else the members' first names (owner, 2026-11-17).
         // The cache row above keeps the push's name: the app resolves its own label.
-        val titleName = if (isGroup == true) {
-            groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt) ?: groupName
+        // A name statement in the plaintext proves a group whatever the push declared, and the title
+        // call is what LEARNS it into the device's copy (2026-12-09): the held-name shortcut would
+        // skip it, so it yields to the call whenever a statement rides this push.
+        val learnsName = decrypted?.nameStatementJson?.isNotEmpty() == true
+        val titleName = if (kindIsGroup == true || learnsName) {
+            (if (learnsName) null else heldName)
+                ?: groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt) ?: groupName
         } else {
             groupName
         }
@@ -6182,8 +6197,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // ...and takes their place: it runs behind every line that arrived meanwhile.
                     keepsPlace = replacing.isNotEmpty(),
                     namesEachSender = true,
-                    // The payload's own discriminator: an unnamed group is still a group.
-                    declaredGroup = isGroup,
+                    // The payload's own discriminator, else what the device holds: an unnamed group is still a group.
+                    declaredGroup = kindIsGroup,
                     // A generic line is not the message: no smart replies to it ([PlaceholderReplies]).
                     showsMessage = decrypted?.text != null,
                 )
@@ -10052,32 +10067,37 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * [groupTitle], asked with no members: only its `"source": "sealed"` answer is a name. Every
      * reason there is none is said, at the level it deserves.
      */
-    private fun heldGroupName(groupId: String): String? {
+    private fun heldGroupName(
+        groupId: String,
+        tag: String = "[JOIN_ASK]",
+        cacheKey: String = NativeCacheKey.retrieve(this),
+    ): String? {
         if (groupId.isEmpty()) {
-            Log.w(TAG, "[JOIN_ASK] the push names no group - the fixed body")
+            Log.w(TAG, "$tag the push names no group")
             return null
         }
         val ctx = MlsContextLoader.loadPushContext(this)
         if (ctx == null) {
-            Log.w(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} no push context - the fixed body")
+            Log.w(TAG, "$tag group=${ConversationRef.of(groupId)} no push context")
             return null
         }
         val answer = try {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, "", ctx.locale,
-                NativeCacheKey.retrieve(this),
+                cacheKey,
                 "", 0L,
             ))
         } catch (e: Exception) {
-            Log.e(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} ERROR the name answer is unreadable: ${e.javaClass.simpleName} - the fixed body")
+            Log.e(TAG, "$tag group=${ConversationRef.of(groupId)} ERROR the name answer is unreadable: ${e.javaClass.simpleName}")
             return null
         }
         val label = answer.optString("label").takeIf { !answer.isNull("label") && it.isNotEmpty() }
         if (label != null && answer.optString("source") == "sealed") {
-            Log.d(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} named by the name the device holds (chars=${label.length})")
+            Log.d(TAG, "$tag group=${ConversationRef.of(groupId)} named by the name the device holds (chars=${label.length})")
             return label
         }
-        Log.i(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} no name held (${answer.optString("nameReason")}) - the fixed body") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+        // The kind probe says its own, louder line when nothing is held ([GROUP_KIND] in presentFrame).
+        if (tag == "[JOIN_ASK]") Log.i(TAG, "$tag group=${ConversationRef.of(groupId)} no name held (${answer.optString("nameReason")})") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
         return null
     }
 

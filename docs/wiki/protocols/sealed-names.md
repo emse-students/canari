@@ -639,6 +639,29 @@ or leaves it toward a client, Google or Apple.
   with no members, and take only its `"source": "sealed"` answer - the name `group_names.json` holds
   for the push's `groupId`; then a `contentArg` a server before slice C still carries; then the fixed
   phrase. Each reason there is none is said, under `[JOIN_ASK]`.
+- **A push that declares no kind is a group when the device holds its name** (2026-12-08, backlog
+  p2 "a renamed group's push is titled with the sender's name"): the server sends `groupName: ''`
+  and, when it could not read the group row, no `isGroup`; the name rule (`declared ?: name nonempty
+  && name != sender`) then read the group as a direct message and the banner took the SENDER's name.
+  The three composers now ask the device first when `isGroup` is absent (`heldGroupName` with the
+  `[GROUP_KIND]` tag), and a held sealed name makes the kind a group (`ConversationShape.resolveDeclared`,
+  twins `kindIsGroup` in the extension and `canari_push.mm`); the held name is also the title. Neither
+  declared nor held is said at warn on every platform under `[GROUP_KIND]`, and the banner then
+  keeps the DM title: nothing says it is a group. The server cannot classify it itself: a uuid names
+  every MLS conversation, DM or group (`isGroupUuid`), so a missing or unreadable row leaves the kind
+  unknowable there, and the server already warns. **The case with `isGroup` present** (the server always sends it when the row is read): with no held
+  name the title is the members' label, and for a group whose only other member is the sender that
+  label IS the sender's name. It is kept on purpose: it is the very label the app list draws for an
+  unnamed group, and the banner and the list draw a conversation the same way. THE cause candidate
+  for the 2026-12-03 reading is therefore upstream: the native copy (`group_names.json`) is written
+  only by the WebView (`store_group_names`), so a group named or renamed while the app is closed has
+  no copy or a stale one. Closing it needs the native push decrypt (Rust, in the MLS decrypt path,
+  under the engine lock) to read a name-statement frame and write the sealed copy: plaintext it
+  already holds and no key handling, but it is MLS-engine code, so it is its own reviewed entry and
+  is NOT built here. Not reproduced.
+  Tests: `ConversationShapeTest` (JVM, mutation proven),
+  `messageNotificationShape.test.ts` (the three sources). **Not covered:** a rename made while the app
+  was closed leaves the mirror stale until the app opens (the native path applies no rename frame).
 - **The client's legacy readers of the server's name go:**
   - the invite card reads the fragment alone (`inviteCardName`), so a link with none names no group;
   - `repairGroupLabel` and its once-per-name disagreement line are deleted: the list relabels no
@@ -714,6 +737,12 @@ was dead left a missing or stale copy, and its banner fell back to the members' 
 - **Scope.** iOS decrypts visible and silent frames, so it learns both statements. Android decrypts
   visible frames only: a visible `groupRenamed` is learned, a silent `groupNamed` is not (a backlog
   follow-up, [entry](../backlog.d/native-names-copy-learns-renames-while-closed.md)).
+- **The held-name kind probe yields to a statement** (#4642: a push declaring no kind is a group when the device
+  holds its name, and is then titled by that name directly). Since the server declares no kind, that is
+  every group push, and the shortcut would skip the title call that learns. So whenever a name statement
+  rides the decrypted push, the three natives (`learnsName`) take the title call instead, which learns
+  first and then titles from the copy it just wrote; a statement also proves the group, whatever the
+  push declared.
 
 Tests: `group_names.rs` (the order, the contract cases, a stale restatement, a learned rename, a silent
 statement never over a rename), `proto_fields.rs` (a rename carries its statement),

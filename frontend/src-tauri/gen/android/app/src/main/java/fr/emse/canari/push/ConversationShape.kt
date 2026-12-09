@@ -50,6 +50,17 @@ object ConversationShape {
         declared ?: (groupName.isNotEmpty() && groupName != senderName)
 
     /**
+     * The kind a push is drawn as when its payload did NOT declare one (a row the server could not
+     * read), decided from what THIS DEVICE holds: the group-names copy lists groups only, so a
+     * conversation it holds a name for IS a group. Without this, the empty `groupName` of a server
+     * that knows no names (sealed names, slice C) read as "a direct message" and a renamed group's
+     * banner was titled with its sender (backlog p2, 2026-12-03). A declared kind always wins; with
+     * neither a declaration nor a held name the answer stays null - unknown, and the caller says so.
+     */
+    fun resolveDeclared(declared: Boolean?, deviceHoldsGroupName: Boolean): Boolean? =
+        declared ?: if (deviceHoldsGroupName) true else null
+
+    /**
      * The title a group post carries: its name, else [unnamedGroup] ("Conversation de groupe").
      * Never the sender's name: a group titled with its first speaker reads as a direct message with
      * them, which is what the payload's `isGroup` was introduced to stop (2026-09-21).

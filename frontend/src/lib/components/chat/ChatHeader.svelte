@@ -26,6 +26,7 @@
   import { isAbsentUser } from '$lib/utils/users/absentUsers';
   import ProfileLink from '../shared/ProfileLink.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { askProbeWhileBlocked, needsConnectionNow } from '$lib/utils/needsConnection';
   import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -131,6 +132,14 @@
   /** The phone apps draw the opaque phone bar; the website keeps the classic one (`usesGlassChrome`). */
   const glass = usesGlassChrome();
 
+  /** A call needs a live peer and the server: offline, the buttons say so before the tap. */
+  const callBlockedTitle = $derived(needsConnectionNow() ? m.needs_connection_note() : undefined);
+  // The call controls are disabled by the verdict, so they must be able to lift it (see
+  // askProbeWhileBlocked): one probe run is asked when they are shown blocked.
+  $effect(() => {
+    if (callBlockedTitle !== undefined) askProbeWhileBlocked('chat header call controls');
+  });
+
   const settingsLabel = $derived(
     isChannel
       ? m.chat_channel_settings_label()
@@ -177,6 +186,7 @@
         label: m.chat_audio_call_label(),
         icon: Phone,
         onSelect: onStartAudioCall,
+        disabledReason: callBlockedTitle,
       });
     }
     if (showCallButtons && onStartVideoCall) {
@@ -185,6 +195,7 @@
         label: m.chat_video_call_label(),
         icon: Video,
         onSelect: onStartVideoCall,
+        disabledReason: callBlockedTitle,
       });
     }
     if (onOpenMembers) {
@@ -453,12 +464,17 @@
   <!-- Actions (calls, members, search, settings) -->
   <div class="flex shrink-0 items-center gap-1">
     {#if showCallButtons}
+      {#if callBlockedTitle !== undefined}
+        <span id="chat-call-blocked-reason" class="sr-only">{callBlockedTitle}</span>
+      {/if}
       {#if onStartAudioCall}
         <button
           onclick={onStartAudioCall}
+          disabled={callBlockedTitle !== undefined}
           aria-label={m.chat_audio_call_label()}
-          title={m.chat_audio_call_label()}
-          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
+          title={callBlockedTitle ?? m.chat_audio_call_label()}
+          aria-describedby={callBlockedTitle === undefined ? undefined : 'chat-call-blocked-reason'}
+          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
         >
           <Phone size={20} strokeWidth={2.5} />
         </button>
@@ -466,9 +482,11 @@
       {#if onStartVideoCall}
         <button
           onclick={onStartVideoCall}
+          disabled={callBlockedTitle !== undefined}
           aria-label={m.chat_video_call_label()}
-          title={m.chat_video_call_label()}
-          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
+          title={callBlockedTitle ?? m.chat_video_call_label()}
+          aria-describedby={callBlockedTitle === undefined ? undefined : 'chat-call-blocked-reason'}
+          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
         >
           <Video size={20} strokeWidth={2.5} />
         </button>
