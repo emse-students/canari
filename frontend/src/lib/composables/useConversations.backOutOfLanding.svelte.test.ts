@@ -217,3 +217,45 @@ describe('a landing that selects BEFORE the arrival is read (owner report, 2026-
     real.clearHistoryOverlayStack();
   });
 });
+
+describe('a landing routed from another open conversation survives the navigation (owner report, 2026-12-09)', () => {
+  /** What `beforeNavigate` does to the overlay a thread owns: closes it with the reason `navigation`. */
+  const drain = (close: unknown) =>
+    (close as (reason: 'navigation' | 'back') => void)('navigation');
+
+  it('keeps a landing for ANOTHER conversation when its route request drains the open thread', () => {
+    // Resume from the background with conversation A open, tap on B in another tab: the landing
+    // routes (`goto`), `beforeNavigate` drains the overlay of A, and that drain used to end the
+    // landing - the arrival then selected nothing, silently.
+    const convs = withConversation();
+    const other = 'b1b1b1b1-0000-4000-8000-000000000002';
+    convs.conversations.set('OTHER', { id: other, name: 'OTHER', messages: [] } as never);
+    convs.selectConversation(KEY, 'tap');
+    notifNav.navigate(other, 'deep-link');
+
+    drain(pushed[0]);
+
+    expect(convs.selectedContact).toBeNull();
+    expect(notifNav.pending).toBe(other);
+  });
+
+  it('keeps a landing whose target is the thread being drained (re-selected at the arrival)', () => {
+    const convs = withConversation();
+    notifNav.navigate(GROUP_ID, 'deep-link');
+    convs.selectConversation(KEY, 'deep-link');
+
+    drain(pushed[0]);
+
+    expect(notifNav.pending).toBe(GROUP_ID);
+  });
+
+  it("still ends the landing on the reader's own Back (the hardware press)", () => {
+    const convs = withConversation();
+    notifNav.navigate(GROUP_ID, 'tap');
+    convs.selectConversation(KEY, 'tap');
+
+    pushed[0]();
+
+    expect(notifNav.pending).toBeNull();
+  });
+});
