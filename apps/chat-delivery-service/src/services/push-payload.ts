@@ -842,7 +842,7 @@ export function buildInternalApnsRequest(
  *   (owner, 2026-12-09: every notification has a house sound), as Android's `canari_comments` and
  *   `canari_forms` channels;
  * - everything else (a post, the agenda, a trend, a reaction to a post, a like, a follower): NO sound
- *   at all - the `sound` key is omitted, never `"default"` (owner, 2026-12-09, decision 7 of
+ *   at all - the `sound` key is omitted, never `"default"` (owner, 2026-12-09, decision 11 of
  *   docs/wiki/decisions/owner-decisions-of-2026-12-09.md; principle 3, docs/principes.md). Android
  *   keeps these on its silent `canari_social` channel, so both platforms are silent for the same
  *   kinds; `iosNotificationSounds.test.ts` holds the two lists together. They still show as banners.

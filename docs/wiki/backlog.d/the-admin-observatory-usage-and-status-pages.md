@@ -1,6 +1,8 @@
 ## P2 - The admin observatory: /admin/usage and /admin/status get the same rebuild as /admin/storage
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 Owner, 2026-12-06: rebuild `/admin/storage`, `/admin/usage` and `/admin/status` as ONE observatory -
 global totals, time series, distributions, charts - aggregates only, never a person (charter

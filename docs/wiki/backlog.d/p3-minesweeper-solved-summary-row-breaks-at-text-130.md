@@ -1,6 +1,6 @@
 ## P3 - Reading owed - the solved Minesweeper summary row at text 130 % on a phone
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

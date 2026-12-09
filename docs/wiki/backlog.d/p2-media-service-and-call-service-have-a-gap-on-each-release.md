@@ -1,6 +1,6 @@
 ## Reading owed - media-service and call-service no longer have a gap on each release (built 2026-12-07)
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

@@ -132,6 +132,10 @@ describe('the kinds silent on Android are silent on the iPhone (owner, 2026-12-0
 
   it('the local twin posts no sound for those kinds (the empty string), as the server does', () => {
     expect(pushMm).toMatch(/NSString \*houseSound = @"";/);
+    // The branch conditions are pinned too: a form and a comment are the only kinds given a sound.
+    expect(pushMm).toMatch(
+      /NSString \*houseSound = @"";\s+if \(\[msgType isEqualToString:@"form_reminder"\]\) \{\s+houseSound = kCanariSoundConfirm;\s+\} else if \(commentId\.length > 0\) \{\s+houseSound = kCanariSoundComment;\s+\}/
+    );
     expect(pushMm).toMatch(/soundFile == nil\s+\? \[UNNotificationSound defaultSound\]/);
   });
 });
