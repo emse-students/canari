@@ -1979,6 +1979,16 @@
       }
     }
   ],
+  "nav_place_seen_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} non lu déjà vu",
+        "countPlural=other": "{count} non lus déjà vus"
+      }
+    }
+  ],
   "chat_forward_modal_title": "Transférer à…",
   "share_modal_title": "Envoyer à…",
   "share_items_lost": [

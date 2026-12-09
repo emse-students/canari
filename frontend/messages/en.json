@@ -1952,6 +1952,16 @@
       }
     }
   ],
+  "nav_place_seen_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} unread item already seen",
+        "countPlural=other": "{count} unread items already seen"
+      }
+    }
+  ],
   "chat_forward_modal_title": "Forward to…",
   "share_modal_title": "Send to…",
   "share_items_lost": [

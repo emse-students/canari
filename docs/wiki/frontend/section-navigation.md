@@ -138,6 +138,44 @@ iPhone 12, `1.8.7-alpha.3`: a post opened from a conversation, dragged rightward
 
 **Decision: the swipe does not run over a post page** (`isSwipeNavRoute` refuses `/posts/<id>`, `swipeNavigation.ts`), rather than restoring the origin across the camera round trip. Why: the swipe walks the TABS and a post is a page the reader went DOWN into, like the association, profile and event pages the swipe already excludes (this model: "going deeper", not "every tab"). Restoring the origin instead would mean teaching a replace to carry the origin of the entry BELOW the one it overwrites, and the history would still hold the post twice. The feed (`/posts`) still swipes to the camera and to Communities. The iPhone reading [passed on 2026-12-05](../device-verification.md#the-readings-of-2026-12-05-190-alpha1-on-the-mi-9t-the-iphone-12-and-dev).
 
+## The seen dot (2026-12-08)
+
+Owner decision 2026-12-08 ([decisions](../decisions/owner-decisions-of-2026-12-07.md)): on the
+three tabs a reader can leave unread on purpose (`chat`, `communities`, `mail`), the badge has three
+states, `PlaceBadge = none | seen | new` (`navigation/placeSeenState.ts`, pure):
+
+- `new`: red, with the count of items NEW since the last look (the whole total for a tab never
+  visited);
+- `seen`: a small yellow dot (`bg-accent`, label "N non lus deja vus") - unread items remain, nothing
+  arrived since the look;
+- `none`: nothing unread.
+
+**How "new since the visit" is known, with no clock and no server.** Per tab and account the device
+keeps one number, the BASELINE (`ACCOUNT_KEY.placeSeen`, `localStorage`, swept at account deletion):
+the unread total the reader last accounted for. `advanceBaseline` raises it to the total while the tab
+is the active place (looking accounts for everything listed) and only ever LOWERS it while away
+(reading accounts for an item). So `total - baseline` is what arrived after the last look, whatever was
+read in between (5 seen, 2 read, 1 arrives: baseline 3, total 4, one new). Nothing is compared to a
+timestamp, so no message date or time-of-day guess is involved.
+
+**A total that is not the real one yet is ignored** (`known = false`). A restored row starts at
+`unreadCount` 0, which means "not counted yet", not "all read": the real counts arrive later from
+`publishBootCount` (stored page, then the replay, which may raise them). So `known` for the chat and
+communities tabs is `globalConvs.unreadCountsPublished` (`useConversations.svelte.ts`): a success-only fact,
+false while a restore pass runs and after sign-out, true only once a pass ran to its end replay included.
+It is not "rows exist" (the first version, a blocker: it persisted baseline min(5, 0) = 0 and showed a false
+red "5 new" at every restart). For Mail it is "the inbox folder is listed". While unknown the baseline is
+left untouched, so a replay raising the count above the stored page is compared with the baseline of the
+last session and only the genuine arrivals read as new. `forgetPlaceSeen` clears the in-memory copy in the
+account-deletion sweep. Tested by driving `watchPlaceSeen` itself (`placeBadge.svelte.test.ts`).
+
+**One function, three bars.** `placeBadge(placeId, isActive)` (`placeBadge.svelte.ts`) returns the
+`PlaceBadge` for `BottomNav`, `AppSidebar` and the native `NativeTabBar`; `placeBadgeLabel` words the
+accessible name. `watchPlaceSeen` (root layout, once) records the baselines. The notifications and
+dashboard places keep their plain red count. The native iOS bar and the OS app-icon badge are
+unchanged: UIKit has no yellow dot, so the native bar draws its dot for `new` only (a seen tab shows
+nothing there), and the OS badge still counts all unread.
+
 ## One navigation bar under the admin layout (2026-12-08)
 
 Owner report: opening a person in the admin showed several stacked bars. Measured from source (not read live on dev: the harness seat was not reachable from this session): the app shell header, then the admin layout's `Breadcrumb` (`routes/admin/+layout.svelte`, from `adminTrail`), then `PageHeader`'s own back link to `/admin/people` (`people/[id]/+page.svelte` passed `backHref`), then an `h1` with the name, then `ProfileHeader`'s second `h1` with the same name, then a "Profile" `h2`. THE RULE: the layout's breadcrumb is the ONLY navigation bar of an admin page, so no `PageHeader` under `routes/admin` passes `backHref` or `crumbs`. It is enforced by `lib/admin/adminNavOwnership.test.ts`, which scans every admin `.svelte` and fails on one (an explicit guard, not a silent override inside `PageHeader`, which would swallow a caller's own prop). The person page uses `ProfileHeader` as its only header, then the rights section; `page.person.svelte.test.ts` asserts one `h1` (the name), no profile heading and no back link. Other admin pages: none passed `backHref` or `crumbs` (only the person page did). `admin/database` draws its own `h1` with an icon instead of `PageHeader` (a heading inconsistency, not a bar, untouched); `admin/carte/[id]` is a full-screen editor with its own single top bar covering the layout, by design. Owed: a look on both viewports on dev once pre-released.
