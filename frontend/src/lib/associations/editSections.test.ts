@@ -2,7 +2,7 @@
  * THE RIGHTS A SECTION IS GATED ON, and the path that makes Back go up exactly one level.
  *
  * The old edit page validated a requested section only against its static list, so a typed
- * `/edit/danger` (or `?section=`) opened a section its reader held no right for. A section is a
+ * `/edit/archive` (or `?section=`) opened a section its reader held no right for. A section is a
  * route segment now, which makes the segment user input: `mayOpenEditSection` is what refuses it.
  */
 import { describe, it, expect } from 'vitest';
@@ -18,12 +18,14 @@ import {
   mayEnterEditArea,
   adminPresetFor,
   entityBase,
+  kindHasBlock,
   kindHasSection,
   kindOffersFlag,
   permissionMaskFor,
   editRights,
   editSectionHref,
   editTrail,
+  mayOpenEditBlock,
   mayOpenEditSection,
   newMemberDefaultFor,
   parseEditSection,
@@ -51,10 +53,10 @@ describe('which sections a reader may open', () => {
 
   it('opens a section on its own flag and no other', () => {
     const forms = editRights(withFlags(AssociationPermissionFlag.MANAGE_FORMS));
-    expect(visibleEditSections(forms)).toEqual(['profile', 'formulaires']);
+    expect(visibleEditSections(forms)).toEqual(['profile', 'forms']);
     const docs = editRights(withFlags(AssociationPermissionFlag.MANAGE_DOCUMENTS));
     expect(mayOpenEditSection('documents', docs)).toBe(true);
-    expect(mayOpenEditSection('formulaires', docs)).toBe(false);
+    expect(mayOpenEditSection('forms', docs)).toBe(false);
   });
 
   /**
@@ -86,43 +88,44 @@ describe('which sections a reader may open', () => {
     const F = AssociationPermissionFlag;
     expect(editRights(withFlags(F.MANAGE_MEMBERS)).archive).toBe(true);
     expect(editRights(withFlags(F.EDIT_PROFILE)).archive).toBe(false);
-    expect(mayOpenEditSection('danger', editRights(withFlags(F.EDIT_PROFILE)))).toBe(false);
+    expect(mayOpenEditSection('archive', editRights(withFlags(F.EDIT_PROFILE)))).toBe(false);
   });
 
   it('opens the bookings section on MANAGE_BOOKINGS alone, never on MANAGE_FORMS (D30)', () => {
     const bookings = editRights(withFlags(AssociationPermissionFlag.MANAGE_BOOKINGS));
-    expect(visibleEditSections(bookings)).toEqual(['profile', 'reservations']);
+    expect(visibleEditSections(bookings)).toEqual(['profile', 'bookings']);
     const forms = editRights(withFlags(AssociationPermissionFlag.MANAGE_FORMS));
-    expect(mayOpenEditSection('reservations', forms)).toBe(false);
+    expect(mayOpenEditSection('bookings', forms)).toBe(false);
     const list = editRights(withFlags(AssociationPermissionFlag.MANAGE_BOOKINGS), 'list');
-    expect(visibleEditSections(list, LIST_EDIT_SECTIONS)).toEqual(['profile', 'reservations']);
+    expect(visibleEditSections(list, LIST_EDIT_SECTIONS)).toEqual(['profile', 'bookings']);
   });
 
-  it('opens payments on the shop right, and cotisations on members OR shop', () => {
+  it('opens the shop on the shop right, and membership on members OR shop', () => {
     const shop = editRights(withFlags(AssociationPermissionFlag.MANAGE_PRODUCTS));
-    expect(mayOpenEditSection('payments', shop)).toBe(true);
-    expect(mayOpenEditSection('cotisations', shop)).toBe(true);
+    expect(mayOpenEditSection('shop', shop)).toBe(true);
+    expect(mayOpenEditSection('sales', shop)).toBe(true);
+    expect(mayOpenEditSection('membership', shop)).toBe(true);
     expect(mayOpenEditSection('members', shop)).toBe(false);
   });
 
   it('opens the proposal queue on either of its two flags', () => {
     expect(
       mayOpenEditSection(
-        'republications',
+        'collaborations',
         editRights(withFlags(AssociationPermissionFlag.PROPOSE_EVENT))
       )
     ).toBe(true);
     expect(
       mayOpenEditSection(
-        'republications',
+        'collaborations',
         editRights(withFlags(AssociationPermissionFlag.POST_AS_ASSO))
       )
     ).toBe(true);
   });
 
-  it('gives danger to whoever may archive and the audience to a global admin or BDE star', () => {
+  it('gives archive to whoever may archive and the audience block to a global admin or BDE star', () => {
     expect(
-      mayOpenEditSection('danger', editRights(withFlags(AssociationPermissionFlag.MANAGE_MEMBERS)))
+      mayOpenEditSection('archive', editRights(withFlags(AssociationPermissionFlag.MANAGE_MEMBERS)))
     ).toBe(true);
     // An association's own admin never holds the audience, however many flags they have.
     const everyFlag = withFlags(
@@ -130,9 +133,9 @@ describe('which sections a reader may open', () => {
         (v) => typeof v === 'number'
       ) as AssociationPermissionFlag[])
     );
-    expect(mayOpenEditSection('audience', editRights(everyFlag))).toBe(false);
-    expect(mayOpenEditSection('audience', editRights({ ...none, isGlobalAdmin: true }))).toBe(true);
-    expect(mayOpenEditSection('audience', editRights({ ...none, isSuperAdmin: true }))).toBe(true);
+    expect(mayOpenEditBlock('audience', editRights(everyFlag))).toBe(false);
+    expect(mayOpenEditBlock('audience', editRights({ ...none, isGlobalAdmin: true }))).toBe(true);
+    expect(mayOpenEditBlock('audience', editRights({ ...none, isSuperAdmin: true }))).toBe(true);
   });
 
   // Owner, 2026-12-02: "les institutions devraient pouvoir se gerer elle-meme au niveau de leurs
@@ -155,11 +158,11 @@ describe('which sections a reader may open', () => {
       mayOpenEditSection('members', editRights({ ...none, isSuperAdmin: true }, 'institution'))
     ).toBe(false);
     // Its archive stays the platform admin's (lead, 2026-12-02): the roster is not the danger zone.
-    expect(mayOpenEditSection('danger', editRights(manager, 'institution'))).toBe(false);
+    expect(mayOpenEditSection('archive', editRights(manager, 'institution'))).toBe(false);
     expect(
-      mayOpenEditSection('danger', editRights({ ...none, isGlobalAdmin: true }, 'institution'))
+      mayOpenEditSection('archive', editRights({ ...none, isGlobalAdmin: true }, 'institution'))
     ).toBe(true);
-    expect(mayOpenEditSection('danger', editRights(manager, 'association'))).toBe(true);
+    expect(mayOpenEditSection('archive', editRights(manager, 'association'))).toBe(true);
   });
 
   it("keeps an institution's BDE-only flags out of its manager's reach, even when it holds them", () => {
@@ -190,7 +193,7 @@ describe('which sections a reader may open', () => {
     const star = editRights({ ...none, isSuperAdmin: true }, 'institution');
     expect(visibleEditSections(star)).toEqual(['profile']);
     expect(star.delete).toBe(false);
-    expect(mayOpenEditSection('danger', star)).toBe(false);
+    expect(mayOpenEditSection('archive', star)).toBe(false);
     // Its own members keep their flags.
     const own = editRights(withFlags(AssociationPermissionFlag.MANAGE_DOCUMENTS), 'institution');
     expect(own.documents).toBe(true);
@@ -198,9 +201,9 @@ describe('which sections a reader may open', () => {
 
   it('keeps an institution audience to the global admin', () => {
     const star = editRights({ ...none, isSuperAdmin: true }, 'institution');
-    expect(mayOpenEditSection('audience', star)).toBe(false);
+    expect(mayOpenEditBlock('audience', star)).toBe(false);
     expect(
-      mayOpenEditSection('audience', editRights({ ...none, isGlobalAdmin: true }, 'institution'))
+      mayOpenEditBlock('audience', editRights({ ...none, isGlobalAdmin: true }, 'institution'))
     ).toBe(true);
   });
 
@@ -212,59 +215,63 @@ describe('which sections a reader may open', () => {
     expect(editRights({ ...none, isSuperAdmin: true }, 'list').delete).toBe(true);
   });
 
-  // Owner, 2026-11-02 (G3): a list keeps the shop, its cotisation, its purchases, and collects
-  // through a delegation - its money sections are back, with no Lydia account of its own.
-  it('gives a list its sections in hub order, its money ones included, and never an audience', () => {
+  // Owner, 2026-11-02 (G3): a list keeps the shop, its membership, its sales, and collects through
+  // a delegation - its money sections stay, with no Lydia account of its own (2026-12-09 regroup).
+  it('gives a list its sections in hub order, its money ones included', () => {
     const admin = editRights({ ...none, isGlobalAdmin: true }, 'list');
     expect(visibleEditSections(admin, LIST_EDIT_SECTIONS)).toEqual([
       'profile',
       'members',
-      'payments',
-      'documents',
-      'achats',
-      'cotisations',
-      'delegation',
-      'formulaires',
-      'reservations',
+      'membership',
+      'shop',
+      'sales',
+      'collection',
+      'forms',
+      'bookings',
       'partnerships',
-      'republications',
-      'danger',
+      'collaborations',
+      'documents',
+      'archive',
     ]);
     const plain = editRights(none, 'list');
     expect(visibleEditSections(plain, LIST_EDIT_SECTIONS)).toEqual(['profile']);
-    expect(LIST_EDIT_SECTIONS).not.toContain('audience');
+    // A list's audience stays the BDE's: no block of its profile.
+    expect(kindHasBlock('list', 'audience')).toBe(false);
   });
 
   it("opens a list's money sections on its shop right, and never holds its bank account", () => {
     const shop = editRights(withFlags(AssociationPermissionFlag.MANAGE_PRODUCTS), 'list');
     expect(visibleEditSections(shop, LIST_EDIT_SECTIONS)).toEqual([
       'profile',
-      'payments',
-      'achats',
-      'cotisations',
-      'delegation',
+      'membership',
+      'shop',
+      'sales',
+      'collection',
     ]);
     // Nobody holds a list's payout account - its own member, a BDE star, the platform admin.
     const payout = withFlags(AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT);
     expect(editRights(payout, 'list').payoutAccount).toBe(false);
     expect(editRights({ ...none, isGlobalAdmin: true }, 'list').payoutAccount).toBe(false);
     expect(editRights({ ...none, isGlobalAdmin: true }, 'association').payoutAccount).toBe(true);
+    // So a list's collection is its delegation block alone.
+    expect(kindHasBlock('list', 'lydia')).toBe(false);
+    expect(kindHasBlock('list', 'delegation')).toBe(true);
   });
 
-  it('gives an institution its selling-free sections plus its audience, and nothing to sell', () => {
+  it('gives an institution its selling-free sections, its audience a block of the profile', () => {
     expect(EDIT_SECTIONS_BY_KIND.institution).toEqual([
       'profile',
       'members',
-      'documents',
-      'formulaires',
-      'reservations',
+      'forms',
+      'bookings',
       'partnerships',
-      'republications',
-      'audience',
-      'danger',
+      'collaborations',
+      'documents',
+      'archive',
     ]);
+    expect(kindHasBlock('institution', 'audience')).toBe(true);
     expect(editRights({ ...none, isGlobalAdmin: true }, 'institution').products).toBe(false);
-    for (const s of ['payments', 'achats', 'cotisations', 'delegation'] as const) {
+    for (const s of ['membership', 'shop', 'sales', 'collection'] as const) {
       expect(kindHasSection('institution', s)).toBe(false);
     }
     expect(EDIT_SECTIONS_BY_KIND.association).toEqual([...EDIT_SECTIONS]);
@@ -274,10 +281,10 @@ describe('which sections a reader may open', () => {
     const list = (f: AssociationPermissionFlag) => editRights(withFlags(f), 'list');
     expect(
       visibleEditSections(list(AssociationPermissionFlag.PROPOSE_EVENT), LIST_EDIT_SECTIONS)
-    ).toContain('republications');
+    ).toContain('collaborations');
     expect(
       visibleEditSections(list(AssociationPermissionFlag.MANAGE_FORMS), LIST_EDIT_SECTIONS)
-    ).toContain('formulaires');
+    ).toContain('forms');
   });
 
   // F2: a BDE governing a list (its super-admin) enters the area without being a member - it may
@@ -299,7 +306,9 @@ describe('which sections a reader may open', () => {
 
 describe('parseEditSection', () => {
   it('accepts a section key and nothing else', () => {
-    expect(parseEditSection('republications')).toBe('republications');
+    expect(parseEditSection('collaborations')).toBe('collaborations');
+    // An old segment is not a section any more: `resolveEditSection` maps it.
+    expect(parseEditSection('republications')).toBeNull();
     expect(parseEditSection('admin')).toBeNull();
     expect(parseEditSection('')).toBeNull();
     expect(parseEditSection(null)).toBeNull();

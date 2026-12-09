@@ -179,3 +179,21 @@ nothing there), and the OS badge still counts all unread.
 ## One navigation bar under the admin layout (2026-12-08)
 
 Owner report: opening a person in the admin showed several stacked bars. Measured from source (not read live on dev: the harness seat was not reachable from this session): the app shell header, then the admin layout's `Breadcrumb` (`routes/admin/+layout.svelte`, from `adminTrail`), then `PageHeader`'s own back link to `/admin/people` (`people/[id]/+page.svelte` passed `backHref`), then an `h1` with the name, then `ProfileHeader`'s second `h1` with the same name, then a "Profile" `h2`. THE RULE: the layout's breadcrumb is the ONLY navigation bar of an admin page, so no `PageHeader` under `routes/admin` passes `backHref` or `crumbs`. It is enforced by `lib/admin/adminNavOwnership.test.ts`, which scans every admin `.svelte` and fails on one (an explicit guard, not a silent override inside `PageHeader`, which would swallow a caller's own prop). The person page uses `ProfileHeader` as its only header, then the rights section; `page.person.svelte.test.ts` asserts one `h1` (the name), no profile heading and no back link. Other admin pages: none passed `backHref` or `crumbs` (only the person page did). `admin/database` draws its own `h1` with an icon instead of `PageHeader` (a heading inconsistency, not a bar, untouched); `admin/carte/[id]` is a full-screen editor with its own single top bar covering the layout, by design. Owed: a look on both viewports on dev once pre-released.
+
+## The settings hub in five groups (owner, 2026-12-09)
+
+`lib/associations/editSections.ts` is the ONE registry of the association, list and institution settings (`/associations/<slug>/edit/[[section]]`, `/lists/<slug>/edit/[[section]]`). `EDIT_GROUPS` gives five headed groups in order - identity [profile], people [members, membership], money [shop, sales, collection], activities [forms, bookings, partnerships, collaborations], vault [documents] - and `EDIT_BOTTOM_SECTIONS` the separate `archive` zone (12 section keys). `editHubLayout(rights, kind)` drops what the reader or the kind cannot open, heading included; `buildEditHub` (`editSectionView.ts`) dresses it for `EditSectionHub.svelte`, shared by both routes.
+
+| Old key | Now | Gate (unchanged) |
+| --- | --- | --- |
+| payments | `shop` (boutique) + `collection` (Lydia block) | products / payout account |
+| achats | `sales` | products |
+| cotisations | `membership` | members or products |
+| delegation | `collection` (delegation block) | products |
+| formulaires | `forms` | forms |
+| reservations | `bookings` | bookings |
+| republications | `collaborations` | proposals |
+| audience | `profile` (audience block) | audience (platform admin or BDE super-admin) |
+| danger | `archive` | archive |
+
+Blocks (`EditBlock`: audience, lydia, delegation) carry the per-kind availability (`kindHasBlock`) and the right (`mayOpenEditBlock`) inside a section: a list has no Lydia block, an institution no delegation and no money group. `resolveEditSection` maps every old key (`LEGACY_EDIT_SECTIONS`), and both `+page.ts` loaders redirect it, `?section=` included. Known limit: the redirect is static (no rights at load), so an old `payments` link goes to `shop`; a reader with only the payout right lands on the hub and finds Encaissement there. Notification targets (`notificationTarget.ts`) point at the new keys. Tested in `editSections.test.ts`, `editSectionsGroups.test.ts` (old gate versus new block over every flag subset, tier and kind) and `page.load.test.ts`. Owed: a web look as an association admin, a list, an institution and a member holding one right.

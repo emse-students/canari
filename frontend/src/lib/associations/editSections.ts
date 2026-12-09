@@ -2,7 +2,7 @@
  * THE SECTIONS OF AN ASSOCIATION'S MANAGEMENT AREA, AND WHO MAY OPEN EACH.
  *
  * A section is a ROUTE segment (`/associations/<slug>/edit/<section>`), so the segment is user
- * input: anyone may type `/edit/danger`. The old page validated a requested section only against
+ * input: anyone may type `/edit/archive`. The old page validated a requested section only against
  * the static list, which is how it rendered a section its reader held no right for. The rule lives
  * HERE, once, and both the hub (which rows to draw) and the section route (whether to render) ask
  * it - never a second expression.
@@ -23,24 +23,54 @@ import {
 } from '$lib/associations/api';
 import { mayWriteFields, PROFILE_FORM_FIELDS } from '$lib/associations/updateFields';
 
-/** The section keys, in hub order. `republications` keeps its name: old notifications link to it. */
-export const EDIT_SECTIONS = [
-  'profile',
-  'members',
-  'payments',
-  'documents',
-  'achats',
-  'cotisations',
-  'delegation',
-  'formulaires',
-  'reservations',
-  'partnerships',
-  'republications',
-  'audience',
-  'danger',
+/**
+ * THE HUB'S GROUPS, IN ORDER (owner, 2026-12-09): five HEADED groups, then a bottom zone apart. The
+ * ONE place the order, the grouping and the keys are written - the hub of every kind and both
+ * routes read it, never a list of their own. A group a reader (or a kind) has no section in is not
+ * drawn. The headings are localized by `editSectionView.ts`, keyed by `EditGroupKey`.
+ */
+export const EDIT_GROUPS = [
+  { key: 'identity', sections: ['profile'] },
+  { key: 'people', sections: ['members', 'membership'] },
+  { key: 'money', sections: ['shop', 'sales', 'collection'] },
+  { key: 'activities', sections: ['forms', 'bookings', 'partnerships', 'collaborations'] },
+  { key: 'vault', sections: ['documents'] },
 ] as const;
 
-export type EditSection = (typeof EDIT_SECTIONS)[number];
+/** The sections drawn apart, under every group: the reversible and destructive controls. */
+export const EDIT_BOTTOM_SECTIONS = ['archive'] as const;
+
+export type EditGroupKey = (typeof EDIT_GROUPS)[number]['key'];
+
+export type EditSection =
+  | (typeof EDIT_GROUPS)[number]['sections'][number]
+  | (typeof EDIT_BOTTOM_SECTIONS)[number];
+
+/** Every section key, in hub order (groups first, then the bottom zone). */
+export const EDIT_SECTIONS: readonly EditSection[] = [
+  ...EDIT_GROUPS.flatMap((g) => g.sections as readonly EditSection[]),
+  ...EDIT_BOTTOM_SECTIONS,
+];
+
+/**
+ * The URL segments of the 13-section hub and where each now lives (owner, 2026-12-09). Old
+ * notifications, bookmarks and the forms' return flow still carry them, so every one REDIRECTS
+ * (`resolveEditSection`). `payments` held two things, the shop and the Lydia account: it lands on
+ * `shop` (the boutique was its page); the Lydia account is a block of `collection`. `audience`
+ * became a block of `profile`; `delegation` merged with the Lydia account in `collection`.
+ * `partnerships` kept its key and is not listed.
+ */
+export const LEGACY_EDIT_SECTIONS: Readonly<Record<string, EditSection>> = {
+  payments: 'shop',
+  achats: 'sales',
+  cotisations: 'membership',
+  delegation: 'collection',
+  formulaires: 'forms',
+  reservations: 'bookings',
+  republications: 'collaborations',
+  audience: 'profile',
+  danger: 'archive',
+};
 
 /** The three tiers the rights are read from; see `mayActOnAssociation`. */
 export interface EditPermissionContext {
@@ -52,6 +82,19 @@ export interface EditPermissionContext {
 /** Narrows an untrusted string (a URL segment, a query value) to a section key. */
 export function parseEditSection(value: string | null | undefined): EditSection | null {
   return (EDIT_SECTIONS as readonly string[]).includes(value ?? '') ? (value as EditSection) : null;
+}
+
+/**
+ * Like `parseEditSection`, but an OLD segment (`LEGACY_EDIT_SECTIONS`) maps to the section it
+ * moved to: what both routes' loaders redirect on, so no old link dies. `null` is neither.
+ */
+export function resolveEditSection(value: string | null | undefined): EditSection | null {
+  const current = parseEditSection(value);
+  if (current) return current;
+  if (value && Object.prototype.hasOwnProperty.call(LEGACY_EDIT_SECTIONS, value)) {
+    return LEGACY_EDIT_SECTIONS[value];
+  }
+  return null;
 }
 
 /** The rights the sections gate on, gathered once. */
@@ -85,9 +128,9 @@ export interface EditRights {
   proposals: boolean;
   payoutAccount: boolean;
   audience: boolean;
-  /** Archiving, the `danger` section's reversible card: the `archived` field's right. */
+  /** Archiving, the `archive` section's reversible card: the `archived` field's right. */
   archive: boolean;
-  /** The delete card inside `danger`. */
+  /** The delete card inside `archive`. */
   delete: boolean;
 }
 
@@ -150,8 +193,41 @@ export function mayEnterEditArea(ctx: {
 }
 
 /**
+ * The CONTROLS a section is made of, where a section holds several the rights gate differently
+ * (owner, 2026-12-09: "each block keeps its own gate"). `audience` is the institution/BDE-star
+ * block of `profile`; `lydia` and `delegation` are the two blocks of `collection`.
+ */
+export type EditBlock = 'audience' | 'lydia' | 'delegation';
+
+/** Whether a reader holding `rights` may use `block`: the right each block was gated on before the merge. */
+export function mayOpenEditBlock(block: EditBlock, rights: EditRights): boolean {
+  switch (block) {
+    case 'audience':
+      return rights.audience;
+    case 'lydia':
+      return rights.payoutAccount;
+    case 'delegation':
+      return rights.products;
+  }
+}
+
+/** Whether `kind` draws `block` at all: a list has no Lydia account, an institution no money. */
+export function kindHasBlock(kind: Association['type'], block: EditBlock): boolean {
+  switch (block) {
+    case 'audience':
+      // A list's audience stays the BDE's and is not drawn (see `EDIT_SECTIONS_BY_KIND`).
+      return kind !== 'list';
+    case 'lydia':
+      return kind === 'association';
+    case 'delegation':
+      return kind !== 'institution';
+  }
+}
+
+/**
  * Whether `section` may be drawn for a reader holding `rights`. `profile` is the one open to all:
- * drawn read-only, and editable on `rights.profile`.
+ * drawn read-only, and editable on `rights.profile`. A section made of blocks opens when the reader
+ * may open ANY of them (`collection`), so no right that opened a page before closes it now.
  */
 export function mayOpenEditSection(section: EditSection, rights: EditRights): boolean {
   switch (section) {
@@ -159,72 +235,47 @@ export function mayOpenEditSection(section: EditSection, rights: EditRights): bo
       return true;
     case 'members':
       return rights.members;
-    case 'payments':
-      return rights.payoutAccount || rights.products;
+    case 'membership':
+      return rights.members || rights.products;
+    case 'shop':
+    case 'sales':
+      return rights.products;
+    case 'collection':
+      return mayOpenEditBlock('lydia', rights) || mayOpenEditBlock('delegation', rights);
     case 'documents':
       return rights.documents;
-    case 'achats':
-    case 'delegation':
-      return rights.products;
-    case 'cotisations':
-      return rights.members || rights.products;
-    case 'formulaires':
+    case 'forms':
       return rights.forms;
-    case 'reservations':
+    case 'bookings':
       return rights.bookings;
     case 'partnerships':
       return rights.partnerships;
-    case 'republications':
+    case 'collaborations':
       return rights.proposals;
-    case 'audience':
-      return rights.audience;
-    case 'danger':
+    case 'archive':
       return rights.archive;
   }
 }
 
 /**
- * THE ONE TABLE OF WHICH SECTIONS EACH KIND OF ENTITY HAS (owner, 2026-10-31, widened 2026-11-02).
- *
- * An association has every section. A LIST keeps the shop, its cotisation, its purchases and every
- * paid feature, but holds no Lydia account of its own and collects through a payment DELEGATION to
- * an association that accepts it: it has `payments` (the boutique alone - the page draws no Lydia
- * enrolment, its kind excluding the payout right), `achats`, `cotisations` and `delegation`. An
- * INSTITUTION collects nothing - no shop, cotisations, purchases, delegation or payments. Both
- * keep documents, forms, bookable spaces, partnerships and the republication/co-organisation
- * queue. An institution alone has an audience (a global admin's, `AUDIENCE_INSTITUTION_ADMIN_ONLY`;
- * a list's audience stays the BDE's and is not a section of its own). The rights are the SAME
- * `mayOpenEditSection` answers; only the roster of keys differs.
+ * THE ONE TABLE OF WHICH SECTIONS EACH KIND OF ENTITY HAS (owner, 2026-10-31, widened 2026-11-02,
+ * regrouped 2026-12-09). An association has every section. A LIST keeps the shop, its membership,
+ * its sales and a `collection` of delegation alone (it holds no Lydia account and collects through
+ * a payment DELEGATION to an association that accepts it). An INSTITUTION collects nothing: no
+ * shop, membership, sales or collection; its audience is a block of its profile. Both keep
+ * documents, forms, bookable spaces, partnerships and the collaboration queue. The rights are the
+ * SAME `mayOpenEditSection` answers; only the roster of keys differs.
  *
  * The permission editor's offered flags are derived from THIS table AND the kind's excluded flags
  * (`permissionMaskFor`), so a kind is never offered a right it cannot hold - a list is offered the
  * shop and never the bank account.
  */
-const SELLING_FREE_SECTIONS: readonly EditSection[] = [
-  'profile',
-  'members',
-  'documents',
-  'formulaires',
-  'reservations',
-  'partnerships',
-  'republications',
-  'danger',
-];
-
-/** The money sections a list keeps: it collects through a delegate (owner, 2026-11-02). */
-const LIST_MONEY_SECTIONS: readonly EditSection[] = [
-  'payments',
-  'achats',
-  'cotisations',
-  'delegation',
-];
+const MONEY_SECTIONS: readonly EditSection[] = ['membership', 'shop', 'sales', 'collection'];
 
 export const EDIT_SECTIONS_BY_KIND: Record<Association['type'], readonly EditSection[]> = {
   association: EDIT_SECTIONS,
-  list: EDIT_SECTIONS.filter(
-    (s) => SELLING_FREE_SECTIONS.includes(s) || LIST_MONEY_SECTIONS.includes(s)
-  ),
-  institution: EDIT_SECTIONS.filter((s) => SELLING_FREE_SECTIONS.includes(s) || s === 'audience'),
+  list: EDIT_SECTIONS,
+  institution: EDIT_SECTIONS.filter((s) => !MONEY_SECTIONS.includes(s)),
 };
 
 /** The sections a list's management area has (see `EDIT_SECTIONS_BY_KIND`). */
@@ -234,28 +285,24 @@ export const LIST_EDIT_SECTIONS: readonly EditSection[] = EDIT_SECTIONS_BY_KIND.
 const SECTION_FLAGS: Record<EditSection, readonly AssociationPermissionFlag[]> = {
   profile: [AssociationPermissionFlag.EDIT_PROFILE],
   members: [AssociationPermissionFlag.MANAGE_MEMBERS],
-  payments: [
+  membership: [AssociationPermissionFlag.MANAGE_MEMBERS, AssociationPermissionFlag.MANAGE_PRODUCTS],
+  shop: [AssociationPermissionFlag.MANAGE_PRODUCTS],
+  sales: [AssociationPermissionFlag.MANAGE_PRODUCTS],
+  collection: [
     AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT,
     AssociationPermissionFlag.MANAGE_PRODUCTS,
   ],
   documents: [AssociationPermissionFlag.MANAGE_DOCUMENTS],
-  achats: [AssociationPermissionFlag.MANAGE_PRODUCTS],
-  cotisations: [
-    AssociationPermissionFlag.MANAGE_MEMBERS,
-    AssociationPermissionFlag.MANAGE_PRODUCTS,
-  ],
-  delegation: [AssociationPermissionFlag.MANAGE_PRODUCTS],
-  formulaires: [AssociationPermissionFlag.MANAGE_FORMS],
-  reservations: [AssociationPermissionFlag.MANAGE_BOOKINGS],
+  forms: [AssociationPermissionFlag.MANAGE_FORMS],
+  bookings: [AssociationPermissionFlag.MANAGE_BOOKINGS],
   partnerships: [AssociationPermissionFlag.MANAGE_PARTNERSHIPS],
-  republications: [AssociationPermissionFlag.POST_AS_ASSO, AssociationPermissionFlag.PROPOSE_EVENT],
-  audience: [],
-  danger: [AssociationPermissionFlag.MANAGE_MEMBERS],
+  collaborations: [AssociationPermissionFlag.POST_AS_ASSO, AssociationPermissionFlag.PROPOSE_EVENT],
+  archive: [AssociationPermissionFlag.MANAGE_MEMBERS],
 };
 
 /**
  * The permission bits a kind's role editor offers: the union of the flags of its sections, minus
- * the flags its kind excludes (`TYPE_EXCLUDED_FLAGS`: a list's `payments` section carries the shop,
+ * the flags its kind excludes (`TYPE_EXCLUDED_FLAGS`: a list's `collection` carries delegation and its `shop` the shop,
  * never the bank account). The BDE flags are not here - `AssociationMemberRow` adds them for a BDE
  * association on top.
  */
@@ -373,4 +420,28 @@ export function editTrail(
     });
   }
   return trail;
+}
+
+/** One headed group of the hub, with the sections of it a reader may open (never empty). */
+export interface EditHubGroup {
+  key: EditGroupKey;
+  sections: EditSection[];
+}
+
+/**
+ * THE HUB, as data: the headed groups in order, each with only the sections `kind` has AND the
+ * reader may open (an empty group is dropped, heading included), then the bottom zone apart. Both
+ * routes draw exactly this - there is no per-route list.
+ */
+export function editHubLayout(
+  rights: EditRights,
+  kind: Association['type']
+): { groups: EditHubGroup[]; bottom: EditSection[] } {
+  const open = (s: EditSection) => kindHasSection(kind, s) && mayOpenEditSection(s, rights);
+  const groups: EditHubGroup[] = [];
+  for (const group of EDIT_GROUPS) {
+    const sections = (group.sections as readonly EditSection[]).filter(open);
+    if (sections.length > 0) groups.push({ key: group.key, sections });
+  }
+  return { groups, bottom: EDIT_BOTTOM_SECTIONS.filter(open) };
 }

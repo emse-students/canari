@@ -17,20 +17,7 @@
   } from '$lib/associations/api';
   import { currentUserId, isGlobalAdmin } from '$lib/stores/user';
   import { resolveUserDisplayName, rosterDisplayName } from '$lib/utils/users/displayName';
-  import {
-    Building2,
-    Users,
-    TriangleAlert,
-    CalendarClock,
-    FolderLock,
-    ClipboardList,
-    Handshake,
-    Inbox,
-    CreditCard,
-    Users as UsersIcon,
-    HandCoins,
-    Share2,
-  } from '@lucide/svelte';
+  import { FolderLock } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import EditProfileTab from '$lib/components/associations/edit/EditProfileTab.svelte';
   import EditMembersTab from '$lib/components/associations/edit/EditMembersTab.svelte';
@@ -43,22 +30,22 @@
   import EditBoutiqueTab from '$lib/components/associations/edit/EditBoutiqueTab.svelte';
   import EditAchatsTab from '$lib/components/associations/edit/EditAchatsTab.svelte';
   import EditCotisationsTab from '$lib/components/associations/edit/EditCotisationsTab.svelte';
-  import EditDelegationTab from '$lib/components/associations/edit/EditDelegationTab.svelte';
+  import EditCollectionTab from '$lib/components/associations/edit/EditCollectionTab.svelte';
+  import EditSectionHub from '$lib/components/associations/edit/EditSectionHub.svelte';
+  import { buildEditHub, editSectionLabel } from '$lib/associations/editSectionView';
   import {
     activePaymentProvider,
     loadActivePaymentProvider,
   } from '$lib/associations/activePaymentProvider.svelte';
-  import SectionHub from '$lib/components/navigation/SectionHub.svelte';
-  import type { HubIcon, HubRow } from '$lib/components/navigation/breadcrumb';
   import {
-    LIST_EDIT_SECTIONS,
     editRights,
     editSectionHref,
     editTrail,
+    kindHasSection,
     mayEnterEditArea,
+    mayOpenEditBlock,
     mayOpenEditSection,
     parseEditSection,
-    visibleEditSections,
     type EditSection,
   } from '$lib/associations/editSections';
   import { wordingFor } from '$lib/associations/kindWording';
@@ -116,55 +103,13 @@
   let canDeleteList = $derived(isGlobalAdminUser || isSuperAdminUser);
 
   const slug = $derived((page.params as Record<string, string>).slug);
-  /** Where a list's not-ready banners send its managers: the delegation section. */
+  /** Where a list's not-ready banners send its managers: the collection section (its delegation). */
   let delegationHref = $derived(
-    resolve(internalPath(editSectionHref(slug, 'delegation', '/lists')))
+    resolve(internalPath(editSectionHref(slug, 'collection', '/lists')))
   );
-
-  const SECTION_ICONS: Partial<Record<EditSection, HubIcon>> = {
-    profile: Building2,
-    members: Users,
-    payments: CreditCard,
-    documents: FolderLock,
-    achats: UsersIcon,
-    cotisations: HandCoins,
-    delegation: Share2,
-    formulaires: ClipboardList,
-    reservations: CalendarClock,
-    partnerships: Handshake,
-    republications: Inbox,
-    danger: TriangleAlert,
-  };
-
-  /** The localized name of a section; a message must be read at render time, hence a function. */
-  function sectionLabel(section: EditSection): string {
-    switch (section) {
-      case 'members':
-        return m.common_members_label();
-      case 'payments':
-        return m.asso_edit_tab_payments();
-      case 'achats':
-        return m.asso_edit_tab_achats();
-      case 'cotisations':
-        return m.asso_edit_tab_cotisations();
-      case 'delegation':
-        return m.asso_edit_tab_delegation();
-      case 'danger':
-        return m.asso_edit_tab_danger();
-      case 'reservations':
-        return m.bookings_tab_label();
-      case 'documents':
-        return m.asso_edit_tab_documents();
-      case 'formulaires':
-        return m.asso_edit_tab_formulaires();
-      case 'partnerships':
-        return m.asso_edit_tab_partenariats();
-      case 'republications':
-        return m.asso_edit_tab_proposals();
-      default:
-        return m.asso_edit_tab_profile();
-    }
-  }
+  let membershipHref = $derived(
+    resolve(internalPath(editSectionHref(slug, 'membership', '/lists')))
+  );
 
   /** The path to this page (see `editTrail`); every crumb is a link. */
   let crumbs = $derived(
@@ -173,24 +118,14 @@
       directoryHref: wordingFor('list').directoryHref,
       asso: list?.name,
       edit: m.list_edit_page_title(),
-      section: editSection ? sectionLabel(editSection) : undefined,
+      section: editSection ? editSectionLabel(editSection) : undefined,
       base: '/lists',
     })
   );
 
-  /** One hub row per section the reader may open. */
-  let hubRows = $derived(
-    visibleEditSections(rights, LIST_EDIT_SECTIONS).map((section): HubRow => ({
-      key: section,
-      href: editSectionHref(slug, section, '/lists'),
-      label: sectionLabel(section),
-      icon: SECTION_ICONS[section]!,
-      summary:
-        section === 'members'
-          ? m.asso_edit_hub_members_summary({ count: members.length })
-          : undefined,
-      tone: section === 'danger' ? 'danger' : 'default',
-    }))
+  /** The headed groups of sections the reader may open, and the bottom zone (see `buildEditHub`). */
+  let hubView = $derived(
+    buildEditHub({ slug, base: '/lists', kind: 'list', rights, memberCount: members.length })
   );
 
   // A segment is user input: once the rights are known, a section its reader may not open is
@@ -206,7 +141,7 @@
   );
   $effect(() => {
     if (loading || !list || !editSection || !mayEnterArea) return;
-    if (!mayOpenEditSection(editSection, rights)) {
+    if (!kindHasSection('list', editSection) || !mayOpenEditSection(editSection, rights)) {
       console.warn('[lists/edit] section refused, back to the hub', editSection);
       void goto(resolve(internalPath(editSectionHref(slug, null, '/lists'))), { replace: true });
     }
@@ -265,7 +200,7 @@
 
 <PageContainer>
   <PageHeader
-    title={editSection ? sectionLabel(editSection) : m.list_edit_page_title()}
+    title={editSection ? editSectionLabel(editSection) : m.list_edit_page_title()}
     subtitle={list?.promo ? m.list_campaigns_heading({ year: list.promo }) : undefined}
     {crumbs}
   />
@@ -289,7 +224,7 @@
       {/if}
 
       {#if editSection === null}
-        <SectionHub rows={hubRows} label={m.asso_edit_hub_label()} />
+        <EditSectionHub view={hubView} label={m.asso_edit_hub_label()} />
       {/if}
 
       {#if editSection === 'profile'}
@@ -323,30 +258,37 @@
         </div>
       {/if}
 
-      {#if editSection === 'payments' && canManageProducts}
+      {#if editSection === 'shop' && canManageProducts}
         <!-- The shop only: a list holds no payout account, so no bank or Lydia enrolment card. -->
         <EditBoutiqueTab
           asso={list}
           {onlinePaymentsReady}
           canManagePayoutAccount={false}
           {delegationHref}
+          {membershipHref}
         />
       {/if}
 
-      {#if editSection === 'achats' && canManageProducts}
+      {#if editSection === 'sales' && canManageProducts}
         <EditAchatsTab asso={list} />
       {/if}
 
-      {#if editSection === 'cotisations' && (canManageMembers || canManageProducts)}
+      {#if editSection === 'membership' && (canManageMembers || canManageProducts)}
         <EditCotisationsTab bind:asso={list} {canManageMembers} {canManageProducts} />
       {/if}
 
-      {#if editSection === 'delegation' && canManageProducts}
-        <EditDelegationTab asso={list} />
+      {#if editSection === 'collection' && mayOpenEditSection('collection', rights)}
+        <!-- A list collects through its delegate: the delegation block alone, no Lydia account. -->
+        <EditCollectionTab
+          asso={list}
+          showLydia={false}
+          showDelegation={mayOpenEditBlock('delegation', rights)}
+          onLydiaChanged={() => {}}
+        />
       {/if}
 
-      {#if editSection === 'formulaires' && rights.forms}
-        <!-- A list collects through its delegate: the banner points at the delegation section. -->
+      {#if editSection === 'forms' && rights.forms}
+        <!-- A list collects through its delegate: the banner points at the collection section. -->
         <EditFormsTab
           asso={list}
           {onlinePaymentsReady}
@@ -360,15 +302,15 @@
         <EditPartnershipsTab asso={list} />
       {/if}
 
-      {#if editSection === 'republications' && rights.proposals}
+      {#if editSection === 'collaborations' && rights.proposals}
         <EditProposalsTab asso={list} />
       {/if}
 
-      {#if editSection === 'reservations' && rights.bookings}
+      {#if editSection === 'bookings' && rights.bookings}
         <EditBookingsTab associationId={list.id} />
       {/if}
 
-      {#if editSection === 'danger' && canArchiveList}
+      {#if editSection === 'archive' && canArchiveList}
         <EditDangerTab
           asso={list}
           kind="list"
