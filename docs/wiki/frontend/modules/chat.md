@@ -9595,3 +9595,7 @@ Re-encodes of a conversation's staged photos run one at a time (`photoSyncByConv
 RUNS and encodes only the entries whose `hd` marker differs from it, so the last requested state wins whatever order the encodes
 finish in. A pick that finished after the switch moved queues a pass as well. The flag is kept only while photos are staged (set
 only with something staged, deleted when the staging empties, cleared at sign-out).
+
+### The sidebar search also offers members with no conversation (owner, 2026-12-09)
+
+While words are typed in the Discussions field, a "Personnes" section under the conversation rows lists matching members with no direct conversation (never the reader, an existing DM peer or a blocked account); a tap starts the DM through `Sidebar`'s `handleStartDirect`, the "+" panel's own path (`onAddContact`), and a refusal is a toast. The list also lost its top padding on that tab (the band under the field). Mechanism: [universal-search](../universal-search.md#people-with-no-conversation-yet-and-the-gap-under-the-field-owner-2026-12-09).
