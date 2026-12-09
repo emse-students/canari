@@ -1250,8 +1250,10 @@ export class InternalController {
    *
    * ASKED BY social-service's one-off classification pass: media-service entries with no retention
    * class are classified by what cites them, and the avatar column lives in THIS database, which
-   * social-service cannot assume to share. An id answered here is never `ephemeral`. A tombstoned
-   * group counts as a citation on purpose: the cheap error is keeping a file, never losing one.
+   * social-service cannot assume to share. An id answered here is never `ephemeral`. Also asked by
+   * the delete queue's drain before it deletes a replaced picture. A tombstone clears its group's
+   * avatar column (`tombstoneInTransaction`), so only a live group cites - and the query counts
+   * whatever row still stores the id, tombstoned or not: the cheap error is keeping a file.
    * Bounded to 500 ids per call, like the media-service side.
    */
   @Post('media-references')
