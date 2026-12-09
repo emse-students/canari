@@ -136,7 +136,7 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   open a profile from a sender name half-way up a long conversation, come back - is a reading, not a test).
 
 - **RESTORED 2026-12-09 (owner: *"je veux revenir au style verre que tu viens de retirer sur les
-  conversations mobiles"*, [decisions](../../decisions/owner-decisions-of-2026-12-09.md)): THE PHONE
+  conversations mobiles"*, [decisions](../../decisions/2026-12-09/glass-header-of-phone-conversations-is-back.md)): THE PHONE
   HEADER IS GLASS AGAIN.** #4620 (2026-12-08) had made it an opaque in-flow bar; the glass layer,
   the native twins (`nativeGlassPiece`) and the `--chat-header-height` reserve are back as described
   below, with `chatChromeBarsGlass.test.ts` (which also pins the pill). The title pill HUGS its content, never stretched (owner, 2026-12-09), centred in the
