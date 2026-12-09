@@ -1,6 +1,8 @@
 ## P2 - iOS: a wake the network refused alerts twice, the notice and then the page
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 Measured on Android (2026-12-07, Mi 9T, 1.9.0-alpha.7) and fixed there by #4566; the iOS
 Notification Service Extension has the same hole, read from the code and not measured. A wake whose

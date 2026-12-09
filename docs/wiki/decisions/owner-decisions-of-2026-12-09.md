@@ -39,12 +39,26 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    agenda.
 
 Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).
-7. **The desktop rail is the phone's places plus Notifications and Agenda, and "Tableau de bord"
+7. **The `1.10.0` stable waits until everything in flight is ready**, the Menu and navigation redesign
+   and the association settings reorganisation included, even if it slips one or two days.
+8. **The fix for a notification tap that opens the tab but not the conversation (app backgrounded)
+   ships in `1.10.0`, even if that delays it**; its second half, the instant open from a cold start
+   with the tapped message shown at once, ships too. Entry:
+   [a notification tap with the app backgrounded](../backlog.d/p2-a-notification-tap-with-the-app-backgrounded-opens-the-tab-not-the-conversation.md).
+9. **The media-retention work may ship in `1.10.0` with every deletion switch off by default**; a
+   switch is flipped only after a pass on dev.
+10. **The cleanup rule** (owner, 2026-12-09: *"on doit toujours nettoyer (dossier, stockage,
+    scratchpad si nécessaire, ram, processus...)"*): after a merge, remove the pull request's worktree
+    and its local branch; delete the build outputs (`node_modules`, `target`, `dist`, `.svelte-kit`) of
+    inactive worktrees; clean the scratch directory; stop the processes the session started, never
+    another session's. In [CLAUDE.md](../../../CLAUDE.md) and
+    [durable-rules](../durable-rules.md#release-and-ci---cicd).
+11. **The desktop rail is the phone's places plus Notifications and Agenda, and "Tableau de bord"
    becomes "Menu".** Rail order: Feed, Communities, Chats, Mail (gated as today), Notifications,
    Agenda, Menu; Settings stays pinned at the bottom; Forms, Bookings and Shop leave the rail and live
    in the Menu. Expressed by a `desktopNav` flag in the one places registry. The label is "Menu" in
    French and English everywhere user-visible; the route stays `/dashboard`.
-8. **The Menu page is a grid of icons in two headed groups.** "Vie du campus" (Agenda, Associations,
+12. **The Menu page is a grid of icons in two headed groups.** "Vie du campus" (Agenda, Associations,
    Lists, Institutions, Directory) and "Services" (Shop, Forms, Bookings, Games), as Facebook's Menu.
    Notifications leaves it (it is the bell). Identity, managed groups, administration, documents and the
    account group keep their rows and gating (the managed rows stay rows: they carry names). Mechanism:

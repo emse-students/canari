@@ -1,6 +1,6 @@
 ## P2 - Reading owed - The reported nicknames of a community, from a moderator's phone and from the admin queue
 
-target: 1.9.1
+target: 1.10.0
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
