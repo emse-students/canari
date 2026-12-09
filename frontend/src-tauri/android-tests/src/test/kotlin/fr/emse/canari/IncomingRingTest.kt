@@ -14,8 +14,8 @@ class IncomingRingTest {
 
     @Test
     fun `the calls channel is a new id, and the old one is deleted`() {
-        assertEquals("canari_calls_v2", IncomingRing.CHANNEL_ID)
-        assertEquals(listOf("canari_calls"), IncomingRing.SUPERSEDED_CHANNEL_IDS)
+        assertEquals("canari_calls_v3", IncomingRing.CHANNEL_ID)
+        assertEquals(listOf("canari_calls_v2", "canari_calls"), IncomingRing.SUPERSEDED_CHANNEL_IDS)
         assertFalse(IncomingRing.SUPERSEDED_CHANNEL_IDS.contains(IncomingRing.CHANNEL_ID))
     }
 
@@ -70,7 +70,7 @@ class IncomingRingTest {
         assertEquals(IncomingRing.DndAsk.ASK, IncomingRing.dndAsk(owed = true, granted = false, askedThisLaunch = false))
         // Every later page load of the same launch: nothing.
         assertEquals(IncomingRing.DndAsk.NONE, IncomingRing.dndAsk(owed = true, granted = false, askedThisLaunch = true))
-        // The user granted canari_calls_v2 by hand: the debt is paid, whatever this launch did.
+        // The user granted canari_calls_v3 by hand: the debt is paid, whatever this launch did.
         assertEquals(IncomingRing.DndAsk.CLEAR, IncomingRing.dndAsk(owed = true, granted = true, askedThisLaunch = false))
         assertEquals(IncomingRing.DndAsk.CLEAR, IncomingRing.dndAsk(owed = true, granted = true, askedThisLaunch = true))
     }
