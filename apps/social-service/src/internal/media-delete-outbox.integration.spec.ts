@@ -2,7 +2,7 @@
  * THE MEDIA DELETE OUTBOX, AGAINST A REAL POSTGRESQL.
  *
  * The unit spec fakes the table; this one runs the real SQL of the drain and of the writer claim over
- * the real table (migration 204) in a throwaway schema: the per-row backoff really hides a row that
+ * the real table (migration 205) in a throwaway schema: the per-row backoff really hides a row that
  * failed recently, the dry-run cursor really advances through the queue, and a writer on a SECOND
  * CONNECTION really blocks on the advisory lock the drain's chunk transaction holds. The
  * interleaving is deterministic: the writer starts from inside the drain's reservation call (the
@@ -83,7 +83,7 @@ maybe('the media delete outbox against PostgreSQL', () => {
     });
     await ds.initialize();
     await ds.query(
-      readFileSync(join(__dirname, '..', 'migrations', '204_media_delete_outbox.sql'), 'utf8')
+      readFileSync(join(__dirname, '..', 'migrations', '205_media_delete_outbox.sql'), 'utf8')
     );
   });
 

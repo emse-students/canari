@@ -1,5 +1,5 @@
--- Migration 204: the media delete outbox (owner decision 2026-12-09, docs/wiki/decisions/
--- owner-decisions-of-2026-12-09.md items 7 and 8).
+-- Migration 205: the media delete outbox (owner decision 2026-12-09,
+-- docs/wiki/decisions/2026-12-09/).
 --
 -- Every delete of a stored image or vault document that used to be a best-effort HTTP call (logos,
 -- event images, product and partner icons, form banners, community images, vault documents) now

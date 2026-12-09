@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Users } from '@lucide/svelte';
-  import { mediaUrl } from '$lib/utils/apiUrl';
+  import { publicMediaSrc } from '$lib/utils/apiUrl';
   import { getInitials } from '$lib/utils/avatar';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -41,9 +41,7 @@
 
   let loadFailed = $state(false);
 
-  const imageSrc = $derived(
-    imageMediaId ? `${mediaUrl()}/api/media/public/${encodeURIComponent(imageMediaId)}` : null
-  );
+  const imageSrc = $derived(imageMediaId ? publicMediaSrc(imageMediaId) : null);
 
   const sizeClasses = $derived(
     fill

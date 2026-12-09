@@ -2030,7 +2030,7 @@ Decisions 7 to 13 of [owner-decisions-of-2026-12-09](../decisions/owner-decision
 Every destructive step has an allowlist, durable state, a dry-run, a log line and a test that a
 referenced object survives and a failed delete is retried.
 
-- **The outbox** (social-service, `media_delete_outbox`, migration 204). Code that makes a stored image
+- **The outbox** (social-service, `media_delete_outbox`, migration 205). Code that makes a stored image
   or vault document useless calls `queueMediaDeletes` (`src/internal/media-delete-outbox.ts`): an
   idempotent insert, inside the caller's transaction when there is one. `MediaDeleteOutbox.drain` runs
   hourly (:41), oldest-attempt first with a per-row backoff by attempts. It acts only when

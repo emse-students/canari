@@ -211,7 +211,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       "associationId" uuid NOT NULL, "iconMediaId" varchar)`);
     await q(`CREATE TABLE partnership_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "associationId" uuid NOT NULL, "iconMediaId" varchar)`);
-    await q(migration('204_media_delete_outbox.sql'));
+    await q(migration('205_media_delete_outbox.sql'));
     for (const [id, name] of [
       [A1, 'Organiser'],
       [A2, 'Legacy'],
