@@ -8029,6 +8029,7 @@
   "mail_shortcut_previous": "Previous conversation",
   "mail_shortcut_help": "Show this help",
   "mail_has_attachment": "Attachment",
+  "mail_thread_count": "{count} messages",
   "mail_unread": "Unread",
   "mail_search_placeholder": "Search mail",
   "mail_filter_all": "All",

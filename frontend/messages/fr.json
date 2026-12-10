@@ -8029,6 +8029,7 @@
   "mail_shortcut_previous": "Conversation précédente",
   "mail_shortcut_help": "Afficher cette aide",
   "mail_has_attachment": "Pièce jointe",
+  "mail_thread_count": "{count} messages",
   "mail_unread": "Non lu",
   "mail_search_placeholder": "Rechercher dans les mails",
   "mail_filter_all": "Tous",

@@ -405,6 +405,13 @@ wrote, the one thing the summary cannot tell. `ConversationSummary.senders` stay
   one face (the Canari photo, Gravatar or coloured initials, `MailSenderAvatar`); two or more are the
   two most recent stacked as in the chat's unnamed group, the most recent in front. The account's own
   face only when it is the only participant.
+- **Selection** swaps the faces for one circle ([decision](decisions/2026-12-10/mail-list-selection-is-one-circle.md)).
+- **The thread count** (owner, 2026-12-10): its own muted pill after the names on line 1
+  (`data-mail-row-count`, aria-label `mail_thread_count`), never text of the subject, in every folder. The
+  subject stays heavier (`font-medium` read, bold unread) than the muted regular fragment.
+- **Sent keeps the senders' names**: a conversation summary carries only the `f` participants, not the
+  recipients, so an "À : X" naming would need a new field read from `c.e` (not measured on Partage); until
+  then "X, moi" names who wrote in the thread. Both photos of the two-face stack are clipped round.
 - The thread view stays newest on top: that is the decision above (2026-12-05), not a defect.
 
 ## What was measured (2026-11-27)
