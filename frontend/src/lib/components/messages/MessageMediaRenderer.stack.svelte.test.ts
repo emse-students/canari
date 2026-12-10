@@ -150,6 +150,9 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(wrapper.className).toContain('group/pile');
     // The zone the tabs rise into belongs to the hovered box, shown only while hovered.
     expect(wrapper.className).toContain('hover:before:block');
+    // ... and is taller than the deepest lift, tilt included (derived from stackFolder, not typed).
+    expect(wrapper.className).toContain('before:h-(--zone)');
+    expect(wrapper.style.getPropertyValue('--zone')).toBe('2.375rem');
     const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
     expect(tabs.map((el) => el.style.getPropertyValue('--lift'))).toEqual(['2.125rem', '1rem']);
     expect(tabs.map((el) => el.style.getPropertyValue('--tilt'))).toEqual(['2deg', '-2deg']);

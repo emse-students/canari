@@ -208,6 +208,9 @@ const FOLDER_TAB_LIFT = [
 const FOLDER_TAB_MAX = 2;
 
 /** One folder tab behind the front media of a captioned stack. */
+/** Extra rise in rem a tilted tab's corner reaches beyond its straight lift. */
+const FOLDER_TILT_ALLOWANCE_REM = 0.25;
+
 export interface StackFolderTab {
   /** 1 = just behind the front media; the deepest tab has the highest depth. */
   depth: number;
@@ -226,6 +229,11 @@ export interface StackFolder {
   tabs: StackFolderTab[];
   /** Height in rem the pile reserves above the front media, so the layout is fixed before any byte lands. */
   reserveRem: number;
+  /**
+   * Height in rem of the hover zone above the pile: the deepest tab's lift plus the room its tilt
+   * takes, so the pointer stays over the pile for the whole rise (no flicker at the top edge).
+   */
+  hoverZoneRem: number;
 }
 
 /**
@@ -246,7 +254,11 @@ export function stackFolder(count: number): StackFolder {
       tiltDeg: FOLDER_TAB_LIFT[depth - 1].deg,
     });
   }
-  return { tabs, reserveRem: back * FOLDER_TAB_REM };
+  const hoverZoneRem = tabs.reduce(
+    (max, t) => Math.max(max, t.liftRem + FOLDER_TILT_ALLOWANCE_REM),
+    0
+  );
+  return { tabs, reserveRem: back * FOLDER_TAB_REM, hoverZoneRem };
 }
 
 /**

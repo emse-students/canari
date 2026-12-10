@@ -307,7 +307,7 @@ describe('stackSheets', () => {
 
 describe('stackFolder', () => {
   it('is min(count - 1, 2) tabs, deepest first, and none for a lone media', () => {
-    expect(stackFolder(1)).toEqual({ tabs: [], reserveRem: 0 });
+    expect(stackFolder(1)).toEqual({ tabs: [], reserveRem: 0, hoverZoneRem: 0 });
     expect(stackFolder(2).tabs.map((t) => t.depth)).toEqual([1]);
     expect(stackFolder(9).tabs.map((t) => t.depth)).toEqual([2, 1]);
   });
@@ -319,10 +319,12 @@ describe('stackFolder', () => {
         { depth: 1, topRem: 0.5, insetPercent: 4, liftRem: 1, tiltDeg: -2 },
       ],
       reserveRem: 1,
+      hoverZoneRem: 2.375,
     });
     expect(stackFolder(2)).toEqual({
       tabs: [{ depth: 1, topRem: 0, insetPercent: 4, liftRem: 1, tiltDeg: -2 }],
       reserveRem: 0.5,
+      hoverZoneRem: 1.25,
     });
   });
 });

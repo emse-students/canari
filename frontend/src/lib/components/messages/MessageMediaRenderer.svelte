@@ -587,10 +587,10 @@
           data-media-stack={mediaStack.members.length}
           data-media-stack-style={bleed ? 'folder' : 'pile'}
           class="group/pile relative w-fit max-w-full {bleed
-            ? "before:absolute before:inset-x-0 before:bottom-full before:hidden before:h-9 before:content-[''] hover:before:block"
+            ? "before:absolute before:inset-x-0 before:bottom-full before:hidden before:h-(--zone) before:content-[''] hover:before:block"
             : 'px-3 py-2'}"
           style={bleed
-            ? `padding-top: ${stackFolder(mediaStack.members.length).reserveRem}rem`
+            ? `padding-top: ${stackFolder(mediaStack.members.length).reserveRem}rem; --zone: ${stackFolder(mediaStack.members.length).hoverZoneRem}rem`
             : ''}
         >
           {#if bleed}

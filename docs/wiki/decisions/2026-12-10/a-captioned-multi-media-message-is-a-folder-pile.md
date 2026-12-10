@@ -26,3 +26,12 @@ it (`before:`, shown only on hover so it never steals a click from the row above
 hovered box, so a lifted tab never leaves the pointer and the pile does not flicker. For the tabs to
 rise out of the box, a captioned stack drops the `overflow-hidden` of the bubble and of the media
 wrapper (the front photo clips its own top corners at the bubble radius).
+
+## Known limit: the front photo's top corners
+
+The front photo clips its top corners at a constant `--radius-bubble` (18px). In a grouped middle or
+end bubble, or under a reply quote, the bubble's own top corner can be the 4px tail corner, so the
+photo's corner is rounder than the bubble's there. Following it needs the bubble's shape class
+threaded into the renderer; it is left out as not cheap, and read on the first alpha. The hover zone
+height is derived from `stackFolder` (`hoverZoneRem`, the deepest lift plus the tilt allowance), and
+`MessageBubble.captionedStack.svelte.test.ts` guards the missing `overflow-hidden`.
