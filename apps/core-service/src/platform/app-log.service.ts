@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -12,6 +11,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { SWEEP_INTERVAL_MS } from '../auth/auth-sessions.service';
+import type { SubmitAppLogDto } from './dto/submit-app-log.dto';
 import { AppLogSubmission } from './entities/app-log-submission.entity';
 
 /** The stable codes of a refused submission, carried in the body so the client types them. */
@@ -20,8 +20,6 @@ export const APP_LOG_ERROR_CODES = {
   TOO_LARGE: 'APP_LOG_TOO_LARGE',
   /** 429: the account already sent {@link APP_LOG_DAILY_LIMIT} logs in the last 24 hours. */
   RATE_LIMITED: 'APP_LOG_RATE_LIMITED',
-  /** 400: the body is not `{ text, version, platform }` of non-empty strings. */
-  INVALID: 'APP_LOG_INVALID',
 } as const;
 
 /** The most a log may weigh, in UTF-8 bytes. The in-app log is ~2 MiB at most, header included. */
@@ -43,23 +41,6 @@ export type AppLogSummary = {
   receivedAt: Date;
 };
 
-/** A parsed, validated submission. */
-export type AppLogInput = { text: string; version: string; platform: string };
-
-/** Validates the body by hand: a 400 `APP_LOG_INVALID` names nothing it was sent. */
-export function parseAppLogInput(body: unknown): AppLogInput {
-  const b = (body ?? {}) as Record<string, unknown>;
-  const ok = (v: unknown, max: number): v is string =>
-    typeof v === 'string' && v.length > 0 && v.length <= max;
-  if (!ok(b.text, APP_LOG_MAX_BYTES * 4) || !ok(b.version, 64) || !ok(b.platform, 32)) {
-    throw new BadRequestException({
-      code: APP_LOG_ERROR_CODES.INVALID,
-      message: 'Expected { text, version, platform } as non-empty strings',
-    });
-  }
-  return { text: b.text, version: b.version, platform: b.platform };
-}
-
 /** Stores the logs members send, lists and reads them for platform admins (docs/wiki/app-log-submission.md). */
 @Injectable()
 export class AppLogService {
@@ -75,8 +56,8 @@ export class AppLogService {
    * insert share one transaction behind an advisory lock on the account, so two simultaneous sends
    * cannot both pass the check. The text itself is never logged.
    */
-  async submit(userId: string, raw: unknown): Promise<{ id: string }> {
-    const input = parseAppLogInput(raw);
+  async submit(userId: string, input: SubmitAppLogDto): Promise<{ id: string }> {
+    this.logger.debug(`[APP_LOG] submit: ${input.platform} ${input.version}`);
     const sizeBytes = Buffer.byteLength(input.text, 'utf8');
     if (sizeBytes > APP_LOG_MAX_BYTES) {
       this.logger.warn(`[APP_LOG] refused: ${sizeBytes} bytes over the ${APP_LOG_MAX_BYTES} cap`);

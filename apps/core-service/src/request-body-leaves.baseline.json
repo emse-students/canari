@@ -6,7 +6,6 @@
     "AccountErasureRestoreController.replay",
     "AlumniMergeHookController.accountCreated",
     "AlumniMergeHookController.push",
-    "AppLogSendController.submit",
     "AuthController.bindCurrentSessionDevice",
     "AuthController.oidcCallback",
     "AuthController.restoreAssertion",
