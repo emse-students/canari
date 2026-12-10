@@ -10,12 +10,50 @@
  * - Never flattens a refusal into a sentence: what `refresh()` threw is what callers catch.
  */
 
-import { getToken, refresh, SessionExpiredError } from '$lib/stores/auth';
+import { getToken, refresh, SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { trackedFetch } from '$lib/utils/trackedFetch';
+import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { sendRenewingOn401 } from '$lib/utils/renewOn401';
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
+
+/** The rejecters of the GETs parked until the app is back on screen, released at the session teardown. */
+const parkedForScreen = new Set<(reason: Error) => void>();
+
+/** Resolves now when the app is on screen, otherwise at the next return to it (an event, never a clock). */
+function untilAppOnScreen(): Promise<void> {
+  if (isAppOnScreen()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const release = (reason: Error): void => {
+      off();
+      parkedForScreen.delete(release);
+      reject(reason);
+    };
+    const off = onAppScreenChange((onScreen) => {
+      if (!onScreen) return;
+      off();
+      parkedForScreen.delete(release);
+      resolve();
+    });
+    parkedForScreen.add(release);
+  });
+}
+
+/**
+ * Releases every GET parked for the return to the screen, rejecting it with
+ * {@link SignOutInProgressError}: the session that asked is over, and a replay at the next
+ * foreground would send its request into the next sign-in's (or into none). Called by the session
+ * teardown.
+ */
+export function releaseParkedApiRequests(): void {
+  if (parkedForScreen.size === 0) return;
+  console.info(
+    `[API] ${parkedForScreen.size} GET(s) parked for the foreground released at sign-out`
+  );
+  for (const release of parkedForScreen) release(new SignOutInProgressError('parked request'));
+}
 
 /**
  * One attempt: the shared tracked, deadline-bounded fetch. A transport failure marks the server
@@ -38,6 +76,13 @@ async function attempt(
   } catch (e) {
     const isGet = (init.method ?? 'GET').toUpperCase() === 'GET';
     if (!(e instanceof RequestDeadlineError) || !isGet || connectivity.isOffline) throw e;
+    if (isSuspendedFailure(e)) {
+      // PARKED BY THE OS, NOT STALLED: a retry now would go into the same freeze. The GET is
+      // idempotent, so it is replayed once at the return to screen (immediately when already back).
+      console.info(`[API] ${e.message} - cut by the app's suspension, replayed once at the return`);
+      await untilAppOnScreen();
+      return trackedFetch(fetch, url, init, { deadlineMs });
+    }
     const jitter = 250 + Math.random() * 750;
     console.warn(`[API] ${e.message} - one retry in ${Math.round(jitter)} ms`);
     await new Promise((r) => setTimeout(r, jitter));

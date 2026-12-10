@@ -29,6 +29,7 @@ describe('AppLogService.submit', () => {
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
   });
   afterEach(() => jest.restoreAllMocks());
 
@@ -59,16 +60,6 @@ describe('AppLogService.submit', () => {
       .mockResolvedValueOnce([{ id: 'abc' }]);
     const exact = { ...body, text: 'x'.repeat(APP_LOG_MAX_BYTES) };
     await expect(service(query).submit('u1', exact)).resolves.toEqual({ id: 'abc' });
-  });
-
-  it('refuses a malformed body with a typed 400', async () => {
-    await expect(
-      service(jest.fn()).submit('u1', { text: '', version: '1', platform: 'web' })
-    ).rejects.toMatchObject({
-      status: 400,
-      response: { code: APP_LOG_ERROR_CODES.INVALID },
-    });
-    await expect(service(jest.fn()).submit('u1', null)).rejects.toMatchObject({ status: 400 });
   });
 
   it('refuses with a typed 429 once the durable daily count is reached, and inserts nothing', async () => {

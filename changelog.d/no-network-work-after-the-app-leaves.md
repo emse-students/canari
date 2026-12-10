@@ -1,0 +1,3 @@
+### Fixed - no network work starts, or is read as a server failure, after the app leaves the screen
+
+An off-screen cold start no longer sends a refresh per caller, the stray-group comparison and the owed-archive replay wait for the return to screen, a delivery-API transport failure is typed and said at the right level, a GET parked by the OS is replayed once at the return instead of retried into the freeze, and a media body cut while hidden is not blamed on the media service ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#no-network-work-starts-or-keeps-its-deadlines-armed-after-the-app-leaves-the-screen-2026-12-09)).

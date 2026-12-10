@@ -19,6 +19,7 @@ import { foldForSearch } from '$lib/utils/textFold';
 import type { IStorage, StoredMessage } from '$lib/db';
 import type { IMlsService } from '$lib/mlsService';
 import { Log } from '$lib/utils/Log';
+import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
 import type {
   AddMessageToChatOptions,
   MessageBatchOrigin,
@@ -1641,6 +1642,8 @@ export function useConversations() {
     owedArchives: Set<string>;
     /** Unsubscribes the one reconnect listener that replays {@link owedArchives}; null when none is armed. */
     owedReconnectOff: (() => void) | null;
+    /** Unsubscribes the one return-to-screen listener that replays {@link owedArchives}; null when none is armed. */
+    owedForegroundOff: (() => void) | null;
   }
 
   function newRestoreGeneration(id: number): RestoreGeneration {
@@ -1654,6 +1657,7 @@ export function useConversations() {
       // A `SvelteSet` only because the lint asks for one in a `.svelte.ts`; nothing renders it.
       owedArchives: new SvelteSet(),
       owedReconnectOff: null,
+      owedForegroundOff: null,
     };
   }
 
@@ -1686,6 +1690,25 @@ export function useConversations() {
     });
   }
 
+  /** The archives owed to the next return to screen: an EVENT, and the same set the reconnect drains. */
+  function oweArchiveReplaysAtForeground(
+    gen: RestoreGeneration,
+    ctx: ConversationContext,
+    ids: string[]
+  ): void {
+    for (const id of ids) gen.owedArchives.add(id);
+    if (gen.owedForegroundOff) return;
+    gen.owedForegroundOff = onAppScreenChange((onScreen) => {
+      if (!onScreen) return;
+      gen.owedForegroundOff?.();
+      gen.owedForegroundOff = null;
+      const owed = [...gen.owedArchives];
+      gen.owedArchives.clear();
+      if (gen.retired || owed.length === 0) return;
+      void replayOwedArchives(gen, ctx, owed);
+    });
+  }
+
   /**
    * Replays each owed archive in turn - serialised, as the restore's own phase 2 is.
    *
@@ -1700,9 +1723,26 @@ export function useConversations() {
     ctx: ConversationContext,
     ids: string[]
   ): Promise<void> {
+    // NO DRAWING WHILE HIDDEN: the replay decrypts and draws a page per archive, and an OS that
+    // froze the app mid-way cuts every probe it sends. What is owed waits for the return to screen.
+    if (!isAppOnScreen()) {
+      ctx.log(
+        `[CATCHUP] link back off screen - ${ids.length} archive replay(s) owed to the return`
+      );
+      oweArchiveReplaysAtForeground(gen, ctx, ids);
+      return;
+    }
     ctx.log(`[CATCHUP] link back - replaying ${ids.length} archive(s) skipped while it was down`);
     for (let i = 0; i < ids.length; i++) {
       if (gen.retired) return;
+      if (!isAppOnScreen()) {
+        const rest = ids.slice(i);
+        ctx.log(
+          `[CATCHUP] the app left the screen - ${rest.length} archive replay(s) owed to the return`
+        );
+        oweArchiveReplaysAtForeground(gen, ctx, rest);
+        return;
+      }
       if (connectivity.isOffline) {
         const rest = ids.slice(i);
         ctx.log(
@@ -1742,6 +1782,8 @@ export function useConversations() {
     retired.retired = true;
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
+    retired.owedForegroundOff?.();
+    retired.owedForegroundOff = null;
     retired.owedArchives.clear();
     // The ending account's loads in flight are never joined by the next login's opens.
     discussionLoadsInFlight.clear();
