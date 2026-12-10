@@ -196,10 +196,11 @@ describe('apiFetch while the browser reports no network', () => {
         })
     );
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.useFakeTimers();
     const pending = apiFetch(TARGET, { deadlineMs: 30 });
     edge(false);
     try {
-      await new Promise((r) => setTimeout(r, 450)); // past the 250 ms floor of the stall retry
+      await vi.advanceTimersByTimeAsync(450); // past the 250 ms floor of the stall retry
 
       // Expired while hidden: no second request yet.
       expect(callsTo('/api/social/feed')).toHaveLength(1);
@@ -209,6 +210,7 @@ describe('apiFetch while the browser reports no network', () => {
     } finally {
       edge(true);
       random.mockRestore();
+      vi.useRealTimers();
     }
   });
 
