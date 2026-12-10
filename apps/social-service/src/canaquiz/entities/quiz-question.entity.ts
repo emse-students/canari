@@ -1,14 +1,21 @@
-import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+
+import { Quiz } from './quiz.entity';
 
 /** One question (or slide) of a {@link Quiz}, in play order; `config` holds what its `kind` needs. */
 @Entity('quiz_questions')
 @Index('quiz_questions_quiz_position', ['quizId', 'position'], { unique: true })
 export class QuizQuestion {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryGeneratedColumn('uuid', { primaryKeyConstraintName: 'quiz_questions_pkey' })
   id: string;
 
   @Column({ type: 'uuid' })
   quizId: string;
+
+  /** The cascade the migration declares: a quiz hard-deleted takes its questions with it. */
+  @ManyToOne(() => Quiz, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'quizId', foreignKeyConstraintName: 'quiz_questions_quizId_fkey' })
+  quiz?: Quiz;
 
   /** Play order, from 0. */
   @Column({ type: 'int' })

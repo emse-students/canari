@@ -14,15 +14,15 @@ import {
  */
 @Entity('quizzes')
 export class Quiz {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryGeneratedColumn('uuid', { primaryKeyConstraintName: 'quizzes_pkey' })
   id: string;
 
   @Column({ type: 'varchar', length: 255 })
-  @Index()
+  @Index('quizzes_owner')
   ownerId: string;
 
   @Column({ type: 'uuid', nullable: true })
-  @Index()
+  @Index('quizzes_association')
   associationId: string | null;
 
   @Column({ type: 'varchar', length: 120 })
