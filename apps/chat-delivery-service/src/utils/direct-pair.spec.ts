@@ -70,7 +70,8 @@ function fakeDatabase(opts: { seatOnCommit?: boolean } = {}) {
         rows.push(...pending); // COMMIT, then release the lock
         // The creator's seat (`registerMember`) lands before the next creation asks, as it does
         // after a normal create: the lock is what makes the racing one wait to see it.
-        if (opts.seatOnCommit) pending.forEach((r) => seats.add(`${r.id}:${r.createdBy}`));
+        if (opts.seatOnCommit)
+          pending.forEach((r) => seats.add(`${String(r.id)}:${String(r.createdBy)}`));
         return out;
       } finally {
         held.forEach((r) => r());

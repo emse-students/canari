@@ -1013,7 +1013,7 @@ export class MinesweeperService {
     };
     const reference = (): Reference => ({
       games: 0,
-      counts: new Array<number>(edges.length - 1).fill(0),
+      counts: Array.from({ length: edges.length - 1 }, () => 0),
       gaps: [],
       features: [],
       travelRho: [],

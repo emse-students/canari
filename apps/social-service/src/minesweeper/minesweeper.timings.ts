@@ -105,7 +105,7 @@ export function travelRho(moves: ReadonlyArray<TimedMove>): number | null {
 /** Ranks of `values`, ties sharing the average of the places they hold. */
 function ranks(values: readonly number[]): number[] {
   const order = values.map((v, i) => [v, i] as const).sort((a, b) => a[0] - b[0]);
-  const out = new Array<number>(values.length);
+  const out = Array.from<number>({ length: values.length });
   for (let i = 0; i < order.length;) {
     let j = i;
     while (j + 1 < order.length && order[j + 1][0] === order[i][0]) j++;
