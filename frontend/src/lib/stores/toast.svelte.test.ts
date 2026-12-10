@@ -14,6 +14,7 @@ import {
   ERROR_MS,
   noticeMotionMs,
   NOTICE_MS,
+  showErrors,
   showToast,
   showUndoToast,
   toastStore,
@@ -21,8 +22,8 @@ import {
 } from './toast.svelte';
 
 function clear() {
-  const t = toastStore.current;
-  if (t) dismissToast(t.id);
+  // Ending a held pill shows the notice queued behind it, so go on until nothing is up.
+  for (let t = toastStore.current; t; t = toastStore.current) dismissToast(t.id);
 }
 
 beforeEach(() => {
@@ -96,6 +97,62 @@ describe('durations', () => {
     vi.advanceTimersByTime(1);
     expect(toastStore.current).toBeNull();
     expect(undo).not.toHaveBeenCalled();
+  });
+});
+
+describe('several errors of one gesture', () => {
+  it('are said as ONE pill carrying every sentence - a pill each would keep only the last', () => {
+    showErrors(['First lost.', 'Second lost.']);
+    expect(toastStore.current).toMatchObject({
+      type: 'error',
+      message: 'First lost. Second lost.',
+    });
+    expect(toastStore.toasts).toHaveLength(1);
+  });
+
+  it('say nothing when there is nothing to say', () => {
+    expect(showErrors([])).toBeNull();
+    expect(toastStore.current).toBeNull();
+  });
+});
+
+describe('a pill carrying an action is held for its stay', () => {
+  it('a notice that arrives meanwhile waits behind it and shows when it ends', () => {
+    showUndoToast('sent', vi.fn());
+    expect(showToast('saved', 'info')).toBeNull();
+    expect(toastStore.current?.message).toBe('sent');
+    vi.advanceTimersByTime(UNDO_TOAST_MS);
+    expect(toastStore.current?.message).toBe('saved');
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(toastStore.current).toBeNull();
+  });
+
+  it('an error outranks a queued notice, and a later notice cannot push it out', () => {
+    showUndoToast('sent', vi.fn());
+    showToast('saved', 'info');
+    showToast('it failed', 'error');
+    showToast('and again', 'info');
+    vi.advanceTimersByTime(UNDO_TOAST_MS);
+    expect(toastStore.current).toMatchObject({ message: 'it failed', type: 'error' });
+  });
+
+  it('what the action itself says shows after the action closes its pill', () => {
+    showUndoToast('sent', vi.fn());
+    const id = toastStore.current!.id;
+    dismissToast(id);
+    showToast('too late', 'info');
+    expect(toastStore.current?.message).toBe('too late');
+  });
+
+  it('a pinned error still replaces a held pill', () => {
+    showUndoToast('sent', vi.fn());
+    showToast('broken', 'error', { pinned: true, action: { label: 'Reload', run: vi.fn() } });
+    expect(toastStore.current?.message).toBe('broken');
+  });
+
+  it('showToast returns the id of the pill it draws, so its owner can end it', () => {
+    const id = showToast('hello', 'info');
+    expect(id).toBe(toastStore.current?.id);
   });
 });
 

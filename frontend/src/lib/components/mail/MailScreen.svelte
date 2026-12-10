@@ -60,6 +60,7 @@
   import type { MailClient } from '$lib/mail/mailClient.svelte';
   import { emptyMessage, forwardMessage, replyMessage } from '$lib/mail/mailCompose';
   import { retakenMessage, UNDO_SEND_MS, type OutboxEvent } from '$lib/mail/mailOutbox.svelte';
+  import { createUndoSendPill } from '$lib/mail/undoSendPill';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
@@ -214,32 +215,20 @@
     };
   }
 
-  /**
-   * "Envoyé · Annuler": the pill of a send inside its undo window (`UNDO_SEND_MS`). The message is
-   * already in the durable outbox with a not-before time, so it leaves even if this screen is gone.
-   */
-  function announceSent(slot: string) {
-    showToast(m.mail_sent_undoable(), 'info', {
-      durationMs: UNDO_SEND_MS,
-      action: { label: m.common_undo_label(), run: () => void takeBack(slot) },
-    });
-  }
-
-  /** "Annuler": the send leaves the outbox and its message reopens in the composer, as written. */
-  async function takeBack(slot: string) {
-    Log.d('MAIL-UI', 'undo send pressed');
-    const message = await client.outbox.cancelSend(slot);
-    if (!message) {
-      showToast(m.mail_undo_send_too_late());
-      return;
-    }
-    compose = {
-      initial: message,
-      title: m.mail_compose_new(),
-      kind: message.origin ? message.origin.kind : 'new',
-    };
-    void refresh();
-  }
+  /** "Envoyé · Annuler": the pill of a send inside its undo window, ended with this screen. */
+  const undoPill = createUndoSendPill({
+    cancelSend: (slot) => client.outbox.cancelSend(slot),
+    requeue: (message) => client.outbox.send(message),
+    restore: (message) => {
+      compose = {
+        initial: message,
+        title: m.mail_compose_new(),
+        kind: message.origin ? message.origin.kind : 'new',
+      };
+      void refresh();
+    },
+  });
+  onMount(() => () => undoPill.leave());
 
   /**
    * "Renvoyer" on an uncertain send (owed again under the same suid, the reader having checked), or
@@ -1137,7 +1126,7 @@
       onClose={() => (compose = null)}
       onSent={(outcome) => {
         compose = null;
-        if (outcome.kind === 'undoable') announceSent(outcome.slot);
+        if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
         void refresh();
       }}
     />

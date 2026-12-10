@@ -19,7 +19,7 @@
   import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
   import { takeConversationToReopen } from '$lib/navigation/reopenConversation';
   import { m } from '$lib/paraglide/messages';
-  import { showToast } from '$lib/stores/toast.svelte';
+  import { showErrors, showToast } from '$lib/stores/toast.svelte';
   import { flushOwedDmReadMarks } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
   import { registerLeavingFlush } from '$lib/utils/backgroundFlush';
@@ -1500,17 +1500,20 @@
     );
     // Signed out meanwhile: nobody is here to be told, and the next account must not be.
     if (!stillWanted()) return;
-    if (lost > 0) showToast(m.share_items_lost({ count: lost }), 'error');
+    // ONE pill for both sentences: a second showToast would replace the first, and a lost file is
+    // not to go unsaid.
+    const told: string[] = [];
+    if (lost > 0) told.push(m.share_items_lost({ count: lost }));
     if (tooLarge.length > 0 && limits) {
-      showToast(
+      told.push(
         m.chat_media_too_large({
           size: (tooLarge[0].size / 1024 / 1024).toFixed(1),
           limit: Math.round(limits.maxBytes / 1024 / 1024),
-        }),
-        'error'
+        })
       );
       log(`[SHARE] ${tooLarge.length} shared file(s) over the upload ceiling, deleted unread`);
     }
+    showErrors(told);
   }
 
   /** Opens the forward picker for a given message. */

@@ -6,8 +6,11 @@
  * anywhere; ToastContainer in +layout.svelte draws the current one and this store ends it.
  *
  * THERE IS NEVER A STACK: a new notice REPLACES the one showing, and the old one's timer dies with
- * it. A pinned error (the page no longer works while it still looks alive) is the one exception: it
- * is replaced only by another pinned one, and a notice that arrives meanwhile is dropped and said.
+ * it. Two exceptions: a pinned error (the page no longer works while it still looks alive) is
+ * replaced only by another pinned one, a notice that arrives meanwhile is dropped and said; and a
+ * pill carrying an ACTION (an Undo, a Retry) is HELD for its stay - what arrives meanwhile waits in
+ * ONE slot behind it (an error before a plain notice) and shows the moment it ends, so the reader
+ * is never denied the second of a decision and nothing important is lost.
  */
 import { m } from '$lib/paraglide/messages';
 import { Log } from '$lib/utils/Log';
@@ -56,6 +59,8 @@ export const UNDO_TOAST_MS = 5000;
 let _current = $state<Toast | null>(null);
 let _nextId = 0;
 let _timer: ReturnType<typeof setTimeout> | null = null;
+/** The ONE notice waiting behind a held pill (see the file header); `null` when none waits. */
+let _queued: { message: string; type: Toast['type']; options: ToastOptions } | null = null;
 
 /** Reactive current notice (read by ToastContainer); `null` when none is up. */
 export const toastStore = {
@@ -74,19 +79,23 @@ function clearTimer(): void {
 }
 
 /**
- * Show a notice, replacing the one showing. Safe to call from any context (components, stores,
+ * Show a notice, replacing the one showing - unless that one is pinned (this one is dropped) or held
+ * behind an action (this one waits its turn). Safe to call from any context (components, stores,
  * composables). An `error` (the default) stays {@link ERROR_MS} and asks for the error sound; an
  * `info` stays {@link NOTICE_MS}, or {@link UNDO_TOAST_MS} when it carries an action.
+ *
+ * @returns the id of the pill now showing, or `null` when this notice was dropped or queued - the id
+ *   lets an owner end its own pill ({@link dismissToast}), e.g. when its screen goes away.
  */
 export function showToast(
   message: string,
   type: Toast['type'] = 'error',
   options: ToastOptions = {}
-): void {
+): number | null {
   const { action, pinned = false } = options;
   if (_current?.pinned && !pinned) {
     Log.w('TOAST', 'a notice arrived while a pinned error is up - dropped, the pinned one stays');
-    return;
+    return null;
   }
   if (pinned && !action) {
     Log.w(
@@ -94,8 +103,18 @@ export function showToast(
       'ERROR: a pinned notice without an action can never close - shown as a plain error'
     );
   }
-  const id = _nextId++;
   const isPinned = pinned && !!action;
+  if (_current?.action && !_current.pinned && !isPinned && !action) {
+    // An error outranks a plain notice already waiting; otherwise the latest of a kind wins.
+    if (!(_queued?.type === 'error' && type !== 'error')) {
+      Log.d('TOAST', `a ${type} arrived while an action is on offer - queued behind it`);
+      _queued = { message, type, options };
+    } else {
+      Log.d('TOAST', `a ${type} arrived behind a queued error - dropped, the error stays queued`);
+    }
+    return null;
+  }
+  const id = _nextId++;
   const stay =
     options.durationMs ?? (type === 'error' ? ERROR_MS : action ? UNDO_TOAST_MS : NOTICE_MS);
   Log.d('TOAST', `show ${type}${isPinned ? ' (pinned)' : ''}${action ? ' with an action' : ''}`);
@@ -103,6 +122,17 @@ export function showToast(
   _current = { id, message, type, action, pinned: isPinned, onDismiss: options.onDismiss };
   if (type === 'error') playErrorSoundForUserAction();
   if (!isPinned) _timer = setTimeout(() => dismissToast(id), stay);
+  return id;
+}
+
+/**
+ * Says SEVERAL errors of one gesture as ONE pill (their sentences joined by a space). There is never
+ * a stack, so calling {@link showToast} once per sentence would keep only the last and lose the
+ * rest. Nothing is shown when `messages` is empty.
+ */
+export function showErrors(messages: readonly string[]): number | null {
+  if (messages.length === 0) return null;
+  return showToast(messages.join(' '));
 }
 
 /**
@@ -129,6 +159,12 @@ export function dismissToast(id: number): void {
   if (_current?.id !== id) return;
   clearTimer();
   _current = null;
+  const next = _queued;
+  _queued = null;
+  if (next) {
+    Log.d('TOAST', 'the held pill ended - the notice that waited shows now');
+    showToast(next.message, next.type, next.options);
+  }
 }
 
 /**

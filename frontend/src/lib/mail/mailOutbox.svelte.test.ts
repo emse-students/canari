@@ -785,6 +785,19 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     expect(mailOutboxKeys(USER)).toEqual([]);
   });
 
+  it('a clock that jumped BACKWARDS never holds a send: it is due, and cannot be taken back', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const outcome = await box.send(message(), { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    c.t -= 3_600_000;
+    expect(await box.cancelSend(outcome.slot)).toBeNull();
+    await box.drain();
+    expect(server.delivered).toHaveLength(1);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
   it('"Annuler" inside the window removes it and returns the whole message; nothing ever leaves', async () => {
     const server = fakeServer();
     const { c, now } = clock();

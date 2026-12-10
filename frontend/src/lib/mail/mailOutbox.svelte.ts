@@ -479,7 +479,7 @@ export class MailOutbox {
         Log.i('MAIL-OUTBOX', 'cancelSend: too late - an attempt was made or the entry is held');
         return null;
       }
-      if (this.now() >= entry.notBefore) {
+      if (!this.windowOpen(entry.notBefore)) {
         Log.i('MAIL-OUTBOX', 'cancelSend: too late - the undo window is over');
         return null;
       }
@@ -492,6 +492,24 @@ export class MailOutbox {
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
+  }
+
+  /**
+   * Whether a send's undo window is still open. A `notBefore` further away than the window itself
+   * can only come from a clock that jumped BACKWARDS after the write: that send is DUE, never held
+   * for an hour by a wrong clock (the undo it forfeits is the lesser loss).
+   */
+  private windowOpen(notBefore: number | undefined): boolean {
+    if (notBefore === undefined) return false;
+    const left = notBefore - this.now();
+    if (left > UNDO_SEND_MS) {
+      Log.w(
+        'MAIL-OUTBOX',
+        `a send's not-before is ${left} ms away (clock went back) - treated as due`
+      );
+      return false;
+    }
+    return left > 0;
   }
 
   /**
@@ -648,7 +666,7 @@ export class MailOutbox {
         if (raw !== null) unopenable.set(slot, raw);
         continue;
       }
-      if (entry.kind === 'send' && entry.notBefore !== undefined && entry.notBefore > this.now()) {
+      if (entry.kind === 'send' && this.windowOpen(entry.notBefore)) {
         // Inside its undo window the send is the reader's own notice, not an owed item to show.
         continue;
       }
@@ -791,7 +809,11 @@ export class MailOutbox {
         block(entry);
         continue;
       }
-      if (entry.kind === 'send' && entry.notBefore !== undefined && entry.notBefore > this.now()) {
+      if (
+        entry.kind === 'send' &&
+        entry.notBefore !== undefined &&
+        this.windowOpen(entry.notBefore)
+      ) {
         Log.d('MAIL-OUTBOX', 'drain: a send is inside its undo window - left for its end');
         this.armWake(entry.notBefore);
         continue;

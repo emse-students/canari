@@ -1,5 +1,11 @@
 const showToast = vi.hoisted(() => vi.fn());
-vi.mock('$lib/stores/toast.svelte', () => ({ showToast }));
+// The real store, with `showToast` spied: `showErrors` (several sentences, ONE pill) must be judged
+// by what the store SHOWS, not by how many times a mock was called.
+vi.mock('$lib/stores/toast.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/toast.svelte')>()),
+  showToast,
+}));
+vi.mock('$lib/utils/appSound', () => ({ playErrorSoundForUserAction: vi.fn() }));
 // The people an Add left out are named by display name: resolved here from a fixed table. A refusal
 // names them from the LOCAL cache only (`getUserDisplayNameSync`), never awaiting the network.
 const NAMES: Record<string, string> = { carol: 'Carol', dave: 'Dave' };
@@ -12,6 +18,7 @@ resolveDisplayNames.mockImplementation(async () => (id: string) => NAMES[id] ?? 
 
 import { FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
 import { m } from '$lib/paraglide/messages';
+import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
 import {
   conversationRefusalMessage,
   reportBulkAdditionOutcome,
@@ -185,7 +192,7 @@ describe('reportBulkAdditionRefusal', () => {
 describe('reportBulkAdditionOutcome', () => {
   beforeEach(() => showToast.mockReset());
 
-  it('names the people left out, by display name, one sentence per reason', async () => {
+  it('names every person left out, by display name, in ONE pill (only one is ever shown)', async () => {
     await reportBulkAdditionOutcome({
       kind: 'added',
       addedUsers: ['bob'],
@@ -195,11 +202,13 @@ describe('reportBulkAdditionOutcome', () => {
         { userId: 'erin', why: 'no-key-package' },
       ],
     });
-    expect(showToast.mock.calls).toEqual([
-      [m.chat_invite_left_out_unchecked({ names: 'Carol' }), 'error'],
-      [m.chat_invite_left_out_no_device({ names: 'Dave' }), 'error'],
-      [m.chat_invite_left_out_no_key_package({ names: 'erin' }), 'error'],
-    ]);
+    const shown = toastStore.current;
+    expect(shown?.type).toBe('error');
+    expect(shown?.message).toContain(m.chat_invite_left_out_unchecked({ names: 'Carol' }));
+    expect(shown?.message).toContain(m.chat_invite_left_out_no_device({ names: 'Dave' }));
+    expect(shown?.message).toContain(m.chat_invite_left_out_no_key_package({ names: 'erin' }));
+    if (shown) dismissToast(shown.id);
+    expect(toastStore.current).toBeNull();
   });
 
   it('says nothing for a full success', async () => {

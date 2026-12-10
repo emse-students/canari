@@ -2530,4 +2530,4 @@ Rust FFI the extension already links), and the subscription column reused as it 
 
 ### The undo window of a send (2026-12-10)
 
-A send from the composer is written to the outbox with a not-before time five seconds ahead and leaves at the first drain after it, under the same suid as every replay; nothing in the transport changes. The mechanism, the cancel rule and its tests are in [mail-client](mail-client.md#undo-send-owner-2026-12-10).
+A send from the composer is written to the outbox with a not-before time five seconds ahead and leaves at the first drain after it, under the same suid as every replay; nothing in the transport changes. A send queued just before the app is backgrounded leaves at the next drain (the page may be frozen, so the wake-up timer is only a nudge). The mechanism, the cancel rule and its tests are in [mail-client](mail-client.md#undo-send-owner-2026-12-10).

@@ -6,7 +6,7 @@ The toast was far too big. It is now ONE small dark pill, and the mail composer 
 
 - Small, dark, rounded to the full pill radius, centred just ABOVE the bottom bar (above the safe area and the keyboard on a phone; bottom centre on a desktop). Short text, no icon, no close cross.
 - A notice stays ~1.5 s then fades. An ERROR stays until a tap or ~5 s and may carry ONE action ("Reessayer"). A PINNED error (a revoked device, with "Recharger") stays until its action.
-- Never more than one pill: a new one replaces the old. A pinned error is replaced only by another pinned one; a plain notice arriving meanwhile is dropped (and logged), never queued.
+- Never more than one pill: a new one replaces the old. A pinned error is replaced only by another pinned one; a plain notice arriving meanwhile is dropped (and logged). A pill carrying an action (the Undo of a sent mail) is HELD for its stay: a notice arriving meanwhile waits in one slot behind it (an error outranks a plain notice) and shows when it ends, so the second of a decision is never taken and nothing important is lost. A gesture with several errors says them as ONE pill (`showErrors`), principle 2.
 - `prefers-reduced-motion` removes the movement and the fade. A notice is `role="status"` in a polite live region, an error `role="alert"` in an assertive one.
 - ONE place: `stores/toast.svelte.ts` (the API, `showToast(message, 'info' | 'error', { durationMs?, action?, pinned? })`) and `components/ui/ToastContainer.svelte`. The `'warning'` type, the positional duration, `onClose`, `dismissible` and `showPinnedToast` are gone; every caller (327 call sites) was migrated, a warning is an error.
 

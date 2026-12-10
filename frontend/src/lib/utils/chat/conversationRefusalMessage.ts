@@ -7,7 +7,7 @@ import type {
   LostInvitationOutcome,
 } from '$lib/utils/chat/groupCreation';
 import { FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
-import { showToast } from '$lib/stores/toast.svelte';
+import { showErrors, showToast } from '$lib/stores/toast.svelte';
 import { getUserDisplayNameSync, resolveDisplayNames } from '$lib/utils/users/displayName';
 import { MemberRemovalNotCommittedError } from './memberRemovalError';
 import type { DelegationRefusal } from './tabCommitDelegation';
@@ -247,18 +247,19 @@ async function reportLeftOut(
   const unchecked = leftOut.filter((l) => l.why === 'unchecked');
   const noDevice = leftOut.filter((l) => l.why === 'no-device');
   const noKeyPackage = leftOut.filter((l) => l.why === 'no-key-package');
+  // ONE pill: there is never a stack, so a pill per reason would keep only the last (principle 2:
+  // the member is told every person left out).
+  const sentences: string[] = [];
   if (unchecked.length > 0) {
-    showToast(m.chat_invite_left_out_unchecked({ names: await namesOf(unchecked) }), 'error');
+    sentences.push(m.chat_invite_left_out_unchecked({ names: await namesOf(unchecked) }));
   }
   if (noDevice.length > 0) {
-    showToast(m.chat_invite_left_out_no_device({ names: await namesOf(noDevice) }), 'error');
+    sentences.push(m.chat_invite_left_out_no_device({ names: await namesOf(noDevice) }));
   }
   if (noKeyPackage.length > 0) {
-    showToast(
-      m.chat_invite_left_out_no_key_package({ names: await namesOf(noKeyPackage) }),
-      'error'
-    );
+    sentences.push(m.chat_invite_left_out_no_key_package({ names: await namesOf(noKeyPackage) }));
   }
+  showErrors(sentences);
 }
 
 /**
