@@ -192,6 +192,51 @@ export function stackSheets(count: number): StackSheet[] {
   return sheets;
 }
 
+/** Height in rem of the strip of one folder tab peeking above the front media. */
+const FOLDER_TAB_REM = 0.5;
+
+/** How much narrower, per side and per depth, a folder tab is than the front media (percent of its width). */
+const FOLDER_TAB_INSET_PERCENT = 4;
+
+/** At most this many tabs peek above the front media of a captioned stack. */
+const FOLDER_TAB_MAX = 2;
+
+/** One folder tab behind the front media of a captioned stack. */
+export interface StackFolderTab {
+  /** 1 = just behind the front media; the deepest tab has the highest depth. */
+  depth: number;
+  /** Distance in rem from the top of the pile box to the top edge of this tab. */
+  topRem: number;
+  /** Inset in percent on each side: deeper tabs are narrower. */
+  insetPercent: number;
+}
+
+/** The folder pile of a captioned stack: its tabs (deepest first) and the height to reserve above the media. */
+export interface StackFolder {
+  tabs: StackFolderTab[];
+  /** Height in rem the pile reserves above the front media, so the layout is fixed before any byte lands. */
+  reserveRem: number;
+}
+
+/**
+ * The folder pile drawn for a stack whose bubble carries a caption (owner, 2026-12-10): up to
+ * {@link FOLDER_TAB_MAX} straight tabs offset UPWARD behind the front media, each narrower than the
+ * one in front, so only their top edge peeks. Pure and deterministic like {@link stackSheets}; the
+ * reserved height is returned so the caller pads the box instead of measuring it.
+ */
+export function stackFolder(count: number): StackFolder {
+  const back = Math.max(0, Math.min(count - 1, FOLDER_TAB_MAX));
+  const tabs: StackFolderTab[] = [];
+  for (let depth = back; depth >= 1; depth--) {
+    tabs.push({
+      depth,
+      topRem: (back - depth) * FOLDER_TAB_REM,
+      insetPercent: depth * FOLDER_TAB_INSET_PERCENT,
+    });
+  }
+  return { tabs, reserveRem: back * FOLDER_TAB_REM };
+}
+
 /**
  * The reactions the stack shows: EVERY member's, merged pair by pair (last write wins), so a reaction
  * an older client put on any one photo stays visible under the stack. New reactions go to the lead.

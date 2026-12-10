@@ -128,6 +128,31 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
   });
 
+  it('under a caption (bleed) the next photos are straight folder tabs above the front one, not turned sheets', () => {
+    const { lead, stack } = stackOf(5);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.dataset.mediaStackStyle).toBe('folder');
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(0);
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((el) => el.dataset.mediaStackTab)).toEqual(['2', '1']);
+    expect(tabs.map((el) => el.style.transform)).toEqual(['', '']);
+    expect(tabs.map((el) => el.style.top)).toEqual(['0rem', '0.5rem']);
+    // The height the tabs take is reserved, so the row never grows when the pile appears.
+    expect(wrapper.style.paddingTop).toBe('1rem');
+    expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
+  });
+
+  it('without a caption the loose pile is kept and there is no tab', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    expect(document.querySelector<HTMLElement>('[data-media-stack]')!.dataset.mediaStackStyle).toBe(
+      'pile'
+    );
+    expect(document.querySelectorAll('[data-media-stack-tab]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(3);
+  });
+
   it('a media sent alone has no pill and no sheets', () => {
     render({ mediaRef: ref(0, { batchId: undefined, batchCount: undefined }) });
     expect(document.querySelector('[data-media-stack]')).toBeNull();

@@ -34,6 +34,7 @@
   import {
     stackCount,
     stackSheets,
+    stackFolder,
     stackInFlight,
     stackViewerItems,
     type MediaBatchStack,
@@ -582,9 +583,29 @@
              appears. The sheets are decoration: the count is said once, by the pill. -->
         <div
           data-media-stack={mediaStack.members.length}
+          data-media-stack-style={bleed ? 'folder' : 'pile'}
           class="relative w-fit max-w-full {bleed ? '' : 'px-3 py-2'}"
+          style={bleed
+            ? `padding-top: ${stackFolder(mediaStack.members.length).reserveRem}rem`
+            : ''}
         >
-          {#if !bleed}
+          {#if bleed}
+            <!-- THE FOLDER (owner, 2026-12-10): under a caption the loose pile would break the
+                 bubble's edge-to-edge media, so the next photos peek ABOVE the front one as
+                 straight, narrower tabs inside the bubble's own box. The height they take is
+                 reserved by the padding above (stackFolder), so the row's height never changes. -->
+            {#each stackFolder(mediaStack.members.length).tabs as tab (tab.depth)}
+              <div
+                aria-hidden="true"
+                data-media-stack-tab={tab.depth}
+                class="border-cn-border pointer-events-none absolute rounded-t-2xl border border-b-0 {tab.depth ===
+                1
+                  ? 'bg-cn-surface-alt'
+                  : 'bg-control-fill'}"
+                style="top: {tab.topRem}rem; bottom: 0; left: {tab.insetPercent}%; right: {tab.insetPercent}%"
+              ></div>
+            {/each}
+          {:else}
             {#each stackSheets(mediaStack.members.length) as sheet (sheet.depth)}
               <div
                 aria-hidden="true"
@@ -597,7 +618,7 @@
               ></div>
             {/each}
           {/if}
-          <div class="relative">
+          <div class="relative {bleed ? 'overflow-hidden rounded-t-2xl' : ''}">
             {@render pictureFrame()}
             <span
               data-media-stack-count

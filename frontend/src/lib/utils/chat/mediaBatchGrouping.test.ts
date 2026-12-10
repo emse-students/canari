@@ -9,6 +9,7 @@ import {
   sliceAlignedToBatchRuns,
   stackCount,
   stackSheets,
+  stackFolder,
   stackReactions,
   stackInFlight,
   stackViewerItems,
@@ -301,5 +302,27 @@ describe('stackSheets', () => {
       'rotate(-6deg) scale(0.92)',
       'rotate(4deg) scale(0.92)',
     ]);
+  });
+});
+
+describe('stackFolder', () => {
+  it('is min(count - 1, 2) tabs, deepest first, and none for a lone media', () => {
+    expect(stackFolder(1)).toEqual({ tabs: [], reserveRem: 0 });
+    expect(stackFolder(2).tabs.map((t) => t.depth)).toEqual([1]);
+    expect(stackFolder(9).tabs.map((t) => t.depth)).toEqual([2, 1]);
+  });
+
+  it('offsets each tab upward, narrower with depth, and reserves exactly the peeking height', () => {
+    expect(stackFolder(3)).toEqual({
+      tabs: [
+        { depth: 2, topRem: 0, insetPercent: 8 },
+        { depth: 1, topRem: 0.5, insetPercent: 4 },
+      ],
+      reserveRem: 1,
+    });
+    expect(stackFolder(2)).toEqual({
+      tabs: [{ depth: 1, topRem: 0, insetPercent: 4 }],
+      reserveRem: 0.5,
+    });
   });
 });
