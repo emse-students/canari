@@ -154,7 +154,7 @@ frontend/
 │   │   │   ├── user.ts             # Current user profile
 │   │   │   ├── conversations.ts    # Conversation state (SvelteMap)
 │   │   │   ├── confirm.svelte.ts   # Global confirm dialog store
-│   │   │   ├── toast.svelte.ts     # Toast notifications
+│   │   │   ├── toast.svelte.ts     # The one notice pill (see below)
 │   │   │   └── ui.svelte.ts        # Theme, navigation state
 │   │   ├── seo/
 │   │   │   ├── resolve.ts          # Per-path title/description/noindex baseline
@@ -985,3 +985,7 @@ Decide where a move or a measure lives by asking WHICH element it needs: put it 
 - **What it cost:** the feed's `progressiveCount` wrote `count = initial` from its effect when the tab changed, and the tab-load effect then set `shownPosts` to `null` (a tab this process never loaded paints its skeleton). The each's commit read `null.slice(...)`: the "500" page on the first publish after each iPhone app start (the publish moves Pour toi to Campus, cached afterwards; a feed still mounting already had `count === initial`, so the write was a no-op and nothing crashed). Found by the frames #4074 added.
 - **The fix is a derivation, not a guard:** the count is a writable `$derived` keyed on the list key - a new key derives the first screen again, only the animation-frame callback assigns ([progressiveMount](../../../frontend/src/lib/utils/progressiveMount.svelte.ts)). A `?.` or `?? []` in the each would have hidden the ordering and kept the next writer's crash latent.
 - **Tests:** `routes/posts/page.tabSwitch.svelte.test.ts` switches a fully mounted feed to an unloaded tab on the real page (fails on the old helper with `Cannot read properties of null (reading 'slice')`); `progressiveMount.svelte.test.ts` pins the derived reset.
+
+## Notices: one small pill (owner, 2026-12-10)
+
+Every in-app notice goes through `showToast(message, 'info' | 'error', { durationMs?, action?, pinned? })` in `stores/toast.svelte.ts`, drawn by `components/ui/ToastContainer.svelte` and nowhere else. A small dark pill above the bottom bar (above the keyboard; bottom centre on a desktop), no icon, no cross, ~1.5 s then a fade; an error stays ~5 s or until a tap and may carry ONE action; a pinned error stays until its action. Never more than one pill at a time: a new one replaces the old, except that a plain notice never replaces a pinned error (dropped, logged). `prefers-reduced-motion` removes the motion; `role="status"` polite for a notice, `role="alert"` assertive for an error. `'warning'` does not exist (an error). Decision and the audit of success notices: [the decision](../decisions/2026-12-10/every-notice-is-a-small-pill-and-a-sent-mail-can-be-taken-back.md). Tests: `stores/toast.svelte.test.ts` (fake timers), `ToastContainer.svelte.test.ts`.

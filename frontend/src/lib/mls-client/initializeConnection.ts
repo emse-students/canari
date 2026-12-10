@@ -370,7 +370,7 @@ export async function syncConnectionAfterWsOpen(
       // about machinery in general - and `ChatArea`'s catch-up banner is gated on REAL decrypted
       // messages arriving, which a device with no published KeyPackage never receives. So a
       // refusal no longer has rows claiming a repair is in progress behind it.
-      showToast(m.chat_device_limit_reached({ max: e.max ?? '' }), 'error', 12_000);
+      showToast(m.chat_device_limit_reached({ max: e.max ?? '' }), 'error', { durationMs: 12_000 });
     } else if (e instanceof KeyPackageRoundNotWrittenError) {
       // NOT A DEFERRAL EITHER (review of #4461): a state that cannot be written refuses the next
       // connection's round identically, so "deferred to next connection" would be the lie the device

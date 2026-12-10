@@ -55,7 +55,7 @@ const DELEGATION_SENTENCES: Record<DelegationRefusal, () => string> = {
  */
 export function reportDelegationRefusal(reason: DelegationRefusal): void {
   console.warn(`[TAB-COMMIT] the member is told: a gesture handed to the main tab ended ${reason}`);
-  showToast(DELEGATION_SENTENCES[reason](), reason === 'leader-gone' ? 'warning' : undefined);
+  showToast(DELEGATION_SENTENCES[reason](), 'error');
 }
 
 /**
@@ -114,7 +114,7 @@ export function reportMemberRemovalFailure(e: unknown): 'recorded' | 'not-remove
  * ({@link reportMemberRemovalFailure}) and one the main tab ran for this tab say it.
  */
 export function reportMemberRemovalEnding(ending: 'recorded' | 'not-removed'): void {
-  if (ending === 'recorded') showToast(m.chat_group_remove_member_keys_pending(), 'warning');
+  if (ending === 'recorded') showToast(m.chat_group_remove_member_keys_pending(), 'error');
   else showToast(m.chat_group_remove_member_failed());
 }
 
@@ -196,7 +196,7 @@ export function reportBulkAdditionRefusal(
     invited.length > 0 && NAMES_THE_MISSING.has(reason)
       ? namedInviteSentence(reason, invited.map((id) => getUserDisplayNameSync(id, id)).join(', '))
       : INVITE_SENTENCES[reason]();
-  if (INVITE_WARNINGS.has(reason)) showToast(message, 'warning');
+  if (INVITE_WARNINGS.has(reason)) showToast(message, 'error');
   else showToast(message);
 }
 
@@ -240,7 +240,7 @@ async function reportLeftOut(
   if (conversation !== undefined) {
     showToast(
       m.chat_invite_resumed_left_out({ conversation, names: await namesOf(leftOut) }),
-      'warning'
+      'error'
     );
     return;
   }
@@ -248,15 +248,15 @@ async function reportLeftOut(
   const noDevice = leftOut.filter((l) => l.why === 'no-device');
   const noKeyPackage = leftOut.filter((l) => l.why === 'no-key-package');
   if (unchecked.length > 0) {
-    showToast(m.chat_invite_left_out_unchecked({ names: await namesOf(unchecked) }), 'warning');
+    showToast(m.chat_invite_left_out_unchecked({ names: await namesOf(unchecked) }), 'error');
   }
   if (noDevice.length > 0) {
-    showToast(m.chat_invite_left_out_no_device({ names: await namesOf(noDevice) }), 'warning');
+    showToast(m.chat_invite_left_out_no_device({ names: await namesOf(noDevice) }), 'error');
   }
   if (noKeyPackage.length > 0) {
     showToast(
       m.chat_invite_left_out_no_key_package({ names: await namesOf(noKeyPackage) }),
-      'warning'
+      'error'
     );
   }
 }

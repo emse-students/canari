@@ -1753,7 +1753,7 @@ describe('the E2E worker report (2026-10-19)', () => {
       expect(t.sender.track).toBeNull();
       expect(t.direction).toBe('recvonly');
       expect(get(service.isVideoOff)).toBe(true);
-      expect(showToast).toHaveBeenCalledWith(m.call_camera_switch_failed(), 'warning');
+      expect(showToast).toHaveBeenCalledWith(m.call_camera_switch_failed(), 'error');
       expect(
         lines().some((l) => l.startsWith('[Call] ERROR camera switch to environment failed'))
       ).toBe(true);
@@ -1779,7 +1779,7 @@ describe('the E2E worker report (2026-10-19)', () => {
       expect(cameras).toHaveLength(0);
       expect(pc.senders.length).toBe(before);
       expect(get(service.isVideoOff)).toBe(true);
-      expect(showToast).toHaveBeenCalledWith(m.call_camera_unavailable(), 'warning');
+      expect(showToast).toHaveBeenCalledWith(m.call_camera_unavailable(), 'error');
       expect(lines()).toContain(
         '[Call] ERROR this engine cannot hold video to VP8 - the camera stays off'
       );
@@ -3191,7 +3191,7 @@ describe('a late answer', () => {
 
     await service.acceptCall('group-1', 'room-1');
 
-    expect(showToast).toHaveBeenCalledWith(m.call_over(), 'warning');
+    expect(showToast).toHaveBeenCalledWith(m.call_over(), 'error');
     expect(FakeSocket.instances).toHaveLength(0);
   });
 });
@@ -4722,7 +4722,7 @@ describe('a microphone the system took', () => {
         vi.useRealTimers();
       }
       expect(ws.framesOfType('MicSuspended')).toHaveLength(framesBefore);
-      expect(vi.mocked(showToast).mock.calls.filter((c) => c[1] === 'warning')).toEqual([]);
+      expect(vi.mocked(showToast).mock.calls.filter((c) => c[1] === 'error')).toEqual([]);
     });
   });
 
@@ -5857,7 +5857,7 @@ describe('an answer on the native ring, no invite ever delivered', () => {
     await answeredOnTheRing(service);
     await settle();
 
-    expect(showToast).toHaveBeenCalledWith(m.call_over(), 'warning');
+    expect(showToast).toHaveBeenCalledWith(m.call_over(), 'error');
     expect(FakeSocket.instances).toHaveLength(0);
     expect(sentCallFrames().some((c) => c.answered)).toBe(false);
   });

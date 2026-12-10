@@ -1888,7 +1888,7 @@ export class CallService {
       }
       const msg = String(e);
       appendLog(`[Call] acceptCall failed: ${msg}`);
-      showToast(describeCallFailure(e), 'warning');
+      showToast(describeCallFailure(e), 'error');
       this.endCall(true, undefined, false, true);
     }
   }
@@ -5455,7 +5455,7 @@ export class CallService {
       this.localMicSuspended.set(false);
       this.sendMicState(false);
     }
-    showToast(m.call_mic_was_suspended({ seconds }), 'warning');
+    showToast(m.call_mic_was_suspended({ seconds }), 'error');
   }
 
   /**
@@ -5499,7 +5499,7 @@ export class CallService {
     }
     if (state === 'refused') {
       appendLog('[Call] audio focus asked again and refused - the microphone stays held');
-      showToast(m.call_focus_still_taken(), 'warning');
+      showToast(m.call_focus_still_taken(), 'error');
       return;
     }
     const seconds = Math.max(1, Math.round((performance.now() - this.focusLostSince) / 1000));
@@ -5729,7 +5729,7 @@ export class CallService {
       } catch (e) {
         if (!this.sameCameraCall(call, 'switch')) return;
         appendLog(`[Call] ERROR camera switch to ${next} failed: ${String(e)} - the camera is off`);
-        showToast(m.call_camera_switch_failed(), 'warning');
+        showToast(m.call_camera_switch_failed(), 'error');
         await this.sendNoCamera('the switch failed');
         return;
       }
@@ -5889,7 +5889,7 @@ export class CallService {
     try {
       if (!canHoldVideoToVp8()) {
         appendLog('[Call] ERROR this engine cannot hold video to VP8 - the camera stays off');
-        showToast(m.call_camera_unavailable(), 'warning');
+        showToast(m.call_camera_unavailable(), 'error');
         return;
       }
       const facing = get(this.cameraFacing);
@@ -5903,7 +5903,7 @@ export class CallService {
       } catch (e) {
         if (!this.sameCameraCall(call, 'on')) return;
         appendLog(`[Call] WARN the camera could not open: ${String(e)} - it stays off`);
-        showToast(m.call_camera_unavailable(), 'warning');
+        showToast(m.call_camera_unavailable(), 'error');
         return;
       }
       // The call may have ended - and another begun - while the permission prompt was up.
@@ -6042,7 +6042,7 @@ export class CallService {
     this.releaseCameraTrack(track);
     this.isVideoOff.set(true);
     this.localStreamStore.set(this.localStream);
-    showToast(m.call_camera_unavailable(), 'warning');
+    showToast(m.call_camera_unavailable(), 'error');
     appendLog('[Call] camera sender removed - not VP8, never sent');
   }
 

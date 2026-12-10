@@ -648,7 +648,7 @@
         showToast(
           kind === 'waiting' ? m.chat_quick_reply_waiting() : m.chat_quick_reply_lost(),
           kind === 'waiting' ? 'info' : 'error',
-          8000
+          { durationMs: 8000 }
         ),
     });
     return () => setNativeQuickReplySender(null);
@@ -3300,7 +3300,7 @@
     }
     globalSession.userId = uid;
     isFirstPinSetup = false;
-    showToast(m.auth_device_restarted(), 'info', 10000);
+    showToast(m.auth_device_restarted(), 'info', { durationMs: 10000 });
     if (pin) {
       handlePinSubmit(pin);
       return;

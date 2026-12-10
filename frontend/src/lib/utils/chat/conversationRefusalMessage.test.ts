@@ -77,25 +77,22 @@ describe('reportDelegationRefusal', () => {
 
   it('says the main tab closed, as a warning', () => {
     reportDelegationRefusal('leader-gone');
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_main_tab_gone(), 'warning');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_main_tab_gone(), 'error');
   });
 
   it('says the main tab is locked or signed out when it cannot serve', () => {
     reportDelegationRefusal('leader-unavailable');
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(
-      m.chat_error_main_tab_unavailable(),
-      undefined
-    );
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_main_tab_unavailable(), 'error');
   });
 
   it('says to use the main tab when it cannot be asked', () => {
     reportDelegationRefusal('not-delegable');
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_follower_tab(), undefined);
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_follower_tab(), 'error');
   });
 
   it('says the main tab could not complete it when it failed', () => {
     reportDelegationRefusal('failed');
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_main_tab_failed(), undefined);
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_main_tab_failed(), 'error');
   });
 
   it('maps every reason to a creation refusal the modal has a sentence for', () => {
@@ -127,7 +124,7 @@ describe('reportMemberRemovalFailure', () => {
     expect(reportMemberRemovalFailure(e)).toBe('recorded');
     expect(showToast).toHaveBeenCalledExactlyOnceWith(
       m.chat_group_remove_member_keys_pending(),
-      'warning'
+      'error'
     );
   });
 
@@ -163,13 +160,13 @@ describe('reportBulkAdditionRefusal', () => {
 
   it('says an invitation that never started for want of an answer as a WARNING (NET-3)', () => {
     reportBulkAdditionRefusal('unreachable');
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_invite_error_unreachable(), 'warning');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_invite_error_unreachable(), 'error');
     expect(m.chat_invite_error_unreachable()).not.toBe(m.chat_invite_error_failed());
   });
 
   it('says an add-lock request that got NO ANSWER as the same WARNING: nothing is known of another device', () => {
     reportBulkAdditionRefusal('add-lock-unanswered');
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_invite_error_unreachable(), 'warning');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_invite_error_unreachable(), 'error');
   });
 
   it('logs NOTHING: the outcome was logged once where it was decided (TOK-2)', () => {
@@ -199,9 +196,9 @@ describe('reportBulkAdditionOutcome', () => {
       ],
     });
     expect(showToast.mock.calls).toEqual([
-      [m.chat_invite_left_out_unchecked({ names: 'Carol' }), 'warning'],
-      [m.chat_invite_left_out_no_device({ names: 'Dave' }), 'warning'],
-      [m.chat_invite_left_out_no_key_package({ names: 'erin' }), 'warning'],
+      [m.chat_invite_left_out_unchecked({ names: 'Carol' }), 'error'],
+      [m.chat_invite_left_out_no_device({ names: 'Dave' }), 'error'],
+      [m.chat_invite_left_out_no_key_package({ names: 'erin' }), 'error'],
     ]);
   });
 
@@ -232,10 +229,7 @@ describe('reportBulkAdditionOutcome', () => {
 
   it('a kept Add still finishing names nobody: it is no refusal', async () => {
     await reportBulkAdditionOutcome({ kind: 'not-added', reason: 'outcome-unknown' }, ['carol']);
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(
-      m.chat_invite_pending_connection(),
-      'warning'
-    );
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_invite_pending_connection(), 'error');
   });
 
   it('names a refusal from the local cache, without a profile read', async () => {
@@ -255,7 +249,7 @@ describe('reportBulkAdditionOutcome', () => {
     ]);
     expect(showToast).toHaveBeenCalledExactlyOnceWith(
       m.chat_invite_owed_add_lock_named({ names: 'Carol, Dave' }),
-      'warning'
+      'error'
     );
   });
 
@@ -263,7 +257,7 @@ describe('reportBulkAdditionOutcome', () => {
     await reportBulkAdditionOutcome({ kind: 'not-added', reason: 'unreachable' }, ['dave']);
     expect(showToast).toHaveBeenCalledExactlyOnceWith(
       m.chat_invite_not_added({ names: 'Dave', reason: m.chat_invite_error_unreachable() }),
-      'warning'
+      'error'
     );
   });
 
@@ -275,7 +269,7 @@ describe('reportBulkAdditionOutcome', () => {
     await vi.waitFor(() =>
       expect(showToast).toHaveBeenCalledExactlyOnceWith(
         m.chat_invite_resumed_left_out({ conversation: 'Team', names: 'Carol' }),
-        'warning'
+        'error'
       )
     );
   });
@@ -295,10 +289,7 @@ describe('reportLostInvitation and the kept invitation', () => {
 
   it('the gesture whose Add got no answer is told it will finish, as a warning', () => {
     reportBulkAdditionRefusal('outcome-unknown');
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(
-      m.chat_invite_pending_connection(),
-      'warning'
-    );
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_invite_pending_connection(), 'error');
   });
 
   it('a person removed meanwhile is named as the reason', () => {
