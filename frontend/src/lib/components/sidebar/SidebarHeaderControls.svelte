@@ -2,6 +2,7 @@
   import { Plus, X, Shield } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import SearchRow from '$lib/components/search/SearchRow.svelte';
+  import SidebarMarkAllReadButton from './SidebarMarkAllReadButton.svelte';
   import { Log } from '$lib/utils/Log';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
 
@@ -20,6 +21,10 @@
     onOpenNewChat: () => void;
     /** Callback to open the community admin modal (channels tab only). */
     onOpenCommunityAdmin?: () => void;
+    /** Marks every discussion read; its absence (no session yet) hides the header button. */
+    onMarkAllRead?: () => void;
+    /** Whether a discussion is unread: the button is disabled, never removed, while none is. */
+    hasUnread?: boolean;
   }
 
   let {
@@ -30,11 +35,16 @@
     onCloseDrawer,
     onOpenNewChat,
     onOpenCommunityAdmin,
+    onMarkAllRead,
+    hasUnread = false,
   }: Props = $props();
 </script>
 
 <!-- THE "+" AND, IN A DRAWER, THE CLOSE BUTTON: the buttons beside the field (or beside the title). -->
 {#snippet buttons()}
+  {#if activeSidebarTab === 'discussions' && onMarkAllRead}
+    <SidebarMarkAllReadButton {hasUnread} {onMarkAllRead} />
+  {/if}
   <button
     use:guideAnchor={'chat.new'}
     onclick={onOpenNewChat}
