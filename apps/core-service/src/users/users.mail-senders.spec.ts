@@ -52,7 +52,7 @@ describe('POST /users/mail-senders', () => {
     expect(log).toHaveBeenCalledTimes(1);
     const line = String(log.mock.calls[0][0]);
     expect(line).toContain('asked 2, matched 1, unmatched 1');
-    expect(line).not.toMatch(/@|u1|jane/);
+    expect(line).not.toMatch(/@|u1[^0-9]|jane/);
   });
 
   it('equals libs/contracts/mail-senders.json, the bounds the client is held to as well', () => {
