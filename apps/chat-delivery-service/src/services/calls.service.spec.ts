@@ -110,6 +110,12 @@ describe('CallsService', () => {
     pttl: jest.fn((key: string) =>
       Promise.resolve(redisStore.has(key) ? (60 + 4 * 60 * 60) * 1000 : -2)
     ),
+    /** The compare-and-delete the live key's release runs. */
+    eval: jest.fn((_script: string, _n: number, key: string, expected: string) => {
+      if (redisStore.get(key) !== expected) return Promise.resolve(0);
+      redisStore.delete(key);
+      return Promise.resolve(1);
+    }),
     del: jest.fn((key: string) => {
       redisStore.delete(key);
       return Promise.resolve(1);
@@ -2645,6 +2651,26 @@ describe('CallsService', () => {
 
         expect(redisStore.has(`call:room:${roomId}:answer_by`)).toBe(false);
         expect(redisStore.has('call:group:group-1:live')).toBe(false);
+      });
+
+      it('a retried ring that is refused leaves the first ring window and live key intact', async () => {
+        groupCallsMode = 'mesh';
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
+        pushTokenRepo.find.mockResolvedValue([]);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        await service.ringGroup('caller', 'group-1', roomId, false);
+        const window = redisStore.get(`call:room:${roomId}:answer_by`);
+        expect(window).toBeDefined();
+        jest.spyOn(service as never, 'refuseAcrossReviewCohort').mockImplementation(() => {
+          throw new ForbiddenException('cohort');
+        });
+
+        await expect(service.ringGroup('caller', 'group-1', roomId, false)).rejects.toBeInstanceOf(
+          ForbiddenException
+        );
+
+        expect(redisStore.get(`call:room:${roomId}:answer_by`)).toBe(window);
+        expect(redisStore.get('call:group:group-1:live')).toBe(roomId);
       });
 
       it('gives each ledger its expiry in the same transaction as the write', async () => {

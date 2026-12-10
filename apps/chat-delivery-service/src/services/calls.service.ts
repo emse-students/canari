@@ -824,7 +824,11 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
    * expires with the binding (its remaining PTTL), never later. Throws the same answers as
    * `room-token` for a room that is not this caller's to ring.
    */
-  private async openRingWindow(callerId: string, groupId: string, roomId: string): Promise<void> {
+  private async openRingWindow(
+    callerId: string,
+    groupId: string,
+    roomId: string
+  ): Promise<boolean> {
     const binding = await this.readRoomBinding(roomId);
     if (!binding) {
       this.logger.warn(`[ring] REFUSED call=${roomId} caller=${callerId}: no such room`);
@@ -860,6 +864,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       // finds the key finds the window too. Written for the group calls only.
       await this.redis.set(callGroupLiveKey(groupId), roomId, 'PX', remainingMs);
     }
+    return opened === 'OK';
   }
 
   /**
@@ -875,17 +880,16 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     callerId: string,
     groupId: string,
     roomId: string
-  ): Promise<boolean> {
+  ): Promise<'opened' | 'standing' | 'none'> {
     const binding = await this.readRoomBinding(roomId);
-    if (!binding || binding.groupId !== groupId || binding.callerId !== callerId) return false;
-    if (binding.maxSeats === undefined) return false;
+    if (!binding || binding.groupId !== groupId || binding.callerId !== callerId) return 'none';
+    if (binding.maxSeats === undefined) return 'none';
     this.logger.debug(`[ring] call=${roomId} group=${groupId} opens its window before the roster`);
-    await this.openRingWindow(callerId, groupId, roomId);
-    return true;
+    return (await this.openRingWindow(callerId, groupId, roomId)) ? 'opened' : 'standing';
   }
 
   /**
-   * Undoes {@link openGroupRingEarly} for a ring refused afterwards, so a refused call leaves no
+   * Undoes an `opened` {@link openGroupRingEarly} for a ring refused afterwards, so a refused call leaves no
    * answer window and no live key for an admission to ring. Best-effort and logged.
    */
   private async closeGroupRing(groupId: string, roomId: string): Promise<void> {
@@ -894,9 +898,13 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
         `[ring] call=${roomId} group=${groupId} refused after its window opened - closed`
       );
       await this.redis.del(callAnswerByKey(roomId));
-      if ((await this.redis.get(callGroupLiveKey(groupId))) === roomId) {
-        await this.redis.del(callGroupLiveKey(groupId));
-      }
+      // Compare-and-delete, atomic: a later group call may have taken the key over meanwhile.
+      await this.redis.eval(
+        `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`,
+        1,
+        callGroupLiveKey(groupId),
+        roomId
+      );
     } catch (e) {
       this.logger.error(`[ring] call=${roomId} refused ring's window NOT closed: ${String(e)}`);
     }
@@ -1251,9 +1259,11 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     // falls between the read and the window; a refusal after that closes it again.
     const early = await this.openGroupRingEarly(callerId, groupId, callId);
     try {
-      return await this.planRing(callerId, groupId, callId, hasVideo, early);
+      return await this.planRing(callerId, groupId, callId, hasVideo, early !== 'none');
     } catch (e) {
-      if (early) await this.closeGroupRing(groupId, callId);
+      // Only a window THIS ring wrote is closed: a retry refused here must not take down the
+      // window (and the live key) of the first ring of the same room, which is still ringing.
+      if (early === 'opened') await this.closeGroupRing(groupId, callId);
       throw e;
     }
   }
