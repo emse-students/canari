@@ -3589,3 +3589,28 @@ form under `@supports`, so on a WebView without `color-mix` an INCOMING dark bub
 accent text on a solid accent pill, yellow on yellow again (about 1.13:1). Pinned by
 `MessageMentionChip.svelte.test.ts` (own has no accent text class, incoming keeps it, neither has a
 `bg-accent` class) and `MessageInlineText.svelte.test.ts` (the flag is forwarded).
+
+## 30. One-line text fades, it is never cut with an ellipsis
+
+Owner, 2026-12-10 ([decision](../decisions/2026-12-10/one-line-text-fades-never-an-ellipsis.md)). A
+line that does not fit on ONE line fades out over its last `2em`; **no `text-overflow: ellipsis`, no
+`truncate`, in the main lists**. Multi-line clamps (`line-clamp-2`) stay as they are, and the
+message search-hit rows are outside this change.
+
+**The utility is `.text-fade` in `app.css`, one copy.** It sets `overflow: hidden`,
+`white-space: nowrap` and a mask gradient. **The fade shows only when the text overflows**, with no
+script: `overflow: hidden` makes the box a scroll container, a `scroll(self inline)` timeline is
+INACTIVE while nothing overflows (so the animation carrying the mask does not apply) and becomes
+active as soon as the content is wider (Chrome 115+, Safari 26). A short name therefore never
+fades. Where scroll-driven animations are missing (Firefox today) the mask is always on: a text
+ends well before the last `2em` unless it nearly fills the line, so only that rare case is softened,
+and the failure is cosmetic, not a cut. `:dir(rtl)` flips the gradient. The box needs `min-w-0`
+when it is a flex child.
+
+**Search placeholders are short** (`chat_list_search_placeholder` is "Rechercher" / "Search", the
+mail one "Rechercher un mail"): the cut the owner saw was on a DESKTOP, in the Discussions sidebar,
+which is `md:w-80` = 320 px wide at every window width (1280 and 1920 alike), so the field is about
+240 px, and about 190 px of text once the magnifier inset is taken (the same budget as a 360 px
+phone). The field's type is `text-base` (16 px, the field's own, not the sidebar's 15 px body), left
+as it is: the text was the problem, not the size. Shorten the text before shrinking the type; if a size must drop,
+use a `--text-*` step. `textFade.test.ts` holds the utility, its users and the placeholder lengths.

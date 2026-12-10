@@ -592,6 +592,35 @@ export class MailOutbox {
     return slot;
   }
 
+  /**
+   * Takes an owed ACTION back before it is sent: `true` when its slot was still there and is now gone,
+   * `false` when it was already replayed (or never an action, or is held). Decided from durable state
+   * UNDER THE DRAIN'S OWN LOCK, so a drain cannot be sending it while it is cancelled: the two
+   * outcomes are exclusive, never both and never neither.
+   */
+  async cancelAction(slot: string): Promise<boolean> {
+    Log.d('MAIL-OUTBOX', 'an owed action is being cancelled');
+    if (outboxSlotKind(slot) !== 'act') return false;
+    let cancelled = false;
+    await this.underLock(async () => {
+      const entry = await this.read(slot);
+      if (entry === 'absent' || entry === 'unopenable' || entry.kind !== 'act' || entry.held) {
+        Log.d(
+          'MAIL-OUTBOX',
+          'the action is no longer owed (replayed, held or gone): not cancelled'
+        );
+        return;
+      }
+      store.clear(this.deps.userId, slot, this.storage);
+      cancelled = true;
+    });
+    if (cancelled) {
+      Log.i('MAIL-OUTBOX', 'an owed action is cancelled by its undo - nothing was sent');
+      void this.refresh();
+    }
+    return cancelled;
+  }
+
   /** Drains, then resolves whether `slot` was answered (`false`: still owed). */
   async settle(slot: string): Promise<boolean> {
     await this.drain();

@@ -237,6 +237,75 @@ export function stackSheets(count: number): StackSheet[] {
   return sheets;
 }
 
+/** Height in rem of the strip of one folder tab peeking above the front media. */
+const FOLDER_TAB_REM = 0.5;
+
+/** How much narrower, per side and per depth, a folder tab is than the front media (percent of its width). */
+const FOLDER_TAB_INSET_PERCENT = 4;
+
+/** How far, in rem, and how turned, in degrees, each tab lifts on hover or press: the nearest tab least (owner, 2026-12-10). */
+const FOLDER_TAB_LIFT = [
+  { rem: 1, deg: -2 },
+  { rem: 2.125, deg: 2 },
+] as const;
+
+/** At most this many tabs peek above the front media of a captioned stack. */
+const FOLDER_TAB_MAX = 2;
+
+/** One folder tab behind the front media of a captioned stack. */
+/** Extra rise in rem a tilted tab's corner reaches beyond its straight lift. */
+const FOLDER_TILT_ALLOWANCE_REM = 0.25;
+
+interface StackFolderTab {
+  /** 1 = just behind the front media; the deepest tab has the highest depth. */
+  depth: number;
+  /** Distance in rem from the top of the pile box to the top edge of this tab. */
+  topRem: number;
+  /** Inset in percent on each side: deeper tabs are narrower. */
+  insetPercent: number;
+  /** How far the tab rises, in rem, while the pile is hovered or pressed. */
+  liftRem: number;
+  /** The tilt of the tab while lifted, in degrees. */
+  tiltDeg: number;
+}
+
+/** The folder pile of a captioned stack: its tabs (deepest first) and the height to reserve above the media. */
+interface StackFolder {
+  tabs: StackFolderTab[];
+  /** Height in rem the pile reserves above the front media, so the layout is fixed before any byte lands. */
+  reserveRem: number;
+  /**
+   * Height in rem of the hover zone above the pile: the deepest tab's lift plus the room its tilt
+   * takes, so the pointer stays over the pile for the whole rise (no flicker at the top edge).
+   */
+  hoverZoneRem: number;
+}
+
+/**
+ * The folder pile drawn for a stack whose bubble carries a caption (owner, 2026-12-10): up to
+ * {@link FOLDER_TAB_MAX} straight tabs offset UPWARD behind the front media, each narrower than the
+ * one in front, so only their top edge peeks. Pure and deterministic like {@link stackSheets}; the
+ * reserved height is returned so the caller pads the box instead of measuring it.
+ */
+export function stackFolder(count: number): StackFolder {
+  const back = Math.max(0, Math.min(count - 1, FOLDER_TAB_MAX));
+  const tabs: StackFolderTab[] = [];
+  for (let depth = back; depth >= 1; depth--) {
+    tabs.push({
+      depth,
+      topRem: (back - depth) * FOLDER_TAB_REM,
+      insetPercent: depth * FOLDER_TAB_INSET_PERCENT,
+      liftRem: FOLDER_TAB_LIFT[depth - 1].rem,
+      tiltDeg: FOLDER_TAB_LIFT[depth - 1].deg,
+    });
+  }
+  const hoverZoneRem = tabs.reduce(
+    (max, t) => Math.max(max, t.liftRem + FOLDER_TILT_ALLOWANCE_REM),
+    0
+  );
+  return { tabs, reserveRem: back * FOLDER_TAB_REM, hoverZoneRem };
+}
+
 /**
  * The height, in px, a fan card is drawn at: the shape the message DECLARED, else the shape this
  * device MEASURED, else the tallest a card may be. An old message with neither is padded for the

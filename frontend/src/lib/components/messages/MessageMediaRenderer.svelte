@@ -35,6 +35,7 @@
   import {
     stackCount,
     stackSheets,
+    stackFolder,
     stackFanPadding,
     stackFanColumns,
     stackCardHeight,
@@ -447,7 +448,9 @@
        hook lives here and the download it gates lives in `MessageBubble`: that component renders
        a dozen mutually exclusive branches and has no root of its own to observe. -->
   <div
-    class="{fanned ? '' : 'overflow-hidden'} {bleed ? '-mx-3 -mt-2' : 'rounded-3xl'}"
+    class="{bleed ? (mediaStack ? '' : 'overflow-hidden') : fanned ? '' : 'overflow-hidden'} {bleed
+      ? '-mx-3 -mt-2'
+      : 'rounded-3xl'}"
     use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
@@ -672,10 +675,29 @@
           </div>
         </div>
       {:else if mediaStack}
-        <!-- Under a caption the stack keeps its own path (another change turns it into a folder
-             pile): the front media straight, with the pill. -->
-        <div data-media-stack={mediaStack.members.length} class="relative w-fit max-w-full">
-          <div class="relative">
+        <div
+          data-media-stack={mediaStack.members.length}
+          data-media-stack-style="folder"
+          class="group/pile relative w-fit max-w-full before:absolute before:inset-x-0 before:bottom-full before:hidden before:h-(--zone) before:content-[''] hover:before:block"
+          style="padding-top: {stackFolder(mediaStack.members.length)
+            .reserveRem}rem; --zone: {stackFolder(mediaStack.members.length).hoverZoneRem}rem"
+        >
+          <!-- THE FOLDER (owner, 2026-12-10): under a caption the loose fan would break the
+               bubble's edge-to-edge media, so the next photos peek ABOVE the front one as
+               straight, narrower tabs inside the bubble's own box. The height they take is
+               reserved by the padding above (stackFolder), so the row's height never changes. -->
+          {#each stackFolder(mediaStack.members.length).tabs as tab (tab.depth)}
+            <div
+              aria-hidden="true"
+              data-media-stack-tab={tab.depth}
+              class="border-cn-border pointer-events-none absolute rounded-t-2xl border border-b-0 motion-safe:transition-transform motion-safe:duration-450 motion-safe:ease-[cubic-bezier(.2,.8,.2,1)] motion-safe:group-hover/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] motion-safe:group-active/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] {tab.depth ===
+              1
+                ? 'bg-cn-surface-alt'
+                : 'bg-control-fill'}"
+              style="top: {tab.topRem}rem; bottom: 0; left: {tab.insetPercent}%; right: {tab.insetPercent}%; --lift: {tab.liftRem}rem; --tilt: {tab.tiltDeg}deg"
+            ></div>
+          {/each}
+          <div class="rounded-t-bubble relative overflow-hidden">
             {@render pictureFrame()}
             <span
               data-media-stack-count

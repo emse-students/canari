@@ -17,6 +17,7 @@
   import GroupAvatar from '../shared/GroupAvatar.svelte';
   import ConversationTile from '../chat/ConversationTile.svelte';
   import SidebarHeaderControls from './SidebarHeaderControls.svelte';
+  import SidebarMarkAllReadButton from './SidebarMarkAllReadButton.svelte';
   import SidebarChatSearchResults from './SidebarChatSearchResults.svelte';
   import { ChatListSearch } from '$lib/search/chatListSearch.svelte';
 
@@ -46,7 +47,6 @@
   import { openConversationInPlace } from '$lib/utils/chat/heldConversations';
   import { pullToRefresh } from '$lib/actions/pullToRefresh';
   import type { Conversation } from '$lib/types';
-  import Button from '$lib/components/ui/Button.svelte';
   import { channelUnreadCount, communityHasUnread } from '$lib/utils/unreadTotal';
   import { hasUnreadDiscussions } from '$lib/utils/chat/discussionsRead';
   import { m } from '$lib/paraglide/messages';
@@ -764,6 +764,8 @@
         {drawerMode}
         {onCloseDrawer}
         onOpenNewChat={() => openNewChatModal('discussion')}
+        onMarkAllRead={onMarkAllDiscussionsRead}
+        hasUnread={hasUnreadDiscussions(conversations, currentUserId)}
       />
     {:else}
       <!-- A plain header, no glass box of its own: `.glass-chrome` is unlayered, so its full border and square corners beat the utilities and cut into the panel's rounded corner on pc and ran to the screen's edge on a phone. Same surface as the panel, one bottom rule, the 16px gutter kept. -->
@@ -771,7 +773,7 @@
         data-community-header
         class="bg-cn-surface sticky top-0 z-10 flex items-center justify-between border-b border-white/50 px-4 py-3 dark:border-white/10"
       >
-        <h2 class="font-display text-text-main truncate text-lg font-bold">
+        <h2 class="font-display text-text-main text-fade min-w-0 text-lg font-bold">
           <EmojiText text={selectedCommunityWorkspace?.name || m.sidebar_communities_fallback()} />
         </h2>
 
@@ -786,6 +788,14 @@
             >
               <LoaderCircle size={16} class="animate-spin" />
             </span>
+          {/if}
+          {#if onMarkAllCommunitiesRead}
+            <SidebarMarkAllReadButton
+              hasUnread={channelWorkspaces.some((w) =>
+                communityHasUnread(w.channels, conversations)
+              )}
+              onMarkAllRead={onMarkAllCommunitiesRead}
+            />
           {/if}
           {#if selectedCommunityWorkspace && !previewOnly}
             <button
@@ -834,19 +844,6 @@
           }}
         />
       {:else if activeSidebarTab === 'discussions'}
-        {#if onMarkAllDiscussionsRead && hasUnreadDiscussions(conversations, currentUserId)}
-          <div class="flex px-1 pb-2" data-mark-all-read-row>
-            <Button
-              size="compact"
-              variant="ghost"
-              class="shrink-0 rounded-full"
-              onclick={onMarkAllDiscussionsRead}
-              data-mark-all-read
-            >
-              {m.chat_mark_all_read()}
-            </Button>
-          </div>
-        {/if}
         {#each filteredConversationEntries as { name, convo, resolved } (name)}
           {#if convo.conversationType === 'self'}
             <div class="relative" data-self-conversation-row>
@@ -922,19 +919,6 @@
           </div>
         {/if}
       {:else}
-        {#if onMarkAllCommunitiesRead && channelWorkspaces.some( (w) => communityHasUnread(w.channels, conversations) )}
-          <div class="flex px-3 pt-2" data-mark-all-read-row>
-            <Button
-              size="compact"
-              variant="ghost"
-              class="shrink-0 rounded-full"
-              onclick={onMarkAllCommunitiesRead}
-              data-mark-all-read
-            >
-              {m.chat_mark_all_read()}
-            </Button>
-          </div>
-        {/if}
         {@const currentWorkspace = channelWorkspaces.find(
           (w) => w.id === selectedCommunityWorkspaceId
         )}
@@ -1016,7 +1000,7 @@
                       <Hash size={16} />
                     {/if}
                   </span>
-                  <span class="flex-1 truncate font-medium {unjoined ? 'opacity-60' : ''}"
+                  <span class="text-fade min-w-0 flex-1 font-medium {unjoined ? 'opacity-60' : ''}"
                     ><EmojiText text={channel.name} /></span
                   >
                   <!-- The admin sees the salon EXISTS and can enter it in one click. Nothing else is
