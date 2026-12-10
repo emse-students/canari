@@ -144,6 +144,14 @@ describe('a pill carrying an action is held for its stay', () => {
     expect(toastStore.current?.message).toBe('too late');
   });
 
+  it('a NEW pill carrying an action replaces the held one: the latest undo wins', () => {
+    showUndoToast('first', vi.fn());
+    showUndoToast('second', vi.fn());
+    expect(toastStore.current?.message).toBe('second');
+    dismissToast(toastStore.current!.id);
+    expect(toastStore.current).toBeNull();
+  });
+
   it('a pinned error still replaces a held pill', () => {
     showUndoToast('sent', vi.fn());
     showToast('broken', 'error', { pinned: true, action: { label: 'Reload', run: vi.fn() } });
