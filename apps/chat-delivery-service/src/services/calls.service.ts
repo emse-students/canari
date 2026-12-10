@@ -854,26 +854,52 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     if (opened !== 'OK') {
       this.logger.warn(`[ring] call=${roomId} rung again - the first window stands`);
     }
+    if (binding.maxSeats !== undefined) {
+      // A GROUP room is findable from its conversation while its window lasts: a member admitted
+      // meanwhile is rung through it (`onMembersAdmitted`). Written AFTER the window, so whoever
+      // finds the key finds the window too. Written for the group calls only.
+      await this.redis.set(callGroupLiveKey(groupId), roomId, 'PX', remainingMs);
+    }
   }
 
   /**
-   * Makes a GROUP room findable from its conversation ({@link callGroupLiveKey}) for the rest of its
-   * binding, so a member admitted meanwhile is rung through it (`onMembersAdmitted`). Only the
-   * room's own caller writes it; a 1:1 room and a room that is not this caller's are left alone
-   * (`openRingWindow` refuses the latter right after).
+   * Opens a GROUP room's answer window, and with it the room's live key ({@link callGroupLiveKey}),
+   * BEFORE the roster is read: an admission handled after this finds BOTH the key and the window
+   * (`liveRingDeadline`) and rings the newcomer; one handled before it is in the roster read.
+   * Only the room's own caller opens it; a 1:1 room and a room that is not this caller's are left
+   * to the later `openRingWindow`, which refuses the latter.
+   *
+   * @returns true when the window was opened here (a refusal after it must {@link closeGroupRing}).
    */
-  private async markGroupRoomLive(
+  private async openGroupRingEarly(
     callerId: string,
     groupId: string,
     roomId: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     const binding = await this.readRoomBinding(roomId);
-    if (!binding || binding.groupId !== groupId || binding.callerId !== callerId) return;
-    if (binding.maxSeats === undefined) return;
-    const remainingMs = await this.redis.pttl(callRoomKey(roomId));
-    if (remainingMs <= 0) return;
-    this.logger.debug(`[ring] call=${roomId} group=${groupId} is live for admissions`);
-    await this.redis.set(callGroupLiveKey(groupId), roomId, 'PX', remainingMs);
+    if (!binding || binding.groupId !== groupId || binding.callerId !== callerId) return false;
+    if (binding.maxSeats === undefined) return false;
+    this.logger.debug(`[ring] call=${roomId} group=${groupId} opens its window before the roster`);
+    await this.openRingWindow(callerId, groupId, roomId);
+    return true;
+  }
+
+  /**
+   * Undoes {@link openGroupRingEarly} for a ring refused afterwards, so a refused call leaves no
+   * answer window and no live key for an admission to ring. Best-effort and logged.
+   */
+  private async closeGroupRing(groupId: string, roomId: string): Promise<void> {
+    try {
+      this.logger.warn(
+        `[ring] call=${roomId} group=${groupId} refused after its window opened - closed`
+      );
+      await this.redis.del(callAnswerByKey(roomId));
+      if ((await this.redis.get(callGroupLiveKey(groupId))) === roomId) {
+        await this.redis.del(callGroupLiveKey(groupId));
+      }
+    } catch (e) {
+      this.logger.error(`[ring] call=${roomId} refused ring's window NOT closed: ${String(e)}`);
+    }
   }
 
   /**
@@ -1221,10 +1247,25 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(`[ring] ringGroup caller=${callerId} group=${groupId} call=${callId}`);
     await this.assertCallsOpen(`ring call=${callId}`, callerId, hasVideo);
     await this.assertMembership(callerId, groupId, 'ring');
-    // A GROUP room becomes findable from its conversation BEFORE the roster is read: an admission
-    // committing after this finds the live key (and rings the newcomer), one committing before it is
-    // in the roster read below. Written after the room is proven this caller's, never before.
-    await this.markGroupRoomLive(callerId, groupId, callId);
+    // A GROUP room opens its window and becomes findable BEFORE the roster is read, so no admission
+    // falls between the read and the window; a refusal after that closes it again.
+    const early = await this.openGroupRingEarly(callerId, groupId, callId);
+    try {
+      return await this.planRing(callerId, groupId, callId, hasVideo, early);
+    } catch (e) {
+      if (early) await this.closeGroupRing(groupId, callId);
+      throw e;
+    }
+  }
+
+  /** The roster, block and kind checks of a ring, and its plan; see {@link prepareRing}. */
+  private async planRing(
+    callerId: string,
+    groupId: string,
+    callId: string,
+    hasVideo: boolean,
+    windowOpen: boolean
+  ): Promise<RingPlan | null> {
     const others = await this.otherMemberIds(groupId, callerId);
     let calleeIds = others;
     // A GROUP call is what `initiate` bound as one (a seat cap), never a member count read again
@@ -1258,7 +1299,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       await this.refuseIfBlocked(callerId, calleeIds, `ring call=${callId}`);
     }
     // BEFORE the fan-out: the window must not depend on how long FCM and APNs take to answer.
-    await this.openRingWindow(callerId, groupId, callId);
+    if (!windowOpen) await this.openRingWindow(callerId, groupId, callId);
 
     if (calleeIds.length === 0) {
       this.logger.warn(`[ring] call=${callId} group=${groupId} has no other member to ring`);

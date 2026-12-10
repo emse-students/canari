@@ -2609,6 +2609,44 @@ describe('CallsService', () => {
         expect(seen[0]).toBe(true);
       });
 
+      it('rings a member admitted WHILE the ring reads its roster (the window and the key are already open)', async () => {
+        groupCallsMode = 'mesh';
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
+        pushTokenRepo.find.mockResolvedValue([]);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        redis.publish.mockClear();
+        let admitted = false;
+        groupMemberRepo.find.mockImplementation(async () => {
+          if (!admitted) {
+            admitted = true;
+            // The add commits between the ring's start and its roster read.
+            groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd', 'c'));
+            await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+          }
+          return members('caller', 'b', 'd');
+        });
+
+        await service.ringGroup('caller', 'group-1', roomId, false);
+
+        expect(frames().map((f) => f.userId)).toEqual(['c']);
+      });
+
+      it('leaves no window and no live key behind for a group ring refused after it opened', async () => {
+        groupCallsMode = 'mesh';
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        jest.spyOn(service as never, 'refuseAcrossReviewCohort').mockImplementation(() => {
+          throw new ForbiddenException('cohort');
+        });
+
+        await expect(service.ringGroup('caller', 'group-1', roomId, false)).rejects.toBeInstanceOf(
+          ForbiddenException
+        );
+
+        expect(redisStore.has(`call:room:${roomId}:answer_by`)).toBe(false);
+        expect(redisStore.has('call:group:group-1:live')).toBe(false);
+      });
+
       it('gives each ledger its expiry in the same transaction as the write', async () => {
         await ringing();
         redis.multi.mockClear();
