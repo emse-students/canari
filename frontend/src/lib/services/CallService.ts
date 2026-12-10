@@ -4940,6 +4940,17 @@ export class CallService {
       zero();
       return;
     }
+    // THE EXPORT'S OWN EPOCH DECIDES whether the group moved, never `getEpoch` (a JS cache on Tauri,
+    // which may lag or read empty): keys derived at the epoch the worker already holds are the keys
+    // it holds, and rolling to them would be refused. Sending is withdrawn only after a failed roll
+    // (`sendHeld`): then the same-epoch set IS the roll that restores it.
+    if (keys.epoch === base.epoch && !this.sendHeld) {
+      zero();
+      appendLog(
+        `[Call] the wake found the call keys already at epoch ${keys.epoch} - nothing to roll`
+      );
+      return;
+    }
     appendLog(
       `[Call] the group moved to epoch ${keys.epoch} - rolling the call keys (key_id ${base.keyId} -> ${keys.keyId}, ${keys.receive.size} participant key(s))`
     );
@@ -5387,8 +5398,6 @@ export class CallService {
           settle(false);
           // Only if this is still the call's worker: a call ended meanwhile cleared it.
           if (this.encryptionWorker === worker) this.workerKeyApplied = true;
-          // A worker keyed again while a rollover is owed must not seal under these old keys.
-          if (this.sendHeld && this.groupKeys) worker.postMessage({ type: 'holdSend' });
           resolve();
         } else if (event.data?.type === 'keyError') {
           settle(true);
@@ -5407,6 +5416,9 @@ export class CallService {
           send,
           ...receive.map((r) => r.key),
         ]);
+        // A worker keyed again while a rollover is owed must not seal under these old keys: the hold
+        // is queued right behind the keys, in the worker's own order, never after `keyReady`.
+        if (this.sendHeld) worker.postMessage({ type: 'holdSend' });
         return;
       }
       if (!keys) {

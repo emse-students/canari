@@ -4927,6 +4927,14 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   key and every outgoing frame, receive keys kept), logs at ERROR, toasts once and rejects the legs
   waiting on `rollWaits`. The next wake retries, and a roll that lands resumes sending. A roll and
   its answer carry a `rollId`, so a `keyError` of another command is never read as this roll's.
+  **Whether the group moved is decided by the EXPORT's epoch, never `getEpoch`** (a JS cache on Tauri
+  that can lag or read empty): keys derived at the epoch the worker already holds are zeroed and
+  nothing is posted (no roll, no hold), unless sending is withdrawn, where that same-epoch set is the
+  roll that restores it. A worker re-keyed while held gets `holdSend` queued right behind
+  `setGroupKeys`, before any frame can be sealed.
+  A quiet group has no further event to retry on, so after a failed roll nothing re-arms until
+  the group's next frame, drain or catch-up: it FAILS CLOSED (muted, with the toast), never open.
+  A tap-to-retry on the toast is not built (the toast carries no action).
 - **Wake sources** (`whenGroupMayHaveMoved`): a frame applied, a drain (skipped when already
   drained) and a catch-up pass, the same things `callGroupCurrent.ts` races.
 - **The switch is one worker command**, `rollGroupKeys {keyId, send, receive[]}`, applied in post
@@ -4959,6 +4967,13 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   `GROUP_CALL_MESH_VERSION` is 2: a version-1 build is refused a room token and is never rung
   (`GROUP_CALL_CLIENT_TOO_OLD`). The SFU version moved from 2 to 3 to keep the scale ordered
   (0 none, 2 mesh, 3 SFU; 1 retired). Group calls stay OFF in production (`group_calls_mode`).
+- **Deploy order gate for `group_calls_mode`.** The mesh opens ONLY after the server carrying mesh
+  version 2 is deployed on that estate. A version-2 client meeting the OLD server (the stores ship
+  before production's server deploys) is read there as SFU version 2: with the mode on `mesh` and
+  `call_relay` set it would be signed a relay token and the client fails loudly with
+  `RoomTokenModeUnsupportedError`. Before flipping, count what the fleet declares:
+  `SELECT "groupCallVersion", count(*) FROM push_token GROUP BY 1;` (0 none, 2 mesh, 3 SFU; a `1`
+  is a retired build and is refused). Production has group calls off today.
 - **Pinned by** `encryption.worker.test.ts` (roll switches the sender id, old and new ids open, unknown
   id refused, retire on first current frame, removed peer dropped, flipped id refused, rollover
   refusals), `callKeyRollover.test.ts` (exactly one roll per epoch move) and `callKeys.test.ts`.

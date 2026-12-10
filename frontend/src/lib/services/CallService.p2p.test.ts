@@ -6510,6 +6510,23 @@ describe('a group call, client side (WP-GC2)', () => {
       expect(posted('holdSend')).toHaveLength(0);
     });
 
+    it('a lagging epoch cache never rolls keys the worker already holds, nor holds sending', async () => {
+      const service = newService();
+      await groupCaller(service);
+      // The cache (`getEpoch`, a JS mirror on Tauri) reads another epoch than the group is at:
+      // the export reports the epoch the held keys already are at.
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      try {
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+      } finally {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      expect(posted('holdSend')).toHaveLength(0);
+    });
+
     it('a refused roll withdraws the send key, and the next wake retries', async () => {
       const service = newService();
       await groupCaller(service);
@@ -6548,6 +6565,10 @@ describe('a group call, client side (WP-GC2)', () => {
       await settle();
       await settle();
       expect(posted('rollGroupKeys')).toHaveLength(1);
+      // ... and the leg is keyed under the new generation once the roll lands (the wait resolved).
+      expect(posted('addReceiveKey')).toEqual([
+        expect.objectContaining({ peer: 'dave', keyId: 5 }),
+      ]);
     });
   });
 
