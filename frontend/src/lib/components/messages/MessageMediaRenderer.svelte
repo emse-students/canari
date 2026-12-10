@@ -33,6 +33,7 @@
   import { Log } from '$lib/utils/Log';
   import {
     stackCount,
+    stackSheets,
     stackInFlight,
     stackViewerItems,
     type MediaBatchStack,
@@ -574,24 +575,27 @@
         </MediaFrame>
       {/snippet}
       {#if mediaStack}
-        <!-- A STACK OF SHEETS (owner, 2026-12-09): this media in front, the next ones offset and
-             turned behind it (two sheets at most, however many follow), and the count in a pill. The
-             sheets are decoration: the count is said once, by the pill. -->
+        <!-- A PILE OF SHEETS (owner, 2026-12-10): the front media straight, up to three flat
+             rounded sheets behind it at FIXED angles (stackSheets, no randomness) so their corners
+             show on every side. The padding (px-3 py-2) is the room those corners need, inside the
+             wrapper's own box: nothing is clipped and the bubble does not move when the pile
+             appears. The sheets are decoration: the count is said once, by the pill. -->
         <div
           data-media-stack={mediaStack.members.length}
-          class="relative w-fit max-w-full {bleed ? '' : 'px-1.5 py-1'}"
+          class="relative w-fit max-w-full {bleed ? '' : 'px-3 py-2'}"
         >
           {#if !bleed}
-            <div
-              aria-hidden="true"
-              class="absolute inset-y-0 right-0 left-3 rotate-6 rounded-3xl bg-black/15 dark:bg-white/15"
-            ></div>
-            {#if mediaStack.members.length > 2}
+            {#each stackSheets(mediaStack.members.length) as sheet (sheet.depth)}
               <div
                 aria-hidden="true"
-                class="absolute inset-y-0 right-3 left-0 -rotate-6 rounded-3xl bg-black/10 dark:bg-white/10"
+                data-media-stack-sheet={sheet.depth}
+                class="border-cn-border pointer-events-none absolute inset-x-3 inset-y-2 rounded-3xl border {sheet.depth ===
+                1
+                  ? 'bg-cn-surface-alt'
+                  : 'bg-control-fill'}"
+                style="transform: {sheet.transform}"
               ></div>
-            {/if}
+            {/each}
           {/if}
           <div class="relative">
             {@render pictureFrame()}
