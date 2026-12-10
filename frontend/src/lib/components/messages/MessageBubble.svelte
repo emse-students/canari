@@ -81,6 +81,9 @@
   } from '$lib/utils/chat/messageDisplay';
   import { isEmojiOnlyText } from '$lib/utils/emoji';
   import { Log } from '$lib/utils/Log';
+  import { downloadDecryptedFile } from '$lib/utils/fileDownload';
+  import { isPhotoRef } from '$lib/utils/portablePicture';
+  import type { MediaBatchStack } from '$lib/utils/chat/mediaBatchGrouping';
   import {
     canStartReplySwipe,
     createReplySwipeGesture,
@@ -154,6 +157,14 @@
     onSendHistory?: (userId: string) => void;
     /** Called when the user triggers the reply action. */
     onReply?: (messageId: string) => void;
+    /**
+     * The stack this message leads: the messages of one multi-media send, drawn as ONE item with this
+     * one in front (`collapseMediaBatches`). Reactions, replies and every action stay this
+     * message's own; the other members are not rows.
+     */
+    mediaStack?: MediaBatchStack;
+    /** The emojis the viewer's user put on any member of the send: highlights the viewer's bar. */
+    stackMine?: string[];
     /** Called when the user triggers the forward action. */
     onForward?: (messageId: string) => void;
     /** Called when the user clicks a quoted reply to scroll to the original message. */
@@ -166,6 +177,11 @@
     onClosePoll?: (messageId: string) => void;
     /** Called when the user confirms message deletion. */
     onDelete?: (messageId: string) => void;
+    /**
+     * The delete of THIS message alone, never a stack's: what cancelling its own upload falls back to.
+     * On a stack row `onDelete` deletes every member, which a cancel must never do.
+     */
+    onDeleteOne?: (messageId: string) => void;
     /**
      * "Annuler partout" / "Supprimer partout" on the sender's own chat reel (reels-in-chat 15.2,
      * 15.7): ends every message its take was queued as. Offered in the delete confirmation only when
@@ -240,12 +256,15 @@
     offerHistoryTo,
     onSendHistory,
     onReply,
+    mediaStack,
+    stackMine,
     onForward,
     onNavigateToMessage,
     onReact,
     onVotePoll,
     onClosePoll,
     onDelete,
+    onDeleteOne,
     onDeleteReelEverywhere,
     canModerate = false,
     onBeginEdit,
@@ -441,6 +460,25 @@
     }
     const text = textContent;
     return text ? () => void runShareOut(what, () => shareTextOut(text)) : undefined;
+  });
+
+  /**
+   * "Telecharger" in the long-press sheet and the hover menu: saves the photo or video. It replaced
+   * the round button that sat on every thumbnail (owner, 2026-12-09); the full-screen viewer has its
+   * own. Only once the bytes are decrypted (a blob exists) and never for a CanaReel.
+   */
+  const downloadAction = $derived.by(() => {
+    const ref = mediaRef;
+    const url = blobUrl;
+    if (isDeleted || isReelMessageRow || !ref || !url) return undefined;
+    if (ref.type !== 'image' && ref.type !== 'video') return undefined;
+    return () => {
+      Log.d(
+        'MessageBubble',
+        `download requested from the actions of message ${messageId.slice(0, 8)}`
+      );
+      void downloadDecryptedFile(url, ref.fileName ?? ref.type, { photo: isPhotoRef(ref) });
+    };
   });
 
   // BEING A REPLY NEVER CHANGES HOW THE MESSAGE ITSELF IS FRAMED (owner, 2026-11-27: "c'est pas parce
@@ -1402,6 +1440,9 @@
               {#if mediaRef}
                 <MessageMediaRenderer
                   {mediaRef}
+                  {mediaStack}
+                  onReactSend={onReact ? (emoji) => onReact!(messageId, emoji) : undefined}
+                  reactedByMe={stackMine}
                   {blobUrl}
                   failure={mediaFailure}
                   onRetry={() => (mediaAttempt += 1)}
@@ -1435,7 +1476,7 @@
                   uploadFailed={uploadFailed || retiredForGroup}
                   {uploadFailedLabel}
                   onCancelUpload={uploadCancelOf(messageId) ??
-                    (onDelete ? () => onDelete(messageId) : undefined)}
+                    (onDeleteOne ? () => onDeleteOne(messageId) : undefined)}
                   onRetryUpload={() => retryUpload(messageId)}
                 />
               {:else}
@@ -1478,6 +1519,7 @@
               {showEmojiPicker}
               onReply={onReply ? () => onReply!(messageId) : undefined}
               onForward={forwardAction ? () => forwardAction!(messageId) : undefined}
+              onDownload={downloadAction}
               onReact={onReact ? (emoji) => onReact!(messageId, emoji) : undefined}
               userReactions={userOwnReactions}
               onToggleEmojiPicker={!isDeleted && onReact
@@ -1603,6 +1645,12 @@
             }
           : undefined}
         onShare={shareAction}
+        onDownload={downloadAction
+          ? () => {
+              downloadAction();
+              showMobileActions = false;
+            }
+          : undefined}
         onEdit={canEdit ? startEdit : undefined}
         {canModerate}
         onDelete={!isDeleted && (isOwn || canModerate) && onDelete

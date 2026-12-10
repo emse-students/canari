@@ -11,7 +11,7 @@ import { flushSync } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { followPendingChatOpening } from './followPendingChatOpening.svelte';
-import { requestConversationOpening } from './selectionAcrossReload';
+import { dropCarriedConversation, requestConversationOpening } from './selectionAcrossReload';
 import type { SelectionCause } from './selectionCause';
 
 const KEY = 'g-asked-from-the-mini-panel';
@@ -99,6 +99,49 @@ describe('the chat page follows the carried selection', () => {
     page.signIn();
     await afterLanding();
     expect(page.selected).toEqual([[KEY, 'pending-open']]);
+  });
+
+  it('a mounted page consumes a NEW ask at once, with the map unchanged', async () => {
+    page = chatPage();
+    page.conversations.set(KEY, {});
+    await afterLanding();
+    expect(page.selected).toEqual([]);
+
+    // The press on this very page: the row exists, no map change follows - only the ask is written.
+    requestConversationOpening(KEY, sessionStorage);
+    await afterLanding();
+    expect(page.selected).toEqual([[KEY, 'pending-open']]);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('an ask is applied once and never replays on a later map change or remount', async () => {
+    page = chatPage();
+    page.conversations.set(KEY, {});
+    requestConversationOpening(KEY, sessionStorage);
+    await afterLanding();
+    expect(page.selected).toHaveLength(1);
+
+    // A tab switch remounts the page and the map keeps changing: nothing replays.
+    page.stop();
+    page = chatPage();
+    page.conversations.set('another', {});
+    await afterLanding();
+    expect(page.selected).toEqual([]);
+  });
+
+  it('a pick that supersedes an unlanded ask clears it, so it never lands afterwards', async () => {
+    page = chatPage();
+    requestConversationOpening(KEY, sessionStorage);
+    await afterLanding();
+    expect(sessionStorage.length).toBe(1);
+
+    dropCarriedConversation({ label: 'other...', from: 'tap', how: 'picked' }, sessionStorage);
+    await afterLanding();
+    expect(sessionStorage.length).toBe(0);
+
+    page.conversations.set(KEY, {});
+    await afterLanding();
+    expect(page.selected).toEqual([]);
   });
 
   it('is what MainChatPage calls', () => {

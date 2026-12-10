@@ -326,6 +326,7 @@
     );
     return {
       displayName: pres.displayName,
+      unnamedGroup: pres.unnamedGroup === true,
       contactName: c.contactName ?? pres.contactId,
       isGroup: (c.conversationType ?? 'group') === 'group',
     };
@@ -1945,12 +1946,8 @@
           }}
           onDelete={isSelectedChannel
             ? (msgId) =>
-                void channels.deleteChannelMessage(
-                  convs.selectedContact ?? '',
-                  msgId,
-                  channelsCtx()
-                )
-            : (msgId) => void messaging.handleDeleteMessage(msgId, msgCtx())}
+                channels.deleteChannelMessage(convs.selectedContact ?? '', msgId, channelsCtx())
+            : (msgId) => messaging.handleDeleteMessage(msgId, msgCtx())}
           onDeleteReelEverywhere={isSelectedChannel
             ? undefined
             : (msgId) =>
@@ -2041,6 +2038,7 @@
         {:else if sidePanelKind === 'conversation'}
           <ChatGroupPanel
             effectiveDisplayName={activeView?.displayName ?? ''}
+            unnamedGroup={activeView?.unnamedGroup ?? false}
             contactName={activeView?.contactName ?? ''}
             groupId={activeConversation?.id ?? ''}
             inviteName={inviteLinkName(activeConversation)}

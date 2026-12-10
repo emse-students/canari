@@ -573,7 +573,7 @@
       </div>
 
       <div
-        class="focus-within:ring-accent/50 flex min-w-0 flex-1 items-end rounded-3xl bg-black/5 py-0.5 pr-0.5 pl-3.5 transition-all focus-within:bg-white focus-within:ring-2 dark:bg-white/10 dark:focus-within:bg-black/40"
+        class="flex min-w-0 flex-1 items-end rounded-3xl bg-black/5 py-0.5 pr-0.5 pl-3.5 transition-all dark:bg-white/10"
         onfocusin={() => void ensureAssociations()}
         use:keyboardMediaTarget={{
           surface: 'comment',

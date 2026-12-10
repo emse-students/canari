@@ -7,6 +7,7 @@ import { discussionsProvider } from './providers';
 import { ChatListSearch } from './chatListSearch.svelte';
 import type { DiscussionsWiring } from './wiring';
 import type { SearchHit } from './types';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 
 /**
  * THE CHAT LIST'S FILTER FIELD runs the universal search's own Discussions provider: names first,
@@ -203,5 +204,150 @@ describe('the chat list filter', () => {
     expect(search.failed).toBe(true);
     expect(search.hits).toEqual([]);
     error.mockRestore();
+  });
+
+  describe('the people with no conversation yet', () => {
+    const wiringWith = (people: ReturnType<typeof vi.fn>) =>
+      new ChatListSearch(async () => ({
+        provider: { section: 'discussions', source: 'device', search: async () => ({ hits: [] }) },
+        people: { section: 'people', source: 'server', search: people as never },
+        close: () => {},
+      }));
+
+    it('asks once for the words, keeps them across a re-run, and skips a one-letter query', async () => {
+      const people = vi.fn(async () => ({ hits: [{ key: 'bob', title: 'Bob' }] }));
+      const search = wiringWith(people);
+      search.setQuery('b');
+      await settle();
+      expect(people).not.toHaveBeenCalled();
+      expect(search.people).toEqual([]);
+      search.setQuery('bo');
+      await settle();
+      search.setQuery('bo');
+      await settle();
+      expect(people).toHaveBeenCalledTimes(1);
+      expect(search.people.map((h) => h.key)).toEqual(['bob']);
+      search.clear();
+      expect(search.people).toEqual([]);
+    });
+
+    /** A people provider whose requests stay pending until the test answers them. */
+    function pending() {
+      const calls: { words: string; answer: (keys: string[]) => void }[] = [];
+      const people = vi.fn(
+        ({ query }: { query: string }) =>
+          new Promise((resolve) => {
+            calls.push({
+              words: query,
+              answer: (keys) => resolve({ hits: keys.map((key) => ({ key, title: key })) }),
+            });
+          })
+      );
+      return { calls, people };
+    }
+
+    it('is single-flight: six keystrokes while a request is pending ask twice, the last for the latest words', async () => {
+      const { calls, people } = pending();
+      const search = wiringWith(people);
+      for (const w of ['m', 'ma', 'mar', 'mart', 'marti', 'martin']) {
+        search.setQuery(w);
+        await settle();
+      }
+      expect(calls.map((c) => c.words)).toEqual(['ma']);
+      calls[0].answer(['stale']);
+      await settle();
+      expect(calls.map((c) => c.words)).toEqual(['ma', 'martin']);
+      // The answer for the old words is never shown.
+      expect(search.people).toEqual([]);
+      calls[1].answer(['martin']);
+      await settle();
+      expect(search.people.map((h) => h.key)).toEqual(['martin']);
+      expect(people).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops the rows of the old words at once: a tap cannot start a DM with someone who no longer matches', async () => {
+      const { calls, people } = pending();
+      const search = wiringWith(people);
+      search.setQuery('bo');
+      await settle();
+      calls[0].answer(['bobby']);
+      await settle();
+      expect(search.people.map((h) => h.key)).toEqual(['bobby']);
+      search.setQuery('bob');
+      expect(search.people).toEqual([]);
+      await settle();
+      // 'bob' is pending, so 'bobby' (matched 'bo') must not be offered meanwhile.
+      expect(search.people).toEqual([]);
+      calls[1].answer(['bob']);
+      await settle();
+      expect(search.people.map((h) => h.key)).toEqual(['bob']);
+    });
+
+    it('the people are asked in parallel: a slow directory never delays the device rows', async () => {
+      const { calls, people } = pending();
+      const search = new ChatListSearch(async () => ({
+        provider: {
+          section: 'discussions',
+          source: 'device',
+          search: async () => ({ hits: [{ key: 'c', title: 'c' }] }),
+        },
+        people: { section: 'people', source: 'server', search: people as never },
+        close: () => {},
+      }));
+      search.setQuery('al');
+      await settle();
+      expect(search.hits.map((h) => h.key)).toEqual(['c']);
+      expect(search.people).toEqual([]);
+      expect(calls).toHaveLength(1);
+    });
+
+    it('typing then backspacing during an in-flight request still lists the people of the final words', async () => {
+      const { calls, people } = pending();
+      const search = wiringWith(people);
+      search.setQuery('ab');
+      await settle();
+      calls[0].answer(['abel']);
+      await settle();
+      search.setQuery('abc');
+      await settle();
+      search.setQuery('ab');
+      await settle();
+      // 'abc' is still out: its answer is for words that moved on, and 'ab' is asked next.
+      calls[1].answer(['abc']);
+      await settle();
+      expect(calls.map((c) => c.words)).toEqual(['ab', 'abc', 'ab']);
+      calls[2].answer(['abel']);
+      await settle();
+      expect(search.people.map((h) => h.key)).toEqual(['abel']);
+    });
+
+    it('an offline reader is not logged as an error', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const search = wiringWith(
+        vi.fn(async () => {
+          throw new TransportFailureError(new TypeError('x'));
+        })
+      );
+      search.setQuery('bo');
+      await settle();
+      expect(search.people).toEqual([]);
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it('a failing people search leaves the conversations answer standing', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const search = wiringWith(
+        vi.fn(async () => {
+          throw new Error('503');
+        })
+      );
+      search.setQuery('bo');
+      await settle();
+      expect(search.failed).toBe(false);
+      expect(search.people).toEqual([]);
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
+    });
   });
 });

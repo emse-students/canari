@@ -244,12 +244,32 @@ describe('a landing routed from another open conversation survives its own navig
     const convs = withTwo();
     convs.selectConversation(KEY, 'tap');
     notifNav.navigate(OTHER, 'deep-link');
-    expect(notifNav.enRoute).toBe(true);
+    notifNav.markRoutingStarted(notifNav.landing); // the landing effect, right before its `goto`
+    expect(notifNav.routing).toBe(true);
 
     real.drainHistoryOverlayStack();
 
     expect(convs.selectedContact).toBeNull();
     expect(notifNav.pending).toBe(OTHER);
+    real.clearHistoryOverlayStack();
+  });
+
+  it("ends a landing still waiting for its arrival when the READER's tab tap drains the thread", async () => {
+    // Cold start, the landing's own `goto` settled, the arrival not yet reached (`enRoute` still
+    // true): a tab the reader taps now is NOT the landing's navigation, and keeping the landing
+    // would route the reader straight back to the target.
+    const real = await realStack();
+    const convs = withTwo();
+    convs.selectConversation(KEY, 'tap');
+    notifNav.navigate(OTHER, 'deep-link');
+    notifNav.markRoutingStarted(notifNav.landing);
+    notifNav.markRoutingSettled(notifNav.landing);
+    expect(notifNav.enRoute).toBe(true);
+    expect(notifNav.routing).toBe(false);
+
+    real.drainHistoryOverlayStack();
+
+    expect(notifNav.pending).toBeNull();
     real.clearHistoryOverlayStack();
   });
 

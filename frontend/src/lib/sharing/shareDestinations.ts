@@ -75,6 +75,8 @@ export interface ShareCandidate {
   label: string;
   /** The community's name when the destination is a salon, else null. */
   community: string | null;
+  /** True for a group with no name of its own: its row draws the members' faces, as the list does. */
+  unnamedGroup: boolean;
 }
 
 /**
@@ -137,7 +139,7 @@ export function shareCandidates(input: {
             ? pres.displayName
             : (input.peerNames[pres.contactId] ?? pres.displayName);
       const community = isChannelConversationId(c.id) ? (communityOf.get(c.id) ?? null) : null;
-      return { key, conversation: c, label, community };
+      return { key, conversation: c, label, community, unnamedGroup: pres.unnamedGroup === true };
     })
     .filter((cand) => cand.label.trim().length > 0)
     .filter(

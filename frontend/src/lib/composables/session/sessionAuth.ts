@@ -1628,8 +1628,9 @@ export async function loginImpl(
   // revocation answer, which is the one thing the user decided to allow: a conversation the device
   // already holds is SHOWN before the server has confirmed the device, and if the server then says
   // it is revoked (or the login fails for any other reason) everything drawn is removed and the
-  // ordinary consequence follows. It reads and never acts - no request, no write, no MLS
-  // (`landingPreview.ts`). The UNATTENDED HARDWARE-HELD path takes the same trade-off since
+  // ordinary consequence follows. The DRAW reads and never acts - no request, no write, no MLS
+  // (`landingPreview.ts`); the tapped message's push cache is taken only AFTER that confirmation
+  // (`takePushCache` below). The UNATTENDED HARDWARE-HELD path takes the same trade-off since
   // 2026-11-11 (slow-link chantier, gap 1): its key is a keystore read that prompts nobody, so it is
   // read before the token and the stored feed and the landing are drawn before the revocation
   // answer too, withdrawn the same way if that answer says revoked. The PIN path cannot start it before the PIN is proven: its device key is
@@ -1649,6 +1650,48 @@ export async function loginImpl(
   let earlyHardwareKey: Promise<void> | null = null;
   /** This login attempt, as its early key read sees it: ended in the `finally` below. */
   const attempt = beginLoginAttempt(loginId);
+  // THE PUSH CACHE IS TAKEN AT MOST ONCE PER LOGIN, whoever asks first: the landing preview, which
+  // wants the tapped message on screen with its conversation, or the restore's own take below. The
+  // later asker gets the same result, so the in-memory merge after the restore still has its
+  // messages and placeholders (a second take would find the files already acknowledged).
+  //
+  // IT WRITES PLAINTEXT, SO IT HAS A GATE THE DRAW DOES NOT: the server has CONFIRMED this device
+  // (the revocation answer, below) and this login is still current and signed in. Asked before the
+  // take and before each write (`consumeFcmCache`), and a refused take acknowledges nothing, so a
+  // device revoked or signed out meanwhile is never written to after its wipe.
+  let pushCacheTake: Promise<Awaited<ReturnType<typeof consumeFcmCache>>> | null = null;
+  let deviceConfirmed = false;
+  let settleConfirmation: (confirmed: boolean) => void = () => {};
+  /** Settles `true` at the revocation answer's pass, `false` on any exit without a session. */
+  const deviceConfirmation = new Promise<boolean>((resolveConfirmation) => {
+    settleConfirmation = resolveConfirmation;
+  });
+  const mayWritePlaintext = (): boolean =>
+    deviceConfirmed && !previewWithdrawn && !signedOutSinceStart() && !loginAbort.signal.aborted;
+  const emptyTake = (): Awaited<ReturnType<typeof consumeFcmCache>> => ({
+    messages: [],
+    placeholders: new Map<string, PushPlaceholder>(),
+  });
+  const takePushCache = (storage: IStorage, deviceKey: string) =>
+    (pushCacheTake ??= consumeFcmCache(
+      deviceKey,
+      storage,
+      ctx.getUserId(),
+      mayWritePlaintext
+    ).catch((e: unknown) => {
+      // The push cache is best effort, but a failed take is the whole reason the tapped message is
+      // not on screen: said, not swallowed.
+      cb.log(`[FCM_CACHE] the login's take failed: ${String(e)}`);
+      return emptyTake();
+    }));
+  /** The preview's take: waits for the device's confirmation, and never takes without it. */
+  const takePushCacheOnceConfirmed = async (
+    storage: IStorage,
+    deviceKey: string
+  ): Promise<Awaited<ReturnType<typeof consumeFcmCache>> | null> => {
+    if (!(await deviceConfirmation) || !mayWritePlaintext()) return null;
+    return takePushCache(storage, deviceKey);
+  };
   const startLandingPreview = (storage: Promise<IStorage>, previewKey: string): void => {
     const preview = cb.previewLandingTarget;
     if (!preview) return;
@@ -1662,12 +1705,15 @@ export async function loginImpl(
           storeOpenMs: Math.round(performance.now() - askedAt),
           owner: loginId,
           isCurrent: () => !previewWithdrawn,
+          takePushCache: () => takePushCacheOnceConfirmed(s, previewKey),
         })
       )
       .then(() => markBoot('landing-preview-read'))
       .catch((e: unknown) => cb.log(`[LANDING_PREVIEW] local read failed: ${String(e)}`));
   };
   const withdrawLandingPreview = (reason: string): void => {
+    // Whoever waits for the device's confirmation is released with "no": nothing is taken.
+    settleConfirmation(false);
     if (!landingPreview || previewWithdrawn) return;
     previewWithdrawn = true;
     cb.discardLandingPreview?.(reason, loginId);
@@ -2228,6 +2274,9 @@ export async function loginImpl(
       cb.log('[SECURITY] Revoked device: signed out and reset to a fresh install.');
       throw new LoginFailure('device_revoked', m.auth_device_revoked_reset());
     }
+    // THE SERVER HAS NOT REFUSED THIS DEVICE: from here the push cache may be written.
+    deviceConfirmed = true;
+    settleConfirmation(true);
 
     if (mlsInitSettled.status === 'rejected') {
       const reason = mlsInitSettled.reason;
@@ -2892,11 +2941,7 @@ export async function loginImpl(
         // THE PLACEHOLDERS TRAVEL WITH THE MESSAGES: the restore below reads the placeholder row for
         // a group joined in the background, so a first message from a new correspondent has its row.
         beginStartupCatchupPhase('fcm_cache');
-        fcmInjected = await consumeFcmCache(
-          ctx.getDeviceKey(),
-          ctx.getStorage()!,
-          ctx.getUserId()
-        ).catch(() => ({ messages: [], placeholders: new Map<string, PushPlaceholder>() }));
+        fcmInjected = await takePushCache(ctx.getStorage()!, ctx.getDeviceKey());
         endStartupCatchupPhase({ messageCount: fcmInjected.messages.length });
         stopIfSignedOut('fcm-cache');
         beginStartupCatchupPhase('load_conversations');

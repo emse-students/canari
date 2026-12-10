@@ -474,7 +474,7 @@
         use:focusOnMount={{ select: selectTitleOnOpen }}
         aria-label={blockTitleLabel ?? m.form_builder_question_label()}
         placeholder={blockTitleLabel ?? m.form_builder_title_placeholder()}
-        class="border-cn-border text-text-main placeholder:text-text-muted/50 focus:border-accent-icon min-w-0 flex-1 border-b-2 bg-transparent px-1 py-1.5 text-base font-semibold outline-none sm:text-lg"
+        class="border-cn-border text-text-main placeholder:text-text-muted/50 min-w-0 flex-1 border-b-2 bg-transparent px-1 py-1.5 text-base font-semibold outline-none sm:text-lg"
       />
       {#if isBlock && currentType}
         {@const BlockIcon = currentType.Icon}
