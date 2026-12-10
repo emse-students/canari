@@ -25,7 +25,9 @@ export interface MlsGestureHost {
   readonly kind: 'in-page';
   /**
    * Whether THIS document runs a commit-bearing gesture on its own MLS state. False hands it over
-   * ({@link handOver}); a gesture never refuses for it, and never runs it here anyway.
+   * ({@link handOver}) when the gesture has a hand-over branch; one without (the removal in
+   * `groupActions.ts`, the history-range ask, the PIN change) refuses typed instead, and never runs
+   * it here anyway.
    */
   runsHere(): boolean;
   /**

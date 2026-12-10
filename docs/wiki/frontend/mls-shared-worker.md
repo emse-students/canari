@@ -463,11 +463,19 @@ runs it, and the service refuses it, typed) and `handOver(op)` (the delegation, 
 33 sites that read `refusesCommitsHere()`, called `delegateCommitToLeader` or routed a gesture on
 `getTabLeadership() === 'follower'` ask the host instead, and `mlsGestureHost.test.ts` fails any new
 one. The service's own write guards stay, allow-listed: they move with the service. Every OTHER read
-of the tab's role (15, in 10 files: read gates, the outbox, repair, calls) is pinned by an exact
-inventory in that test - pull request 4's work list, since a tab that runs no election would
-otherwise read as a leader. So is `promotedSinceLoad()`, which still guards hand-overs
+of the tab's role (57, in 20 files: the three accessors `getTabLeadership`, `getIsTabLeader`,
+`whenTabLeadershipDecided` and the session's `isTabLeader`, however the answer is compared or bound:
+read gates, the outbox, repair, calls, tab-to-tab message sync, the connection and watchdogs) is
+pinned by an exact inventory in that test, each file classified (none hands a commit over;
+two refuse a commit off the leader without a hand-over, `commitRemoval.ts` and `departureCommitter.ts`, and are PR 4's first look). It is pull request 4's work list, since
+a tab that runs no election would otherwise read as a leader. So is `promotedSinceLoad()`, which still guards hand-overs
 (`frameFromAnyTab`, `channelSeal`, `outbox`, `repair`): pull request 4 gives it a meaning under the
-worker host, or pull request 5 deletes it with the promotion it describes. Pull request 4 then
+worker host, or pull request 5 deletes it with the promotion it describes. **About fifteen gestures check only `runsHere()` and have no `handOver` branch** (the key-package
+top-up in `keyPackageTopUp.ts`, the outbox flush gate and the take writes in `outbox.ts`, the
+background service's `ownsMlsState`, the history-range ask, `groupActions.ts`, `recovery.ts`, the
+seal and repair runs): under a worker host, where `runsHere()` is false in every tab, they would
+go dead in every tab. Giving each a hand-over (or the worker's own run) is pull request 4's work,
+so "no gesture changes when the worker installs" is NOT claimed. Pull request 4 then
 installs a worker gesture host (`runsHere()` false in every tab, `handOver` a call over the port).
 
 ## Readings owed

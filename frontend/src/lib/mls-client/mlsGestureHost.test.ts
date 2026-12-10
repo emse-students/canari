@@ -76,30 +76,63 @@ const ALLOWED: Record<string, string> = {
 };
 
 /**
- * EVERY OTHER READ OF THIS TAB'S ROLE, per file, counted exactly. Each is a decision the
- * browser-wide worker must answer before the switch goes on - a tab that runs no election would
- * otherwise read as a leader. They are PR 4's work list (the host takes the question) or PR 5's (deleted with the
- * leader-tab model). A new read fails here; one removed lowers its count in the same change.
+ * EVERY OTHER READ OF THIS TAB'S ROLE, per file, counted exactly: [count, what the reads decide].
+ * Each is a decision the browser-wide worker must answer before the switch goes on - a tab that
+ * runs no election would otherwise read as a leader. They are PR 4's work list (the host takes the
+ * question) or PR 5's (deleted with the leader-tab model). A new read fails here; one removed
+ * lowers its count in the same change.
+ *
+ * NONE of these routes a commit to the leader (that is a hand-over, and goes through the host).
+ * Two refuse a commit without handing it over, and are the ones PR 4 must look at first:
+ * commitRemoval.ts and departureCommitter.ts leave the commit to "a holder's next roster pass" in a
+ * tab that is not the leader. They are not rerouted here: `!== 'leader'` is stricter than
+ * `runsHere()` (it also refuses an undecided tab), so the host cannot answer it without changing
+ * behaviour.
  */
-const ROLE_READS_OWED: Record<string, number> = {
-  'src/lib/components/layout/ChatBackgroundService.svelte': 1,
-  'src/lib/composables/useConversations.svelte.ts': 1,
-  'src/lib/services/CallService.ts': 1,
-  'src/lib/stores/pendingCallAccept.ts': 1,
-  'src/lib/utils/chat/outbox.ts': 2,
-  'src/lib/utils/chat/recovery.ts': 1,
-  'src/lib/utils/graine/commitRemoval.ts': 2,
-  'src/lib/utils/graine/departureCommitter.ts': 1,
-  'src/lib/utils/graine/repair.ts': 2,
-  'src/lib/utils/graine/salonReadGate.ts': 3,
+const ROLE_READS_OWED: Record<string, [number, string]> = {
+  'src/lib/components/layout/ChatBackgroundService.svelte': [
+    3,
+    'notepad migration on a follower; the call ring and the slow-link hint read the session flag',
+  ],
+  'src/lib/composables/session/promoteOfflineSession.ts': [1, 'offline promotion: leader only'],
+  'src/lib/composables/session/sessionAuth.ts': [1, 'socket restore: leader only'],
+  'src/lib/composables/session/sessionConnection.ts': [2, 'socket (re)connect: leader only'],
+  'src/lib/composables/session/sessionWatchdogs.ts': [1, 'socket watchdog: leader only'],
+  'src/lib/composables/useChatSession.svelte.ts': [1, 'push-token callback: leader only'],
+  'src/lib/composables/useConversations.svelte.ts': [1, 'history replay skipped for a follower'],
+  'src/lib/mls-client/initializeConnection.ts': [4, 'who opens the socket and the MLS client'],
+  'src/lib/mls-client/tabLeaderLink.svelte.ts': [6, 'leader-link relay between tabs'],
+  'src/lib/mls-client/tabMessageSync.ts': [8, 'leader broadcasts, followers apply: no commit'],
+  'src/lib/services/CallService.ts': [1, 'a system-surface answer is dropped in a follower'],
+  'src/lib/stores/pendingCallAccept.ts': [3, 'native answer file is drained by the leader'],
+  'src/lib/stores/slowLink.svelte.ts': [1, 'follower-only hint'],
+  'src/lib/utils/chat/outbox.ts': [
+    13,
+    'flush and take-write gates, election waits, cancel marks: rows, not commits',
+  ],
+  'src/lib/utils/chat/pinChange.ts': [1, 'message only: the decision is made by the host'],
+  'src/lib/utils/chat/recovery.ts': [1, 'a follower does not pull the mailbox'],
+  'src/lib/utils/graine/commitRemoval.ts': [
+    3,
+    'REFUSES a removal commit off the leader (see above)',
+  ],
+  'src/lib/utils/graine/departureCommitter.ts': [1, 'REFUSES a departure commit off the leader'],
+  'src/lib/utils/graine/repair.ts': [2, 'a follower asks for no seed'],
+  'src/lib/utils/graine/salonReadGate.ts': [3, 'a follower does not wait for salon state'],
 };
 /** Where a role read is the definition, or moves with the service (PR 2). */
 const ROLE_READS_ALLOWED = new Set([
   'src/lib/mls-client/mlsGestureHost.ts',
   'src/lib/mls-client/stateAuthority.ts',
+  'src/lib/mls-client/tabLeader.ts',
   'src/lib/services/BaseMlsService.ts',
 ]);
-const ROLE_READ = /getTabLeadership\(\)\s*(===|!==)\s*'(follower|leader)'/g;
+/**
+ * EVERY way a file learns this tab's role: the three accessors and the session's `isTabLeader`
+ * property. A role held in a local binding (`const side = getTabLeadership()`) is caught at the
+ * call that fills it, so no comparison shape can slip past.
+ */
+const ROLE_READ = /\b(getTabLeadership|getIsTabLeader|whenTabLeadershipDecided)\(|\.isTabLeader\b/g;
 
 describe('every read of the tab role is owed to the host, and none is new', () => {
   it('matches the inventory exactly', () => {
@@ -116,7 +149,7 @@ describe('every read of the tab role is owed to the host, and none is new', () =
     expect(
       found,
       'route a new gesture through mlsGestureHost(); update the inventory when one goes'
-    ).toEqual(ROLE_READS_OWED);
+    ).toEqual(Object.fromEntries(Object.entries(ROLE_READS_OWED).map(([f, [n]]) => [f, n])));
   });
 });
 
