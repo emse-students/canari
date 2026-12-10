@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { sourceFiles } from '../../test/sourceTree';
+import { withoutAnyComments } from '$lib/styles/markupSources';
 
 const refuses = vi.fn<() => boolean>();
 const leadership = vi.fn<() => string>();
@@ -75,19 +76,6 @@ const ALLOWED: Record<string, string> = {
 };
 
 /**
- * The source without its comments, so a mention in prose is not a use: block, line and (in
- * `.svelte`) HTML comments. A `//` inside a string or regex literal is cut too, which can only
- * HIDE an offender on that line, never invent one; `.js`/`.mjs` sources are not scanned (none reads
- * the facts).
- */
-function code(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:])\/\/.*$/gm, '$1');
-}
-
-/**
  * EVERY OTHER READ OF THIS TAB'S ROLE, per file, counted exactly. Each is a decision the
  * browser-wide worker must answer before the switch goes on - a tab that runs no election would
  * otherwise read as a leader. They are PR 4's work list (the host takes the question) or PR 5's (deleted with the
@@ -122,7 +110,7 @@ describe('every read of the tab role is owed to the host, and none is new', () =
       tests: 'exclude',
     })) {
       if (ROLE_READS_ALLOWED.has(file.path)) continue;
-      const n = (code(file.text).match(ROLE_READ) ?? []).length;
+      const n = (withoutAnyComments(file.text).match(ROLE_READ) ?? []).length;
       if (n > 0) found[file.path] = n;
     }
     expect(
@@ -136,7 +124,9 @@ describe('no gesture reads the two facts around the host', () => {
   it('only the allowed files name refusesCommitsHere or delegateCommitToLeader', () => {
     const offenders = sourceFiles({ under: 'src', extensions: ['ts', 'svelte'], tests: 'exclude' })
       .filter((file) => !(file.path in ALLOWED))
-      .filter((file) => /\b(refusesCommitsHere|delegateCommitToLeader)\b/.test(code(file.text)))
+      .filter((file) =>
+        /\b(refusesCommitsHere|delegateCommitToLeader)\b/.test(withoutAnyComments(file.text))
+      )
       .map((file) => file.path);
     expect(offenders, 'ask mlsGestureHost() instead: runsHere() / handOver(op)').toEqual([]);
   });
@@ -152,7 +142,7 @@ describe('no gesture reads the two facts around the host', () => {
       const text = files.get(path);
       expect(text, `${path} is allow-listed but gone`).toBeDefined();
       expect(
-        /\b(refusesCommitsHere|delegateCommitToLeader)\b/.test(code(text ?? '')),
+        /\b(refusesCommitsHere|delegateCommitToLeader)\b/.test(withoutAnyComments(text ?? '')),
         `${path} no longer reads the facts: drop its allowance`
       ).toBe(true);
     }
