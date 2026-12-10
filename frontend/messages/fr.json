@@ -6627,7 +6627,6 @@
   "bookings_block_reason_placeholder": "Entretien de la salle",
   "bookings_block_reason_visible_label": "Montrer la raison",
   "bookings_block_reason_visible_hint": "Sinon, les autres lisent seulement « Indisponible ».",
-  "bookings_block_done": "Créneau marqué indisponible.",
   "bookings_block_lift_action": "Lever l'indisponibilité",
   "bookings_block_lift_confirm": "Lever cette indisponibilité ? Le créneau redevient réservable.",
   "bookings_block_lift_done": "Indisponibilité levée.",
@@ -8068,16 +8067,7 @@
   "mail_colours_adapt": "Adapter au mode sombre",
   "mail_to_line": "à {names}",
   "mail_to_more": "à {names} et {count} autres",
-  "mail_older_messages": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} message plus ancien",
-        "countPlural=other": "{count} messages plus anciens"
-      }
-    }
-  ],
+  "mail_thread_hidden_messages": "{count} messages",
   "mail_attachment_download": "Télécharger {name}",
   "mail_reply": "Répondre",
   "mail_reply_all": "Répondre à tous",
@@ -8114,6 +8104,9 @@
     }
   ],
   "mail_sent": "Mail envoyé",
+  "mail_sent_undoable": "Envoyé",
+  "mail_undo_send_too_late": "Trop tard : le mail est déjà parti",
+  "mail_undo_send_kept_as_draft": "Mail gardé en brouillon",
   "mail_draft_saved": "Brouillon enregistré",
   "local_draft_restored": "Brouillon retrouvé sur cet appareil",
   "mail_local_draft_restored": "Mail retrouvé : votre brouillon n'a pas été perdu",

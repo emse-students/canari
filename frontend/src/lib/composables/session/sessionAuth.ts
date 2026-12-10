@@ -3450,7 +3450,7 @@ function backupNoticeDeps(userId: string): {
     hadLocalData: async () => (await (await getStorage(userId)).getConversations()).length > 0,
     onBackupsSuperseded: () => {
       noteBackupOwedAfterKeyMove(userId);
-      showToast(m.profile_backup_owed_after_key_move(), 'info', 10_000);
+      showToast(m.profile_backup_owed_after_key_move(), 'info', { durationMs: 10_000 });
     },
   };
 }

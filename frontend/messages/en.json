@@ -6636,7 +6636,6 @@
   "bookings_block_reason_placeholder": "Room maintenance",
   "bookings_block_reason_visible_label": "Show the reason",
   "bookings_block_reason_visible_hint": "Otherwise, others only read \"Unavailable\".",
-  "bookings_block_done": "Slot marked unavailable.",
   "bookings_block_lift_action": "Lift the unavailability",
   "bookings_block_lift_confirm": "Lift this unavailability? The slot can be booked again.",
   "bookings_block_lift_done": "Unavailability lifted.",
@@ -8068,16 +8067,7 @@
   "mail_colours_adapt": "Adapt to dark mode",
   "mail_to_line": "to {names}",
   "mail_to_more": "to {names} and {count} others",
-  "mail_older_messages": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} older message",
-        "countPlural=other": "{count} older messages"
-      }
-    }
-  ],
+  "mail_thread_hidden_messages": "{count} messages",
   "mail_attachment_download": "Download {name}",
   "mail_reply": "Reply",
   "mail_reply_all": "Reply all",
@@ -8114,6 +8104,9 @@
     }
   ],
   "mail_sent": "Mail sent",
+  "mail_sent_undoable": "Sent",
+  "mail_undo_send_too_late": "Too late: the mail has already left",
+  "mail_undo_send_kept_as_draft": "Mail kept as a draft",
   "mail_draft_saved": "Draft saved",
   "local_draft_restored": "Draft found on this device",
   "mail_local_draft_restored": "Mail found: your draft was not lost",

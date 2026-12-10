@@ -13,7 +13,7 @@ describe('only the latest action is undoable', () => {
   it('a plain notice never closes an undo pill', () => {
     showUndoToast('pill', () => {});
     showToast('notice', 'info');
-    expect(toastStore.toasts.some((t) => t.message === 'pill')).toBe(true);
+    expect(toastStore.current?.message).toBe('pill');
     toastStore.toasts.forEach((t) => dismissToast(t.id));
   });
 });

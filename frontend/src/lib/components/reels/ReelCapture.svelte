@@ -208,7 +208,7 @@
     if (session.phase !== 'live' || rules.photoOnly || hasMicrophone || toldNoMicrophone) return;
     toldNoMicrophone = true;
     console.warn(`[reel-capture] live with no microphone (${destination}): photos only`);
-    showToast(m.reels_capture_no_microphone(), 'warning');
+    showToast(m.reels_capture_no_microphone(), 'error');
   });
 
   let limitsFault = $state<LimitsFault | null>(null);
@@ -514,7 +514,7 @@
       const takeId = plan === 'both' ? crypto.randomUUID() : undefined;
       const host = sendHost;
       if (!host) {
-        showToast(m.reel_sendto_sheet_unavailable(), 'warning');
+        showToast(m.reel_sendto_sheet_unavailable(), 'error');
         return;
       }
       const queued = await host.send(file, choice.targetKeys, {
@@ -562,7 +562,7 @@
   async function sendPhotoTo(clip: ReelClip, targetKeys: string[], alsoPublish: boolean) {
     const host = sendHost;
     if (!host) {
-      showToast(m.reel_sendto_sheet_unavailable(), 'warning');
+      showToast(m.reel_sendto_sheet_unavailable(), 'error');
       return;
     }
     sendingTake = true;
@@ -584,7 +584,7 @@
             failed: targetKeys.length - handed,
             total: targetKeys.length,
           }),
-          'warning'
+          'error'
         );
       } else {
         showToast(m.reel_sendto_sending({ count: handed }), 'info');
@@ -618,7 +618,7 @@
     sendHost = reelSendHost();
     if (!sendHost) {
       console.warn('[reel-capture] send-to: no messaging layer is registered');
-      showToast(m.reel_sendto_sheet_unavailable(), 'warning');
+      showToast(m.reel_sendto_sheet_unavailable(), 'error');
       return;
     }
     console.debug(

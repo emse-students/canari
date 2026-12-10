@@ -12,6 +12,6 @@ Users asked for the left and right swipes of a mail row to be configurable. Sett
 
 **A move owed to the outbox has its pill** (review of #4726). The origin is the folder being viewed. The undo cancels the still-owed outbox slot under the drain's lock, deciding from the durable entry; if the drain already replayed it, the undo sends a move back to the folder viewed. One pill, never a "queued" notice followed by it.
 
-**Only the LATEST action is undoable** (coordinator, reversible, Gmail's convention). A new undo pill replaces the previous one; a plain notice never replaces an undo pill. This holds with the current `showUndoToast` and with the single held pill of #4706, since the replacement lives in `showUndoToast` and does not depend on it.
+**Only the LATEST action is undoable** (coordinator, reversible, Gmail's convention). A new undo pill replaces the previous one; a plain notice never replaces an undo pill. The single held pill of #4706 gives exactly this (an action pill replaces the one showing, a plain notice waits behind it), and the swipe code does not depend on it: it only calls `showUndoToast` once per action.
 
 The only mailbox changes are the actions the reader triggers, as before; the setting only chooses which existing action a swipe runs (principle 1).

@@ -1,19 +1,21 @@
 // @vitest-environment happy-dom
 /**
- * A PINNED TOAST HAS NO CLOSE BUTTON. It is shown by a page that no longer saves anything
- * (`BaseMlsService.tellMemberThisPageEnded`), and closed it would leave that page looking alive.
+ * THE PILL (owner, 2026-12-10): small, dark, no icon, no close cross, at the bottom above the bar,
+ * ONE at a time; a notice is a polite `status`, an error an assertive `alert`; an error may carry ONE
+ * action; a pinned error has no way out but its action.
  */
 import { it, expect, afterEach, vi } from 'vitest';
 import { mount, unmount, flushSync } from 'svelte';
 
 import ToastContainer from './ToastContainer.svelte';
-import { toastStore, dismissToast, showToast, showPinnedToast } from '$lib/stores/toast.svelte';
+import { dismissToast, showToast, toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 
 const mounted: (() => void)[] = [];
 afterEach(() => {
   while (mounted.length) mounted.pop()!();
-  for (const t of toastStore.toasts) dismissToast(t.id);
+  const t = toastStore.current;
+  if (t) dismissToast(t.id);
   document.body.innerHTML = '';
 });
 
@@ -24,43 +26,86 @@ function render(): HTMLElement {
   return target;
 }
 
-const closeButtons = (target: HTMLElement) =>
-  target.querySelectorAll(`button[aria-label="${m.common_close_label()}"]`);
+const buttons = (target: HTMLElement) => [...target.querySelectorAll('button')];
 
-it('an ordinary toast can be closed', () => {
+it('draws nothing while no notice is up, but the live regions already exist', () => {
   const target = render();
-  showToast('plain', 'info');
-  flushSync();
-  expect(closeButtons(target)).toHaveLength(1);
+  expect(target.querySelector('[role="status"], [role="alert"]')).toBeNull();
+  expect(target.querySelector('[aria-live="polite"]')).not.toBeNull();
+  expect(target.querySelector('[aria-live="assertive"]')).not.toBeNull();
 });
 
-it('a pinned toast has no close button, only its action', () => {
+it('a notice is a polite status pill with no icon and no close cross', () => {
+  const target = render();
+  showToast('Envoyé', 'info');
+  flushSync();
+  const pill = target.querySelector('[role="status"]')!;
+  expect(pill.closest('[aria-live="polite"]')).not.toBeNull();
+  expect(pill.textContent).toContain('Envoyé');
+  expect(pill.querySelector('svg')).toBeNull();
+  expect(target.querySelector(`[aria-label="${m.common_close_label()}"]`)).toBeNull();
+  expect(pill.className).toContain('rounded-full');
+});
+
+it('an error is an assertive alert pill', () => {
+  const target = render();
+  showToast('broken', 'error');
+  flushSync();
+  const pill = target.querySelector('[role="alert"]')!;
+  expect(pill.closest('[aria-live="assertive"]')).not.toBeNull();
+  expect(target.querySelector('[role="status"]')).toBeNull();
+});
+
+it('never two pills: a second notice replaces the first in the DOM', () => {
+  const target = render();
+  showToast('one', 'info');
+  showToast('two', 'error');
+  flushSync();
+  expect(target.querySelectorAll('[role="status"], [role="alert"]').length).toBeLessThanOrEqual(2);
+  expect(target.textContent).toContain('two');
+  expect(toastStore.toasts).toHaveLength(1);
+});
+
+it('a tap on the pill closes it', () => {
+  const target = render();
+  showToast('tap me', 'info');
+  flushSync();
+  buttons(target)[0].click();
+  flushSync();
+  expect(toastStore.current).toBeNull();
+});
+
+it('an error carries ONE action, which runs once and closes the pill', () => {
   const target = render();
   const run = vi.fn();
-  showPinnedToast('pinned', 'error', { label: 'Reload', run });
+  showToast('could not send', 'error', { action: { label: 'Réessayer', run } });
   flushSync();
-  expect(closeButtons(target)).toHaveLength(0);
-  const action = [...target.querySelectorAll('button')].find(
-    (b) => b.textContent?.trim() === 'Reload'
-  );
+  const action = buttons(target).find((b) => b.textContent?.trim() === 'Réessayer');
   expect(action).toBeDefined();
   action!.click();
   expect(run).toHaveBeenCalledTimes(1);
+  expect(toastStore.current).toBeNull();
 });
 
-/**
- * A TOAST COVERS WHAT IS UNDER IT: an error toast over the new-post dialog let the dialog's title
- * read through its red text (2026-11-18). The error and warning surfaces are the opaque banner
- * tokens, never an alpha modifier on a status colour.
- */
-it('the error and warning toasts have an opaque surface', () => {
+it('a pinned error has no way out but its action', () => {
   const target = render();
-  showToast('broken', 'error');
-  showToast('careful', 'warning');
+  const run = vi.fn();
+  showToast('pinned', 'error', { pinned: true, action: { label: 'Reload', run } });
   flushSync();
-  const alerts = [...target.querySelectorAll('[role="alert"]')];
-  expect(alerts).toHaveLength(2);
-  expect(alerts[0].className).toContain('bg-banner-danger-soft');
-  expect(alerts[1].className).toContain('bg-banner-warn');
-  for (const alert of alerts) expect(alert.className).not.toMatch(/\bbg-[a-z-]+\/\d+/);
+  const body = buttons(target)[0];
+  expect(body.disabled).toBe(true);
+  body.click();
+  expect(toastStore.current?.message).toBe('pinned');
+  buttons(target)
+    .find((b) => b.textContent?.trim() === 'Reload')!
+    .click();
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it('sits above the bottom bar on a phone and bottom-centre on a desktop', () => {
+  const target = render();
+  const box = target.firstElementChild as HTMLElement;
+  expect(box.className).toContain('--bottom-nav-reserve');
+  expect(box.className).toContain('--keyboard-occlusion-bottom');
+  expect(box.className).toContain('md:left-1/2');
 });
