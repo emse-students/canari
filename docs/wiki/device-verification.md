@@ -22,6 +22,21 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The readings of 2026-12-10 (`1.10.0-alpha.2` to `alpha.4`, stable `1.10.0`): the Menu, the search page, one 1:1 per person, the swipe bar
+
+Taken by the lead on the bench the day each alpha was installed; the stable `1.10.0` was cut on `alpha.4`.
+
+| Reading | Where | Verdict |
+| --- | --- | --- |
+| Cold start; the what's-new is three one-line items; the header magnifier and no search row in the feed; the Menu grid; Discussions search and the yellow seen dot; the conversation glass header | Mi 9T, `alpha.2` to `alpha.4` | PASS |
+| One 1:1 per person: the profile "Message" tapped twice, then background and resume, reopens the existing conversation (no second one, no `epoch-regression` line) | Mi 9T | PASS |
+| The search page has ONE background (no grey band over the app's) | Mi 9T, `alpha.3` | PASS |
+| The section swipe walks the bottom bar, recorded frame by frame; the bar was covered about 200 ms on `alpha.3` and is on screen throughout on `alpha.4` (#4690) | Mi 9T, `alpha.3` then `alpha.4` | PASS on `alpha.4` (the `alpha.3` cover is the defect #4690 fixed) |
+| Cold start, feed, Menu, Discussions, a conversation (glass header, decrypted); the `alpha.4` launch | iPhone 12, `alpha.3`, then `alpha.4` through TestFlight | PASS |
+| The magnifier beside "Publier"; the rail folds the places that do not fit into "Plus" (`aria-haspopup=menu`, name "Plus") | web desktop on dev, `alpha.2` | PASS |
+
+**Not taken, and why.** The newest-sender order of a mail row (#4681) and the two-tab live refresh of a new mail (#4680) need the owner's school mailbox (the school-mail exception): they stay owed, `target: 1.10.1`. The swipe order with the Mail gate OPEN needs a Mail tab, which the test accounts do not have: it stays an owed reading, `target: 1.10.1`.
+
 ## The web readings of 2026-12-07 (`1.9.0-alpha.7`): the chain lesson under the gesture chooser, TAB-4 on one account
 
 | Reading | Where | Verdict |

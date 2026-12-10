@@ -5,7 +5,7 @@ import { Log } from '$lib/utils/Log';
  * THE MEMBER'S RECENT SEARCHES (owner, 2026-12-09): the last words searched, drawn on the search page
  * before anything is typed. THEY STAY ON THIS DEVICE, PER ACCOUNT (charter principle 1: a search is
  * the member's own business; principle 3: only what comes from the member is ever shown there). The
- * key is an `ACCOUNT_KEY`, so the sign-out ({@link clearRecentSearches} via `clearUserLocally`) and an account wipe erase it. Nothing here reaches the server.
+ * key is an `ACCOUNT_KEY`, so the sign-out ({@link eraseRecentSearches} via `clearUserLocally`) and an account wipe erase it. Nothing here reaches the server.
  *
  * A search is RECORDED when it is submitted or a result is opened, never on a keystroke.
  */
@@ -84,4 +84,33 @@ export function deleteRecentSearch(userId: string | null, words: string): string
 export function clearRecentSearches(userId: string | null): void {
   Log.d('SEARCH', 'recent searches: cleared');
   if (userId) write(userId, []);
+}
+
+/**
+ * Erases the recent searches of every account but `keep`, by PREFIX - like the notification-settings
+ * copies - so a sign-out that never learnt whose session it ended (during a sign-in in flight, or
+ * behind the PIN gate after a cold start, where no account was bound) still leaves none on a shared
+ * install. Called by every sign-out and by a change of account. Never throws; a failure is said.
+ *
+ * @param keep - The account whose searches stay (the one signing in), if any.
+ * @returns How many lists were erased.
+ */
+export function eraseRecentSearches(keep?: string): number {
+  Log.d('SEARCH', 'recent searches: erasing by prefix');
+  if (typeof localStorage === 'undefined') return 0;
+  const prefix = ACCOUNT_KEY.recentSearches('');
+  const kept = keep === undefined ? null : ACCOUNT_KEY.recentSearches(keep);
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix) && key !== kept) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch (err) {
+    Log.w('SEARCH', 'recent searches: could not be erased by prefix', err);
+    return 0;
+  }
+  Log.d('SEARCH', `recent searches: ${keys.length} list(s) erased`);
+  return keys.length;
 }

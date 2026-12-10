@@ -1,6 +1,8 @@
 ## P2 - A dedicated dark-mode pass: contrast, shadows, glass
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 Owner decision 2026-12-09 ([decision](../decisions/2026-12-09/dark-mode-pass-in-1-10-0.md)): one
 pass over dark mode in `1.10.0` covering contrast, shadows and glass, with before and after screenshots
