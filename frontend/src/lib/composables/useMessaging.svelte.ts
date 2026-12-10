@@ -129,6 +129,7 @@ import {
   parseEnvelope,
   serializeEnvelope,
 } from '$lib/envelope';
+import { assignMediaBatch } from '$lib/mediaBatch';
 import {
   encodeAppMessage,
   forwardedMediaMsg,
@@ -4336,6 +4337,18 @@ export function useMessaging() {
             ? 'audio'
             : 'file';
 
+    // ONE SEND, ONE BATCH: the photos and videos picked together and sent in this gesture share an id
+    // every reader groups them by (`MediaMsg.batch_id`); two separate sends never do, whatever the gap.
+    const batches = assignMediaBatch(
+      fileEntries.map((entry) => mediaTypeFromMime(entry.file.type)),
+      () => crypto.randomUUID()
+    );
+    if (batches.some(Boolean)) {
+      ctx.log(
+        `[SEND] ${fileEntries.length} file(s) of one send: ${batches[batches.findIndex(Boolean)]?.batchCount} photos/videos stacked as one batch`
+      );
+    }
+
     if (fileEntries.length > 0) {
       // The staging was claimed at the tap, above; a failure below re-stages what is unsent.
       // EVERY FILE OF ONE TAP IS DATED BY THE TAP, one millisecond apart in staging order: the queue
@@ -4370,6 +4383,7 @@ export function useMessaging() {
             ...(entry.voiceNote ? { voiceNote: true } : {}),
             ...(entry.durationMs ? { durationMs: entry.durationMs } : {}),
             ...(entry.loudness ? { loudness: entry.loudness } : {}),
+            ...batches[index],
           };
           // The quote the placeholder row is drawn with (the real envelope is built from the same
           // reference once the upload names the blob).

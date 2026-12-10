@@ -51,7 +51,7 @@
         value={channelName}
         oninput={(e) => onChannelNameChange((e.target as HTMLInputElement).value)}
         placeholder={m.chat_modal_channel_name_placeholder()}
-        class="bg-cn-surface focus:ring-accent/45 w-full rounded-xl border border-white/60 px-4 py-2.5 text-sm outline-none focus:ring-2 dark:border-white/10"
+        class="bg-cn-surface w-full rounded-xl border border-white/60 px-4 py-2.5 text-sm outline-none dark:border-white/10"
         onkeydown={(e) => e.key === 'Enter' && onSubmitChannel()}
       />
     </div>

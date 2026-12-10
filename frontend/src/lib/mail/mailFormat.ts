@@ -1,5 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/paraglide/runtime';
+import { trimLabelName } from '$lib/utils/chat/unnamedGroupLabel';
 import { MailError } from './mailErrors';
 import type { MailAddress } from './mailTypes';
 import { parenthesesBalanced } from './zimbraRequests';
@@ -58,21 +59,80 @@ export function isSelf(address: MailAddress, self: readonly string[]): boolean {
   return self.some((s) => s.toLowerCase() === key);
 }
 
+/** The most names a row spells; the rest of the participants are counted ("+2"). */
+const MAX_ROW_NAMES = 3;
+
+/** The most faces a row draws: the two most recent of the others (a stack holds two). */
+const MAX_ROW_FACES = 2;
+
 /**
- * A row's senders, newest first as Zimbra lists them: "BDE, Camille, moi" - the account itself is
- * "moi", each person once, at most three names.
+ * Every participant of a row, in the order its names AND its faces follow: most recent first, the
+ * account itself ("moi") always last, each person once.
+ *
+ * ZIMBRA LISTS A CONVERSATION'S PARTICIPANTS OLDEST FIRST (`SearchResponse` `c.e`, type `f`: the
+ * order the senders first wrote, so the thread "Arnauld, then Jacques, then Anne" arrives as
+ * [Arnauld, Jacques, Anne]; the owner's report of 2026-12-09, and zm-mailbox's `SenderList`, which
+ * appends as messages arrive). The conversation summary carries no date per participant (only the
+ * conversation's own `d`), so the explicit rule is: reverse the server's list. A person who wrote
+ * both first and last still stands where they FIRST wrote, the one thing the summary cannot tell.
  */
-export function sendersLine(senders: readonly MailAddress[], self: readonly string[]): string {
-  const names: string[] = [];
+function rowParticipants(senders: readonly MailAddress[], self: readonly string[]): MailAddress[] {
+  const others: MailAddress[] = [];
+  let me: MailAddress | null = null;
   const seen = new Set<string>();
-  for (const sender of senders) {
+  for (const sender of [...senders].reverse()) {
     const key = sender.address.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    names.push(isSelf(sender, self) ? m.mail_sender_me() : displayNameOf(sender));
-    if (names.length === 3) break;
+    if (isSelf(sender, self)) me = sender;
+    else others.push(sender);
   }
-  return names.length ? names.join(', ') : m.mail_sender_unknown();
+  return me ? [...others, me] : others;
+}
+
+/**
+ * The name a person is shown by next to others: the FIRST name, as an unnamed group of the chat
+ * spells its members (same trim, `trimLabelName`): the display name's first word, else the
+ * address's local part. A mail display name has no separate first-name column, so the first word
+ * is the rule, with one exception: "LAST, First" (a comma) gives the first word AFTER the comma.
+ * Trailing punctuation is stripped ("Anne-Marie Dupont" keeps its hyphen).
+ */
+export function mailFirstName(address: MailAddress): string {
+  const full = trimLabelName(displayNameOf(address));
+  const comma = full.indexOf(',');
+  const afterComma = comma >= 0 ? full.slice(comma + 1).trim() : '';
+  const word = (afterComma || full).split(/\s+/)[0].replace(/[,;.:]+$/u, '');
+  return word || full;
+}
+
+/**
+ * A row's names: the participants of {@link rowParticipants}, three at most and "+N" for the rest
+ * ("moi" counted when it is cut off). ONE other person is named in full ("Laurent PERIER-CAMBY",
+ * "Sandrine BONNY, moi"); two or more others by first name ("Anne, Jacques, Arnauld"), like an
+ * unnamed group.
+ */
+export function sendersLine(senders: readonly MailAddress[], self: readonly string[]): string {
+  const people = rowParticipants(senders, self);
+  if (!people.length) return m.mail_sender_unknown();
+  const alone = people.filter((p) => !isSelf(p, self)).length <= 1;
+  const names = people
+    .slice(0, MAX_ROW_NAMES)
+    .map((p) =>
+      isSelf(p, self) ? m.mail_sender_me() : alone ? displayNameOf(p) : mailFirstName(p)
+    )
+    .join(', ');
+  const rest = people.length - MAX_ROW_NAMES;
+  return rest > 0 ? `${names} ${m.mail_senders_more({ count: rest })}` : names;
+}
+
+/**
+ * The faces a row draws, in name order: the OTHER participants, at most {@link MAX_ROW_FACES}; the
+ * account's own face only when it is the only participant (a mail to oneself).
+ */
+export function rowFaces(senders: readonly MailAddress[], self: readonly string[]): MailAddress[] {
+  const people = rowParticipants(senders, self);
+  const others = people.filter((p) => !isSelf(p, self));
+  return (others.length ? others : people).slice(0, MAX_ROW_FACES);
 }
 
 /** The quick filters of a list (the pills above it): each one a Zimbra search term. */

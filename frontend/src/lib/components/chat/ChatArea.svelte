@@ -30,6 +30,7 @@
   import type { ChannelPollDraft } from '$lib/utils/chat/channelCrypto';
   import EmptyState from '../shared/EmptyState.svelte';
   import { groupMessages, isMessageGroupRow } from '$lib/utils/messageGrouping';
+  import { sliceAlignedToBatchRuns } from '$lib/utils/chat/mediaBatchGrouping';
   import { computeMessageListSwitchTime } from '$lib/utils/chat/messageUtils';
   import {
     entryWindowStart,
@@ -239,8 +240,8 @@
     onVotePoll?: (messageId: string, optionIds: string[]) => void;
     /** Callback fired when the poll's author or a moderator closes it early (channels only). */
     onClosePoll?: (messageId: string) => void;
-    /** Callback to delete a message by ID. */
-    onDelete?: (messageId: string) => void;
+    /** Callback to delete a message by ID (the real one returns its promise: a stack awaits it). */
+    onDelete?: (messageId: string) => void | Promise<void>;
     /** "Annuler partout" / "Supprimer partout" on the sender's own chat reel (reels-in-chat 15.7). */
     onDeleteReelEverywhere?: (messageId: string) => void;
     /** Re-sends a salon message whose send failed (WP-OFF-2); the row offers it on `error`. */
@@ -1251,6 +1252,7 @@
       conversation: c,
       contactName: c.contactName ?? pres.contactId,
       displayName: pres.displayName,
+      unnamedGroup: pres.unnamedGroup === true,
       isReady: c.lifecycle === 'active',
       isGroup: convType === 'group',
       isDirect: convType === 'direct',
@@ -1360,7 +1362,9 @@
         )
   );
   let windowEnd = $derived(renderWindow.end);
-  let visibleMessageGroups = $derived(messageGroups.slice(renderWindow.start, renderWindow.end));
+  let visibleMessageGroups = $derived(
+    sliceAlignedToBatchRuns(messageGroups, renderWindow.start, renderWindow.end)
+  );
   /**
    * In a group or a salon, each member's head sits under the last message THEY read (user,
    * 2026-10-02). Computed over every group, sorted, never the render window: a window ending above
@@ -2269,6 +2273,7 @@
         contactName={chatView?.contactName ?? ''}
         groupId={chatView?.conversation.id ?? ''}
         displayName={chatView?.displayName ?? ''}
+        unnamedGroup={chatView?.unnamedGroup ?? false}
         isReady={chatView?.isReady ?? false}
         {isChannel}
         isGroupConversation={chatView?.isGroup ?? false}
