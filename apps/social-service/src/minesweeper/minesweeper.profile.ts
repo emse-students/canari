@@ -65,7 +65,7 @@ export function histogramCounts(
   const bins = edges.length - 1;
   const lo = Math.log(edges[0]);
   const hi = Math.log(edges[bins]);
-  const counts = new Array<number>(bins).fill(0);
+  const counts = Array.from({ length: bins }, () => 0);
   for (const g of gaps) {
     const x = (Math.log(Math.max(g, 1)) - lo) / (hi - lo);
     counts[Math.min(bins - 1, Math.max(0, Math.floor(x * bins)))]++;
