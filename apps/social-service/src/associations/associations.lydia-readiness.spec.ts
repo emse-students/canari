@@ -35,6 +35,7 @@ import {
   LYDIA_PAYMENTS_PAUSED_TYPE,
   LydiaPaymentsNotifier,
 } from './lydia-payments-notifier.service';
+import { cleanLydiaRefusalDetail } from './lydia-readiness';
 import { LYDIA_CASHIERS_LIVE, LYDIA_CASHIER_IN_FLIGHT } from './lydia-cashier-claim';
 import { ProductsService } from './products.service';
 import {
@@ -56,7 +57,14 @@ const SECRET = 'throwaway-encryption-secret-0123456789abcdef';
 const PHONE = '+33612345678';
 const OTHER = '+33600000099';
 
-type Holder = { id: string; ready: boolean; cause: string | null; holders?: number };
+type Holder = {
+  id: string;
+  ready: boolean;
+  cause: string | null;
+  detail?: string | null;
+  clearedRefusal?: string | null;
+  holders?: number;
+};
 
 /** The statements of `setLydiaReadiness`, answered from one in-memory row (and the global admins). */
 function makeReadiness(
@@ -87,6 +95,8 @@ function makeReadiness(
           ready: row.ready,
           cause: row.cause,
           at: '2026-10-01T00:00:00.000Z',
+          detail: row.detail ?? null,
+          clearedRefusal: row.clearedRefusal ?? null,
         };
         return Array.from({ length: row.holders ?? 1 }, () => one);
       }
@@ -98,10 +108,13 @@ function makeReadiness(
         if (!row || row.ready === ready) return [[], 0];
         row.ready = ready;
         row.cause = params[2] as string;
+        row.detail = params[3] as string | null;
+        row.clearedRefusal = params[4] as string | null;
         return [[{ id: row.id }], 1];
       }
       if (sql.includes('SET "lydiaReadinessCause" = $2')) {
         row!.cause = params[1] as string;
+        row!.detail = params[2] as string | null;
         return [[], 1];
       }
       if (sql.includes('FROM users WHERE admin = true')) {
@@ -320,26 +333,119 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
   });
 
   it.each(['request-refused', 'request-blocked'])(
-    'an unsigned VALIDATED never clears %s: 200-style outcome, nothing written, a WARN',
+    'an unsigned VALIDATED CLEARS %s (owner, 2026-12-10): a transition, a WARN naming the earlier cause, managers told nothing',
     async (cause) => {
       const logs = captureLogs();
-      const row: Holder = { id: HOLDER, ready: false, cause };
-      const { service, manager, notifier } = makeReadiness(row);
+      const row: Holder = { id: HOLDER, ready: false, cause, detail: 'Ce lieu est bloque' };
+      const { service, notifier, update } = makeReadiness(row);
       const outcome = await service.setLydiaReadiness(VENDOR, true, 'webhook-validated', {
         path: 'webhook',
       });
-      expect(outcome).toMatchObject({ kind: 'held-by-lydia', associationId: HOLDER });
-      expect(row).toMatchObject({ ready: false, cause });
-      expect(manager.query).toHaveBeenCalledTimes(1);
+      expect(outcome).toMatchObject({
+        kind: 'transitioned',
+        associationId: HOLDER,
+        previousCause: cause,
+      });
+      expect(row).toMatchObject({ ready: true, cause: 'webhook-validated', detail: null });
+      expect(update).toHaveBeenCalledWith('release', [HOLDER, CLUB]);
+      // Bounded by durable state: the clear remembers the refusal and tells the managers nothing.
+      expect(row.clearedRefusal).toBe(cause);
       expect(notifier.tell).not.toHaveBeenCalled();
-      expect(logs.warn.join('|')).toContain(`does not clear Lydia's own ${cause}`);
-      // The global admin's validation does clear it.
+      const warn = logs.warn.join('|');
+      expect(warn).toContain(`CLEARED Lydia's own ${cause}`);
+      expect(warn).toContain('2026-10-01T00:00:00.000Z');
+      expect(warn).not.toContain(VENDOR);
+      // A replay of the same VALIDATED writes nothing and tells nobody again.
+      notifier.tell.mockClear();
       await expect(
-        service.setLydiaReadiness(VENDOR, true, 'admin', { path: 'admin' })
-      ).resolves.toMatchObject({ kind: 'transitioned' });
-      expect(row).toMatchObject({ ready: true, cause: 'admin' });
+        service.setLydiaReadiness(VENDOR, true, 'webhook-validated', { path: 'webhook' })
+      ).resolves.toMatchObject({ kind: 'replay' });
+      expect(notifier.tell).not.toHaveBeenCalled();
     }
   );
+
+  it('a forged VALIDATED and a real refusal cycle tells the managers and the admins nothing the second time', async () => {
+    captureLogs();
+    const row: Holder = { id: HOLDER, ready: true, cause: 'webhook-validated' };
+    const { service, notifier, manager } = makeReadiness(row);
+    const adminBells = (): number =>
+      manager.query.mock.calls.filter(([sql]) =>
+        String(sql).includes('FROM users WHERE admin = true')
+      ).length;
+    // The first real refusal: paused, one bell.
+    await service.setLydiaReadiness(VENDOR, false, 'request-refused', { path: 'shop' }, 'bloque');
+    expect(notifier.tell).toHaveBeenCalledTimes(1);
+    expect(adminBells()).toBe(1);
+    // A VALIDATED clears it (nobody told), a real request is refused again (same cause): nobody told.
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await service.setLydiaReadiness(VENDOR, true, 'webhook-validated', { path: 'webhook' });
+      await service.setLydiaReadiness(VENDOR, false, 'request-refused', { path: 'shop' }, 'bloque');
+    }
+    expect(row).toMatchObject({
+      ready: false,
+      cause: 'request-refused',
+      clearedRefusal: 'request-refused',
+    });
+    expect(notifier.tell).toHaveBeenCalledTimes(1);
+    expect(adminBells()).toBe(1);
+    // ANOTHER cause is news: told again, and the memory is dropped.
+    await service.setLydiaReadiness(VENDOR, true, 'webhook-validated', { path: 'webhook' });
+    await service.setLydiaReadiness(VENDOR, false, 'request-blocked', { path: 'shop' }, 'bloque');
+    expect(notifier.tell).toHaveBeenCalledTimes(2);
+    expect(notifier.tell).toHaveBeenLastCalledWith({ id: HOLDER, name: 'BDE' }, 'paused', [
+      'manager-1',
+      'manager-2',
+    ]);
+    expect(adminBells()).toBe(2);
+    // The admin's hand validation is heard, and forgets the memory.
+    await service.setLydiaReadiness(VENDOR, true, 'admin', { path: 'admin' });
+    expect(notifier.tell).toHaveBeenCalledTimes(3);
+    expect(notifier.tell).toHaveBeenLastCalledWith({ id: HOLDER, name: 'BDE' }, 'active', [
+      'manager-1',
+      'manager-2',
+    ]);
+    expect(row.clearedRefusal).toBeNull();
+  });
+
+  it('the detail is capped on a code-point boundary', () => {
+    expect(Array.from(cleanLydiaRefusalDetail('😀'.repeat(400)) ?? '')).toHaveLength(300);
+  });
+
+  it("a refusal stores Lydia's sentence with its cause, cleaned and capped, and a new sentence refreshes it with no second notice", async () => {
+    captureLogs();
+    const row: Holder = { id: HOLDER, ready: true, cause: 'webhook-validated' };
+    const { service, notifier } = makeReadiness(row);
+    await service.setLydiaReadiness(
+      VENDOR,
+      false,
+      'request-refused',
+      { path: 'shop' },
+      "  Ce lieu d'activite\u0000est temporairement bloque  "
+    );
+    expect(row).toMatchObject({
+      ready: false,
+      cause: 'request-refused',
+      detail: "Ce lieu d'activite est temporairement bloque",
+    });
+    expect(notifier.tell).toHaveBeenCalledTimes(1);
+    expect(notifier.tell).toHaveBeenLastCalledWith({ id: HOLDER, name: 'BDE' }, 'paused', [
+      'manager-1',
+      'manager-2',
+    ]);
+    // Another sentence on the same cause: stored, no transition, no second notice.
+    await service.setLydiaReadiness(
+      VENDOR,
+      false,
+      'request-refused',
+      { path: 'form' },
+      'x'.repeat(900)
+    );
+    expect(row.detail).toBe('x'.repeat(300));
+    expect(notifier.tell).toHaveBeenCalledTimes(1);
+    // No sentence carried: nothing readable is stored.
+    await service.setLydiaReadiness(VENDOR, false, 'request-refused', { path: 'form' });
+    expect(row.detail).toBeNull();
+  });
 
   it('no holder, or two (never guessed), writes nothing', async () => {
     const logs = captureLogs();
@@ -1145,7 +1251,7 @@ describe('AssociationsService - the payer`s refusal and the unlink', () => {
 
   it.each([
     [null, 'PAYMENTS_NOT_ACTIVATED'],
-    ['request-refused', 'PAYMENTS_NOT_ACTIVATED'],
+    ['request-refused', 'PAYMENTS_BLOCKED'],
     ['request-blocked', 'PAYMENTS_BLOCKED'],
   ])(
     'assertPaymentsReady on a target not ready (cause %s) is the typed 409 %s',

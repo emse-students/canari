@@ -1,6 +1,6 @@
 import { BadGatewayException, BadRequestException, HttpException } from '@nestjs/common';
 import type { LydiaReadinessCause } from '../associations/lydia-readiness';
-import { paymentsNotReady } from '../associations/lydia-readiness';
+import { cleanLydiaRefusalDetail, paymentsNotReady } from '../associations/lydia-readiness';
 import { describeHttpError } from './http-error-log';
 import { sanitizeLog } from './log.utils';
 
@@ -99,6 +99,17 @@ export function lydiaReadinessRefusal(
   if (code === LYDIA_BUSINESS_NOT_VALIDATED) return 'request-refused';
   if (code === LYDIA_BUSINESS_BLOCKED) return 'request-blocked';
   return null;
+}
+
+/**
+ * Lydia's own sentence of a refused `create-checkout-session`, cleaned for storage
+ * (`lydiaReadinessDetail`): displayed to the managers, never classified on. Null when core carried
+ * none.
+ */
+export function lydiaRefusalDetail(err: unknown): string | null {
+  const data = (err as CoreAnswer | null)?.response?.data;
+  const message = data && typeof data === 'object' ? (data as { message?: unknown }).message : null;
+  return cleanLydiaRefusalDetail(message);
 }
 
 /**

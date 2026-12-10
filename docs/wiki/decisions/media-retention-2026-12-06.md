@@ -1,8 +1,10 @@
 ## Chat media retention: keep the 90-day idle rule, re-upload before eviction (owner, 2026-12-06)
 
-The decision record behind [the media cache question](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap---decided-owner-2026-12-06). The owner wants retention policies motivated by literature and benchmarks, so every claim below carries its source. Facts about the device cache are in [media-service](../services/media-service.md#why-a-device-stays-over-its-cap-and-what-the-log-says-about-it-2026-11-28).
+The decision record behind [the media cache question](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap---decided-owner-2026-12-06). The owner wants retention policies motivated by literature and benchmarks, so every claim below carries its source. Facts about the device cache are in [media-service](../services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10).
 
 ### The decision
+
+> **SUPERSEDED IN PART (owner, 2026-12-10): points 2 and 3 below no longer hold.** There is no re-upload before eviction and no copy stays outside the cap: [the local copy follows the cap](2026-12-10/media-cache-follows-the-cap.md). Point 1 (the server keeps its 90-day idle rule) and the research below stand.
 
 1. **The server keeps its 90-day idle rule** for chat attachments: a copy nobody has opened for 90 days is purged.
 2. **A device evicts a local copy only after confirming that the server still holds it, or after re-uploading it** ("re-upload before eviction"). A copy the server no longer has is re-uploaded from the device first, so the last copy is never the one deleted. No app documents this mechanism: it is Canari's own design.

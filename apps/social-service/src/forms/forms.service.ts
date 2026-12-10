@@ -320,6 +320,7 @@ import {
   coreRefusedRequest,
   mapCorePaymentError,
   lydiaReadinessRefusal,
+  lydiaRefusalDetail,
   PROVIDER_MAX_AMOUNT_CENTS,
   PROVIDER_MIN_AMOUNT_CENTS,
 } from '../common/core-payment-error';
@@ -5095,7 +5096,8 @@ export class FormsService {
         const reissue = await this.associationsService.revertLydiaReadinessAfterRefusal(
           connectAccountId,
           cause,
-          { path: opts.guest ? 'form-guest' : 'form', id: submissionId }
+          { path: opts.guest ? 'form-guest' : 'form', id: submissionId },
+          lydiaRefusalDetail(err)
         );
         if (!reissue) throw err;
         // A bridge's switch back (owner, 2026-11-13): error 5 on the Business a switch made
@@ -5185,10 +5187,12 @@ export class FormsService {
       );
       const cause = lydiaReadinessRefusal(err);
       if (cause && connectAccountId && !reverted) {
-        await this.associationsService.revertLydiaReadinessAfterRefusal(connectAccountId, cause, {
-          path: opts.guest ? 'form-guest' : 'form',
-          id: submissionId,
-        });
+        await this.associationsService.revertLydiaReadinessAfterRefusal(
+          connectAccountId,
+          cause,
+          { path: opts.guest ? 'form-guest' : 'form', id: submissionId },
+          lydiaRefusalDetail(err)
+        );
       }
       throw mapCorePaymentError(err, this.logger, 'Forms');
     }

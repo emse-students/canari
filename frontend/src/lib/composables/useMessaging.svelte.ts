@@ -2289,7 +2289,7 @@ export function useMessaging() {
       notKept: (quota) => {
         showToast(
           quota ? m.chat_salon_attachment_not_kept_quota() : m.chat_salon_attachment_not_kept(),
-          'warning'
+          'error'
         );
       },
       isOffline: () => connectivity.isOffline,
@@ -2410,7 +2410,7 @@ export function useMessaging() {
           ctx.log
         );
       }
-      showToast(m.chat_salon_attachment_lost(), 'warning');
+      showToast(m.chat_salon_attachment_lost(), 'error');
       return true;
     }
     const echoReply = entry.replyTo

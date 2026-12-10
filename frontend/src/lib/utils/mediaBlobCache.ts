@@ -355,17 +355,19 @@ async function fetchCiphertext(
   if (typeof caches !== 'undefined' && ciphertext.byteLength > 0) {
     try {
       const cache = await caches.open(CIPHER_CACHE_NAME);
-      await cache.put(
-        cacheKey,
-        new Response(ciphertext, {
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'Content-Length': String(ciphertext.byteLength),
-          },
-        })
+      // The copy and its ledger record are written under one lock, then the cap is enforced
+      // (`mediaCacheLedger`): no pass can see the copy before its record exists.
+      await recordCipherWritten(cacheKey, ciphertext.byteLength, () =>
+        cache.put(
+          cacheKey,
+          new Response(ciphertext, {
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(ciphertext.byteLength),
+            },
+          })
+        )
       );
-      // After the copy is stored: the ledger records it, and the cap is enforced (`mediaCacheCap`).
-      await recordCipherWritten(cacheKey, ciphertext.byteLength);
     } catch {
       // Best-effort cache write.
     }
