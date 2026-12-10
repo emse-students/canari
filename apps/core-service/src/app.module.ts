@@ -26,6 +26,7 @@ import { PlatformConfig } from './platform/entities/platform-config.entity';
 import { PlatformAnnouncement } from './platform/entities/platform-announcement.entity';
 import { PlatformAnnouncementSeen } from './platform/entities/platform-announcement-seen.entity';
 import { HelpSeen } from './platform/entities/help-seen.entity';
+import { AppLogSubmission } from './platform/entities/app-log-submission.entity';
 import { AccountErasureJob } from './account-erasure/account-erasure-job.entity';
 import { PaymentModule } from './payment/payment.module';
 import { VersionModule } from './version/version.module';
@@ -78,6 +79,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
           PlatformAnnouncement,
           PlatformAnnouncementSeen,
           HelpSeen,
+          AppLogSubmission,
           AccountErasureJob,
         ],
         synchronize: typeormSynchronize(),

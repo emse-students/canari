@@ -95,16 +95,37 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(document.querySelector('[data-media-stack="4"]')).not.toBeNull();
   });
 
-  it('draws at most two decorative sheets behind the front media', () => {
+  it('draws at most three decorative sheets behind the front media', () => {
     const { lead, stack } = stackOf(5);
     render({ mediaRef: lead, mediaStack: stack });
-    expect(document.querySelectorAll('[data-media-stack] > [aria-hidden="true"]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-media-stack] > [aria-hidden="true"]')).toHaveLength(3);
+  });
+
+  it('draws min(count - 1, 3) sheets with the fixed transforms, deepest first', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    const sheets = [...document.querySelectorAll<HTMLElement>('[data-media-stack-sheet]')];
+    expect(sheets.map((el) => el.dataset.mediaStackSheet)).toEqual(['3', '2', '1']);
+    expect(sheets.map((el) => el.style.transform)).toEqual([
+      'rotate(9deg) scale(0.92)',
+      'rotate(-6deg) scale(0.92)',
+      'rotate(4deg) scale(0.92)',
+    ]);
   });
 
   it('draws ONE sheet for a stack of two', () => {
     const { lead, stack } = stackOf(2);
     render({ mediaRef: lead, mediaStack: stack });
     expect(document.querySelectorAll('[data-media-stack] > [aria-hidden="true"]')).toHaveLength(1);
+  });
+
+  it('keeps the turned sheets inside the pile box: padded wrapper, no overflow clip', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.className).toContain('px-3');
+    expect(wrapper.className).not.toContain('overflow');
+    expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
   });
 
   it('a media sent alone has no pill and no sheets', () => {

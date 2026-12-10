@@ -85,6 +85,7 @@ const CORE_TABLES = [
   'platform_announcement_seen',
   'platform_announcements',
   'help_seen',
+  'app_log_submissions',
   'auth_sessions',
   'restore_credentials',
   'session_push_endings',

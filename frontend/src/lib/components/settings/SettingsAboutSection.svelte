@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Download, FileText, Scale } from '@lucide/svelte';
+  import { Download, FileText, Scale, Send } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     getClientAppVersion,
@@ -16,6 +16,8 @@
   } from '$lib/stores/appVersionCheck.svelte';
   import { m } from '$lib/paraglide/messages';
   import { exportAppLog } from '$lib/utils/appLogExport';
+  import { AppLogSendError, sendAppLog, type AppLogSendFailure } from '$lib/utils/appLogSend';
+  import { showConfirm } from '$lib/stores/confirm.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
 
   // The app stores own updating a store-distributed app, so nothing here interrupts the
@@ -55,6 +57,47 @@
       showToast(m.settings_about_log_failed(), 'error');
     } finally {
       exportingLog = false;
+    }
+  }
+
+  /** The sentence for each way a send can fail: decided by the typed failure, never the message. */
+  function sendFailureMessage(failure: AppLogSendFailure): string {
+    switch (failure) {
+      case 'too_large':
+        return m.settings_about_log_send_too_large();
+      case 'rate_limited':
+        return m.settings_about_log_send_rate_limited();
+      case 'transport':
+        return m.settings_about_log_send_offline();
+      default:
+        return m.settings_about_log_send_failed();
+    }
+  }
+
+  let sendingLog = $state(false);
+
+  // The second way the log leaves the device, and only after the member confirmed what goes and who
+  // reads it. Nothing is read or sent before that answer.
+  async function handleSendLog() {
+    if (sendingLog) return;
+    const confirmed = await showConfirm(m.settings_about_log_send_confirm(), {
+      confirmLabel: m.settings_about_log_send_confirm_button(),
+    });
+    if (!confirmed) return;
+    sendingLog = true;
+    try {
+      await sendAppLog();
+      showToast(m.settings_about_log_send_done(), 'info');
+    } catch (err) {
+      if (err instanceof AppLogSendError) {
+        showToast(sendFailureMessage(err.failure), 'error');
+      } else {
+        // The log that could not be read (a typed send failure is the branch above).
+        console.error('[APPLOG] send failed', err);
+        showToast(m.settings_about_log_failed(), 'error');
+      }
+    } finally {
+      sendingLog = false;
     }
   }
 
@@ -131,6 +174,15 @@
         <FileText size={16} />
         {exportingLog ? m.settings_about_log_busy() : m.settings_about_log_button()}
       </button>
+      <Button
+        variant="secondary"
+        disabled={sendingLog}
+        onclick={() => void handleSendLog()}
+        data-send-log
+      >
+        <Send size={16} />
+        {sendingLog ? m.settings_about_log_send_busy() : m.settings_about_log_send_button()}
+      </Button>
     </div>
   </div>
 </div>
