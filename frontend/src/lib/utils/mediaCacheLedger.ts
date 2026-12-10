@@ -8,10 +8,14 @@
  * ciphertext needs no database to open, enumerate in a wipe or migrate, and it is cleared by the
  * same gesture (`clearMediaCache`). It is device-wide, like the cache it describes.
  *
- * ONE COPY IN MEMORY, LOADED ONCE. Enforcement runs after every download, and reading a thousand
- * headers each time would be the cost the cap exists to avoid; the map is read from the bucket the
- * first time it is asked and kept. Another tab's later writes are not seen by this one, which is
- * safe: deleting a copy another tab already deleted is a no-op.
+ * A COPY IN MEMORY, THE BUCKET AS THE TRUTH. Hits refresh recency in memory (the stored time moves
+ * once a day), so the map is read from the bucket the first time it is asked and kept. But a PLAN is
+ * never made from that copy alone: every enforcement pass re-reads the bucket first
+ * (`refreshFromBucket`, inside the lock), because another tab may have written or evicted copies
+ * since. A tab planning from its stale map would see a copy another tab just wrote as unrecorded,
+ * give it `lastUsed` 0 and evict it first: a race that heals by downloading again is still a defect.
+ * Reading the records is headers only, never a body, so the pass stays cheap. Where memory and the
+ * bucket both know a copy, the newer time wins (a hit not yet stored must not be lost).
  *
  * A COPY WITH NO RECORD IS COUNTED AND EVICTED FIRST. A ciphertext an older build wrote has no
  * record, and a record can be lost with a crash between the two writes. `reconcileLedger` gives such
@@ -117,6 +121,40 @@ async function ledger(): Promise<Map<string, LedgerRecord>> {
 }
 
 /**
+ * Makes `records` agree with the ledger bucket, the durable state another tab may have changed: a
+ * record the bucket no longer holds is dropped, one only the bucket holds is adopted, and for one
+ * both hold the newer `lastUsed` wins. Called inside the lock before every plan, so a plan always
+ * comes from durable state and an unrecorded copy is one NO tab has recorded.
+ */
+async function refreshFromBucket(records: Map<string, LedgerRecord>): Promise<void> {
+  const durable = new Map<string, LedgerRecord>();
+  try {
+    const cache = await caches.open(LEDGER_CACHE_NAME);
+    for (const request of await cache.keys()) {
+      const res = await cache.match(request);
+      const record = res ? fromResponse(res) : null;
+      if (record) durable.set(request.url, record);
+    }
+  } catch (err) {
+    // Unreadable bucket: plan from what this tab knows rather than evict nothing for ever.
+    appendLog(`[MEDIA_CAP] ledger not re-read, planning from memory: ${String(err)}`);
+    return;
+  }
+  for (const key of records.keys()) {
+    if (!durable.has(key)) {
+      records.delete(key);
+      persistedUsed.delete(key);
+    }
+  }
+  for (const [key, record] of durable) {
+    const known = records.get(key);
+    if (known && known.lastUsed >= record.lastUsed) continue;
+    records.set(key, known ? { bytes: record.bytes, lastUsed: record.lastUsed } : record);
+    persistedUsed.set(key, record.lastUsed);
+  }
+}
+
+/**
  * Gives every ciphertext that has no record one with `lastUsed` 0 (evicted first), weighing it from
  * its Content-Length or, failing that, its body. Drops a record whose ciphertext is gone, so the
  * total never counts bytes the cache no longer holds.
@@ -217,6 +255,7 @@ async function enforceOnce(): Promise<void> {
   const cap = readMediaCacheCap();
   if (cap === null) return;
   const records = await ledger();
+  await refreshFromBucket(records);
   await reconcileLedger(records);
   const plan = planEviction(records, cap);
   // What each candidate's time was when the plan was made: a copy read during the pass's awaits is
@@ -228,13 +267,21 @@ async function enforceOnce(): Promise<void> {
     for (const key of plan.evict) {
       const current = records.get(key);
       if (!current || current.lastUsed !== planned.get(key)) {
-        console.debug('[MEDIA_CAP] copy used during the pass, kept');
+        // appendLog, not a debug line: it is a decision (the plan wanted this copy gone and it was
+        // kept), it is rare (it needs a read inside the pass's own awaits, so it is no per-download
+        // line), and a report of "the cache stayed over its cap" needs it to be explained.
+        appendLog('[MEDIA_CAP] copy used during the pass, kept');
         continue;
       }
       try {
-        await cipher.delete(key);
+        const deleted = await cipher.delete(key);
         await forgetCipher(key);
-        evicted++;
+        if (deleted) {
+          evicted++;
+        } else {
+          // Another tab evicted it first: nothing of ours was freed, so it is not counted.
+          appendLog('[MEDIA_CAP] copy already gone when evicted, not counted');
+        }
       } catch (err) {
         appendLog(`[MEDIA_CAP] eviction of one copy failed: ${String(err)}`);
       }
@@ -253,7 +300,11 @@ async function enforceOnce(): Promise<void> {
 export function dropMediaCacheLedgerMemory(): void {
   loaded = null;
   persistedUsed.clear();
-  enforcing = null;
   enforceAgain = false;
-  lock = Promise.resolve();
+  // The lock and a running pass are NOT reset: a pass in flight still holds the lock, and a fresh
+  // one would let the next pass start beside it. `enforcing` clears itself when its pass ends.
+  lock = lock.then(
+    () => undefined,
+    () => undefined
+  );
 }

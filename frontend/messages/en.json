@@ -4038,7 +4038,7 @@
   "settings_storage_clearing": "Clearing...",
   "settings_storage_clear_confirm": "The media cache will be deleted and re-downloaded as needed. Your messages and history are not affected.",
   "settings_storage_cap_label": "Media cache limit",
-  "settings_storage_cap_desc": "When the cache is full, the media you opened longest ago go first, even if the server no longer has them: they are downloaded again if it still does, otherwise gone from this device. The cache never stays above this limit.",
+  "settings_storage_cap_desc": "When the cache is full, the media you opened longest ago go first, even if the server no longer has them: they are downloaded again if it still does, otherwise gone from this device. Media already cached before this version count as the least recently opened, so they go first. The cache never stays above this limit.",
   "settings_storage_media_cache_of_cap": "{used} / {cap}",
   "settings_storage_cap_250mb": "250 MB",
   "settings_storage_cap_500mb": "500 MB (default)",

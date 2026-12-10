@@ -185,6 +185,47 @@ describe('the media cache ledger and its cap', () => {
     expect(held.some((k) => k.endsWith('/old2'))).toBe(true);
   });
 
+  /** Two tabs: this one holds a map loaded before the other tab wrote a copy and its record. */
+  it('plans from the durable ledger, so a copy another tab just wrote is not evicted first', async () => {
+    const buckets = installCaches();
+    writeMediaCacheCap(250 * MB);
+    const now = Date.now();
+    await download(buckets, 'old', 100, now - 5 * DAY);
+    // This tab's map is loaded and holds only 'old'. The OTHER tab now stores a copy and records it,
+    // straight in the buckets (this module instance never saw it).
+    const key = cipherCacheKey(BASE, 'fresh');
+    buckets.get(CIPHER_CACHE_NAME)!.set(abs(key), weighing(200 * MB));
+    buckets.get(LEDGER_CACHE_NAME)!.set(
+      abs(key),
+      new Response(null, {
+        headers: { 'x-canari-bytes': String(200 * MB), 'x-canari-used': String(now) },
+      })
+    );
+    await enforceMediaCacheCap();
+    const held = [...buckets.get(CIPHER_CACHE_NAME)!.keys()].map((k) => decodeURIComponent(k));
+    expect(held).toHaveLength(1);
+    expect(held[0].endsWith('/fresh')).toBe(true);
+    // And its record is the other tab's, not a lastUsed-0 one written over it.
+    const record = buckets.get(LEDGER_CACHE_NAME)!.get(abs(key))!;
+    expect(record.headers.get('x-canari-used')).toBe(String(now));
+  });
+
+  it('does not count a copy another tab evicted first, and says so', async () => {
+    const buckets = installCaches(async (deleted) => {
+      // The other tab wins the race: the copy is gone before this tab's delete runs.
+      if (deleted.endsWith('/old')) buckets.get(CIPHER_CACHE_NAME)!.delete(deleted);
+    });
+    writeMediaCacheCap(250 * MB);
+    const now = Date.now();
+    await download(buckets, 'old', 200, now - 5 * DAY);
+    await download(buckets, 'new', 100, now);
+    vi.mocked(appendLog).mockClear();
+    await enforceMediaCacheCap();
+    const lines = vi.mocked(appendLog).mock.calls.map(([line]) => String(line));
+    expect(lines.some((l) => l.includes('cached media evicted'))).toBe(false);
+    expect(lines.some((l) => l.includes('already gone'))).toBe(true);
+  });
+
   it('does nothing when the member chose unlimited', async () => {
     const buckets = installCaches();
     writeMediaCacheCap(null);

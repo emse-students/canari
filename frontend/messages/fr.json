@@ -4066,7 +4066,7 @@
   "settings_storage_clearing": "Suppression en cours...",
   "settings_storage_clear_confirm": "Le cache média sera supprimé et retéléchargé à la demande. Tes messages et ton historique ne sont pas concernés.",
   "settings_storage_cap_label": "Limite du cache média",
-  "settings_storage_cap_desc": "Quand le cache est plein, les médias ouverts il y a le plus longtemps partent en premier, même si le serveur ne les a plus : ils sont alors à retélécharger s'il les a encore, sinon perdus pour cet appareil. Le cache ne dépasse jamais cette limite.",
+  "settings_storage_cap_desc": "Quand le cache est plein, les médias ouverts il y a le plus longtemps partent en premier, même si le serveur ne les a plus : ils sont alors à retélécharger s'il les a encore, sinon perdus pour cet appareil. Les médias déjà en cache avant cette version comptent comme les moins récemment ouverts : ils partent donc en premier. Le cache ne dépasse jamais cette limite.",
   "settings_storage_media_cache_of_cap": "{used} / {cap}",
   "settings_storage_cap_250mb": "250 Mo",
   "settings_storage_cap_500mb": "500 Mo (par défaut)",
