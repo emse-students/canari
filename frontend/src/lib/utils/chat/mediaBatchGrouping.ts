@@ -182,6 +182,36 @@ export function stackCount(stack: MediaBatchStack): number {
   return Math.max(stack.members.length, stack.members[0]?.media.batchCount ?? 0);
 }
 
+/** Angle in degrees of the sheet `depth` places behind the front media: fixed, so a redraw never moves a corner. */
+const STACK_SHEET_ANGLES = [4, -6, 9] as const;
+
+/** A back sheet is a little smaller than the front media so its turned corners stay inside the pile's padding. */
+const STACK_SHEET_SCALE = 0.92;
+
+/** One decorative sheet behind the front media of a stack. */
+export interface StackSheet {
+  /** 1 = just behind the front media; the deepest sheet has the highest depth. */
+  depth: number;
+  /** The CSS transform, identical on every draw and every platform. */
+  transform: string;
+}
+
+/**
+ * The sheets to draw behind a stack of `count` media: min(count - 1, 3), DEEPEST FIRST so the DOM
+ * order is the paint order. Pure and deterministic (no random): the owner asked for a calm pile.
+ */
+export function stackSheets(count: number): StackSheet[] {
+  const back = Math.max(0, Math.min(count - 1, STACK_SHEET_ANGLES.length));
+  const sheets: StackSheet[] = [];
+  for (let depth = back; depth >= 1; depth--) {
+    sheets.push({
+      depth,
+      transform: `rotate(${STACK_SHEET_ANGLES[depth - 1]}deg) scale(${STACK_SHEET_SCALE})`,
+    });
+  }
+  return sheets;
+}
+
 /**
  * The reactions the stack shows: EVERY member's, merged pair by pair (last write wins), so a reaction
  * an older client put on any one photo stays visible under the stack. New reactions go to the lead.

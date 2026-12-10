@@ -6690,11 +6690,13 @@ Six recurring lines, read against `main` (the build that wrote the log predates 
   line with the reading frames (the warning is synchronous with the read). The fix follows the next log;
   the entry stays in `backlog.d/the-1-5-1-pixel-log-...`.
 - **`CanariFCM: fetchAvatar: transport failure ... (UnknownHostException) -> initials`** (6 W). One
-  request per push, no retry; a name that does not resolve is the phone being offline, now info
-  (`ServerFetch.hasNoNetwork`); any other `IOException` stays a warning.
+  request per push, no retry. `UnknownHostException` alone is NOT proof of offline (a wrong baked host,
+  a DNS misconfiguration, a private DNS all throw it with a network present): it is info only when the OS
+  also reports no active network (`ServerFetch.hasNoNetwork(e, hasActiveNetwork)`, `ConnectivityManager.activeNetwork == null`);
+  with a network, or one the OS could not read, and for any other `IOException`, it stays a warning.
 - **`refresh x transport ... Failed to fetch`** (37). The one visibility state of PR #4671 (suspension-cut
   refresh opens the no-network spell; the bare `TypeError` is typed and marked suspended) covers the
   class; whether all 37 fall while hidden is read from the next log once it merges.
 - **`POST /api/users/mail-senders` had no outcome line.** core-service now logs one `[MAIL_SENDER]` line per
-  call (asked, matched, unmatched; never an address, digest or id) and the client's `[MAIL-FACE]` line adds the
+  call (asked DISTINCT addresses, matched, unmatched; never an address, digest or id) and the client's `[MAIL-FACE]` line adds the
   unmatched count (`users.mail-senders.spec.ts`, `mailSenderFaces.svelte.test.ts`).

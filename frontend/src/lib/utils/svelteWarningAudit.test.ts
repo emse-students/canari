@@ -50,8 +50,7 @@ describe('installSvelteWarningAudit', () => {
   it('keeps the reader frames and drops the host', () => {
     const stack = [
       'Error',
-      '    at a (https://h.example/x.js:1:1)',
-      '    at b (https://h.example/x.js:2:2)',
+      '    at wrapper (https://h.example/src/lib/utils/svelteWarningAudit.ts:1:1)',
       '    at reader (https://h.example/chunks/Chat.js:10:5)',
       '    at caller (https://h.example/chunks/Chat.js:20:7)',
     ].join('\n');

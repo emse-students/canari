@@ -4310,9 +4310,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // A transport failure - the bad Wi-Fi of 2026-10-01 - is not an answer either. Said
                 // at WARN: the picture is lost for this notification, and a run of these is a radio
                 // or a server worth reading about.
-                // A name that does not resolve is the phone being offline (the push arrived with no
-                // network): one request per push, no retry, the notification shows initials. Info.
-                if (ServerFetch.hasNoNetwork(e)) {
+                // A name that does not resolve while the OS reports NO active network is the phone
+                // being offline (the push arrived with no network): one request per push, no retry,
+                // the notification shows initials. Info. With a network present it is a resolver or
+                // host problem and stays a warning.
+                if (ServerFetch.hasNoNetwork(e, hasActiveNetwork())) {
                     Log.i(TAG, "$label: no network for ${subject.take(8)} (${e.javaClass.simpleName}) -> initials, not remembered")
                 } else {
                     Log.w(TAG, "$label: transport failure for ${subject.take(8)} (${e.javaClass.simpleName}) -> initials, not remembered")
@@ -4408,6 +4410,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 level == 'W' -> Log.w(TAG, line) // log-safe: the same PushShowOutcome.line, system words only
                 else -> Log.iRecorded(TAG, line) // log-safe: the same PushShowOutcome.line, system words only
             }
+        }
+
+        /**
+         * Whether the OS reports an active network right now, or `null` when it could not be read
+         * (logged): the one fact [ServerFetch.hasNoNetwork] needs besides the exception.
+         */
+        internal fun Context.hasActiveNetwork(): Boolean? = try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.activeNetwork != null
+        } catch (e: Exception) {
+            Log.w(TAG, "hasActiveNetwork: unreadable: ${e.javaClass.simpleName}")
+            null
         }
 
         /**

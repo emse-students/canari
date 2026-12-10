@@ -55,6 +55,21 @@ describe('POST /users/mail-senders', () => {
     expect(line).not.toMatch(/@|u1[^0-9]|jane/);
   });
 
+  it('counts a repeated address once, so the unmatched count is never negative', async () => {
+    const { controller } = makeController();
+    const log = jest.spyOn(
+      (controller as unknown as { logger: { log: (m: string) => void } }).logger,
+      'log'
+    );
+    await controller.mailSenders(
+      {
+        addresses: ['jane.doe@etu.emse.fr', 'Jane.Doe@etu.emse.fr', 'jane.doe@etu.emse.fr'],
+      },
+      'requester-0000-1111'
+    );
+    expect(String(log.mock.calls[0][0])).toContain('asked 1, matched 1, unmatched 0');
+  });
+
   it('equals libs/contracts/mail-senders.json, the bounds the client is held to as well', () => {
     const contract = JSON.parse(
       readFileSync(join(__dirname, '../../../../libs/contracts/mail-senders.json'), 'utf8')

@@ -16,11 +16,18 @@ const WARNING = /derived_inert/;
 /** How many frames after the audit's own are kept. */
 const FRAMES = 6;
 
-/** The reader's frames out of a stack, the audit's own frames and every host removed. */
+/** A stack line that is a frame ("at f (url)" in V8, "f@url" in WebKit), not the header line. */
+const FRAME = /\bat\s|@/;
+
+/**
+ * The reader's frames out of a stack: the header and the audit's own frames dropped by content,
+ * never by a fixed count (a minified build has another depth), every host removed.
+ */
 export function readerFrames(stack: string | undefined): string {
   return String(stack ?? '')
     .split('\n')
-    .slice(3, 3 + FRAMES)
+    .filter((line) => FRAME.test(line) && !line.includes('svelteWarningAudit'))
+    .slice(0, FRAMES)
     .map((line) => line.trim().replace(/\(?https?:\/\/[^/]+/g, '('))
     .join(' < ');
 }
@@ -32,12 +39,18 @@ export function installSvelteWarningAudit(): void {
   if (installed) return;
   installed = true;
   const warn = console.warn.bind(console);
-  console.warn = (...args: unknown[]): void => {
+  const wrapper = (...args: unknown[]): void => {
     warn(...args);
     if (typeof args[0] !== 'string' || !WARNING.test(args[0])) return;
     // The warning above IS the accusation; this line is its evidence, so it is not a second warning.
-    Log.i('SVELTE', `derived_inert read by ${readerFrames(new Error().stack)}`);
+    // V8 (Android WebView) drops this wrapper and everything above it itself; elsewhere the
+    // wrapper's own frame is filtered by content in `readerFrames`.
+    const holder: { stack?: string } = {};
+    if (typeof Error.captureStackTrace === 'function') Error.captureStackTrace(holder, wrapper);
+    else holder.stack = new Error().stack;
+    Log.i('SVELTE', `derived_inert read by ${readerFrames(holder.stack)}`);
   };
+  console.warn = wrapper;
 }
 
 /** Forgets the install, for a test that starts afresh. */
