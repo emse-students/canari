@@ -119,7 +119,7 @@
     </SearchRow>
   {:else}
     <div class="flex items-center gap-2 px-4 py-3">
-      <h2 class="text-text-main min-w-0 flex-1 truncate text-base font-bold">
+      <h2 class="text-text-main text-fade min-w-0 flex-1 text-base font-bold">
         {activeSidebarTab === 'channels' ? m.search_section_communities() : m.nav_chat_label()}
       </h2>
       {@render buttons()}

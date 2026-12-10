@@ -155,10 +155,10 @@
         {/if}
         <span class="relative size-2.5 rounded-full bg-white"></span>
       </span>
-      <span class="min-w-0 truncate text-sm font-semibold">{peerName}</span>
+      <span class="text-fade min-w-0 text-sm font-semibold">{peerName}</span>
       <span class="shrink-0 text-sm text-white/85" aria-hidden="true">·</span>
       <span
-        class="text-sm text-white/85 tabular-nums {micNotice ? 'min-w-0 truncate' : 'shrink-0'}"
+        class="text-sm text-white/85 tabular-nums {micNotice ? 'text-fade min-w-0' : 'shrink-0'}"
         data-testid="call-banner-status"
         >{callView.audioBlocked ? m.call_tap_to_hear() : (micNotice ?? statusText)}</span
       >

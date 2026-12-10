@@ -81,7 +81,7 @@
   {/if}
 
   <div class="flex min-w-0 flex-1 flex-col justify-center">
-    <div class="truncate">
+    <div class="text-fade">
       {#if authorHref}
         <a
           href={authorHref}
@@ -153,14 +153,14 @@
           data-post-republished-unit
         >
           <Repeat2 size={12} strokeWidth={2.5} class="shrink-0" aria-hidden="true" />
-          <span class="truncate" data-post-republished-by><EmojiText text={republished} /></span>
+          <span class="text-fade" data-post-republished-by><EmojiText text={republished} /></span>
         </span>
       {/if}
     </div>
     {#if requested.length > 0}
       <div class="text-text-muted text-2xs mt-0.5 flex min-w-0 items-center gap-1.5 font-medium">
         <Send size={12} strokeWidth={2.5} class="shrink-0" />
-        <span class="truncate">
+        <span class="text-fade">
           <EmojiText text={m.post_request_pending({ names: requested.join(', ') })} />
         </span>
       </div>
