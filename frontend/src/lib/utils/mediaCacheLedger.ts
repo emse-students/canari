@@ -56,6 +56,18 @@ let loaded: Promise<Map<string, LedgerRecord>> | null = null;
 const persistedUsed = new Map<string, number>();
 let enforcing: Promise<void> | null = null;
 let enforceAgain = false;
+/**
+ * THE ONE LOCK over everything that changes which copies exist: a download's write (the copy and its
+ * record, together) and an enforcement pass. They never overlap, so a pass can never see a copy that
+ * is stored and not yet recorded, and so never queues a fresh download as the oldest of all.
+ */
+let lock: Promise<unknown> = Promise.resolve();
+
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const run = lock.then(fn, fn);
+  lock = run.catch(() => undefined);
+  return run;
+}
 
 function toResponse(record: LedgerRecord): Response {
   return new Response(null, {
@@ -105,8 +117,9 @@ async function ledger(): Promise<Map<string, LedgerRecord>> {
 }
 
 /**
- * Gives every ciphertext that has no record one with `lastUsed` 0 (evicted first), weighing it from its Content-Length or, failing that, its body. Drops a record whose ciphertext
- * is gone, so the total never counts bytes the cache no longer holds.
+ * Gives every ciphertext that has no record one with `lastUsed` 0 (evicted first), weighing it from
+ * its Content-Length or, failing that, its body. Drops a record whose ciphertext is gone, so the
+ * total never counts bytes the cache no longer holds.
  */
 async function reconcileLedger(records: Map<string, LedgerRecord>): Promise<void> {
   const cipher = await caches.open(CIPHER_CACHE_NAME);
@@ -118,9 +131,6 @@ async function reconcileLedger(records: Map<string, LedgerRecord>): Promise<void
     if (!res) continue;
     const declared = Number(res.headers.get('content-length'));
     const bytes = declared > 0 ? declared : (await res.blob()).size;
-    // A download recorded this copy while its body was being weighed: its record, with the real
-    // time, stands - a copy written this instant must not be queued as the oldest of all.
-    if (records.has(request.url)) continue;
     const record = { bytes, lastUsed: 0 };
     records.set(request.url, record);
     await persist(request.url, record);
@@ -134,15 +144,24 @@ async function reconcileLedger(records: Map<string, LedgerRecord>): Promise<void
   }
 }
 
-/** A ciphertext was written by a download. */
+/**
+ * A ciphertext is written by a download: `write` stores the copy and its record follows, both under
+ * the lock, so no enforcement pass can run between the two (a pass there would find the copy with
+ * no record and evict it first). The cap is enforced right after. A `write` that throws leaves no
+ * record and the error goes to the caller.
+ */
 export async function recordCipherWritten(
   key: string,
   bytes: number,
+  write: () => Promise<void>,
   now = Date.now()
 ): Promise<void> {
-  const record = { bytes, lastUsed: now };
-  (await ledger()).set(absoluteKey(key), record);
-  await persist(key, record);
+  await exclusive(async () => {
+    await write();
+    const record = { bytes, lastUsed: now };
+    (await ledger()).set(absoluteKey(key), record);
+    await persist(key, record);
+  });
   void enforceMediaCacheCap();
 }
 
@@ -173,7 +192,7 @@ export async function forgetCipher(key: string): Promise<void> {
  * pass after it, so a burst of downloads costs two passes at most and none runs beside another.
  * Never throws: an eviction that fails leaves the cache as it was, said once in the log.
  */
-export function enforceMediaCacheCap(now = Date.now()): Promise<void> {
+export function enforceMediaCacheCap(): Promise<void> {
   if (typeof caches === 'undefined') return Promise.resolve();
   if (enforcing) {
     enforceAgain = true;
@@ -183,7 +202,7 @@ export function enforceMediaCacheCap(now = Date.now()): Promise<void> {
     try {
       do {
         enforceAgain = false;
-        await enforceOnce(now);
+        await exclusive(enforceOnce);
       } while (enforceAgain);
     } catch (err) {
       appendLog(`[MEDIA_CAP] enforcement failed: ${String(err)}`);
@@ -194,17 +213,24 @@ export function enforceMediaCacheCap(now = Date.now()): Promise<void> {
   return enforcing;
 }
 
-async function enforceOnce(now: number): Promise<void> {
+async function enforceOnce(): Promise<void> {
   const cap = readMediaCacheCap();
-  console.debug(`[MEDIA_CAP] pass at ${now}, cap ${cap === null ? 'unlimited' : `${cap} bytes`}`);
   if (cap === null) return;
   const records = await ledger();
   await reconcileLedger(records);
   const plan = planEviction(records, cap);
+  // What each candidate's time was when the plan was made: a copy read during the pass's awaits is
+  // no longer the least recently used, and is skipped rather than evicted from a stale plan.
+  const planned = new Map(plan.evict.map((key) => [key, records.get(key)?.lastUsed]));
   let evicted = 0;
   if (plan.evict.length > 0) {
     const cipher = await caches.open(CIPHER_CACHE_NAME);
     for (const key of plan.evict) {
+      const current = records.get(key);
+      if (!current || current.lastUsed !== planned.get(key)) {
+        console.debug('[MEDIA_CAP] copy used during the pass, kept');
+        continue;
+      }
       try {
         await cipher.delete(key);
         await forgetCipher(key);
@@ -229,4 +255,5 @@ export function dropMediaCacheLedgerMemory(): void {
   persistedUsed.clear();
   enforcing = null;
   enforceAgain = false;
+  lock = Promise.resolve();
 }

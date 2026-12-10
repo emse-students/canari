@@ -7,6 +7,7 @@ import {
   dropMediaCacheLedgerMemory,
   enforceMediaCacheCap,
   forgetCipher,
+  recordCipherUsed,
   recordCipherWritten,
 } from './mediaCacheLedger';
 import { writeMediaCacheCap } from './mediaCacheCap';
@@ -22,7 +23,7 @@ const abs = (key: string) => new URL(key, 'http://localhost/').href;
 type Buckets = Map<string, Map<string, Response>>;
 
 /** A Cache Storage with named buckets of Responses, keyed by absolute URL like the real one. */
-function installCaches(): Buckets {
+function installCaches(onCipherDelete?: (key: string) => Promise<void>): Buckets {
   const buckets: Buckets = new Map();
   const bucket = (name: string) => {
     let b = buckets.get(name);
@@ -35,7 +36,10 @@ function installCaches(): Buckets {
       put: async (k: string, r: Response) => {
         held.set(abs(k), r);
       },
-      delete: async (k: string) => held.delete(abs(k)),
+      delete: async (k: string) => {
+        if (name === CIPHER_CACHE_NAME) await onCipherDelete?.(abs(k));
+        return held.delete(abs(k));
+      },
     };
   };
   vi.stubGlobal('caches', { open: async (name: string) => bucket(name), delete: vi.fn() });
@@ -52,8 +56,7 @@ async function download(buckets: Buckets, mediaId: string, mb: number, at: numbe
   const bytes = mb * MB;
   const cipher = buckets.get(CIPHER_CACHE_NAME) ?? new Map<string, Response>();
   buckets.set(CIPHER_CACHE_NAME, cipher);
-  cipher.set(abs(key), weighing(bytes));
-  await recordCipherWritten(key, bytes, at);
+  await recordCipherWritten(key, bytes, async () => void cipher.set(abs(key), weighing(bytes)), at);
 }
 
 describe('the media cache ledger and its cap', () => {
@@ -69,7 +72,7 @@ describe('the media cache ledger and its cap', () => {
     await download(buckets, 'old', 100, now - 5 * DAY);
     await download(buckets, 'middle', 100, now - 3 * DAY);
     await download(buckets, 'new', 100, now - 1 * DAY);
-    await enforceMediaCacheCap(now);
+    await enforceMediaCacheCap();
 
     const held = [...buckets.get(CIPHER_CACHE_NAME)!.keys()].map((k) => decodeURIComponent(k));
     expect(held.some((k) => k.endsWith('/old'))).toBe(false);
@@ -83,7 +86,7 @@ describe('the media cache ledger and its cap', () => {
     writeMediaCacheCap(250 * MB);
     const key = cipherCacheKey(BASE, 'legacy');
     buckets.set(CIPHER_CACHE_NAME, new Map([[abs(key), weighing(300 * MB)]]));
-    await enforceMediaCacheCap(Date.now());
+    await enforceMediaCacheCap();
     // 300 MB in a 250 MB cap, and it is the only copy: the cap wins (owner, 2026-12-10).
     expect(buckets.get(CIPHER_CACHE_NAME)!.size).toBe(0);
     expect(buckets.get(LEDGER_CACHE_NAME)!.size).toBe(0);
@@ -95,7 +98,7 @@ describe('the media cache ledger and its cap', () => {
     const now = Date.now();
     await download(buckets, 'seen', 200, now - 400 * DAY);
     buckets.get(CIPHER_CACHE_NAME)!.set(abs(cipherCacheKey(BASE, 'legacy')), weighing(200 * MB));
-    await enforceMediaCacheCap(now);
+    await enforceMediaCacheCap();
     const held = [...buckets.get(CIPHER_CACHE_NAME)!.keys()].map((k) => decodeURIComponent(k));
     expect(held).toHaveLength(1);
     expect(held[0].endsWith('/seen')).toBe(true);
@@ -111,7 +114,7 @@ describe('the media cache ledger and its cap', () => {
     // A reload: the in-memory ledger is gone, the buckets stay, and the member's cap is 250 MB.
     dropMediaCacheLedgerMemory();
     writeMediaCacheCap(250 * MB);
-    await enforceMediaCacheCap(now);
+    await enforceMediaCacheCap();
     const held = [...buckets.get(CIPHER_CACHE_NAME)!.keys()].map((k) => decodeURIComponent(k));
     expect(held).toHaveLength(1);
     expect(held[0].endsWith('/new')).toBe(true);
@@ -123,14 +126,63 @@ describe('the media cache ledger and its cap', () => {
     const now = Date.now();
     vi.mocked(appendLog).mockClear();
     await download(buckets, 'a', 100, now);
-    await enforceMediaCacheCap(now);
+    await enforceMediaCacheCap();
     const capLines = () =>
       vi.mocked(appendLog).mock.calls.filter(([line]) => String(line).startsWith('[MEDIA_CAP]'));
     expect(capLines()).toHaveLength(0);
     await download(buckets, 'b', 200, now + 1);
-    await enforceMediaCacheCap(now + 1);
+    await enforceMediaCacheCap();
     expect(capLines()).toHaveLength(1);
     expect(capLines()[0][0]).toContain('1 cached media evicted (LRU)');
+  });
+
+  /** The window between the copy being stored and its record: a pass there must not see it. */
+  it('never evicts a copy first because a pass ran while its download was being written', async () => {
+    const buckets = installCaches();
+    writeMediaCacheCap(250 * MB);
+    const now = Date.now();
+    await download(buckets, 'old', 100, now - 5 * DAY);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const key = cipherCacheKey(BASE, 'fresh');
+    const cipher = buckets.get(CIPHER_CACHE_NAME)!;
+    const writing = recordCipherWritten(
+      key,
+      200 * MB,
+      async () => {
+        cipher.set(abs(key), weighing(200 * MB));
+        await gate;
+      },
+      now
+    );
+    const pass = enforceMediaCacheCap();
+    // Let every microtask run: an unlocked pass completes here, with the copy stored and unrecorded.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    await Promise.all([writing, pass]);
+    await enforceMediaCacheCap();
+    const held = [...cipher.keys()].map((k) => decodeURIComponent(k));
+    expect(held).toHaveLength(1);
+    expect(held[0].endsWith('/fresh')).toBe(true);
+  });
+
+  /** The plan is made before the awaits of the pass: a copy read meanwhile is not evicted. */
+  it('keeps a copy that was read after the plan chose it', async () => {
+    let touch: () => Promise<void> = async () => undefined;
+    const buckets = installCaches(async (deleted) => {
+      if (deleted.endsWith('/old1')) await touch();
+    });
+    writeMediaCacheCap(null);
+    const now = Date.now();
+    await download(buckets, 'old1', 150, now - 9 * DAY);
+    await download(buckets, 'old2', 150, now - 8 * DAY);
+    await download(buckets, 'new', 150, now - 1 * DAY);
+    writeMediaCacheCap(250 * MB);
+    touch = () => recordCipherUsed(cipherCacheKey(BASE, 'old2'), now);
+    await enforceMediaCacheCap();
+    const held = [...buckets.get(CIPHER_CACHE_NAME)!.keys()].map((k) => decodeURIComponent(k));
+    expect(held.some((k) => k.endsWith('/old1'))).toBe(false);
+    expect(held.some((k) => k.endsWith('/old2'))).toBe(true);
   });
 
   it('does nothing when the member chose unlimited', async () => {
@@ -139,7 +191,7 @@ describe('the media cache ledger and its cap', () => {
     const now = Date.now();
     await download(buckets, 'a', 300, now);
     await download(buckets, 'b', 300, now);
-    await enforceMediaCacheCap(now);
+    await enforceMediaCacheCap();
     expect(buckets.get(CIPHER_CACHE_NAME)!.size).toBe(2);
   });
 
