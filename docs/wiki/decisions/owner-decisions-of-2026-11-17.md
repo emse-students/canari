@@ -88,7 +88,7 @@ the counts.
 - **The departed roster seats are deleted in production** (asked twice; the first answer had not
   been written): *"au pire ils seront reinvites"*; a 1:1 goes with its departed seat. Done the same
   day - departed seats left: 0
-  ([entry](../backlog.d/p2-the-group-panel-lists-22-roster-seats-that-hold-no-device.md), `1.7.1` for the panel).
+  (entry, `1.7.1` for the panel).
 - **Sealed names (#3785):** an invitation link carries the name in its `#fragment` (never sent to a
   server; link unfurlers show a generic card); the minimum client version for step 2 is the version
   carrying step 1 plus the creation dating
@@ -129,7 +129,7 @@ the counts.
 - **The new-discussion panel (#3793):**
   - a push for an UNNAMED group shows the sender alone;
   - the members' first names in that notification are a `1.7.1` entry, native on Android and iOS
-    ([entry](../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md));
+    (entry);
   - an older build shows "Groupe" for an unnamed group until step 3 of
     [sealed names](../backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md) raises the minimum
     version - accepted;

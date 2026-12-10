@@ -799,7 +799,7 @@ the erase dialog says so before the moderator confirms (`moderation_erase_bio_de
   without an error log, no account or a category off skipped); client: `notice.test.ts`,
   `NotificationRow.svelte.test.ts` (the bio sentence and its reason draw, inert) and
   `ModerationEraseBioDialog.svelte.test.ts` (the dialog says the person is told) and `moderationRefusal.test.ts` (the call sends `reasonShown: true`); a row with `reasonShown` false goes out with no reason (`bio-erasure-notice.spec.ts`). The phone reading is
-  [its own entry](backlog.d/p2-reading-owed-a-person-is-told-of-an-erased-bio.md).
+  its own entry.
 - **Old clients.** The type is gated by the same `moderation_notice` floor, `1.9.0`. A `1.9.0` alpha built
   before this change reads `action: 'erased'` as an unknown pair and draws the neutral sentence (`readModerationNoticeMeta`
   refuses it and logs) rather than a guess.

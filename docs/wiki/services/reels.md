@@ -377,7 +377,7 @@ read - the same reasoning as the media sweep's own `overdueCount`.
 
 `158_reels_live_one_year.sql` re-dates every LIVE reel to `"createdAt" + 365 days`, the stamp the
 create path writes under the new rule. Its `WHERE` is an allowlist: `kind = 'reel'` (never a post,
-**never a live replay** - `kind = 'replay'` keeps its own three days, [live replays](../backlog.d/live-replays-kept-three-days-as-canareels.md)),
+**never a live replay** - `kind = 'replay'` keeps its own three days, live replays),
 `"expiresAt" > now()` (a reel already past its month is dead to every read and may have lost its blob
 to a `failed` purge, so it is left to the worker rather than brought back), and an expiry earlier than
 the year (it only moves FORWARD, so a re-run changes nothing). Data only, row locks on the live reels,

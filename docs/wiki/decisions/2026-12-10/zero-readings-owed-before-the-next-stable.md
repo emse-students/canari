@@ -1,0 +1,3 @@
+# Zero readings owed before the next stable (owner, 2026-12-10)
+
+The owner wants no reading owed before the next stable. The 134 `Reading owed` entries were triaged: the ones needing the owner's own hand, the school-mail ones (considered passed, #4680 and #4681 included, and the swipe order with the Mail tab), the obsolete and the already-passed were deleted; 20 stay, each with a written procedure the lead takes on the Mi 9T, the iPhone 12, the web, dev and the test accounts, targeting `1.10.1`. The list is in [device-verification](../../device-verification.md#the-readings-dropped-on-2026-12-10-zero-readings-owed-before-the-next-stable). Builds on [2026-12-07](../owner-decisions-of-2026-12-07.md).

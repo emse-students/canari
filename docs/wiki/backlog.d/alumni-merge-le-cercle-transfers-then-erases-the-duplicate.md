@@ -1,6 +1,8 @@
 ## P2 - Le Cercle: an Alumni duplicate's account is transferred to the real account, then erased
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
@@ -11,7 +13,7 @@ _2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 _2026-11-29: moved to 1.8.5 - built on a merge request the owner merges, not yet merged._
 
-Merged on Le Cercle's `main` (!45). Owed: confirm the deploy (a backup first as for any migration, migration 10 `ledger_transfer`), then the reading, by the lead: the site's next `[ALUMNI_MERGE_SITE]` call turns its job from UNREADY to done. Two P3 follow-ups of the 2026-11-29 review remain: (1) the early `202` for a parked top-up delays one whose apply failed at the sign-in to the NEXT sign-in; (2) in `erase` mode with an old parked row, the early `202` should be skipped when the row is still filed under the re-sent subject and that account is closed. Then `bun run db:check` agrees the balances with the ledger. Canari's side of the same money path is [its own entry](alumni-merge-cercle-webhook-deliveries-follow-the-target.md).
+Merged on Le Cercle's `main` (!45). Owed: confirm the deploy (a backup first as for any migration, migration 10 `ledger_transfer`), then the reading, by the lead: the site's next `[ALUMNI_MERGE_SITE]` call turns its job from UNREADY to done. Two P3 follow-ups of the 2026-11-29 review remain: (1) the early `202` for a parked top-up delays one whose apply failed at the sign-in to the NEXT sign-in; (2) in `erase` mode with an old parked row, the early `202` should be skipped when the row is still filed under the re-sent subject and that account is closed. Then `bun run db:check` agrees the balances with the ledger. Canari's side of the same money path is its own entry.
 
 Code in the Le Cercle repository; the entry lives here by the ecosystem convention. The design is
 D52-D54 in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183).

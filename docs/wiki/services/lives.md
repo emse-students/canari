@@ -1550,7 +1550,7 @@ renders a line's text as is, so its viewers read `@[<64 hex>]` where a newer one
 text is sealed, so the server cannot rewrite it; the only lever is `LIVE_MIN_CLIENT_VERSION`
 (`x-canari-client-version`), which would shut those builds out of every live - not taken, an owner's
 call, and the cost lasts as long as such builds still open lives. If live
-replays are ever kept ([backlog](../backlog.d/live-replays-kept-three-days-as-canareels.md)), the
+replays are ever kept (backlog), the
 notification would need to open them. **Privacy.** The declared ids sit next to the sealed line and go
 with it (C2); the register of processing needs no new row. Client:
 [live](../frontend/modules/live.md#mentions-in-the-chat-owner-2026-11-09).

@@ -1,6 +1,8 @@
 ## P2 - during an MLS hand-off to background engines, ratchet-advancing ops still run: DM creation, the drain, applied/flush checkpoints
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-09: found while fixing the duplicate 1:1 ([chat-delivery](../services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)). Owner decision: the architectural gate ships in 1.10.1 after a deep review; 1.10.0 carries only the five-line `createGroup` park._
 
@@ -15,4 +17,4 @@ Entry points that skip the hold today:
 
 Proposed fix: ONE choke point in the Tauri port through which every ratchet-advancing `invoke` passes and awaits `handOff.takenBack`, so a new op cannot forget the gate; plus a native counter in `recharger_mls_au_resume` (`src-tauri/src/commands/storage.rs:151`) that names the op which advanced the ratchet while handed off, so the next leak is accused by name instead of found by a regression. No key handling changes. Needs a deep review (MLS).
 
-Related: [p2-rows-before-ratchet-tauri-resume-live-ahead-persist](p2-rows-before-ratchet-tauri-resume-live-ahead-persist.md), [hand-off-hold-failure-stops-the-ratchet](hand-off-hold-failure-stops-the-ratchet.md).
+Related: p2-rows-before-ratchet-tauri-resume-live-ahead-persist, [hand-off-hold-failure-stops-the-ratchet](hand-off-hold-failure-stops-the-ratchet.md).

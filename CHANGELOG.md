@@ -582,7 +582,7 @@ An optional single-choice, scale or matrix question gets "Effacer ma réponse"; 
 
 ### Fixed - "View the form" opens the form in the iOS app
 
-The form manager's "View the form" (and the editor's "Voir le formulaire") called `window.open`, which the native WebView ignores; the form now opens in place in the app and in a new tab on the web ([backlog](docs/wiki/backlog.d/p3-ios-view-the-form-opens-nothing.md)).
+The form manager's "View the form" (and the editor's "Voir le formulaire") called `window.open`, which the native WebView ignores; the form now opens in place in the app and in a new tab on the web (backlog).
 
 ### Fixed - the dependency audit is green again (minimatch 11.0.10)
 
@@ -1146,7 +1146,7 @@ The last participant to leave an answered group call now sends the `room-empty` 
 
 ### Changed - the group panel mutes a member who has no device in the conversation, and labels one still being added
 
-`GET mls/groups/:id/user-members` now answers `deviceState` (`active`, `joining`, `none`) per seat; the panel greys a seat with none ("Aucun appareil actif"), labels one whose Welcome is not opened yet ("En cours d'ajout"), and re-reads when a panel opens. Nothing reaps a seat ([backlog entry](docs/wiki/backlog.d/p2-the-group-panel-lists-22-roster-seats-that-hold-no-device.md)).
+`GET mls/groups/:id/user-members` now answers `deviceState` (`active`, `joining`, `none`) per seat; the panel greys a seat with none ("Aucun appareil actif"), labels one whose Welcome is not opened yet ("En cours d'ajout"), and re-reads when a panel opens. Nothing reaps a seat (backlog entry).
 
 ### Fixed - the Minesweeper lesson keeps its board on a short window, and its solved summary wraps at large text
 
@@ -1368,7 +1368,7 @@ Answering on the ring now shows the call screen straight away, connecting, and t
 
 ### Changed - the two open call entries of 1.8.4 are readings, and the second now has its script
 
-The answer-on-the-ring fix is already built and waits only for its phone reading. The pairing-stall and late-ring entry had no cause to fix, so it now carries a precise two-phone reading ([entry](docs/wiki/backlog.d/p2-a-call-that-never-paired-and-a-ring-for-a-call-already-hung-up-2026-10-20.md)).
+The answer-on-the-ring fix is already built and waits only for its phone reading. The pairing-stall and late-ring entry had no cause to fix, so it now carries a precise two-phone reading (entry).
 
 ### Fixed - a call's voice start aborted by our own code is no longer logged as a failure
 
@@ -1467,7 +1467,7 @@ over, and counted delivered on its own id ([mobile](docs/wiki/frontend/mobile.md
 
 ### Fixed - a joined history load no longer lowers another conversation's loading skeleton
 
-The loading flag now has holders, so a discussion load that settles after the reader tapped a community salon leaves the salon's skeleton up; a Welcome's history refresh is never merged into an earlier load of the same group ([S17 entry](docs/wiki/backlog.d/p3-ios-opening-a-salon-loads-the-history-page-four-times-within-50-ms.md)).
+The loading flag now has holders, so a discussion load that settles after the reader tapped a community salon leaves the salon's skeleton up; a Welcome's history refresh is never merged into an earlier load of the same group (S17 entry).
 
 ### Fixed - the lives spec that once saw an association's live pushed to nobody is explained, and the race is pinned by construction
 
@@ -1602,7 +1602,7 @@ They are kept on the device under their client id and sent when the network is b
 
 ### Fixed - opening a discussion asks the server for its history once
 
-The press, a notification landing and the reconnect catch-up used to each replay the same discussion's stream; they now share the load in flight, while a stream change or a forced reload still loads ([S17 entry](docs/wiki/backlog.d/p3-ios-opening-a-salon-loads-the-history-page-four-times-within-50-ms.md)).
+The press, a notification landing and the reconnect catch-up used to each replay the same discussion's stream; they now share the load in flight, while a stream change or a forced reload still loads (S17 entry).
 
 ### Fixed - the owner's web log of 1.8.3: eight noisy or misclassified lines put right
 
@@ -1832,7 +1832,7 @@ A file sent as a reply lost its quote when its upload ended in the same page lif
 
 ### Changed - a salon history load says why it started, and every stale declaration is logged
 
-The iPhone's four requests for one open could not be named from the log; each declaration and each load that does not join the one in flight now leaves a line ([backlog](docs/wiki/backlog.d/p3-ios-opening-a-salon-loads-the-history-page-four-times-within-50-ms.md)).
+The iPhone's four requests for one open could not be named from the log; each declaration and each load that does not join the one in flight now leaves a line (backlog).
 
 ### Added - a member can send their history to someone newly added to a private group
 
@@ -1858,7 +1858,7 @@ one Rust rule shared with the app by a contract file; nothing about it rides the
 
 ### Fixed - a salon `@tous` the server did not vouch for is drawn as plain text, not as a call
 
-The accent chip promised a notification that never left when the sender held no moderation grant; the history row now carries the server's verdict and the bubble draws the chip only where it is honoured ([backlog](docs/wiki/backlog.d/jump-outline-follows-the-bubble-reading.md)).
+The accent chip promised a notification that never left when the sender held no moderation grant; the history row now carries the server's verdict and the bubble draws the chip only where it is honoured (backlog).
 
 ### Changed - /admin/usage gets the line charts back, and day, week and month figures with their last complete period
 
@@ -3753,7 +3753,7 @@ About 90 exports and exported types that nothing imports lose their `export`, ei
 By the owner's decision, the seats of people with no device left were deleted (2026-11-15) and their
 remaining 1:1 and empty group conversations tombstoned through the product's own path (2026-11-17):
 no departed seat is left. The panel's handling of the seats that remain is still open
-([entry](docs/wiki/backlog.d/p2-the-group-panel-lists-22-roster-seats-that-hold-no-device.md)).
+(entry).
 
 ### Changed - the docs no longer say dev cannot send push
 
@@ -4227,7 +4227,7 @@ The "4 pings without a response" reading closed with its mechanism: on the Mi 9T
 
 The left-edge reading itself is closed with this batch: every cell is read, the one defect it found is the fix in #3532, and no reading is owed for unshipped code.
 
-The "message resent under one id is stored once" reading is deleted with its reason: it needs the answer to a native notification quick reply held past the 10 s read timeout while the request still reaches the server; the page-level fault tool acts only on a WebView's fetches, and the bench's throttling proxy sees an opaque CONNECT tunnel (delaying it delays the request too, so the server never stores the message that the retry would duplicate). The server rule keeps its unit and PostgreSQL specs (migration 048). The "new-device alert dropped once its device is revoked" reading was taken and found a defect: the server answers `revoked` for the device and the Mi 9T never drops the alert ([entry](docs/wiki/backlog.d/reading-owed-the-new-device-alert-posted-once-on-the-mi-9t.md)).
+The "message resent under one id is stored once" reading is deleted with its reason: it needs the answer to a native notification quick reply held past the 10 s read timeout while the request still reaches the server; the page-level fault tool acts only on a WebView's fetches, and the bench's throttling proxy sees an opaque CONNECT tunnel (delaying it delays the request too, so the server never stores the message that the retry would duplicate). The server rule keeps its unit and PostgreSQL specs (migration 048). The "new-device alert dropped once its device is revoked" reading was taken and found a defect: the server answers `revoked` for the device and the Mi 9T never drops the alert (entry).
 
 ### Changed - the iPhone 12 readings of batch 6 taken on TestFlight 1.6.12-alpha.2
 
@@ -4506,7 +4506,7 @@ The bell is polled every 60 s per open client and re-drops the same stale naming
 
 ### Documented - why a campus-trend like pushed nothing, and the staging recipe
 
-A post older than 24 hours is never evaluated, so the probe-G like could not cross; the recipe for a two-seat web rig and the readers' remaining weekly slots are on the [reading](docs/wiki/backlog.d/reading-owed-campus-trends-and-the-daily-cap-wp-8-wp-10-and-the-quieter-batch.md).
+A post older than 24 hours is never evaluated, so the probe-G like could not cross; the recipe for a two-seat web rig and the readers' remaining weekly slots are on the reading.
 
 ### Fixed - two cursus pay the most favourable price, and a question or a submission open to either is open (D32)
 
@@ -5759,7 +5759,7 @@ The reel viewer's `<video>` had no size of its own and was drawn at the clip's i
 
 ### Changed - the 1.6.9 store notes and the owner's decisions of 2026-11-09/10
 
-The 1.6.9 whats-new text, the lead's store and release authority, and the live replay, CanaReel and age-rating decisions are recorded ([store-listings](docs/wiki/store-listings.md), [live replays](docs/wiki/backlog.d/live-replays-kept-three-days-as-canareels.md)).
+The 1.6.9 whats-new text, the lead's store and release authority, and the live replay, CanaReel and age-rating decisions are recorded ([store-listings](docs/wiki/store-listings.md), live replays).
 
 ### Added - a post can be answered with an imported image, and a comment's picture is validated on the server
 
@@ -10781,7 +10781,7 @@ The server now computes `canRepublish` and the new `canVote` with the same grant
 
 ### Verified - the nominative read grants pass their eight dev checks
 
-Read, react and comment through a grant; no vote, no republication, no personal post; a revoke restores the baseline; a star reads its own campus only. Two P3 client defects were found ([profiles-and-access](docs/wiki/profiles-and-access.md#the-eight-dev-checks-2026-10-09-devcanari-emsefr-on-121-alpha1-same-code-as-v121), [backlog](docs/wiki/backlog.d/audiences-of-associations-lists-and-institutions-built-in-production-since-v1-2.md)).
+Read, react and comment through a grant; no vote, no republication, no personal post; a revoke restores the baseline; a star reads its own campus only. Two P3 client defects were found ([profiles-and-access](docs/wiki/profiles-and-access.md#the-eight-dev-checks-2026-10-09-devcanari-emsefr-on-121-alpha1-same-code-as-v121), backlog).
 
 ### Added - a CanaReel received in a conversation is drawn as a tile and played in the reel viewer; every reel can be saved
 

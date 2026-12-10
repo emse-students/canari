@@ -210,6 +210,6 @@ slowness ([report](docs/wiki/frontend/community-open-slowness-mi9t-2026-10-13.md
 
 **[plan](docs/wiki/plan.md) is the order** - every open entry under its version, P1 first then the oldest, generated
 (`bun tools/backlog-plan/plan.mjs`, run before reading it) from the `target:` line of each [backlog.d/](docs/wiki/backlog.d/README.md) file (owner, 2026-11-13). Nothing is
-listed here a second time. **`1.10.0` shipped 2026-12-10** (production, Google Play; the App Store is waiting for review; `1.9.2` 2026-12-09). `1.10.1` is the next stable: every entry owed only a reading sits in it, as
-the [checklist](docs/wiki/plan.md#readings-owed), TAKEN the day its pre-release is installed; ONE STABLE A WEEK (owner, 2026-12-06, [roadmap](docs/wiki/roadmap.md)),
+listed here a second time. **`1.10.0` shipped 2026-12-10** (production, Google Play; the App Store is waiting for review; `1.9.2` 2026-12-09). `1.10.1` is the next stable (about Dec 17): the work in flight plus the P1 entries, everything else is `1.10.2` ([decisions](docs/wiki/decisions/2026-12-10/the-plan-splits-into-1-10-1-and-1-10-2.md)). **ZERO READINGS ARE OWED** (owner, 2026-12-10): the 20 kept sit in `1.10.1` as the
+[checklist](docs/wiki/plan.md#readings-owed) with a written procedure, TAKEN by the lead the day the pre-release is installed; ONE STABLE A WEEK (owner, 2026-12-06, [roadmap](docs/wiki/roadmap.md)),
 reliability first (owner, 2026-11-19, [decisions](docs/wiki/decisions/owner-decisions-of-2026-11-19.md)).

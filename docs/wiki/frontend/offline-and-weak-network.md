@@ -986,7 +986,7 @@ characters** (`idbLogName`): the in-app log does not redact ids.
 
 **The web message store reopens for the operation that met the dead handle (2026-12-06).** `IndexedDbStorage` begins EVERY transaction through `IdbConnection.transaction()` (its private `tx()` for a bare transaction, `transact()` for the promise-wrapped reads and writes; `ensureDb()` is gone). A connection the system closed is found at the throw, dropped and reopened ONCE, and the operation runs on the new one, with or without the `close` event, which an iOS home-screen web app may never deliver. It is ONE transaction per call: a method spanning several (`resealPendingMutations`, `updateOutboxEntry`, the order-key derivation, a move) asks again for each, so a retry never re-runs work that already committed, and the handle is asked for AFTER any sealing await instead of being held across it (the old shape could begin on a handle that closed during the encryption). A fresh connection closed again before its first transaction still surfaces `closed-again`, typed. Tests: `indexeddbReopen.test.ts` (a read, a write, an add-if-absent applied once, a delete and another object store, one refused begin then exactly one that carried the work, a multi-transaction move, `closed-again`).
 
-**The reading owed** is [its backlog entry](../backlog.d/reading-owed-ios-send-after-overnight-suspension.md):
+**The reading owed** is its backlog entry:
 the iPhone app left in the background overnight, a text and an image sent in the morning.
 
 ## 14. A transport failure is one type on every platform (2026-10-14)
@@ -1508,7 +1508,7 @@ On a Tauri phone two HTTP stacks reach the same server: the WebView's own (Chrom
 
 **What it deliberately does not do.** `isOffline` is still ONE flag: a feed read the WebView could serve stays refused while a plugin verdict stands, exactly as it was refused before. Splitting the flag per consumer (the outbox depends on the plugin's stack, a feed read on the WebView's) is the larger model the 2026-11-25 entry weighed; this change takes the part that ends the flap (a verdict is lifted only by the stack that earned it) without touching every `isOffline` reader. A failure that carries no stack (an XHR upload, `trackedFetch` over a non-routed `fetch`) behaves as before.
 
-Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Reading owed on the Mi 9T: [reading entry](../backlog.d/reading-owed-a-plugin-verdict-is-lifted-by-the-plugin-alone.md).
+Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Reading owed on the Mi 9T: reading entry.
 
 ## The pause follows the screen, not the visibility API (1.8.4-alpha.1, 2026-11-29)
 
@@ -1699,7 +1699,7 @@ Android the `true` edge measured ~85 ms BEFORE the page's `visible` one, so the 
 edge from a late one.
 
 **A request that STRADDLES the edge** (left before it, starved after it) is told apart since 1.8.4: [below](#a-request-the-suspension-cut-is-not-a-server-failure).
-The reading owed is [its backlog entry](../backlog.d/reading-off-screen-pause-follows-the-screen.md).
+The reading owed is its backlog entry.
 
 ## A request the suspension cut is not a server failure
 
@@ -1756,7 +1756,7 @@ it; a straggler is covered before the first answer and not after; started off sc
 of a page born off screen; deadlines marked and uncounted; the one line, the late cut, the sum),
 `mlsDeliveryApi.suspension.test.ts` (the user group list, the sweep line, the roster batch and the
 pending pull driven with a fetch that rejects across a background edge). Reading owed on the Mi 9T:
-[reading entry](../backlog.d/reading-owed-a-request-cut-by-the-suspension-is-not-a-server-failure.md).
+reading entry.
 
 ## The durable owed writes (owner, 2026-11-30)
 

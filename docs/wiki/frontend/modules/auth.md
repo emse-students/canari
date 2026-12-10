@@ -947,7 +947,7 @@ app's one request deadline (`requestDeadline.ts`) and the connectivity reading. 
 `pin_attempts_throttled`, classified at the throw (`pinThrottle.ts`), its `Retry-After` shown as the
 minute to retry at, rounded up, never a countdown (row 12). The password sign-in link reads "Se
 connecter avec un mot de passe", not "Connexion externe (service-account)" (row 25). Row 19 (salt
-rotation between two devices) is [an entry](../../backlog.d/p2-pin-salt-two-devices-what-the-code-does-and-does-not-show.md).
+rotation between two devices) is an entry.
 
 **The same audit: the gate's states (rows 15, 16, 18).** A first setup asks the PIN twice: "Confirmez
 votre PIN"; a second entry that differs is emptied and the confirmation asked again, and "Choisir un
@@ -1382,7 +1382,7 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
 #### The attempt fence (2026-12-02)
 
 The salt alone could not answer two questions a lost `pin-reset` answer raises
-([backlog](../../backlog.d/p2-pin-salt-two-devices-what-the-code-does-and-does-not-show.md)): is the
+(backlog): is the
 request still IN FLIGHT (it could land after the rollback and delete the PIN under the state just
 put back), and did a changed salt come from THIS attempt or from another device's reset? Each reset
 is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_attempt`, migration

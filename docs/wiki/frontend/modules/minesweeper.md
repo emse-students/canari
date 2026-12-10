@@ -132,7 +132,7 @@ target 0 stops before any swap), `MinesweeperModal.levels.svelte.test.ts` (a new
 a level pick redraws nothing and is stored; the mode locked after the first dig; each level generates with its
 own target; a ranked game asks for its challenge as before and generates with the ranked target whatever Libre
 last used). **Owed:** the phone
-reading ([reading](../../backlog.d/reading-owed-the-minesweeper-hint.md)), and the first-dig time of Expert on
+reading (reading), and the first-dig time of Expert on
 a phone, unchanged from ranked.
 
 ## The mode sheet (owner, 2026-11-26)
@@ -166,7 +166,7 @@ reaches the caller, the three ways out, the tutorial link), `MinesweeperModal.ch
 Libre on Debutant and the mode locked after the first dig, the sheet and a remembered pick, a ranked pick asks for
 its challenge), `MinesweeperModal.levels.svelte.test.ts`, `MinesweeperModal.hint.svelte.test.ts` (the pastille is
 locked while the challenge is awaited). **Owed:** the phone reading
-([reading](../../backlog.d/reading-owed-the-minesweeper-hint.md), items 7 and 13).
+(reading, items 7 and 13).
 
 ## The game mode modal (owner, 2026-11-27)
 
@@ -191,7 +191,7 @@ stats note says "mode Entraînement"; English: "Training"). The stored keys did 
 
 **It opens by itself at EVERY launch of a game** (owner, 2026-11-28: *"quand j'appuie sur Jouer, la modale qui propose classé ou non classé n'apparaît pas ?"*). The first version opened it only at the very first game on a device (no mode stored AND no minesweeper history, `isFirstMinesweeperGame()`), so any player with a level, a setting or a stat on the device pressed "Jouer" and landed on a board whose mode had been chosen for them: the modal was not broken, it was gated off by design, and the design was wrong for the people who press "Jouer". Now `/games/play` mounts `MinesweeperModal` with `askMode` (the route is the launch: the Games page's "Jouer", the tutorial's game link), so the modal is open on arrival, on the STORED mode (a returning player confirms with one tap on "Jouer"), and never while `modeLocked` or `board.minesPlaced`. The component's own default is `askMode = false`, so a mount that is not a launch (every other test, a future embed) does not ask. The three history helpers (`hasStoredMinesweeperMode`, `hasMinesweeperHistory`, `isFirstMinesweeperGame`) are DELETED with the gate they fed. **Dismissing it without a pick (Escape, scrim, cross, Back, "Jouer" on Apprentissage) STORES NOTHING**: the default or the stored mode just plays, and the pastille of the bottom bar opens the same modal again before the first dig (charter, principle 3: it is asked, it never counts or calls anyone back). Focus moves into the dialog on open and back on close (`focusTrap`), and both radiogroups are roving (one tab stop, arrows move and pick). "Jouer" writes exactly what the sheet's pick wrote (`canari.minesweeper.unranked`, and `canari.minesweeper.level` for a level); the draft inside the modal writes nothing until then. Ranked offers no hint, as before (`hintOffered`).
 
-**The Android Back key closes the modal and the game stays** (reading on the Mi 9T, 2026-11-27, [reading](../../backlog.d/reading-owed-the-minesweeper-hint.md) item 13: Back on the old sheet left `/games/play`). The modal takes a history entry through `historyOverlayStack` exactly as `shared/Modal` does, released when it goes; pinned in `MinesweeperModeModal.svelte.test.ts` and `MinesweeperModal.chrome.svelte.test.ts`.
+**The Android Back key closes the modal and the game stays** (reading on the Mi 9T, 2026-11-27, reading item 13: Back on the old sheet left `/games/play`). The modal takes a history entry through `historyOverlayStack` exactly as `shared/Modal` does, released when it goes; pinned in `MinesweeperModeModal.svelte.test.ts` and `MinesweeperModal.chrome.svelte.test.ts`.
 
 **Pinned:** `MinesweeperModeModal.svelte.test.ts` (the cards and their lines, the levels under Entraînement only, "Jouer"
 commits and nothing before, the ways out, Apprentissage turning "Jouer" into the tutorial link), `MinesweeperModal.chrome.svelte.test.ts` (opens by itself
@@ -266,7 +266,7 @@ invalid values logged and ignored, unknown ids dropped, a refusing storage survi
 `MinesweeperLessonRunner.svelte.test.ts` (the bubble and the mood, the lamp and its pulse, a mine, solved once and
 recorded, the solved panel with the grid locked, the marks kept and the focus announcement, Passer), `routes/games/tutorial/[id]/page.svelte.test.ts`, `LePic.svelte.test.ts` (poses,
 moods, no raw colour, the lamp's flame). **Owed:** the phone reading
-([reading](../../backlog.d/reading-owed-the-minesweeper-tutorial-path.md)).
+(reading).
 
 ### The solved state replaces the bubble and never the board (2026-12-01)
 
@@ -377,7 +377,7 @@ open cell. `lessonDone` also refuses a lucky flag beside the right ones: the poi
 chord in either mode, the automatic flags, the counter, a mine ends the lesson, solved ONCE, one outline per
 rectangle and its colour and badge), `routes/games/tutorial/page.svelte.test.ts` (the lessons chain to a closing
 screen that leads to a game, the hint cycle with its legend, restart, Back to `/games`).
-**Owed:** the phone reading ([reading](../../backlog.d/reading-owed-the-minesweeper-hint.md), items 11 and 12).
+**Owed:** the phone reading (reading, items 11 and 12).
 
 ## The pattern catalogue, the tutorial's annex (owner, 2026-11-26)
 
@@ -470,7 +470,7 @@ subject. This replaced a search for boards on which the counter never decides.
 **Pinned:** `lessons.test.ts` (the whole catalogue, with the tutorial: goals, highlights, the counter's role,
 the reduction labels, the list of reference names, the families kept together), `MinesweeperMiniGrid.svelte.test.ts`
 (an open grid, a reduction label), `routes/games/tutorial/page.svelte.test.ts` (the tabs, the tiles). **Owed:** the phone
-reading ([reading](../../backlog.d/reading-owed-the-minesweeper-tutorial-path.md)).
+reading (reading).
 
 ## The bulb: a hint in an unranked game (owner, 2026-11-25)
 
@@ -533,7 +533,7 @@ hints on a workstation): 0.03 ms on average, 1.6 ms at most; never "none". **Pin
 tier on a hand-drawn board, safe preferred, the wrong flag first, nothing on a 50/50, determinism, the board
 untouched, a real generator-2 board), `MinesweeperModal.hint.svelte.test.ts` (no bulb ranked, the cells and the
 counter lit, the highlight cleared by the next move). **Owed:** one reading on a phone
-([reading](../../backlog.d/reading-owed-the-minesweeper-hint.md)).
+(reading).
 
 ## Stats, paging, settings and the cell diff (2026-11-04)
 

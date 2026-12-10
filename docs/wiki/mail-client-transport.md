@@ -1820,10 +1820,10 @@ the mailbox is posted untracked the same way.
   missed).
 - **Seen on Partage**: the `item:{...}` query form, and its answer for the id of a DELETED mail
   (simply absent), on the Mi 9T on 2026-12-01 (items 1, 2 and 6 of the
-  [reading](backlog.d/reading-owed-mail-notice-goes-when-read-elsewhere.md)). The flood group and the
+  reading). The flood group and the
   iOS list are owed their own readings
-  ([flood](backlog.d/reading-owed-mail-flood-notice-goes-when-its-mails-are-read.md),
-  [iOS](backlog.d/reading-owed-ios-mail-notice-goes-when-read-elsewhere.md)).
+  (flood,
+  iOS).
 
 ### Battery measurement (owed)
 
@@ -2415,7 +2415,7 @@ bounds when every phone of a slot wakes at once. **What the school's server acce
 per account is not known** (no documented limit, and we never ask it by testing): parked in
 [open-questions](open-questions.md#what-does-the-schools-mail-server-accept-from-one-address-and-one-account-parked-2026-12-05),
 and read on the server's answers in the first days after the release (the
-[reading entry](backlog.d/reading-owed-iphone-periodic-mail-check.md)). A refusal it answers is
+reading entry). A refusal it answers is
 classified like any mail failure (`classifyMailFailure`) and logged by the check, never retried by it:
 the next wake is the next round.
 

@@ -1,13 +1,15 @@
 ## P3 - the console lines met during the web readings of 2026-12-04 that are neither expected nor necessary
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 _2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Met on dev, `1.8.7-alpha.1`, desktop Chrome, during the passing-computer, refresh-receipt, Notifications
-and back-link readings ([reading](reading-owed-a-passing-computer-sign-in-leaves-nothing.md)): four browser
+and back-link readings (reading): four browser
 sessions of two test accounts, every console line recorded over CDP and counted. Each line below is the
 visible end of something upstream (the rule: [CLAUDE.md](../../../CLAUDE.md), "NOISE IS NEVER
 ACCEPTABLE"). Three items of the first pass are closed and gone (the edge-injected CSP inline script was forgiven by owner decision 2026-12-07; it is the owner's and Cloudflare's side): the `Group not found` replay lines (fixed

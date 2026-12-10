@@ -1,6 +1,8 @@
 ## P2 - a device that accuses frames falsely walks the whole online membership at every cold start (#3762)
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
@@ -25,7 +27,7 @@ _2026-11-18 (lead, under the 1.7.0 scope cut's criteria): measured 0 false accus
 `no_peer_online` ([the fix](../protocols/history-reconciliation.md#the-fix-the-walk-advances-on-an-answer-built-2026-11-17)).
 That is right for a device that really lacks messages. A device that accuses frames it has
 already read (the TAB-3b shape:
-[the cold-start re-accusation](p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance.md))
+the cold-start re-accusation)
 has a complete store, so EVERY member agrees and the walk visits all of them.
 
 **The figures, from the code (review of #3762, 2026-11-17; not measured).** Per hard-killed cold
@@ -72,7 +74,7 @@ hard-killed cold starts on builds carrying #3762 without one false accusation. *
 not be measured on dev**: every build dev has served since `1.7.0-alpha.8` carries it, and the
 "before" column is the code's single election. **Verdict: not a `1.7.0` blocker** - the cost in the
 table above is real only when the TAB-3b accusation fires, which the bench no longer reproduces; the
-entry moves to `1.8.0` beside [its cause](p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance.md),
+entry moves to `1.8.0` beside its cause,
 and answer 1 (one write for the advance and its mark) remains the one that removes both. **What would
 reopen it:** one `frame never read here and unreadable for good` on a revived seat (the KILL rows assert
 it), after which option 2 needs a durable walk record keyed by group, the accused fingerprints and the
@@ -82,7 +84,7 @@ roster that answered, with its migration of the client store and an adversarial 
 would also stop the walk of a device that really is incomplete.
 1. **Remove the false evidence at its source.** Make the ratchet advance and its seen-mark one
    atomic write, so a frame read before a kill is never accused again
-   ([the TAB-3b entry](p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance.md)).
+   (the TAB-3b entry).
    With no false accusation, there is no false proof to walk on.
 2. **Make the end of a walk final for its roster and its evidence.** This copies the shape of
    WP-HOLD-NOTHING ([channel-encryption section 24](../protocols/channel-encryption.md#24-a-history-ask-answered-i-hold-nothing-is-final-for-its-roster-wp-hold-nothing-decided-2026-10-18)).

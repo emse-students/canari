@@ -2968,7 +2968,7 @@ phones sending throughout (no "Echec", no "Non confirme", each message once on t
 
 ### A salon is received in the order it was written: one lane per salon (2026-11-22)
 
-**The defect** ([backlog](../../backlog.d/p3-salon-texts-held-by-a-502-are-posted-out-of-order.md)).
+**The defect** (backlog).
 Read twice on the iPhone 12 (S5 on `1.7.0-alpha.12`, then `1.7.3-alpha.5`): dev's social-service
 stopped about 80 s while `T1`..`T8` were written in one salon, and the server stored
 `T1 T6 T7 T8 T2 T3 T4 T5` - live, and again after a terminate and relaunch, since that IS the
@@ -3222,7 +3222,7 @@ Follow-ups of #4154, from its review and the alpha.8 sittings.
   the only one that accuses. Kotlin and Rust say it at debug.
 
 Pinned by `pickCopyState.svelte.test.ts` and `useMessaging.mediaEnqueue.svelte.test.ts`; the native
-half by compiling, then [a reading](../../backlog.d/reading-the-picked-file-copy-progress-and-too-large.md).
+half by compiling, then a reading.
 
 ### A 2xx a captive portal answered is no answer (2026-10-25)
 
@@ -5394,7 +5394,7 @@ names a defect upstream, where it is said, rather than an ordinary path.
 [mls-desync-prevention section 11](../../protocols/mls-desync-prevention.md#11-client---a-key-group-frame-is-kept-until-its-handler-succeeds-2026-11-25)), the Tauri resume's
 live-ahead persist and `changeDeviceKey` (closed 2026-12-02, [the re-seal and the resume
 write](#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02); their phone readings are owed
-in [the tauri resume entry](../../backlog.d/p2-rows-before-ratchet-tauri-resume-live-ahead-persist.md)
+in the tauri resume entry
 and [the device-key entry](../../backlog.d/p2-rows-before-ratchet-change-device-key.md)) and the history
 catch-up decrypt sessions (closed 2026-12-06, [the walk decrypting in
 place](#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06)).
@@ -8948,7 +8948,7 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 `first_names_ride_beside_their_names_and_the_book_reads_them` and
 `a_changed_name_without_a_first_name_drops_the_stale_one` (`display_names.rs`). Nothing here runs
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
-[the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
+the reading.
 
 #### A stale member name stored by an older build (2026-12-08)
 
@@ -9423,7 +9423,7 @@ Tests: `selfConversation.test.ts`, `mlsDeliveryApi.selfKind.test.ts`, `sqliteCon
 `tabCommitDelegation.test.ts`. **Owed: a reading on both phones** - open "Mes notes" on one device,
 write, add a photo and a voice note, then read them on the account's second device; and an account
 holding a profile notepad sees it arrive in "Mes notes" once
-([the reading](../../backlog.d/reading-owed-mes-notes-on-both-phones-and-the-notepad-move.md)).
+(the reading).
 
 ### The jump outline follows the bubble (2026-11-26)
 

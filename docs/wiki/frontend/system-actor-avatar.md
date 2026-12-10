@@ -38,4 +38,4 @@ push reads the explicit decision), server `system-actor.spec.ts` (`pushIconOf`, 
 the writers).
 
 **Owed**: a reading on the bench phones and the web, listed in the
-[backlog entry](../backlog.d/p2-system-actor-picture-owed-its-reading.md).
+backlog entry.

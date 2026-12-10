@@ -15,7 +15,7 @@ or short video, the time left on reels): **the owner's answers of 2026-11-09 bel
 CanaReel rule was decided apart the same day (every vertical video of 90 s or less is a CanaReel, kept
 one year, existing ones too) and is built on its own branch, not here; a replay keeps its own 3 days.
 
-The owner's request of 2026-11-07 ([backlog entry](backlog.d/live-replays-kept-three-days-as-canareels.md)):
+The owner's request of 2026-11-07 (backlog entry):
 a finished live is kept and watchable for **3 days**, then deleted; it appears **as a CanaReel in
 the feeds and the CanaReels tab**, to **the audience that could see the live**; it is downloadable
 **like a reel**; **the chat is not replayed**; a live **cut by moderation or ended by an erasure
@@ -311,7 +311,7 @@ dropped but a constraint and an index re-created in the same file, no row is rew
 | --- | --- | --- |
 | **WP-R1** | the two migrations; `live_replays_mode` read like `lives_mode` (`GET /api/version` `liveReplays.mode`, `/admin/platform`); `keepsReplay` written at the start (on an ended row, since WP-R6, the final verdict written by every end); the `[LIVE]` end line carries the live's duration and stored bytes | built (this page's pull request) |
 | **WP-R2** | the time-bounded trim; the replay creation (idempotent), the chat deleted at it; the purge waiting for the post; a cut or erasure ending the replay; `GET /api/lives/:id/replay`; `withReplays`; the read clause and the worker on `expiresAt`; reposts and republications refused; the removed-viewer term; the total cap and its signal | built, inert while the switch is off ([as built](#wp-r2-as-built)) |
-| **WP-R3** | the live segments on a volume of their own, `live_segments`, outside `backup-objects.sh` (D2); `MIGRATION.md`; **a dev pass before production**; must ship before the switch is flipped | built, shipped from the `v1.6.9` stable on; the switch went on 2026-11-19; **its dev and production readings (1-5 below, and reading 7) are NOT recorded and are owed** ([backlog](backlog.d/live-replays-kept-three-days-as-canareels.md)) |
+| **WP-R3** | the live segments on a volume of their own, `live_segments`, outside `backup-objects.sh` (D2); `MIGRATION.md`; **a dev pass before production**; must ship before the switch is flipped | built, shipped from the `v1.6.9` stable on; the switch went on 2026-11-19; **its dev and production readings (1-5 below, and reading 7) are NOT recorded and are owed** (backlog) |
 | **WP-R4** | the replay mode of `livePlayer`, the replay page and feed card (cover, "Rediffusion", duration, time left - D3), the end screen, the pre-live sheet; the first-live rules raised to version 3 moved to WP-R6 ([why](#wp-r4-and-wp-r5-as-built)) | client, built ([as built](#wp-r4-and-wp-r5-as-built)) |
 | **WP-R5** | the segment-by-segment save, a new part on an init change, the size first | client, built ([as built](#wp-r4-and-wp-r5-as-built)) |
 | **WP-R6** | the texts (below) and `LIVE_RULES_VERSION` 3; the switch went `on` on both estates first, by the owner's decision | built ([as built](#wp-r6-as-built-the-texts)); the readings owed |
@@ -437,7 +437,7 @@ filesystem), so section 1's figures are unchanged. A restored host starts with n
 replay (`MIGRATION.md` section 6): the replay posts that come back with the database play nothing
 (every segment fetch 404s) until their `expiresAt` drops them, 3 days at most.
 
-**Owed on dev** (written as owed before any production release; WP-R3 shipped from `v1.6.9` on and the switch went on 2026-11-19 with none of them recorded, so they are owed now, [backlog](backlog.d/live-replays-kept-three-days-as-canareels.md)):
+**Owed on dev** (written as owed before any production release; WP-R3 shipped from `v1.6.9` on and the switch went on 2026-11-19 with none of them recorded, so they are owed now, backlog):
 
 1. a live from a phone on dev: its segments under the dev estate's `live_segments` volume and NONE
    under `live/` in Garage (`garage` CLI or an S3 listing), the viewer plays, the poster shows;
@@ -464,7 +464,7 @@ replay (`MIGRATION.md` section 6): the replay posts that come back with the data
 Sitting [S11](device-verification.md#the-phone-readings-of-2026-11-19-s11-171-alpha3-live-replays-on-dev), 2026-11-19, dev only, `1.7.1-alpha.3`. A reading still owed says what closes it.
 
 1. **Bytes per hour by platform**: **read.** A 10-minute live: the Mi 9T 0.50 GB/h (a still, dark scene), the iPhone 12 0.87 GB/h, both under the 1.39 and 1.04 GB/h of the forecast above.
-2. **A replay plays end to end** on both phones, across a background pause and a camera flip, and seeks: **FAILED**, the player stalls for good at the first flip or pause ([entry](backlog.d/replay-seek-decoupled-from-loading.md)). A continuous replay plays and seeks (Mi). **Owed again** once the entry ships: a flip-and-pause replay through both boundaries on both phones, and the iPhone on a continuous one. **S13 (2026-11-20, `1.7.1-alpha.5`, desktop Chrome only):** four replays played from 0 to their end, each fired `ended`; seeks landed in their target's segment; a 53.3 s hole of a Mi 9T live was crossed by play alone with the segment after it downloaded once ([S13](device-verification.md#the-readings-of-2026-11-20-s13-171-alpha5-replays-sound-under-15-fps-messages-and-the-iphone)). **S14 (2026-11-20, `1.7.1-alpha.6`):** the Mi 9T played a four-flip live to its end across four crossed holes, and the iPhone played it to its wrap ([S14](device-verification.md#the-readings-of-2026-11-20-s14-171-alpha6-replays-on-both-phones-messages-on-the-mi-9t-the-reactions-at-two-widths)); the last segment was downloaded once on the web and on the Mi (the fix below), the iPhone's count being unreadable from its log. One defect found by S13: [the last segment re-downloaded at every `timeupdate`](#a-segment-is-held-when-the-buffer-holds-its-whole-measured-extent-s13-2026-11-20).
+2. **A replay plays end to end** on both phones, across a background pause and a camera flip, and seeks: **FAILED**, the player stalls for good at the first flip or pause (entry). A continuous replay plays and seeks (Mi). **Owed again** once the entry ships: a flip-and-pause replay through both boundaries on both phones, and the iPhone on a continuous one. **S13 (2026-11-20, `1.7.1-alpha.5`, desktop Chrome only):** four replays played from 0 to their end, each fired `ended`; seeks landed in their target's segment; a 53.3 s hole of a Mi 9T live was crossed by play alone with the segment after it downloaded once ([S13](device-verification.md#the-readings-of-2026-11-20-s13-171-alpha5-replays-sound-under-15-fps-messages-and-the-iphone)). **S14 (2026-11-20, `1.7.1-alpha.6`):** the Mi 9T played a four-flip live to its end across four crossed holes, and the iPhone played it to its wrap ([S14](device-verification.md#the-readings-of-2026-11-20-s14-171-alpha6-replays-on-both-phones-messages-on-the-mi-9t-the-reactions-at-two-widths)); the last segment was downloaded once on the web and on the Mi (the fix below), the iPhone's count being unreadable from its log. One defect found by S13: [the last segment re-downloaded at every `timeupdate`](#a-segment-is-held-when-the-buffer-holds-its-whole-measured-extent-s13-2026-11-20).
 3. **A saved replay plays** in the Android Gallery and in Photos, across a gap and as parts: **read.** Three parts on each phone, played in both; the Gallery's indexed length is wrong (filed in the entry above).
 4. **Expiry on dev**: **read.** `expiresAt` set into the past by SQL; the 18:23:00 worker deleted the post (`[REEL_GC] due=2 deleted=2`) and the 18:23:30 sweep deleted its segment objects (`[LIVE_GC] ... deleted (38 segment object(s))`), the volume listing then holding only the live replay.
 5. **A staff deletion** removes the replay and records NO strike (D7); a cut of the live records one: **read.**
@@ -533,7 +533,7 @@ back into buffered media (which writes nothing itself) was simply overwritten.
 Pinned in `replayPlayer.test.ts` with deferred fetches (late answer, rapid repeated seeks, seek back
 into buffered media, abort of the stale download). **Owed:** a reading on a desktop browser and on
 both bench phones on dev (dragging the bar repeatedly while loading), listed in
-[the backlog entry](backlog.d/replay-seek-decoupled-from-loading.md).
+the backlog entry.
 
 ### Holes in the replay timeline: crossed by construction (S11, 2026-11-19)
 

@@ -9,8 +9,8 @@ durability, is what the media decision answers to.
    severity, and 16 P2 entries about message reliability (MLS, sync, history, admission, conversation
    state), including the three agents were about to work on
    ([the media gap](../backlog.d/p2-media-service-and-call-service-have-a-gap-on-each-release.md),
-   [the cold-start ratchet re-accusation](../backlog.d/p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance.md),
-   [the snapshot version](../backlog.d/reading-owed-the-mls-snapshot-guard-compares-versions-only-within-one-document.md)).
+   the cold-start ratchet re-accusation,
+   the snapshot version).
    The other P2 split between `1.9.1` and `1.9.2` (reliability and the oldest first, balanced counting
    what each already held); every P3 of `1.9.0` goes to `1.10.0`. Each moved entry carries a dated line
    under its `target:`. The log is in [the roadmap](../roadmap.md#log-of-replannings-and-milestones).

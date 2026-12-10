@@ -1803,7 +1803,7 @@ black inside a column rather than the blurred backdrop, and that is a design dec
 ## Decided by the owner, 2026-11-09/10
 
 Every vertical video of 90 s or less that is posted is a CanaReel, and a CanaReel lives 1 year.
-Live replays follow the same shape ([live replays](../../backlog.d/live-replays-kept-three-days-as-canareels.md)).
+Live replays follow the same shape (live replays).
 
 ## A tap hides the overlay, and the playback bar is fixed to the real total (owner, 2026-11-18)
 
