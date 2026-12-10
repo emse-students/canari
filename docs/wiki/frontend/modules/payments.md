@@ -1388,6 +1388,28 @@ same day, two Businesses were created through the onboarding in production; neit
   reverts it (above). The Tresorier and Vendeur roles, changing and removing a cashier: lot 3
   ([above](#the-cashiers-enrolment-lot-3)).
 
+## A shop manager edits a product's name, description and price; past purchases keep their price (owner, 2026-12-10)
+
+The Boutique screen's per-product settings panel (`EditBoutiqueTab`) now edits the NAME, the
+DESCRIPTION and the base PRICE in the same form and the same save as the limits, through the
+existing `PATCH /associations/:id/products/:productId` (`MANAGE_PRODUCTS`); only the fields that
+changed are sent (`productIdentityEdits`). Rules kept: a pricing grid REPLACES the base price, so the
+price field is hidden while one is on and never sent; a pay-what-you-want product has no base price
+to edit; membership tiers are edited only in the Cotisations tab and `balance_topup` (Cercle) only by
+a platform admin - this tab lists neither, and the server still refuses the latter.
+
+**Past purchases are never rewritten** (verified in the code, not assumed). A checkout row freezes
+`amountCents` and `productName` when it is opened; settlement (`settlePaidCheckout`) writes the
+purchase record from the ROW, so an attempt opened at the old price and paid after the edit settles at
+the amount Lydia was asked for, under the name it had. Refunds, the purchases screen and the Excel
+export read the purchase record's own `amountCents`, never the product. A cash sale quotes the price at
+the time of the sale. Only the NEXT purchase pays the new price. Guarded by `products.service.spec.ts`
+(`settles a base-price edit made while the buyer is at Lydia at the amount REQUESTED`).
+
+**Audited.** `ProductsService.update` logs one `[AUDIT] [SHOP]` line per edit: the actor, and the names
+of the fields that really changed (a price as `amountCents(old->new)`), never the text of a
+description. Decision: [decisions](../../decisions/2026-12-10/a-product-is-editable-past-purchases-keep-their-price.md).
+
 ## A product checkout is a row, one per attempt (2026-10-21)
 
 **What broke (measured on dev, sandbox, 2026-10-21).** A boutique checkout sent Lydia the order_ref

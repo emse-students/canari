@@ -193,7 +193,10 @@ async function askOnce(chunk: string[]): Promise<void> {
       if (member) matched++;
       answers.set(a, member);
     }
-    Log.d('MAIL-FACE', `${chunk.length} sender(s) looked up, ${matched} member(s)`);
+    Log.d(
+      'MAIL-FACE',
+      `${chunk.length} sender(s) looked up, ${matched} member(s), ${chunk.length - matched} not`
+    );
   } catch (err) {
     Log.w('MAIL-FACE', `ERROR: ${chunk.length} sender(s) not looked up (${String(err)})`);
   } finally {
