@@ -29,7 +29,7 @@ export class AppLogSendError extends Error {
 }
 
 /** The status the server answered, as the failure a screen words. Pure. */
-export function failureForStatus(status: number): AppLogSendFailure {
+function failureForStatus(status: number): AppLogSendFailure {
   if (status === 413) return 'too_large';
   if (status === 429) return 'rate_limited';
   return 'refused';

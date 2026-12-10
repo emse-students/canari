@@ -18,7 +18,7 @@ import { appendLog } from './sessionLog';
 import { drainNativePushLog } from '$lib/mobile/nativePushLog';
 
 /** Which build this is, in the words a reader of the file needs - never the device model. */
-export function platformLabel(): string {
+function platformLabel(): string {
   const p = currentUpdatePlatform();
   if (p.android) return 'android-app';
   if (p.ios) return 'ios-app';

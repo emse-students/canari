@@ -133,6 +133,7 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/account/purchases': () => m.purchases_heading(),
   '/admin': () => m.admin_title(),
   '/admin/agenda': () => adminTitle(m.admin_pending_agenda_label()),
+  '/admin/app-logs': () => adminTitle(m.admin_app_logs_label()),
   '/admin/carte': () => adminTitle(m.carte_card_label()),
   '/admin/cercle': () => adminTitle(m.admin_cercle_label()),
   '/admin/read-access': () => adminTitle(m.readaccess_nav_label()),
