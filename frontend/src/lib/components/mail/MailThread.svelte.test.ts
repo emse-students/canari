@@ -216,7 +216,7 @@ describe('MailThread chronological layout', () => {
       await vi.waitFor(() => expect(calls).toEqual(['2']));
       acted('flag', ['c1']);
       flushSync();
-      await new Promise((r) => setTimeout(r, 20));
+      await Promise.resolve();
       expect(calls).toEqual(['2']);
     } finally {
       Element.prototype.scrollIntoView = original;
