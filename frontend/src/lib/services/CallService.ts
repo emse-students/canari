@@ -4,6 +4,7 @@ import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import type { EventTime } from '$lib/utils/chat/visibleNotices';
 import type { CallEndTime } from '$lib/utils/chat/callSystemMessages';
 import { setCallRecordOwner } from '$lib/utils/chat/callRecordOwner';
+import { untilOwnMembershipCommitSettled } from '$lib/utils/chat/ownMembershipCommit';
 import type { CallFocusState } from '$lib/mobile/androidCallService';
 import { resolveServiceUrl } from '$lib/utils/apiUrl';
 import type { IMlsService } from '$lib/mls-client';
@@ -1630,6 +1631,12 @@ export class CallService {
 
     try {
       this.callState.set('calling');
+      // NO CALL SIGNAL IS SEALED BEHIND THIS CLIENT'S OWN MEMBERSHIP COMMIT: an invitation of this
+      // client still being built would seal the invite at the old epoch, where its invitee is not a
+      // member and never receives it. Waits for the invitation's end (an event, no clock), BEFORE
+      // the initiate so the server's ring reads the new roster too (`ownMembershipCommit.ts`).
+      await untilOwnMembershipCommitSettled(groupId);
+      this.assertSetupLive(seq, 'after the own membership commit');
       // Get server-issued room ID and access token before connecting.
       const { roomId, roomToken, ringTimeoutMs } = await this.fetchInitiateCall(groupId, video);
       this.assertSetupLive(seq, 'after the initiate');
