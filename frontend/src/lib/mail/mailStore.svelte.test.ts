@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeZimbra, zimbraBody, zimbraFault } from '../../test/mailFakes';
 import { MailApi } from './mailApi';
 import { MailError } from './mailErrors';
+import { toggleUndoSteps } from './mailToggleUndo';
 import { MailSession } from './mailSession';
 import {
   ARCHIVE_FOLDER_NAME,
@@ -40,7 +41,7 @@ function setup(options: { archiveExists?: boolean } = {}) {
   const gone: string[] = [];
   const failing = { search: false };
   /** The messages each conversation holds and the folder each is in (GetConvRequest). */
-  const messages: Record<string, { id: string; l: string }[]> = {
+  const messages: Record<string, { id: string; l: string; f?: string }[]> = {
     c1: [
       { id: 'm1', l: '3' },
       { id: 'm2', l: '2' },
@@ -1069,5 +1070,138 @@ describe('MailStore - select the whole folder', () => {
     expect(outcome.failed).toEqual([]);
     expect(zimbra.soapNames.filter((n) => n === 'CreateFolderRequest')).toHaveLength(1);
     expect(zimbra.soapNames.filter((n) => n === 'ConvActionRequest')).toHaveLength(3);
+  });
+});
+
+/**
+ * EVERY SWIPE IS UNDOABLE (owner, 2026-12-10): for each action a row swipe can be set to, the swipe
+ * as \`MailScreen\` runs it, then the undo it offers, puts the previous state back. The sequence below
+ * is the screen's own (\`messagesToMove\` / \`messageStates\` before, \`act\`, then \`undoMove\` /
+ * \`undoToggle\`).
+ */
+describe('the undo of each swipe action', () => {
+  /** The message-level actions the server received, in order. */
+  const msgActions = (zimbra: ReturnType<typeof setup>['zimbra']) =>
+    zimbra.requests
+      .filter((r) => r.soap?.name === 'MsgActionRequest')
+      .map((r) => r.soap!.element.action);
+
+  it('archive: the undo moves the message back to the folder it was listed in', async () => {
+    const { session, store, zimbra } = setup({ archiveExists: true });
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    const moved = await store.messagesToMove(['c1'], undefined, '412');
+    expect(await store.archive(['c1'])).toBe('applied');
+    await store.undoMove(moved!);
+    expect(msgActions(zimbra)).toEqual([{ op: 'move', id: 'm2', l: '2' }]);
+  });
+
+  it('unarchive: from the archive folder to the inbox, and the undo returns to the archive', async () => {
+    const { session, store, zimbra, messages } = setup({ archiveExists: true });
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('412');
+    messages.c1 = [{ id: 'm1', l: '412' }];
+    const moved = await store.messagesToMove(['c1'], undefined, '2');
+    await store.act('move', ['c1'], '2');
+    await store.undoMove(moved!);
+    expect(msgActions(zimbra)).toEqual([{ op: 'move', id: 'm1', l: '412' }]);
+  });
+
+  it('restore: from the Trash to the inbox, and the undo puts it back in the Trash', async () => {
+    const { session, store, zimbra, messages } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('3');
+    messages.c1 = [{ id: 'm1', l: '3' }];
+    const moved = await store.messagesToMove(['c1'], undefined, '2');
+    await store.act('move', ['c1'], '2');
+    await store.undoMove(moved!);
+    expect(msgActions(zimbra)).toEqual([{ op: 'move', id: 'm1', l: '3' }]);
+  });
+
+  it('delete (to the Trash) and move: the undo returns to the exact previous folder', async () => {
+    const { session, store, zimbra, messages } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('300');
+    messages.c1 = [{ id: 'm1', l: '300' }];
+    const moved = await store.messagesToMove(['c1'], undefined, '3');
+    await store.act('trash', ['c1']);
+    await store.undoMove(moved!);
+    expect(msgActions(zimbra)).toEqual([{ op: 'move', id: 'm1', l: '300' }]);
+  });
+
+  it('a swipe in the Suivis view: each message returns to its OWN folder', async () => {
+    const { session, store, zimbra, messages } = setup({ archiveExists: true });
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    messages.c1 = [
+      { id: 'm1', l: '300' },
+      { id: 'm2', l: '2' },
+    ];
+    // listedRole null: no folder is listed.
+    const moved = await store.messagesToMove(['c1'], null, '412');
+    await store.act('move', ['c1'], '412');
+    await store.undoMove(moved!);
+    expect(msgActions(zimbra)).toEqual([
+      { op: 'move', id: 'm2', l: '2' },
+      { op: 'move', id: 'm1', l: '300' },
+    ]);
+  });
+
+  /** Runs a toggle as the screen does and its undo, answers the message-level undo requests. */
+  async function toggleThenUndo(
+    op: 'read' | 'unread' | 'flag' | 'unflag',
+    flags: { m1: string; m2: string }
+  ) {
+    const { session, store, zimbra, messages } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    await store.openFolder('2');
+    messages.c1 = [
+      { id: 'm1', l: '2', f: flags.m1 },
+      { id: 'm2', l: '2', f: flags.m2 },
+    ];
+    const before = await store.messageStates(['c1']);
+    await store.act(op, ['c1']);
+    const steps = toggleUndoSteps(op, ['c1'], before);
+    await store.undoToggle(steps);
+    return { steps, actions: msgActions(zimbra) };
+  }
+
+  it('mark read: the undo makes unread again exactly the messages that were unread', async () => {
+    const { actions } = await toggleThenUndo('read', { m1: 'u', m2: '' });
+    expect(actions).toEqual([{ op: '!read', id: 'm1' }]);
+  });
+
+  it('mark unread: the undo reads again the messages the toggle made unread', async () => {
+    const { actions } = await toggleThenUndo('unread', { m1: '', m2: '' });
+    expect(actions).toEqual([{ op: 'read', id: 'm2,m1' }]);
+  });
+
+  it('flag: the undo unflags the messages the toggle flagged, not the one already flagged', async () => {
+    const { actions } = await toggleThenUndo('flag', { m1: 'f', m2: '' });
+    expect(actions).toEqual([{ op: '!flag', id: 'm2' }]);
+  });
+
+  it('unflag: the undo flags again what was flagged', async () => {
+    const { actions } = await toggleThenUndo('unflag', { m1: 'f', m2: 'f' });
+    expect(actions).toEqual([{ op: 'flag', id: 'm2,m1' }]);
+  });
+
+  it('a toggle that changed nothing offers no undo', () => {
+    const none = [{ id: 'm1', flags: { unread: false } }] as never;
+    expect(toggleUndoSteps('read', ['c1'], none)).toEqual([]);
+  });
+
+  it('when the messages could not be read the undo is the conversation inverse', async () => {
+    expect(toggleUndoSteps('read', ['c1'], null)).toEqual([
+      { op: 'unread', ids: ['c1'], target: 'conversation' },
+    ]);
+    expect(toggleUndoSteps('flag', ['c1', 'c2'], null)).toEqual([
+      { op: 'unflag', ids: ['c1', 'c2'], target: 'conversation' },
+    ]);
   });
 });

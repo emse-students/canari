@@ -20,6 +20,7 @@ import { groupByOrigin, movedMessages, type MovedMessage } from './mailMovedMess
 import { rangeBetween } from './mailSelection';
 import { flattenFolders } from './zimbraParse';
 import type { ActionTarget } from './zimbraRequests';
+import type { ToggleUndoStep } from './mailToggleUndo';
 
 /**
  * THE MAIL SCREENS' STATE, IN MEMORY (docs/wiki/mail-client-transport.md#as-built---lot-2).
@@ -908,20 +909,57 @@ export class MailStore {
       return null;
     }
     const role = listedRole !== undefined ? listedRole : (this.currentFolder?.role ?? null);
+    const messages = await this.readMessages(conversationIds);
+    return messages === null
+      ? null
+      : movedMessages(messages, this.folders, role, destinationFolderId);
+  }
+
+  /** The messages of `conversationIds`, a few reads at a time; `null` when one could not be read. */
+  private async readMessages(conversationIds: readonly string[]): Promise<MessageSummary[] | null> {
     try {
       const lists: MessageSummary[][] = [];
       for (let i = 0; i < conversationIds.length; i += MESSAGE_READS_AT_ONCE) {
         const chunk = conversationIds.slice(i, i + MESSAGE_READS_AT_ONCE);
         lists.push(...(await Promise.all(chunk.map((id) => this.api.conversationMessages(id)))));
       }
-      return movedMessages(lists.flat(), this.folders, role, destinationFolderId);
+      return lists.flat();
     } catch (err) {
       Log.w(
         'MAIL-STORE',
-        `the messages of the move could not be read (${classifyMailFailure(err).kind})`
+        `the messages of an action could not be read (${classifyMailFailure(err).kind})`
       );
       return null;
     }
+  }
+
+  /**
+   * The messages of `conversationIds` as they stand BEFORE a read / flag toggle, so its undo can put
+   * back exactly what changed (`toggleUndoSteps`). `null` offline or when they could not be read.
+   */
+  async messageStates(conversationIds: readonly string[]): Promise<MessageSummary[] | null> {
+    Log.d('MAIL-STORE', `message states: ${conversationIds.length} conversations`);
+    if (this.offline) {
+      Log.d('MAIL-STORE', 'offline: the toggle is queued, its undo is the conversation inverse');
+      return null;
+    }
+    return this.readMessages(conversationIds);
+  }
+
+  /** "Annuler" after a toggle: runs each step through the same queue as the toggle itself. */
+  async undoToggle(steps: readonly ToggleUndoStep[]): Promise<'applied' | 'queued'> {
+    Log.d('MAIL-STORE', `undo a toggle: ${steps.length} step(s)`);
+    let outcome: 'applied' | 'queued' = 'applied';
+    for (const step of steps) {
+      if ((await this.act(step.op, step.ids, undefined, undefined, step.target)) === 'queued') {
+        outcome = 'queued';
+      }
+    }
+    // A message-level step names ids the list does not hold: the rows are read again from the server.
+    if (outcome === 'applied' && steps.some((step) => step.target === 'message')) {
+      await this.reloadListed();
+    }
+    return outcome;
   }
 
   /**
