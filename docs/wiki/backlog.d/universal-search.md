@@ -25,3 +25,10 @@ _2026-12-09: the chat list's search lists members with no conversation ([design]
 **Reading owed (2026-12-09, [the page before typing](../frontend/universal-search.md#the-page-before-anything-is-typed-owner-2026-12-09)):** on the web, the Mi 9T and the iPhone, with the keyboard open and a long result list - the header stays pinned under the status bar, the results scroll down to the keyboard; recent searches appear after a search, a cross deletes one, "Tout effacer" all, a tapped recent runs, a chip scopes the next search.
 
 _2026-12-10: read on `1.10.0-alpha.2` to `alpha.4` (Mi 9T, iPhone 12, web): the header magnifier, no search row in the feed, the Discussions search with members who have no DM and no gap under the field, the page's single background. Still owed: the sections not listed there (comments, rooms, the message jump, recent searches and chips on the iPhone, the filters)._
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Mi 9T (`adb install -r` the current build) and web seats W1 and W2 on dev; open the search from the header magnifier.
+2. Search a person, a conversation by name, a message word with and without its accent, a community, an association, a post with the person filter then the association filter, a comment (one on a post W2 cannot see must NOT show for W2), a room, an event, a form and a setting; tap one row per section.
+3. A message row opens its conversation AT that message, including one far above the last screen. Recents appear after a search, the cross deletes one, "Tout effacer" all, a chip scopes the next search; the header stays pinned with the keyboard up.
+4. Sign out, sign in as W2's account, search W1's message word: no hit. PASS: all of the above and no ERROR line in the in-app log.

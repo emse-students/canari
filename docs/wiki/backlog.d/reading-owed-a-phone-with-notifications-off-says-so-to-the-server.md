@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -60,3 +62,9 @@ mobile-browser-only members are one information line; the page reads the state t
 **2026-11-25, `1.8.1-alpha.2` (Mi 9T): rows 1 and 5 PASS again.** `on` -> `off` -> `on` by the permission, and `channel-off` with `messages=none` by the channel, each following the foreground return. **Still owed:** row 3 (the daily `[PUSH_COVERAGE]` line, read tomorrow; the one read predated the sitting) and row 4 (an old build, not made on the Mi).
 
 **2026-11-30, dev database, read-only: row 4 PASS.** `notificationState` is NULL for every key package of a build before `1.7.3` and `on` for the recent Mi 9T builds. **Still owed:** row 3, the daily `[PUSH_COVERAGE]` line (written at 11:28 UTC; the last one counted 0 `[PUSH_PERMISSION_OFF]` and its WARN named no `web-` device), read the day after a phone is left with the permission off.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Leave a bench phone with its notification permission off for one daily cycle (restore it afterwards), keeping its push row.
+2. Read dev's daily `[PUSH_COVERAGE]` line the day after (written about 11:28 UTC) through the log reader of the dev estate.
+3. PASS: the line counts the phone under `[PUSH_PERMISSION_OFF]` and its WARN names no `web-` device. Rows 1, 2, 4 and 5 are already read.

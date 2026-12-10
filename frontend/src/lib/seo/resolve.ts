@@ -260,6 +260,12 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
     return appPageSeo(path, profileSectionLabel(profileSection));
   }
 
+  // One person's full publication list (`/profile/<id>/posts`): named for what it holds, never for
+  // the id it carries, and never indexed (an app page).
+  if (/^\/profile\/[^/]+\/posts$/.test(path)) {
+    return appPageSeo(path, m.profile_posts_heading());
+  }
+
   const pageTitle = PAGE_TITLES[path];
   if (pageTitle) {
     return appPageSeo(path, pageTitle());

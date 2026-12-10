@@ -1030,6 +1030,14 @@ img[src^='/emoji/'] {
   animation: motionFadeIn var(--motion-base) var(--motion-ease-out);
 }
 
+/* EVERY MAIN TAB ARRIVES WITH THIS FADE (`$lib/navigation/tabFade.ts`; owner, 2026-12-10). Added to the
+   page wrapper by the layout on a tap or a link that changes tab, never on a swipe (which slides) and
+   never inside a tab. The bottom bar is outside the wrapper. Reduced motion: the global rule at the
+   end of this file. */
+.page-scroll-wrap.tab-fade-in {
+  animation: motionFadeIn var(--motion-base) var(--motion-ease-out);
+}
+
 /* One new item arriving in a list that is already on screen. */
 .motion-pop-in {
   animation: motionPopIn var(--motion-base) var(--motion-ease-out);

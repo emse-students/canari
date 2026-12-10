@@ -41,6 +41,11 @@ pub struct PresenceQuery {
 /// (`libs/contracts/presence-audience.cases.json`).
 pub const MAX_PRESENCE_USERS: usize = 1000;
 
+// The shared host's WAF refuses a JSON body of more than 1000 leaves before this service sees it
+// (docs/wiki/infrastructure/request-body-ceiling.md); the body is `{"users": [...]}`, one leaf per
+// id, so the bound above must never be raised past that ceiling.
+const _: () = assert!(MAX_PRESENCE_USERS <= 1000);
+
 /// The caller nginx identified - a non-empty `X-User-Id`, trimmed and lowercased (the spelling
 /// every Nest guard stores ids under) - or `None` for an anonymous caller.
 ///
