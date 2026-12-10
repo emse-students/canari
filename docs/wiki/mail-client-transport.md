@@ -1287,8 +1287,9 @@ server is told, and kept by the switch (`mailSession.test.ts`, `mailClient.svelt
 
 - **Links on a phone**: the path is `openExternal` on every platform now (no WebView default), but
   it has not been pressed on a device yet.
-- **A v1 LIMIT, decided (lead, 2026-11-27): the composer sends plain text.** A reply quotes the
-  original as `> ` lines; an HTML composer is not built in v1.
+- **The composer sends plain text unless the reader formats or picks a font** (lead, 2026-11-27, relaxed
+  2026-12-10): a reply quotes the original as `> ` lines, and an HTML half is built only for a formatted
+  body or a chosen typeface ([below](#markdown-and-typeface-in-the-composer-2026-12-10)).
 - **No reading on a phone yet**: the screens were seen only in the dev preview (headless Chrome).
 
 ## As built - lot 4
@@ -2527,3 +2528,41 @@ reaches the extension after a force-quit and is not throttled as background work
 cursor and the sealed copy in the App Group container, the Zimbra delta in the extension (Swift or the
 Rust FFI the extension already links), and the subscription column reused as it is. Planned in
 [the backlog entry](backlog.d/ios-new-mail-notifications-through-the-notification-filter.md).
+
+## Markdown and typeface in the composer (2026-12-10)
+
+Owner request (2026-12-08): format a mail like the markdown used elsewhere, and choose the font. Built
+on the composer of #4651 (a reply opens with an EMPTY field, the quote apart behind a pill, joined to
+the text on send): that design is untouched, this adds the formatting on top of it.
+
+- **Same dialect, same renderer.** The typed body is markdown rendered by the `marked` instance chat and
+  posts use (`markdownParser` in `utils/markdown/emphasisTolerance.ts`: GFM, `breaks`), after the same
+  emphasis tolerance. Mentions and hashtags (`preprocessPostMarkdown`) are NOT applied: they mean nothing
+  to a mail reader. No second parser.
+- **Sanitising.** The app had no HTML sanitiser (`marked` passes raw HTML through), so `mailMarkdown.ts`
+  rebuilds the output from an allowlist (p, br, strong, em, del, code, pre, lists, blockquote, headings,
+  table, hr, a): the DOM is walked and only those are written, each with its own INLINE style (mail
+  clients drop classes and `<style>`; raw colours are allowed there and only there). `a` keeps an
+  `isSafeMailLink` address only; images, scripts and every attribute are dropped; other tags are unwrapped
+  to their text.
+- **Two halves, decided in ONE place (`composeSent` in `mailCompose.ts`).** text/plain is the typed
+  source joined to the quote exactly as before (what Gmail's plain alternative does); the HTML half is
+  the rendering. **A mail with no formatting and no typeface stays plain text, `html: null`, quote or
+  not** - the rule of #4651 ("an HTML half built when the composer opened would no longer say what the
+  text says") holds, because the HTML half is built at send from what the field holds NOW. With an HTML
+  half, a reply's quote goes below it in Gmail's block (`div.gmail_quote`, a `blockquote.gmail_quote` with
+  the inline left bar of `mailSentHtml.ts`, so Gmail, Apple Mail and Outlook draw the same bar); a
+  forward's goes under its header with no bar. The quote is rebuilt from its own text, escaped, never
+  parsed as markdown, and never the server's HTML.
+- **Bar.** Bold, italic, list, link, quote and code are pure text edits (`mailFormatBar.ts`) applied to the
+  selection; a preview toggle shows the exact sent rendering.
+- **Typeface.** `mailFont.ts`: Default (no `font-family`), Canari (the `--font-body` stack plus Arial;
+  most mail clients do not load web fonts, and the composer says so), sans, serif, mono. No font file is
+  ever embedded. The stack is ONE `font-family` on the outer wrapper of the HTML half. The choice is
+  kept per account on the device (`ACCOUNT_KEY.mailComposeFont`) and erased with the mailbox (D8).
+- **From the unshipped quote-bar branch, deliberately NOT ported** (main's design wins): the quote held
+  as a structured `MailQuote` on the message (main keeps it as text, split by `splitQuote`); stripping every
+  `Re:`/`Fwd:`/`RE:`/`TR:` marker to write one (main keeps an already-marked subject as it is,
+  `mailCompose.test.ts`); RFC 3676 space-stuffing of the plain quote (`quoteLines` is unchanged); a quote
+  drawn in the composer with the bar (main's pill and `border-l-2` block); the body-growth code (main's
+  `ResizeObserver` fit already stops the clipping).

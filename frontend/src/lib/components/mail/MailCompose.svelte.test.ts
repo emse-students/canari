@@ -15,6 +15,11 @@ import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
 import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
 import MailCompose from './MailCompose.svelte';
 
+// Only the account id is read from the client: a factory with no original keeps the whole mail stack out of this suite.
+vi.mock('$lib/mail/mailClient.svelte', () => ({
+  currentMailClient: () => ({ userId: 'u1' }),
+}));
+
 const mounted: (() => void)[] = [];
 afterEach(() => {
   while (mounted.length) mounted.pop()!();
@@ -353,5 +358,89 @@ describe('MailCompose quoted original (owner, 2026-12-09)', () => {
     );
     await second.app.close();
     expect(second.api.saveDraft.mock.calls[0][0].text).toBe(`Brouillon\n\n${QUOTE}`);
+  });
+});
+
+describe('MailCompose formatting bar and typeface (owner, 2026-12-08)', () => {
+  const SEND = 'button[aria-label="Envoyer"], button[aria-label="Send"]';
+  const type = (target: HTMLElement, value: string) => {
+    const body = target.querySelector<HTMLTextAreaElement>('[data-mail-body]')!;
+    body.value = value;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    return body;
+  };
+  const withRecipient = (): OutgoingMessage => ({
+    ...emptyMessage(),
+    to: [{ address: 'a@b.fr', name: '' }],
+  });
+
+  it('the bar has the six buttons and a preview toggle', () => {
+    const { target } = render(emptyMessage());
+    const bar = target.querySelector('[data-mail-format-bar]')!;
+    expect(bar.getAttribute('role')).toBe('toolbar');
+    expect(bar.querySelectorAll('button[aria-label]').length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('bold wraps the selection in the field', async () => {
+    const { target } = render(emptyMessage());
+    const body = type(target, 'a word b');
+    body.setSelectionRange(2, 6);
+    target.querySelector<HTMLButtonElement>('[data-mail-format-bar] button')!.click();
+    flushSync();
+    await vi.waitFor(() => expect(body.value).toBe('a **word** b'));
+  });
+
+  it('the preview shows the sent rendering and the buttons stand down', () => {
+    const { target } = render(emptyMessage());
+    type(target, 'a **bold** move');
+    const buttons = target.querySelectorAll<HTMLButtonElement>('[data-mail-format-bar] button');
+    target.querySelector<HTMLButtonElement>('[data-mail-format-bar] [aria-pressed]')!.click();
+    flushSync();
+    expect(target.querySelector('[data-mail-body]')).toBeNull();
+    expect(target.querySelector('[data-mail-preview] strong')!.textContent).toBe('bold');
+    expect(buttons[0].disabled).toBe(true);
+  });
+
+  it('a send carries the markdown rendering in the html half and the source in the text half', async () => {
+    const { target, api } = render(withRecipient());
+    type(target, 'so **yes**');
+    target.querySelector<HTMLElement>(SEND)!.click();
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    const sent = api.send.mock.calls[0][0];
+    expect(sent.text).toBe('so **yes**');
+    expect(sent.html).toContain('<strong>yes</strong>');
+  });
+
+  it('a plain mail stays plain text with no html half (the reply design of #4651 is kept)', async () => {
+    const { target, api } = render(prefilledReply());
+    type(target, 'Merci !');
+    target.querySelector<HTMLElement>(SEND)!.click();
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    expect(api.send.mock.calls[0][0].html).toBeNull();
+  });
+
+  it('a formatted reply carries its quote in a Gmail block, beside the typed html', async () => {
+    const { target, api } = render(prefilledReply());
+    type(target, 'so **yes**');
+    target.querySelector<HTMLElement>(SEND)!.click();
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    const sent = api.send.mock.calls[0][0];
+    expect(sent.html).toContain('<strong>yes</strong>');
+    expect(sent.html).toContain('<blockquote class="gmail_quote"');
+    expect(sent.html).toContain('Le gala est samedi.');
+    expect(sent.text).toBe('so **yes**\n\nLe 9 décembre, BDE a écrit :\n> Le gala est samedi.');
+  });
+
+  it("the account's kept typeface is applied to the sent html, on the wrapper only", async () => {
+    localStorage.setItem('canari_mail_compose_font:v1:u1', 'serif');
+    const { target, api } = render(withRecipient());
+    type(target, 'plain words');
+    target.querySelector<HTMLElement>(SEND)!.click();
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    const html = api.send.mock.calls[0][0].html!;
+    expect(html.startsWith('<div style="font-family:Georgia')).toBe(true);
+    expect(html.split('font-family').length - 1).toBe(1);
+    localStorage.clear();
   });
 });

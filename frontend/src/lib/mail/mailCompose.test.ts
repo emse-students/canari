@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { setLocale } from '$lib/paraglide/runtime';
 import {
   composeDirty,
+  composeSent,
   emptyMessage,
   escapeHtml,
   formatAddress,
@@ -316,5 +317,53 @@ describe('the quote apart from the field', () => {
       head: 'H1\nH2',
       body: '> raw',
     });
+  });
+});
+
+describe('composeSent: the html half exists only when something asks for it', () => {
+  const QUOTE = 'Le 9 décembre, BDE a écrit :\n> Le gala est samedi.\n>> avant';
+
+  it('plain text with no typeface stays text only, quote or not', () => {
+    expect(composeSent('Merci', '', undefined, 'default')).toEqual({ text: 'Merci', html: null });
+    expect(composeSent('Merci', QUOTE, 'reply', undefined)).toEqual({
+      text: `Merci\n\n${QUOTE}`,
+      html: null,
+    });
+  });
+
+  it('markdown keeps its source as the text half and renders the html half', () => {
+    const sent = composeSent('so **yes**', '', undefined, 'default');
+    expect(sent.text).toBe('so **yes**');
+    expect(sent.html).toContain('<strong>yes</strong>');
+  });
+
+  it('a reply quote is a Gmail block with the left bar, escaped, chevrons removed', () => {
+    const sent = composeSent('**ok** <b>x</b>', `${QUOTE} <i>`, 'reply', 'default');
+    expect(sent.html).toContain('<div class="gmail_quote">');
+    expect(sent.html).toContain('<blockquote class="gmail_quote" style="margin:0 0 0 .8ex;');
+    expect(sent.html).toContain('Le 9 décembre, BDE a écrit :');
+    expect(sent.html).toContain('Le gala est samedi.');
+    expect(sent.html).toContain('&lt;i&gt;');
+    expect(sent.html).not.toContain('<i>');
+    expect(sent.html).not.toContain('&lt;b&gt;x&lt;/b&gt;</strong>');
+    expect(sent.text).toBe(`**ok** <b>x</b>\n\n${QUOTE} <i>`);
+  });
+
+  it('a forward quote has its header and body, and no bar', () => {
+    const sent = composeSent(
+      '**fyi**',
+      '---- Transféré ----\nDe : a\n\nCorps',
+      'forward',
+      'default'
+    );
+    expect(sent.html).toContain('Corps');
+    expect(sent.html).toContain('De : a');
+    expect(sent.html).not.toContain('<blockquote');
+  });
+
+  it('a typeface alone builds the html half, on the outer wrapper only', () => {
+    const sent = composeSent('plain', QUOTE, 'reply', 'mono');
+    expect(sent.html!.startsWith('<div style="font-family:')).toBe(true);
+    expect(sent.html!.split('font-family').length - 1).toBe(1);
   });
 });
