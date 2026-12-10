@@ -26,14 +26,22 @@ export interface CallKeyEpochWatch {
   whenFrameApplied: (signal: AbortSignal) => Promise<void>;
   /** Derives the keys at the current epoch and hands them to the worker (`CallService.rollGroupKeys`). */
   roll: () => Promise<void>;
+  /**
+   * Said once per FAILED roll, with its error: the call keeps sealing under keys the new epoch does
+   * not authorise until a roll succeeds, so the owner withdraws the send key and says so loudly
+   * (`CallService.holdSending`). The loop itself goes on: the next wake retries.
+   */
+  onRollFailed: (e: unknown) => void;
   /** Ends the loop: the call is over. */
   signal: AbortSignal;
 }
 
 /**
- * Runs until `signal` aborts (the returned promise then resolves) or `roll` / the waiter throws (it
- * then rejects, and the caller says so at ERROR: a rollover that failed leaves the call on keys of
- * an old epoch, which must never be silent). One rollover per epoch moved.
+ * Runs until `signal` aborts (the returned promise then resolves) or the waiter throws (it then
+ * rejects: the group's own event source is gone). A FAILED roll never ends the loop - it is handed
+ * to `onRollFailed` and the next wake tries again, the epoch still differing from the held one -
+ * because a loop that stopped would leave the call sealing for good under the keys of an epoch the
+ * group has left. One rollover per epoch moved.
  */
 export async function watchCallKeyEpoch(watch: CallKeyEpochWatch): Promise<void> {
   while (!watch.signal.aborted) {
@@ -41,7 +49,12 @@ export async function watchCallKeyEpoch(watch: CallKeyEpochWatch): Promise<void>
     const applied = watch.whenFrameApplied(watch.signal);
     // Settled by the loop's own turn below; an abort during a roll must not leave it unhandled.
     applied.catch(() => undefined);
-    if (watch.epochNow() !== watch.heldEpoch()) await watch.roll();
+    try {
+      if (watch.epochNow() !== watch.heldEpoch()) await watch.roll();
+    } catch (e) {
+      if (watch.signal.aborted) return;
+      watch.onRollFailed(e);
+    }
     try {
       await applied;
     } catch (e) {
@@ -49,4 +62,44 @@ export async function watchCallKeyEpoch(watch: CallKeyEpochWatch): Promise<void>
       throw e;
     }
   }
+}
+
+/** The group's own wake sources, narrowed for {@link whenGroupMayHaveMoved}. */
+export interface GroupMoveSources {
+  /** `IMlsService.whenGroupFrameApplied`: the next frame applied or commit settled. */
+  frameApplied: (signal: AbortSignal) => Promise<void>;
+  /** `IMlsService.groupDrainedNow`: a drained group has no pull to wait for. */
+  drainedNow: () => boolean;
+  /** `IMlsService.whenGroupDrained`: a pull ending (a frame of it landing, or its listing). */
+  whenDrained: (signal: AbortSignal) => Promise<void>;
+  /** `whenNextCatchUp`: the session catch-up ending, which can apply commits of every group. */
+  catchUp: (signal: AbortSignal) => Promise<void>;
+  /** Whether a rejection says the session itself ended (never a wake). */
+  sessionEnded: (e: unknown) => boolean;
+}
+
+/**
+ * Resolves at the first event after which the group's epoch can have moved: a frame applied or a
+ * commit settled, a pull of the group ending, or a session catch-up ending - the same three events
+ * `callGroupCurrent.ts` races to know the group is current, so a commit applied by a catch-up or a
+ * drain (not through the frame path) wakes the watch too. Every waiter of the round is removed when
+ * one fires or `signal` aborts. A drained group arms no pull waiter (it would resolve at once, for
+ * ever). A pull that ends INCOMPLETE is a wake like a complete one; the session ending rejects.
+ */
+export function whenGroupMayHaveMoved(src: GroupMoveSources, signal: AbortSignal): Promise<void> {
+  const round = new AbortController();
+  const onOuter = () => round.abort(signal.reason);
+  signal.addEventListener('abort', onOuter, { once: true });
+  const pull = src.drainedNow()
+    ? new Promise<void>(() => {})
+    : src.whenDrained(round.signal).catch((e: unknown) => {
+        if (round.signal.aborted || src.sessionEnded(e)) throw e;
+      });
+  const next = Promise.race([src.frameApplied(round.signal), pull, src.catchUp(round.signal)]);
+  const done = () => {
+    signal.removeEventListener('abort', onOuter);
+    if (!round.signal.aborted) round.abort(new Error('the wake moved on'));
+  };
+  next.then(done, done);
+  return next;
 }

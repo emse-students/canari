@@ -4914,17 +4914,32 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   rolls when they differ: exactly one rollover per epoch moved, none for a plain message. Derivation
   (`deriveGroupCallKeysAt`, `deriveSenderKeyAt`) reads the epoch before and after its exports and
   derives again only if a commit was observed between, so the keys of one set are of one epoch.
+  **The epoch is PROVED, not inferred** (2026-12-10, review of #4741): `exportSecretAtEpoch` returns
+  `{secret, epoch}` from ONE group state (one WASM call, one Tauri command under one manager lock),
+  the key id derives from THAT epoch, and a set is retried only when its exports OBSERVABLY disagree.
+  The roster is read before and after the derivation (`deriveGroupCallKeysForRoster`) and the set is
+  derived again if it changed.
+- **A failed roll never leaves sealing under a stale key.** The watch keeps looping; a failed roll is
+  reported (`onRollFailed`), `CallService.holdSending` posts `holdSend` (the worker drops its send
+  key and every outgoing frame, receive keys kept), logs at ERROR, toasts once and rejects the legs
+  waiting on `rollWaits`. The next wake retries, and a roll that lands resumes sending. A roll and
+  its answer carry a `rollId`, so a `keyError` of another command is never read as this roll's.
+- **Wake sources** (`whenGroupMayHaveMoved`): a frame applied, a drain (skipped when already
+  drained) and a catch-up pass, the same things `callGroupCurrent.ts` races.
 - **The switch is one worker command**, `rollGroupKeys {keyId, send, receive[]}`, applied in post
   order: the sender seals under the new key from that command on (its key and id are read together
   before the first await, so a frame never mixes generations). The whole set is imported before any is
   applied, all or nothing; a roll to the key id already current is refused with `keyError`.
 - **The overlap ends by an event.** Per sender the worker holds the current key and at most one
   previous. The FIRST frame of that sender opening under its current key retires the previous key
-  (`previousKeyRetired`); a straggler under the retired id is counted (`lateRetired`) and dropped.
+  (`previousKeyRetired`); a straggler under the retired id is counted (`lateRetired`) and dropped. A peer that never switched
+  (a second roll while its previous key was still held) is logged `peerNeverSwitched` and its
+  abandoned id is counted apart (`neverSwitched`), never as a late straggler.
   No timer. What it would mean if wrong: a sender that never switches keeps being heard under the
   previous key and nothing is lost; one whose first new frame is lost merely keeps the previous key
-  a frame longer. An unknown id is refused loudly (`unknownKeyId`, ids only, WARN) and feeds no
-  key-mismatch counter.
+  a frame longer. An unknown id is refused loudly (`unknownKeyId`, ids only, WARN); a peer whose
+  frames only ever carry unknown ids (never a known one) surfaces as `undecryptable` after the usual
+  threshold instead of being skipped forever.
 - **The one unavoidable window** is commit-delivery skew: a sender that already processed the commit
   seals under key E+1 before a receiver has, and the receiver refuses those frames as an unknown id
   until its own rollover installs the key (the same event that wakes it). It is bounded by the commit's
@@ -4935,11 +4950,12 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   (`addReceiveKey` is refused unless its key id equals the send key id).
 - **Forward secrecy.** A removed member is absent from the new set: the worker drops its keys at the
   roll, and no new frame is sealed under a key it holds.
-- **Compatibility.** The IV prefix needs no layout change, but a pre-change group client and a
-  post-change one disagree on keys across an epoch move and refuse each other's random-prefix IVs.
-  Group calls are OFF in production (`group_calls_mode` = `off`) and only dev/alpha builds carry the
-  group client, so no shim exists; `minClientVersion` must cover this change BEFORE the mode opens
-  ([legacy-compatibility](../../legacy-compatibility.md)).
+- **Compatibility: v1.10.0 and alpha.2 builds are REFUSED, not shimmed.** They seal with a random
+  12-byte IV and one fixed key, so they cannot share a call with this wire. The client's
+  `GROUP_CALL_VERSION` is now 2 (mesh with epoch-keyed media) and the server's
+  `GROUP_CALL_MESH_VERSION` is 2: a version-1 build is refused a room token and is never rung
+  (`GROUP_CALL_CLIENT_TOO_OLD`). The SFU version moved from 2 to 3 to keep the scale ordered
+  (0 none, 2 mesh, 3 SFU; 1 retired). Group calls stay OFF in production (`group_calls_mode`).
 - **Pinned by** `encryption.worker.test.ts` (roll switches the sender id, old and new ids open, unknown
   id refused, retire on first current frame, removed peer dropped, flipped id refused, rollover
   refusals), `callKeyRollover.test.ts` (exactly one roll per epoch move) and `callKeys.test.ts`.

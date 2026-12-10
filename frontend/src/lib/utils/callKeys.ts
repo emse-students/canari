@@ -61,6 +61,17 @@ export type ExportSecret = (
   length: number
 ) => Promise<Uint8Array>;
 
+/**
+ * `IMlsService.exportSecretAtEpoch`, narrowed: the secret AND the epoch it was exported at, read
+ * from one group state. A call key's id comes from THIS epoch and from no separate read.
+ */
+export type ExportSecretAtEpoch = (
+  groupId: string,
+  label: string,
+  context: Uint8Array,
+  length: number
+) => Promise<{ secret: Uint8Array; epoch: number }>;
+
 /** The exporter context of the key `sender` encrypts with in the call `callId`: `<callId>|<role>`. */
 export function directionContext(callId: string, sender: CallRole): Uint8Array {
   return new TextEncoder().encode(`${callId}|${sender}`);
@@ -111,23 +122,46 @@ export function deriveSenderKey(
 }
 
 /**
- * `deriveSenderKey` with the epoch the export ran at, PROVED as in `deriveGroupCallKeysAt`: for a
- * participant keyed after the call's keys were derived, whose key must belong to the SAME epoch as
- * the keys the worker holds (the caller compares `epoch`, and derives again after a rollover).
+ * Runs `derive` over an exporter that reports the epoch of every export, and returns its result
+ * with the ONE epoch they all ran at. Each export names its own epoch (atomically with the bytes), so
+ * nothing is read beside it; when the exports disagree a commit landed between them, the result is
+ * discarded (`zero`) and derived again. Epochs only advance, so a retry follows an OBSERVED commit,
+ * never a delay.
+ */
+async function atOneEpoch<T>(
+  exportAt: ExportSecretAtEpoch,
+  derive: (exportSecret: ExportSecret) => Promise<T>,
+  zero: (value: T) => void
+): Promise<{ value: T; epoch: number }> {
+  for (;;) {
+    const epochs = new Set<number>();
+    const value = await derive(async (g, label, context, length) => {
+      const out = await exportAt(g, label, context, length);
+      epochs.add(out.epoch);
+      return out.secret;
+    });
+    if (epochs.size === 1) return { value, epoch: [...epochs][0] };
+    zero(value);
+  }
+}
+
+/**
+ * `deriveSenderKey` with the epoch the export ran at: for a participant keyed after the call's keys
+ * were derived, whose key must belong to the SAME epoch as the keys the worker holds (the caller
+ * compares `epoch`, and derives again after a rollover).
  */
 export async function deriveSenderKeyAt(
-  exportSecret: ExportSecret,
-  epochOf: () => number,
+  exportAt: ExportSecretAtEpoch,
   groupId: string,
   callId: string,
   senderUserId: string
 ): Promise<{ key: Uint8Array; epoch: number }> {
-  for (;;) {
-    const before = epochOf();
-    const key = await deriveSenderKey(exportSecret, groupId, callId, senderUserId);
-    if (epochOf() === before) return { key, epoch: before };
-    key.fill(0);
-  }
+  const { value, epoch } = await atOneEpoch(
+    exportAt,
+    (exp) => deriveSenderKey(exp, groupId, callId, senderUserId),
+    (key) => key.fill(0)
+  );
+  return { key: value, epoch };
 }
 
 /** A group call's keys on one device: its own send key and one receive key per other participant. */
@@ -170,25 +204,52 @@ export interface EpochGroupCallKeys extends GroupCallKeys {
 }
 
 /**
- * `deriveGroupCallKeys` at the epoch the group is at, PROVED to be one epoch: it reads the epoch
- * before and after the exports and, when a commit landed between, discards the keys (zeroed) and
- * derives again. Epochs only advance, so an equal epoch on both sides means every export ran at it;
- * a retry happens only on a commit that was actually observed, never after a delay. `epochOf` is
- * `IMlsService.getEpoch`.
+ * `deriveGroupCallKeys` at the epoch every export reports (`atOneEpoch`): the keys of one set are of
+ * one epoch, and `keyId` is derived from the epoch the exporter itself returned, never from a
+ * separate `getEpoch` (a JS cache on native, ordered against nothing).
  */
 export async function deriveGroupCallKeysAt(
-  exportSecret: ExportSecret,
-  epochOf: () => number,
+  exportAt: ExportSecretAtEpoch,
   groupId: string,
   callId: string,
   selfUserId: string,
   peerUserIds: Iterable<string>
 ): Promise<EpochGroupCallKeys> {
   const peers = [...peerUserIds];
+  const { value, epoch } = await atOneEpoch(
+    exportAt,
+    (exp) => deriveGroupCallKeys(exp, groupId, callId, selfUserId, peers),
+    (keys) => {
+      keys.send.fill(0);
+      for (const k of keys.receive.values()) k.fill(0);
+    }
+  );
+  return { ...value, epoch, keyId: callKeyId(epoch) };
+}
+
+/**
+ * `deriveGroupCallKeysAt` over a roster proved to belong to the epoch the keys were exported at.
+ * The roster (`readPeers`, the tree's members) and the export are two reads, and a commit can land
+ * between them: keys of epoch E+1 over the members of E would leave a member the commit ADDED
+ * without a key, and the watch (the held epoch now equals the group's) would never derive again.
+ * So the roster is read before AND after the derivation, and the keys are kept only when both reads
+ * name the same members; otherwise they are zeroed and derived again. A retry follows an OBSERVED
+ * change of the roster, never a delay.
+ */
+export async function deriveGroupCallKeysForRoster(
+  readPeers: () => Promise<string[]>,
+  exportAt: ExportSecretAtEpoch,
+  groupId: string,
+  callId: string,
+  selfUserId: string
+): Promise<EpochGroupCallKeys> {
+  const norm = (peers: string[]) =>
+    [...new Set(peers.map((p) => p.toLowerCase()))].sort().join('\n');
   for (;;) {
-    const before = epochOf();
-    const keys = await deriveGroupCallKeys(exportSecret, groupId, callId, selfUserId, peers);
-    if (epochOf() === before) return { ...keys, epoch: before, keyId: callKeyId(before) };
+    const before = await readPeers();
+    const keys = await deriveGroupCallKeysAt(exportAt, groupId, callId, selfUserId, before);
+    const after = await readPeers();
+    if (norm(before) === norm(after)) return keys;
     keys.send.fill(0);
     for (const k of keys.receive.values()) k.fill(0);
   }

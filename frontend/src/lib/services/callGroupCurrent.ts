@@ -258,7 +258,7 @@ interface ArmedRound {
 }
 
 /** Whether `e` says the session (the MLS client, the signed-in account) ended. */
-function sessionEnded(e: unknown): boolean {
+export function sessionEnded(e: unknown): boolean {
   return (
     e instanceof GroupDrainAbandonedError ||
     e instanceof MlsSessionEndedError ||

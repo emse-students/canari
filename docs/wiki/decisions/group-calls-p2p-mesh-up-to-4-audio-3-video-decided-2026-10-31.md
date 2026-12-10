@@ -111,7 +111,7 @@ Each is one pull request or more; none is built by the D3 change.
 4. **WP-GC4 - the relay setting (D2)**: **server half BUILT 2026-11-13** -
    `platform_config.call_relay` (`none` | `call-service`, core migration 023, `none` in production
    and on dev until the client's SFU leg ships), read at a group call's `initiate`; with
-   `call-service`, a caller that declares `groupCallVersion >= 2` goes through the SFU FROM THE START (`mode: sfu` signed into the tokens - interim until WP-GC5); the
+   `call-service`, a caller that declares `groupCallVersion >= 3` goes through the SFU FROM THE START (`mode: sfu` signed into the tokens - interim until WP-GC5); the
    SFU's atomic seat cap (2..=8), the sender's user id as each forwarded track's stream id, and the
    late joiner's renegotiation; a 5-party encrypted call through the SFU in CI
    ([calls](../frontend/modules/calls.md#the-relay-leg-wp-gc4-2026-11-13),
@@ -120,7 +120,7 @@ Each is one pull request or more; none is built by the D3 change.
    (`services/callSfuLeg.ts`, `roomTokenMode` - a signed `cloudflare` mode is refused as
    `RoomTokenModeUnsupportedError`; the SFU `Joined { others }`; the CI's relayed call now runs through
    it - [calls](../frontend/modules/calls.md#the-apps-sfu-leg-wp-gc4-client-2026-11-16)).
-   Owed: its `CallService` wiring once WP-GC6 merges, then `groupCallVersion` 2. A renegotiation scheduled while the peer holds a remote offer is retried
+   Owed: its `CallService` wiring once WP-GC6 merges, then `groupCallVersion` 3 (the mesh with epoch-keyed media is 2). A renegotiation scheduled while the peer holds a remote offer is retried
    once it is stable again (#3497); a reading under joins faster than a round trip is still owed.
 5. **WP-GC5 - the switch (D1)**: on the participant past the cap, everyone opens the SFU leg,
    proves it, then closes the mesh legs; a rig row that FAILS when any frame crosses the SFU leg

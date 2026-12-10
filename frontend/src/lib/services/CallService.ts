@@ -41,6 +41,7 @@ import {
   CallGroupSessionEndedError,
   CallGroupUnprovenError,
   callGroupUnreachable,
+  sessionEnded,
   waitForCallGroupCurrent,
   type CallGroupWait,
   type CallGroupWaitingFor,
@@ -54,14 +55,14 @@ import {
 import { publishCallPresence } from '$lib/utils/callPresence';
 import {
   deriveCallKeys,
-  deriveGroupCallKeysAt,
+  deriveGroupCallKeysForRoster,
   deriveSenderKeyAt,
   keyFingerprint,
   type CallKeys,
   type CallRole,
   type EpochGroupCallKeys,
 } from '$lib/utils/callKeys';
-import { watchCallKeyEpoch } from '$lib/utils/callKeyRollover';
+import { watchCallKeyEpoch, whenGroupMayHaveMoved } from '$lib/utils/callKeyRollover';
 import {
   GROUP_CALL_VERSION,
   RoomTokenModeUnsupportedError,
@@ -598,6 +599,13 @@ export class CallService {
   private groupKeys: EpochGroupCallKeys | null = null;
   /** Ends the loop that rolls the group keys on an epoch move (`startKeyEpochWatch`); null outside one. */
   private keyEpochWatch: AbortController | null = null;
+  /** The next `rollGroupKeys` command's id: its `keysRolled` / `keyError` echo it (`rollId`). */
+  private nextRollId = 1;
+  /**
+   * The send key is withdrawn from the worker because a rollover failed (`holdSending`): nothing is
+   * sealed until a roll succeeds. Reset by the next roll, and by `cleanup`.
+   */
+  private sendHeld = false;
   /** Settled by the next rollover (or by the call's end): what a late participant's key waits on. */
   private rollWaits = new Set<{ resolve: () => void; reject: (e: unknown) => void }>();
   /** Settles the receive-key waits of late participants (`ensureReceiveKey`); `cleanup` calls each. */
@@ -1486,7 +1494,7 @@ export class CallService {
     }
     // The SFU flavour (call-service's relay over the call socket) has no owner in this service yet:
     // a token naming it is refused, typed, rather than joined as a mesh the relay would then refuse
-    // `mode-mismatch`. A server only signs it for a build declaring `groupCallVersion` 2.
+    // `mode-mismatch`. A server only signs it for a build declaring `groupCallVersion` 3 (`GROUP_CALL_SFU_VERSION`).
     if (mode === 'sfu') {
       throw new CallE2eSetupError(`${from} signed the SFU relay, which this build does not carry`, {
         cause: new RoomTokenModeUnsupportedError(mode),
@@ -2340,6 +2348,7 @@ export class CallService {
     // Late participants' key waits belong to this call: settled now, never answered in the next.
     this.keyEpochWatch?.abort();
     this.keyEpochWatch = null;
+    this.sendHeld = false;
     for (const w of this.rollWaits) w.reject(new CallSetupAbandonedError('a key rollover'));
     this.rollWaits.clear();
     for (const abandon of this.receiveKeyWaits) abandon();
@@ -4805,13 +4814,12 @@ export class CallService {
     const own = leaves.find((leaf) => leaf.slice(leaf.lastIndexOf(':') + 1) === deviceId);
     if (!own) throw new CallE2eSetupError('this device has no leaf in the conversation');
     const self = peerUserOf(own);
-    const keys = await deriveGroupCallKeysAt(
-      (g, label, context, length) => this.mlsService.exportSecret(g, label, context, length),
-      () => this.mlsService.getEpoch(groupId),
+    const keys = await deriveGroupCallKeysForRoster(
+      async () => (await this.mlsService.getGroupMemberIdentities(groupId)).map(peerUserOf),
+      (g, label, context, length) => this.mlsService.exportSecretAtEpoch(g, label, context, length),
       groupId,
       callId,
-      self,
-      leaves.map(peerUserOf)
+      self
     );
     try {
       this.assertSetupLive(seq, 'after the key export');
@@ -4840,39 +4848,76 @@ export class CallService {
   /**
    * THE CALL KEY FOLLOWS THE GROUP'S EPOCH (`utils/callKeyRollover.ts`): from the moment the group
    * keys are in the worker, an epoch move of the conversation (an add, a remove, an update commit)
-   * rolls them ({@link rollGroupKeys}), once per move. Ended by `cleanup`, and by a new keying of
-   * the same call (a setup run again replaces the loop with the one of its own keys). A loop that
-   * ended on an error is said at ERROR: the call is then on keys of an epoch the group has left.
+   * rolls them ({@link rollGroupKeys}), once per move. Woken by every event after which the epoch
+   * can have moved (`whenGroupMayHaveMoved`: a frame applied or commit settled, a pull of the group
+   * ending, a session catch-up ending). Ended by `cleanup`, and by a new keying of the same call.
+   *
+   * A FAILED ROLL NEVER ENDS THE WATCH AND NEVER LEAVES THE CALL SEALING UNDER AN OLD KEY: the send
+   * key the call holds is one the new epoch no longer authorises (a member the commit removed holds
+   * it too), so a failure withdraws it ({@link holdSending}) - the call goes quiet, at ERROR and with
+   * a toast - and the next wake derives again.
    */
   private startKeyEpochWatch(groupId: string, callId: string): void {
     this.keyEpochWatch?.abort();
     const ac = new AbortController();
     this.keyEpochWatch = ac;
     const keysOf = () => this.groupKeys;
+    const mls = this.mlsService;
     void watchCallKeyEpoch({
-      epochNow: () => this.mlsService.getEpoch(groupId),
+      epochNow: () => mls.getEpoch(groupId),
       heldEpoch: () => keysOf()?.epoch ?? Number.NaN,
-      whenFrameApplied: (signal) => this.mlsService.whenGroupFrameApplied(groupId, signal),
+      whenFrameApplied: (signal) =>
+        whenGroupMayHaveMoved(
+          {
+            frameApplied: (sig) => mls.whenGroupFrameApplied(groupId, sig),
+            drainedNow: () => mls.groupDrainedNow(groupId),
+            whenDrained: (sig) => mls.whenGroupDrained(groupId, sig),
+            catchUp: (sig) => whenNextCatchUp(sig),
+            sessionEnded,
+          },
+          signal
+        ),
       roll: () => this.rollGroupKeys(groupId, callId, ac.signal),
+      onRollFailed: (e) => this.holdSending(ac.signal, e),
       signal: ac.signal,
     }).catch((e: unknown) => {
       if (ac.signal.aborted) return;
-      appendLog(
-        `[Call] ERROR the call keys could not follow the group's epoch (${String(e)}) - this call stays on the keys of epoch ${keysOf()?.epoch ?? '?'}`
-      );
+      // The group's own event source failed (the session ended): no later roll can come.
+      this.holdSending(ac.signal, e);
+      appendLog(`[Call] ERROR the call-key watch ended (${String(e)}) - nothing more is sent`);
     });
   }
 
   /**
+   * A rollover FAILED: this device must not go on sealing under the key of the epoch the group has
+   * left. The worker drops its send key (`holdSend`: every outgoing frame is then dropped, the
+   * receive keys kept), the failure is said at ERROR with the evidence, the user is told once, and
+   * every leg waiting for a participant's key is failed (`rollWaits`) instead of waiting for a
+   * rollover that did not happen. The watch is still alive: its next wake retries.
+   */
+  private holdSending(signal: AbortSignal, cause: unknown): void {
+    if (signal.aborted) return;
+    appendLog(
+      `[Call] ERROR the call keys could not follow the group's epoch (${String(cause)}) - sending is withdrawn until a rollover succeeds (held epoch ${this.groupKeys?.epoch ?? '?'})`
+    );
+    this.encryptionWorker?.postMessage({ type: 'holdSend' });
+    if (!this.sendHeld) showToast(m.call_group_send_held(), 'error');
+    this.sendHeld = true;
+    for (const w of this.rollWaits) w.reject(cause);
+    this.rollWaits.clear();
+  }
+
+  /**
    * ROLLS THE GROUP KEYS to the group's current epoch: every key is derived again with the SAME
-   * exporter label and context (`deriveGroupCallKeysAt`, proved to be one epoch), over the members
-   * the tree holds NOW, and handed to the worker in ONE command (`rollGroupKeys`), which switches
-   * this device's sender to the new key at that command and keeps each peer's previous key only until
-   * the peer's first frame under the new one opens. Nothing is awaited between the commit being
-   * processed and the command being posted but the export itself, and the worker applies commands in
-   * the order posted, so every frame sealed after it carries the new id. A member the commit removed
-   * is absent from the set: it is given no key, so nothing is sealed under a key it holds.
-   * Keys derived for a call that ended meanwhile are zeroed, never handed over.
+   * exporter label and context (`deriveGroupCallKeysForRoster`: the keys of ONE epoch, as the export
+   * itself reports it, over a roster proved to match), and handed to the worker in ONE command
+   * (`rollGroupKeys`, carrying a `rollId` its answer echoes), which switches this device's sender to
+   * the new key at that command and keeps each peer's previous key only until the peer's first frame
+   * under the new one opens. Nothing is awaited between the commit being processed and the command
+   * being posted but the export itself, and the worker applies commands in the order posted, so every
+   * frame sealed after it carries the new id. A member the commit removed is absent from the set:
+   * it is given no key, so nothing is sealed under a key it holds. Keys derived for a call that
+   * ended meanwhile are zeroed, never handed over. THROWS on any failure - the watch holds sending.
    */
   private async rollGroupKeys(groupId: string, callId: string, signal: AbortSignal): Promise<void> {
     const base = this.groupKeys;
@@ -4880,14 +4925,12 @@ export class CallService {
     const self = this.selfUserId;
     if (!base || !worker || !self)
       throw new CallE2eSetupError('a key rollover outside a keyed call');
-    const leaves = await this.mlsService.getGroupMemberIdentities(groupId);
-    const keys = await deriveGroupCallKeysAt(
-      (g, label, context, length) => this.mlsService.exportSecret(g, label, context, length),
-      () => this.mlsService.getEpoch(groupId),
+    const keys = await deriveGroupCallKeysForRoster(
+      async () => (await this.mlsService.getGroupMemberIdentities(groupId)).map(peerUserOf),
+      (g, label, context, length) => this.mlsService.exportSecretAtEpoch(g, label, context, length),
       groupId,
       callId,
-      self,
-      leaves.map(peerUserOf)
+      self
     );
     const zero = () => {
       keys.send.fill(0);
@@ -4900,6 +4943,7 @@ export class CallService {
     appendLog(
       `[Call] the group moved to epoch ${keys.epoch} - rolling the call keys (key_id ${base.keyId} -> ${keys.keyId}, ${keys.receive.size} participant key(s))`
     );
+    const rollId = this.nextRollId++;
     await new Promise<void>((resolve, reject) => {
       const settle = () => {
         worker.removeEventListener('message', onMessage);
@@ -4910,11 +4954,16 @@ export class CallService {
         zero();
         resolve();
       };
-      const onMessage = (event: MessageEvent<{ type: string; peer?: string; detail?: string }>) => {
-        if (event.data?.type === 'keysRolled') {
+      // Only THIS command's answer: a `keyError` of another command (a late participant's key, a
+      // drop) names no rollover and is none of this one's business.
+      const onMessage = (
+        event: MessageEvent<{ type: string; rollId?: number; detail?: string }>
+      ) => {
+        if (event.data?.rollId !== rollId) return;
+        if (event.data.type === 'keysRolled') {
           settle();
           resolve();
-        } else if (event.data?.type === 'keyError' && event.data.peer === undefined) {
+        } else if (event.data.type === 'keyError') {
           settle();
           zero();
           reject(new CallE2eSetupError(event.data.detail ?? 'the worker refused the key rollover'));
@@ -4924,7 +4973,7 @@ export class CallService {
       worker.addEventListener('message', onMessage);
       const send = keys.send.slice().buffer;
       const receive = [...keys.receive].map(([peer, k]) => ({ peer, key: k.slice().buffer }));
-      worker.postMessage({ type: 'rollGroupKeys', keyId: keys.keyId, send, receive }, [
+      worker.postMessage({ type: 'rollGroupKeys', rollId, keyId: keys.keyId, send, receive }, [
         send,
         ...receive.map((r) => r.key),
       ]);
@@ -4934,6 +4983,10 @@ export class CallService {
     this.groupKeys = keys;
     base.send.fill(0);
     for (const k of base.receive.values()) k.fill(0);
+    if (this.sendHeld) {
+      this.sendHeld = false;
+      appendLog('[Call] the call keys follow the group again - sending resumes');
+    }
     void keyFingerprint(keys.send).then(
       (send) =>
         appendLog(
@@ -4969,8 +5022,7 @@ export class CallService {
       `[Call] [leg ${user.slice(0, 8)}] keying a participant who joined the conversation after the call was keyed`
     );
     return deriveSenderKeyAt(
-      (g, label, context, length) => this.mlsService.exportSecret(g, label, context, length),
-      () => this.mlsService.getEpoch(groupId),
+      (g, label, context, length) => this.mlsService.exportSecretAtEpoch(g, label, context, length),
       groupId,
       callId,
       user
@@ -5051,6 +5103,17 @@ export class CallService {
           appendLog(
             `[Call] WARN E2E frame refused (${mediaKind ?? '?'}, ${count ?? '?'} so far): participant ${d.peer ?? '?'} sealed it under key id ${d.keyId ?? '?'}, this device holds ${(d.held ?? []).filter((id) => id !== null).join(' and ') || 'none'} - a commit not yet applied here, or a build that does not carry key ids`
           );
+        } else if (type === 'peerNeverSwitched') {
+          const d = event.data as unknown as {
+            peer?: string;
+            abandonedKeyId?: number;
+            newKeyId?: number;
+          };
+          appendLog(
+            `[Call] WARN participant ${d.peer ?? '?'} never sent under the key id of the previous rollover - its key id ${d.abandonedKeyId ?? '?'} is dropped at the roll to ${d.newKeyId ?? '?'} (it did not switch: no commit received there, or its media is not reaching us)`
+          );
+        } else if (type === 'sendHeld') {
+          appendLog('[Call] E2E worker withdrew its send key - outgoing frames are dropped');
         } else if (type === 'previousKeyRetired') {
           const d = event.data as unknown as { peer?: string; keyId?: number };
           appendLog(
@@ -5324,6 +5387,8 @@ export class CallService {
           settle(false);
           // Only if this is still the call's worker: a call ended meanwhile cleared it.
           if (this.encryptionWorker === worker) this.workerKeyApplied = true;
+          // A worker keyed again while a rollover is owed must not seal under these old keys.
+          if (this.sendHeld && this.groupKeys) worker.postMessage({ type: 'holdSend' });
           resolve();
         } else if (event.data?.type === 'keyError') {
           settle(true);

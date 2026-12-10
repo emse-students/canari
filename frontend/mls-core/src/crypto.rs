@@ -243,14 +243,30 @@ impl MlsManager {
         context: &[u8],
         key_len: usize,
     ) -> Result<Vec<u8>, MlsError> {
+        self.export_secret_at_epoch(group_id, label, context, key_len)
+            .map(|(secret, _epoch)| secret)
+    }
+
+    /// [`Self::export_secret`] plus the epoch the secret was exported AT, read from the same group
+    /// state in the same borrow: the pair cannot straddle a commit, which a separate epoch read
+    /// beside an export cannot promise (a call key is labelled by this epoch, so a wrong label is a
+    /// key sealed under the wrong id).
+    pub fn export_secret_at_epoch(
+        &self,
+        group_id: &str,
+        label: &str,
+        context: &[u8],
+        key_len: usize,
+    ) -> Result<(Vec<u8>, u64), MlsError> {
         let group = self
             .groups
             .get(group_id)
             .ok_or(MlsError::GroupNotFound(group_id.to_string()))?;
 
-        group
+        let secret = group
             .export_secret(self.provider.crypto(), label, context, key_len)
-            .map_err(|e| MlsError::OpenMls(format!("Export secret error: {:?}", e)))
+            .map_err(|e| MlsError::OpenMls(format!("Export secret error: {:?}", e)))?;
+        Ok((secret, group.epoch().as_u64()))
     }
 }
 

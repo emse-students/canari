@@ -1460,6 +1460,18 @@ export interface IMlsService {
     context: Uint8Array,
     keyLen: number
   ): Promise<Uint8Array>;
+  /**
+   * {@link exportSecret} plus the epoch the secret was exported AT, read from the same group state
+   * in the same step (WASM: one call; native: one command under one lock). A group call key's id is
+   * derived from this epoch: `getEpoch` is a different question, a cache on native that a commit can
+   * overtake between two reads.
+   */
+  exportSecretAtEpoch(
+    groupId: string,
+    label: string,
+    context: Uint8Array,
+    keyLen: number
+  ): Promise<{ secret: Uint8Array; epoch: number }>;
 
   // Networking
   /**

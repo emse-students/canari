@@ -2182,6 +2182,41 @@ pub(crate) fn exporter_secret(
         .map_err(|e| e.to_string())
 }
 
+/// What [`exporter_secret_at_epoch`] answers: the secret and the epoch it was exported at.
+#[derive(serde::Serialize)]
+pub(crate) struct ExportAtEpoch {
+    secret: Vec<u8>,
+    /// u64 serialises as an exact JSON number (epochs never approach 2^53).
+    epoch: u64,
+}
+
+/// [`exporter_secret`] plus the epoch it ran at, read from the same manager state under the same
+/// lock: the pair cannot straddle a commit, unlike an `obtenir_epoch` beside an export.
+#[tauri::command]
+pub(crate) fn exporter_secret_at_epoch(
+    group_id: String,
+    label: String,
+    context: Option<Vec<u8>>,
+    key_len: usize,
+    state: tauri::State<AppState>,
+) -> Result<ExportAtEpoch, String> {
+    let lock = state
+        .mls_manager
+        .lock()
+        .map_err(|_| "Failed to lock state")?;
+    let manager = crate::state::live_manager(&lock)?;
+
+    manager
+        .export_secret_at_epoch(
+            &group_id,
+            &label,
+            context.as_deref().unwrap_or(&[]),
+            key_len,
+        )
+        .map(|(secret, epoch)| ExportAtEpoch { secret, epoch })
+        .map_err(|e| e.to_string())
+}
+
 /// Stores the new deviceKeyB64 straight into the keystore after a PIN change.
 /// The derivation (PBKDF2-SHA256, see `$lib/crypto/deviceKey.ts`) already happened on the frontend.
 ///

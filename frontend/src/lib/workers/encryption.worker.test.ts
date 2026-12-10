@@ -865,6 +865,7 @@ describe('encryption.worker - one key per sender in a group call (WP-GC1, 2026-1
       droppedNoKey: 0,
       unknownKeyId: 0,
       lateRetired: 0,
+      neverSwitched: 0,
     });
     expect(byPeer.gina).toEqual({
       decrypted: 0,
@@ -872,6 +873,7 @@ describe('encryption.worker - one key per sender in a group call (WP-GC1, 2026-1
       droppedNoKey: 1,
       unknownKeyId: 0,
       lateRetired: 0,
+      neverSwitched: 0,
     });
   });
 
@@ -1321,6 +1323,136 @@ describe('encryption.worker - the call key rollover on an epoch move', () => {
     expect(posted).toContainEqual(
       expect.objectContaining({ detail: 'a rollover of a call that holds no group keys' })
     );
+  });
+
+  it("echoes the rollId on a rollover's answer and on every refusal it causes, so the page can tell its own", async () => {
+    await keyAtEpoch7();
+    posted.length = 0;
+    await post({
+      type: 'rollGroupKeys',
+      rollId: 41,
+      keyId: 8,
+      send: A8.slice().buffer,
+      receive: peers([['rbob', B8]]),
+    });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'keysRolled', rollId: 41 }));
+    posted.length = 0;
+    // The same id again, a short key, and a payload that throws: each answers with ITS rollId.
+    await post({
+      type: 'rollGroupKeys',
+      rollId: 42,
+      keyId: 8,
+      send: A8.slice().buffer,
+      receive: [],
+    });
+    await post({
+      type: 'rollGroupKeys',
+      rollId: 43,
+      keyId: 9,
+      send: new ArrayBuffer(16),
+      receive: peers([]),
+    });
+    await post({
+      type: 'rollGroupKeys',
+      rollId: 44,
+      keyId: 9,
+      send: A8.slice().buffer,
+      receive: [null],
+    });
+    const errors = posted.filter((m) => m.type === 'keyError');
+    expect(errors.map((e) => e.rollId)).toEqual([42, 43, 44]);
+    // A keyError of ANOTHER command carries no rollId: the page's rollover ignores it.
+    posted.length = 0;
+    await post({ type: 'addReceiveKey', keyId: 99, peer: 'rdave', key: D8.slice().buffer });
+    const other = posted.find((m) => m.type === 'keyError');
+    expect(other).toBeDefined();
+    expect(other!.rollId).toBeUndefined();
+  });
+
+  it('holdSend withdraws the send key: no frame is sealed, receive keys stay, and a later roll resumes', async () => {
+    await keyAtEpoch7();
+    const plain = opus();
+    expect(await through('sender', undefined, [opus()])).toHaveLength(1);
+    await post({ type: 'report', tag: 'before-hold' });
+    const droppedBefore = posted.find((m) => m.type === 'report' && m.tag === 'before-hold')!
+      .droppedNoKey as number;
+    posted.length = 0;
+    await post({ type: 'holdSend' });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'sendHeld', keyId: 7 }));
+    // Nothing leaves sealed under the epoch-7 key a removed member still holds.
+    expect(await through('sender', undefined, [opus(), opus()])).toEqual([]);
+    await post({ type: 'report', tag: 'held' });
+    const report = posted.find((m) => m.type === 'report' && m.tag === 'held');
+    expect((report!.droppedNoKey as number) - droppedBefore).toBe(2);
+    // What others still send under the held keys opens.
+    expect(await through('receiver', 'rbob', [await seal(B7, 7, plain)])).toEqual([plain]);
+    // The retry of the next wake rolls, and sending resumes under the new id.
+    await rollToEpoch8([['rbob', B8]]);
+    const sent = await through('sender', undefined, [opus()]);
+    expect(sent).toHaveLength(1);
+    expect(readKeyId(sent[0])).toBe(8);
+  });
+
+  it('a second roll before a peer ever switched logs the never-switched peer, apart from stragglers', async () => {
+    await keyAtEpoch7();
+    await rollToEpoch8([['rbob', B8]]);
+    const B9 = gen(23);
+    const countsOf = async (tag: string) => {
+      await post({ type: 'report', tag });
+      const rep = posted.find((m) => m.type === 'report' && m.tag === tag);
+      return { ...(rep!.byPeer as Record<string, Record<string, number>>).rbob };
+    };
+    const before = await countsOf('never-before');
+    posted.length = 0;
+    // Bob never sent under key 8; the group moves again.
+    await post({
+      type: 'rollGroupKeys',
+      keyId: 9,
+      send: A8.slice().buffer.slice(0),
+      receive: peers([['rbob', B9]]),
+    });
+    expect(posted).toContainEqual(
+      expect.objectContaining({
+        type: 'peerNeverSwitched',
+        peer: 'rbob',
+        abandonedKeyId: 7,
+        heldKeyId: 8,
+        newKeyId: 9,
+      })
+    );
+    const plain = opus();
+    // His frames still sealed under key 7 are neither stragglers of a switch nor an unknown id.
+    expect(await through('receiver', 'rbob', [await seal(B7, 7, plain)])).toEqual([]);
+    const after = await countsOf('never-after');
+    expect(after.neverSwitched - before.neverSwitched).toBe(1);
+    expect(after.lateRetired - before.lateRetired).toBe(0);
+    expect(after.unknownKeyId - before.unknownKeyId).toBe(0);
+  });
+
+  it('a receiver that only ever saw unknown key ids posts undecryptable once, like a wrong key', async () => {
+    await keyAtEpoch7();
+    const plain = opus();
+    await post({ type: 'report', tag: 'unknown-before' });
+    const before = (
+      posted.find((m) => m.type === 'report' && m.tag === 'unknown-before')!.byPeer as Record<
+        string,
+        Record<string, number>
+      >
+    ).rbob;
+    posted.length = 0;
+    const frames = [];
+    // Another generation entirely (a build with random IVs would do the same): never held here.
+    for (let i = 0; i < 100; i++) frames.push(await seal(gen(29), 4242, plain));
+    expect(await through('receiver', 'rbob', frames)).toEqual([]);
+    const notices = posted.filter((m) => m.type === 'undecryptable');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ peer: 'rbob', failures: 100 });
+    await post({ type: 'report', tag: 'unknown' });
+    const report = posted.find((m) => m.type === 'report' && m.tag === 'unknown');
+    const counts = (report!.byPeer as Record<string, Record<string, number>>).rbob;
+    // Still no AES-GCM failure: the id named no key, none was tried.
+    expect(counts.failed).toBe(before.failed);
+    expect(counts.unknownKeyId - before.unknownKeyId).toBe(100);
   });
 
   it('refuses group keys without a key id, and a late receive key of another generation', async () => {

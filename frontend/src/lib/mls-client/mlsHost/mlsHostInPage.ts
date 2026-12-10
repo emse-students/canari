@@ -93,6 +93,7 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   runUnderMlsLock: 'async',
   runUnderGroupHold: 'async',
   exportSecret: 'async',
+  exportSecretAtEpoch: 'async',
   connect: 'async',
   socketFence: 'sync',
   gatewaySocketSettled: 'async',
