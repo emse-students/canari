@@ -556,7 +556,8 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
         `UPDATE associations SET "lydiaOnboardingComplete" = $2, "lydiaReadinessCause" = $3,
                 "lydiaReadinessAt" = NULL, "lydiaEnrolmentStartedAt" = NULL,
                 "lydiaResponsableStartedAt" = NULL, "lydiaCashierClaimToken" = NULL,
-                "lydiaEnrolmentVendorToken" = NULL
+                "lydiaEnrolmentVendorToken" = NULL, "lydiaReadinessDetail" = NULL,
+                "lydiaClearedRefusal" = NULL
           WHERE id = $1`,
         [HOLDER, ready, cause]
       );
