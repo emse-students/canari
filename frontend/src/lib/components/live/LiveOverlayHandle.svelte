@@ -99,6 +99,7 @@
     aria-label={m.live_scene_overlay_move_label()}
     aria-keyshortcuts={OVERLAY_KEYS}
     title={m.live_scene_overlay_move_label()}
+    data-owns-horizontal-swipe
     {onpointerdown}
     {onpointermove}
     {onpointerup}

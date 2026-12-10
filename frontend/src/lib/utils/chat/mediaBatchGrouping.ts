@@ -131,6 +131,26 @@ export function collapseMediaBatches(groups: readonly MessageGroup[]): Collapsed
 }
 
 /**
+ * Member message id -> the lead id of its stack, for the members that are NOT the lead. Such a row is
+ * in the thread's message list but is never drawn: its photo lives in the lead's `msg-` element, so
+ * a measure that wants the row's box asks for the lead's (see {@link boxElementId}).
+ */
+export function stackLeadOfMembers(groups: readonly MessageGroup[]): Map<string, string> {
+  const leads = new Map<string, string>();
+  for (const stack of collapseMediaBatches(groups).stacks.values()) {
+    for (const { message } of stack.members) {
+      if (message.id !== stack.leadId) leads.set(message.id, stack.leadId);
+    }
+  }
+  return leads;
+}
+
+/** The DOM id of the element that carries message `id`: its stack lead's when it is a hidden member. */
+export function boxElementId(id: string, leadOfMember: ReadonlyMap<string, string>): string {
+  return `msg-${leadOfMember.get(id) ?? id}`;
+}
+
+/**
  * The viewer's items for a stack: its members that already name a blob, in thread order. A member
  * still uploading (no `mediaId` yet) has nothing the viewer could open.
  */
