@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -25,3 +27,10 @@ Read on the iPhone 12, sitting S17 of 2026-11-20: opening a salon requests the s
 **2026-11-29, review of the discussion join.** A join now needs the SAME question on the SAME link: same account (`userId`, and the registry is cleared by the sign-out teardown `invalidateRestores`), same row key, no stream change (`staleEverywhere`) and no reachability return (`connectivity.reconnectCount`, bumped before any reconnect listener runs, so the owed-archive replay never joins a request that left into a dead link: chosen over `force` because a return is a stale declaration for every joiner, not only for that replay, and `force` would also skip the cursor probe). **Termination, no clock:** a request in flight ends with the link - it answers, it rejects, or the link is declared offline (`connectivity.isOffline`), after which nothing joins it and the return bumps the count. A press that joins keeps the skeleton up until the joined load settles; a rejected load clears its entry and rejects its joiners. The registry is a plain `Map` (nothing renders it).
 
 **2026-11-29, follow-up of the review.** The skeleton has one owner model keyed by the conversation it is for: a salon load owns `isLoadingHistory` + `skeletonSalon` (the last raiser lowers it), and a discussion load or joiner holds ONE entry naming its conversation (`heldDiscussions`, released once by its own closure). The getter shows a skeleton only for the SELECTED conversation, so a joiner settling after a tap on a salon leaves the salon skeleton up, and a salon settling first never hands the flag to a discussion hold the reader has left (both orders are tests). A same-account sign-out and login is pinned (the registry clear is the only thing separating the sessions). The termination claim is stated at its real size: the network part ends with the link; a stuck storage or WASM step holds the entry exactly as a fresh load would wait on the same lock. **The Welcome refresh (`sessionAuth`) is forced, never joined:** a load of that group already in flight started before the Welcome installed it, so its answer cannot cover the fresh join.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On the iPhone 12 (dev build) read the app log for ONE open of a salon from a cold list: count `history load ... starts`, `declared stale` and `joins the one in flight` lines. PASS: one `starts` line for the open (a second only after a `declared stale` line naming its declarer).
+2. Repeat for ONE discussion open: PASS when one replay and any other opener logs `[HISTORY] <id> load joins the one in flight`.
+3. On the web (dev) count the `listMessages` requests in the network panel for one salon open. PASS: one.
+4. Four `starts` with no declaration between them means the join is broken: record the log and keep the entry as the next fix.

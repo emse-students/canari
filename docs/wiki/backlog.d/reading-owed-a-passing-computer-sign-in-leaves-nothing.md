@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -70,3 +72,10 @@ durably; every network line read over CDP, the session rows read-only.
   refused refresh (`[WORKSPACE-SNAPSHOT] drew 34 community(ies) and 68 salon(s) saved by the last
   listing`) - the readable-metadata gap already planned
   ([entry](p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md)).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Dev, desktop browser (CDP), test accounts: step 1 message: sign in passing, unlock, send and receive one message; PASS `GET /api/auth/sessions` shows `visitor: true` and the PIN gate has no "Rester connecte".
+2. Step 2: sign out; PASS `[VISITOR_END]` logged and the Mi 9T's next roster pass removes the leaf (logcat), IndexedDB holds no store of the user.
+3. The 12-hour deadline: close the browser, move the session's `expiresAt` back on dev, wait the sweep. PASS `[VISITOR] ... reached their deadline` and `[VISITOR_END]`.
+4. Step 5: a tab left open, with `expiresAt` moved back; PASS no refresh carries the session past it. Also re-read the MiConnect sign-out after a passing sign-out (the P1 fix): PASS the CAS session is gone.

@@ -3056,7 +3056,7 @@ on its edge (the range ignores a bottom inset since 2026-11-30, below), and leav
 **The frame is the keyboard's ONE inset, on both sides (2026-11-30).** On the iPhone 12
 (`1.8.0-alpha.6`, 2026-11-24) the page twice read `keyboard open 602px` for a 301 pt keyboard, the
 screen blank below a 195 px page and the native "+" stranded mid-screen until the keyboard hid
-([the entry](../backlog.d/p2-the-iphone-page-reads-a-doubled-keyboard-inset-and-stops-painting.md)).
+(the entry).
 Two sources had taken the keyboard off: the shell's frame and WebKit's own scroll-view inset. #4058
 detached WebKit's keyboard observers (`CanariDetachWebKitKeyboardInset`); three more pieces make the
 frame the only source whatever survives:
@@ -6548,7 +6548,7 @@ service's own log (`FcmLog`, the file the page takes into the in-app log as `[NA
 Tests: `ProcessExitLineTest` (the line, every documented reason named, the importance thresholds, the
 level table, once-only whichever records are read beside it, the seed from the old marker). The Kotlin
 compiles locally (`:app:compileArm64DebugKotlin`). Reading owed
-on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-the-last-process-died.md).
+on the Mi 9T: reading entry.
 
 ## The background join says WHY it failed (owner's log of 2026-11-27, 1.8.4)
 

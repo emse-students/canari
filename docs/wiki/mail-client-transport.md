@@ -1821,10 +1821,10 @@ the mailbox is posted untracked the same way.
   missed).
 - **Seen on Partage**: the `item:{...}` query form, and its answer for the id of a DELETED mail
   (simply absent), on the Mi 9T on 2026-12-01 (items 1, 2 and 6 of the
-  [reading](backlog.d/reading-owed-mail-notice-goes-when-read-elsewhere.md)). The flood group and the
+  reading). The flood group and the
   iOS list are owed their own readings
-  ([flood](backlog.d/reading-owed-mail-flood-notice-goes-when-its-mails-are-read.md),
-  [iOS](backlog.d/reading-owed-ios-mail-notice-goes-when-read-elsewhere.md)).
+  (flood,
+  iOS).
 
 ### Battery measurement (owed)
 

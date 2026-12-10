@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -69,3 +71,10 @@ _2026-12-02: the panel half is BUILT (merged, #4374): `user-members` answers `ha
 _2026-12-02, after review: the field is `deviceState: 'active' | 'joining' | 'none'`, not a boolean. A `pending` `dm_device_group_memberships` row that is not kicked is a device whose Welcome is not opened yet (`addGroupMember` and `registerDevice` insert it, `sendWelcome` and `activateDeviceMembership` promote it): that seat is `joining`, labelled "En cours d'ajout" and NOT muted, so a fresh Add never reads "no device" (the previous line's "known edge" is withdrawn). Only `none` (no row, or only kicked ones) is muted, name and avatar dimmed with the muted text token, the remove control left at full contrast and linked to the badge by `aria-describedby`. User ids are compared without case; the log counts admitted seats only. **Staleness:** no frame tells another client that a peer's device opened its Welcome, so the roster is re-read (fresh) whenever a side panel opens, on selection, and after the member's own Add, admission or Remove - never on a timer; a panel left open shows the state of its opening. **Principle 1 (your messages are yours):** co-members can now infer that a member has no working device in this conversation; it is the state of a seat in a group they already share, nothing about other conversations, and the person stays listed and addable._
 
 _2026-12-02, the 4 pending rows EXPLAINED (read-only production read, one `BEGIN READ ONLY ... ROLLBACK`, aggregates only):_ **they no longer exist, and the mechanism that removed them is the designed one.** `STALE_PENDING_INVITATION_MS` (14 days, `retention.constants.ts`) deletes a `pending` device row whose Welcome never opened; today production holds 22 `pending` rows in all, the oldest from 2026-11-20, none kicked, none older than 14 days, so a row of 2026-10-14 was reaped on or before 2026-10-28. They were rows the flow `addGroupMember` / `registerDevice` writes (a device enrolled in a group, `pending`, until `sendWelcome` / `activateDeviceMembership` promotes it); they stayed pending because that device never opened the Welcome in 14 days, and nothing kicked them (`kickedAt` empty). Today's population of "a seat with device rows, none active" is 4 seats / 4 users / 3 groups, every row created between 2026-11-23 and 2026-12-02, so each is a live Add still waiting for its Welcome (in the panel: `joining`), and 7 of the 8 device rows belong to a device that holds an `active` row in other groups and still has its KeyPackage (a device that is alive and simply has not opened this group yet). A seat with NO device row at all: 0 on production today (the `none` state of the panel is empty there). Nothing to repair, nothing written; what stays is the panel's reading on the next alpha.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Dev, the latest pre-release: build a group with a test account whose device holds no active row in it (a seat with no device row, e.g. a device removed from the group); production holds 0 such seats today, so dev needs this fixture. Open the group panel on the web and on the Mi 9T.
+2. PASS: that member is dimmed with "Aucun appareil actif" (`data-member-no-device`), still listed, the remove control kept at full contrast.
+3. A fresh Add whose Welcome is not opened yet reads "En cours d'ajout" and is NOT dimmed; once the device opens the Welcome and the panel is reopened the seat reads normal.
+4. A server older than the field mutes nobody (dev serves the new one): no seat dimmed on an unrelated group.
