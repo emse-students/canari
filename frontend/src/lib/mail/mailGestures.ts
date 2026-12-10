@@ -7,16 +7,74 @@ import { REPLY_SWIPE_LOCK_PX } from '$lib/utils/messageSwipeReply';
  * positions in and paints what these functions answer, so what the reader sees before letting go is,
  * by construction, what letting go does - and every mapping is a test.
  *
- * - A swipe RIGHT toggles read / unread (the row stays, its weight changes), a swipe LEFT archives
- *   it (the row leaves) - fixed, no setting (owner, 2026-12-08).
- * - In the archive folder a left swipe puts the mail back in the inbox (`unarchive`).
+ * - Each side is a SETTING of this device ({@link MailSwipeSetting}, owner 2026-12-10), defaulting to
+ *   what the swipe always did: RIGHT toggles read / unread (the row stays, its weight changes), LEFT
+ *   archives it (the row leaves).
+ * - The choice is context aware: "archive" in the archive folder puts the mail back in the inbox
+ *   (`unarchive`), and "delete" in the Trash restores it to the inbox (`restore`) - never a
+ *   permanent delete from a swipe.
  * - The stroke's direction is decided ONCE, under the engines' touch slop
  *   ({@link REPLY_SWIPE_LOCK_PX}, the reply swipe's measured value): a mostly vertical stroke is the
  *   list's scroll and never moves a row.
  */
 
-/** What a completed swipe does. */
-export type MailSwipeAction = 'archive' | 'unarchive' | 'toggle_read';
+/** What a completed swipe does, once the folder listed has been taken into account. */
+export type MailSwipeAction =
+  | 'archive'
+  | 'unarchive'
+  | 'toggle_read'
+  | 'toggle_flag'
+  | 'trash'
+  | 'restore'
+  | 'move';
+
+/** What the reader picks for one side: an action as the setting names it, or nothing. */
+export type MailSwipeChoice = 'archive' | 'trash' | 'toggle_read' | 'toggle_flag' | 'move' | 'none';
+
+/** Every choice, in the order the settings list offers them. */
+export const MAIL_SWIPE_CHOICES: readonly MailSwipeChoice[] = [
+  'archive',
+  'trash',
+  'toggle_read',
+  'toggle_flag',
+  'move',
+  'none',
+];
+
+/** The two choices of this device. */
+export interface MailSwipeSetting {
+  left: MailSwipeChoice;
+  right: MailSwipeChoice;
+}
+
+/** TODAY'S behaviour: nobody who never touches the setting sees a change. */
+export const DEFAULT_MAIL_SWIPE_SETTING: MailSwipeSetting = {
+  left: 'archive',
+  right: 'toggle_read',
+};
+
+/** Narrows stored text to a choice; `null` for anything else (the default is used then). */
+export function parseMailSwipeChoice(raw: unknown): MailSwipeChoice | null {
+  return MAIL_SWIPE_CHOICES.find((c) => c === raw) ?? null;
+}
+
+/** The action a choice means in the folder listed; `null` for "none". */
+export function mailSwipeActionFor(
+  choice: MailSwipeChoice,
+  isArchive: boolean,
+  isTrash: boolean
+): MailSwipeAction | null {
+  switch (choice) {
+    case 'none':
+      return null;
+    case 'archive':
+      return isArchive ? 'unarchive' : 'archive';
+    case 'trash':
+      return isTrash ? 'restore' : 'trash';
+    default:
+      return choice;
+  }
+}
 
 /** Horizontal travel past which letting go acts. */
 export const MAIL_SWIPE_TRIGGER_PX = 96;
@@ -32,9 +90,19 @@ export interface MailSwipeSides {
   left: MailSwipeAction | null;
 }
 
-/** The actions the rows of a folder offer (`isArchive`: the archive folder is listed). */
-export function mailSwipeSides(isArchive: boolean): MailSwipeSides {
-  return { right: 'toggle_read', left: isArchive ? 'unarchive' : 'archive' };
+/**
+ * The actions the rows of a folder offer (`isArchive` / `isTrash`: that folder is listed), from the
+ * reader's `setting` (the default is the swipe as it always was).
+ */
+export function mailSwipeSides(
+  isArchive: boolean,
+  setting: MailSwipeSetting = DEFAULT_MAIL_SWIPE_SETTING,
+  isTrash = false
+): MailSwipeSides {
+  return {
+    right: mailSwipeActionFor(setting.right, isArchive, isTrash),
+    left: mailSwipeActionFor(setting.left, isArchive, isTrash),
+  };
 }
 
 /** The phase after a move of (`dx`, `dy`) from the stroke's start. Decided once, then kept. */

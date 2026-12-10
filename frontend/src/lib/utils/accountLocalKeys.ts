@@ -304,6 +304,12 @@ export const ACCOUNT_KEY = {
    */
   mailGravatar: (userId: string) => `canari_mail_gravatar:v1:${userId}`,
   /**
+   * `mail/mailSwipeSetting.svelte.ts`: JSON `{left, right}`, the action each swipe of a mail row does
+   * on THIS device (absent = the defaults). Mail preferences do not sync, so neither does this. A
+   * display preference, erased with the account's local data.
+   */
+  mailSwipe: (userId: string) => `canari_mail_swipe:v1:${userId}`,
+  /**
    * `services/promptDeclinePolicy.ts`: how many times this account answered "later" to one of the
    * app's asking prompts on THIS device (`prompt` is its id, e.g. `push`) - a bare count, or the
    * limit once the person acted on it. Erased with the account's local data.
@@ -463,6 +469,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailNotifications(userId),
     ACCOUNT_KEY.mailNotifPrompt(userId),
     ACCOUNT_KEY.mailGravatar(userId),
+    ACCOUNT_KEY.mailSwipe(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),
   ];

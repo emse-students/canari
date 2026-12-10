@@ -6,7 +6,7 @@ import { flattenFolders } from './zimbraParse';
 /** The folders an undo moves between: out of where the move put them, back to where they were listed. */
 export interface UndoPlan {
   fromFolderId: string;
-  toFolderId: string;
+  toFolderId: string | null;
 }
 
 /** Where `action` puts the conversations it moves (`undefined` when it moves nothing or the folder is missing). */
@@ -36,9 +36,10 @@ export function moveDestination(
  * The inverse of a move, or `null` when none is offered. `action` is what moved the conversations
  * out of `listedFolderId`: archive (to the archive folder), trash, spam (to Junk), not spam (to the
  * inbox) or a "Deplacer vers" (to `moveTo`). Nothing is offered for a permanent delete (nothing to
- * come back to), for the "Suivis" view (`listedFolderId` null: each row came from its own folder, a
- * single destination would put some in the wrong one), or when the destination is not in the tree
- * or is the folder they were listed in.
+ * come back to), or when the destination is not in the tree or is the folder they were listed in.
+ * The "Suivis" view (`listedFolderId` null) IS offered one (owner, 2026-12-10, every swipe is
+ * undoable): the undo sends each message back to its OWN origin folder (`groupByOrigin`), never to one
+ * destination, so rows that came from different folders each return home.
  */
 export function undoPlan(
   action: MailUiAction,
@@ -46,7 +47,6 @@ export function undoPlan(
   folders: readonly MailFolder[],
   moveTo?: string
 ): UndoPlan | null {
-  if (listedFolderId === null) return null;
   if (
     action !== 'archive' &&
     action !== 'trash' &&
@@ -58,5 +58,6 @@ export function undoPlan(
   }
   const destination = moveDestination(action, folders, moveTo);
   if (!destination || destination === listedFolderId) return null;
+  // `toFolderId` is the folder LISTED, `null` in the "Suivis" view (each message has its own).
   return { fromFolderId: destination, toFolderId: listedFolderId };
 }

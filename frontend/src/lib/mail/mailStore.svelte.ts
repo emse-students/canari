@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity';
 import { Log } from '$lib/utils/Log';
 import { collectAllIds, runInBatches, type BatchOutcome } from './mailWholeSelection';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
@@ -20,6 +21,7 @@ import { groupByOrigin, movedMessages, type MovedMessage } from './mailMovedMess
 import { rangeBetween } from './mailSelection';
 import { flattenFolders } from './zimbraParse';
 import type { ActionTarget } from './zimbraRequests';
+import type { ToggleUndoStep } from './mailToggleUndo';
 
 /**
  * THE MAIL SCREENS' STATE, IN MEMORY (docs/wiki/mail-client-transport.md#as-built---lot-2).
@@ -45,6 +47,26 @@ export interface MailLocal {
   /** The sealed copy of `mailbox` (its canonical address). */
   copyFor(mailbox: string): MailCopy;
   outbox: MailOutbox;
+}
+
+/** What {@link MailStore.actSlotted} resolves: the outcome, and the outbox slot while it is owed. */
+export interface ActResult {
+  outcome: 'applied' | 'queued';
+  slot: string | null;
+}
+
+/** What the undo of a move that is still owed needs ({@link MailStore.undoQueuedMove}). */
+export interface QueuedMoveUndo {
+  /** The outbox slot of the owed move. */
+  slot: string;
+  /** The conversations the move took. */
+  ids: string[];
+  /** The folder they were listed in, `null` in a view with no single origin ("Suivis"). */
+  origin: string | null;
+  /** The role of the folder they were moved to. */
+  destinationRole: string | null;
+  /** The messages the move took with their own origins, when they could be read before it. */
+  moved: MovedMessage[] | null;
 }
 
 /** The actions that take a conversation out of the folder listed. */
@@ -671,6 +693,21 @@ export class MailStore {
     listedRole?: string | null,
     target: ActionTarget = 'conversation'
   ): Promise<'applied' | 'queued'> {
+    return (await this.actSlotted(op, ids, folderId, listedRole, target)).outcome;
+  }
+
+  /**
+   * {@link act}, and the outbox slot of the action while it is STILL OWED (`queued`; `null` when the
+   * server answered it): a move's undo cancels that slot ({@link undoQueuedMove}) instead of sending
+   * a second move behind it.
+   */
+  async actSlotted(
+    op: MailActionOp,
+    ids: readonly string[] = this.selected,
+    folderId?: string,
+    listedRole?: string | null,
+    target: ActionTarget = 'conversation'
+  ): Promise<ActResult> {
     const decided = this.actTurn.then(() =>
       this.decide(op, [...ids], folderId, listedRole, target)
     );
@@ -679,7 +716,9 @@ export class MailStore {
       () => undefined
     );
     const outcome = await decided;
-    return typeof outcome === 'string' ? outcome : this.settleOwed(outcome.slot);
+    if (typeof outcome === 'string') return { outcome, slot: null };
+    const settled = await this.settleOwed(outcome.slot);
+    return { outcome: settled, slot: settled === 'queued' ? outcome.slot : null };
   }
 
   /** The press before this one, decided (answered, or written to the outbox): see {@link act}. */
@@ -908,20 +947,106 @@ export class MailStore {
       return null;
     }
     const role = listedRole !== undefined ? listedRole : (this.currentFolder?.role ?? null);
+    const messages = await this.readMessages(conversationIds);
+    return messages === null
+      ? null
+      : movedMessages(messages, this.folders, role, destinationFolderId);
+  }
+
+  /** The messages of `conversationIds`, a few reads at a time; `null` when one could not be read. */
+  private async readMessages(conversationIds: readonly string[]): Promise<MessageSummary[] | null> {
     try {
       const lists: MessageSummary[][] = [];
       for (let i = 0; i < conversationIds.length; i += MESSAGE_READS_AT_ONCE) {
         const chunk = conversationIds.slice(i, i + MESSAGE_READS_AT_ONCE);
         lists.push(...(await Promise.all(chunk.map((id) => this.api.conversationMessages(id)))));
       }
-      return movedMessages(lists.flat(), this.folders, role, destinationFolderId);
+      return lists.flat();
     } catch (err) {
       Log.w(
         'MAIL-STORE',
-        `the messages of the move could not be read (${classifyMailFailure(err).kind})`
+        `the messages of an action could not be read (${classifyMailFailure(err).kind})`
       );
       return null;
     }
+  }
+
+  /**
+   * The messages of `conversationIds` as they stand BEFORE a read / flag toggle, so its undo can put
+   * back exactly what changed (`toggleUndoSteps`). `null` offline or when they could not be read.
+   */
+  async messageStates(conversationIds: readonly string[]): Promise<MessageSummary[] | null> {
+    Log.d('MAIL-STORE', `message states: ${conversationIds.length} conversations`);
+    if (this.offline) {
+      Log.d('MAIL-STORE', 'offline: the toggle is queued, its undo is the conversation inverse');
+      return null;
+    }
+    return this.readMessages(conversationIds);
+  }
+
+  /** "Annuler" after a toggle: runs each step through the same queue as the toggle itself. */
+  async undoToggle(steps: readonly ToggleUndoStep[]): Promise<'applied' | 'queued'> {
+    Log.d('MAIL-STORE', `undo a toggle: ${steps.length} step(s)`);
+    let outcome: 'applied' | 'queued' = 'applied';
+    for (const step of steps) {
+      if ((await this.act(step.op, step.ids, undefined, undefined, step.target)) === 'queued') {
+        outcome = 'queued';
+      }
+    }
+    // A message-level step names ids the list does not hold: the rows are read again from the server.
+    if (outcome === 'applied' && steps.some((step) => step.target === 'message')) {
+      await this.reloadListed();
+    }
+    return outcome;
+  }
+
+  /** The rows an owed move took out of the list, by outbox slot: what cancelling it puts back. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a template
+  private readonly leftRows = new Map<string, { rows: ConversationSummary[]; order: string[] }>();
+
+  /**
+   * "Annuler" after a move that is STILL OWED (offline, or queued after a transport failure). The
+   * decision is the outbox's, from durable state and under the drain's own lock (`cancelAction`):
+   * - the slot was still there: it is gone, nothing was ever sent, the rows come back to the list;
+   * - it was replayed meanwhile: a move back goes out, to each message's own origin when `moved` is
+   *   known, else the conversations to `origin` (the folder they were listed in).
+   * `destinationRole` is the role of the folder they were moved to: it keeps the move back off the
+   * messages that were never in the folder listed.
+   */
+  async undoQueuedMove(undo: QueuedMoveUndo): Promise<'applied' | 'queued'> {
+    Log.d('MAIL-STORE', `undo a queued move: ${undo.ids.length} conversations`);
+    const outbox = this.local?.outbox;
+    const cancelled = outbox ? await outbox.cancelAction(undo.slot) : false;
+    const left = this.leftRows.get(undo.slot) ?? { rows: [], order: [] };
+    this.leftRows.delete(undo.slot);
+    if (cancelled) {
+      Log.d('MAIL-STORE', 'undo: the move was still owed - cancelled, nothing was sent');
+      this.restoreRows(left.rows, left.order);
+      if (!this.offline) await this.reloadListed();
+      return 'applied';
+    }
+    if (undo.moved && undo.moved.length > 0) return this.undoMove(undo.moved);
+    if (undo.origin === null) {
+      Log.w('MAIL-STORE', 'undo: the move was replayed and its origin is not known - not undone');
+      throw new MailError('internal', 'undo-without-origin');
+    }
+    Log.d('MAIL-STORE', `undo: the move was replayed - back to folder ${undo.origin}`);
+    const outcome = await this.act('move', undo.ids, undo.origin, undo.destinationRole);
+    if (outcome === 'applied' && this.currentFolderId === undo.origin) await this.reloadListed();
+    return outcome;
+  }
+
+  /** Puts `rows` back in the list at the places `order` gave them, each once (the undo of an owed move). */
+  private restoreRows(rows: readonly ConversationSummary[], order: readonly string[]): void {
+    const present = new SvelteSet(this.conversations.map((c) => c.id));
+    const back = rows.filter((r) => !present.has(r.id));
+    if (back.length === 0) return;
+    const place = (id: string) => {
+      const at = order.indexOf(id);
+      return at === -1 ? Number.MAX_SAFE_INTEGER : at;
+    };
+    this.conversations = [...this.conversations, ...back].sort((a, b) => place(a.id) - place(b.id));
+    this.keepListCopy();
   }
 
   /**
@@ -961,6 +1086,13 @@ export class MailStore {
     const outbox = this.local?.outbox;
     if (!outbox) throw new MailError('not_signed_in', 'no-outbox');
     const slot = await outbox.queueAction(op, targets, folderId ?? null, listedRole, target);
+    if (target === 'conversation' && LEAVES_FOLDER.has(op)) {
+      // The rows leave the list ahead of the server: kept, so cancelling the slot puts them back.
+      this.leftRows.set(slot, {
+        rows: this.conversations.filter((c) => targets.includes(c.id)),
+        order: this.conversations.map((c) => c.id),
+      });
+    }
     if (target === 'message') {
       Log.d('MAIL-STORE', `act ${op} by message: owed, the list is not rewritten locally`);
       return { slot };
@@ -1073,10 +1205,15 @@ export class MailStore {
    * as {@link act} does.
    */
   async archive(ids: readonly string[] = this.selected): Promise<'applied' | 'queued'> {
+    return (await this.archiveSlotted(ids)).outcome;
+  }
+
+  /** {@link archive}, with the slot of the move while it is owed ({@link actSlotted}). */
+  async archiveSlotted(ids: readonly string[] = this.selected): Promise<ActResult> {
     const targets = [...ids];
-    if (targets.length === 0) return 'applied';
+    if (targets.length === 0) return { outcome: 'applied', slot: null };
     const folder = await this.archiveFolder();
-    return this.act('move', targets, folder.id);
+    return this.actSlotted('move', targets, folder.id);
   }
 
   /** The archive folder of the tree, or the one created now (the folder counts reload after). */

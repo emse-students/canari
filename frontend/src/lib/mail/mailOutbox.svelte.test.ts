@@ -529,6 +529,24 @@ describe('a folder action owed', () => {
     ]);
   });
 
+  it('an owed action is cancelled once, and nothing is sent; one already replayed or not an action is not', async () => {
+    const server = fakeServer();
+    const { box, state } = outbox(server);
+    state.ready = false;
+    const slot = await box.queueAction('move', ['c1'], '7', 'inbox');
+    expect(await box.cancelAction(slot)).toBe(true);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+    expect(await box.cancelAction(slot)).toBe(false);
+    state.ready = true;
+    await box.drain();
+    expect(server.act).not.toHaveBeenCalled();
+    // Replayed: the slot is gone, so the undo must send a move back instead.
+    const replayed = await box.queueAction('move', ['c2'], '7', 'inbox');
+    await box.drain();
+    expect(await box.cancelAction(replayed)).toBe(false);
+    expect(await box.cancelAction('send:whatever')).toBe(false);
+  });
+
   it('settle drains it: answered is true, a network still gone leaves it owed', async () => {
     const server = fakeServer();
     const { box } = outbox(server);
