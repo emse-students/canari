@@ -128,6 +128,10 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
       `CREATE TABLE users (id varchar(255) PRIMARY KEY, "firstName" text, "lastName" text,
          "displayName" text, admin boolean NOT NULL DEFAULT false, posts text[] NOT NULL DEFAULT '{}')`
     );
+    // The cashier list getPayoutAccount reads marks a departed member by this table.
+    await admin.query(
+      `CREATE TABLE association_members (id serial PRIMARY KEY, "associationId" uuid NOT NULL, "userId" varchar(255) NOT NULL)`
+    );
     await admin.query(
       `INSERT INTO users (id, "firstName", admin) VALUES ('global-admin', 'Admin', true),
          ('member-1', 'Ada', false), ('member-2', 'Bob', false)`
@@ -210,6 +214,12 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
         [id]
       )
     )[0] as { ready: boolean; cause: string | null };
+  const detailOf = async (id: string) =>
+    (
+      (await ds.query(`SELECT "lydiaReadinessDetail" AS detail FROM associations WHERE id = $1`, [
+        id,
+      ])) as Array<{ detail: string | null }>
+    )[0].detail;
   const flags = async (id: string) =>
     (
       await ds.query(
@@ -276,11 +286,19 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
     tell.mockClear();
     tellDelegation.mockClear();
 
-    await associations.revertLydiaReadinessAfterRefusal(VENDOR, 'request-refused', {
-      path: 'shop',
-      id: 'checkout-it',
-    });
+    await associations.revertLydiaReadinessAfterRefusal(
+      VENDOR,
+      'request-refused',
+      { path: 'shop', id: 'checkout-it' },
+      "Ce lieu d'activite est temporairement bloque"
+    );
     expect(await stateOf(HOLDER)).toEqual({ ready: false, cause: 'request-refused' });
+    expect(await detailOf(HOLDER)).toBe("Ce lieu d'activite est temporairement bloque");
+    // The managers' card reads it back with the cause (display only).
+    expect((await associations.getPayoutAccount(HOLDER)).readiness).toMatchObject({
+      cause: 'request-refused',
+      detail: "Ce lieu d'activite est temporairement bloque",
+    });
     expect(await flags(own.id)).toEqual({ isActive: false, activationWithheld: true });
     expect(await flags(delegate.id)).toEqual({ isActive: false, activationWithheld: true });
     expect(await flags(pending.id)).toEqual({ isActive: true, activationWithheld: false });
@@ -304,19 +322,20 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
     expect(delegationTells(CLUB)).toEqual(['receiver-not-ready']);
     expect(delegationTells(PENDING_CLUB)).toEqual([]);
 
-    // An unsigned VALIDATED does not clear Lydia's own refusal: nothing released.
+    // An unsigned VALIDATED CLEARS Lydia's own refusal (owner, 2026-12-10): released, the sentence
+    // erased, nobody told (the clear is silent; "active" is heard at the next success).
     await expect(
       products.markLydiaReady(VENDOR, 'webhook-validated', { path: 'webhook' })
-    ).resolves.toMatchObject({ kind: 'held-by-lydia' });
-    expect(await stateOf(HOLDER)).toEqual({ ready: false, cause: 'request-refused' });
-    expect(await flags(own.id)).toEqual({ isActive: false, activationWithheld: true });
-
-    await products.markLydiaReady(VENDOR, 'admin', { path: 'admin' });
+    ).resolves.toMatchObject({ kind: 'transitioned', previousCause: 'request-refused' });
+    expect(await stateOf(HOLDER)).toEqual({ ready: true, cause: 'webhook-validated' });
+    expect(await detailOf(HOLDER)).toBeNull();
+    expect(tellsTo(HOLDER)).toBe(1);
+    expect(tell).toHaveBeenLastCalledWith(expect.anything(), 'paused', ['manager-1']);
     expect(await flags(own.id)).toEqual({ isActive: true, activationWithheld: false });
     expect(await flags(delegate.id)).toEqual({ isActive: true, activationWithheld: false });
     expect(await flags(offSale.id)).toEqual({ isActive: false, activationWithheld: false });
-    // Released in the readiness transaction, and told so.
-    expect(delegationTells(CLUB)).toEqual(['receiver-not-ready', 'resumed']);
+    // Released in the readiness transaction; the clear tells nobody.
+    expect(delegationTells(CLUB)).toEqual(['receiver-not-ready']);
 
     takeLogged(
       'error',
@@ -324,7 +343,11 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
     );
     takeLogged(
       'warn',
-      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED does not clear Lydia's own request-refused \(webhook\) - nothing written; a global admin re-checks and validates by hand$/
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED CLEARED Lydia's own request-refused \(webhook\); before: was marked by request-refused at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; the next request Lydia refuses reverts it; managers not told \(a clear of a Lydia refusal is silent\)$/
+    );
+    takeLogged(
+      'warn',
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: the clear of a Lydia refusal tells the managers nobody \(a notice cycle is bounded by durable state\)$/
     );
   });
 
@@ -600,21 +623,27 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
             id: `race-${round}`,
           }),
         ]);
-        // Either order ends NOT ready (an unsigned VALIDATED never undoes a refusal), and nothing
-        // that was withheld is on sale: a release that ran after the revert released nothing.
-        expect(await stateOf(HOLDER)).toEqual({ ready: false, cause: 'request-refused' });
-        expect((await flags(withheld.id)).isActive).toBe(false);
-        expect((await flags(onSale.id)).isActive).toBe(false);
+        // Either order is consistent (owner, 2026-12-10: a VALIDATED clears a refusal, the next
+        // refusal reverts it again): ready WITH the products released, or not ready WITH none on sale.
+        const state = await stateOf(HOLDER);
+        const ready = state.ready;
+        expect(state).toEqual(
+          ready
+            ? { ready: true, cause: 'webhook-validated' }
+            : { ready: false, cause: 'request-refused' }
+        );
+        expect((await flags(withheld.id)).isActive).toBe(ready);
+        expect((await flags(onSale.id)).isActive).toBe(ready);
       }
-      // RACY COUNTS: each round races a revert against a VALIDATED, so how many revert (and are then
-      // told they clear nothing) is the race's to decide: 0 to 10 of them over the rounds.
+      // RACY COUNTS: each round races a revert against a VALIDATED, so how many revert, and how many
+      // VALIDATED then clear that refusal, is the race's to decide: 0 to 10 of each over the rounds.
       takeEvery(
         'error',
         /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 \(shop race-\d+\); before: was marked by webhook-validated at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 2 on-sale product\(s\) withheld; \d+ global admin\(s\) told; managers told next$/
       );
       takeEvery(
         'warn',
-        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED does not clear Lydia's own request-refused \(webhook\) - nothing written; a global admin re-checks and validates by hand$/
+        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED CLEARED Lydia's own request-refused \(webhook\); before: was marked by request-refused at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; the next request Lydia refuses reverts it; managers told next$/
       );
     });
 

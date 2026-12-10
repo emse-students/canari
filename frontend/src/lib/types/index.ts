@@ -377,4 +377,12 @@ export interface Conversation {
    * a stub whose messages are not loaded yet (`conversationHasActivity`). Absent: not stated.
    */
   hasRealMessage?: boolean;
+  /**
+   * The SERVER time (Unix ms) of the Welcome that admitted this account to the group: the instant the
+   * group became this account's, written once by the Welcome path and never moved by the group sweep.
+   * With `startedAt` it keys a group that holds no real message (`conversationRecency`): the later of
+   * the two, so a group created weeks ago and joined today sits at the top of the list, on every device.
+   * Absent: not admitted by a Welcome here (created by this account, or a row from before the field).
+   */
+  admittedAt?: number;
 }

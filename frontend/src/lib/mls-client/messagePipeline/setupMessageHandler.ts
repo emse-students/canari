@@ -937,6 +937,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
             lifecycle: 'pending',
             identity: { contactName: joinedGroupId, displayName: joinedGroupId },
             lastMessageAt: seed,
+            admittedAt: seed,
           })
         );
         saveConversation(joinedGroupId).catch(() => {});
@@ -2257,12 +2258,15 @@ async function upsertConversation(
     // 0 is no seed either: a row with no message, seed or start is persisted as recency 0 and read
     // back as `lastMessageAt: 0`.
     const lastMessageAt = existing.lastMessageAt || seed;
+    // WRITE-ONCE like the seed: a re-Welcome never moves the admission instant of a row that has one.
+    const admittedAt = existing.admittedAt ?? seed;
     const updated = {
       ...existing,
       id: joinedGroupId,
       name: displayName,
       lifecycle: 'active' as const,
       ...(lastMessageAt !== undefined ? { lastMessageAt } : {}),
+      ...(admittedAt !== undefined ? { admittedAt } : {}),
     };
     if (newConvoKey !== joinedGroupId) {
       // Same DM peer under a different groupId (an independent duplicate group): re-key the
@@ -2315,6 +2319,7 @@ async function upsertConversation(
           ...(isDirect ? { directPeerId } : {}),
         },
         lastMessageAt: seed,
+        admittedAt: seed,
       })
     );
   }
@@ -2422,6 +2427,7 @@ async function writeRowForHeldGroup(
         lifecycle: 'active',
         identity: { contactName: groupId, displayName: groupId },
         lastMessageAt: seed,
+        admittedAt: seed,
       })
     );
     await deps.saveConversation(groupId).catch((e: unknown) => {

@@ -44,8 +44,9 @@ export class InternalLydiaEnrolmentController {
    * `vendorToken` ready (`ProductsService.markLydiaReady`, cause `webhook-validated`; the risk of an
    * unsigned VALIDATED was accepted by the owner on 2026-10-30). ONLY `ready: true` with that cause
    * is accepted: `BUSINESS_UNVALIDATED` never changes state (decided 2026-10-30), so no body can
-   * make this route turn an association NOT ready, nor clear what Lydia itself reported
-   * (`held-by-lydia`, a 200 that wrote nothing). Answers what happened; no holder is `no-holder`, a
+   * make this route turn an association NOT ready, nor switch onto a standby Business Lydia itself
+   * refused (`held-by-lydia`, a 200 that wrote nothing); on an ACTIVE holder a VALIDATED does
+   * clear a Lydia refusal (owner, 2026-12-10). Answers what happened; no holder is `no-holder`, a
    * 200 - nothing to retry - EXCEPT for the token a pending `business/create` answered and that is
    * not linked yet (`no-holder-enrolment-in-flight`): the VALIDATED names the Business being linked,
    * so this answers 503 and core answers Lydia 503, asking for a retry. That Lydia retries a 503 is

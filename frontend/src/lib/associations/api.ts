@@ -3003,7 +3003,7 @@ export interface AssociationPayoutAccount {
   /** The Responsable (a Lydia cashier, `confirmed` or not); `phoneEnd` is the ONLY phone data returned. */
   responsable?: LydiaResponsable | null;
   /** The last readiness change and its cause; null when none was ever recorded. */
-  readiness?: { cause: LydiaReadinessCause; at: string } | null;
+  readiness?: { cause: LydiaReadinessCause; at: string; detail?: string | null } | null;
   /** ISO instant a `business/create` was started and its outcome is not known or cleared yet. */
   enrolmentInFlightSince?: string | null;
   /** ISO instant a Responsable step was claimed and its outcome is not known or cleared yet. */
