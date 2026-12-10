@@ -16,8 +16,8 @@ describe('mailSwipeSides', () => {
     expect(mailSwipeSides(false)).toEqual({ right: 'toggle_read', left: 'archive' });
   });
 
-  it('nothing to archive in the archive folder, read state still toggles', () => {
-    expect(mailSwipeSides(true)).toEqual({ right: 'toggle_read', left: null });
+  it('in the archive folder the left swipe puts the mail back, read state still toggles', () => {
+    expect(mailSwipeSides(true)).toEqual({ right: 'toggle_read', left: 'unarchive' });
   });
 });
 
@@ -45,8 +45,8 @@ describe('mailSwipeOffset and mailSwipeAction', () => {
   });
 
   it('a side with no action does not move the row, so it can never arm', () => {
-    const inArchive = mailSwipeSides(true);
-    expect(mailSwipeOffset(-300, inArchive)).toBe(0);
-    expect(mailSwipeAction(mailSwipeOffset(-300, inArchive), inArchive)).toBeNull();
+    const none = { right: 'toggle_read', left: null } as const;
+    expect(mailSwipeOffset(-300, none)).toBe(0);
+    expect(mailSwipeAction(mailSwipeOffset(-300, none), none)).toBeNull();
   });
 });

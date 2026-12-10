@@ -33,6 +33,8 @@
     offset: number;
     /** What letting go does now, when armed. */
     armed: MailSwipeAction | null;
+    /** What the left swipe does in the folder listed: "Archiver", or the way back in the archive. */
+    leftAction?: 'archive' | 'unarchive';
     onOpen: (id: string) => void;
     onToggle: (id: string) => void;
     /** Shift+click: the range from the row last toggled to this one (a plain toggle when omitted). */
@@ -52,6 +54,7 @@
     active,
     offset,
     armed,
+    leftAction = 'archive',
     onOpen,
     onToggle,
     onRange = onToggle,
@@ -104,7 +107,9 @@
         </span>
       {:else}
         <span class="flex items-center gap-2 {armed ? '' : 'opacity-60'}">
-          {m.mail_action_archive()}<Archive size={20} />
+          {leftAction === 'unarchive' ? m.mail_action_unarchive() : m.mail_action_archive()}<Archive
+            size={20}
+          />
         </span>
       {/if}
     </div>

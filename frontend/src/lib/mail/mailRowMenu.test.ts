@@ -21,9 +21,10 @@ describe('mailRowMenuKeys', () => {
     ]);
   });
 
-  it('has no archive entry in the archive folder', () => {
-    expect(mailRowMenuKeys({ unread: false, flagged: false, canArchive: false })).not.toContain(
-      'archive'
-    );
+  it('has no archive entry in the archive folder, but the way back to the inbox', () => {
+    const keys = mailRowMenuKeys({ unread: false, flagged: false, canArchive: false });
+    expect(keys).not.toContain('archive');
+    expect(keys).toContain('unarchive');
+    expect(keys).toContain('move');
   });
 });

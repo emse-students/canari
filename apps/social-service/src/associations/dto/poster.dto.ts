@@ -45,6 +45,16 @@ export class UpdatePosterProjectDto {
   @IsOptional()
   layout?: Record<string, unknown>;
 
+  /**
+   * The layout as JSON TEXT, sent by builds since 1.10.1 in place of `layout`: the edge WAF in front
+   * of the service refuses a JSON body of more than 1000 leaves, and a drawn map has thousands. The
+   * controller parses it into `layout` before anything reads it; text that is not a JSON object is a 400.
+   */
+  @IsString()
+  @MaxLength(2_000_000)
+  @IsOptional()
+  layoutText?: string;
+
   @IsUUID()
   @IsOptional()
   spaceId?: string;
