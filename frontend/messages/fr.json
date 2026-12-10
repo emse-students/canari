@@ -7881,6 +7881,7 @@
   "mail_folders_mine": "Mes dossiers",
   "mail_folders_open": "Ouvrir les dossiers",
   "mail_action_archive": "Archiver",
+  "mail_action_unarchive": "Remettre dans la boîte de réception",
   "mail_action_open": "Ouvrir",
   "mail_row_menu_label": "Menu du message",
   "mail_action_trash": "Supprimer",
