@@ -365,6 +365,46 @@ export function findConversationKeyByGroupId(
 }
 
 /**
+ * Erases a stale member name from a group's stored row (`isStaleMemberName`): the name an older
+ * build wrote there before sealed names, which every cold start has since recognised, ignored and
+ * reported again. The row is repaired ONCE, and only when it still holds exactly that undated name -
+ * a name the members gave since (dated), or one written meanwhile, is never touched.
+ *
+ * @returns whether the row was changed
+ */
+export async function eraseStaleStoredName(params: {
+  conversations: Map<string, Conversation>;
+  groupId: string;
+  /** The stale text that was recognised. */
+  name: string;
+  saveConversation?: (key: string) => Promise<void>;
+}): Promise<boolean> {
+  const { conversations, groupId, name, saveConversation } = params;
+  const key = findConversationKeyByGroupId(conversations, groupId);
+  const convo = key === undefined ? undefined : conversations.get(key);
+  if (key === undefined || !convo) {
+    console.debug(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... no stored row to erase a stale name from`
+    );
+    return false;
+  }
+  if (convo.nameAt != null || convo.name.trim() !== name.trim()) {
+    console.debug(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the row no longer holds that undated name - left as it is`
+    );
+    return false;
+  }
+  conversations.set(key, { ...convo, name: '' });
+  console.debug(`[GROUP_LABEL] ${groupId.slice(0, 8)}... stale stored name erased`);
+  await saveConversation?.(key).catch((err: unknown) =>
+    console.warn(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the erased name was not saved: ${String(err)}`
+    )
+  );
+  return true;
+}
+
+/**
  * Whether `convo` is a DIRECT conversation with `peer` (already lower-cased), whatever its lifecycle.
  *
  * The identity half of {@link findDirectConversationByPeer}, exported for the one question that

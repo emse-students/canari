@@ -1723,8 +1723,9 @@ static NSString *const kCanariRingtoneSound = @"canari_ring_callkit.wav";
 /// anything up - see `CanariSendReadWatermark`. 0 means unknown, which those actions read as "say
 /// nothing" rather than substituting a clock.
 ///
-/// `soundFile` names one of the bundled palette-A files; nil is the system default, which is what a
-/// post, a form and the pending-sync notice keep (Android files those on silent-or-default channels).
+/// `soundFile` names one of the bundled palette-A files; nil is the system default (the pending-sync
+/// notice keeps it); the EMPTY string is no sound at all, which is what a post, a like, a follower,
+/// the agenda and the other kinds Android files on its silent `canari_social` get (owner, 2026-12-09).
 ///
 /// `requestIdentifier`, when set, is the request's identifier as the server named it - a post's
 /// `collapseId` (owner, 2026-11-14), the same id APNs files the remote push under - so this local
@@ -1748,9 +1749,10 @@ static void CanariPostLocalNotification(NSString *title, NSString *body, NSStrin
   UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
   content.title = title.length > 0 ? title : @"Canari";
   content.body = body ?: @"";
-  content.sound = quiet                  ? nil
-                  : soundFile.length > 0 ? [UNNotificationSound soundNamed:soundFile]
-                                         : [UNNotificationSound defaultSound];
+  content.sound = quiet                   ? nil
+                  : soundFile == nil      ? [UNNotificationSound defaultSound]
+                  : soundFile.length > 0  ? [UNNotificationSound soundNamed:soundFile]
+                                          : nil;
   if (quiet) {
     if (@available(iOS 15.0, *)) {
       content.interruptionLevel = UNNotificationInterruptionLevelPassive;
@@ -5630,11 +5632,11 @@ static void CanariHandleFcmData(NSDictionary *data) {
     BOOL quiet = collapseId.length > 0 && [data[@"quiet"] isKindOfClass:[NSString class]] &&
                  [(NSString *)data[@"quiet"] isEqualToString:@"true"];
     // The house sound of the kind, chosen as `push-payload.ts` `internalApnsSound` chooses it: a form
-    // or booking notice `confirm`, a comment (it names its `commentId`) `comment`, anything else the
-    // system default.
+    // or booking notice `confirm`, a comment (it names its `commentId`) `comment`, anything else NO
+    // sound (the empty string), as Android's silent `canari_social` channel.
     NSString *commentId =
         [data[@"commentId"] isKindOfClass:[NSString class]] ? data[@"commentId"] : @"";
-    NSString *houseSound = nil;
+    NSString *houseSound = @"";
     if ([msgType isEqualToString:@"form_reminder"]) {
       houseSound = kCanariSoundConfirm;
     } else if (commentId.length > 0) {

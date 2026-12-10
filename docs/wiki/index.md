@@ -137,6 +137,7 @@
 - [Cloudflare edge](infrastructure/cloudflare-edge.md) - the zone configured by hand with no representation in git: what lives there, how to read it, and the tunnel token rotation
 - [Upstream reachability](infrastructure/upstream-reachability.md) - the 15-minute report for a public name whose tunnel has no connector (gallery, dev, legacy, production), and the `--protocol http2` decision
 - [Databases](infrastructure/databases.md) - PostgreSQL, Redis, Garage
+- [The migration baselines](infrastructure/migration-baseline.md) - one generated schema file per service, frozen at a stable tag: how a fresh database is built, what a deploy does with it, how it is proven equal to the chain
 - [Backup system](infrastructure/backup.md) - Daily cron, offsite rsync
 - [Host OS updates](infrastructure/host-updates.md) - the four boxes' security updates, the `#clear` without which the policy is decorative, the 30-second `502` this scope does NOT incur, and the daily run that fails on a finding
 - [Dev environment](infrastructure/dev-environment.md) - `dev.canari-emse.fr`: what keeps it apart from production, the full copy and its three strips, the declared version gap, and the one kind of evidence that lifts a merge ceiling

@@ -332,6 +332,8 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8081}
       # What one member may upload per rolling 24 hours, in bytes; unset = the service's default (2 GB).
       MEDIA_MEMBER_DAILY_UPLOAD_BYTES: ${MEDIA_MEMBER_DAILY_UPLOAD_BYTES:-}
+      # Orphan reconciler: off (dry-run report only) until the report has been read.
+      MEDIA_ORPHAN_RECLAIM_APPLY: ${MEDIA_ORPHAN_RECLAIM_APPLY:-}
       # The estate's exact origin list, the one chat-gateway reads: it names the dev-server pair,
       # which this service accepts on no other ground (cors-origins.ts).
       ALLOW_ORIGIN: *local-origins
@@ -503,6 +505,10 @@ services:
     ports:
       - "3014:3014"
     environment:
+      # Media delete queue and unclassified-object pass: off (dry-run report only) by default.
+      MEDIA_RECLAIM_APPLY: ${MEDIA_RECLAIM_APPLY:-}
+      MEDIA_CLASSIFY_APPLY: ${MEDIA_CLASSIFY_APPLY:-}
+      MEDIA_DELETE_OUTBOX_APPLY: ${MEDIA_DELETE_OUTBOX_APPLY:-}
       # As the deployed estates set it (a recreated peer is re-resolved in 2 s, not Bun's 30 s);
       # compose-wiring.test.sh holds this estate to the keys production forwards.
       BUN_CONFIG_DNS_TIME_TO_LIVE_SECONDS: "2"

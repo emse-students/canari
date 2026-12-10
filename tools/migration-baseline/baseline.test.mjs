@@ -1,0 +1,242 @@
+// The baselines are GENERATED, so what needs a test is the generator's contract:
+//   1. the committed baselines are what the generator produces today (no drift, no hand edit)
+//   2. baseline + the newer migrations builds the same schema as the whole old chain (THE equivalence)
+//   3. that equivalence test can fail: a tampered baseline, a dropped newer file, a missing baseline each
+//      make `check` report a difference (the mutation proofs, run on every CI pass)
+//   4. the header each baseline carries is what the shell runner reads, and is consistent
+// THE BASELINES ARE FROZEN AT THEIR CUT: generated from the entities and the migration files exactly as the
+// cut tag held them, so neither an entity PR nor the deletion of the replaced files rewrites or breaks them.
+// The tag must be fetched (git fetch --depth=1 origin tag <cut>): the test fails, never skips, without it.
+// Run: cd tools/migration-baseline && bun test (the services' node_modules must be installed: the
+// entities are compiled with tsc to get decorator metadata).
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { check } from './cli.mjs';
+import { deadCandidates, statementKinds } from './churn.mjs';
+import {
+  EMPTY_DATABASE_NOOPS, REPO, SERVICES, buildCutReference, buildHeadReference, canonArrayCasts, cleanBuilds, compileService,
+  cutOf, filesAtTag, tagCommit, verifyCutCommit, generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump,
+  readBaselines, replacedFiles, seedBlocks, splitStatements
+} from './lib.mjs';
+
+const MINUTES = 60_000;
+const baselines = readBaselines();
+const NL = String.fromCharCode(10);
+
+describe('splitStatements', () => {
+  test('cuts on a top-level semicolon and drops comment-only fragments', () => {
+    expect(splitStatements('SELECT 1; -- trailing' + NL + 'SELECT 2;' + NL + '-- only a comment' + NL)).toEqual([
+      'SELECT 1;', '-- trailing' + NL + 'SELECT 2;'
+    ]);
+  });
+  test('a semicolon inside a string, a quoted name, a comment or a dollar body does not cut', () => {
+    const sql = [
+      "INSERT INTO t VALUES ('a;b');",
+      'SELECT "x;y" FROM t;',
+      '/* a; b */ SELECT 3;',
+      'DO $$ BEGIN PERFORM 1; PERFORM 2; END $$;',
+      'SELECT $tag$ ; $tag$;'
+    ].join(NL);
+    expect(splitStatements(sql)).toHaveLength(5);
+  });
+  test('an escaped quote does not end the string early', () => {
+    expect(splitStatements("SELECT 'it''s; fine'; SELECT 2;")).toHaveLength(2);
+  });
+});
+
+const dumpOf = (...tables) =>
+  tables
+    .map(([name, cols]) => ['--', `-- Name: ${name}; Type: TABLE; Schema: public; Owner: -`, '--', '', `CREATE TABLE public.${name} (`, cols.map((c) => '    ' + c).join(',' + NL), ');', ''].join(NL))
+    .join(NL) + NL + '--' + NL + '-- PostgreSQL database dump complete' + NL;
+
+describe('the comparison form of a dump', () => {
+  test('both deparsings of a text[] CHECK compare equal', () => {
+    const first = "CHECK ((kind = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])))";
+    const second = "CHECK ((kind = ANY (ARRAY[('a'::character varying)::text, ('b'::character varying)::text])))";
+    expect(canonArrayCasts(first)).toBe(canonArrayCasts(second));
+    expect(canonArrayCasts(first)).not.toContain(')::text[]');
+  });
+  test('the order of objects and of table columns does not matter, their content does', () => {
+    const a = dumpOf(['t', ['a integer', 'b text']], ['u', ['x integer']]);
+    const b = dumpOf(['u', ['x integer']], ['t', ['b text', 'a integer']]);
+    expect(normaliseDump(a)).toBe(normaliseDump(b));
+    expect(normaliseDump(a)).not.toBe(normaliseDump(b.replace('b text', 'b bigint')));
+  });
+  test('parseDump gives every block a type and a name', () => {
+    const blocks = parseDump(dumpOf(['t', ['a integer']]));
+    expect(blocks.map((x) => x.key)).toEqual(['TABLE|t']);
+  });
+});
+
+describe('seed rows are deterministic', () => {
+  test('a column with a volatile default is left to its default, the rest is ordered', async () => {
+    const db = await newDb();
+    await db.exec(`CREATE TABLE seeds (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), at timestamptz DEFAULT now() NOT NULL, kind text NOT NULL, note text);
+      INSERT INTO seeds (kind, note) VALUES ('b', NULL), ('a', 'it''s');`);
+    const [block] = await seedBlocks(db, 'seeds');
+    expect(block.sql.split(NL)).toEqual([
+      'INSERT INTO public.seeds ("kind", "note") VALUES (' + "'a', 'it''s');",
+      'INSERT INTO public.seeds ("kind", "note") VALUES (' + "'b', NULL);"
+    ]);
+    await db.exec('CREATE TABLE refs (seed uuid REFERENCES seeds(id))');
+    expect(await seedBlocks(db, 'seeds')).toHaveLength(1);
+    await db.exec('INSERT INTO refs SELECT id FROM seeds LIMIT 1');
+    await expect(seedBlocks(db, 'seeds')).rejects.toThrow(/reference it/);
+    await db.close();
+  });
+});
+
+describe('the committed baselines are well formed', () => {
+  test('every service has one, with its header', () => {
+    expect(Object.keys(baselines).sort()).toEqual([...SERVICES].sort());
+    for (const [service, sql] of Object.entries(baselines)) {
+      expect(sql.split(NL, 1)[0]).toBe(`-- canari:baseline ${service}`);
+      expect(sql).toMatch(/^-- canari:cut v\d+\.\d+\.\d+$/m);
+      expect(sql).toMatch(/^-- canari:cut-commit [0-9a-f]{40}$/m);
+      expect(sql).toContain('GENERATED');
+      expect(sql.includes('\r')).toBe(false);
+    }
+  });
+  test('a baseline replaces only files of its own service, that its cut tag holds, once', () => {
+    const seen = new Set();
+    const atCut = new Set(filesAtTag(cutOf(baselines)));
+    for (const [service, sql] of Object.entries(baselines)) {
+      const files = replacedFiles(sql);
+      expect(files.length).toBeGreaterThan(0);
+      for (const f of files) {
+        expect(f.startsWith(`apps/${service}/src/migrations/`)).toBe(true);
+        expect(atCut.has(f)).toBe(true);
+        expect(seen.has(f)).toBe(false);
+        seen.add(f);
+      }
+    }
+  });
+  test('a replaced set is a prefix of its service chain: no newer file sorts before a replaced one', () => {
+    for (const [service, sql] of Object.entries(baselines)) {
+      const replaced = new Set(replacedFiles(sql));
+      const chain = [...new Set([...replaced, ...listMigrations()])].sort().filter((f) => f.startsWith(`apps/${service}/`));
+      const firstNewer = chain.findIndex((f) => !replaced.has(f));
+      if (firstNewer === -1) continue;
+      expect(chain.slice(firstNewer).some((f) => replaced.has(f))).toBe(false);
+    }
+  });
+  test('every tolerated empty-database no-op is inside a replaced set (else the list is stale)', () => {
+    const replaced = new Set(Object.values(baselines).flatMap(replacedFiles));
+    for (const f of Object.keys(EMPTY_DATABASE_NOOPS)) expect(replaced.has(f)).toBe(true);
+  });
+  test('no data statement of the baseline touches a table its header does not name as seeded', () => {
+    for (const sql of Object.values(baselines)) {
+      const seeded = new Set([...sql.matchAll(/^-- canari:seeded (\S+)$/gm)].map((m) => m[1]));
+      for (const m of sql.matchAll(/^INSERT INTO (?:public\.)?"?(\w+)"?/gm)) expect(seeded.has(m[1])).toBe(true);
+    }
+  });
+});
+
+describe('equivalence with the whole chain, and the proof the test can fail', () => {
+  let reference;
+  beforeAll(async () => {
+    ORM_SERVICES.forEach((s) => compileService(s, { rebuild: true }));
+    reference = await buildHeadReference({ baselines });
+  }, 15 * MINUTES);
+  afterAll(async () => {
+    await reference?.db.close();
+    cleanBuilds();
+  });
+
+  test('baseline + newer migrations == the whole old chain', async () => {
+    expect(await check({ baselines, reference })).toEqual([]);
+  }, 15 * MINUTES);
+
+  test('MUTATION: a column added to a baseline is reported', async () => {
+    const sql = baselines['media-service'];
+    const m = /^CREATE TABLE public\.(\w+) \(/m.exec(sql);
+    expect(m).not.toBeNull();
+    const tampered = { ...baselines, 'media-service': sql.replace(m[0], `${m[0]}${NL}    "smuggled" integer,`) };
+    const diffs = await check({ baselines: tampered, reference });
+    expect(diffs.some((d) => d.includes(`TABLE|${m[1]}`))).toBe(true);
+  }, 15 * MINUTES);
+
+  test('MUTATION: a constraint removed from a baseline is reported', async () => {
+    const sql = baselines['social-service'];
+    const line = /^ALTER TABLE ONLY public\.\w+\s*$/m.exec(sql);
+    expect(line).not.toBeNull();
+    const at = sql.indexOf(line[0]);
+    const end = sql.indexOf(';', at) + 1;
+    const tampered = { ...baselines, 'social-service': sql.slice(0, at) + sql.slice(end) };
+    expect((await check({ baselines: tampered, reference })).length).toBeGreaterThan(0);
+  }, 15 * MINUTES);
+
+  test('MUTATION: a newer migration the fresh install forgets is reported', async () => {
+    const newer = newerFiles(baselines);
+    expect(newer.length).toBeGreaterThan(0);
+    const diffs = await check({ baselines, newer: newer.slice(1), reference });
+    expect(diffs.length).toBeGreaterThan(0);
+  }, 15 * MINUTES);
+
+  test('MUTATION: a missing baseline (its files not replayed either) is reported', async () => {
+    const { ['media-service']: _gone, ...rest } = baselines;
+    const diffs = await check({ baselines: rest, newer: newerFiles(rest).filter((f) => !f.includes('media-service')), reference });
+    expect(diffs.length).toBeGreaterThan(0);
+  }, 15 * MINUTES);
+});
+
+describe('the baselines are frozen at their cut', () => {
+  test('regenerating from the cut tag reproduces every committed byte, and HEAD plays no part', async () => {
+    const cut = cutOf(baselines);
+    const replaces = filesAtTag(cut);
+    expect([...replaces].sort()).toEqual(Object.values(baselines).flatMap(replacedFiles).sort());
+    ORM_SERVICES.forEach((s) => compileService(s, { rebuild: true, tag: cut }));
+    const reference = await buildCutReference({ tag: cut });
+    try {
+      const regenerated = await generateBaselines({ reference, replaces, cut, cutCommit: tagCommit(cut) });
+      for (const service of SERVICES) expect(regenerated[service]).toBe(baselines[service]);
+      // MUTATION: one flipped byte in a committed baseline is a difference
+      const tampered = baselines['core-service'].replace('CREATE TABLE', 'CREATE  TABLE');
+      expect(tampered).not.toBe(regenerated['core-service']);
+    } finally {
+      await reference.db.close();
+      cleanBuilds();
+    }
+  }, 15 * MINUTES);
+
+  test('the cut tag still points at the commit the baselines were built from', () => {
+    // This repo moves a stable tag onto the shipped alpha's commit: the name alone pins nothing.
+    expect(verifyCutCommit(baselines)).toBe(tagCommit(cutOf(baselines)));
+  });
+
+  test('a moved tag is refused by name (mutation: the recorded commit is not the tag has)', () => {
+    const moved = Object.fromEntries(
+      Object.entries(baselines).map(([k, sql]) => [k, sql.replace(/^-- canari:cut-commit [0-9a-f]{40}$/m, '-- canari:cut-commit ' + '0'.repeat(40))])
+    );
+    expect(() => verifyCutCommit(moved)).toThrow(/the tag moved/);
+    const bare = Object.fromEntries(Object.entries(baselines).map(([k, sql]) => [k, sql.replace(/^-- canari:cut-commit .*$/m, '')]));
+    expect(() => verifyCutCommit(bare)).toThrow(/record no single canari:cut-commit/);
+  });
+
+  test('the cut entities are not HEAD entities: the social baseline holds no column a post-cut migration adds', () => {
+    // 204 and 206 add these after the cut; a baseline built from HEAD's entities would already hold them.
+    expect(baselines['social-service']).not.toContain('packedMoves');
+    expect(baselines['social-service']).not.toContain('gapTail');
+  });
+
+  test('the baseline files sit where the runner looks for them', () => {
+    for (const service of SERVICES) expect(existsSync(join(REPO, 'apps', service, 'src', 'baseline', 'baseline.sql'))).toBe(true);
+  });
+});
+
+describe('the churn analysis', () => {
+  test('statementKinds tells a data fix from DDL and ignores comments', () => {
+    expect(statementKinds('-- ALTER TABLE x' + NL + 'UPDATE t SET a = 1;')).toEqual({ ddl: false, data: true });
+    expect(statementKinds('ALTER TABLE t ADD COLUMN IF NOT EXISTS a int;')).toEqual({ ddl: true, data: false });
+  });
+  test('deadCandidates lists a migration-added table or column no source names, and only those', () => {
+    const base = new Set(['table:live', 'column:live.id']);
+    const final = new Set([...base, 'table:orphan', 'column:orphan.x', 'column:live.used', 'column:live.unused', 'table:schema_migrations']);
+    const dead = deadCandidates({ base, final }, 'SELECT used FROM live');
+    expect(dead.tables).toEqual(['orphan']);
+    expect(dead.columns).toEqual(['orphan.x', 'live.unused']);
+    // MUTATION: naming the column in the corpus removes it from the list
+    expect(deadCandidates({ base, final }, 'live unused orphan used x').tables).toEqual([]);
+  });
+});

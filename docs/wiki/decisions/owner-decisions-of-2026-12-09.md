@@ -45,7 +45,7 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
 8. **The fix for a notification tap that opens the tab but not the conversation (app backgrounded)
    ships in `1.10.0`, even if that delays it**; its second half, the instant open from a cold start
    with the tapped message shown at once, ships too. Entry:
-   [a notification tap with the app backgrounded](../backlog.d/p2-a-notification-tap-with-the-app-backgrounded-opens-the-tab-not-the-conversation.md).
+   a notification tap with the app backgrounded (shipped in 1.10.0, entry deleted).
 9. **The media-retention work may ship in `1.10.0` with every deletion switch off by default**; a
    switch is flipped only after a pass on dev.
 10. **The cleanup rule** (owner, 2026-12-09: *"on doit toujours nettoyer (dossier, stockage,
@@ -55,3 +55,6 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
     another session's. In [CLAUDE.md](../../../CLAUDE.md) and
     [durable-rules](../durable-rules.md#release-and-ci---cicd).
 11. **THE IN-APP "QUOI DE NEUF" IS AT MOST THREE ONE-LINE ITEMS** (owner: *"texte trop long, il faut mettre des limites, la c'est incomprehensible (plein de choses anecdotiques/techniques, pas de nouvelle fonctionnalite)"*). Each item is an icon and one sentence (60 characters at most, French and English), only what a member can SEE or DO that is new: no fix, nothing technical, no settings tweak. A version with no real novelty shows NO what's-new (`NO_NEWS_FOR` in `guides/index.ts` names it). `store/whats-new.txt` may be more detailed (visible fixes), and is no longer required to equal the in-app text; it stays short and plain. Mechanism: [guided-help](../frontend/guided-help.md#whats-new-in-1100). Principle 3 (attention is not for sale): a long notice is noise.
+
+**This file stops at item 11.** Every later decision of this day is its own file in
+[2026-12-09/](2026-12-09/), cited by its link, never by a number ([why](README.md)).

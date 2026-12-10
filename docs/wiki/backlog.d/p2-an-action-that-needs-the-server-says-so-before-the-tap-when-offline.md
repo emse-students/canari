@@ -1,6 +1,8 @@
 ## P2 - the admin screens still fail after the tap offline; they must say "needs a connection" before it (2026-11-30)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: the shared pre-flight shipped (`lib/utils/needsConnection.ts`, `<Button requiresServer>`, `ui/NeedsConnectionNote.svelte`, [offline](../offline.md) section 0) and is used by the form submit (payments, seats), the booking and block sheets, the call buttons and the group invite modal. What is left is the admin screens._
 

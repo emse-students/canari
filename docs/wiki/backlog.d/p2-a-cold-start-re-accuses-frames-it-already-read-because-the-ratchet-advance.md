@@ -1,6 +1,8 @@
 ## Reading owed - a cold start no longer re-accuses frames it already read, now that every writer of the MLS state carries its marks (TAB-3b `PASS-DIRTY`, 2026-09-08)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

@@ -243,7 +243,7 @@ describe('the timed move log of a ranked game', () => {
       previousRank: null,
       ranksGained: 0,
     });
-    // An HONEST win: the cells the numbers tell safe, one at a time, 150 ms apart on average. Opening every safe cell in
+    // An HONEST win: the cells the numbers tell safe, one at a time, 400 ms apart on average (5 a second sustained is refused). Opening every safe cell in
     // reading order, instantly, is what a cheat does (`cheat.ts`), and the trap would lose that game.
     const reference = createBoard(CHALLENGE, seed, 2);
     revealCell(reference, 9, 16);
@@ -266,8 +266,9 @@ describe('the timed move log of a ranked game', () => {
     }
     for (const i of safe) {
       if (cell(i).className.includes('ms-hidden')) {
-        // 150 ms on average, never evenly: a metronome is a cheat (`cheat.ts`).
-        now += 75 + Math.floor(((Math.imul(safe.indexOf(i), 2654435761) >>> 0) / 4294967296) * 150);
+        // 400 ms on average, never evenly: a metronome is a cheat (`cheat.ts`).
+        now +=
+          200 + Math.floor(((Math.imul(safe.indexOf(i), 2654435761) >>> 0) / 4294967296) * 400);
         cell(i).click();
         flushSync();
       }

@@ -34,14 +34,39 @@ function groundBridge(): { setGround: (c: string) => void } | null {
 /** The last colour handed to the shell by this document, or null before the first post. */
 let posted: string | null = null;
 
+/** What the bottom row read: the element hit (null when nothing is hit-testable) and its ground. */
+type BottomRead = { hit: boolean; ground: string | null };
+
 /**
  * The opaque colour painted at the bottom edge of the window, as `#rrggbb`: the element the bottom
  * row hits (the tab bar, a composer, a full-bleed screen) and, through a translucent one, what shows
- * through it - so the ground always equals what is drawn there. Null when nothing there is opaque.
+ * through it - so the ground always equals what is drawn there. `hit` is false when the document
+ * has nothing hit-testable there (not laid out yet, or hidden), which is no evidence about the
+ * ground; `ground` is null when something was hit and nothing under it is opaque.
  */
-function readBottomGround(): string | null {
+function readBottomGround(): BottomRead {
   const start = document.elementFromPoint(window.innerWidth / 2, window.innerHeight - 1);
-  return groundOf(start, (el) => getComputedStyle(el).backgroundColor, cssColorToHex);
+  if (!start) return { hit: false, ground: null };
+  return {
+    hit: true,
+    ground: groundOf(start, (el) => getComputedStyle(el).backgroundColor, cssColorToHex),
+  };
+}
+
+/** Sources waiting for the next frame because the visible document has no layout yet. */
+const frameWaiters = new Set<GroundSource>();
+
+/** Sources waiting for the document to become visible, so a hidden cold start reads once it paints. */
+const waitingForPaint = new Set<GroundSource>();
+
+/** Re-reads every source that found nothing hit-testable, the moment the document is visible. */
+function onVisible(): void {
+  if (document.visibilityState !== 'visible') return;
+  document.removeEventListener('visibilitychange', onVisible);
+  const sources = [...waitingForPaint];
+  waitingForPaint.clear();
+  Log.d('nativeGround', `document visible - re-reading the bottom edge (${sources.join(', ')})`);
+  for (const source of sources) syncNativeGround(source);
 }
 
 /**
@@ -52,7 +77,35 @@ function readBottomGround(): string | null {
 export function syncNativeGround(source: GroundSource): void {
   const bridge = groundBridge();
   if (!bridge) return;
-  const ground = readBottomGround();
+  const { hit, ground } = readBottomGround();
+  if (!hit) {
+    // No evidence about the ground. Hidden document (a notification-launched cold start): read again
+    // once it is visible. Visible but nothing laid out yet: read again on the next frame, until the
+    // layout has put a child in the body; a hit never coming after that is a defect and says so.
+    Log.d(
+      'nativeGround',
+      `nothing hit-testable at the bottom edge (${source}) - read again when painted`
+    );
+    if (document.visibilityState !== 'visible') {
+      if (waitingForPaint.size === 0) document.addEventListener('visibilitychange', onVisible);
+      waitingForPaint.add(source);
+      return;
+    }
+    if (document.body.childElementCount === 0) {
+      if (frameWaiters.has(source)) return;
+      frameWaiters.add(source);
+      requestAnimationFrame(() => {
+        frameWaiters.delete(source);
+        syncNativeGround(source);
+      });
+      return;
+    }
+    Log.w(
+      'nativeGround',
+      `nothing hit-testable at the bottom edge (${source}) although the layout is mounted - the native ground is kept`
+    );
+    return;
+  }
   if (!ground) {
     Log.w(
       'nativeGround',
@@ -101,4 +154,7 @@ export function syncNativeGroundAfterTransitions(source: GroundSource): void {
 /** Forgets the last post, for a test that starts a fresh document. */
 export function forgetPostedGroundForTest(): void {
   posted = null;
+  waitingForPaint.clear();
+  frameWaiters.clear();
+  document.removeEventListener('visibilitychange', onVisible);
 }

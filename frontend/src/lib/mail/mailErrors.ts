@@ -58,6 +58,11 @@ export type MailErrorKind =
    */
   | 'transport'
   /**
+   * THIS DEVICE ended the call on purpose (the screen was left, the watch stopped: the stream's own
+   * `closed_by_us`, typed at the throw). Not a failure: nothing is accused, retried or shown as one.
+   */
+  | 'cancelled'
+  /**
    * The request was NEVER SENT: the connection was spent before its turn (lot 1's `not_sent`), or it
    * never opened at all (`MailTransportError` `unreachable`, typed where the relay socket or the
    * native socket failed to open). Safe to send again, whatever the call - `SendMsg` included.
@@ -203,6 +208,7 @@ export function classifyMailFailure(err: unknown, origin: FaultOrigin = 'call'):
   if (err instanceof MailTlsLoadError)
     return new MailError('transport', `tls-load-${err.kind}`, err);
   if (err instanceof HttpProtocolError) {
+    if (err.kind === 'closed_by_us') return new MailError('cancelled', `http-${err.kind}`, err);
     return new MailError(
       err.kind === 'not_sent' ? 'not_sent' : 'transport',
       `http-${err.kind}`,

@@ -1,6 +1,8 @@
 ## Reading owed - the native mail watcher asks the mail switch before signing in, and an account with no school address sees no Mail tab (2026-12-05)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

@@ -118,6 +118,12 @@ export const RefusalCode = {
    */
   SELF_CONVERSATION_EXISTS: 'SELF_CONVERSATION_EXISTS',
   /**
+   * 409 - `POST mls/groups` for a 1:1 the caller ALREADY created with the same peer and that is still
+   * live (`utils/direct-pair.ts`). Nothing was written; the body names the live group (`groupId`) so
+   * the client opens it instead of minting a second conversation with the same person.
+   */
+  DIRECT_CONVERSATION_EXISTS: 'DIRECT_CONVERSATION_EXISTS',
+  /**
    * 403 - a device whose build does not state the "Mes notes" capability
    * (`key_package."selfConversationVersion"`) would enter a self group: an Admit, a Welcome, an
    * external join or a welcome request. `deviceIds` names them. Such a build reads the group as an

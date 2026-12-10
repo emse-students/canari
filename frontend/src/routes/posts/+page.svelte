@@ -53,8 +53,8 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import LiveOverlay from '$lib/components/live/LiveOverlay.svelte';
+  import SearchLinkButton from '$lib/components/navigation/SearchLinkButton.svelte';
   import FeedTabRow from '$lib/components/posts/FeedTabRow.svelte';
-  import SearchRow from '$lib/components/search/SearchRow.svelte';
   import { SEARCH_PATH } from '$lib/search/searchPagePath';
   import { isSearchShortcut } from '$lib/search/shortcut';
   import FeedSuggestions from '$lib/components/suggestions/FeedSuggestions.svelte';
@@ -917,6 +917,7 @@
   <div class="hidden md:block">
     <PageHeader title={m.posts_page_title()}>
       {#snippet actions()}
+        <SearchLinkButton />
         <span class="inline-flex" use:guideAnchor={'posts.compose'}>
           <Button onclick={() => (showCreateModal = true)}>
             <SquarePen size={16} class="mr-1" />
@@ -927,16 +928,10 @@
     </PageHeader>
   </div>
 
-  <!-- THE FEED'S SEARCH ROW (owner, 2026-12-08): the same row as Discussions and Mail, but a LINK - a
-       tap opens the search page (`/search`), where the typing happens, so nothing expands here and
-       nothing moves when the keyboard opens. The app header's magnifier opens the same page. -->
-  <SearchRow
-    href={SEARCH_PATH}
-    placeholder={m.search_placeholder()}
-    class="-mx-4 md:mx-0 md:px-0"
-    data-feed-search-row
-  />
-
+  <!-- THE FEED HAS NO SEARCH ROW (owner, 2026-12-09: "Loupe seule dans le fil, barre dans les autres, elles
+       n'ont pas le meme role"): the app header's magnifier is its entry to the search page. Discussions
+       and Mail keep the `SearchRow` because their field filters in place. The tab row below is therefore
+       the FIRST element of the column and cancels the column's top padding. -->
   <!-- ONE ROW: the three tabs and the CanaReels entry (user, 2026-10-16). Its content hides while a
        search replaces the feed; its margin stays, as it always did. -->
   <!-- COLLAPSING TAB ROW (a member, 2026-10-22: the tabs were only reachable at the very top). It is

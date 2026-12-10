@@ -32,7 +32,12 @@ export class MlsHostUnavailableError extends Error {
  */
 export type MlsHostCallOutcome =
   | { ok: true; value: unknown }
-  | { ok: false; refusal: MlsHostRefusal | 'not-open' | 'tab-closed'; detail: string };
+  | {
+      ok: false;
+      refusal: MlsHostRefusal | 'not-open' | 'tab-closed';
+      detail: string;
+      errorName?: string;
+    };
 
 /** A call a tab has sent and not had answered: what the member's waiting gesture is waiting on. */
 export interface PendingHostCall {

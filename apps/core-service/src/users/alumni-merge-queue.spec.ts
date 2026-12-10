@@ -176,8 +176,23 @@ describe('AlumniMergeService and the admin queue', () => {
     it('never throws: a failed read is said at error, the page reading finds the duplicate later', async () => {
       const { service, editor } = make([DUP, TARGET]);
       editor.userByUuid.mockRejectedValueOnce(new Error('authentik down'));
-      await expect(service.flagNewAccount(DUP_UUID)).resolves.toBeUndefined();
+      await expect(service.flagNewAccount(DUP_UUID)).resolves.toBe('failed');
       expect(error).toHaveBeenCalledWith(expect.stringContaining('NOT checked for a duplicate'));
+    });
+
+    it("MiConnect's account-created push takes the SAME path: an eligible duplicate is flagged, and its outcome answered", async () => {
+      queue.flag.mockResolvedValueOnce('created').mockResolvedValueOnce('known');
+      const { service } = make([DUP, TARGET]);
+      expect(await service.flagNewAccount(DUP_UUID, 'push')).toBe('created');
+      // A replay of the push, or the sign-in after it: the queue answers 'known' and tells nobody.
+      expect(await service.flagNewAccount(DUP_UUID, 'push')).toBe('known');
+      expect(queue.flag).toHaveBeenCalledTimes(2);
+    });
+
+    it('the push never flags an ineligible account: nobody to attach it to, or not an Alumni-created one', async () => {
+      expect(await make([DUP]).service.flagNewAccount(DUP_UUID, 'push')).toBe('skipped');
+      expect(await make([TARGET]).service.flagNewAccount(TARGET_UUID, 'push')).toBe('skipped');
+      expect(queue.flag).not.toHaveBeenCalled();
     });
   });
 
@@ -223,9 +238,9 @@ describe('AlumniMergeService and the admin queue', () => {
       return { listed: duplicates.map((d) => d.duplicate.uuid), flaggable };
     };
 
-    it('lists an Alumni account nobody matches (to attach by hand) but FLAGS only the one with a candidate - homonyms included', async () => {
+    it('does NOT list an Alumni account nobody matches: the page lists exactly what the queue holds - homonyms included', async () => {
       expect(await read([DUP, TARGET, homonym, lonely])).toEqual({
-        listed: [DUP_UUID, lonely.uuid],
+        listed: [DUP_UUID],
         flaggable: [DUP_UUID],
       });
     });

@@ -955,6 +955,64 @@ is read by a person. Three additions make that read cheap and the lazy script co
   deduction takes about 2.2 times the player's usual gap), distance does (a move over 12 cells is about 5 times
   slower than a neighbouring one).
 
+- **A pace held for a minute** (`sustainedPaceFault`, `cheat.ts`, owner, 2026-12-09: a game of 899 moves in 93 s, 9.7 a
+  second). More than 150 moves inside 30 s is REFUSED (server `impossible_sustained_pace`, client trap `sustained`): the
+  fastest 30 s of 448 ranked wins held 115 moves (3.8 a second) and the fastest whole game 2.6 a second, so 5 a second
+  sits well clear. The one-second rule (12 moves) cannot see a program that stays under its limit. The honest fixtures of
+  the specs are paced at 400 ms for it.
+- **Long pauses** (`gapTail`, `gapTailShare` in `minesweeper.timings.ts`, migration 206, owner, 2026-12-09). A hand
+  hesitates: the share of the gaps over 5 times the median was 0.016 to 0.177 in every one of 448 ranked wins (median
+  0.077); a program jittering a delay uniformly or gaussianly has none (0 on every simulated one, whatever its mean).
+  Kept per score for games of 100 moves or more, `no_long_pauses` on the review list below 0.01. A measurement, never
+  a refusal: a forger drawing delays from a human distribution passes it, and the lowest human game (0.016) is one
+  player's. Measured and NOT kept: the autocorrelation of the gaps (humans -0.13 to 0.35, bots -0.10 to 0.11: no
+  separation), the shortest gap (a program at 70 ms is inside the human range) and the spread of the gaps (p95/p5,
+  partial).
+
+**The profile** (`minesweeper.profile.ts`, `MinesweeperProfile.svelte`, `/games/profile/<scoreId>`, owner, 2026-12-09:
+"pouvoir voir les distributions d'une partie par rapport a d'autres joueurs"). A global admin opens, from a row of the
+Games ranking, the rhythm of one game against the same player's other games and everybody else's: the gaps between its
+moves as a histogram on one shared log axis (20 ms to a minute, 48 bins, shares so sets of different sizes overlay), the
+Kolmogorov-Smirnov distance to each reference, and a table of features (median and 95th percentile gap, share of long
+pauses, share of fast gaps, peak rate over 30 s, `travelRho`, `gapTail`) with the 5th, 50th and 95th percentile of the other
+players' games and the RANK of this game among them (an extreme, 2% or less and 98% or more, is marked).
+`GET /minesweeper/scores/:id/profile` is global-admin only and unpacks every stored replay, so it is an occasional read, never a
+page members load. The distance is read against what hands measured (448 wins, 15 players): 0.32 or less for 95% of the
+games against the other players, 0.18 or less against the player's own others; the textbook p-value is NOT used because the
+gaps of a game are not independent and each player has a signature (96% of honest games fail it). A lead for review, never a
+verdict: a forger who draws delays from a human distribution passes, and a very regular player can stand out. What it does
+not show yet: the order in which the cells were chosen (the nearest-first share), which needs the engine's replay.
+
+**The refusal on the rhythm's distance** (`rhythmFarFromEveryoneElse`, `KS_REFUSAL_*` in `minesweeper.profile.ts`, owner,
+2026-12-09: "bloquer avec ks pour les scores sous 4 minutes ou dans le top N"; chosen: refuse above 0.5, for a win under
+4 minutes OR taking a place of the top 10). The KS distance of the submitted gaps to the pooled gaps of every OTHER non-banned
+player's stored replays; above 0.5 the win is refused (`impossible_rhythm_distance`, challenge stored rejected, a 400 like
+the other faults). Silent without a reference (fewer than 5 other players or 5000 gaps) and under 100 moves; the reference
+is thinned to 60 000 gaps. Measured on the 448 wins: 0.32 at most for the 154 games under 4 minutes (4 players), 0.484 for
+a slow player holding about the tenth place, so **the margin is 0.016 and a slow honest player can be refused one day**:
+the refusal line carries the distance and the reference size, and the profile page shows the same number. What it catches
+that the rest does not: a narrow bounded noise at a human speed (a uniform 100 +- 30 ms is at 0.94, a gaussian 300 +- 100 at
+0.34 and a uniform 250-400 ms at 0.43 still pass); a forger drawing from a human distribution passes too.
+
+**The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
+`declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,
+20 KB for a typical game and 40 KB for a long one, and a filter in front of the service answered 403 to those
+bodies before the service saw them (it logged nothing). The client now sends `packedMoves`: a type bit and two 6-bit
+coordinates in two bytes, then the time since the previous move as a zigzag varint, in base64url (about 5
+characters a move, 2.5 KB for the same game). The controller unpacks it into `moves` before the service reads
+anything, a text that does not unpack is a 400, and a plain `moves` body (builds before 1.9.3) is still accepted.
+A server must be deployed before a client that sends the packed form.
+
+**The stored log** (migration 204, owner, 2026-12-09). A replay is kept packed too: `minesweeper_replays."packedMoves"`.
+The migration packs every log already stored IN SQL, with the same encoding, and a gated spec
+(`minesweeper.replays-packed.integration.spec.ts`) pins the SQL text to `packMoves` on logs that cover both
+move types, the cell bounds, a repeated time, a time that goes back and a long gap (the SQL was also compared to the
+codec on 448 real games, identical). The jsonb column `moves` is NOT cleared: it keeps every log written before the
+migration so an older image still reads its replays, and the replay read falls back to it, logged, for a row an older
+image wrote after the migration. Dropping it (and the fallback) is a later destructive migration, once this one has
+served; that is also when the storage is actually reclaimed. A moderator's read unpacks with the same codec; a text
+that does not unpack answers 500 and is logged, never an invented log.
+
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`
 (digs with no trusted input are trapped even at a human pace), `page.moderation.svelte.test.ts` (the badge).

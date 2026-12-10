@@ -323,30 +323,30 @@ export function reportUnknownNotificationType(type: string): void {
  * The notification types whose `postId` names an ASSOCIATION BY ID, and whose page is reached by
  * slug - so the destination needs one lookup `notificationHref` cannot make synchronously.
  * `repost_proposed` (D38) and `coorganise_proposed` (D39) send their acceptors to the one proposal
- * queue (section key `republications`, kept because older notifications already link there).
+ * queue (section key `collaborations`; the old `republications` segment redirects to it).
  */
 const ASSOCIATION_QUEUE_TYPES: Record<
   string,
   string | ((meta: PostNotification['meta']) => string)
 > = {
-  repost_proposed: 'republications',
-  coorganise_proposed: 'republications',
-  // An association's Lydia payments became active / were paused: its payments section.
-  lydia_payments_active: 'payments',
-  lydia_payments_paused: 'payments',
+  repost_proposed: 'collaborations',
+  coorganise_proposed: 'collaborations',
+  // An association's Lydia payments became active / were paused: its collection section (the Lydia account).
+  lydia_payments_active: 'collection',
+  lydia_payments_paused: 'collection',
   // An entity collecting through a payment delegation (a list) was paused or resumed: its
-  // delegation section, where it picks a receiver (`/associations/<slug>/edit` of a list forwards
+  // collection section, where it picks a receiver (`/associations/<slug>/edit` of a list forwards
   // to the list route, section kept).
-  delegation_revoked: 'delegation',
-  delegation_receiver_not_ready: 'delegation',
-  delegation_resumed: 'delegation',
+  delegation_revoked: 'collection',
+  delegation_receiver_not_ready: 'collection',
+  delegation_resumed: 'collection',
   // A payment delegation request, told to the RECEIVER: its delegation section, where it is
-  // accepted or refused (owner, 2026-12-01).
-  delegation_requested: 'delegation',
+  // accepted or refused (owner, 2026-12-01); both halves of the old delegation page live in collection.
+  delegation_requested: 'collection',
   // A refund owed on a payment over capacity, told to who can make it: the purchases of the
   // association that took the payment, where "Rembourser" is - or, for a delegate's payment
-  // (`meta.delegated`), the delegation section, where that delegate's payments are listed.
-  form_paid_over_capacity_refund: (meta) => (meta?.delegated === true ? 'delegation' : 'achats'),
+  // (`meta.delegated`), the collection section, where that delegate's payments are listed.
+  form_paid_over_capacity_refund: (meta) => (meta?.delegated === true ? 'collection' : 'sales'),
 };
 
 /**
