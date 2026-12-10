@@ -145,7 +145,7 @@
           class="h-14 w-14 items-center justify-center rounded-full border-2 {selecting || selected
             ? 'flex'
             : 'hidden md:group-hover:flex'} {selected
-            ? 'bg-accent border-accent text-white'
+            ? 'bg-accent border-accent text-on-accent'
             : 'border-cn-border'}"
           data-mail-row-check
           data-selected={selected ? '' : undefined}

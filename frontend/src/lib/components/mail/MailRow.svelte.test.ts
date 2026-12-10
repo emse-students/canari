@@ -152,7 +152,7 @@ describe('MailRow selection circle', () => {
       const picked = renderRow(false, { ...extra, selecting: true, selected: true });
       const filled = picked.querySelector('[data-mail-row-check]')!;
       expect(filled.className).toContain('bg-accent');
-      expect(filled.className).toContain('text-white');
+      expect(filled.className).toContain('text-on-accent');
       expect(filled.querySelector('svg')).not.toBeNull();
       expect(picked.querySelector('li > div:last-of-type')!.className).toContain('bg-accent/20');
     });
