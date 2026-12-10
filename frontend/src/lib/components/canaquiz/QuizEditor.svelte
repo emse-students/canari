@@ -1,0 +1,385 @@
+<script lang="ts">
+  import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
+  import { ArrowDown, ArrowUp, Plus, Trash2 } from '@lucide/svelte';
+  import { m } from '$lib/paraglide/messages';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Card from '$lib/components/ui/Card.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
+  import Select from '$lib/components/ui/Select.svelte';
+  import Textarea from '$lib/components/ui/Textarea.svelte';
+  import Toggle from '$lib/components/ui/Toggle.svelte';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { Log } from '$lib/utils/Log';
+  import { createQuiz, updateQuiz, type QuizDetail } from '$lib/canaquiz/api';
+  import { blankQuestion, changeKind, moveItem, type QuestionDraft } from '$lib/canaquiz/draft';
+  import {
+    DEFAULT_TIME_LIMIT_SEC,
+    KINDS,
+    MAX_ACCEPTED_ANSWERS,
+    MAX_CHOICES,
+    MAX_QUESTIONS,
+    MIN_CHOICES,
+    type QuestionKind,
+  } from '$lib/canaquiz/limits';
+  import { REASON_MESSAGES, saveFailureMessage } from '$lib/canaquiz/reasons';
+  import { questionReason } from '$lib/canaquiz/validate';
+
+  /**
+   * The quiz editor, for a new quiz (no `quiz`) or an edit. The save is checked here with the SAME
+   * rules the server applies (`questionReason`), so a problem is shown on its question before any
+   * round trip; the server still decides, and its refusal is worded by `saveFailureMessage`.
+   */
+  interface Props {
+    quiz?: QuizDetail;
+    /** The associations the caller may create a quiz for (MANAGE_FORMS); only offered on create. */
+    associations?: { id: string; name: string }[];
+  }
+
+  let { quiz, associations = [] }: Props = $props();
+
+  // The editor owns its draft: it starts from the prop once and is never re-synced from it.
+  /* svelte-ignore state_referenced_locally */
+  let title = $state(quiz?.title ?? '');
+  /* svelte-ignore state_referenced_locally */
+  let description = $state(quiz?.description ?? '');
+  /* svelte-ignore state_referenced_locally */
+  let defaultTime = $state(quiz?.defaultTimeLimitSec ?? DEFAULT_TIME_LIMIT_SEC);
+  /* svelte-ignore state_referenced_locally */
+  let questions = $state<QuestionDraft[]>(quiz?.questions ?? []);
+  let associationId = $state('');
+  let saving = $state(false);
+  let problem = $state<string | null>(null);
+
+  type Answer = { text: string; correct?: boolean };
+
+  const kindOptions = KINDS.map((k) => ({ value: k, label: kindLabel(k) }));
+
+  function kindLabel(k: QuestionKind): string {
+    switch (k) {
+      case 'multiple_choice':
+        return m.canaquiz_kind_multiple_choice();
+      case 'true_false':
+        return m.canaquiz_kind_true_false();
+      case 'typed_answer':
+        return m.canaquiz_kind_typed_answer();
+      case 'poll':
+        return m.canaquiz_kind_poll();
+      case 'slide':
+        return m.canaquiz_kind_slide();
+    }
+  }
+
+  function answersOf(q: QuestionDraft): Answer[] {
+    return (q.config.answers as Answer[] | undefined) ?? [];
+  }
+
+  function setAnswers(q: QuestionDraft, answers: Answer[]) {
+    q.config = { ...q.config, answers };
+  }
+
+  function addQuestion() {
+    if (questions.length >= MAX_QUESTIONS) return;
+    questions.push(blankQuestion('multiple_choice'));
+  }
+
+  function removeQuestion(i: number) {
+    questions.splice(i, 1);
+  }
+
+  function move(i: number, to: number) {
+    questions = moveItem(questions, i, to);
+  }
+
+  function onKind(i: number, kind: string) {
+    questions[i] = changeKind(questions[i], kind as QuestionKind);
+  }
+
+  function addAnswer(q: QuestionDraft) {
+    const list = answersOf(q);
+    if (list.length >= MAX_CHOICES) return;
+    setAnswers(q, [...list, q.kind === 'poll' ? { text: '' } : { text: '', correct: false }]);
+  }
+
+  function removeAnswer(q: QuestionDraft, j: number) {
+    const list = answersOf(q);
+    if (list.length <= MIN_CHOICES) return;
+    setAnswers(
+      q,
+      list.filter((_, k) => k !== j)
+    );
+  }
+
+  /** Ticks an answer; without "several answers" ticking one clears the others. */
+  function setCorrect(q: QuestionDraft, j: number, on: boolean) {
+    const multi = q.config.multi === true;
+    setAnswers(
+      q,
+      answersOf(q).map((a, k) => ({
+        ...a,
+        correct: k === j ? on : multi ? a.correct : false,
+      }))
+    );
+  }
+
+  function acceptedOf(q: QuestionDraft): string[] {
+    return (q.config.accepted as string[] | undefined) ?? [];
+  }
+
+  function setAccepted(q: QuestionDraft, accepted: string[]) {
+    q.config = { ...q.config, accepted };
+  }
+
+  /** The first problem of the draft as a sentence, or null. */
+  function firstProblem(): string | null {
+    for (let i = 0; i < questions.length; i++) {
+      const reason = questionReason(questions[i]);
+      if (reason) {
+        return m.canaquiz_problem({ n: i + 1, reason: REASON_MESSAGES[reason]() });
+      }
+    }
+    return null;
+  }
+
+  async function save() {
+    Log.d('CANAQUIZ', `save requested: ${questions.length} questions`);
+    problem = firstProblem();
+    if (problem) {
+      Log.w('CANAQUIZ', 'save stopped by a client-side problem');
+      return;
+    }
+    saving = true;
+    try {
+      const body = {
+        title: title.trim(),
+        description: description.trim() || null,
+        defaultTimeLimitSec: Number(defaultTime),
+        questions,
+      };
+      if (quiz) {
+        await updateQuiz(quiz.id, { ...body, revision: quiz.revision });
+      } else {
+        await createQuiz(associationId ? { ...body, associationId } : body);
+      }
+      showToast(m.canaquiz_saved(), 'success');
+      await goto(resolve('/canaquiz'));
+    } catch (err) {
+      Log.w('CANAQUIZ', `save refused: ${String(err)}`);
+      problem = saveFailureMessage(err);
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+<div class="flex flex-col gap-4">
+  <Card>
+    <div class="flex flex-col gap-3">
+      <Input
+        bind:value={title}
+        label={m.canaquiz_field_title()}
+        placeholder={m.canaquiz_field_title_placeholder()}
+      />
+      <Textarea bind:value={description} label={m.canaquiz_field_description()} rows={2} />
+      <Input type="number" bind:value={defaultTime} label={m.canaquiz_field_default_time()} />
+      <p class="text-text-muted -mt-2 text-sm">{m.canaquiz_field_default_time_hint()}</p>
+      {#if !quiz && associations.length > 0}
+        <Select
+          value={associationId}
+          onValueChange={(v: string) => (associationId = v)}
+          label={m.canaquiz_field_association()}
+          options={[
+            { value: '', label: m.canaquiz_personal_badge() },
+            ...associations.map((a) => ({ value: a.id, label: a.name })),
+          ]}
+        />
+      {/if}
+    </div>
+  </Card>
+
+  <h2 class="text-lg font-semibold">{m.canaquiz_questions_heading()}</h2>
+
+  {#each questions as q, i (i)}
+    <Card title={m.canaquiz_question_number({ n: i + 1 })}>
+      <div class="flex flex-col gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            icon
+            size="compact"
+            aria-label={m.canaquiz_move_up({ n: i + 1 })}
+            disabled={i === 0}
+            onclick={() => move(i, i - 1)}><ArrowUp size={16} /></Button
+          >
+          <Button
+            variant="ghost"
+            icon
+            size="compact"
+            aria-label={m.canaquiz_move_down({ n: i + 1 })}
+            disabled={i === questions.length - 1}
+            onclick={() => move(i, i + 1)}><ArrowDown size={16} /></Button
+          >
+          <Button
+            variant="danger-outline"
+            icon
+            size="compact"
+            aria-label={m.canaquiz_remove_question({ n: i + 1 })}
+            onclick={() => removeQuestion(i)}><Trash2 size={16} /></Button
+          >
+        </div>
+
+        <Select
+          value={q.kind}
+          onValueChange={(v: string) => onKind(i, v)}
+          label={m.canaquiz_kind_label()}
+          options={kindOptions}
+        />
+
+        {#if q.kind === 'slide'}
+          <Input bind:value={q.prompt} label={m.canaquiz_field_slide_title()} />
+          <Textarea
+            value={String(q.config.body ?? '')}
+            oninput={(e: Event) =>
+              (q.config = { ...q.config, body: (e.currentTarget as HTMLTextAreaElement).value })}
+            label={m.canaquiz_field_slide_body()}
+            rows={3}
+          />
+        {:else}
+          <Input bind:value={q.prompt} label={m.canaquiz_field_prompt()} />
+        {/if}
+
+        {#if q.kind === 'multiple_choice' || q.kind === 'poll'}
+          <Toggle
+            checked={q.config.multi === true}
+            onchange={(on: boolean) => (q.config = { ...q.config, multi: on })}
+            label={m.canaquiz_multi_toggle()}
+            hint={m.canaquiz_multi_hint()}
+          />
+          {#each answersOf(q) as a, j (j)}
+            <div class="flex items-center gap-2">
+              {#if q.kind === 'multiple_choice'}
+                <input
+                  type="checkbox"
+                  checked={a.correct === true}
+                  aria-label={m.canaquiz_answer_correct({ n: j + 1 })}
+                  onchange={(e) => setCorrect(q, j, e.currentTarget.checked)}
+                />
+              {/if}
+              <Input
+                bind:value={a.text}
+                placeholder={m.canaquiz_answer_placeholder({ n: j + 1 })}
+              />
+              <Button
+                variant="ghost"
+                icon
+                size="compact"
+                aria-label={m.canaquiz_answer_remove({ n: j + 1 })}
+                disabled={answersOf(q).length <= MIN_CHOICES}
+                onclick={() => removeAnswer(q, j)}><Trash2 size={16} /></Button
+              >
+            </div>
+          {/each}
+          {#if answersOf(q).length < MAX_CHOICES}
+            <Button variant="soft" size="compact" onclick={() => addAnswer(q)}>
+              <Plus size={16} />
+              {m.canaquiz_answer_add()}
+            </Button>
+          {/if}
+        {:else if q.kind === 'true_false'}
+          <Select
+            value={q.config.correct === false ? 'false' : 'true'}
+            onValueChange={(v: string) => (q.config = { ...q.config, correct: v === 'true' })}
+            label={m.canaquiz_tf_label()}
+            options={[
+              { value: 'true', label: m.canaquiz_tf_true() },
+              { value: 'false', label: m.canaquiz_tf_false() },
+            ]}
+          />
+        {:else if q.kind === 'typed_answer'}
+          <p class="text-text-muted text-sm">{m.canaquiz_accepted_hint()}</p>
+          {#each acceptedOf(q) as _text, j (j)}
+            <div class="flex items-center gap-2">
+              <Input
+                value={acceptedOf(q)[j]}
+                oninput={(e: Event) =>
+                  setAccepted(
+                    q,
+                    acceptedOf(q).map((t, k) =>
+                      k === j ? (e.currentTarget as HTMLInputElement).value : t
+                    )
+                  )}
+                placeholder={m.canaquiz_accepted_placeholder({ n: j + 1 })}
+              />
+              <Button
+                variant="ghost"
+                icon
+                size="compact"
+                aria-label={m.canaquiz_accepted_remove({ n: j + 1 })}
+                disabled={acceptedOf(q).length <= 1}
+                onclick={() =>
+                  setAccepted(
+                    q,
+                    acceptedOf(q).filter((_, k) => k !== j)
+                  )}><Trash2 size={16} /></Button
+              >
+            </div>
+          {/each}
+          {#if acceptedOf(q).length < MAX_ACCEPTED_ANSWERS}
+            <Button
+              variant="soft"
+              size="compact"
+              onclick={() => setAccepted(q, [...acceptedOf(q), ''])}
+            >
+              <Plus size={16} />
+              {m.canaquiz_accepted_add()}
+            </Button>
+          {/if}
+        {/if}
+
+        {#if q.kind !== 'slide'}
+          <div class="grid grid-cols-2 gap-3">
+            {#if q.kind !== 'poll'}
+              <Select
+                value={String(q.points)}
+                onValueChange={(v: string) => (q.points = Number(v))}
+                label={m.canaquiz_points_label()}
+                options={[
+                  { value: '1000', label: m.canaquiz_points_1000() },
+                  { value: '2000', label: m.canaquiz_points_2000() },
+                  { value: '0', label: m.canaquiz_points_0() },
+                ]}
+              />
+            {/if}
+            <Input
+              type="number"
+              value={q.timeLimitSec === null ? '' : String(q.timeLimitSec)}
+              oninput={(e: Event) => {
+                const raw = (e.currentTarget as HTMLInputElement).value;
+                q.timeLimitSec = raw === '' ? null : Number(raw);
+              }}
+              label={m.canaquiz_time_label()}
+              placeholder={m.canaquiz_time_placeholder()}
+            />
+          </div>
+        {/if}
+      </div>
+    </Card>
+  {/each}
+
+  {#if questions.length < MAX_QUESTIONS}
+    <Button variant="soft" onclick={addQuestion}>
+      <Plus size={16} />
+      {m.canaquiz_add_question()}
+    </Button>
+  {/if}
+
+  {#if problem}
+    <p class="text-red-err text-sm" role="alert">{problem}</p>
+  {/if}
+
+  <div class="flex justify-end">
+    <Button onclick={save} disabled={saving}>
+      {saving ? m.canaquiz_saving() : m.canaquiz_save()}
+    </Button>
+  </div>
+</div>

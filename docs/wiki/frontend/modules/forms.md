@@ -4,6 +4,8 @@
 **Components**: `src/lib/components/forms/` (the fill page: `FormQuestion`, `FormHeader`)
 **Shared logic**: `src/lib/forms/` (`fillAnswers.ts`, `cotisationSettings.ts`, `itemsPayload.ts`, `questionTypes.ts`, `formBlocks.ts`)
 
+**CanaQuiz reuses this module's authority rules** (personal, or an association whose member holds MANAGE_FORMS): [canaquiz](canaquiz.md).
+
 **What forms cannot do yet, and the decided priced grid**: [forms capability audit, 2026-11-06](../../forms-capability-audit-2026-11-06.md).
 
 ## Responsibilities
