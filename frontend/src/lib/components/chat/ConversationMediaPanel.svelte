@@ -185,10 +185,10 @@
               onclick={() => openLink(link.url)}
               class="flex flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/10"
             >
-              <span class="text-accent-text w-full truncate text-sm font-semibold"
+              <span class="text-accent-text text-fade w-full text-sm font-semibold"
                 >{hostOf(link.url)}</span
               >
-              <span class="text-text-muted w-full truncate text-xs">{link.url}</span>
+              <span class="text-text-muted text-fade w-full text-xs">{link.url}</span>
               <span class="text-text-muted/80 text-2xs"
                 >{senderName(link.senderId)} · {dateFmt.format(link.timestamp)}</span
               >
@@ -212,7 +212,7 @@
               <FileText size={18} />
             </span>
             <span class="min-w-0 flex-1">
-              <span class="text-text-main block truncate text-sm font-medium"
+              <span class="text-text-main text-fade block text-sm font-medium"
                 >{file.media.fileName ?? m.chat_file_label()}</span
               >
               <span class="text-text-muted block text-xs"

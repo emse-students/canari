@@ -549,11 +549,11 @@
           >
             <FileText size={18} class="text-text-muted shrink-0" />
             <div class="min-w-0 flex-1">
-              <p class="text-text-main flex items-center gap-1.5 truncate text-sm font-semibold">
+              <p class="text-text-main text-fade flex items-center gap-1.5 text-sm font-semibold">
                 {#if isProtected(doc)}
                   <Lock size={13} class="text-amber-warn-text shrink-0" />
                 {/if}
-                <span class="truncate">{doc.name}</span>
+                <span class="text-fade">{doc.name}</span>
               </p>
               <p class="text-text-muted text-xs">
                 {formatFileSize(doc.size)} · {doc.mimeType}{#if isProtected(doc)}
@@ -632,7 +632,7 @@
     <h3 id="upload-modal-title" class="text-text-main text-lg font-bold">
       {m.asso_doc_upload_modal_title()}
     </h3>
-    <p class="text-text-muted truncate text-sm">{pendingFile?.name}</p>
+    <p class="text-text-muted text-fade text-sm">{pendingFile?.name}</p>
     <div class="space-y-1.5">
       <Input
         label={m.asso_doc_password_label()}
@@ -666,7 +666,7 @@
       <Lock size={18} class="text-amber-warn-text" />
       {m.asso_doc_protected_title()}
     </h3>
-    <p class="text-text-muted truncate text-sm">{pwPromptDoc.name}</p>
+    <p class="text-text-muted text-fade text-sm">{pwPromptDoc.name}</p>
     <form
       onsubmit={(e) => {
         e.preventDefault();

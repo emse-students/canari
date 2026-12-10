@@ -390,7 +390,7 @@
       <Avatar userId={contactName} size="lg" fallbackLabel={effectiveDisplayName} />
     {/if}
     <div class="min-w-0 flex-1">
-      <div class="text-text-main mb-1 truncate text-base font-bold">
+      <div class="text-text-main text-fade mb-1 text-base font-bold">
         <EmojiText text={effectiveDisplayName} />
       </div>
       <div class="text-text-muted text-2xs inline-flex items-center gap-1.5 font-bold">
@@ -579,8 +579,8 @@
                     userId={member}
                     scope={groupId || null}
                     class={withoutDevice.has(member)
-                      ? 'text-text-muted truncate text-sm font-semibold'
-                      : 'text-text-main truncate text-sm font-semibold'}
+                      ? 'text-text-muted text-fade text-sm font-semibold'
+                      : 'text-text-main text-fade text-sm font-semibold'}
                   />
                   {#if currentUserId && member.toLowerCase() === currentUserId.toLowerCase()}
                     <span
@@ -656,7 +656,7 @@
                   <UserName
                     userId={pending}
                     scope={groupId || null}
-                    class="text-text-main truncate text-sm font-semibold"
+                    class="text-text-main text-fade text-sm font-semibold"
                   />
                 </div>
                 <span
