@@ -1150,8 +1150,14 @@ kind chips are a reader's choice and are hidden while a query is typed, so they 
 association's page (an institution and a campaign list share it) has a **Publications** section,
 first in its hub (`/associations/<slug>/posts`, `/lists/<slug>/posts`, offered behind the feed door,
 `feedPostsOfferedTo`), and a person's profile (`/profile/<id>`) ends with the same list (`ProfilePostsSection.svelte`):
-the existing `PostCard`, newest first, ten at a time behind "Voir plus", an empty state that says
-"Aucune publication que vous pouvez voir".
+the existing `PostCard`, newest first, an empty state that says "Aucune publication que vous pouvez voir".
+**A PERSON'S PROFILE ONLY PREVIEWS** (owner, 2026-12-09: an infinite scroll hides what is below it): the newest
+three (`PROFILE_POSTS_PREVIEW`; the read asks for four, which is how "there is more" is known without a count)
+and a "Voir toutes les publications" button to `/profile/<id>/posts` (own profile included), which draws the
+same section with `infinite`: an IntersectionObserver sentinel asks the next page by its cursor, ten at a time,
+re-armed after every step. An association's page keeps ten at a time behind "Voir plus".
+A card deleted from a preview re-reads it (quietly), so it shows three again and the link follows whether a fourth exists; `/profile/<id>/posts` is titled "Publications" (noindex) and shows the refusal state to a reader outside the feed audience.
+Decision: [a profile previews its publications](../../decisions/2026-12-09/a-profile-previews-its-publications.md).
 
 **The server is `GET /api/posts/published-by?associationId=|authorId=&cursor=&limit=`**
 (`PostsService.listPublishedBy`, behind `NginxAuthGuard` and the feed's own `FeedAudienceGuard`;

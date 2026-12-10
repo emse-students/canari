@@ -20,7 +20,7 @@
     /** Called once the hit was followed, so the search can close behind it. */
     onFollowed?: () => void;
     /**
-     * Draw the row with the Discussions list's own metrics (`ConversationTile`: tall row, large
+     * Draw the row with the Discussions list's own metrics (`ConversationTile`: row at least as tall, large
      * avatar, `text-sm` title and preview), so the chat list's search results sit where the tiles
      * were without a visible jump (owner, 2026-12-09). The universal search keeps its compact rows.
      */
@@ -29,7 +29,9 @@
 
   let { hit, icon: Icon, onFollowed, tile = false }: Props = $props();
 
-  const rowClass = $derived(tile ? 'h-18 gap-3 rounded-2xl px-3' : 'gap-3 rounded-xl px-2 py-2');
+  const rowClass = $derived(
+    tile ? 'min-h-18 gap-3 rounded-2xl px-3 py-2' : 'gap-3 rounded-xl px-2 py-2'
+  );
   const slotClass = $derived(tile ? 'h-14 w-14' : 'h-10 w-10');
   const lineClass = $derived(tile ? 'text-sm' : 'text-xs');
 

@@ -22,6 +22,8 @@
   import ProfileParrainageSection from '$lib/components/profile/ProfileParrainageSection.svelte';
   import ProfilePostsSection from '$lib/components/profile/ProfilePostsSection.svelte';
   import { feedPostsOfferedTo } from '$lib/posts/feedAudience';
+  import { PROFILE_POSTS_PREVIEW } from '$lib/posts/publishedBy';
+  import { resolve } from '$app/paths';
   import { getSavedUserId, type UserProfile } from '$lib/stores/user';
   import type { SkyEntourage, UserMembershipRow, UserRoleHistoryRow } from '$lib/profile/api';
   import type { ProfileSection } from '$lib/profile/profileSections';
@@ -187,5 +189,9 @@
   Not offered to a reader the remembered verdict places outside the feed audience (the read's 403).
 -->
 {#if feedPostsOfferedTo(getSavedUserId())}
-  <ProfilePostsSection publisher={{ kind: 'person', id: profile.id }} />
+  <ProfilePostsSection
+    publisher={{ kind: 'person', id: profile.id }}
+    previewLimit={PROFILE_POSTS_PREVIEW}
+    allHref={resolve('/profile/[id]/posts', { id: encodeURIComponent(profile.id) })}
+  />
 {/if}

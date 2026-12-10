@@ -37,6 +37,7 @@ import type { PageKey, StoredMessage } from '$lib/db/types';
 import { parseEnvelope } from '$lib/envelope';
 import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
 import { foldForSearch } from '$lib/utils/textFold';
+import { isSystemSender } from '$lib/utils/chat/messageOrder';
 import { subscribeMessageWrites, type TouchedConversations } from '$lib/db/messageWrites';
 import { discardLocalMessageIndex, openIndex, registerIndex } from './localIndexRegistry';
 import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
@@ -86,6 +87,9 @@ interface IndexedMessage {
  */
 export function indexableText(msg: StoredMessage): string | null {
   if (msg.isDeleted) return null;
+  // A notice the app wrote (a device added, a key rotated) is stored as plain text under the system
+  // sender, so its envelope looks like a message: the sender is what tells it apart.
+  if (isSystemSender(msg.senderId)) return null;
   const env = parseEnvelope(msg.content);
   switch (env.kind) {
     case 'text':

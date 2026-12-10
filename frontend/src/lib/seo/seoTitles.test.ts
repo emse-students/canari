@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { m } from '$lib/paraglide/messages';
 import { allMarkup } from '$lib/styles/markupTree';
 import { PRIVATE_PREFIXES, resolveSeoForPath } from '$lib/seo/resolve';
 import { PUBLIC_SITEMAP_ENTRIES } from '$lib/seo/sitemap';
@@ -108,6 +109,15 @@ describe('a profile section is named for what it holds', () => {
     expect(meta.title).not.toBe(SITE.defaultTitle);
     expect(meta.noindex).toBe(true);
     expect(resolveSeoForPath('/profile/me/nope').title).toBeTruthy();
+  });
+});
+
+describe("a person's publication list is named for what it holds", () => {
+  it('resolves the heading, noindex, and never the person id', () => {
+    const meta = resolveSeoForPath('/profile/some-person/posts');
+    expect(meta.title).toBe(m.profile_posts_heading());
+    expect(meta.noindex).toBe(true);
+    expect(meta.title).not.toContain('some-person');
   });
 });
 

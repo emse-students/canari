@@ -12,6 +12,12 @@ export type ProfilePublisher = { kind: 'association'; id: string } | { kind: 'pe
 /** The default page size of a profile's posts. */
 export const PUBLISHED_BY_PAGE = 10;
 
+/**
+ * How many posts a profile PREVIEWS (owner, 2026-12-09): an infinite scroll hides what is below it,
+ * so the profile shows the newest few and links to the dedicated page that lists them all.
+ */
+export const PROFILE_POSTS_PREVIEW = 3;
+
 /** The query string of `GET /api/posts/published-by` for one page. */
 export function publishedByQuery(
   publisher: ProfilePublisher,
