@@ -47,6 +47,7 @@ import { CommitRefusedError, isCommitRaceRefusal } from '$lib/mls-client/CommitR
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { AddAbortedError, addDevicesRebuildingOnRace } from './commitRace';
+import { holdOwnMembershipCommit } from './ownMembershipCommit';
 import {
   DirectConversationExistsError,
   MemberNotAdmittedError,
@@ -906,9 +907,24 @@ async function processBulkAddition(
   resumed?: ResumedInvitation,
   answering?: AnsweredJoinAsk
 ): Promise<BulkAdditionOutcome> {
-  const attempt = await attemptBulkAddition(memberIds, conversation, deps, resumed, answering);
-  narrateBulkAddition(conversation.id, attempt, resumed);
-  return attempt.outcome;
+  // RAISED AT THE GESTURE, NOT AT THE COMMIT'S LOCK: the seconds of device reads before the commit
+  // are the window a call dialled by this client sealed its invite at the old epoch in
+  // (`ownMembershipCommit.ts`). Lowered in a `finally`, whatever the Add ends as.
+  const lower = holdOwnMembershipCommit(conversation.id);
+  try {
+    const attempt = await attemptBulkAddition(
+      memberIds,
+      conversation,
+      deps,
+      resumed,
+      answering,
+      lower
+    );
+    narrateBulkAddition(conversation.id, attempt, resumed);
+    return attempt.outcome;
+  } finally {
+    lower();
+  }
 }
 
 /** The body of {@link processBulkAddition}: what it did, and the error that decided it - unlogged. */
@@ -917,7 +933,9 @@ async function attemptBulkAddition(
   conversation: Conversation,
   deps: InviteDeps,
   resumed?: ResumedInvitation,
-  answering?: AnsweredJoinAsk
+  answering?: AnsweredJoinAsk,
+  /** Lowers the call hold (`ownMembershipCommit.ts`); idempotent, called once the Welcomes are out. */
+  releaseCallHold: () => void = () => {}
 ): Promise<BulkAdditionAttempt> {
   const { mlsService, userId, deviceKeyB64, log } = deps;
   const notAdded = (reason: BulkAdditionRefusal, cause?: unknown): BulkAdditionAttempt => ({
@@ -1145,6 +1163,8 @@ async function attemptBulkAddition(
         log,
       });
       for (const u of deliveredUsers) announcedUsers.add(u);
+      // The epoch and the Welcomes are final: a call need not wait for the notice below.
+      releaseCallHold();
 
       log(
         `[OK] Added: ${targetUsers.join(', ')} (${bulk.addedDeviceIds.length} device(s)). (${announcedUsers.size} user(s) delivered)`

@@ -12,6 +12,10 @@ import {
   CALL_SIGNALLING_RESUME_MAX_DELAY_MS,
   CALL_SIGNALLING_RESUME_TIMEOUT_MS,
 } from './CallService';
+import {
+  holdOwnMembershipCommit,
+  resetOwnMembershipCommitForTest,
+} from '$lib/utils/chat/ownMembershipCommit';
 import { callRecordOwnedHere } from '$lib/utils/chat/callRecordOwner';
 import { canari } from '$lib/proto/canari.js';
 import { decodeAppMessage, mkCallBusy, mkCallHangup, mkCallInvite } from '$lib/proto/codec';
@@ -807,6 +811,7 @@ function stubMedia(opts: { refuseFacing?: string; cameraCount?: number } = {}) {
 }
 
 afterEach(() => {
+  resetOwnMembershipCommitForTest();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -834,6 +839,48 @@ describe('a peer-to-peer call, client side', () => {
     );
     expect(apiFetch).not.toHaveBeenCalled();
     expect(get(service.callState)).toBe('idle');
+  });
+
+  it('seals no invite, and asks the server for no room, while its own membership commit is in flight', async () => {
+    // The 2026-12-10 reproduction: a call dialled right after the add dialog closed sealed its
+    // invite at the epoch BEFORE the add, where the new member was not a member. The invite is
+    // sealed after the commit's end, in an order no clock decides.
+    const service = new CallService(fakeMls);
+    const { apiFetch } = await import('$lib/utils/apiFetch');
+    vi.mocked(apiFetch).mockClear();
+    vi.mocked(fakeMls.sendMessage).mockClear();
+    const lower = holdOwnMembershipCommit('group-1');
+    const started = service.startCall('group-1', false);
+    await settle();
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(fakeMls.sendMessage).not.toHaveBeenCalled();
+    lower();
+    await settle();
+    const ws = FakeSocket.instances[0];
+    ws.open();
+    ws.deliver({ type: 'Joined', room_id: 'room-1' });
+    await started;
+    expect(apiFetch).toHaveBeenCalled();
+    expect(fakeMls.sendMessage).toHaveBeenCalled();
+  });
+
+  it('a hangup during the wait abandons the setup: no room, no ring, no frame', async () => {
+    // The hold must never trap the person: ending the call is immediate, and the setup that wakes
+    // afterwards finds its call over (`assertSetupLive`).
+    const service = new CallService(fakeMls);
+    const { apiFetch } = await import('$lib/utils/apiFetch');
+    vi.mocked(apiFetch).mockClear();
+    vi.mocked(fakeMls.sendMessage).mockClear();
+    const lower = holdOwnMembershipCommit('group-1');
+    const started = service.startCall('group-1', false);
+    await settle();
+    service.endCall(true, 'cancelled');
+    lower();
+    await started;
+    await settle();
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(fakeMls.sendMessage).not.toHaveBeenCalled();
+    expect(['ended', 'idle']).toContain(get(service.callState));
   });
 
   it('joins a p2p room with its room token, and builds its peer connection during the ring, offering nothing before PeerReady', async () => {
