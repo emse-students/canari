@@ -2,18 +2,19 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import SectionHub from '$lib/components/navigation/SectionHub.svelte';
+  import SectionGrid from '$lib/components/navigation/SectionGrid.svelte';
   import { onMount } from 'svelte';
   import { createGuardedSignOut } from '$lib/stores/guardedSignOut.svelte';
   import { currentUserId, getSavedDisplayName, isGlobalAdmin } from '$lib/stores/user';
   import { ensureMyAssociations, getReviewerAccess, type Association } from '$lib/associations/api';
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
-  import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
   import { adminQueueCounts, loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { dashboardHubGroups } from '$lib/navigation/dashboardSections';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
 
-  // THE APP'S ONE HUB (`dashboardSections.ts` is the table). Identity, Explorer and Compte render on
+  // THE MENU, the app's one hub (`dashboardSections.ts` is the table). Identity, the campus and
+  // service tiles and Compte render on
   // the first frame from what is already held - sign-out is reachable whatever a probe does. The
   // probed groups wait for EVERY probe to settle (`allSettled`: a failure settles too) and are then
   // inserted above Compte with NO space reserved, so Compte can only move DOWN (manager, staff) and
@@ -26,10 +27,6 @@
 
   onMount(() => {
     Log.d('dashboard', 'mount: probing memberships, admin tier and reviewer access');
-    // The unread count is the store's. Its only other loader is the bell, mounted on the Feed
-    // alone on a phone, so a cold open here would show no count and a later visit a stale one.
-    // `load()` drops a call while one is in flight; no timer of our own.
-    void postNotifStore.load();
     void Promise.allSettled([
       // Reviewer access is independent of association status (external school/MDE staff).
       getReviewerAccess().then((v) => (isReviewer = v)),
@@ -63,7 +60,6 @@
       {
         userId: currentUserId(),
         displayName: getSavedDisplayName(),
-        unreadNotifications: postNotifStore.unread,
         mayOpenAdmin,
         adminPending: adminQueueCounts.total,
         adminScope: adminScopeLabels(isGlobalAdmin()),
@@ -90,7 +86,11 @@
             {group.label}
           </h2>
         {/if}
-        <SectionHub rows={group.rows} label={group.label} />
+        {#if group.layout === 'grid'}
+          <SectionGrid rows={group.rows} label={group.label} />
+        {:else}
+          <SectionHub rows={group.rows} label={group.label} />
+        {/if}
       </section>
     {/each}
   </div>

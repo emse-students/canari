@@ -16,6 +16,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { BanMinesweeperUserDto } from './dto/ban-minesweeper-user.dto';
 import { StartMinesweeperDto } from './dto/start-minesweeper.dto';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
+import { unpackMoves } from './movePacking';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
 
@@ -53,6 +54,11 @@ export class MinesweeperController {
     @Param('id') challengeId: string,
     @Body() dto: SubmitMinesweeperDto
   ) {
+    if (dto.packedMoves !== undefined) {
+      const moves = unpackMoves(dto.packedMoves);
+      if (!moves) throw new BadRequestException('packedMoves is not a valid move log');
+      dto.moves = moves;
+    }
     return this.minesweeperService.submit(userId, challengeId, dto);
   }
 
@@ -134,6 +140,16 @@ export class MinesweeperController {
   }
 
   // ---- Moderation: global admins only (`X-Global-Admin`, set by nginx from the JWT claim) ----
+
+  /**
+   * The rhythm of one game against the same player's others and everybody else's, for a moderator judging a cheat
+   * (owner, 2026-12-09). Global admins only: it is evidence about a person.
+   */
+  @Get('scores/:scoreId/profile')
+  @UseGuards(GlobalAdminGuard)
+  profile(@Headers('x-user-id') adminId: string, @Param('scoreId') scoreId: string) {
+    return this.minesweeperService.profile(scoreId, adminId);
+  }
 
   /** Removes one verified score. The player keeps their others. */
   @Delete('scores/:scoreId')

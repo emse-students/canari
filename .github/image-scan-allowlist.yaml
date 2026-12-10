@@ -439,3 +439,12 @@ vulnerabilities:
       - "pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3"
       - "pkg:deb/debian/libssl-dev@3.5.7-1~deb13u3"
     statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it), its openssl-provider-legacy at 3.5.9-1~deb13u1 in 2026.11.0 (read 2026-12-05): a denial of service through a memory leak in QUIC stream handling. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
+
+  # --- glibc 2.41-12+deb13u5 in the authentik image (CVE-2026-136270, 2026-12-09) ------------------
+  # Fixed by Debian 2.41-12+deb13u6. No authentik release ships it: 2026.11.0 (2026-12-03) is the
+  # latest and carries deb13u5, so there is no digest to bump to.
+  - id: CVE-2026-136270
+    purls:
+      - "pkg:deb/debian/libc-bin@2.41-12+deb13u5"
+      - "pkg:deb/debian/libc6@2.41-12+deb13u5"
+    statement: "glibc 2.41-12+deb13u5 (libc-bin, libc6) in authentik 2026.11.0's Debian base: exploiting it needs control of a process's environment. Not reachable: the container environment comes only from the compose file of infrastructure/authentik, which we write, and nothing in the image runs setuid, so no caller hands a process a hostile environment. Fixed in Debian 2.41-12+deb13u6, which no authentik release carries (2026.11.0 is the latest, read 2026-12-09); lifted when authentik ships an image on deb13u6 - the rescan retires the entry itself."

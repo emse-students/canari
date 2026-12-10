@@ -307,8 +307,8 @@ describe('AlumniMergeService', () => {
       username: 'alumni-0002',
       attributes: { profile: { cursus: [{ formation: 'ICM', promo: 1999 }] } },
     });
-    // Nobody on the CAS side bears this name: no candidate - listed to attach by hand or dismiss, but
-    // not flaggable (never announced, never counted; the lead's reading of D55, 2026-11-27).
+    // Nobody on the CAS side bears this name: no candidate - NOT listed (owner, 2026-12-09: having
+    // such an account is normal, it is no duplicate), never flagged, announced nor counted.
     const stranger = person({ pk: 4, uuid: 'y', username: 'alumni-0003', name: 'Other One' });
     const { service } = make({
       accounts: {
@@ -334,8 +334,6 @@ describe('AlumniMergeService', () => {
       },
       // D55: one with a candidate but no name-and-promo match is listed after, for a manual merge.
       { duplicate: expect.objectContaining({ uuid: 'x' }), targets: [] },
-      // No candidate at all: listed last, in "to attach by hand", and not flaggable.
-      { duplicate: expect.objectContaining({ uuid: 'y' }), targets: [] },
     ]);
   });
 
@@ -1057,6 +1055,22 @@ describe('AlumniMergeService', () => {
       expect(byPush.rows[0].completedAt).not.toBeNull();
       await byPush.service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
       expect(byPush.flagsDropped).toEqual([DUP_UUID]);
+    });
+
+    it("tells the admins' badges when a merge CLOSES, since every open merge counts until then (owner, 2026-12-09), and not when nothing closed", async () => {
+      const queue = { changed: jest.fn(async () => undefined) };
+      const { service, rows } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      Object.assign(service, { queue });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
+      expect(rows[0].completedAt).not.toBeNull();
+      expect(queue.changed).toHaveBeenCalledTimes(1);
+      // A replay closes nothing: no recount.
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
+      expect(queue.changed).toHaveBeenCalledTimes(1);
     });
 
     it('a cancelled mark drops no flag: the duplicate waits again', async () => {

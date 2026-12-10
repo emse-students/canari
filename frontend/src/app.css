@@ -1249,7 +1249,7 @@ html[data-swipe-nav]::view-transition-new(root) {
    page wrapper's box runs under the `fixed` bar, so the incoming page's snapshot - which paints its
    own background - covered the bar that `root` had drawn on the first frame, until the transition
    ended and the live DOM took over. A name of its own puts the bar in a group painted after the
-   pages (paint order), where it is on top from the first frame; the old capture is hidden and the
+   pages, kept on top by a z-index (below: paint order alone put the incoming page over it); the old capture stays under it (see below) and the
    new one does not animate, so the bar is never faded, morphed or left behind. Only while a swipe
    is under way: a bar with a permanent name would become a transition group of every navigation. */
 html[data-swipe-nav] #bottom-nav {
@@ -1257,12 +1257,39 @@ html[data-swipe-nav] #bottom-nav {
 }
 
 html[data-swipe-nav]::view-transition-group(bottom-nav),
+html[data-swipe-nav]::view-transition-old(bottom-nav),
 html[data-swipe-nav]::view-transition-new(bottom-nav) {
   animation: none;
+  mix-blend-mode: normal;
 }
 
-html[data-swipe-nav]::view-transition-old(bottom-nav) {
+/* ABOVE THE PAGES BY A Z-INDEX, NOT BY PAINT ORDER (owner, 2026-12-10, Mi 9T screen recording of
+   1.10.0-alpha.3: Discussions -> Menu, the incoming page covered the bar for ~200 ms). The groups are
+   ordered by when their name was first captured: every OLD capture in paint order, then the names that
+   exist only in the new state appended after them. `swipe-nav-in` is such a name - the wrapper wears
+   `swipe-nav-out` in the old state - so its group lands after `bottom-nav` and paints over the bar,
+   whatever the DOM order. Groups are positioned, so a z-index decides it outright. */
+html[data-swipe-nav]::view-transition-group(bottom-nav) {
+  z-index: 1;
+}
+
+/* THE BAR NEVER BLINKS (owner, 2026-12-10, 1.10.0-alpha.2: the bar blinks between two pages).
+   The old capture used to be `display: none`, which is right once the new one exists and WRONG
+   before: the update callback awaits `navigation.complete` (the destination's code and data), and
+   for that whole wait the group had only the old image - hidden - so the bar vanished, then
+   reappeared when the new capture was taken. The old capture now stays painted and the new one,
+   which is opaque like the bar, simply covers it from its first frame: one bar, always on screen,
+   no fade (`animation: none`) and no cross-blend. */
+/* ...but only when the destination draws a bar to cover it: toward a full-screen place (the camera)
+   there is no new capture, and the old one would float over the pages until the transition ends.
+   `+layout.svelte` sets `data-swipe-nav-bar` from `swipeDestinationDrawsBar`. */
+html[data-swipe-nav]:not([data-swipe-nav-bar])::view-transition-old(bottom-nav) {
   display: none;
+}
+
+html[data-swipe-nav] #bottom-nav,
+html[data-swipe-nav] #bottom-nav * {
+  transition: none;
 }
 
 html[data-swipe-nav='next']::view-transition-old(swipe-nav-out) {
@@ -1428,11 +1455,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 
 .ui-textarea::placeholder {
   color: color-mix(in srgb, var(--text-muted) 50%, transparent);
-}
-
-.ui-textarea:focus {
-  border-color: var(--cn-yellow);
-  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.15);
 }
 
 .ui-textarea:disabled {
@@ -1809,11 +1831,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   font-size: var(--text-base);
   font-weight: 700;
   text-align: right;
-}
-
-.price-input:focus {
-  outline: none;
-  border-bottom-color: var(--text-main);
 }
 
 /* The corner of a cell: makes it unavailable, or brings it back. */
@@ -2201,11 +2218,85 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   backdrop-filter: var(--glass-video-blur);
 }
 
-/* THE CONVERSATION'S CHROME IS AN OPAQUE BAR IN THE FLOW, ON EVERY SURFACE (owner, 2026-12-08). It
-   floated as glass over the thread in the phone apps until 1.9.1: the header cut the message text and
-   the name was truncated with room to spare. The list now starts below it, so there is no floating
-   layer, no reserved header height and no pointer-events carve-out;
-   `chatHeaderOpaque.test.ts` keeps it so. */
+/* ONE SIDE INSET FOR THE PHONE CONVERSATION'S TOP AND BOTTOM CHROME (owner, 2026-12-09): the glass
+   header's back and menu pieces and the composer's "+" and Send sit this far from the screen edge. */
+:root {
+  --chat-side-inset: 0.75rem;
+}
+
+/* THE CONVERSATION'S CHROME FLOATS OVER THE THREAD IN THE PHONE APPS (`ChatArea` puts
+   `.chat-glass-chrome` on the panel - `usesGlassChrome`; the website keeps it in the flow), so the
+   thread scrolls under the header's glass. The layer lets touches through except on its own
+   controls - the gaps between the glass pieces are the thread, and must stay the thread's. */
+@media (width < 48rem) {
+  .chat-glass-chrome .chat-chrome-slot {
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    z-index: 20;
+    pointer-events: none;
+  }
+
+  /* `.chat-chrome-panel` is a SURFACE (the pinned / polls list), not a gap: left `none`, a tap or a
+     drag on its padding, between its rows, went through to the thread under it. */
+  .chat-glass-chrome
+    .chat-chrome-slot
+    :is(button, input, a, .chat-search-panel, .chat-chrome-panel) {
+    pointer-events: auto;
+  }
+
+  /* THE POLLS AND PINNED BARS ARE GLASS PIECES OF THE HEADER, NOT WHITE BARS ACROSS IT (user,
+     2026-10-12). Each trigger is a compact pill centred under the title pill - the same recipe and
+     corner (the pill meaning, like the day pill), one step smaller (13px, 36px tall) since it is
+     secondary to the title, 6px apart - and the list it
+     opens is a glass panel hanging from it at the larger-card corner, as `GlassMenuButton`'s panel
+     is. Unlayered, so it beats the website's utilities on the same elements; the website, and the
+     apps' wide layout, keep the opaque bar. CSS glass on iOS too: a native twin cannot carry a list
+     with a per-row unpin, and these are not doubled by `nativeGlassPiece`. */
+  .chat-glass-chrome .chat-chrome-bar,
+  .chat-glass-chrome .chat-chrome-panel {
+    background: var(--glass-chrome-bg);
+    -webkit-backdrop-filter: var(--glass-chrome-blur);
+    backdrop-filter: var(--glass-chrome-blur);
+    border: 1px solid var(--glass-chrome-edge);
+    box-shadow: 0 4px 20px var(--glass-chrome-shadow);
+  }
+
+  .chat-glass-chrome .chat-chrome-strip {
+    padding-top: 0.375rem;
+  }
+
+  .chat-glass-chrome .chat-chrome-bar {
+    width: fit-content;
+    max-width: 100%;
+    min-height: 2.25rem;
+    margin-inline: auto;
+    padding-inline: 0.875rem 0.625rem;
+    border-radius: 9999px;
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+    transition: transform 0.15s ease;
+  }
+
+  .chat-glass-chrome .chat-chrome-bar:active {
+    transform: scale(0.98);
+  }
+
+  .chat-glass-chrome .chat-chrome-panel {
+    margin-top: 0.375rem;
+    border-radius: var(--radius-2xl);
+  }
+
+  .chat-glass-chrome .chat-messages-scroll {
+    padding-top: calc(var(--chat-header-height, 0px) + 0.75rem);
+    scroll-padding-top: calc(var(--chat-header-height, 0px) + 0.75rem);
+  }
+
+  /* The sync banners hang from the top of the message area, which now starts UNDER the chrome. */
+  .chat-glass-chrome .chat-thread-banners {
+    top: var(--chat-header-height, 0px);
+  }
+}
 
 /* Chat layout fills the full viewport - no page scroll behind the chat shell. */
 .page-scroll-wrap:has(.app-layout) {
@@ -2235,6 +2326,18 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 .keyboard-open .mobile-nav-inset,
 .mobile-convo-open .mobile-nav-inset,
 .fullscreen-place-open .mobile-nav-inset {
+  padding-bottom: 0;
+}
+
+/* WITH THE KEYBOARD UP, A PAGE RESERVES NOTHING FOR THE TAB BAR (owner, 2026-12-09, Android, Mail
+   search: a grey band, as high as the bar plus its inset, sat between the list and the keyboard).
+   The layout unmounts the bar while the keyboard is open, yet the wrapper kept
+   `pb-(--bottom-nav-reserve)`, space for a bar that is gone, on every tab page. The wrapper's own
+   `bottom` already ends it where the keyboard begins (rule "A PAGE ENDS ABOVE THE KEYBOARD" below,
+   for every page but the chat shell, /search included), so its padding is 0 here and nothing inside
+   adds the inset a second time: that would leave a keyboard-high dead band. Pinned by
+   `styles/keyboardBottomInset.test.ts`, which computes the effective bottom per case. */
+.keyboard-open .page-scroll-wrap {
   padding-bottom: 0;
 }
 
@@ -2369,8 +2472,10 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   }
 }
 
+/* The same reason for the scroll margin: with the keyboard up the bar is unmounted and the wrapper
+   ends at the keyboard, so nothing overlays the bottom edge that a focused field must clear. */
 html.keyboard-open .page-scroll-wrap {
-  scroll-padding-bottom: var(--bottom-nav-reserve);
+  scroll-padding-bottom: 0;
 }
 
 /* A PAGE ENDS ABOVE THE KEYBOARD (keyboard ride, 2026-11-14). In the Android app the keyboard
@@ -3403,18 +3508,32 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 
   /* The dividing borders BECOME the gutters. A gap and a line do the same job, and the reference
      uses the gap - which is also why the panels can be opaque with no outline at all. */
+  :root {
+    /* The gutter between two cards is two halves, one owned by each card. */
+    --panel-gutter: 0.75rem;
+    --panel-gutter-half: calc(var(--panel-gutter) / 2);
+  }
+
   .sidebar-panel {
-    height: calc(100% - 1.5rem);
-    margin: 0.75rem 0.375rem 0.75rem 0;
+    height: calc(100% - 2 * var(--panel-gutter));
+    margin: var(--panel-gutter) var(--panel-gutter-half) var(--panel-gutter) 0;
     border: none;
     border-radius: 0.75rem;
     overflow: hidden;
   }
 
+  /* WHY MAIL'S FOLDER AND LIST CARDS WERE HALF A GUTTER APART (owner, 2026-12-09): a `.sidebar-panel`
+     owns only the half toward the thread card that follows it (the rail's offset gives the other
+     side). Two of them in a row therefore met with one half. The second one takes the missing half
+     from the same token, so every pair is `--panel-gutter` apart. `mailPanelGutters.test.ts`. */
+  .sidebar-panel + .sidebar-panel {
+    margin-left: var(--panel-gutter-half);
+  }
+
   /* The third card. It carries `bg-transparent` in its own class list so that the thread can show
      the app background through it; the fill has to come from here, after that utility. */
   .chat-thread-panel {
-    margin: 0.75rem 0.75rem 0.75rem 0.375rem;
+    margin: var(--panel-gutter) var(--panel-gutter) var(--panel-gutter) var(--panel-gutter-half);
     border-radius: 0.75rem;
     /* `clip`, NOT `hidden`: hidden is still a scroll container, so a programmatic scroll of any
        descendant (scrollIntoView, focus) can move it and strand the header above the pane. Clip
@@ -3680,4 +3799,23 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   .ui-control--icon.ui-control--compact {
     width: var(--control-height-compact);
   }
+}
+
+/* No focus outline on a text-entry field (owner, 2026-12-09): the caret is the signal. Buttons, links
+   and toggles keep their `focus-visible` rings. A readonly input has no caret, so it keeps the browser's own ring. */
+textarea:focus,
+input:not(
+    [readonly],
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='color'],
+    [type='file'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='image']
+  ):focus {
+  /* Transparent, not none: forced-colors mode still paints it, so keyboard focus stays visible there. */
+  outline: 2px solid transparent;
 }

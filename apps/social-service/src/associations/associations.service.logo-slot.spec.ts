@@ -63,7 +63,7 @@ function makeService(seed: Partial<Association>) {
   (service as never as Record<string, unknown>).uploadLogoToMedia = jest.fn(() =>
     Promise.resolve('media-new')
   );
-  (service as never as Record<string, unknown>).deleteMediaBestEffort = jest.fn((id: string) => {
+  (service as never as Record<string, unknown>).releaseMedia = jest.fn((id: string) => {
     deleted.push(id);
     return Promise.resolve();
   });
@@ -108,7 +108,7 @@ describe('AssociationsService logo slots', () => {
       logoUrl: '/primary',
       logoMediaId2: 'media-second',
     });
-    await service.clearStoredLogo(ID, auth, 'second');
+    await service.clearStoredLogo(ID, 'second');
     expect(row.logoMediaId2).toBeNull();
     expect(row.logoMediaId).toBe('media-primary');
     expect(row.logoUrl).toBe('/primary');
@@ -121,7 +121,7 @@ describe('AssociationsService logo slots', () => {
       logoUrl: '/primary',
       logoMediaId2: 'media-second',
     });
-    await service.clearStoredLogo(ID, auth, 'primary');
+    await service.clearStoredLogo(ID, 'primary');
     expect(row.logoMediaId).toBeNull();
     expect(row.logoUrl).toBeNull();
     expect(row.logoMediaId2).toBe('media-second');

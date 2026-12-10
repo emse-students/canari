@@ -1,6 +1,8 @@
 ## Reading owed - on the Mi 9T, the Mail screens are consistent and a wrong mail password says so
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

@@ -118,6 +118,37 @@ describe('AlumniDuplicateQueue', () => {
     expect(flags[0].announced).toBe(true);
   });
 
+  it('a duplicate the push flagged is told ONCE and the reading that follows stays silent: no notice, no accusation', async () => {
+    const { queue } = make();
+    expect(await queue.flag(DUP)).toBe('created'); // MiConnect's account-created push
+    expect(await queue.flag(DUP)).toBe('known'); // a replay of that push
+    await queue.reconcile([DUP], NOW()); // the page, opened later
+    expect(found()).toEqual([[DUP]]);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('found by the page reading'));
+  });
+
+  it('a duplicate only the page reading flags (the push never landed) is FLAGGED and ACCUSED at warning, but NEVER told by the reading; a later event announces it exactly once', async () => {
+    const { queue, flags } = make();
+    await queue.reconcile([DUP], NOW());
+    expect(flags).toHaveLength(1);
+    expect(flags[0].announced).toBe(false);
+    expect(found()).toEqual([]); // a page read sends no push
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('found by the page reading, not flagged at creation')
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(DUP.slice(0, 8)));
+    expect(posted()).toEqual([expect.stringContaining('alumni-duplicates-changed')]); // the badge recounts
+    await queue.reconcile([DUP], NOW());
+    expect(found()).toEqual([]); // however often it is read
+    // The event for that account arrives late: it announces, once.
+    expect(await queue.flag(DUP)).toBe('known');
+    expect(found()).toEqual([[DUP]]);
+    expect(flags[0].announced).toBe(true);
+    expect(await queue.flag(DUP)).toBe('known');
+    await queue.reconcile([DUP], NOW());
+    expect(found()).toEqual([[DUP]]);
+  });
+
   it('a dismissal joined to the caller transaction writes on IT and leaves the badges to the caller', async () => {
     const { queue } = make();
     const tx = { query: jest.fn(async () => []) };
@@ -164,13 +195,14 @@ describe('AlumniDuplicateQueue', () => {
     expect(flags.find((f) => f.uuid === OTHER)?.resolved).toBe(false);
   });
 
-  it('a reading that flags several duplicates sends ONE announcement for all of them (one bell row, social decides), never one each', async () => {
+  it('a reading that flags several duplicates tells nobody; the next event sends ONE announcement for all of them (one bell row, social decides), never one each', async () => {
     const third = '33333333-3333-4333-8333-333333333333';
     const { queue, flags } = make();
-    await queue.reconcile([DUP, OTHER, third], NOW());
-    expect(flags).toHaveLength(3);
+    await queue.reconcile([DUP, OTHER], NOW());
+    expect(flags).toHaveLength(2);
+    expect(found()).toEqual([]);
+    await queue.flag(third);
     expect(found()).toEqual([[DUP, OTHER, third]]);
-    expect(posted()).toHaveLength(1);
   });
 
   it('a sign-in flag keeps its own announcement, one per duplicate', async () => {
@@ -192,7 +224,7 @@ describe('AlumniDuplicateQueue', () => {
     expect(found()).toEqual([[DUP]]);
   });
 
-  it("a sign-in's flush is BOUNDED to one batch: the rest of a large backlog waits for a reading", async () => {
+  it("a sign-in's flush is BOUNDED to one batch: the rest of a large backlog waits for the next event", async () => {
     const backlog = Array.from({ length: ALUMNI_FOUND_BATCH + 50 }, (_, i) => ({
       uuid: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
       announced: false,
@@ -212,17 +244,19 @@ describe('AlumniDuplicateQueue', () => {
     expect(resolve).toContain('"flaggedAt" < $2');
   });
 
-  it('says a notice social did not confirm at error, keeps the flag counted, and tells it AGAIN at the next reading', async () => {
+  it('says a notice social did not confirm at error, answers FAILED (so the push is retried), keeps the flag counted, and a reading never tells it', async () => {
     (axios.post as jest.Mock).mockRejectedValueOnce(new Error('social down'));
     const { queue, flags } = make();
-    await expect(queue.flag(DUP)).resolves.toBe('created');
+    await expect(queue.flag(DUP)).resolves.toBe('failed');
     expect(flags).toHaveLength(1);
     expect(flags[0].announced).toBe(false);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('NOT confirmed'));
     await queue.reconcile([DUP], NOW());
+    expect(found()).toEqual([[DUP]]); // the failed attempt only; the reading sent nothing
+    expect(await queue.flag(DUP)).toBe('known'); // the retried push tells it
     expect(found()).toEqual([[DUP], [DUP]]);
     expect(flags[0].announced).toBe(true);
-    await queue.reconcile([DUP], NOW());
+    await queue.flag(DUP);
     expect(found()).toHaveLength(2);
   });
 
@@ -234,26 +268,25 @@ describe('AlumniDuplicateQueue', () => {
     await expect(queue.flag(DUP)).resolves.toBe('created');
     expect(flags[0].announced).toBe(false);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('no global admin to tell'));
-    await queue.reconcile([DUP], NOW());
+    await queue.flag(DUP);
     expect(found()).toEqual([[DUP], [DUP]]);
     expect(flags[0].announced).toBe(true);
   });
 
-  it('a backlog goes out in batches of at most ALUMNI_FOUND_BATCH, and a failing batch drops neither the others nor itself for good', async () => {
+  it('a backlog is told in batches of at most ALUMNI_FOUND_BATCH, a failing flush loses nothing, and a reading never tells', async () => {
     const uuids = Array.from(
       { length: ALUMNI_FOUND_BATCH + 5 },
       (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
     );
-    (axios.post as jest.Mock).mockRejectedValueOnce(new Error('400'));
     const { queue, flags } = make();
     await queue.reconcile(uuids, NOW());
-    const sent = found();
-    expect(sent.map((b) => b.length)).toEqual([ALUMNI_FOUND_BATCH, 5]);
-    // The first batch failed: its 200 stay owed, the 5 of the second landed.
-    expect(flags.filter((f) => f.announced)).toHaveLength(5);
-    await queue.reconcile(uuids, NOW());
-    expect(found().map((b) => b.length)).toEqual([ALUMNI_FOUND_BATCH, 5, ALUMNI_FOUND_BATCH]);
-    expect(flags.every((f) => f.announced)).toBe(true);
+    expect(found()).toEqual([]);
+    (axios.post as jest.Mock).mockRejectedValueOnce(new Error('400'));
+    expect(await queue.flag(OTHER)).toBe('failed');
+    expect(flags.filter((f) => f.announced)).toHaveLength(0);
+    await queue.flag(OTHER);
+    expect(found().map((b) => b.length)).toEqual([ALUMNI_FOUND_BATCH, ALUMNI_FOUND_BATCH]);
+    expect(flags.filter((f) => f.announced)).toHaveLength(ALUMNI_FOUND_BATCH);
   });
 
   it('"Pas un doublon" is TERMINAL: a later reading or sign-in neither flags nor reopens it, and it is never told', async () => {

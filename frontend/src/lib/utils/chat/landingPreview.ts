@@ -13,7 +13,8 @@
  * is still allowed to exist:
  *  - no network: the display-name resolution the restore runs (`retroactivelyResolveHexIds`) is
  *    skipped on purpose, it asks the directory;
- *  - no write: nothing is saved, so a revoked device's wipe has nothing new to erase;
+ *  - no write: nothing is saved, so a revoked device's wipe has nothing new to erase (the push
+ *    cache's take is NOT part of this read: it runs after the device is confirmed);
  *  - no MLS: the conversation is read, never opened as a group.
  * The caller owns the rest: the preview is discarded if the login fails, and the revocation wipe
  * waits for it before erasing (`loginImpl`).

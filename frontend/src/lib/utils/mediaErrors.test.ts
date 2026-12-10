@@ -34,6 +34,29 @@ describe('logMediaFailure - one line, at the level its cause deserves', () => {
     warn.mockRestore();
   });
 
+  it('reports a failed fetch ONCE however many waiters receive its rejection', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+
+    const shared = new MediaUnreachableError(new TypeError('network error'));
+    for (let waiter = 0; waiter < 8; waiter++) {
+      logMediaFailure('ConversationMediaPanel.download', 'unreachable', 'm-1', shared);
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(debug).toHaveBeenCalledTimes(7);
+
+    // A NEW failed fetch is a new rejection: it is reported.
+    logMediaFailure(
+      'PostMedia',
+      'unreachable',
+      'm-1',
+      new MediaUnreachableError(new TypeError('x'))
+    );
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+    debug.mockRestore();
+  });
+
   it('control: a corrupt media still accuses', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 

@@ -1,6 +1,8 @@
 ## Reading owed - the Minesweeper tutorial path, Le Pic, the miner's lamp and the mode modal read well on a phone (2026-11-27)
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

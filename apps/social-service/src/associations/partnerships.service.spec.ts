@@ -71,7 +71,7 @@ describe('PartnershipsService claiming, gating and mode validation', () => {
     };
     const associationsService = {
       uploadPublicImage: jest.fn(() => Promise.resolve('media1')),
-      deleteMediaBestEffort: jest.fn(() => Promise.resolve()),
+      releaseMedia: jest.fn(() => Promise.resolve()),
     };
 
     const service = new PartnershipsService(
@@ -475,9 +475,9 @@ describe('PartnershipsService claiming, gating and mode validation', () => {
       expect(associationsService.uploadPublicImage).toHaveBeenCalledWith(file, 'Bearer token');
       expect(result.iconMediaId).toBe('new-media');
       expect(result.iconUrl).toContain('/api/media/public/new-media');
-      expect(associationsService.deleteMediaBestEffort).toHaveBeenCalledWith(
+      expect(associationsService.releaseMedia).toHaveBeenCalledWith(
         'old-media',
-        'Bearer token'
+        expect.any(String)
       );
     });
 
@@ -512,13 +512,13 @@ describe('PartnershipsService claiming, gating and mode validation', () => {
       const { service, cardRepo, associationsService } = makeService();
       cardRepo.findOne.mockResolvedValue(card({ iconMediaId: 'old-media' } as any));
 
-      const result = await service.clearCardIcon('asso1', 'card1', 'Bearer token');
+      const result = await service.clearCardIcon('asso1', 'card1');
 
       expect(result.iconMediaId).toBeNull();
       expect(result.iconUrl).toBeNull();
-      expect(associationsService.deleteMediaBestEffort).toHaveBeenCalledWith(
+      expect(associationsService.releaseMedia).toHaveBeenCalledWith(
         'old-media',
-        'Bearer token'
+        expect.any(String)
       );
     });
   });

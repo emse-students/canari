@@ -1,0 +1,35 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "canari-migration-baseline",
+      "dependencies": {
+        "@electric-sql/pglite": "0.6.3",
+        "@electric-sql/pglite-socket": "0.2.3",
+        "@electric-sql/pglite-tools": "0.5.3",
+      },
+    },
+  },
+  "packages": {
+    "@electric-sql/pglite": ["@electric-sql/pglite@0.6.3", "", {}, "sha512-iTCYXXUbH81ZxLZ2A79/pOSpVfPlP2lzxmWSCKTfvI6C6MoXuouHPl/PJwSPbvdq9YzJX+Vqp0SmsmykrUAYOQ=="],
+
+    "@electric-sql/pglite-age": ["@electric-sql/pglite-age@0.0.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.2" } }, "sha512-Mw2/7/N0Go4/fSMnWmJzK8U2stHUATSOL/Qlt7qQcsV9OGmR74jX2cHHDzQQk+82kPWEWf4YlVmsaHpcEl9NzA=="],
+
+    "@electric-sql/pglite-pg_hashids": ["@electric-sql/pglite-pg_hashids@0.0.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.2" } }, "sha512-gS/WhlTjXlzrNHbz1x2w4Q35tr4xi4g5HkFfU66NL7QMTATHLlhMDSolEE42luJvqlzeo95ahy+2QD02MYlSDQ=="],
+
+    "@electric-sql/pglite-pg_ivm": ["@electric-sql/pglite-pg_ivm@0.0.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.2" } }, "sha512-C2QmkdX9nsDMamPDtJu30pPeReMAlNmg2EQIIRU+yGbFe7NHpTbYszmdbO+5jYmAXDCzJYHnAuOQfVpL+lXuqQ=="],
+
+    "@electric-sql/pglite-pg_textsearch": ["@electric-sql/pglite-pg_textsearch@0.0.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.2" } }, "sha512-C/pwWCSVQS+q3PWU06MGjZ/jfBlFanXI3l4ChVMgQyYRi+cNBFx5rVS3pvbNTwQo+HjtVw4ulOyLOry1kuQ1sw=="],
+
+    "@electric-sql/pglite-pg_uuidv7": ["@electric-sql/pglite-pg_uuidv7@0.0.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.2" } }, "sha512-1mqgGATDAUKcgSYVDlWtX+X4XYsJ3t6g8D8KjARwjPdE2OCqL1o3xCfxGwMPNORqK72Xu3H4W0mOPc5ILd4qhw=="],
+
+    "@electric-sql/pglite-pgtap": ["@electric-sql/pglite-pgtap@0.0.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.2" } }, "sha512-57WHg2n5iiU1Tmt/Wd3gz4I9kz3qjlq1kbAxifcDWMnZgyRd8JAPpcu3bmiXk8FGzK3kqsrMgJ2RJAkkIAPLNw=="],
+
+    "@electric-sql/pglite-pgvector": ["@electric-sql/pglite-pgvector@0.0.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.2" } }, "sha512-7v4G40FiVBx2PnDm/ljgXlOtPs/s0Nvam276626IHy9tuiaLQTNzIxntQv+sOsX0yx7A46uvjTKNTGB7N9D1lw=="],
+
+    "@electric-sql/pglite-socket": ["@electric-sql/pglite-socket@0.2.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.5.2", "@electric-sql/pglite-age": "0.0.3", "@electric-sql/pglite-pg_hashids": "0.0.3", "@electric-sql/pglite-pg_ivm": "0.0.3", "@electric-sql/pglite-pg_textsearch": "0.0.3", "@electric-sql/pglite-pg_uuidv7": "0.0.3", "@electric-sql/pglite-pgtap": "0.0.3", "@electric-sql/pglite-pgvector": "0.0.3" }, "bin": { "pglite-server": "dist/scripts/server.js" } }, "sha512-g0GV9ILLUqGv+B0/B6P5YeMRL+ScdjBwRR/fNWe1HocX8U7jnc3cwtbcf7iKQtK1gdGtgJA9NTHVSgEjiqH9Bw=="],
+
+    "@electric-sql/pglite-tools": ["@electric-sql/pglite-tools@0.5.3", "", { "peerDependencies": { "@electric-sql/pglite": "0.6.3" } }, "sha512-rYcdyYMGXPKaY0pfHCc0aVqO/LiVW2/QreNV6mqdKrWMsz/cm04/gbAL7xg8NADn2cHC8Z/o2XnIsd1wVWR8qQ=="],
+  }
+}

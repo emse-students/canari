@@ -1,2 +1,12 @@
 version: 1.10.0
-Sept nouveaux sons de notification et d'appli : mail, commentaire, paiement, confirmation, fin d'appel, erreur, message remis. Les notifications nomment un groupe renommé même appli fermée. Réaction, vote, agenda et profil marchent hors ligne et partent au retour du réseau. La liste des personnes, en administration, se cherche et se pagine côté serveur. Dans Réglages, la carte « notifications désactivées » tient en une ligne avec un seul bouton « Activer ».
+Nouveau :
+- Les photos et vidéos envoyées ensemble forment une pile
+- Tout marquer comme lu, dans chaque liste
+- Le Tableau de bord devient Menu
+- Tout sélectionner dans un dossier du Mail
+- De nouveaux sons Canari
+Corrigé :
+- Un nouveau mail s'affiche sans recharger
+- Une notification ouvre la bonne conversation
+- L'en-tête en verre est de retour dans les conversations
+- L'image des invitations à une communauté s'affiche

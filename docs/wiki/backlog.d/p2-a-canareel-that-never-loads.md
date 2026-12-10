@@ -1,6 +1,8 @@
 ## P2 - a CanaReel that never loads (owner, Android, 1.6.8, 2026-11-09): the outcome line is built, the cause is owed one reading
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 **Reported:** on an Android phone running `1.6.8`, CanaReels videos "did not load" - mostly a reel
 that stays on its poster or spinner, not an error. His exported in-app log (a week, `L/I/W/E`) held

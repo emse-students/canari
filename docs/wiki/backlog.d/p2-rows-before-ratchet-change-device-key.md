@@ -1,6 +1,8 @@
 ## Reading owed - rows before ratchet: a device-key change re-seals the state without the holds (review of #3851, 2026-11-19)
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

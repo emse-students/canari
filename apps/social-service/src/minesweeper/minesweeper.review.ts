@@ -16,6 +16,9 @@ export const REPEATED_REJECTIONS = 3;
 /** A game whose time follows the distance of its moves LESS than this is worth a read: no human game measured came near it (lowest 0.27). */
 export const REVIEW_TRAVEL_RHO_FLOOR = 0.15;
 
+/** A game with FEWER long pauses than this share of its gaps is worth a read: no human game measured came near it (lowest 0.016). */
+export const REVIEW_GAP_TAIL_FLOOR = 0.01;
+
 /** The window those refusals are counted in. */
 export const REJECTION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -25,7 +28,8 @@ export type ReviewReason =
   | 'low_odds'
   | 'repeated_rejections'
   | 'dom_tampered'
-  | 'no_travel_time';
+  | 'no_travel_time'
+  | 'no_long_pauses';
 
 export interface ReviewInput {
   rank: number;
@@ -37,6 +41,8 @@ export interface ReviewInput {
   domTampered: boolean | null;
   /** How the time between moves follows their distance (`travelRho`); null for a score that predates it or a short game. */
   travelRho: number | null;
+  /** The share of the gaps that are long pauses (`gapTailShare`); null for a score that predates it or a short game. */
+  gapTail: number | null;
   /** Refused submits of this account inside `REJECTION_WINDOW_MS`. */
   rejections: number;
 }
@@ -51,6 +57,7 @@ export function reviewReasons({
   honestOdds,
   domTampered,
   travelRho,
+  gapTail,
   rejections,
 }: ReviewInput): ReviewReason[] {
   if (rank > REVIEW_TOP_RANKS) return [];
@@ -59,6 +66,7 @@ export function reviewReasons({
   if (honestOdds !== null && honestOdds < REVIEW_ODDS_FLOOR) reasons.push('low_odds');
   if (domTampered === true) reasons.push('dom_tampered');
   if (travelRho !== null && travelRho < REVIEW_TRAVEL_RHO_FLOOR) reasons.push('no_travel_time');
+  if (gapTail !== null && gapTail < REVIEW_GAP_TAIL_FLOOR) reasons.push('no_long_pauses');
   if (rejections >= REPEATED_REJECTIONS) reasons.push('repeated_rejections');
   return reasons;
 }

@@ -121,6 +121,8 @@
   "user_deleted_label": "Compte supprimé",
   "user_selector_remove_label": "Retirer cet utilisateur",
   "nav_main_landmark": "Navigation principale",
+  "nav_more_label": "Plus",
+  "nav_more_menu_label": "Autres sections",
   "nav_conversations_landmark": "Liste des conversations",
   "sidebar_community_unread_label": "messages non lus",
   "sidebar_community_menu_label": "Actions pour {name}",
@@ -225,6 +227,7 @@
   "channel_action_poll_close": "Clôture du sondage",
   "channel_action_pin": "Épinglage du message",
   "channel_pin_error": "Impossible de modifier l'épingle",
+  "channel_closed_not_listed": "Ce salon n'est plus accessible : il a été supprimé ou votre accès a été retiré.",
   "chat_salon_attachment_lost": "Un fichier en attente n'a pas pu être envoyé : il n'est plus sur cet appareil.",
   "chat_salon_attachment_not_kept": "Fichier envoyé, mais il ne sera pas repris si vous fermez l'application avant la fin.",
   "chat_salon_attachment_not_kept_quota": "Plus assez de place pour garder le fichier : il ne sera pas repris si vous fermez l'application avant la fin.",
@@ -779,7 +782,16 @@
   "msg_open_image_fullscreen_label": "Ouvrir l'image en plein écran",
   "msg_video_load_label": "Charger la vidéo ({size})",
   "msg_shared_image_alt": "Image partagée",
-  "msg_download_image_label": "Télécharger l'image",
+  "msg_media_stack_count_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} photo ou vidéo envoyée ensemble",
+        "countPlural=other": "{count} photos et vidéos envoyées ensemble"
+      }
+    }
+  ],
   "msg_media_expired_label": "Média expiré.",
   "msg_image_load_error": "Impossible de charger l'image.",
   "msg_video_expired_label": "Vidéo expirée.",
@@ -1596,7 +1608,7 @@
       }
     }
   ],
-  "admin_payments_connect_hint": "La configuration des paiements en ligne se fait sur chaque association : page publique → Modifier → onglet Paiements.",
+  "admin_payments_connect_hint": "La configuration des paiements en ligne se fait sur chaque association : page publique → Modifier → section Encaissement.",
   "admin_agenda_title": "Événements en attente",
   "admin_agenda_subtitle": "Validez un événement pour le rendre visible sur l'agenda public et dans l'agenda global.",
   "admin_agenda_empty": "Aucun événement en attente de validation.",
@@ -2554,7 +2566,7 @@
   "asso_forms_payments_missing_can_manage_prefix": "Certains formulaires sont payants mais ",
   "asso_forms_payments_missing_strong": "les paiements en ligne ne sont pas encore configurés",
   "asso_forms_payments_missing_suffix": ". Les paiements en ligne ne fonctionneront pas tant que vous n'aurez pas ",
-  "asso_forms_payments_configure_link": "configuré les paiements dans l'onglet Paiements",
+  "asso_forms_payments_configure_link": "configuré les paiements dans la section Encaissement",
   "asso_forms_price_free": "Gratuit",
   "asso_forms_cash_accepted": "Paiement sur place accepté",
   "asso_forms_payments_not_configured_badge": "Paiements non configurés",
@@ -2618,7 +2630,7 @@
   "asso_achats_buyer_tier": "Détient actuellement : {tier}",
   "asso_achats_close_not_a_rise": "L'acheteur détient une cotisation qui vaut au moins celle-ci : l'accorder le rétrograderait, seul un remboursement peut être enregistré.",
   "asso_achats_close_not_comparable": "Cette cotisation ou celle que détient l'acheteur n'a pas de prix fixe, elles ne peuvent pas être comparées : seul un remboursement peut être enregistré.",
-  "asso_achats_close_held_tier_deleted": "L'acheteur détient un palier qui a été supprimé : il ne peut pas être comparé à celui-ci. Un responsable avec le droit « Gérer les membres » peut attribuer ce palier depuis la liste des cotisants de l'onglet Cotisations (il remplace le palier supprimé), puis clôturer ce paiement comme accordé. Sinon, enregistrez un remboursement.",
+  "asso_achats_close_held_tier_deleted": "L'acheteur détient un palier qui a été supprimé : il ne peut pas être comparé à celui-ci. Un responsable avec le droit « Gérer les membres » peut attribuer ce palier depuis la liste des cotisants de la section Adhésion (il remplace le palier supprimé), puis clôturer ce paiement comme accordé. Sinon, enregistrez un remboursement.",
   "asso_achats_close_target_held": "L'acheteur détient déjà cette cotisation, et pas grâce à ce paiement (souvent : il la détenait déjà quand le paiement est arrivé) : remboursez-le, ne l'attribuez pas à la main.",
   "asso_achats_close_year_over": "Ce paiement portait sur une année universitaire terminée : seul un remboursement peut être enregistré.",
   "asso_achats_close_error": "Impossible d'enregistrer l'issue de ce paiement.",
@@ -2739,7 +2751,7 @@
   "asso_boutique_subtitle": "Produits disponibles à l'achat sur la page /shop et la page publique de l'association.",
   "asso_boutique_new_product_button": "Nouveau produit",
   "asso_boutique_payments_not_configured": "Paiements en ligne non configurés. Les produits seront créés inactifs jusqu'à la fin de la configuration.",
-  "asso_boutique_payments_see_above": "Voir la section Paiements en ligne ci-dessus.",
+  "asso_boutique_payments_see_above": "Configurez-les dans la section Encaissement.",
   "asso_boutique_payments_ask_manager": "Demandez à un responsable disposant de l'accès aux paiements en ligne.",
   "asso_boutique_form_title": "Nouveau produit",
   "asso_boutique_name_label": "Nom *",
@@ -2757,7 +2769,7 @@
   "asso_boutique_grid_toggle_label": "Tarifs différents selon la promotion, la formation ou la cotisation",
   "asso_boutique_grid_toggle_hint": "Remplace le prix unique et le tarif cotisant : chaque combinaison de critères a son propre prix, ou est marquée indisponible.",
   "asso_boutique_product_withheld_hint": "Retiré de la vente faute de compte de paiement. Se remettra en vente automatiquement dès que les paiements seront prêts.",
-  "asso_boutique_member_price_hint": "Utilisé uniquement si la cotisation est activée pour cette association (onglet Cotisations).",
+  "asso_boutique_member_price_hint": "Utilisé uniquement si la cotisation est activée pour cette association (section Adhésion).",
   "asso_boutique_product_member_price_label": "Prix cotisant : {price}",
   "asso_boutique_limits_title": "Limites d'achat",
   "asso_boutique_allow_repeat_label": "Autoriser les achats multiples",
@@ -2819,14 +2831,21 @@
   "asso_edit_description_placeholder_institution": "Courte présentation de l'institution…",
   "asso_boutique_subtitle_institution": "Produits disponibles à l'achat sur la page /shop et la page publique de l'institution.",
   "asso_edit_tab_profile": "Profil",
-  "asso_edit_tab_payments": "Paiements",
+  "asso_edit_section_membership": "Adhésion",
+  "asso_edit_section_shop": "Boutique",
+  "asso_edit_section_sales": "Ventes",
+  "asso_edit_section_collection": "Encaissement",
+  "asso_edit_section_collaborations": "Collaborations",
+  "asso_edit_section_archive": "Archiver ou supprimer",
+  "asso_edit_group_identity": "Identité",
+  "asso_edit_group_people": "Personnes",
+  "asso_edit_group_money": "Argent",
+  "asso_edit_group_activities": "Activités",
+  "asso_edit_group_vault": "Coffre",
+  "asso_boutique_membership_link": "Voir les paliers d'adhésion",
   "asso_edit_tab_documents": "Documents",
-  "asso_edit_tab_achats": "Achats",
-  "asso_edit_tab_cotisations": "Cotisations",
-  "asso_edit_tab_delegation": "Délégation",
   "asso_edit_tab_formulaires": "Formulaires",
   "asso_edit_tab_partenariats": "Partenariats",
-  "asso_edit_tab_danger": "Danger",
   "asso_partnership_title": "Partenariats",
   "asso_partnership_subtitle": "Proposez des réductions partenaires aux élèves, à réclamer par code ou sur présentation de la carte étudiante.",
   "asso_partnership_new_button": "Nouveau partenariat",
@@ -2882,7 +2901,7 @@
   "asso_deleg_is_parent_note": "Cette association reçoit déjà des paiements délégués d'autres associations : elle ne peut pas déléguer les siens.",
   "asso_deleg_parent_title": "Demandes reçues",
   "asso_deleg_parent_desc": "Associations qui souhaitent router leurs paiements vers cette association. Approuvez une demande pour recevoir leurs paiements ; vous accédez alors à leur comptabilité.",
-  "asso_deleg_parent_not_payments_ready": "Configurez les paiements en ligne (onglet Paiements) avant d'accepter des paiements délégués.",
+  "asso_deleg_parent_not_payments_ready": "Configurez les paiements en ligne (section Encaissement) avant d'accepter des paiements délégués.",
   "asso_deleg_queue_empty": "Aucune demande de délégation.",
   "asso_deleg_child_pending_badge": "En attente",
   "asso_deleg_child_approved_badge": "Approuvée",
@@ -2918,7 +2937,7 @@
   "asso_lydia_validate_error": "Impossible de valider l'onboarding Lydia.",
   "asso_lydia_already_linked_error": "Un compte Lydia Business est déjà relié. Déconnectez-le d'abord pour en créer un autre.",
   "asso_lydia_pending_validation_error": "Le compte Lydia Business créé lors de la précédente inscription attend encore la validation de Lydia. Rien n'a été créé.",
-  "asso_lydia_disconnect_cashiers_live_error": "Ce compte Lydia Business a encore des caissiers en plus du Responsable : il n'est pas déconnecté. Retirez-les d'abord dans l'onglet Paiements, pour que Lydia leur retire aussi l'accès.",
+  "asso_lydia_disconnect_cashiers_live_error": "Ce compte Lydia Business a encore des caissiers en plus du Responsable : il n'est pas déconnecté. Retirez-les d'abord dans la section Encaissement, pour que Lydia leur retire aussi l'accès.",
   "asso_lydia_disconnect_holds_payments_error": "Ce compte Lydia Business a reçu des paiements qui peuvent encore être confirmés ou remboursés : il n'est pas déconnecté, sa clé reste pour eux.",
   "asso_lydia_bridge_title": "Ancien compte Lydia (visible des admins seulement)",
   "asso_lydia_bridge_state_historical": "L'ancien compte Lydia encaisse jusqu'à ce que Lydia valide le nouveau compte Business.",
@@ -3000,7 +3019,7 @@
   "asso_lydia_cashier_added": "Ajouté le {date} par {name}",
   "asso_lydia_cashier_departed": "N'est plus membre de l'association : son accès Lydia est retiré automatiquement. S'il apparaît encore ici, retirez-le.",
   "asso_lydia_cashier_responsable_departed": "N'est plus membre de l'association mais reste Responsable chez Lydia, avec tous les droits. Un nouveau Responsable est nécessaire : contactez un administrateur de la plateforme.",
-  "asso_lydia_cashiers_live_on_delete": "Le compte Lydia de cette association a encore des caissiers. Retirez-les d'abord dans l'onglet Paiements, puis supprimez l'association.",
+  "asso_lydia_cashiers_live_on_delete": "Le compte Lydia de cette association a encore des caissiers. Retirez-les d'abord dans la section Encaissement, puis supprimez l'association.",
   "asso_lydia_cashier_state_unconfirmed": "Droits non confirmés par Lydia : retirez ce caissier, puis ajoutez-le à nouveau",
   "asso_lydia_cashier_state_revoke_unconfirmed": "Retrait non confirmé chez Lydia, réessayez",
   "asso_lydia_cashier_previous_number": "Un autre numéro, finissant par {phoneEnd}, a encore accès au compte Lydia de l'association.",
@@ -3200,7 +3219,7 @@
   "form_edit_load_error": "Impossible de charger le formulaire.",
   "form_section_general": "Informations générales",
   "asso_kind_does_not_sell": "Une institution ne vend ni n'encaisse rien.",
-  "list_delegate_required_error": "Une liste encaisse par le compte Lydia d'une association qui l'accepte : choisissez-la d'abord dans la section Délégation.",
+  "list_delegate_required_error": "Une liste encaisse par le compte Lydia d'une association qui l'accepte : choisissez-la d'abord dans la section Encaissement.",
   "list_delegate_required_banner": "Une liste n'a pas de compte Lydia à elle : ses paiements passent par une association qui accepte de les recevoir. Tant qu'aucune n'a accepté, les paiements en ligne sont en pause.",
   "list_delegate_required_link": "Choisir l'association qui reçoit les paiements",
   "list_no_own_lydia_account": "Une liste n'a pas de compte Lydia à elle : elle encaisse par la délégation de paiement à une association.",
@@ -3903,9 +3922,9 @@
   "games_load_error": "Le classement n'a pas pu être chargé.",
   "nav_shop_label": "Boutique",
   "nav_shop_desc": "Produits et cotisations",
-  "nav_dashboard_label": "Tableau de bord",
+  "nav_dashboard_label": "Menu",
   "nav_settings_desc": "Préférences, sécurité, appareils",
-  "nav_dashboard_desc": "Vue d'ensemble de l'application",
+  "nav_dashboard_desc": "Tout le reste de l'application, au même endroit",
   "error_not_found_message": "Cette page est introuvable.",
   "error_unexpected_message": "Une erreur inattendue est survenue.",
   "error_back_home": "Retour à l'accueil",
@@ -3920,7 +3939,7 @@
   "auth_oidc_code_refused": "MiConnect n'a pas validé cette connexion (lien expiré ou déjà utilisé). Relancez-la depuis le début.",
   "auth_oidc_no_sign_in_pending": "Aucune connexion n'est en attente dans l'application (elle est déjà terminée, ou n'a pas été lancée ici). Relancez-la depuis le début.",
   "auth_callback_retry": "Réessayer",
-  "profile_loading": "Chargement du profil…",
+  "profile_loading": "Chargement du profil...",
   "profile_photo_change_label": "Changer la photo de profil",
   "profile_bio_heading": "À propos de moi",
   "profile_bio_placeholder": "Décris-toi en quelques mots…",
@@ -4085,6 +4104,36 @@
   "minesweeper_review_unwitnessed": "départ non vu par le serveur",
   "minesweeper_review_low_odds": "enchaînement de coups improbable",
   "minesweeper_review_no_travel_time": "temps des coups indépendants de la distance",
+  "minesweeper_review_no_long_pauses": "aucune longue pause entre les coups",
+  "minesweeper_profile_open": "Profil du rythme",
+  "minesweeper_profile_title": "Rythme de la partie de {name}",
+  "minesweeper_profile_loading": "Chargement du profil...",
+  "minesweeper_profile_missing": "Aucun rejeu n'a été gardé pour cette partie.",
+  "minesweeper_profile_failed": "Le profil n'a pas pu être chargé.",
+  "minesweeper_profile_summary": "{moves} coups, {time}. Comparée aux autres parties du même joueur ({ownGames}) et aux parties des autres joueurs ({otherGames}).",
+  "minesweeper_profile_too_short": "Trop peu de coups pour un profil fiable.",
+  "minesweeper_profile_chart_label": "Répartition des écarts entre les coups, échelle logarithmique",
+  "minesweeper_profile_legend_game": "Cette partie",
+  "minesweeper_profile_legend_own": "Autres parties du joueur",
+  "minesweeper_profile_legend_others": "Autres joueurs",
+  "minesweeper_profile_axis": "écart entre deux coups",
+  "minesweeper_profile_ks_title": "Distance aux références (0 = identique, 1 = sans rapport)",
+  "minesweeper_profile_ks_own": "aux autres parties du joueur : {d}",
+  "minesweeper_profile_ks_others": "aux autres joueurs : {d}",
+  "minesweeper_profile_ks_note": "Une distance se lit contre ce que des mains font : 0,32 ou moins pour 95 % des parties humaines mesurées face aux autres joueurs, 0,18 ou moins face à leurs propres parties.",
+  "minesweeper_profile_table_title": "Où se situe la partie parmi celles des autres joueurs",
+  "minesweeper_profile_col_value": "Cette partie",
+  "minesweeper_profile_col_others": "Autres (5 / 50 / 95 %)",
+  "minesweeper_profile_col_own": "Même joueur (médiane)",
+  "minesweeper_profile_col_rank": "Rang",
+  "minesweeper_profile_metric_median_gap_ms": "Écart médian (ms)",
+  "minesweeper_profile_metric_p95_gap_ms": "Écart au 95e centile (ms)",
+  "minesweeper_profile_metric_long_share": "Part des écarts de plus de 5 fois la médiane",
+  "minesweeper_profile_metric_fast_share": "Part des écarts de moins de 150 ms",
+  "minesweeper_profile_metric_peak_rate": "Rythme maximal sur 30 s (coups/s)",
+  "minesweeper_profile_metric_travel_rho": "Temps suivant la distance (corrélation)",
+  "minesweeper_profile_metric_gap_tail": "Longues pauses (part mémorisée)",
+  "minesweeper_profile_evidence": "Un indice pour la relecture, jamais une preuve : un tricheur qui imite une main passe, un joueur très régulier peut sortir du lot.",
   "minesweeper_review_dom_tampered": "plateau modifié par autre chose que le jeu",
   "minesweeper_review_repeated_rejections": "soumissions refusées à répétition",
   "minesweeper_admin_remove_score": "Retirer ce score",
@@ -4583,7 +4632,8 @@
   "assoc_new_create_btn": "Créer l'association",
   "dashboard_subtitle": "Accès rapide à toutes les sections",
   "dashboard_account_heading": "Compte",
-  "dashboard_explore_heading": "Explorer",
+  "dashboard_campus_heading": "Vie du campus",
+  "dashboard_services_heading": "Services",
   "dashboard_identity_summary": "Voir mon profil",
   "dashboard_profile_label": "Mon profil",
   "dashboard_managed_heading": "Mes associations",
@@ -4849,7 +4899,7 @@
   "group_join_btn": "Rejoindre le groupe",
   "profile_public_missing_id": "Identifiant utilisateur manquant",
   "profile_public_load_error": "Impossible de charger ce profil",
-  "profile_public_loading": "Chargement du profil…",
+  "profile_public_loading": "Chargement du profil...",
   "profile_public_following_btn": "Abonné",
   "profile_public_follow_btn": "Suivre",
   "profile_public_message_btn": "Message",
@@ -6105,7 +6155,6 @@
   "republication_requests_audience_any_formation": "toutes les formations",
   "notif_association_repost_text": "a relayé :",
   "notif_repost_proposed_text": "propose de relayer :",
-  "asso_edit_tab_proposals": "Propositions",
   "asso_proposals_title": "Propositions",
   "asso_proposals_subtitle": "D'autres associations vous proposent de republier leurs publications auprès de votre public, ou de co-organiser leurs événements.",
   "asso_proposals_accept_coorganise": "Co-organiser",
@@ -6226,7 +6275,6 @@
   "audience_profile_prompt_title": "Renseignez votre campus",
   "audience_profile_prompt_body": "Le public d'une association ou d'une liste se calcule à partir de votre campus, et votre profil n'en indique pas. Demandez la correction de votre profil, puis revenez ici.",
   "audience_profile_prompt_link": "Ouvrir mon profil",
-  "asso_edit_tab_audience": "Public",
   "audience_heading": "Qui voit cette page",
   "audience_intro": "Le public décide qui voit ses publications et ses événements. Un changement s'applique à tout, publications passées comprises.",
   "audience_preset_campus": "Tout mon campus",
@@ -7230,7 +7278,7 @@
   "guide_camera_body": "Depuis le fil, glissez vers la droite pour filmer ou photographier un CanaReel.",
   "guide_agenda_title": "L'agenda",
   "guide_agenda_body_desktop": "Tous les événements à venir des associations, au même endroit.",
-  "guide_agenda_body_phone": "L'agenda, les formulaires et les réservations de salles sont dans le tableau de bord.",
+  "guide_agenda_body_phone": "L'agenda, les formulaires et les réservations de salles sont dans le Menu.",
   "guide_profile_title": "Votre profil",
   "guide_profile_body": "Votre profil et vos réglages. Cette visite peut être revue depuis Réglages, Préférences.",
   "guide_replay_label": "Visite guidée",
@@ -7255,8 +7303,10 @@
   "guide_hint_reels_body": "Les vidéos courtes de votre campus, en plein écran. Touchez l'icône pour les regarder, balayez pour passer à la suivante.",
   "guide_hint_post_as_title": "Publier au nom d'une association",
   "guide_hint_post_as_body": "En haut du formulaire de publication, « Publier en tant que » vous laisse choisir au nom de qui publier : vous, ou l'une de vos associations.",
-  "guide_news_1100_title": "Aussi dans cette version",
-  "guide_news_1100_body": "Sept nouveaux sons de notification et d'appli : mail, commentaire, paiement, confirmation, fin d'appel, erreur, message remis. Les notifications nomment un groupe renommé même appli fermée. Réaction, vote, agenda et profil marchent hors ligne et partent au retour du réseau. La liste des personnes, en administration, se cherche et se pagine côté serveur. Dans Réglages, la carte « notifications désactivées » tient en une ligne avec un seul bouton « Activer ».",
+  "guide_news_1100_title": "Quoi de neuf",
+  "guide_news_1100_item_read": "Tout marquer comme lu, dans chaque liste",
+  "guide_news_1100_item_reply": "Répondre à un mail, plus simple",
+  "guide_news_1100_item_sounds": "De nouveaux sons Canari",
   "guide_hint_asso_manage_title": "Gérer l'association",
   "guide_hint_asso_manage_body": "Ce bouton ouvre la gestion : membres, droits, formulaires, boutique et réglages.",
   "guide_hint_asso_agenda_title": "L'agenda de l'association",
@@ -7663,8 +7713,6 @@
   "admin_alumni_manual_reason_count": "{length} / {max} caractères",
   "admin_alumni_manual_submit": "Continuer",
   "admin_alumni_manual_confirm": "Rattachement à la main vers {name}, avec cette raison :",
-  "admin_alumni_unpaired_title": "Comptes Alumni sans correspondance",
-  "admin_alumni_unpaired_desc": "Ces comptes créés par une connexion Alumni ne ressemblent à aucun compte existant. S'il s'agit d'une personne déjà inscrite sous un autre nom, rattache-le à la main.",
   "admin_alumni_mode_auto": "Correspondance unique par nom et promo",
   "admin_alumni_mode_manual": "Rattaché à la main : {reason}",
   "admin_alumni_closed_title": "Rattachements terminés",
@@ -7719,6 +7767,7 @@
   "mail_not_open_yet": "La boîte mail de l'école n'est pas encore ouverte dans Canari.",
   "mail_retry": "Réessayer",
   "mail_loading": "Chargement…",
+  "mail_refreshing": "Actualisation…",
   "mail_unread_count_label": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -7732,6 +7781,7 @@
   "mail_date_yesterday": "Hier",
   "mail_sender_me": "moi",
   "mail_sender_unknown": "Expéditeur inconnu",
+  "mail_senders_more": "+{count}",
   "mail_no_subject": "(sans objet)",
   "mail_signin_title": "Mail de l'école",
   "mail_signin_address_label": "Adresse mail",
@@ -7763,6 +7813,7 @@
   "mail_error_server": "Le serveur mail a renvoyé une erreur.",
   "mail_error_not_sent": "La demande n'est pas partie : pas de connexion au serveur mail. Tu peux réessayer sans risque, rien ne sera fait deux fois.",
   "mail_error_incompatible": "Cette version de Canari ne peut pas parler au serveur mail de l'école. Mets l'application à jour.",
+  "mail_error_cancelled": "L'opération a été interrompue.",
   "mail_error_wait_lost": "La surveillance des nouveaux mails s'est interrompue. Elle reprend d'elle-même.",
   "mail_notif_public_title": "Nouveau mail",
   "mail_notif_title": "Mail de {sender}",
@@ -7818,6 +7869,8 @@
   "mail_key_delete": "Suppr",
   "mail_key_backspace": "Retour arrière",
   "mail_mark_all_read": "Tout marquer comme lu",
+  "chat_mark_all_read": "Tout marquer comme lu",
+  "chat_mark_all_read_failed": "Impossible de tout marquer comme lu. Réessaie.",
   "mail_action_read": "Marquer comme lu",
   "mail_action_unread": "Marquer comme non lu",
   "mail_action_more": "Plus d'actions",
@@ -7843,7 +7896,80 @@
   "mail_unselect": "Désélectionner",
   "mail_select_all": "Tout sélectionner",
   "mail_unselect_all": "Tout désélectionner",
-  "mail_select_all_loaded_only": "Seules les conversations déjà chargées sont sélectionnées.",
+  "mail_select_page_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation de cette page est sélectionnée.",
+        "countPlural=other": "Les {count} conversations de cette page sont sélectionnées."
+      }
+    }
+  ],
+  "mail_select_whole_offer": "Sélectionner toutes les conversations de {folder}",
+  "mail_select_whole_reading": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Comptage des conversations : {count}...",
+        "countPlural=other": "Comptage des conversations : {count}..."
+      }
+    }
+  ],
+  "mail_select_whole_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation est sélectionnée.",
+        "countPlural=other": "Les {count} conversations sont sélectionnées."
+      }
+    }
+  ],
+  "mail_select_whole_cancel": "Annuler la sélection",
+  "mail_select_whole_progress": "{handled} / {total} conversations traitées...",
+  "mail_select_whole_partial": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation n'a pas pu être traitée. Réessayez.",
+        "countPlural=other": "{count} conversations n'ont pas pu être traitées. Réessayez."
+      }
+    }
+  ],
+  "mail_select_whole_stopped": [
+    {
+      "declarations": ["input count", "input reason", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation reste sélectionnée : {reason}",
+        "countPlural=other": "{count} conversations restent sélectionnées : {reason}"
+      }
+    }
+  ],
+  "mail_select_whole_delete_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Supprimer {count} conversation sélectionnée ? Cette action est irréversible.",
+        "countPlural=other": "Supprimer les {count} conversations sélectionnées ? Cette action est irréversible."
+      }
+    }
+  ],
+  "mail_select_whole_trash_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Mettre {count} conversation sélectionnée à la corbeille ?",
+        "countPlural=other": "Mettre les {count} conversations sélectionnées à la corbeille ?"
+      }
+    }
+  ],
+  "mail_select_whole_confirm_label": "Confirmer",
   "mail_empty_trash": "Vider la corbeille",
   "mail_empty_junk": "Vider le spam",
   "mail_empty_trash_confirm": "Supprimer définitivement tous les mails de la corbeille ? Cette action est irréversible.",
@@ -7914,7 +8040,6 @@
   "mail_attachment_download": "Télécharger {name}",
   "mail_reply": "Répondre",
   "mail_reply_all": "Répondre à tous",
-  "mail_reply_all_short": "À tous",
   "mail_attachment_unnamed": "piece-jointe",
   "mail_forward": "Transférer",
   "mail_recipient_remove": "Retirer {name}",
@@ -7933,6 +8058,8 @@
   "mail_compose_subject": "Objet",
   "mail_compose_body": "Message",
   "mail_compose_body_placeholder": "Écris ton message",
+  "mail_compose_quote_show": "Afficher le message cité",
+  "mail_compose_quote_hide": "Masquer le message cité",
   "mail_compose_remove_attachment": "Retirer {name}",
   "mail_compose_uploading": "Envoi…",
   "mail_compose_forwarded_parts": [
@@ -8015,6 +8142,9 @@
   "search_label": "Rechercher dans tout Canari",
   "search_chips_label": "Sections de la recherche",
   "search_chip_all": "Tout",
+  "search_recent_title": "Recherches récentes",
+  "search_recent_clear_all": "Tout effacer",
+  "search_recent_remove": "Retirer la recherche {query}",
   "search_section_people": "Personnes",
   "search_section_discussions": "Discussions",
   "search_section_communities": "Communautés",
@@ -8032,9 +8162,6 @@
   "search_source_device": "Cherché sur cet appareil : rien n'est envoyé.",
   "search_source_list": "Liste lue une fois, filtrée sur cet appareil : vos mots ne sont pas envoyés.",
   "search_source_server": "Cherché par le serveur de Canari.",
-  "search_source_device_short": "Sur l'appareil",
-  "search_source_list_short": "Filtré ici",
-  "search_source_server_short": "Serveur Canari",
   "search_discussions_reading": "Lecture des messages de l'appareil…",
   "search_discussions_all_read": "Tous les messages de l'appareil ont été cherchés.",
   "chat_list_search_placeholder": "Rechercher une discussion ou un message…",
