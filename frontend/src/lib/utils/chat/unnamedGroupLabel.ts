@@ -58,7 +58,7 @@ const LABEL_SPACE =
 const LABEL_SPACE_EDGES = new RegExp(`^${LABEL_SPACE}+|${LABEL_SPACE}+$`, 'gu');
 
 /** `name` without the listed spaces at either end (`LABEL_SPACE`), the same on both platforms. */
-function trimLabelName(name: string): string {
+export function trimLabelName(name: string): string {
   return name.replace(LABEL_SPACE_EDGES, '');
 }
 

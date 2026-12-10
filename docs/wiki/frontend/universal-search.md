@@ -23,14 +23,15 @@ full-screen page with a back arrow, as Instagram's.
   (`SEARCH_PLACE` in `navigation/places.ts`, read by `isFullScreenPlace`): the root layout draws no
   header, bar or sidebar there, so the keyboard resizing the webview changes nothing above the field
   (the old jump came from the layout's `!isKeyboardOpen` chrome hiding). The page pads the safe area
-  itself and its sticky header holds the shared `SearchRow` (back arrow + field) and the chips.
+  itself and its header (a fixed row of the page's column, NOT sticky) holds the shared `SearchRow` (back arrow + field) and the chips.
   The field takes the focus as the page opens (`SearchRow focusOnOpen`).
 - **Back** is the app's standard arrow (`data-back-link`, href `/posts`), decided by
   `backLinkTaken`: it walks history when the reader came from the feed, which puts the feed back at its
   scroll position (`scrollMemory`); a cold open goes up to `/posts`. Escape on an empty field makes the
   same decision (`leave()`). No new mechanism: `search/page.svelte.test.ts`.
-- **Three ways in, all to the same page:** the feed's search row (`SearchRow href="/search"`, a LINK,
-  so nothing expands in place), the phone header's magnifier (on `/posts` only, owner 2026-12-08), and
+- **Ways in, all to the same page:** the feed has NO search row (owner, 2026-12-09: the #4618 row made
+  the tab pill overlap the field on a phone; the magnifier alone is the feed's entry, the bar belongs
+  to the tabs whose field filters in place), the magnifier on BOTH phone and desktop (`SearchLinkButton`: the phone app header on `/posts` only, owner 2026-12-08, and the desktop feed heading beside the publish button), and
   `/` or Ctrl/Cmd+K on the feed (`isSearchShortcut`, `search/shortcut.ts`, one predicate read by the
   feed and by the page).
 - **`/search?q=words` opens it prefilled** - the URL the SEO `SearchAction` advertises (`seo/jsonLd.ts`).
@@ -41,11 +42,44 @@ full-screen page with a back arrow, as Instagram's.
   search's own state, so every answer that landed re-ran it and asked every section again
   (`UniversalSearch.initialQuery.svelte.test.ts`).
 - **ONE ROW, three tabs (owner, 2026-12-08):** `components/search/SearchRow.svelte` is the rounded grey
-  field of Fil (link to this page), Discussions (the filter, with the "+" beside it, no "Discussions"
-  title row, no separate magnifier) and Mail (search mail). One height, one spacing, one field style;
-  Communautes keeps no row. A per-tab copy is a defect (`SearchRow.svelte.test.ts` holds the link and the
-  input to the same box).
+  field of Discussions (the filter, with the "+" beside it, no "Discussions"
+  title row, no separate magnifier) and Mail (search mail); the Fil has none. One height, one spacing, one field style;
+  Communautes keeps no row. The row is an input only (its old `href` link form had no user once the Fil lost its row, and was removed). A per-tab copy is a defect.
 - **On a desktop, the chat sidebar's header has the Discussions row** ([below](#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)).
+
+
+**ONE FIXED LAYOUT (owner, 2026-12-09, Android, keyboard open).** The shell's scroll wrapper is
+`overflow-hidden` on a full-screen place, so the page used to be a `PageContainer` taller than the
+screen and CLIPPED (the results cut mid-row, unreachable), and focusing the field scrolled the wrapper
+itself, sliding the header under the status bar. The page is now a column exactly as tall as the screen
+(`[data-search-page]` > `[data-search-layout]`, `h-full`): the header is its first row (outside the
+scroller, safe-area top padded) and the results are the ONE scroller (`[data-search-scroll]`,
+`flex-1 min-h-0 overflow-y-auto`), padded at the foot by the bottom safe area only. THE KEYBOARD INSET HAS ONE OWNER: the shell wrapper's
+`bottom` (`.page-scroll-wrap:not(:has(.app-layout)) { bottom: var(--keyboard-layout-inset-bottom) }`,
+which /search, a full-screen place, is not excluded from) ends the page where the Android keyboard begins
+(the WebView is covered, not resized; on iOS and the web the shell shrinks and the term is 0), so the
+scroller must not add it again. `search/page.svelte.test.ts` pins it: header outside the scroller, one vertical
+scroller, no fixed height above it. The keyboard itself is a reading (Mi 9T, iPhone). The same day, the shared wrapper's bottom while the keyboard is up became ONE rule (`app.css`): the wrapper's padding is 0 (no tab-bar reserve, the bar is unmounted), the `bottom` rule above carrying the inset; `keyboardBottomInset.test.ts` computes the effective dead band per case (Mail, /search, chat) so a double count fails. The reserve had left a grey band on Mail and every tab page.
+
+**The page paints no ground of its own (owner, 2026-12-10).** The header and the column each carried a flat `bg-cn-bg`, a leftover from when the header was sticky and results scrolled under it. Over the app's tinted ground (`--app-bg-gradient`, a yellow radial at the top of the screen), that drew a grey band as wide as the column: two backgrounds on one screen, plainest on a desktop. Nothing moves under the header since the fixed layout, so neither needs a fill; the test asserts no `bg-` class on either.
+
+## The page before anything is typed (owner, 2026-12-09)
+
+Empty until one types, and it shows only what comes from the member
+([decisions](../decisions/2026-12-09/the-search-page-is-empty-until-one-types.md), charter principles 1 and 3):
+
+- **Recent searches**, up to 8, newest first, deduplicated case-insensitively, each with a cross and a
+  "Tout effacer". Stored ON THE DEVICE, per account (`search/recentSearches.ts`, key
+  `ACCOUNT_KEY.recentSearches`, so the sign-out (`clearUserLocally`, every account by PREFIX through `eraseRecentSearches`, like the notification copies, so a sign-out that never saw the bound account still erases) and the account wipe erase it); never sent to the server. A
+  search is recorded when it is submitted (Enter, a tapped recent, `?q=`) or a result is opened, not on a
+  keystroke. A tap runs it. No recent search = the section is absent, with no prose.
+- **Type shortcuts**: the chip row of the results (FIVE chips, owner 2026-12-09: `Tout`, Personnes, Discussions, Associations,
+  Evenements - `SEARCH_CHIP_SECTIONS`; every other kind is still searched and found under `Tout`) is drawn
+  from the start. A tap scopes the search (the existing `setFocus`) and hands over the field; typing then
+  asks only that section.
+- **Nothing pushed**: no trend, no popular or suggested content.
+
+Tests: `search/recentSearches.test.ts`, `components/search/UniversalSearch.recents.svelte.test.ts`.
 
 ## The sections, their sources, and their ranking
 
@@ -63,8 +97,9 @@ full-screen page with a back arrow, as Instagram's.
 | Paramètres | **device** | a static index built from the settings page's own control labels (`settingsSearchIndex()`) | tiers, then the page's order |
 
 **The three sources are said on the page**, beside each section heading, because principle 1 is a
-promise a reader should be able to check. A phone line is short, so the heading carries an icon and a
-short label (a phone "Sur l'appareil", a filter "Filtré ici", a cloud "Serveur Canari"), and the whole
+promise a reader should be able to check. A phone line is short, so the heading carries ONLY a small
+muted icon (owner, 2026-12-09: the text labels were not useful; a phone, a filter, a cloud, in
+`text-2xs` `text-text-muted`, `role="img"`), and the whole
 sentence ("Cherché sur cet appareil : rien n'est envoyé.", "Liste lue une fois, filtrée sur cet
 appareil : vos mots ne sont pas envoyés.", "Cherché par le serveur de Canari.") is the label's tooltip
 and what a screen reader says (review of 2026-11-27: the sentence wrapped into three lines on a
@@ -101,7 +136,7 @@ would offer a wrong hit for most short queries. Every typed word must be a subst
   "Tout afficher (N)" button when there are more. A section with no match is not drawn; a section
   that failed says so in its own place (a provider throws, it never answers an empty list for a
   failure) and the others are not affected.
-- **A chip per section**, plus "Tout". A chip shows that section alone, 30 rows at a time
+- **A chip for four sections** (`SEARCH_CHIP_SECTIONS`: people, discussions, associations, events), plus "Tout". A chip shows that section alone, 30 rows at a time
   (`SECTION_PAGE`), with "Afficher plus". "Tout afficher" is the same as tapping that chip.
 - **Inside the Posts chip, "Personne" and "Association" are filters** - the `1.8.2` post filters
   (`PostSearchFilters.svelte`), unchanged: a person or an association alone, each with words, both
@@ -405,3 +440,50 @@ itself is unchanged and the phone header's magnifier still opens it.
 - **Held by:** `chatListSearch.svelte.test.ts` (names before contents, filter per keystroke, clear
   drops the index, failure is shown), `Sidebar.chatSearch.svelte.test.ts` (typing swaps the tiles,
   clear and Escape bring them back).
+
+### People with no conversation yet, and the gap under the field (owner, 2026-12-09)
+
+Decision: [the Discussions search shows everyone](../decisions/2026-12-09/the-discussions-search-shows-everyone.md).
+
+- **"Personnes" under the conversations.** With two letters or more, `ChatListSearch` also asks
+  `discussionPeopleProvider` (`providers.ts`, built by `wireDiscussionsSearch` only when the sidebar
+  hands it `startDirect`): the SAME directory query as the universal search's Personnes, minus the
+  reader, anyone who already has a direct conversation (those rows are above) and the accounts the
+  reader blocked (the server already hides blocked accounts both ways; the client adds its own list).
+  The query leaves the device exactly as in the universal search (charter principle 1 is unchanged:
+  messages stay on the device). **Single-flight, no timer:** at most one people request is out; the
+  words typed meanwhile wait for it, and when it returns with the words moved on ONE more runs for
+  the latest words (six keystrokes ask twice). It runs in parallel with the conversations search, so
+  the device rows never wait on the directory. The rows of the old words are dropped the moment the
+  words change, so a tap cannot start a DM with someone who no longer matches. "Already has a DM" is
+  the `startNewConversation` predicate (a `removed` row is not one); the block list is the cached
+  `listBlockedUsers`. A re-run for the same words (the index read further) does not ask the server
+  again; a failed people ask is logged and leaves the conversations answer standing. The server's
+  `/api/users/directory` already hides accounts blocked in EITHER direction (`applyBlockVisibility`)
+  and a deleted account has no `users` row ([account-erasure](../account-erasure.md)).
+- **A tap starts the DM through `handleStartDirect`**, the "+" panel's own path (`onAddContact`): no
+  second creation path, no duplicate (an existing DM is shown above and never offered). A refusal
+  is a toast, since no panel is open to read it.
+- **The gap.** The Discussions list (phone and desktop alike: the header and the list carry no
+  responsive padding variant, so the stack is the same at every width) sat 18 px of list padding (`p-2.5`) under the search row's
+  own 8 px bottom padding, on top of the tile's inner space: three stacked paddings. The list now
+  has no top padding on the Discussions tab (`pt-0`), so the first row sits one standard gap (8 px)
+  under the field, as Mail's list under its chips. Held by `Sidebar.chatSearch.svelte.test.ts`.
+- **A tap on a conversation hit opens it in place (owner, 1.9.2, 2026-12-09).** The hit used to call
+  `openHeldConversation`, which stores a pending ask and `goto('/chat')`. A page already on `/chat`
+  never re-runs the landing (`followPendingChatOpening` re-runs it only on the conversation count and
+  the sources settling), so the tap seemed to do nothing until a tab switch remounted the page; the
+  stored ask then landed as `[SELECT] ... from=pending-open` at a later navigation, or was logged as
+  `carried open ... dropped - X picked first` when another pick came first. `wireDiscussionsSearch`
+  now takes `openInPlace`; the Sidebar passes `openConversationInPlace` (`heldConversations.ts`),
+  which selects a conversation the page holds in the same frame, writes NO ask, and returns false for
+  one it does not hold (then, and only then, the landing path takes the ask). Held by
+  `heldConversations.open.test.ts`, `wiring.test.ts` and `Sidebar.chatSearch.svelte.test.ts`.
+- **The rows are the Discussions tile's (owner, 2026-12-09).** The chat list's results draw
+  `SearchHitRow` with `tile`: `h-18` row, `rounded-2xl`, `px-3`, the 14-unit avatar slot (the tile's
+  `xl` size), `text-sm` title and preview. The results panel is `bg-cn-surface`, opaque, so the list never
+  shows through. The universal search page keeps its compact rows. A reading is owed in both themes.
+- **Held by:** `providers.test.ts` (people without a DM; never self, an existing DM or a blocked
+  account), `chatListSearch.svelte.test.ts` (asked once, short words, failure isolated),
+  `Sidebar.chatSearch.svelte.test.ts` (people after the conversations, a tap calls `onAddContact`
+  once).

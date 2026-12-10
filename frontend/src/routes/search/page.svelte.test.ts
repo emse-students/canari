@@ -89,3 +89,52 @@ describe('the search page', () => {
     expect(goto).toHaveBeenCalledWith('/posts', { replaceState: true });
   });
 });
+
+describe('the search page is ONE fixed layout (owner, 2026-12-09, keyboard open)', () => {
+  it('pins the header outside the one scroller, which fills the column down to the keyboard', () => {
+    open();
+    const header = document.getElementById('universal-search-header')!;
+    const scroller = document.querySelector<HTMLElement>('[data-search-scroll]')!;
+    const layout = document.querySelector<HTMLElement>('[data-search-layout]')!;
+    expect(scroller).not.toBeNull();
+    // Pinned = outside the scroller, a fixed row of the column, never sticky inside a scroller.
+    expect(scroller.contains(header)).toBe(false);
+    expect(header.parentElement).toBe(layout);
+    expect(scroller.parentElement).toBe(layout);
+    expect(header.className).toContain('shrink-0');
+    expect(header.className).not.toContain('sticky');
+    expect(header.className).toContain('--safe-area-inset-top');
+    // The column is as tall as the screen; the scroller takes the rest and stops at the keyboard.
+    expect(layout.className).toContain('h-full');
+    expect(scroller.className).toContain('flex-1');
+    expect(scroller.className).toContain('min-h-0');
+    expect(scroller.className).not.toContain('--keyboard-layout-inset-bottom');
+  });
+
+  it('paints no ground of its own: the header and the column show the app background (owner, 2026-12-10)', () => {
+    // A flat `bg-cn-bg` here drew a grey band the width of the column over the app's tinted ground
+    // (`--app-bg-gradient`), two backgrounds on one screen. Nothing scrolls under the header, so it
+    // needs no fill at all.
+    open();
+    const header = document.getElementById('universal-search-header')!;
+    const page = document.querySelector<HTMLElement>('[data-search-page]')!;
+    expect(header.className).not.toMatch(/(^|\s)bg-/);
+    expect(page.className).not.toMatch(/(^|\s)bg-/);
+  });
+
+  it('has no other vertical scroller, and nothing above it clips with a fixed height', () => {
+    open();
+    const page = document.querySelector<HTMLElement>('[data-search-page]')!;
+    const scrollers = [...page.querySelectorAll<HTMLElement>('*')].filter((el) =>
+      /(^|\s)overflow-y-(auto|scroll)(\s|$)/.test(el.className?.toString() ?? '')
+    );
+    expect(scrollers).toEqual([document.querySelector('[data-search-scroll]')]);
+    for (const el of [
+      page,
+      ...(page.querySelectorAll<HTMLElement>('*') as unknown as HTMLElement[]),
+    ]) {
+      const cls = el.className?.toString() ?? '';
+      expect(cls).not.toMatch(/(^|\s)(max-h-|h-\[|min-h-full)/);
+    }
+  });
+});

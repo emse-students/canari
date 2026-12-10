@@ -28,6 +28,7 @@ const src = (rel: string) => readFileSync(resolve(here, '../../..', rel), 'utf8'
 
 const PAGE = 'lib/components/associations/AssociationDetailView.svelte';
 const HUB = 'routes/associations/[slug]/edit/[[section]]/+page.svelte';
+const HUB_VIEW = 'lib/associations/editSectionView.ts';
 
 const CASES: {
   guide: GuideDefinition;
@@ -61,7 +62,7 @@ const CASES: {
     guide: associationManageHubHint,
     route: '/associations/bde-emse/edit',
     elsewhere: '/associations/bde-emse',
-    files: [HUB],
+    files: [HUB, HUB_VIEW],
     anchors: ['asso.edit.members', 'asso.edit.audience'],
   },
 ];

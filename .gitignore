@@ -139,6 +139,8 @@ apps/media-service/upload_sessions/
 # The sign-in handoff's verifier: VENDORED into each ecosystem site, so its `jose` is pinned here
 # and `make test-ci-scripts` installs it --frozen-lockfile (libs/handoff/).
 !libs/handoff/bun.lock
+# The baseline generator pins PGlite so a regeneration and the CI equivalence test run the same Postgres build.
+!tools/migration-baseline/bun.lock
 !frontend/src-tauri/Cargo.lock
 !frontend/mls-wasm/Cargo.lock
 !frontend/mail-tls/Cargo.lock
@@ -160,3 +162,6 @@ google-services.json
 # Python (test_adb.py tooling)
 __pycache__/
 *.py[cod]
+
+# compiled entities of tools/migration-baseline (deleted after each run)
+.baseline-build/

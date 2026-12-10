@@ -1,4 +1,5 @@
 import { Log } from '$lib/utils/Log';
+import { collectAllIds, runInBatches, type BatchOutcome } from './mailWholeSelection';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { classifyMailFailure, MailError } from './mailErrors';
 import type { MailApi } from './mailApi';
@@ -163,6 +164,12 @@ export class MailStore {
    * {@link showDeviceCopy}; cleared when the session turns ready or the store is reset.
    */
   deviceAccount = $state<MailAccount | null>(null);
+  /**
+   * Whether the copy in {@link deviceAccount} is drawn while the session is still RESUMING (the device
+   * key is held, the network answer is on its way): it is "being refreshed", not "offline", so no
+   * offline banner. Set by {@link showDeviceCopy}; cleared with the copy.
+   */
+  resuming = $state(false);
 
   /** The inbox's unread count: the navigation badge (D10). */
   readonly inboxUnread = $derived(this.folders.find((f) => f.role === 'inbox')?.unread ?? 0);
@@ -208,6 +215,7 @@ export class MailStore {
       'the mailbox is reachable again - the device copy is replaced by the server'
     );
     this.deviceAccount = null;
+    this.resuming = false;
     this.foldersLoad = null;
     void this.refreshFolders();
     if (this.opened) {
@@ -221,6 +229,11 @@ export class MailStore {
   /** Whether the lists come from the device copy alone (no session to ask). */
   get offline(): boolean {
     return this.deviceAccount !== null && this.sessionState.kind !== 'ready';
+  }
+
+  /** Whether the "offline, copy kept on this device" line is true: the copy alone, no resume under way. */
+  get copyBanner(): boolean {
+    return this.offline && !this.resuming;
   }
 
   /** The sealed copy of the mailbox shown (the session's, else the one shown offline), if any. */
@@ -237,9 +250,10 @@ export class MailStore {
   /**
    * Shows `mailbox` from the device copy alone: the session could not open (the network failed) and
    * the password is remembered, so what is owed can be replayed once it does. Resolves whether a copy
-   * of that mailbox was there to show.
+   * of that mailbox was there to show. `resuming`: the session is being opened right now, so the copy
+   * is shown as being refreshed (no offline line) and the server's answer replaces it.
    */
-  async showDeviceCopy(mailbox: string | null): Promise<boolean> {
+  async showDeviceCopy(mailbox: string | null, resuming = false): Promise<boolean> {
     if (!this.local || !mailbox || this.sessionState.kind === 'ready') return false;
     const generation = this.generation;
     const account = await this.local.copyFor(normalizeMailAddress(mailbox)).loadAccount();
@@ -249,11 +263,29 @@ export class MailStore {
       Log.d('MAIL-STORE', `no device copy shown (${account ? 'overtaken' : 'none kept'})`);
       return false;
     }
-    Log.i('MAIL-STORE', 'the mailbox is shown from the copy kept on this device');
+    Log.i(
+      'MAIL-STORE',
+      `the mailbox is shown from the copy kept on this device (${resuming ? 'refreshing, the session is resuming' : 'offline'})`
+    );
     this.deviceAccount = account;
+    this.resuming = resuming;
     // The offline banner says it; the failure that led here is not an error line under it.
     this.error = null;
     return true;
+  }
+
+  /**
+   * Withdraws a copy drawn while the session resumed, when the resume ended WITHOUT a mailbox (the
+   * password was refused, a non-network failure): what is shown must be what the session can back.
+   * Nothing to do when no copy is shown or the session opened.
+   */
+  dropDeviceCopy(): void {
+    if (this.deviceAccount === null || this.sessionState.kind === 'ready') return;
+    Log.i(
+      'MAIL-STORE',
+      'the resume ended without a mailbox - the copy drawn meanwhile is withdrawn'
+    );
+    this.reset();
   }
 
   /** The kept copy of conversation `id`, drawn before the server answers (`null`: none kept). */
@@ -316,8 +348,11 @@ export class MailStore {
     this.loading = false;
     this.error = null;
     this.selected = [];
+    this.wholeTotal = null;
+    this.wholeReading = null;
     this.foldersLoad = null;
     this.deviceAccount = null;
+    this.resuming = false;
   }
 
   /**
@@ -401,6 +436,8 @@ export class MailStore {
     this.conversations = [];
     this.hasMore = false;
     this.selected = [];
+    this.wholeTotal = null;
+    this.wholeReading = null;
     this.loading = false;
     const generation = this.generation;
     const copy = folderId !== null && query.trim() === '' ? this.copy() : null;
@@ -499,13 +536,109 @@ export class MailStore {
   selectAll(): void {
     Log.d('MAIL-STORE', `select all: ${this.conversations.length} listed`);
     this.selected = this.conversations.map((c) => c.id);
+    this.wholeTotal = null;
   }
 
-  /** Clears the selection. */
+  /** Clears the selection (and the whole-folder mode with it). */
   clearSelection(): void {
     this.selected = [];
     this.rangeAnchor = null;
+    this.wholeTotal = null;
   }
+
+  /**
+   * How many conversations the folder (or search) held when "select all N" was pressed, or `null`.
+   * Set only by {@link selectWhole}; reset by every other way the selection is rebuilt.
+   */
+  wholeTotal = $state<number | null>(null);
+  /** The whole list is being counted: how many ids were read so far, or `null` when idle. */
+  wholeReading = $state<number | null>(null);
+  /** A batched whole-folder action is running: how many ids were handled of the total, or `null`. */
+  wholeProgress = $state<{ handled: number; total: number } | null>(null);
+
+  /**
+   * The selection is the WHOLE folder / search (a mode, not a click count): every id counted is
+   * still selected. Toggling a row off leaves it, as does clearing.
+   */
+  get wholeSelected(): boolean {
+    return this.wholeTotal !== null && this.selected.length === this.wholeTotal;
+  }
+
+  /**
+   * Whether the banner offering the whole folder is shown: the loaded rows are all selected and the
+   * server holds more than what is loaded.
+   */
+  get canSelectWhole(): boolean {
+    return this.allSelected && this.hasMore && !this.wholeSelected && this.wholeReading === null;
+  }
+
+  /**
+   * "Select every conversation of the folder / search": walks the server's pages for the ids
+   * (Zimbra reports no conversation total, so the walk is the exact count) and selects them all.
+   * Nothing is selected when the list changed meanwhile; a failed walk is rethrown, typed.
+   */
+  async selectWhole(): Promise<void> {
+    const generation = this.generation;
+    const folderId = this.currentFolderId;
+    const query = this.query;
+    Log.d('MAIL-STORE', 'select the whole folder: counting');
+    this.wholeReading = this.conversations.length;
+    try {
+      const ids = await collectAllIds(
+        async (offset, limit) => {
+          const page = await this.api.conversations({ folderId, query, offset, limit });
+          return { ids: page.items.map((c) => c.id), hasMore: page.hasMore };
+        },
+        (read) => {
+          if (generation === this.generation) this.wholeReading = read;
+        }
+      );
+      if (generation !== this.generation) {
+        Log.d('MAIL-STORE', 'select the whole folder: the list changed meanwhile - dropped');
+        return;
+      }
+      this.selected = ids;
+      this.wholeTotal = ids.length;
+      Log.d('MAIL-STORE', `select the whole folder: ${ids.length} selected`);
+    } catch (err) {
+      const failure = classifyMailFailure(err);
+      Log.w('MAIL-STORE', `select the whole folder failed (${failure.kind})`);
+      throw failure;
+    } finally {
+      if (generation === this.generation) this.wholeReading = null;
+    }
+  }
+
+  /**
+   * Applies `run` (the same call the buttons make: `act`, `archive`) to the selected ids in
+   * server-sized batches, one after the other: a batch that fails is reported and the rest go on.
+   * Progress is {@link wholeProgress}. Resolves what was done and what failed.
+   */
+  async actWhole(
+    run: (batch: string[]) => Promise<unknown>,
+    ids: readonly string[] = this.selected
+  ): Promise<BatchOutcome> {
+    if (this.wholeProgress !== null) {
+      Log.w('MAIL-STORE', `whole-folder action on ${ids.length} refused: a run is already going`);
+      return { done: [], failed: [], stopped: null, notAttempted: [...ids] };
+    }
+    Log.d('MAIL-STORE', `whole-folder action on ${ids.length}`);
+    this.wholeProgress = { handled: 0, total: ids.length };
+    this.batching = true;
+    try {
+      return await runInBatches(ids, run, (handled, total) => {
+        this.wholeProgress = { handled, total };
+      });
+    } finally {
+      this.batching = false;
+      this.wholeProgress = null;
+      // ONE reload of the folder counts for the whole run, not one per batch.
+      await this.refreshFolders();
+    }
+  }
+
+  /** A batched run is going: each of its `act` leaves the folder counts to the run's single reload. */
+  private batching = false;
 
   /**
    * Applies `op` to `ids` (the selection by default) in ONE call, then updates the list - in place
@@ -616,7 +749,7 @@ export class MailStore {
     if (op === 'read' || op === 'unread' || filtered) await this.reloadListed();
     else this.applyLocally(op, targets, folderId);
     this.keepListCopy();
-    await this.refreshFolders();
+    if (!this.batching) await this.refreshFolders();
     return 'applied';
   }
 
@@ -921,6 +1054,20 @@ export class MailStore {
   }
 
   /**
+   * A mailbox change seen while another tab of the app is shown: reads the folder counts again so the
+   * rail badge follows, without the list (no screen shows it). Does nothing without a ready session or
+   * for a copy drawn offline.
+   */
+  refreshCountsAfterChange(): Promise<void> {
+    if (this.sessionState.kind !== 'ready' || this.offline) {
+      Log.d('MAIL-STORE', 'a mailbox change arrived with no session - the counts are not read');
+      return Promise.resolve();
+    }
+    Log.d('MAIL-STORE', 'the mailbox changed - the counts are read again');
+    return this.refreshFolders();
+  }
+
+  /**
    * "Archiver": moves `ids` (the selection by default) to the archive folder, created at the root on
    * first use when the mailbox has none ({@link ARCHIVE_FOLDER_NAME}). Rethrows the typed failure,
    * as {@link act} does.
@@ -938,7 +1085,11 @@ export class MailStore {
     if (existing) return existing;
     Log.i('MAIL-STORE', 'no archive folder in the mailbox - it is created');
     try {
-      return await this.api.createFolder(ARCHIVE_FOLDER_NAME);
+      const created = await this.api.createFolder(ARCHIVE_FOLDER_NAME);
+      // Known to the tree AT ONCE: a batched run skips the per-batch reload, and the next batch must
+      // find this folder, never create it again ("already exists").
+      if (!this.folders.some((f) => f.id === created.id)) this.folders = [...this.folders, created];
+      return created;
     } catch (err) {
       const failure = classifyMailFailure(err);
       Log.w('MAIL-STORE', `the archive folder was not created (${failure.kind})`);

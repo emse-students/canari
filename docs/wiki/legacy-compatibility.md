@@ -433,6 +433,14 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### Media batch fields 19 and 20 (2026-12-09)
+
+**Site:** `MediaMsg.batch_id` and `batch_count` (`libs/proto/canari.proto`), read by `mediaBatchFromProto`.
+**Why nothing is kept alive for old clients:** they skip the two unknown fields and draw the photos of one
+send as separate messages, as before. A new client reading an old message sees a media sent alone.
+**Removal condition:** none - the fields are optional by design and stay; there is no shim to retire
+([media batch stack](frontend/modules/media-batch-stack.md)).
+
 ### The shared MiGallery key (2026-12-06)
 
 **Site:** `AvatarService` (core-service, `MIGALLERY_AVATAR_API_KEY || MIGALLERY_API_KEY`) and

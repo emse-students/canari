@@ -9,6 +9,7 @@
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import { searchDirectory } from '$lib/profile/api';
+import { listBlockedUsers } from '$lib/users/blocks';
 import {
   listAggregatedCalendarFeed,
   listAssociationDirectory,
@@ -20,7 +21,11 @@ import { listSpaces } from '$lib/bookings/api';
 import { settingsSearchIndex } from '$lib/settings/settingsSections';
 import { globalChannels, globalConvs, globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { getSavedUserId } from '$lib/stores/user';
-import { selfConversationLabels, selfConversationTitle } from '$lib/utils/chat/conversations';
+import {
+  canRepresentThePeer,
+  selfConversationLabels,
+  selfConversationTitle,
+} from '$lib/utils/chat/conversations';
 import {
   mergeHeldConversations,
   openHeldConversation,
@@ -42,6 +47,7 @@ import {
   eventsProvider,
   formsProvider,
   peopleProvider,
+  discussionPeopleProvider,
   roomsProvider,
   settingsProvider,
 } from './providers';
@@ -71,6 +77,11 @@ export interface UniversalSearchWiring {
 /** The Discussions provider wired to the device, and how to drop what it read. */
 export interface DiscussionsWiring {
   provider: SearchProvider;
+  /**
+   * The people with no direct conversation yet, present only when the caller can start one
+   * (`startDirect`): the chat list's search offers them under the conversations.
+   */
+  people?: SearchProvider | null;
   /** Drops the decrypted message index. */
   close: () => void;
 }
@@ -80,7 +91,11 @@ export interface DiscussionsWiring {
  * filter field (owner, 2026-12-08): names and message words are matched by the same provider, on
  * the device. `onStoreChanged` is called when the local message index holds something new.
  */
-export function wireDiscussionsSearch(onStoreChanged: () => void): DiscussionsWiring {
+export function wireDiscussionsSearch(
+  onStoreChanged: () => void,
+  startDirect?: (peerId: string) => void,
+  openInPlace?: (id: string, messageId?: string) => boolean
+): DiscussionsWiring {
   console.debug('[SEARCH] wiring the discussions search');
   // THE ACCOUNT IS READ LAZILY: the search can mount before the session id is known, and the first
   // id seen afterwards is the account that opened it (a later, different one reads nothing - see
@@ -137,7 +152,11 @@ export function wireDiscussionsSearch(onStoreChanged: () => void): DiscussionsWi
     conversations,
     index: messageIndex,
     selfLabels,
-    open: openHeldConversation,
+    // A chat page already open selects the conversation itself; only when it cannot does the ask
+    // go through the landing (`openHeldConversation`), which a page already on /chat never re-runs.
+    open: (id, messageId) => {
+      if (!openInPlace?.(id, messageId)) openHeldConversation(id, messageId);
+    },
   });
 
   // Warm the message index as the search opens: ONE batch of the most recent messages, so the first
@@ -146,8 +165,23 @@ export function wireDiscussionsSearch(onStoreChanged: () => void): DiscussionsWi
     ?.advance()
     .catch((e: unknown) => console.error(`[SEARCH] the local index did not open: ${String(e)}`));
 
+  const people = startDirect
+    ? discussionPeopleProvider({
+        searchDirectory,
+        directPeers: async () =>
+          (await conversations())
+            // THE SAME PREDICATE AS `startNewConversation`: a retired (`removed`) DM is not one.
+            .filter((c) => c.conversationType === 'direct' && canRepresentThePeer(c.meta))
+            .map((c) => c.contactId),
+        blocked: async () => (await listBlockedUsers()).map((b) => b.userId),
+        selfId: uid,
+        start: startDirect,
+      })
+    : null;
+
   return {
     provider,
+    people,
     close: () => {
       discardLocalMessageIndex('search closed');
       index = null;

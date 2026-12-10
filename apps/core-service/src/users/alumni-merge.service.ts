@@ -5,7 +5,7 @@ import { AccountErasureService } from '../account-erasure/account-erasure.servic
 import { DELETED_ACCOUNT } from '../account-erasure/erasure-policy';
 import { chatDeliveryUrl, socialUrl } from '../internal/service-urls';
 import { isDevEstate } from '../platform/deploy-build';
-import { AlumniDuplicateQueue } from './alumni-duplicate-queue.service';
+import { AlumniDuplicateQueue, type FlagOutcome } from './alumni-duplicate-queue.service';
 import { MiconnectEditorClient, type MiconnectUserListing } from './miconnect-editor.client';
 import {
   AlumniMergeSiteJobsService,
@@ -365,17 +365,36 @@ export class AlumniMergeService {
    * MiConnect, so a dev sign-in must neither read it nor tell production's admins. NEVER THROWS: the
    * sign-in does not wait on it, and a failure is logged at error - the page reading finds the
    * duplicate anyway.
+   *
+   * ALSO THE ENTRY OF MICONNECT'S "ACCOUNT CREATED" PUSH (`by` = 'push',
+   * `AlumniMergeHookController.accountCreated`): an Alumni sign-in on a sibling site (Sky, MiGallery,
+   * Le Cercle) creates the MiConnect account and never a Canari one, so the sign-in never reaches
+   * this method for it. ONE path for both - same eligibility, same once-per-duplicate `announcedAt`
+   * in the queue, so a replay, or a sign-in after the push, tells nobody twice. Answers what
+   * happened ('skipped' = nothing to flag, or the dev estate).
    */
-  async flagNewAccount(miconnectUuid: string): Promise<void> {
-    if (isDevEstate()) return;
+  async flagNewAccount(
+    miconnectUuid: string,
+    by: 'sign-in' | 'push' = 'sign-in'
+  ): Promise<FlagOutcome | 'skipped'> {
     const tag = miconnectUuid.slice(0, 8);
+    this.logger.log(`[ALUMNI_MERGE] new Alumni account ${tag} checked for a duplicate by=${by}`);
+    if (isDevEstate()) {
+      this.logger.log(`[ALUMNI_MERGE] new Alumni account ${tag} not checked: the dev estate`);
+      return 'skipped';
+    }
     try {
       const account = await this.editor.userByUuid(miconnectUuid);
-      if (!account || !isAlumniCreated(account) || !isPersonAccount(account)) return;
+      if (!account || !isAlumniCreated(account) || !isPersonAccount(account)) {
+        this.logger.log(
+          `[ALUMNI_MERGE] account ${tag} is not flagged: not found, or not created by an Alumni sign-in`
+        );
+        return 'skipped';
+      }
       const refusal = duplicateShapeRefusal(account, await this.editor.sourceSlugsOf(account.pk));
       if (refusal) {
         this.logger.log(`[ALUMNI_MERGE] new Alumni account ${tag} is not flagged: ${refusal}`);
-        return;
+        return 'skipped';
       }
       const busy = await this.busyTargets();
       const { eligible } = busy.openDuplicates.has(account.uuid)
@@ -387,27 +406,25 @@ export class AlumniMergeService {
         this.logger.log(
           `[ALUMNI_MERGE] new Alumni account ${tag} is not flagged: no account to attach it to (or a merge is open)`
         );
-        return;
+        return 'skipped';
       }
       // A dismissed duplicate is never flagged again: `flag` leaves it dismissed.
-      await this.queue?.flag(account.uuid);
+      return (await this.queue?.flag(account.uuid)) ?? 'skipped';
     } catch (err) {
       this.logger.error(
-        `[ALUMNI_MERGE] the new account ${tag} was NOT checked for a duplicate: ${String(err)}`
+        `[ALUMNI_MERGE] the new account ${tag} was NOT checked for a duplicate (by=${by}): ${String(err)}`
       );
+      return 'failed';
     }
   }
 
   /**
    * Every Alumni-created account not already in an open merge (those are listed by {@link
-   * listOpenMerges}) and not dismissed, each with the existing accounts it matches by name and promo
-   * (D47) - the ones with a match first. An account matching none is listed too, with no target: the
-   * admin may still attach it by hand or answer "Pas un doublon" (D55).
-   *
-   * LISTED IS NOT FLAGGED (the lead's reading of D55, 2026-11-27): `flaggable` is the subset the
-   * admins' queue holds, announces and counts - the accounts with at least ONE eligible candidate
-   * ({@link eligibleAmong}). An alumnus nobody matches is on the page but never pushed, never
-   * bell-rowed, never counted in the badge.
+   * listOpenMerges}), not dismissed, and with at least ONE eligible candidate ({@link eligibleAmong}):
+   * each with the existing accounts it matches by name and promo (D47, possibly none: the admin then
+   * attaches it by hand or answers "Pas un doublon", D55). An alumnus nobody on the CAS side matches
+   * is NOT listed (owner, 2026-12-09: having some is normal, they are not duplicates), so the page
+   * lists exactly what the admins' queue holds, announces and counts: `flaggable` is that subset.
    */
   async listDuplicates(): Promise<{ duplicates: AlumniDuplicate[]; flaggable: string[] }> {
     this.logger.log('[ALUMNI_MERGE] listing the duplicates');
@@ -416,10 +433,10 @@ export class AlumniMergeService {
       (u) => isAlumniCreated(u) && isPersonAccount(u) && !busy.openDuplicates.has(u.uuid)
     );
     const dismissed = (await this.queue?.dismissedAmong(created.map((u) => u.uuid))) ?? new Set();
-    const flagged: { duplicate: MiconnectUserListing; targets: MiconnectUserListing[] }[] = [];
-    const unpaired: { duplicate: MiconnectUserListing; targets: MiconnectUserListing[] }[] = [];
+    const listed: { duplicate: MiconnectUserListing; targets: MiconnectUserListing[] }[] = [];
     const flaggable: string[] = [];
     let notShaped = 0;
+    let unmatched = 0;
     for (const dup of created) {
       if (dismissed.has(dup.uuid)) continue;
       if (duplicateShapeRefusal(dup, await this.editor.sourceSlugsOf(dup.pk))) {
@@ -429,18 +446,21 @@ export class AlumniMergeService {
       // ONE name search per duplicate: the candidates and the name-and-promo matches read it.
       const found = await this.searchByName(dup.name);
       const { eligible } = await this.eligibleAmong(dup, found, busy.targets, { firstOnly: true });
-      if (eligible.length > 0) flaggable.push(dup.uuid);
-      const targets = this.targetsOf(dup, found);
-      (targets.length > 0 ? flagged : unpaired).push({ duplicate: dup, targets });
+      if (eligible.length === 0) {
+        unmatched += 1;
+        continue;
+      }
+      flaggable.push(dup.uuid);
+      // Matched by name and promo first: the ones an admin can attach in one click.
+      listed.push({ duplicate: dup, targets: this.targetsOf(dup, found) });
     }
-    const listed = [...flagged, ...unpaired];
+    listed.sort((x, y) => Number(y.targets.length > 0) - Number(x.targets.length > 0));
     const view = await this.viewer(
       listed.flatMap((f) => [f.duplicate.uuid, ...f.targets.map((t) => t.uuid)])
     );
     this.logger.log(
       `[ALUMNI_MERGE] ${created.length} Alumni-created account(s) outside an open merge: ${dismissed.size} dismissed, ` +
-        `${notShaped} not duplicate-shaped, ${listed.length} listed (${flagged.length} matched by name and promo, ` +
-        `${unpaired.length} to attach by hand), ${flaggable.length} with a candidate (the queue's)`
+        `${notShaped} not duplicate-shaped, ${unmatched} matching nobody (not listed), ${listed.length} listed and in the queue`
     );
     return {
       duplicates: listed.map((f) => ({
@@ -1219,6 +1239,8 @@ export class AlumniMergeService {
       this.logger.log(`[ALUMNI_MERGE] ${tag}: already closed by another path`);
       return;
     }
+    // The closed row leaves the admins' count (every OPEN merge counts, 2026-12-09): they recount.
+    await this.queue?.changed();
     if (merged && by === 'reconciler') {
       const since = row.markedAt ?? row.requestedAt;
       const ageMinutes = Math.round((Date.now() - new Date(since).getTime()) / 60_000);
