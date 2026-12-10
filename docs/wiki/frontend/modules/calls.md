@@ -3103,8 +3103,9 @@ can never read it. A web seat rings ONLY from that invite (it has no push), so C
 
 **The mechanism (server-held call state, no MLS change).** The admission is the event, never a poll:
 
-1. `CallsService.prepareRing` writes `call:group:<groupId>:live` = the room id for a GROUP room
-   (a seat cap in its binding), living as long as the binding, BEFORE it reads the roster: an add
+1. `CallsService.prepareRing` opens a GROUP room's answer window and then writes
+   `call:group:<groupId>:live` = the room id (a seat cap in its binding), living as long as the
+   binding, BEFORE it reads the roster (a ring refused after that closes both again): an add
    committing after the write finds the key, one committing before it is in the roster read, so no
    admission falls between the two. A second group call in the same conversation takes the key
    over. The `told` and `rung` ledgers get their expiry in the same transaction as the write, and a
