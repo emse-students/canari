@@ -275,6 +275,20 @@ export function conversationHasRealMessageStatement(columns: readonly string[]):
 }
 
 /**
+ * The conversation row's `admitted_at` (`ConversationMeta.admittedAt`, INTEGER): the server time of
+ * the Welcome that admitted this account, written once by the Welcome path and never by the group
+ * sweep. Added on EVERY OPEN, guarded by name like `kind`. NULL on arrival: absent, read as never
+ * admitted by a Welcome on this device. Returns `null` when the column is there.
+ *
+ * @param columns Column names of the `conversations` table, from `PRAGMA table_info(conversations)`.
+ */
+export function conversationAdmittedAtStatement(columns: readonly string[]): string | null {
+  return columns.includes('admitted_at')
+    ? null
+    : 'ALTER TABLE conversations ADD COLUMN admitted_at INTEGER';
+}
+
+/**
  * The v21 -> v22 step: the RANK of the dated name (`NameRank`, `groupNameSupersedes`), three columns:
  * - `name_from_statement` (`ConversationMeta.nameFromStatement`): 1 when a silent `groupNamed`
  *   statement dated it, which any rename beats;
