@@ -693,7 +693,7 @@ or leaves it toward a client, Google or Apple.
   branches that read a push's `groupName` serve only an estate without slice C, and go once both
   estates serve it ([the dated entry](../legacy-compatibility.md#removal-once-minclientversion-passes-the-stable-carrying-sealed-names-slice-c---a-group-push-title-from-a-groupname-the-push-carries-2026-12-06-dated-2027-01-15)).
 - **What remains at rest:** `dm_groups.name` still holds what builds up to `1.8.5` wrote, served to
-  nobody. Slice D nulls it.
+  nobody. Slice D nulls it ([below](#slice-d---built-2026-12-07-the-held-migration-that-nulls-the-names-at-rest)).
 
 Tests: `sealed-group-name.spec.ts` (the refusal, the DM key, no rename route, the preview, the push),
 `groups.controller.get-group.spec.ts` and `members.controller.user-groups.spec.ts` (no group name,
@@ -708,6 +708,68 @@ the old read. **Unverified:** Swift and Objective-C compile only on the release 
 join-request notification names the group; `GET /api/mls/users/:id/groups` answers `name: ""` for
 every group (web rig); a group created and renamed on a phone keeps its name on the other members'
 devices.
+
+
+## Slice D - built (2026-12-07): the HELD migration that nulls the names at rest
+
+Migration `apps/chat-delivery-service/src/migrations/064_null_the_group_names_at_rest.sql`, carrying
+`-- canari:hold-for-owner`: it overwrites data it cannot give back, so it waits for its approval line
+in `infrastructure/migration-approvals.txt` (merged separately, by the owner or by the lead under the
+2026-11-03 delegation, after an adversarial review and a pass on dev).
+
+**TIMING (met).** It had to ship ONE STABLE AFTER slice C: a release before slice C (`1.8.7`) serves
+the stored name as is and its clients label a Welcome `name ?? senderId`, so a NULL served by that
+code - in the deploy window, or after a rollback - would make a device overwrite a dated name with a
+sender id. Production has run `1.10.0` since 2026-12-10 and `v1.9.2` onwards already serve `''` for
+every group through `servedConversationName`, so the window is closed and the rollback target is safe.
+Tracked as its own entry, [slice D](../backlog.d/p1-sealed-names-slice-d-null-the-group-names-at-rest.md),
+`1.10.1`. **Numbering:** built as 063, renumbered 064 when main took
+`063_device_group_membership_skipped_reason.sql`; the baseline
+(`apps/chat-delivery-service/src/baseline/baseline.sql`) replaces 001-063, so 064 is an ordinary
+migration run after it.
+
+**What it deliberately costs (principle 1 over principle 2, by design).** The server cannot prove that
+a given group has a sealed name: the sealed copy lives in MLS frames and in each device's
+`group_names.json`, neither of which the server can read. So a group that was named only before
+`1.8.6` (before names were sealed) and whose devices ALL lost `group_names.json` loses its last
+copy of the name when this runs. It is recoverable only from the pre-migration dump the deploy takes
+right before a held file. The charter orders principle 1 (your messages are yours: no plaintext
+names at rest) before principle 2 (the essential is never lost), so the migration runs anyway.
+
+**Harness note.** The cross-client harness lookups by group name (`tools/cross-client-harness`:
+`campaign-fixtures.mjs`, `mlsrow.mjs`) read the server's name column and return null for every old
+group once this ships; a row that must find a group by name needs a group created after slice C
+(whose name the harness sets itself) or an id.
+
+- **An allowlist of the rows it may touch**: `"isGroup" = true AND name IS NOT NULL AND name !~
+  '^[^:]+::[^:]+$'`. A DM's row holds its `self::peer` key in this column (the 1:1 lookup reads it), and a
+  legacy 1:1 flagged as a group may carry the same key: a name of exactly that shape is COUNTED and
+  left alone, never nulled. A chosen name that merely contains `::` is not that shape and is nulled;
+  a chosen name that is exactly `x::y` is spared, the safe side - purely conservative, since from slice C an `isGroup = true` row is served `''`
+  whatever it holds and no reader depends on a group row keeping its key. A self conversation is `isGroup = false` and never matched.
+- **NULL, not the empty string**: the column is nullable and slice C already writes a new group with
+  none (`name: undefined`), so NULL is what a fresh group holds. No reader sees the difference: every
+  server reader goes through `servedConversationName`, which answers `''` for a group whatever the
+  column holds (the builds the floor admits need that `''`, above), and no other service reads the
+  column.
+- **Counts, as NOTICE lines in the deploy log** (`[064]`): the group rows holding a name before, of
+  which how many look like a key (left alone) and how many are named like `A & B` (a legacy label of
+  two people, to inspect); the rows nulled; the group rows still holding a name
+  after. Those last must equal the left-alone count, or the migration raises and rolls back (a
+  re-run is safe). That guard catches only a name written between the UPDATE and the final count;
+  a name written earlier is nulled by the UPDATE, and the timing above is what keeps old code from
+  being served the NULL.
+- **`down` is nothing**: the column stays; the names return only from the dump the deploy takes right
+  before a held file. Idempotent: a second run nulls zero rows.
+- **Owed**: the order above; read the `[064]` counts on dev after the approval line, and the
+  key-shaped and `A & B` counts on production before the stable (a non-zero count is a legacy row to
+  inspect, not an error).
+
+Tests: `064_null_the_group_names_at_rest.integration.spec.ts` (against PostgreSQL, run by the
+`test-chat-delivery-integration` job, its `dm_groups` built from the service baseline so a column drift fails it: a group, an empty name, a NULL, a key-shaped group, a DM, a
+named DM and a self row; the notices; idempotence; no table) and
+`064_null_the_group_names_at_rest.spec.ts` (the held marker and the allowlist shape; proven by a
+mutation that dropped the `!~` guard).
 
 ## The native copy learns a name while the app is closed (2026-12-09)
 
@@ -800,13 +862,12 @@ step 5.
    `groupName: ''` and the join-ask push composes its text from `contentKey` alone (the device names
    the group). The client's legacy branches go with it: the invite card's server `groupName`, and the
    placeholder relabel from the list (the list names nothing any more).
-4. **Slice D - step 4, the HELD migration** (about 1 day, then the approval line). In
-   chat-delivery: count, then `UPDATE dm_groups SET name = NULL WHERE "isGroup" = true AND name IS
-   NOT NULL`, then count again, both counts logged by the migration. **Only groups**: a DM's row holds
-   its canonical `self::peer` key in that column, which the 1:1 lookup reads. `down()` is a no-op that
-   says so: the column stays, and the names come back only from the pre-migration dump - which is why
-   it is HELD ([cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)). Reverting the
-   code needs no schema change.
+4. **Slice D - built (2026-12-07): the HELD migration** ([below](#slice-d---built-2026-12-07-the-held-migration-that-nulls-the-names-at-rest)).
+   Migration `063` in chat-delivery nulls `dm_groups.name` for groups, with the counts logged. Held
+   because the names come back only from the pre-migration dump
+   ([cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)). Reverting the code
+   needs no schema change, but a rollback to a build before slice C would be served NULL: so it
+   ships one stable after C (`1.9.1`).
 5. **Slice E - step 5, the sealed community state (2 to 4 weeks)**, itself in four pull requests:
    E1 the state's format and its sealing under a key the community's key group (Graine) distributes,
    versioned by a monotone counter, written BESIDE the plaintext columns; E2 every reader of the
