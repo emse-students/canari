@@ -8,7 +8,6 @@ import {
   enforceMediaCacheCap,
   forgetCipher,
   recordCipherWritten,
-  recordServerConfirmed,
 } from './mediaCacheLedger';
 import { writeMediaCacheCap } from './mediaCacheCap';
 import { appendLog } from './sessionLog';
@@ -63,7 +62,7 @@ describe('the media cache ledger and its cap', () => {
     dropMediaCacheLedgerMemory();
   });
 
-  it('keeps the cache under 250 MB by evicting the least recently used confirmed copies', async () => {
+  it('keeps the cache under 250 MB by evicting the least recently used copies', async () => {
     const buckets = installCaches();
     writeMediaCacheCap(250 * MB);
     const now = Date.now();
@@ -79,88 +78,59 @@ describe('the media cache ledger and its cap', () => {
     expect(buckets.get(LEDGER_CACHE_NAME)!.size).toBe(2);
   });
 
-  /**
-   * ONE LINE PER CHANGE OF STATE, NOT PER DOWNLOAD (owner web log `1.8.3`: 110 identical lines, a
-   * device whose possibly-sole copies alone outweigh the cap, each download evicted by the next pass).
-   */
-  it('says the cap state when it changes, never once per eviction', async () => {
-    const buckets = installCaches();
-    writeMediaCacheCap(250 * MB);
-    const legacy = cipherCacheKey(BASE, 'legacy');
-    buckets.set(CIPHER_CACHE_NAME, new Map([[abs(legacy), weighing(300 * MB)]]));
-    vi.mocked(appendLog).mockClear();
-    const now = Date.now();
-    for (let i = 0; i < 5; i++) {
-      await download(buckets, `fresh-${i}`, 10, now + i);
-      await enforceMediaCacheCap(now + i);
-    }
-    const capLines = () =>
-      vi.mocked(appendLog).mock.calls.filter(([line]) => String(line).startsWith('[MEDIA_CAP]'));
-    expect(capLines()).toHaveLength(1);
-    expect(capLines()[0][0]).toContain('over the cap, 1 kept as possibly sole');
-
-    // The sole copy confirmed and evicted: back under the cap, said once, with the evictions counted.
-    await recordServerConfirmed(BASE, ['legacy'], null, now + 10);
-    await enforceMediaCacheCap(now + 10);
-    expect(capLines()).toHaveLength(2);
-    expect(capLines()[1][0]).toMatch(/under the cap - \d+ cached media evicted/);
-  });
-
-  it('keeps a copy it never saw the server confirm, and weighs it once', async () => {
+  it('evicts a copy no record described, counting and weighing it once', async () => {
     const buckets = installCaches();
     writeMediaCacheCap(250 * MB);
     const key = cipherCacheKey(BASE, 'legacy');
     buckets.set(CIPHER_CACHE_NAME, new Map([[abs(key), weighing(300 * MB)]]));
     await enforceMediaCacheCap(Date.now());
-    expect(buckets.get(CIPHER_CACHE_NAME)!.size).toBe(1);
-    const record = [...buckets.get(LEDGER_CACHE_NAME)!.values()][0];
-    expect(record.headers.get('x-canari-bytes')).toBe(String(300 * MB));
-    expect(record.headers.get('x-canari-confirmed')).toBe('0');
-
-    // The server's acknowledged touch confirms it; only then may the cap take it.
-    await recordServerConfirmed(BASE, ['legacy'], null, Date.now());
-    await enforceMediaCacheCap(Date.now());
+    // 300 MB in a 250 MB cap, and it is the only copy: the cap wins (owner, 2026-12-10).
     expect(buckets.get(CIPHER_CACHE_NAME)!.size).toBe(0);
+    expect(buckets.get(LEDGER_CACHE_NAME)!.size).toBe(0);
   });
 
-  it('holds a copy to the window the server named, and records it beside the confirmation', async () => {
+  it('weighs an unledgered copy and evicts it before the copies it has seen used', async () => {
     const buckets = installCaches();
     writeMediaCacheCap(250 * MB);
-    const key = cipherCacheKey(BASE, 'short');
-    buckets.set(CIPHER_CACHE_NAME, new Map([[abs(key), weighing(300 * MB)]]));
-    await enforceMediaCacheCap(Date.now());
-
-    // Confirmed 20 days ago under a 10-day window: inside the 30-day constant, outside the window.
-    const DAY = 24 * 60 * 60 * 1000;
-    await recordServerConfirmed(BASE, ['short'], { short: 10 * DAY }, Date.now() - 20 * DAY);
-    const record = [...buckets.get(LEDGER_CACHE_NAME)!.values()][0];
-    expect(record.headers.get('x-canari-window')).toBe(String(10 * DAY));
-    await enforceMediaCacheCap(Date.now());
-    expect(buckets.get(CIPHER_CACHE_NAME)!.size).toBe(1);
-
-    // A window the server named as "no sweep takes it" makes the same age evictable.
-    await recordServerConfirmed(BASE, ['short'], { short: null }, Date.now() - 20 * DAY);
-    expect([...buckets.get(LEDGER_CACHE_NAME)!.values()][0].headers.get('x-canari-window')).toBe(
-      'none'
-    );
-    await enforceMediaCacheCap(Date.now());
-    expect(buckets.get(CIPHER_CACHE_NAME)!.size).toBe(0);
+    const now = Date.now();
+    await download(buckets, 'seen', 200, now - 400 * DAY);
+    buckets.get(CIPHER_CACHE_NAME)!.set(abs(cipherCacheKey(BASE, 'legacy')), weighing(200 * MB));
+    await enforceMediaCacheCap(now);
+    const held = [...buckets.get(CIPHER_CACHE_NAME)!.keys()].map((k) => decodeURIComponent(k));
+    expect(held).toHaveLength(1);
+    expect(held[0].endsWith('/seen')).toBe(true);
   });
 
-  it('withdraws the confirmation of an id a server that names windows leaves out: a sole copy, kept', async () => {
+  /** A device already over its cap is brought under it by the start-up pass, with no download. */
+  it('brings a populated cache under the cap on a fresh page, before any download', async () => {
+    const buckets = installCaches();
+    writeMediaCacheCap(null);
+    const now = Date.now();
+    await download(buckets, 'old', 200, now - 9 * DAY);
+    await download(buckets, 'new', 200, now - 1 * DAY);
+    // A reload: the in-memory ledger is gone, the buckets stay, and the member's cap is 250 MB.
+    dropMediaCacheLedgerMemory();
+    writeMediaCacheCap(250 * MB);
+    await enforceMediaCacheCap(now);
+    const held = [...buckets.get(CIPHER_CACHE_NAME)!.keys()].map((k) => decodeURIComponent(k));
+    expect(held).toHaveLength(1);
+    expect(held[0].endsWith('/new')).toBe(true);
+  });
+
+  it('says one line for a pass that evicted, and none for a pass that found nothing to do', async () => {
     const buckets = installCaches();
     writeMediaCacheCap(250 * MB);
-    const key = cipherCacheKey(BASE, 'purged');
-    buckets.set(CIPHER_CACHE_NAME, new Map([[abs(key), weighing(300 * MB)]]));
-    await enforceMediaCacheCap(Date.now());
-    await recordServerConfirmed(BASE, ['purged'], null, Date.now());
-    // The server now answers windows, and names none for this object: it holds nothing for it.
-    await recordServerConfirmed(BASE, ['purged'], { other: null }, Date.now());
-    expect([...buckets.get(LEDGER_CACHE_NAME)!.values()][0].headers.get('x-canari-confirmed')).toBe(
-      '0'
-    );
-    await enforceMediaCacheCap(Date.now());
-    expect(buckets.get(CIPHER_CACHE_NAME)!.size).toBe(1);
+    const now = Date.now();
+    vi.mocked(appendLog).mockClear();
+    await download(buckets, 'a', 100, now);
+    await enforceMediaCacheCap(now);
+    const capLines = () =>
+      vi.mocked(appendLog).mock.calls.filter(([line]) => String(line).startsWith('[MEDIA_CAP]'));
+    expect(capLines()).toHaveLength(0);
+    await download(buckets, 'b', 200, now + 1);
+    await enforceMediaCacheCap(now + 1);
+    expect(capLines()).toHaveLength(1);
+    expect(capLines()[0][0]).toContain('1 cached media evicted (LRU)');
   });
 
   it('does nothing when the member chose unlimited', async () => {

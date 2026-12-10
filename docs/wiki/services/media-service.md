@@ -156,71 +156,60 @@ kept it and revoked the second one's URL, which the loader returned anyway. Two 
 joinable (one download); `sharedPooledLoad` returns what `retain` returns, never the URL it revoked.
 The 2026-10-02 fix above covered the QUEUED half of the same teardown; this is the RUNNING half.
 
-### The cached ciphertext has a cap: 500 MB by default, LRU, never a sole copy (1.8.2)
+### The cached ciphertext has a cap: 500 MB by default, LRU, every copy evictable (1.8.2, changed 2026-12-10)
 
 Owner, 2026-11-22 ([decisions](../decisions/owner-decisions-of-2026-11-22.md), items 8 and 9; charter
 principles 2 then 1, [principes](../../principes.md)): `canari-media-ciphertext-v1` was unbounded. The
 member picks 250 MB, **500 MB (default)**, 1 GB or unlimited in Settings, Storage
-(`SettingsStorageSection.svelte`; the pick is per device, `localStorage`). Three files:
+(`SettingsStorageSection.svelte`; the pick is per device, `localStorage`). A stored value that is not
+one of the four is ignored with a warning and the default holds (only those four were ever offered).
+Three files:
 
-- `mediaCacheCap.ts` - the choices, the pick and `planEviction`, PURE: least recently used first,
-  among the copies the server **confirmed within 30 days** (`SERVER_HOLD_WINDOW_MS`), nothing else.
-- `mediaCacheLedger.ts` - what each copy weighs, when it was last used and when the server last
-  confirmed it, in a second bucket `canari-media-ledger-v1` (one body-less response per copy, the
-  facts in headers, same key). Loaded into memory once. `enforceMediaCacheCap` runs after every
-  download (event-driven, coalesced, no timer) and when the member changes the pick.
-- the callers: `mediaBlobCache.ts` records a write, a hit and an eviction; `mediaTouch.ts` records the
-  server's ACKNOWLEDGED touch as a confirmation; `clearMediaCache` deletes the ledger bucket too.
+- `mediaCacheCap.ts` - the choices, the pick and `planEviction`, PURE: least recently used first, over
+  EVERY copy, as many as it takes to fit.
+- `mediaCacheLedger.ts` - what each copy weighs and when it was last used, in a second bucket
+  `canari-media-ledger-v1` (one body-less response per copy, the facts in headers, same key). Loaded
+  into memory once. `enforceMediaCacheCap` runs after every download (event-driven, coalesced, no
+  timer), when the member changes the pick, and ONCE AT START-UP (`+layout.svelte`).
+- the callers: `mediaBlobCache.ts` records a write, a hit and an eviction; `clearMediaCache` deletes
+  the ledger bucket too.
 
-**How the device knows a copy is the sole one.** It does not ask the server (owner: no re-touch before
-an eviction). It knows when the server last CONFIRMED holding the object: the download that wrote the
-copy, or the acknowledged touch a cache hit reports (once per object per day). A copy confirmed within
-the window is held by the server for certain, so evicting it costs a re-download. Every other copy -
-confirmed longer ago, never confirmed (a copy an older build wrote has a record with `confirmedAt`
-0 until its first acknowledged touch), or whose record was lost - may be the ONLY one left and stays,
-**even above the cap**: the log says how far over (`[MEDIA_CAP]`). A hit's recency is stored once a
-day, like the touch, so the order is exact to the day after a reload.
+A hit's recency is stored once a day, like the touch report (`mediaTouch.ts`, which only tells the
+server's retention clock the object is in use), so the order is exact to the day after a reload.
 
-**The window is the server's to name (1.8.3).** The idle window is an admin setting (1-3650 days, 90 by
-default, [retention-settings](../retention-settings.md)) the client cannot read, so `POST /api/media/touch`
-answers `{ refreshed, windows }`: per live object, how long the server keeps it from now - the idle window
-it was stamped with (`idleRetentionMs`, else the default), the time left to a chat hold or a pending TTL
-(reading does not move those), or `null` when no sweep ever takes it (`MediaService.holdWindows`). The ledger
-records it beside `confirmedAt` (`holdWindowMs`, header `x-canari-window`) and `isHeldByServer` compares
-against it. The 30-day constant remains only for a record with no answer: a copy a download confirmed
-(a download names no window) or a server that predates the field. An id a server that names windows LEAVES OUT
-(unknown, purged: it holds nothing for it) has its confirmation withdrawn, so the copy is a sole copy the cap
-never takes (`recordServerConfirmed`; review of #4171). `mediaCacheCap.test.ts` pins the order, that
-a sole copy stays and the answered window against the constant; `mediaCacheLedger.test.ts` the same through a
-fake Cache Storage, a legacy copy included; `media.service.touch.spec.ts` the answers.
+### The local copy follows the cap (owner, 2026-12-10)
 
-### Why a device stays over its cap, and what the log says about it (2026-11-28)
+[The decision](../decisions/2026-12-10/media-cache-follows-the-cap.md) replaces the sole-copy rule
+(items 8 and 9 of 2026-11-22, points 2 and 3 of [media-retention](../decisions/media-retention-2026-12-06.md)).
+**Why a device used to stay over its cap, measured** (owner's web log, `1.8.3`, two days): 110
+`[MEDIA_CAP]` lines, each `1 cached media evicted (LRU), 736 kept as possibly sole, 753716399 bytes still
+over the cap`. The ~730 "possibly sole" copies (copies an older build wrote, which have no record,
+plus copies whose server confirmation aged out) outweighed the cap, so the room left for evictable
+copies was zero and every download was evicted by the pass it triggered. On the owner's device the
+cache sat at ~900 MB for a smaller limit and never shrank.
 
-**Measured** (owner's web log, `1.8.3`, two days): 110 `[MEDIA_CAP]` lines, one per download, all
-`1 cached media evicted (LRU), 736 kept as possibly sole, 753716399 bytes still over the cap` - the
-over-cap figure did not move, so each pass evicted exactly the copy the download had just written.
-The ~730 possibly-sole copies are the copies an older build wrote (no record, so `confirmedAt` 0)
-plus copies whose confirmation aged past the window without a hit. Together they outweigh the 500 MB
-cap by ~750 MB, so the room left for evictable copies is zero.
+**What holds now.**
 
-**Is "possibly sole" too wide? No, by decision.** A copy is possibly sole exactly when the device does
-not KNOW the server still holds it, and decision 9 of 2026-11-22 forbids asking (no re-touch before
-an eviction). Narrowing the set would mean evicting a copy whose server half may be purged - the loss
-charter principle 2 forbids. The count does fall on its own: a copy the member opens again is
-touched, confirmed and becomes evictable (736 to 724 over the two days).
+- Every copy is evictable: nothing is exempt. The app has no "keep this media" mark for cached
+  ciphertext (no pin, no offline pack), and an upload still pending is not in this bucket (it lives in
+  the outbox, `db/outboxBlob.ts`), so there was nothing to exempt.
+- The server-confirmation fields (`confirmedAt`, `holdWindowMs`, header `x-canari-window`),
+  `isHeldByServer` and the client half of the touch answer's `windows` are gone. The server still
+  answers `windows`; the client no longer reads them.
+- A copy in the bucket with no ledger record is weighed once, given `lastUsed` 0 and so evicted
+  before any copy the device has seen used (`reconcileLedger`). A copy a download records while it
+  is being weighed keeps its real time.
+- The start-up pass brings an already-over device under its cap without waiting for a download.
+- The settings row shows `used / cap` (`settings_storage_media_cache_of_cap`); **the size is the
+  ciphertext bucket alone, the set the cap governs**. The association-logo bucket (immutable, a few KB
+  each) is not capped: it is counted under "Messages and local data", and "Clear media cache" still
+  clears both.
+- **The log says one line per pass that evicted** (`[MEDIA_CAP] N cached media evicted (LRU), B bytes
+  held before, cap C`); a pass that found the cache under its cap says nothing, an eviction that
+  fails says so. `mediaCacheLedger.test.ts` pins it.
 
-**Is the cap wrong for such a device? It does what it was decided to do, at a cost.** Because sole
-copies count against the cap, a device whose sole copies alone exceed it keeps NO new copy: every
-download is written, then evicted by the pass it triggers, and the next view downloads it again.
-Whether sole copies should sit outside the budget (the cap bounding only what it may evict) changes
-the meaning of the member's pick, so it is parked as a question for the owner:
-[open-questions](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap---decided-owner-2026-12-06).
-
-**The log says the state, not each eviction.** `sayCapStateOnChange` (`mediaCacheLedger.ts`) writes
-one line when the cache crosses the cap, when the count of possibly-sole copies moves, and when it
-comes back under, each carrying the LRU evictions counted since the previous line. A cache that never
-crosses the cap says nothing. `mediaCacheLedger.test.ts` pins it (five downloads over the cap, one
-line; back under, one more).
+**The cost, accepted by the owner.** A copy the server has purged and the device evicts is gone for
+good. The server's retention is the product rule; the device cache is a cache.
 
 ## Routes
 
