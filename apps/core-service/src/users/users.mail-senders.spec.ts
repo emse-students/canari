@@ -39,6 +39,22 @@ describe('POST /users/mail-senders', () => {
     return { controller, mailSendersOf };
   }
 
+  it('says its outcome once, as counts, never an address or an id', async () => {
+    const { controller } = makeController();
+    const log = jest.spyOn(
+      (controller as unknown as { logger: { log: (m: string) => void } }).logger,
+      'log'
+    );
+    await controller.mailSenders(
+      { addresses: ['jane.doe@etu.emse.fr', 'nobody@etu.emse.fr'] },
+      'requester-0000-1111'
+    );
+    expect(log).toHaveBeenCalledTimes(1);
+    const line = String(log.mock.calls[0][0]);
+    expect(line).toContain('asked 2, matched 1, unmatched 1');
+    expect(line).not.toMatch(/@|u1|jane/);
+  });
+
   it('equals libs/contracts/mail-senders.json, the bounds the client is held to as well', () => {
     const contract = JSON.parse(
       readFileSync(join(__dirname, '../../../../libs/contracts/mail-senders.json'), 'utf8')

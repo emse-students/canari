@@ -41,4 +41,12 @@ class ServerFetchTest {
             ServerFetch.ofThrowable(IllegalStateException("bad body")),
         )
     }
+
+    @Test
+    fun `only an unresolvable name is no network, a refused connection or a timeout is not`() {
+        assertEquals(true, ServerFetch.hasNoNetwork(java.net.UnknownHostException("server")))
+        listOf(java.net.ConnectException(), java.net.SocketTimeoutException(), java.io.EOFException()).forEach {
+            assertEquals(it.javaClass.simpleName, false, ServerFetch.hasNoNetwork(it))
+        }
+    }
 }

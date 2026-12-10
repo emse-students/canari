@@ -385,7 +385,18 @@ export class UsersController {
       return { senders: {}, unknown: true };
     }
     const senders = await this.usersService.mailSendersOf(requesterId, lookedUp);
-    return senders === null ? { senders: {}, unknown: true } : { senders };
+    if (senders === null) {
+      this.logger.log(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)}: asked ${lookedUp.length}, the lookup could not tell - answered unknown`
+      );
+      return { senders: {}, unknown: true };
+    }
+    // COUNTS ONLY: an address, its digest or a member id is never written (the mailbox is the reader's).
+    const matched = Object.keys(senders).length;
+    this.logger.log(
+      `[MAIL_SENDER] ${requesterId.slice(0, 8)}: asked ${lookedUp.length}, matched ${matched}, unmatched ${lookedUp.length - matched}`
+    );
+    return { senders };
   }
 
   /**

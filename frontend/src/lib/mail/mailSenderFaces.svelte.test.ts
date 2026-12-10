@@ -27,6 +27,7 @@ vi.mock('$lib/utils/sharedCache', () => ({
   registerPerReaderCache: (f: () => void) => hooks.reader.push(f),
 }));
 
+import { Log } from '$lib/utils/Log';
 import contract from '../../../../libs/contracts/mail-senders.json';
 import {
   MAX_ASKED_ADDRESS_LENGTH,
@@ -56,6 +57,22 @@ describe('mailSenderFaces', () => {
   it('equals libs/contracts/mail-senders.json, the bounds core-service is held to', () => {
     expect(MAX_ASKED_PER_REQUEST).toBe(contract.maxAddressesPerRequest);
     expect(MAX_ASKED_ADDRESS_LENGTH).toBe(contract.maxAddressLength);
+  });
+
+  it('says its outcome once as counts, never an address or an id', async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(Log, 'd').mockImplementation((_t: string, m?: unknown) => {
+      lines.push(String(m));
+    });
+    net.answer = () => json({ 'jane@etu.emse.fr': 'user-id-1' });
+    wantCanariSender('jane@etu.emse.fr');
+    wantCanariSender('other@etu.emse.fr');
+    await askCanariSenders(['jane@etu.emse.fr', 'other@etu.emse.fr']);
+    await tick();
+    spy.mockRestore();
+    const outcome = lines.filter((l) => l.includes('looked up'));
+    expect(outcome).toEqual(['2 sender(s) looked up, 1 member(s), 1 not']);
+    expect(outcome[0]).not.toMatch(/@|user-id/);
   });
 
   it('never sends an over-long address: it is no member at once', async () => {

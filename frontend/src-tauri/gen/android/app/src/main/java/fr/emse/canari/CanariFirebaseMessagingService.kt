@@ -4310,7 +4310,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // A transport failure - the bad Wi-Fi of 2026-10-01 - is not an answer either. Said
                 // at WARN: the picture is lost for this notification, and a run of these is a radio
                 // or a server worth reading about.
-                Log.w(TAG, "$label: transport failure for ${subject.take(8)} (${e.javaClass.simpleName}) -> initials, not remembered")
+                // A name that does not resolve is the phone being offline (the push arrived with no
+                // network): one request per push, no retry, the notification shows initials. Info.
+                if (ServerFetch.hasNoNetwork(e)) {
+                    Log.i(TAG, "$label: no network for ${subject.take(8)} (${e.javaClass.simpleName}) -> initials, not remembered")
+                } else {
+                    Log.w(TAG, "$label: transport failure for ${subject.take(8)} (${e.javaClass.simpleName}) -> initials, not remembered")
+                }
                 null
             } catch (e: Exception) {
                 // Not the network: a defect in how this was called - a fetch on the main thread

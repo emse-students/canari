@@ -45,5 +45,12 @@ sealed interface ServerFetch {
          */
         fun ofThrowable(e: Throwable): ServerFetch =
             if (e is java.io.IOException) Unreachable(e.javaClass.simpleName) else Unreadable(e.javaClass.simpleName)
+
+        /**
+         * True when the phone has no way to resolve a name at all (`UnknownHostException`: offline, or
+         * background data refused): the honest state of a push that arrives with no network, not a
+         * radio or a server worth a warning. A refused connection or a timeout is not this.
+         */
+        fun hasNoNetwork(e: Throwable): Boolean = e is java.net.UnknownHostException
     }
 }

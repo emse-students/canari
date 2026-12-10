@@ -6670,3 +6670,31 @@ Each line was either explained and made one honest line, or fixed where it start
   and when the runtime warns it adds ONE info line (the runtime's own warning is the accusation) naming the id's age and the frames that registered
   it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
   command answered twice. The next log decides the owner; muting the line would hide it.
+
+## The lines of the 1.10.0 log (owner's Mi 9T, 2026-12-10)
+
+Six recurring lines, read against `main` (the build that wrote the log predates #4691).
+
+- **`[MAIL-HTTP] POST /service/soap failed HttpProtocolError: HTTP ended: inside a line`** (79 W, after
+  `[MAIL-WATCH] stop`). Already fixed by #4691 (`closed_by_us` typed at the throw, section above); the 1.10.0 build was cut before it.
+  The one real case (`[MAIL-SOCKET] ended {"kind":"failed"}`, then the same error, then `[MAIL-UI] the thread did not open (transport)`)
+  is reported properly: `MailThread.load` keeps the failure, draws the retry button and warns once with the kind.
+- **`last-visible measure: row N (...) is drawn but has no msg- element`** (107 W). The hidden members
+  of a multi-media stack (#4670) are rows of `messageRows` but only the lead is drawn, so they have no
+  element by design. `stackLeadOfMembers` and `boxElementId` (`utils/chat/mediaBatchGrouping.ts`) send
+  the measure to the lead's element; a row with no element at all still warns. No `NaN` source exists in
+  that line (the index is an integer and the id is sliced), so none was changed.
+- **`[TAURI] Couldn't find callback id N`** (30 W). NOT established: the log predates the audit line of
+  #4691 (id age and registering frames), so the next log decides. Nothing was changed.
+- **Svelte `derived_inert`** (8 W). The warning has no component; `svelteWarningAudit.ts` adds one info
+  line with the reading frames (the warning is synchronous with the read). The fix follows the next log;
+  the entry stays in `backlog.d/the-1-5-1-pixel-log-...`.
+- **`CanariFCM: fetchAvatar: transport failure ... (UnknownHostException) -> initials`** (6 W). One
+  request per push, no retry; a name that does not resolve is the phone being offline, now info
+  (`ServerFetch.hasNoNetwork`); any other `IOException` stays a warning.
+- **`refresh x transport ... Failed to fetch`** (37). The one visibility state of PR #4671 (suspension-cut
+  refresh opens the no-network spell; the bare `TypeError` is typed and marked suspended) covers the
+  class; whether all 37 fall while hidden is read from the next log once it merges.
+- **`POST /api/users/mail-senders` had no outcome line.** core-service now logs one `[MAIL_SENDER]` line per
+  call (asked, matched, unmatched; never an address, digest or id) and the client's `[MAIL-FACE]` line adds the
+  unmatched count (`users.mail-senders.spec.ts`, `mailSenderFaces.svelte.test.ts`).
