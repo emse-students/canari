@@ -349,7 +349,7 @@ describe('ZimbraSoapClient', () => {
       expect(streams[0].ended).toBe(false);
       soap.close();
       expect(streams[0].ended).toBe(true);
-      await expect(inFlight).rejects.toMatchObject({ kind: 'ended' });
+      await expect(inFlight).rejects.toMatchObject({ kind: 'closed_by_us' });
     });
 
     it('a restart never cuts a call in flight on the current connection (a SendMsg), and the retry goes out on a new one', async () => {
@@ -388,7 +388,7 @@ describe('ZimbraSoapClient', () => {
       void soap.call({ B: {} });
       soap.restart('a retry after a failure');
       expect(streams[0].ended).toBe(true);
-      await expect(acrossLeave).rejects.toMatchObject({ kind: 'ended' });
+      await expect(acrossLeave).rejects.toMatchObject({ kind: 'closed_by_us' });
       expect(signals[1].aborted).toBe(true);
     });
 
@@ -421,7 +421,7 @@ describe('ZimbraSoapClient', () => {
       soap.retire('the app left the screen');
       soap.restart('a retry after a failure');
       expect(streams[0].ended).toBe(true);
-      await expect(send).rejects.toMatchObject({ kind: 'ended' });
+      await expect(send).rejects.toMatchObject({ kind: 'closed_by_us' });
     });
 
     it('a call that waited on an open a retry aborted is sent once on a new connection, never failed', async () => {
@@ -475,7 +475,7 @@ describe('ZimbraSoapClient', () => {
       const stuck = soap.call({ A: {} });
       await new Promise((r) => setTimeout(r, 0));
       soap.close();
-      await expect(stuck).rejects.toMatchObject({ kind: 'ended' });
+      await expect(stuck).rejects.toMatchObject({ kind: 'closed_by_us' });
       const retry = soap.call({ A: {} });
       await new Promise((r) => setTimeout(r, 0));
       streams[1].push(answer(200, '{"Body":{"R":{}}}'));

@@ -50,8 +50,6 @@
   let closed = $state<AlumniClosedMerge[]>([]);
   /** The duplicate whose manual merge form is open, at most one. */
   let manualFor = $state<string | null>(null);
-  const flagged = $derived(rows.filter((r) => r.targets.length > 0));
-  const unpaired = $derived(rows.filter((r) => r.targets.length === 0));
   let loading = $state(true);
   let error = $state('');
   let notice = $state('');
@@ -292,7 +290,7 @@
     <div class="text-text-muted text-sm">{m.alumni_duplicates_empty()}</div>
   {:else}
     <ul class="space-y-3">
-      {#each flagged as row (row.duplicate.uuid)}
+      {#each rows as row (row.duplicate.uuid)}
         <li
           class="bg-cn-surface space-y-3 rounded-2xl border border-black/5 p-4 shadow-sm dark:border-white/10"
         >
@@ -317,23 +315,6 @@
         </li>
       {/each}
     </ul>
-    {#if unpaired.length > 0}
-      <h2 class="text-text-main pt-2 text-sm font-semibold">{m.admin_alumni_unpaired_title()}</h2>
-      <p class="text-text-muted text-xs">{m.admin_alumni_unpaired_desc()}</p>
-      <ul class="space-y-3">
-        {#each unpaired as row (row.duplicate.uuid)}
-          <li
-            class="bg-cn-surface space-y-3 rounded-2xl border border-black/5 p-4 shadow-sm dark:border-white/10"
-          >
-            {@render account(row.duplicate, m.alumni_duplicates_duplicate_label())}
-            <div class="flex flex-wrap gap-2">
-              {@render manual(row.duplicate)}
-              {@render notDuplicate(row.duplicate)}
-            </div>
-          </li>
-        {/each}
-      </ul>
-    {/if}
   {/if}
 
   {#if merges.length > 0}

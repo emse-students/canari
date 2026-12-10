@@ -1,3 +1,4 @@
+import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import type { SkippedKeyPackage } from '$lib/mls-client/skippedKeyPackage';
@@ -150,14 +151,21 @@ export class WebMlsService extends BaseMlsService {
   private _pageShowHandler: (() => void) | null = null;
   private _stopDepartureWatch: (() => void) | null = null;
 
-  constructor() {
+  /**
+   * @param pageWorkers How the three page workers (key packages, catch-up decrypt, checkpoint seal)
+   *   are started. Omitted: dedicated workers, as always. The browser-wide MLS worker passes
+   *   {@link inlinePageWorkers}, because a shared worker cannot nest a worker.
+   */
+  constructor(private readonly pageWorkers?: MlsPageWorkers) {
     super('web');
   }
 
   /** Returns a singleton key package worker instance. */
   private getOrCreateKeyPackageWorker(): Worker {
     if (!this.keyPackageWorker) {
-      this.keyPackageWorker = new MlsKeyPackageWorker();
+      this.keyPackageWorker = this.pageWorkers
+        ? this.pageWorkers.keyPackage()
+        : new MlsKeyPackageWorker();
     }
     return this.keyPackageWorker;
   }
@@ -1079,6 +1087,7 @@ export class WebMlsService extends BaseMlsService {
     return sealWebMlsState(plain, deviceKeyB64, {
       v2: MLS_STATE_SEAL_V2_WRITER_ENABLED,
       useEncryptWorker: this.useEncryptWorker,
+      workerFactory: this.pageWorkers?.encrypt,
     });
   }
 
@@ -1784,12 +1793,15 @@ export class WebMlsService extends BaseMlsService {
     let workerSession: Awaited<ReturnType<typeof createMlsCryptoWorkerSession>> | null;
     try {
       const snapshot = (this.client.save_state(undefined) as Uint8Array).slice();
-      workerSession = await createMlsCryptoWorkerSession({
-        userId: this.userId,
-        deviceId: this.deviceId,
-        groupId,
-        state: snapshot,
-      });
+      workerSession = await createMlsCryptoWorkerSession(
+        {
+          userId: this.userId,
+          deviceId: this.deviceId,
+          groupId,
+          state: snapshot,
+        },
+        this.pageWorkers?.crypto
+      );
     } catch (e) {
       // Worker bootstrap failed - degrade to the sequential live-client path for this session.
       console.warn('[MLS] crypto worker session bootstrap failed, sequential fallback:', e);

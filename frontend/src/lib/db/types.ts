@@ -391,6 +391,9 @@ export interface OutboxMediaPayload {
   expiresAtMs?: number;
   /** A prepared video's measured sound - see `MediaRef.loudness`. */
   loudness?: MediaLoudness;
+  /** The send this media belongs to - see `MediaRef.batchId` and `batchCount`. */
+  batchId?: string;
+  batchCount?: number;
   /**
    * Raw (already client-compressed) file bytes, kept until the blob is uploaded.
    * Cleared once `uploadedRef` is set so the queue does not hold the file twice.

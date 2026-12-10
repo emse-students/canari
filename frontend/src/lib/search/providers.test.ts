@@ -25,6 +25,7 @@ import {
   eventsProvider,
   eventsWindow,
   formsProvider,
+  discussionPeopleProvider,
   peopleProvider,
   postSearchHit,
   roomsProvider,
@@ -74,6 +75,54 @@ describe('Personnes', () => {
       },
     });
     await expect(provider.search({ query: 'cam', limit: 3 })).rejects.toThrow('503');
+  });
+});
+
+describe('Personnes of the chat list (no conversation yet)', () => {
+  const user = (id: string, displayName: string) => ({
+    id,
+    displayName,
+    promo: 2026,
+    formation: 'ICM',
+    campus: null,
+    cursus: [],
+    posts: [],
+    bio: null,
+  });
+  const make = (start = vi.fn()) => ({
+    start,
+    provider: discussionPeopleProvider({
+      searchDirectory: async () => ({
+        total: 5,
+        users: [
+          user('me', 'Me Myself'),
+          user('dm-peer', 'Already Here'),
+          user('Blocked-One', 'Blocked One'),
+          user('new-1', 'New One'),
+          user('new-2', 'New Two'),
+        ],
+      }),
+      directPeers: async () => ['DM-peer'],
+      blocked: async () => ['blocked-one'],
+      selfId: () => 'ME',
+      start,
+    } as never),
+  });
+
+  it('offers people with no DM, never the reader, an existing DM peer or a blocked account', async () => {
+    const { provider } = make();
+    const answer = await provider.search({ query: 'ne', limit: 8 });
+    expect(answer.hits.map((h) => h.key)).toEqual(['new-1', 'new-2']);
+    expect(answer.hits[0]).toMatchObject({ title: 'New One', avatarUserId: 'new-1' });
+    expect(answer.hits[0].href).toBeUndefined();
+  });
+
+  it('a tap starts the conversation once, through the start path', async () => {
+    const { provider, start } = make();
+    const answer = await provider.search({ query: 'ne', limit: 8 });
+    answer.hits[1].open!();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith('new-2');
   });
 });
 

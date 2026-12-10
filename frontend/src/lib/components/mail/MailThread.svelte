@@ -40,6 +40,7 @@
     mailListDate,
   } from '$lib/mail/mailFormat';
   import { isInlineImagePart } from '$lib/mail/mailHtml';
+  import { replyMessage } from '$lib/mail/mailCompose';
   import type { MailConversation, MailMessage, OutgoingMessage } from '$lib/mail/mailTypes';
   import type { MailUiAction } from '$lib/mail/mailView';
   import { formatFileSize } from '$lib/utils/fileSize';
@@ -175,8 +176,8 @@
   const messages = $derived(conversation?.messages ?? []);
 
   /**
-   * The R, A and F keys: reply, reply all or forward the NEWEST message, as the buttons under the
-   * thread do. Resolves `false` while the thread is not drawn yet (nothing to answer: logged).
+   * The R, A and F keys: reply, reply all or forward the NEWEST message, as the buttons in each message's
+   * header do. Resolves `false` while the thread is not drawn yet (nothing to answer: logged).
    */
   export function composeNewest(kind: 'reply' | 'reply_all' | 'forward'): boolean {
     const newest = messages[0];
@@ -186,6 +187,14 @@
     }
     onCompose(kind, newest);
     return true;
+  }
+  /**
+   * Whether "Reply all" differs from "Reply": decided by `replyMessage` itself (the ONE implementation,
+   * which drops the account and its aliases), so it never disagrees with what the button then does.
+   */
+  function offersReplyAll(message: MailMessage): boolean {
+    const account = { address: self[0] ?? '', aliases: self.slice(1) };
+    return replyMessage(message, 'reply_all', account).cc.length > 0;
   }
   const anyUnread = $derived(messages.some((msg) => msg.flags.unread));
   const flagged = $derived(messages.some((msg) => msg.flags.flagged));
@@ -394,14 +403,37 @@
                     </Button>
                   {/if}
                 </div>
-                <Button
-                  variant="ghost"
-                  icon
-                  aria-label={m.mail_reply()}
-                  onclick={() => onCompose('reply', message)}
-                >
-                  <Reply size={20} />
-                </Button>
+                <div class="flex shrink-0 items-center" data-mail-message-actions>
+                  <Button
+                    variant="ghost"
+                    icon
+                    aria-label={m.mail_reply()}
+                    title={m.mail_reply()}
+                    onclick={() => onCompose('reply', message)}
+                  >
+                    <Reply size={20} />
+                  </Button>
+                  {#if offersReplyAll(message)}
+                    <Button
+                      variant="ghost"
+                      icon
+                      aria-label={m.mail_reply_all()}
+                      title={m.mail_reply_all()}
+                      onclick={() => onCompose('reply_all', message)}
+                    >
+                      <ReplyAll size={20} />
+                    </Button>
+                  {/if}
+                  <Button
+                    variant="ghost"
+                    icon
+                    aria-label={m.mail_forward()}
+                    title={m.mail_forward()}
+                    onclick={() => onCompose('forward', message)}
+                  >
+                    <Forward size={20} />
+                  </Button>
+                </div>
               </div>
 
               {#if message.html !== null}
@@ -453,29 +485,6 @@
           {/if}
         {/each}
       </div>
-      {#if messages.length}
-        {@const newest = messages[0]}
-        <!-- One line on a phone: "Répondre à tous" says "À tous" beside its icon below `sm`, and keeps its
-           whole name for a screen reader. -->
-        <div class="flex gap-2 pt-4" data-mail-reply-bar>
-          <Button variant="secondary" class="flex-1" onclick={() => onCompose('reply', newest)}>
-            <Reply size={18} aria-hidden="true" />{m.mail_reply()}
-          </Button>
-          <Button
-            variant="secondary"
-            class="flex-1"
-            aria-label={m.mail_reply_all()}
-            onclick={() => onCompose('reply_all', newest)}
-          >
-            <ReplyAll size={18} aria-hidden="true" /><span class="sm:hidden"
-              >{m.mail_reply_all_short()}</span
-            ><span class="hidden sm:inline">{m.mail_reply_all()}</span>
-          </Button>
-          <Button variant="secondary" class="flex-1" onclick={() => onCompose('forward', newest)}>
-            <Forward size={18} aria-hidden="true" />{m.mail_forward()}
-          </Button>
-        </div>
-      {/if}
     {/if}
   </div>
 </div>

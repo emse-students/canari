@@ -190,7 +190,7 @@ describe('the header of a direct conversation', () => {
 
   it('phone: the centre pill opens the profile, the menu still holds the settings', async () => {
     const root = await render(ChatHeader, props);
-    const pill = root.querySelector('.chat-header-phone [data-header-title]')!
+    const pill = root.querySelector('.chat-header-phone [data-glass-title]')!
       .parentElement as HTMLButtonElement;
     pill.click();
     expect(nav.goto).toHaveBeenCalledWith('/profile/alice');
@@ -213,7 +213,7 @@ describe('the header of a direct conversation', () => {
       onOpenSettings,
     });
     (
-      root.querySelector('.chat-header-phone [data-header-title]')!.parentElement as HTMLElement
+      root.querySelector('.chat-header-phone [data-glass-title]')!.parentElement as HTMLElement
     ).click();
     expect(onOpenSettings).toHaveBeenCalled();
     expect(nav.goto).not.toHaveBeenCalled();
@@ -224,7 +224,7 @@ describe('the header of a direct conversation', () => {
     const onOpenSettings = vi.fn();
     const root = await render(ChatHeader, { ...props, onOpenSettings });
     (
-      root.querySelector('.chat-header-phone [data-header-title]')!.parentElement as HTMLElement
+      root.querySelector('.chat-header-phone [data-glass-title]')!.parentElement as HTMLElement
     ).click();
     expect(onOpenSettings).toHaveBeenCalled();
     expect(nav.goto).not.toHaveBeenCalled();

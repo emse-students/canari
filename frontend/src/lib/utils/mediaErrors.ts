@@ -164,6 +164,9 @@ export function isRetryableMediaFailure(cause: MediaFailureCause): boolean {
   return cause !== 'expired' && cause !== 'not-found';
 }
 
+/** The rejections {@link logMediaFailure} already reported: one failed fetch, one line. */
+const reportedMediaFailures = new WeakSet<object>();
+
 /**
  * The one log line of a media that could not be shown, at the level its cause deserves.
  *
@@ -172,6 +175,12 @@ export function isRetryableMediaFailure(cause: MediaFailureCause): boolean {
  * expected state of an absent link, not a failure of this path: a `warn` naming what is owed - the
  * card's Retry - without a stack. Every other cause is a failure of this path and is logged as one.
  * The cause leads the line so a log read in the field separates them without opening the error.
+ *
+ * ONCE PER FAILED FETCH, NOT ONCE PER WAITER. Every row that wants the same object joins ONE shared
+ * load (`mediaBlobCache`), so when it fails they all receive the SAME rejection value: eight taps on
+ * one file logged eight identical lines within 40 ms (1.9.2). The value's identity is the fetch's
+ * identity, so a rejection already reported is not reported again - the later waiters get one debug
+ * line saying so (a swallowed branch still logs). Only an object can be told apart that way.
  */
 export function logMediaFailure(
   where: string,
@@ -179,6 +188,15 @@ export function logMediaFailure(
   mediaId: string,
   err: unknown
 ): void {
+  if (typeof err === 'object' && err !== null) {
+    if (reportedMediaFailures.has(err)) {
+      console.debug(
+        `[${where}] media not shown (${cause}) - ${mediaId}: already reported for this fetch`
+      );
+      return;
+    }
+    reportedMediaFailures.add(err);
+  }
   const line = `[${where}] media not shown (${cause})`;
   if (cause === 'unreachable' && isSuspendedFailure(err)) {
     console.info(

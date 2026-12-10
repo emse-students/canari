@@ -2072,9 +2072,11 @@ export interface IMlsService {
    * Deletes a group and all its messages from the delivery service. Resolves only on the delivery
    * service's own JSON 2xx; every other answer throws, a 404 included (the route never sends one).
    * `kind: 'self'` says this client knows it deletes "Mes notes": the server refuses that delete
-   * from any request that does not say so (an older build).
+   * from any request that does not say so (an older build). `onlyIfUnseated` narrows the delete to
+   * the creator's shortcut for a group NOBODY holds a seat in: the server refuses it (403) for any
+   * group a seat exists in, so it can never end someone's conversation.
    */
-  deleteGroupOnServer(groupId: string, kind?: 'self'): Promise<void>;
+  deleteGroupOnServer(groupId: string, kind?: 'self', onlyIfUnseated?: boolean): Promise<void>;
   /** Removes a user from the server-side membership list of a group (no MLS commit). */
   removeMemberFromServer(groupId: string, userId: string): Promise<void>;
   /**

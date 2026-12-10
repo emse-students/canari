@@ -90,3 +90,98 @@ entries:
       target: !Find [authentik_policies.policybindingmodel, [notificationrule__name, "miconnect-alumni-merge-push"]]
       policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-alumni-merge-is-the-event"]]
       order: 0
+  # ---------------------------------------------------------------------------------------------
+  # THE NEW ALUMNI ACCOUNT, PUSHED TO CANARI (owner, 2026-12-09, docs/wiki/alumni-merge.md). The admins
+  # were told of an Alumni duplicate only when someone opened /admin/alumni-duplicates: a person who
+  # signs in through Alumni on a sibling site (Sky, MiGallery, Le Cercle) creates the `alumni-<af_id>`
+  # account here and never a Canari one, so no Canari sign-in ever flagged it. Same shape as the merge
+  # push above, same secret and same headers mapping: when the Alumni ENROLMENT flow signs a freshly
+  # created account in, ONE Event `custom_alumni_account_created` is saved (user = the new account),
+  # the rule below passes that action only, and the webhook calls Canari's
+  # `POST /api/hooks/miconnect/alumni-account-created`. Canari re-reads MiConnect and flags the account
+  # only if it is a duplicate with a candidate to attach to (the same eligibility as at its own sign-in),
+  # and tells the admins ONCE (`announcedAt`): a replayed push tells nobody twice. The page reading
+  # stays as the witness of a lost push: it flags without telling the admins and says so at warning.
+  # Canari answers 503 when it could not handle the push (a 200 reads as delivered), so a retry is possible.
+  #
+  # The Event carries only the account's uuid (`account_uuid`); nothing nominative.
+  - model: authentik_policies_expression.expressionpolicy
+    identifiers:
+      name: "miconnect-alumni-account-created-emit"
+    attrs:
+      execution_logging: false
+      expression: |-
+        # Bound to the login stage of the enrolment flow (order 30, with the stamp of 20-enrollment.yaml):
+        # that flow is only ever run for a person with NO account, so an Alumni source plus an `alumni-`
+        # username is a freshly created account, the user write stage having saved it and its source link
+        # before this stage. NEVER raises, ALWAYS passes: an error here must not drop the login stage (the
+        # sign-in would end on the sign-in page); a missed push is Canari's reconciler's to find.
+        try:
+            from django.db import transaction
+
+            from authentik.events.models import Event
+
+            source = request.context.get("source")
+            pending = request.context.get("pending_user")
+            if source is not None and getattr(source, "slug", None) == "alumni" and pending is not None and getattr(pending, "pk", None) is not None and pending.username.startswith("alumni-"):
+                created = Event.new("alumni_account_created", app="miconnect", account_uuid=str(pending.uuid))
+                created.set_user(pending)
+                if request.http_request is not None:
+                    from authentik.root.middleware import ClientIPMiddleware
+
+                    created.client_ip = ClientIPMiddleware.get_client_ip(request.http_request)
+                # SAVED ONCE ANY OUTER TRANSACTION COMMITTED: saving dispatches the push, and Canari must
+                # find the account when it reads MiConnect.
+                transaction.on_commit(created.save)
+                ak_logger.info("miconnect-alumni-account-created-emit: a new Alumni account, the push is dispatched")
+        except Exception as exc:
+            ak_logger.error("miconnect-alumni-account-created-emit: could not record the new account, Canari's reconciler finds it", exc=str(exc), exc_type=type(exc).__name__)
+        return True
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [flowstagebinding__target__slug, "miconnect-enrollment"], [flowstagebinding__stage__name, "miconnect-login"], [flowstagebinding__order, 30]]
+      policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-alumni-account-created-emit"]]
+      order: 1
+    attrs:
+      # A policy that escapes its own try never drops the login stage.
+      failure_result: true
+  - model: authentik_policies_expression.expressionpolicy
+    identifiers:
+      name: "miconnect-alumni-account-created-is-the-event"
+    attrs:
+      execution_logging: false
+      expression: |-
+        event = request.context.get("event")
+        return event is not None and event.action == "custom_alumni_account_created"
+  - model: authentik_events.notificationwebhookmapping
+    identifiers:
+      name: "miconnect-alumni-account-created-push-body"
+    attrs:
+      expression: |-
+        # What Canari reads: which account. A hint only, Canari re-reads MiConnect.
+        context = notification.event.context if notification.event else {}
+        return {"accountUuid": str(context.get("account_uuid") or "")}
+  - model: authentik_events.notificationtransport
+    identifiers:
+      name: "miconnect-alumni-account-created-push"
+    attrs:
+      mode: "webhook"
+      webhook_url: "https://canari.emse.fr/api/hooks/miconnect/alumni-account-created"
+      send_once: true
+      webhook_mapping_body: !Find [authentik_events.notificationwebhookmapping, [name, "miconnect-alumni-account-created-push-body"]]
+      # The merge push's headers mapping: the same secret, the same header, one place.
+      webhook_mapping_headers: !Find [authentik_events.notificationwebhookmapping, [name, "miconnect-alumni-merge-push-headers"]]
+  - model: authentik_events.notificationrule
+    identifiers:
+      name: "miconnect-alumni-account-created-push"
+    attrs:
+      severity: "notice"
+      # The event's user is the new account: it exists, so the one notification is built.
+      destination_event_user: true
+      transports:
+        - !Find [authentik_events.notificationtransport, [name, "miconnect-alumni-account-created-push"]]
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [notificationrule__name, "miconnect-alumni-account-created-push"]]
+      policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-alumni-account-created-is-the-event"]]
+      order: 0

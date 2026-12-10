@@ -24,11 +24,8 @@
   import MobileHeader from '$lib/components/navigation/MobileHeader.svelte';
   import AppSidebar from '$lib/components/navigation/AppSidebar.svelte';
   import BottomNav from '$lib/components/navigation/BottomNav.svelte';
-  import {
-    hidesPhoneHeader,
-    isFullScreenPlace,
-    resolveActivePlaceId,
-  } from '$lib/navigation/places';
+  import { mailTabVisible } from '$lib/mail/mailClient.svelte';
+  import { isFullScreenPlace, resolveActivePlaceId } from '$lib/navigation/places';
   import { watchPlaceSeen } from '$lib/navigation/placeBadge.svelte';
   import NativeTabBar, { nativeTabBar } from '$lib/components/navigation/NativeTabBar.svelte';
   import { screenCover } from '$lib/actions/coversScreen.svelte';
@@ -105,6 +102,7 @@
     shouldIgnoreSwipeTarget,
     swipeDragResistancePx,
     transformTranslateXPx,
+    swipeDestinationDrawsBar,
     swipeNavSlideOriginPx,
     swipeNavTargetHref,
     swipeNavTransitionMs,
@@ -498,7 +496,7 @@
    * `$state`: nothing renders from it, it is read once by the hook it was written for and cleared
    * there, and a reactive read would tie the hook to a render it does not run inside.
    */
-  let swipeNavSlide: { direction: SwipeNavDirection } | null = null;
+  let swipeNavSlide: { direction: SwipeNavDirection; href: string } | null = null;
 
   /**
    * The neighbour asked for as soon as the gesture locks horizontal, so the page has its data by
@@ -519,8 +517,17 @@
     });
   });
 
+  /**
+   * The bar's gates, read the way `BottomNav` and `NativeTabBar` read them, so the swipe walks the
+   * places the bar draws (Mail included while its gate is open) and re-orders with it.
+   */
+  // Only the bars call `watchMailTab()`; the layout merely READS the gate. Harmless: the swipe is
+  // armed on a tab route, where a bar is mounted and already watching, and until the gate has been
+  // read it is shut, which is exactly what the bar draws too.
+  const swipeGates = $derived({ mail: mailTabVisible() });
+
   /** Whether this screen can swipe at all - `isSwipeNavArmed` owns the reasoning. */
-  const swipeNavArmed = $derived(isSwipeNavArmed(pathname, swipeNavViewport));
+  const swipeNavArmed = $derived(isSwipeNavArmed(pathname, swipeNavViewport, swipeGates));
 
   // A TAB'S LEFT EDGE IS THE SECTION SWIPE'S, NOT ANDROID'S BACK (Mi 9T, 2026-10-21: a swipe
   // started in the left 30 CSS px was taken as Back, 8 of 8 on the feed; owner 2026-10-24: on every
@@ -534,7 +541,8 @@
       swipeNavArmed,
       isKeyboardOpen,
       screenCover.covered,
-      isMobileConvoOpen
+      isMobileConvoOpen,
+      swipeGates
     )
   );
   $effect(() => {
@@ -550,7 +558,7 @@
   $effect(() => {
     if (inAppBrowser || !swipeNavArmed) return;
     for (const direction of ['next', 'prev'] as const) {
-      const href = swipeNavTargetHref(pathname, direction);
+      const href = swipeNavTargetHref(pathname, direction, swipeGates);
       if (href) {
         // ONCE PER DOCUMENT (`routeCodePreload.ts`): this effect re-runs on every arrival, and a
         // second preload of a route already loaded re-resolved its whole dependency list for nothing.
@@ -566,6 +574,7 @@
       pathname,
       mobileConvoOpen: isMobileConvoOpen,
       keyboardOpen: isKeyboardOpen,
+      gates: swipeGates,
     };
   }
 
@@ -651,8 +660,8 @@
       }
       return;
     }
-    const canNext = swipeNavTargetHref(pathname, 'next') !== null;
-    const canPrev = swipeNavTargetHref(pathname, 'prev') !== null;
+    const canNext = swipeNavTargetHref(pathname, 'next', swipeGates) !== null;
+    const canPrev = swipeNavTargetHref(pathname, 'prev', swipeGates) !== null;
     const offset = swipeDragResistancePx(updated.dragPx, null, canNext, canPrev);
     pageScrollWrap.classList.add('swipe-nav-dragging');
     pageScrollWrap.style.transform = `translate3d(${offset}px, 0, 0)`;
@@ -661,7 +670,11 @@
     // a cold `goto`, and the only way to hide that wait was to spend it animating the OLD page off
     // screen first - which is why the two pages were never on screen together. The direction can
     // still flip under the finger, so the preload follows the current sign rather than the release.
-    const previewHref = swipeNavTargetHref(pathname, updated.dragPx < 0 ? 'next' : 'prev');
+    const previewHref = swipeNavTargetHref(
+      pathname,
+      updated.dragPx < 0 ? 'next' : 'prev',
+      swipeGates
+    );
     if (previewHref && previewHref !== swipeNavPreloadedHref) {
       swipeNavPreloadedHref = previewHref;
       void preloadData(previewHref).catch((err) =>
@@ -694,7 +707,7 @@
    * preloaded - `onNavigate` reads how far the page has got when it takes over.
    */
   function commitSwipeNav(direction: SwipeNavDirection) {
-    const href = swipeNavTargetHref(pathname, direction);
+    const href = swipeNavTargetHref(pathname, direction, swipeGates);
     if (!href || !pageScrollWrap) {
       snapSwipeBack();
       return;
@@ -708,7 +721,7 @@
     const width = window.innerWidth;
     pageScrollWrap.style.transition = `transform ${swipeNavTransitionMs}ms ease-out`;
     pageScrollWrap.style.transform = `translate3d(${direction === 'next' ? -width : width}px, 0, 0)`;
-    swipeNavSlide = { direction };
+    swipeNavSlide = { direction, href };
     void goto(resolve(internalPath(href))).catch((err) => {
       console.error('[SwipeNav] navigation failed:', href, err);
       swipeNavSlide = null;
@@ -768,6 +781,8 @@
     const root = document.documentElement;
     root.style.setProperty('--swipe-nav-from', `${swipeNavSlideOriginPx(travelled)}px`);
     root.dataset.swipeNav = slide.direction;
+    // The bar's old capture stays painted only if the destination draws a bar to cover it (app.css).
+    if (swipeDestinationDrawsBar(slide.href)) root.dataset.swipeNavBar = '';
     wrap.classList.add('swipe-nav-capture-out');
 
     return new Promise<void>((resolve) => {
@@ -786,6 +801,7 @@
         .finally(() => {
           root.style.removeProperty('--swipe-nav-from');
           delete root.dataset.swipeNav;
+          delete root.dataset.swipeNavBar;
           wrap.classList.remove('swipe-nav-capture-out', 'swipe-nav-capture-in');
         });
     });
@@ -989,7 +1005,7 @@
       >
         {#if !isLoginPage && !isKeyboardOpen && !isFullScreen && !heldForCall}
           <Navbar />
-          {#if !isMobileConvoOpen && !hidesPhoneHeader(pathname)}
+          {#if !isMobileConvoOpen}
             <MobileHeader />
           {/if}
         {/if}

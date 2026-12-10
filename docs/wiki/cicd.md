@@ -4092,6 +4092,7 @@ matches it; a commit touching none of them pays nothing.
 | a `.md`, or any deletion or rename | `wiki-links.test.mjs` (reads `git ls-files`, no disk walk) | 0.4 s |
 | a `.md` | `docs-merge-artefacts.test.mjs` | 0.3 s |
 | `docs/wiki/backlog.d/`, `backlog.md`, `tools/backlog-plan/` | `plan.mjs` re-run (the checkout's `plan.md`, gitignored, [never staged](#the-plan-page-is-generated-where-it-is-read-2026-11-21)), then `backlog-plan.test.mjs`; `backlog-fragments`, `backlog-closed` | 0.5 s, 0.1 s, 0.2 s |
+| `docs/wiki/decisions/` | `decisions-one-file-each.test.mjs` | 0.05 s |
 | `CLAUDE.md` | `claude-md-cap.test.mjs` | 0.05 s |
 | `.md`, `.sh`, `.yml`, `.ts`, `.mjs`, `.env.example` | `docs-private-guard.test.mjs` | 3.3 s |
 | a `.sh` or `.husky/` | `executable-bit`; `pipefail-early-reader`; shellcheck on the staged scripts of the set CI lints (`make lint-ci-scripts FILES=...`, `-x` follows what they source) | 0.15 s, 0.16 s, ~1 s (the whole set, 15-37 s, is the push's) |

@@ -43,3 +43,15 @@ export function badgeFor(total: number, baseline: number | null): PlaceBadge {
   const fresh = total - baseline;
   return fresh > 0 ? { kind: 'new', count: fresh } : { kind: 'seen', count: total };
 }
+
+/**
+ * ONE badge standing for several places folded behind a single button (the rail's "Plus"): a red
+ * count when any of them has something new (the sum of the new counts), else a yellow dot when one
+ * only has seen-but-unread items, else nothing. The same three states a place shows alone.
+ */
+export function aggregateBadges(badges: readonly PlaceBadge[]): PlaceBadge {
+  const fresh = badges.reduce((sum, b) => (b.kind === 'new' ? sum + b.count : sum), 0);
+  if (fresh > 0) return { kind: 'new', count: fresh };
+  const seen = badges.reduce((sum, b) => (b.kind === 'seen' ? sum + b.count : sum), 0);
+  return seen > 0 ? { kind: 'seen', count: seen } : NO_BADGE;
+}

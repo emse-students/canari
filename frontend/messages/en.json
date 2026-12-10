@@ -121,6 +121,8 @@
   "user_deleted_label": "Deleted account",
   "user_selector_remove_label": "Remove this user",
   "nav_main_landmark": "Main navigation",
+  "nav_more_label": "More",
+  "nav_more_menu_label": "More places",
   "nav_conversations_landmark": "Conversation list",
   "sidebar_community_unread_label": "has unread messages",
   "sidebar_community_menu_label": "Actions for {name}",
@@ -743,7 +745,16 @@
   "msg_open_image_fullscreen_label": "Open image fullscreen",
   "msg_video_load_label": "Load the video ({size})",
   "msg_shared_image_alt": "Shared image",
-  "msg_download_image_label": "Download image",
+  "msg_media_stack_count_label": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} photo or video sent together",
+        "countPlural=other": "{count} photos and videos sent together"
+      }
+    }
+  ],
   "msg_media_expired_label": "Media expired.",
   "msg_image_load_error": "Could not load image.",
   "msg_video_expired_label": "Video expired.",
@@ -1569,7 +1580,7 @@
       }
     }
   ],
-  "admin_payments_connect_hint": "Online payments are configured on each association: public page → Edit → Payments tab.",
+  "admin_payments_connect_hint": "Online payments are configured on each association: public page → Edit → Collection section.",
   "admin_agenda_title": "Pending events",
   "admin_agenda_subtitle": "Validate an event to make it visible on the public agenda and the global calendar.",
   "admin_agenda_empty": "No event pending validation.",
@@ -2527,7 +2538,7 @@
   "asso_forms_payments_missing_can_manage_prefix": "Some forms are paid but ",
   "asso_forms_payments_missing_strong": "online payments are not yet configured",
   "asso_forms_payments_missing_suffix": ". Online payments will not work until you ",
-  "asso_forms_payments_configure_link": "set up payments in the Payments tab",
+  "asso_forms_payments_configure_link": "set up payments in the Collection section",
   "asso_forms_price_free": "Free",
   "asso_forms_cash_accepted": "On-site payment accepted",
   "asso_forms_payments_not_configured_badge": "Payments not configured",
@@ -2591,7 +2602,7 @@
   "asso_achats_buyer_tier": "Holds now: {tier}",
   "asso_achats_close_not_a_rise": "The buyer holds a tier worth at least this one: granting it would move them down, only a refund can be recorded.",
   "asso_achats_close_not_comparable": "This tier or the one the buyer holds has no fixed price, so they cannot be compared: only a refund can be recorded.",
-  "asso_achats_close_held_tier_deleted": "The buyer holds a tier that was deleted, so it cannot be compared with this one. Someone with the \"Manage members\" right can grant this tier from the members list in the Cotisations tab (it replaces the deleted one), then this payment can be closed as granted. Otherwise, record a refund.",
+  "asso_achats_close_held_tier_deleted": "The buyer holds a tier that was deleted, so it cannot be compared with this one. Someone with the \"Manage members\" right can grant this tier from the members list in the Membership section (it replaces the deleted one), then this payment can be closed as granted. Otherwise, record a refund.",
   "asso_achats_close_target_held": "The buyer already holds this tier, and not through this payment (often: they already held it when the payment landed): refund them, do not grant it by hand.",
   "asso_achats_close_year_over": "This payment was for an academic year that is over: only a refund can be recorded.",
   "asso_achats_close_error": "Could not record this payment's outcome.",
@@ -2712,7 +2723,7 @@
   "asso_boutique_subtitle": "Products available on /shop and the association's public page.",
   "asso_boutique_new_product_button": "New product",
   "asso_boutique_payments_not_configured": "Online payments not configured. Products will be created inactive until setup is complete.",
-  "asso_boutique_payments_see_above": "See the Online payments section above.",
+  "asso_boutique_payments_see_above": "Set them up in the Collection section.",
   "asso_boutique_payments_ask_manager": "Ask a manager with online payments access.",
   "asso_boutique_form_title": "New product",
   "asso_boutique_name_label": "Name *",
@@ -2730,7 +2741,7 @@
   "asso_boutique_grid_toggle_label": "Different prices by promotion, programme or membership",
   "asso_boutique_grid_toggle_hint": "Replaces the single price and the member price: every combination of criteria gets its own price, or is marked unavailable.",
   "asso_boutique_product_withheld_hint": "Pulled from sale for want of a payment account. It will go back on sale by itself once payments are ready.",
-  "asso_boutique_member_price_hint": "Only takes effect if the membership due is enabled for this association (Membership dues tab).",
+  "asso_boutique_member_price_hint": "Only takes effect if the membership due is enabled for this association (Membership section).",
   "asso_boutique_product_member_price_label": "Cotisant price: {price}",
   "asso_boutique_limits_title": "Purchase limits",
   "asso_boutique_allow_repeat_label": "Allow multiple purchases",
@@ -2792,14 +2803,21 @@
   "asso_edit_description_placeholder_institution": "Short institution presentation…",
   "asso_boutique_subtitle_institution": "Products available on /shop and the institution's public page.",
   "asso_edit_tab_profile": "Profile",
-  "asso_edit_tab_payments": "Payments",
+  "asso_edit_section_membership": "Membership",
+  "asso_edit_section_shop": "Shop",
+  "asso_edit_section_sales": "Sales",
+  "asso_edit_section_collection": "Collection",
+  "asso_edit_section_collaborations": "Collaborations",
+  "asso_edit_section_archive": "Archive or delete",
+  "asso_edit_group_identity": "Identity",
+  "asso_edit_group_people": "People",
+  "asso_edit_group_money": "Money",
+  "asso_edit_group_activities": "Activities",
+  "asso_edit_group_vault": "Vault",
+  "asso_boutique_membership_link": "See the membership tiers",
   "asso_edit_tab_documents": "Documents",
-  "asso_edit_tab_achats": "Purchases",
-  "asso_edit_tab_cotisations": "Membership dues",
-  "asso_edit_tab_delegation": "Delegation",
   "asso_edit_tab_formulaires": "Forms",
   "asso_edit_tab_partenariats": "Partnerships",
-  "asso_edit_tab_danger": "Danger",
   "asso_partnership_title": "Partnerships",
   "asso_partnership_subtitle": "Offer partner discounts to students, redeemable by code or on presentation of the student card.",
   "asso_partnership_new_button": "New partnership",
@@ -2855,7 +2873,7 @@
   "asso_deleg_is_parent_note": "This association already receives delegated payments from other associations, so it cannot delegate its own.",
   "asso_deleg_parent_title": "Incoming requests",
   "asso_deleg_parent_desc": "Associations wishing to route their payments to this association. Approve a request to receive their payments; you then gain access to their accounting.",
-  "asso_deleg_parent_not_payments_ready": "Set up online payments (Payments tab) before accepting delegated payments.",
+  "asso_deleg_parent_not_payments_ready": "Set up online payments (Collection section) before accepting delegated payments.",
   "asso_deleg_queue_empty": "No delegation requests.",
   "asso_deleg_child_pending_badge": "Pending",
   "asso_deleg_child_approved_badge": "Approved",
@@ -2891,7 +2909,7 @@
   "asso_lydia_validate_error": "Could not validate the Lydia onboarding.",
   "asso_lydia_already_linked_error": "A Lydia Business is already linked to this space. Disconnect it first to create another one.",
   "asso_lydia_pending_validation_error": "The Lydia Business created by the previous enrolment is still waiting for Lydia's validation. Nothing was created.",
-  "asso_lydia_disconnect_cashiers_live_error": "This Lydia Business still has cashiers besides the Responsable: it is not disconnected. Remove them first in the Payments tab, so Lydia takes their access away too.",
+  "asso_lydia_disconnect_cashiers_live_error": "This Lydia Business still has cashiers besides the Responsable: it is not disconnected. Remove them first in the Collection section, so Lydia takes their access away too.",
   "asso_lydia_disconnect_holds_payments_error": "This Lydia Business took payments that may still be confirmed or refunded: it is not disconnected, its key stays for them.",
   "asso_lydia_bridge_title": "Historical Lydia account (visible to admins only)",
   "asso_lydia_bridge_state_historical": "The historical Lydia account collects until Lydia validates the new Business.",
@@ -2973,7 +2991,7 @@
   "asso_lydia_cashier_added": "Added on {date} by {name}",
   "asso_lydia_cashier_departed": "No longer a member of the association: their Lydia access is removed automatically. If they still appear here, remove them.",
   "asso_lydia_cashier_responsable_departed": "No longer a member of the association but still the Responsable at Lydia, with every right. A new Responsable is needed: contact a platform administrator.",
-  "asso_lydia_cashiers_live_on_delete": "This association's Lydia account still has cashiers. Remove them first in the Payments tab, then delete the association.",
+  "asso_lydia_cashiers_live_on_delete": "This association's Lydia account still has cashiers. Remove them first in the Collection section, then delete the association.",
   "asso_lydia_cashier_state_unconfirmed": "Rights not confirmed by Lydia: remove this cashier, then add them again",
   "asso_lydia_cashier_state_revoke_unconfirmed": "Lydia did not confirm the removal, try again",
   "asso_lydia_cashier_previous_number": "Another number, ending in {phoneEnd}, still has access to the association's Lydia account.",
@@ -3173,7 +3191,7 @@
   "form_edit_load_error": "Unable to load the form.",
   "form_section_general": "General settings",
   "asso_kind_does_not_sell": "An institution sells and collects nothing.",
-  "list_delegate_required_error": "A list collects through the Lydia account of an association that accepts it: choose that association first, in the Delegation section.",
+  "list_delegate_required_error": "A list collects through the Lydia account of an association that accepts it: choose that association first, in the Collection section.",
   "list_delegate_required_banner": "A list has no Lydia account of its own: its payments go through an association that agrees to receive them. Until one has accepted, online payments are paused.",
   "list_delegate_required_link": "Choose the association that receives the payments",
   "list_no_own_lydia_account": "A list has no Lydia account of its own: it collects through a payment delegation to an association.",
@@ -3876,9 +3894,9 @@
   "games_load_error": "The ranking could not be loaded.",
   "nav_shop_label": "Shop",
   "nav_shop_desc": "Products and memberships",
-  "nav_dashboard_label": "Dashboard",
+  "nav_dashboard_label": "Menu",
   "nav_settings_desc": "Preferences, security, devices",
-  "nav_dashboard_desc": "Application overview",
+  "nav_dashboard_desc": "Everything else in the app, in one place",
   "error_not_found_message": "This page could not be found.",
   "error_unexpected_message": "An unexpected error occurred.",
   "error_back_home": "Back to home",
@@ -4058,6 +4076,36 @@
   "minesweeper_review_unwitnessed": "start not seen by the server",
   "minesweeper_review_low_odds": "unlikely run of moves",
   "minesweeper_review_no_travel_time": "move times do not follow the distance",
+  "minesweeper_review_no_long_pauses": "no long pause between the moves",
+  "minesweeper_profile_open": "Rhythm profile",
+  "minesweeper_profile_title": "Rhythm of {name}'s game",
+  "minesweeper_profile_loading": "Loading the profile...",
+  "minesweeper_profile_missing": "No replay was kept for this game.",
+  "minesweeper_profile_failed": "The profile could not be loaded.",
+  "minesweeper_profile_summary": "{moves} moves, {time}. Compared with the same player's other games ({ownGames}) and the other players' games ({otherGames}).",
+  "minesweeper_profile_too_short": "Too few moves for a reliable profile.",
+  "minesweeper_profile_chart_label": "Spread of the gaps between moves, log scale",
+  "minesweeper_profile_legend_game": "This game",
+  "minesweeper_profile_legend_own": "The player's other games",
+  "minesweeper_profile_legend_others": "Other players",
+  "minesweeper_profile_axis": "gap between two moves",
+  "minesweeper_profile_ks_title": "Distance to the references (0 = identical, 1 = unrelated)",
+  "minesweeper_profile_ks_own": "to the player's other games: {d}",
+  "minesweeper_profile_ks_others": "to the other players: {d}",
+  "minesweeper_profile_ks_note": "A distance is read against what hands do: 0.32 or less for 95% of the measured human games against other players, 0.18 or less against their own games.",
+  "minesweeper_profile_table_title": "Where the game stands among the other players' games",
+  "minesweeper_profile_col_value": "This game",
+  "minesweeper_profile_col_others": "Others (5 / 50 / 95%)",
+  "minesweeper_profile_col_own": "Same player (median)",
+  "minesweeper_profile_col_rank": "Rank",
+  "minesweeper_profile_metric_median_gap_ms": "Median gap (ms)",
+  "minesweeper_profile_metric_p95_gap_ms": "95th percentile gap (ms)",
+  "minesweeper_profile_metric_long_share": "Share of gaps over 5 times the median",
+  "minesweeper_profile_metric_fast_share": "Share of gaps under 150 ms",
+  "minesweeper_profile_metric_peak_rate": "Peak rate over 30 s (moves/s)",
+  "minesweeper_profile_metric_travel_rho": "Time following the distance (correlation)",
+  "minesweeper_profile_metric_gap_tail": "Long pauses (stored share)",
+  "minesweeper_profile_evidence": "A lead for review, never a proof: a cheat that imitates a hand passes, and a very regular player can stand out.",
   "minesweeper_review_dom_tampered": "the board was drawn on by something else",
   "minesweeper_review_repeated_rejections": "submits refused again and again",
   "minesweeper_admin_remove_score": "Remove this score",
@@ -4556,7 +4604,8 @@
   "assoc_new_create_btn": "Create association",
   "dashboard_subtitle": "Quick access to all sections",
   "dashboard_account_heading": "Account",
-  "dashboard_explore_heading": "Explore",
+  "dashboard_campus_heading": "Campus life",
+  "dashboard_services_heading": "Services",
   "dashboard_identity_summary": "View my profile",
   "dashboard_profile_label": "My profile",
   "dashboard_managed_heading": "My associations",
@@ -5293,6 +5342,7 @@
   "channel_action_poll_close": "Closing the poll",
   "channel_action_pin": "Pinning the message",
   "channel_pin_error": "Could not change the pin",
+  "channel_closed_not_listed": "This channel is no longer available: it was deleted or your access was removed.",
   "chat_salon_attachment_lost": "A file waiting to be sent could not be sent: it is no longer on this device.",
   "chat_salon_attachment_not_kept": "File sending, but it will not resume if you close the app before it ends.",
   "chat_salon_attachment_not_kept_quota": "Not enough space to keep the file: it will not resume if you close the app before it ends.",
@@ -6112,7 +6162,6 @@
   "republication_requests_audience_any_formation": "every programme",
   "notif_association_repost_text": "shared:",
   "notif_repost_proposed_text": "proposes to share:",
-  "asso_edit_tab_proposals": "Proposals",
   "asso_proposals_title": "Proposals",
   "asso_proposals_subtitle": "Other associations propose their posts for you to republish to your audience, or their events for you to co-host.",
   "asso_proposals_accept_coorganise": "Co-host",
@@ -6233,7 +6282,6 @@
   "audience_profile_prompt_title": "Set your campus",
   "audience_profile_prompt_body": "The audience of an association or a list is computed from your campus, and your profile has none. Request a profile correction, then come back here.",
   "audience_profile_prompt_link": "Open my profile",
-  "asso_edit_tab_audience": "Audience",
   "audience_heading": "Who sees this page",
   "audience_intro": "The audience decides who sees its posts and events. A change applies to everything, past posts included.",
   "audience_preset_campus": "My whole campus",
@@ -7228,7 +7276,7 @@
   "guide_camera_body": "From the feed, swipe right to film or shoot a CanaReel.",
   "guide_agenda_title": "The agenda",
   "guide_agenda_body_desktop": "Every upcoming association event, in one place.",
-  "guide_agenda_body_phone": "The agenda, forms and room bookings are in the dashboard.",
+  "guide_agenda_body_phone": "The agenda, forms and room bookings are in the Menu.",
   "guide_profile_title": "Your profile",
   "guide_profile_body": "Your profile and your settings. You can replay this tour from Settings, Preferences.",
   "guide_replay_label": "Guided tour",
@@ -7663,8 +7711,6 @@
   "admin_alumni_manual_reason_count": "{length} / {max} characters",
   "admin_alumni_manual_submit": "Continue",
   "admin_alumni_manual_confirm": "Manual merge into {name}, with this reason:",
-  "admin_alumni_unpaired_title": "Alumni accounts with no match",
-  "admin_alumni_unpaired_desc": "These accounts an Alumni sign-in created match no existing account. If one is a person already registered under another name, merge it by hand.",
   "admin_alumni_mode_auto": "Unique match by name and promo",
   "admin_alumni_mode_manual": "Merged by hand: {reason}",
   "admin_alumni_closed_title": "Completed merges",
@@ -7719,6 +7765,7 @@
   "mail_not_open_yet": "The school mailbox is not open in Canari yet.",
   "mail_retry": "Retry",
   "mail_loading": "Loading…",
+  "mail_refreshing": "Refreshing…",
   "mail_unread_count_label": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -7732,6 +7779,7 @@
   "mail_date_yesterday": "Yesterday",
   "mail_sender_me": "me",
   "mail_sender_unknown": "Unknown sender",
+  "mail_senders_more": "+{count}",
   "mail_no_subject": "(no subject)",
   "mail_signin_title": "School mail",
   "mail_signin_address_label": "Email address",
@@ -7763,6 +7811,7 @@
   "mail_error_server": "The mail server returned an error.",
   "mail_error_not_sent": "The request did not go out: no connection to the mail server. You can try again safely, nothing will be done twice.",
   "mail_error_incompatible": "This version of Canari cannot talk to the school mail server. Update the app.",
+  "mail_error_cancelled": "The operation was interrupted.",
   "mail_error_wait_lost": "Watching for new mail stopped. It resumes by itself.",
   "mail_notif_public_title": "New mail",
   "mail_notif_title": "Mail from {sender}",
@@ -7818,6 +7867,8 @@
   "mail_key_delete": "Delete",
   "mail_key_backspace": "Backspace",
   "mail_mark_all_read": "Mark all as read",
+  "chat_mark_all_read": "Mark all as read",
+  "chat_mark_all_read_failed": "Could not mark everything as read. Try again.",
   "mail_action_read": "Mark as read",
   "mail_action_unread": "Mark as unread",
   "mail_action_more": "More actions",
@@ -7843,7 +7894,80 @@
   "mail_unselect": "Unselect",
   "mail_select_all": "Select all",
   "mail_unselect_all": "Unselect all",
-  "mail_select_all_loaded_only": "Only the conversations already loaded are selected.",
+  "mail_select_page_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation on this page is selected.",
+        "countPlural=other": "All {count} conversations on this page are selected."
+      }
+    }
+  ],
+  "mail_select_whole_offer": "Select all conversations in {folder}",
+  "mail_select_whole_reading": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Counting conversations: {count}...",
+        "countPlural=other": "Counting conversations: {count}..."
+      }
+    }
+  ],
+  "mail_select_whole_selected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation is selected.",
+        "countPlural=other": "All {count} conversations are selected."
+      }
+    }
+  ],
+  "mail_select_whole_cancel": "Clear selection",
+  "mail_select_whole_progress": "{handled} / {total} conversations done...",
+  "mail_select_whole_partial": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation could not be processed. Try again.",
+        "countPlural=other": "{count} conversations could not be processed. Try again."
+      }
+    }
+  ],
+  "mail_select_whole_stopped": [
+    {
+      "declarations": ["input count", "input reason", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} conversation stays selected: {reason}",
+        "countPlural=other": "{count} conversations stay selected: {reason}"
+      }
+    }
+  ],
+  "mail_select_whole_delete_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Permanently delete {count} selected conversation? This cannot be undone.",
+        "countPlural=other": "Permanently delete the {count} selected conversations? This cannot be undone."
+      }
+    }
+  ],
+  "mail_select_whole_trash_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Move {count} selected conversation to the trash?",
+        "countPlural=other": "Move the {count} selected conversations to the trash?"
+      }
+    }
+  ],
+  "mail_select_whole_confirm_label": "Confirm",
   "mail_empty_trash": "Empty the trash",
   "mail_empty_junk": "Empty spam",
   "mail_empty_trash_confirm": "Permanently delete every mail in the trash? This cannot be undone.",
@@ -7914,7 +8038,6 @@
   "mail_attachment_download": "Download {name}",
   "mail_reply": "Reply",
   "mail_reply_all": "Reply all",
-  "mail_reply_all_short": "All",
   "mail_attachment_unnamed": "attachment",
   "mail_forward": "Forward",
   "mail_recipient_remove": "Remove {name}",
@@ -7933,6 +8056,8 @@
   "mail_compose_subject": "Subject",
   "mail_compose_body": "Message",
   "mail_compose_body_placeholder": "Write your message",
+  "mail_compose_quote_show": "Show the quoted message",
+  "mail_compose_quote_hide": "Hide the quoted message",
   "mail_compose_remove_attachment": "Remove {name}",
   "mail_compose_uploading": "Uploading…",
   "mail_compose_forwarded_parts": [
@@ -8015,6 +8140,9 @@
   "search_label": "Search all of Canari",
   "search_chips_label": "Search sections",
   "search_chip_all": "All",
+  "search_recent_title": "Recent searches",
+  "search_recent_clear_all": "Clear all",
+  "search_recent_remove": "Remove the search {query}",
   "search_section_people": "People",
   "search_section_discussions": "Conversations",
   "search_section_communities": "Communities",
@@ -8032,9 +8160,6 @@
   "search_source_device": "Searched on this device: nothing is sent.",
   "search_source_list": "List read once, filtered on this device: your words are not sent.",
   "search_source_server": "Searched by Canari's server.",
-  "search_source_device_short": "On this device",
-  "search_source_list_short": "Filtered here",
-  "search_source_server_short": "Canari server",
   "search_discussions_reading": "Reading this device's messages…",
   "search_discussions_all_read": "Every message on this device has been searched.",
   "chat_list_search_placeholder": "Search a conversation or a message…",

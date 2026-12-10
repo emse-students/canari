@@ -1,6 +1,8 @@
 ## Reading owed - chat photos leave at 1600 px, the HD switch keeps the large format, and a picture is always re-encoded
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

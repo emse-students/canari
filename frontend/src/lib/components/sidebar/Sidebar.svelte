@@ -43,9 +43,12 @@
     recentDirectPeers,
     resolveConversationListPresentation,
   } from '$lib/utils/chat/conversations';
+  import { openConversationInPlace } from '$lib/utils/chat/heldConversations';
   import { pullToRefresh } from '$lib/actions/pullToRefresh';
   import type { Conversation } from '$lib/types';
+  import Button from '$lib/components/ui/Button.svelte';
   import { channelUnreadCount, communityHasUnread } from '$lib/utils/unreadTotal';
+  import { hasUnreadDiscussions } from '$lib/utils/chat/discussionsRead';
   import { m } from '$lib/paraglide/messages';
   import { moveById } from '$lib/utils/chat/channelOrder';
   import { createChannelPressTracker } from '$lib/utils/chat/channelPressGesture';
@@ -180,6 +183,10 @@
      * the menu is not offered at all.
      */
     onMarkCommunityRead?: (workspaceId: string) => void;
+    /** "Tout marquer comme lu" over the Discussions list: local only, no receipt. Absent before the session. */
+    onMarkAllDiscussionsRead?: () => void;
+    /** The same over every community: one clear per community, no receipt. Absent before the session. */
+    onMarkAllCommunitiesRead?: () => void;
     /** Callback fired when a salon manager rearranges a community's salons (drag or keyboard). */
     onReorderChannels?: (workspaceSlug: string, newOrder: ChannelItem[]) => void;
     /** Callback fired when the user selects a direct or group conversation. */
@@ -246,6 +253,8 @@
     onDeleteWorkspace,
     onReorderCommunities,
     onMarkCommunityRead,
+    onMarkAllDiscussionsRead,
+    onMarkAllCommunitiesRead,
     onReorderChannels,
     onSelectConversation,
     onOpenSelfConversation,
@@ -292,7 +301,18 @@
    * wired on the first typed word so a sidebar that is never searched loads none of it.
    */
   const chatSearch = new ChatListSearch(async (onStoreChanged) =>
-    (await import('$lib/search/wiring')).wireDiscussionsSearch(onStoreChanged)
+    (await import('$lib/search/wiring')).wireDiscussionsSearch(
+      onStoreChanged,
+      // A person found by the search starts the direct conversation THROUGH THE "+" PANEL'S OWN PATH.
+      (peerId) => handleStartDirect(peerId),
+      // A conversation found by the search is selected as a tile tap selects it: this page is already
+      // the chat page, so a pending ask would wait for a landing that never comes.
+      (id, messageId) =>
+        openConversationInPlace(id, messageId, {
+          has: (key) => conversations.has(key),
+          select: (key) => onSelectConversation(key),
+        })
+    )
   );
   $effect(() => () => chatSearch.destroy());
 
@@ -553,6 +573,8 @@
       const outcome = await create();
       if (!outcome.ok) {
         newChatError = conversationRefusalMessage(outcome.reason);
+        // Started from the search, no panel is open to read it: say it where the reader is.
+        if (!showNewChatModal) showToast(newChatError, 'warning');
         return;
       }
       closeNewChatModal();
@@ -794,7 +816,10 @@
 
     <!-- Conversation List -->
     <div
-      class="mobile-nav-inset flex-1 overflow-y-auto p-2.5"
+      class="mobile-nav-inset flex-1 overflow-y-auto px-2.5 pb-2.5 {activeSidebarTab ===
+      'discussions'
+        ? 'pt-0'
+        : 'pt-2.5'}"
       use:pullToRefresh={{
         onRefresh: onRefresh ?? (() => Promise.resolve()),
         enabled: canRefresh ?? (() => false),
@@ -809,6 +834,19 @@
           }}
         />
       {:else if activeSidebarTab === 'discussions'}
+        {#if onMarkAllDiscussionsRead && hasUnreadDiscussions(conversations, currentUserId)}
+          <div class="flex px-1 pb-2" data-mark-all-read-row>
+            <Button
+              size="compact"
+              variant="ghost"
+              class="shrink-0 rounded-full"
+              onclick={onMarkAllDiscussionsRead}
+              data-mark-all-read
+            >
+              {m.chat_mark_all_read()}
+            </Button>
+          </div>
+        {/if}
         {#each filteredConversationEntries as { name, convo, resolved } (name)}
           {#if convo.conversationType === 'self'}
             <div class="relative" data-self-conversation-row>
@@ -884,6 +922,19 @@
           </div>
         {/if}
       {:else}
+        {#if onMarkAllCommunitiesRead && channelWorkspaces.some( (w) => communityHasUnread(w.channels, conversations) )}
+          <div class="flex px-3 pt-2" data-mark-all-read-row>
+            <Button
+              size="compact"
+              variant="ghost"
+              class="shrink-0 rounded-full"
+              onclick={onMarkAllCommunitiesRead}
+              data-mark-all-read
+            >
+              {m.chat_mark_all_read()}
+            </Button>
+          </div>
+        {/if}
         {@const currentWorkspace = channelWorkspaces.find(
           (w) => w.id === selectedCommunityWorkspaceId
         )}

@@ -7,7 +7,7 @@
    * jump when the keyboard rose.
    *
    * IT IS A FULL-SCREEN PLACE (`isFullScreenPlace`): the shell draws no header and no bar, so the
-   * keyboard opening changes nothing above the field, and the field's own header (sticky, safe-area
+   * keyboard opening changes nothing above the field, and the field's own header (pinned, safe-area
    * padded) is the only chrome. Back is the app's standard Back arrow (`data-back-link`): it walks
    * history when the reader came from the feed, which puts the feed back at its scroll position
    * (`scrollMemory`), and goes up to `/posts` on a cold open.
@@ -20,7 +20,7 @@
   import { Log } from '$lib/utils/Log';
   import { backLinkTaken } from '$lib/navigation/backToOrigin';
   import { currentUserId } from '$lib/stores/user';
-  import PageContainer from '$lib/components/layout/PageContainer.svelte';
+  import { PAGE_WIDTHS } from '$lib/components/layout/pageWidth';
   import UniversalSearch from '$lib/components/search/UniversalSearch.svelte';
   import PostCard from '$lib/components/posts/PostCard.svelte';
   import type { PostEntity } from '$lib/posts/api';
@@ -72,6 +72,9 @@
   </svelte:boundary>
 {/snippet}
 
-<PageContainer still class="bg-cn-bg min-h-full">
+<!-- A COLUMN AS TALL AS THE SCREEN, NOT A PAGE COLUMN: the shell's wrapper does not scroll on a
+     full-screen place, so the page owns its layout - the header pinned, the results the one scroller
+     (`UniversalSearch`). `PageContainer`'s `min-h-full` + padding grew past the wrapper and was clipped. -->
+<div class="mx-auto h-full w-full {PAGE_WIDTHS.reading}" data-search-page>
   <UniversalSearch {initialQuery} onClose={leave} leading={backArrow} post={resultPost} />
-</PageContainer>
+</div>
