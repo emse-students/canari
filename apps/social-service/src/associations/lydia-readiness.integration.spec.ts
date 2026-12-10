@@ -556,7 +556,8 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
         `UPDATE associations SET "lydiaOnboardingComplete" = $2, "lydiaReadinessCause" = $3,
                 "lydiaReadinessAt" = NULL, "lydiaEnrolmentStartedAt" = NULL,
                 "lydiaResponsableStartedAt" = NULL, "lydiaCashierClaimToken" = NULL,
-                "lydiaEnrolmentVendorToken" = NULL
+                "lydiaEnrolmentVendorToken" = NULL, "lydiaReadinessDetail" = NULL,
+                "lydiaClearedRefusal" = NULL
           WHERE id = $1`,
         [HOLDER, ready, cause]
       );
@@ -623,17 +624,24 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
             id: `race-${round}`,
           }),
         ]);
-        // Either order is consistent (owner, 2026-12-10: a VALIDATED clears a refusal, the next
-        // refusal reverts it again): ready WITH the products released, or not ready WITH none on sale.
+        // Both writers take the holder's row FOR UPDATE, so the race is one of two SERIAL orders and
+        // never a mix (owner, 2026-12-10: a VALIDATED clears a refusal, the next refusal reverts it):
+        // - VALIDATED then revert: not ready, request-refused, both products withheld again;
+        // - revert then VALIDATED: ready, webhook-validated, both products on sale.
         const state = await stateOf(HOLDER);
-        const ready = state.ready;
-        expect(state).toEqual(
-          ready
-            ? { ready: true, cause: 'webhook-validated' }
-            : { ready: false, cause: 'request-refused' }
-        );
-        expect((await flags(withheld.id)).isActive).toBe(ready);
-        expect((await flags(onSale.id)).isActive).toBe(ready);
+        const serial = [
+          { state: { ready: true, cause: 'webhook-validated' }, isActive: true },
+          { state: { ready: false, cause: 'request-refused' }, isActive: false },
+        ].find((outcome) => outcome.state.ready === state.ready);
+        expect(serial).toBeDefined();
+        expect(state).toEqual(serial!.state);
+        // Nothing withheld is on sale while not ready, and nothing is withheld while ready.
+        for (const item of [withheld, onSale]) {
+          expect(await flags(item.id)).toEqual({
+            isActive: serial!.isActive,
+            activationWithheld: !serial!.isActive,
+          });
+        }
       }
       // RACY COUNTS: each round races a revert against a VALIDATED, so how many revert, and how many
       // VALIDATED then clear that refusal, is the race's to decide: 0 to 10 of each over the rounds.
@@ -643,7 +651,11 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
       );
       takeEvery(
         'warn',
-        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED CLEARED Lydia's own request-refused \(webhook\); before: was marked by request-refused at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; the next request Lydia refuses reverts it; managers told next$/
+        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED CLEARED Lydia's own request-refused \(webhook\); before: was marked by request-refused at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; the next request Lydia refuses reverts it; managers not told \(a clear of a Lydia refusal is silent\)$/
+      );
+      takeEvery(
+        'warn',
+        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: the clear of a Lydia refusal tells the managers nobody \(a notice cycle is bounded by durable state\)$/
       );
     });
 
