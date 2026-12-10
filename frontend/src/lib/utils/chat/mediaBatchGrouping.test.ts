@@ -9,6 +9,7 @@ import {
   sliceAlignedToBatchRuns,
   stackCount,
   stackSheets,
+  stackFanPadding,
   stackReactions,
   stackInFlight,
   stackViewerItems,
@@ -289,17 +290,35 @@ describe('deleteStackMembers', () => {
 });
 
 describe('stackSheets', () => {
-  it('is min(count - 1, 3) sheets, deepest first, and 0 for a lone media', () => {
+  it('is min(count, 4) - 1 cards behind the front one, deepest first, and 0 for a lone media', () => {
     expect(stackSheets(1)).toEqual([]);
     expect(stackSheets(2).map((s) => s.depth)).toEqual([1]);
     expect(stackSheets(9).map((s) => s.depth)).toEqual([3, 2, 1]);
   });
 
-  it('is deterministic: the same call gives the same angles', () => {
+  it('fills [-14, +14] uniformly, the front photo at +14 (exact angles for 2, 3, 4)', () => {
+    expect(stackSheets(2).map((s) => s.angle)).toEqual([-14]);
+    expect(stackSheets(3).map((s) => s.angle)).toEqual([-14, 0]);
+    expect(stackSheets(4).map((s) => s.angle)).toEqual([-14, -4.667, 4.667]);
+    expect(stackSheets(7).map((s) => s.angle)).toEqual([-14, -4.667, 4.667]);
+  });
+
+  it('writes each angle as a multiple of the spread variable, and is deterministic', () => {
     expect(stackSheets(4)).toEqual(stackSheets(4));
     expect(stackSheets(3).map((s) => s.transform)).toEqual([
-      'rotate(-6deg) scale(0.92)',
-      'rotate(4deg) scale(0.92)',
+      'rotate(calc(-14deg * var(--s, 1)))',
+      'rotate(calc(0deg * var(--s, 1)))',
     ]);
+  });
+});
+
+describe('stackFanPadding', () => {
+  it('is empty for a lone media', () => {
+    expect(stackFanPadding(192, 224, 1)).toEqual({ x: 0, top: 0, bottom: 0 });
+  });
+
+  it('contains a card turned 14 degrees about its bottom centre, and grows with its height', () => {
+    expect(stackFanPadding(192, 224, 3)).toEqual({ x: 52, top: 17, bottom: 24 });
+    expect(stackFanPadding(192, 144, 2).x).toBeLessThan(stackFanPadding(192, 224, 2).x);
   });
 });

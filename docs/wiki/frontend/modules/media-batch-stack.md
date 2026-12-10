@@ -24,8 +24,33 @@ feature.
   (`utils/chat/mediaBatchGrouping.ts`) merges consecutive rows with the same sender and the same id.
   A date or hour separator, another member's message or a row that cannot be stacked ends the run.
 - `ChatMessageGroups` draws the lead (the first message) with the stack; the other members are not
-  rows. The sheets and the pill are in `MessageMediaRenderer`; a tap opens `ConversationMediaViewer`
+  rows. The photo fan and the pill are in `MessageMediaRenderer`; a tap opens `ConversationMediaViewer`
   on the send's own items (not the conversation gallery).
+
+## The photo fan (a stack with no caption)
+
+Owner, 2026-12-10 (validated on a mockup; replaces the three flat sheets of 1.10.0). A stack WITHOUT
+a caption is drawn as a uniform fan, by `stackSheets` / `stackFanPadding` (`mediaBatchGrouping.ts`)
+and `MessageMediaRenderer`. A stack WITH a caption (`bleed`) keeps its own path, untouched here.
+
+- **Angles:** one constant, `STACK_FAN_MAX_ANGLE` = 14 degrees. With n = min(count, 4) cards, card j
+  sits at -14 + j * 28 / (n - 1): n=2 gives -14, +14; n=3 gives -14, 0, +14; n=4 gives -14, -4.667,
+  +4.667, +14. Photo 1 is the front card at +14, the others behind it in order; only the front card
+  is the real picture, the cards behind are decoration. The pill (the count of the send) stays on
+  the front card.
+- **Pivot:** every card turns about its bottom centre (`transform-origin: 50% 100%`), no scale-down.
+  The card is 192 px wide (`w-48`) and at most 224 px tall (`max-h-56`), so a fan fits a 351 px
+  phone bubble.
+- **Spread:** each transform is `rotate(calc(<a>deg * var(--s, 1)))`. On desktop hover the wrapper's
+  CSS sets `--s: 1.7`; on touch the wrapper sets it while a finger is DOWN (pointerdown to
+  pointerup/cancel/leave, mouse excluded). A `.25s` transition animates it; under
+  `prefers-reduced-motion` there is no transition and no spread. A tap still opens the viewer.
+- **Hit area:** the wrapper (padding included, plus a transparent extension) is what is hovered, and
+  the back cards take no pointer events, so the spread fan cannot flicker its own hover off.
+- **Layout box:** `stackFanPadding(width, height, count)` is the room the cards turned by 14 degrees
+  need around the front card, computed from the declared shape, so at rest nothing is clipped and
+  the bubble does not move when the fan appears. The wrapper and the media wrapper above it have no
+  `overflow-hidden` for a fan, because the SPREAD (23.8 degrees) overflows the box transiently.
 
 ## Edge cases and what was chosen
 

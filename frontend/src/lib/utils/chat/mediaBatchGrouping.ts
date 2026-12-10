@@ -162,34 +162,79 @@ export function stackCount(stack: MediaBatchStack): number {
   return Math.max(stack.members.length, stack.members[0]?.media.batchCount ?? 0);
 }
 
-/** Angle in degrees of the sheet `depth` places behind the front media: fixed, so a redraw never moves a corner. */
-const STACK_SHEET_ANGLES = [4, -6, 9] as const;
+/** The fan's half-opening in degrees: the cards fill [-M, +M] uniformly, the front photo at +M. */
+export const STACK_FAN_MAX_ANGLE = 14;
 
-/** A back sheet is a little smaller than the front media so its turned corners stay inside the pile's padding. */
-const STACK_SHEET_SCALE = 0.92;
+/** How far the fan opens on hover or while pressed: the angle multiplier the CSS variable `--s` takes. */
+export const STACK_FAN_SPREAD = 1.7;
 
-/** One decorative sheet behind the front media of a stack. */
+/** The most cards the fan draws: the front photo and up to three behind it. The pill says the rest. */
+export const STACK_FAN_MAX_CARDS = 4;
+
+/** The width of one card of the fan, in px (`w-48`): narrow enough for the fan to fit a phone bubble. */
+export const STACK_CARD_WIDTH = 192;
+
+/** The tallest a card of the fan may be, in px (`max-h-56`): a tall photo is cropped, the fan stays bounded. */
+export const STACK_CARD_MAX_HEIGHT = 224;
+
+/** One decorative card behind the front media of a stack. */
 export interface StackSheet {
-  /** 1 = just behind the front media; the deepest sheet has the highest depth. */
+  /** 1 = just behind the front media; the deepest card has the highest depth. */
   depth: number;
-  /** The CSS transform, identical on every draw and every platform. */
+  /** Its angle at rest, in degrees (the spread multiplies it). */
+  angle: number;
+  /** The CSS transform: the angle scaled by the `--s` variable, identical on every draw and platform. */
   transform: string;
 }
 
+/** The CSS transform of a card at `angle` degrees at rest; `--s` is 1 at rest and the spread when open. */
+export function stackFanTransform(angle: number): string {
+  return `rotate(calc(${angle}deg * var(--s, 1)))`;
+}
+
+/** The cards drawn for a stack of `count` media: the front one and up to three behind it. */
+function stackCardCount(count: number): number {
+  return Math.max(1, Math.min(Math.floor(count), STACK_FAN_MAX_CARDS));
+}
+
 /**
- * The sheets to draw behind a stack of `count` media: min(count - 1, 3), DEEPEST FIRST so the DOM
- * order is the paint order. Pure and deterministic (no random): the owner asked for a calm pile.
+ * The cards to draw behind the front media of a stack of `count` media, DEEPEST FIRST so the DOM
+ * order is the paint order. With n = min(count, 4) cards, card j (0 = leftmost) sits at
+ * -M + j * 2M / (n - 1); photo 1 is the front card at +M, the others behind it in order. Pure and
+ * deterministic (no random), so a redraw never moves a corner.
  */
 export function stackSheets(count: number): StackSheet[] {
-  const back = Math.max(0, Math.min(count - 1, STACK_SHEET_ANGLES.length));
+  const n = stackCardCount(count);
+  if (n < 2) return [];
+  const step = (2 * STACK_FAN_MAX_ANGLE) / (n - 1);
   const sheets: StackSheet[] = [];
-  for (let depth = back; depth >= 1; depth--) {
-    sheets.push({
-      depth,
-      transform: `rotate(${STACK_SHEET_ANGLES[depth - 1]}deg) scale(${STACK_SHEET_SCALE})`,
-    });
+  for (let depth = n - 1; depth >= 1; depth--) {
+    const angle = Math.round((STACK_FAN_MAX_ANGLE - depth * step) * 1000) / 1000;
+    sheets.push({ depth, angle, transform: stackFanTransform(angle) });
   }
   return sheets;
+}
+
+/**
+ * The room, in px, the fan needs around a card of `width` x `height` so the cards turned about their
+ * bottom centre stay inside the wrapper's box at rest: nothing clipped, no overlap with the
+ * neighbouring rows. Cards are widest at the max angle, so that one sets the box.
+ */
+export function stackFanPadding(
+  width: number,
+  height: number,
+  count: number
+): { x: number; top: number; bottom: number } {
+  if (stackCardCount(count) < 2) return { x: 0, top: 0, bottom: 0 };
+  const a = (STACK_FAN_MAX_ANGLE * Math.PI) / 180;
+  const half = width / 2;
+  const reachX = half * Math.cos(a) + height * Math.sin(a);
+  const reachUp = height * Math.cos(a) + half * Math.sin(a);
+  return {
+    x: Math.max(0, Math.ceil(reachX - half)),
+    top: Math.max(0, Math.ceil(reachUp - height)),
+    bottom: Math.ceil(half * Math.sin(a)),
+  };
 }
 
 /**
