@@ -97,7 +97,7 @@ describe('the worker side of the mls op', () => {
     expect(await runner.run({ member: 'exportSecret', args: [] })).toEqual({
       ok: false,
       refusal: 'failed',
-      detail: 'bad',
+      detail: 'SessionExpiredError: bad',
       errorName: 'SessionExpiredError',
     });
   });

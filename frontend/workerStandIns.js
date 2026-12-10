@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 /** @param {string} p */
-const posix = (p) => p.split(path.sep).join('/');
+const posix = (p) => p.replaceAll(String.fromCharCode(92), '/');
 
 /**
  * The modules a WORKER bundle links in place of a page module it cannot load, as `[page module,

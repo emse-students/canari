@@ -120,7 +120,7 @@ export function createMlsHostServiceRunner(deps: MlsHostServiceRunnerDeps): MlsH
         return {
           ok: false,
           refusal: 'failed',
-          detail: error instanceof Error ? error.message : String(error),
+          detail: String(error),
           errorName: error instanceof Error ? error.name : undefined,
         };
       }
