@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -38,3 +40,9 @@ sound and a rotated one play upright with their sound.
 
 
 **2026-12-03, `1.8.5-alpha.6` (iPhone 12): the metadata half PASSES on the iPhone** ([sitting](../device-verification.md#the-iphone-readings-of-2026-12-03-185-alpha3-after-a-night-then-testflight-185-alpha6-the-overnight-send-the-video-metadata-the-admin-dot-a-push)). A 10 s portrait library video sent into a DM shows the chip `video.mp4` and arrives as a 720x1280 H.264 + AAC blob of 1.9 MB with zeroed dates, neutral `Mediabunny` handlers and no `udta`, `meta`, `uuid`, `keys` or `ilst` box. The source clip's own tags were not inspected. **Owed**: the post path and a clip with a rotation tag proven against its source.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On the Mi 9T, film a clip with location ON (with sound, and a rotated portrait one) and send it as a post; download the published file and run `exiftool -a -G1 -ee` on it. PASS: no GPS, Make, Model or non-zero CreateDate, no camera track name, 720p on the short side, `.mp4` keeping the picked name stem.
+2. Play the clip with sound and the rotated one on the reader's side. PASS: both play upright with their sound.
+3. On the iPhone 12 repeat for the post path and a clip with a rotation tag; compare against the source clip's own tags. PASS: same criteria.

@@ -1,6 +1,8 @@
 ## P2 - One 1:1 per person: the one locked-out pair, the unseated-creator rows and the duplicates
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

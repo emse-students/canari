@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -62,3 +64,10 @@ _Moved 2026-11-18 - owner, 2026-11-18: read after the `1.7.0` stable ([owner-dec
 1. **Gone the next day:** `beta`'s row is LEFT in place (18 November). After Paris midnight, on the Mi as `alpha` and the iPhone as `gamma` (both follow `beta`): no ring on `beta`'s photo in the feed post header, the chat list tile, a conversation's message avatar and the profile, and no "C'est son anniversaire aujourd'hui" on the profile; the social-service log for the reader reads `today for ...: 0 celebrant(s) on 2026-11-19` (or no `beta` in it).
 2. **The Mi's settings lock:** `alpha`'s Profile > Anniversaire shows Jour and Mois greyed, "Vous pourrez changer la date à partir du 18 décembre 2026" (`dateSetAt` 2026-11-18 + 30 days; the exact day is the server's `changeOpensOn`), Enregistrer disabled, "Retirer mon anniversaire" available.
 3. **Undo:** "Retirer mon anniversaire" for `alpha` (the Mi) and for `beta` (W2); `gamma` unfollows `beta` (its follow was pending before 2026-11-18, accepted in S6). All three are in `WRITTEN-IDS.txt`.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev, stage a bench account (for example `beta`) with a birthday set through its profile the evening before (visibility `followers`, followed by the Mi's and the iPhone's accounts); the Mi's account saves its own date the same evening.
+2. The next Paris day, on the Mi 9T and the iPhone 12. PASS: no ring on the celebrant's photo in the feed, the chat list, a conversation and the profile, and no 'C'est son anniversaire aujourd'hui' on the profile.
+3. On the Mi, open the Mi's account Profile > Anniversaire. PASS: Jour and Mois greyed with 'Vous pourrez changer la date a partir du <day>' (the server's `changeOpensOn`), Enregistrer disabled, 'Retirer mon anniversaire' available.
+4. Undo: 'Retirer mon anniversaire' for each staged account and unfollow as needed.

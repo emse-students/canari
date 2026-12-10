@@ -135,7 +135,7 @@ reversible, written here). The review's finding is in brackets.
 le savoir via son mail), on peut afficher son image de profil, comme pour un message."* Built in the
 inbox rows and the conversation (`MailSenderAvatar`), and on the WEB new-mail banner; taken under the
 absence rule (the recommended option, reversible: a column, a route and a component), planned for
-`1.8.5` ([reading](backlog.d/reading-owed-mail-sender-avatar.md)).
+`1.8.5` (reading).
 
 **Which address is a member's.** Only a VERIFIED one: the school address MiConnect's `school_mail`
 claim carries (CAS-created accounts, `etu.emse.fr` / `emse.fr`, D1). Never an address a member typed,
@@ -256,7 +256,7 @@ months. So a rotated or lost `SCHOOL_MAIL_DIGEST_KEY` is a near-permanent loss o
 stored digest stops matching and is rewritten only when its account next signs in from scratch. Do
 not rotate it without a reason that outweighs that ([MIGRATION](../../infrastructure/MIGRATION.md)).
 How many accounts hold a digest against how many hold a class is the reading's measurement
-([reading](backlog.d/reading-owed-mail-sender-avatar.md)).
+(reading).
 
 ## D14 - a non-member's Gravatar, through Canari's server (owner, 2026-11-30)
 
@@ -264,7 +264,7 @@ How many accounts hold a digest against how many hold a class is the reading's m
 imaginer faire ton compromis comme on fait Klipy non ?"* The compromise it answers: a sender who has
 no Canari account gets their Gravatar, fetched BY THE CANARI SERVER and never by the phone, cached
 with its negative answers, ON by default. Planned for `1.8.5`, stacked on D13
-([reading](backlog.d/reading-owed-mail-sender-gravatar.md)).
+(reading).
 
 **2026-12-05 - no school address's hash goes to Gravatar** (lead, review of #4323, reversible;
 charter principle 1, *your messages are yours*): an `etu.emse.fr` / `emse.fr` sender never gets a
@@ -473,7 +473,7 @@ Read on the Mi 9T, `1.9.0-alpha.6`: cold start with the network off showed four 
 
 Owner, web, reload on `/mail`: the mail took ~1.5 s to show anything and "it feels like being signed out". **Measured from the console export.** Device key held at +0.0 s; the mail-tls WASM load ~0.6 s, the relay ~0.3 s, the TLS handshake 0.1 s, `AuthRequest` 0.45 s, `GetInfoRequest` 0.06 s; only THEN was the device copy (folder tree, last list) drawn. **Two causes.** (1) The copy was drawn only once the session was `ready`, though it is sealed under the device key and needs no network. (2) Between the tab being shown and the key arriving the session reads `needs_password` / `device_locked`, which `resumeOwed` did not cover, so the sign-in form was drawn (the "disconnected" look).
 
-**The fix, all event-driven.** `MailClient.warmUp` draws the copy IN PARALLEL with the resume (`drawCopyWhileResuming` -> `MailStore.showDeviceCopy(mailbox, resuming = true)`) as soon as the key is held and a password is remembered (the copy is read for the remembered mailbox of THIS Canari account only; no key, nothing remembered, no copy: nothing drawn). While `MailStore.resuming` the screen shows a small "Actualisation..." line, never the offline banner (`copyBanner`); the session turning ready replaces the copy (`onReady`). A resume that ends without a mailbox (password refused, a non-network failure) withdraws the copy (`dropDeviceCopy`); a network failure keeps it and turns the line into the offline banner. `MailSession.resumeOwed` also holds for `needs_password` with `device_locked` while a password is remembered, so the screen draws the spinner panel (`MailStatePanel spin`), never the sign-in form, until the key arrives; a first open with no copy shows that spinner. `buildClient` starts `loadMailTlsEngine()` when a password is remembered, before the eligibility is read, so the ~0.6 s WASM fetch overlaps the rest of the boot (the relay itself is still opened by the first request). One `[MAIL] timing:` line at the folder tree gives the copy-drawn and session-ready milliseconds. Guarded by `mailClient.copyFirst.svelte.test.ts`. Reading owed: [reading-owed-mail-opens-from-the-device-copy](backlog.d/reading-owed-mail-opens-from-the-device-copy.md).
+**The fix, all event-driven.** `MailClient.warmUp` draws the copy IN PARALLEL with the resume (`drawCopyWhileResuming` -> `MailStore.showDeviceCopy(mailbox, resuming = true)`) as soon as the key is held and a password is remembered (the copy is read for the remembered mailbox of THIS Canari account only; no key, nothing remembered, no copy: nothing drawn). While `MailStore.resuming` the screen shows a small "Actualisation..." line, never the offline banner (`copyBanner`); the session turning ready replaces the copy (`onReady`). A resume that ends without a mailbox (password refused, a non-network failure) withdraws the copy (`dropDeviceCopy`); a network failure keeps it and turns the line into the offline banner. `MailSession.resumeOwed` also holds for `needs_password` with `device_locked` while a password is remembered, so the screen draws the spinner panel (`MailStatePanel spin`), never the sign-in form, until the key arrives; a first open with no copy shows that spinner. `buildClient` starts `loadMailTlsEngine()` when a password is remembered, before the eligibility is read, so the ~0.6 s WASM fetch overlaps the rest of the boot (the relay itself is still opened by the first request). One `[MAIL] timing:` line at the folder tree gives the copy-drawn and session-ready milliseconds. Guarded by `mailClient.copyFirst.svelte.test.ts`. Reading owed: reading-owed-mail-opens-from-the-device-copy.
 
 ## A transport failure is not an expired session (2026-12-07)
 
