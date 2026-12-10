@@ -8,6 +8,7 @@ import {
   deleteStackMembers,
   sliceAlignedToBatchRuns,
   stackCount,
+  stackSheets,
   stackReactions,
   stackInFlight,
   stackViewerItems,
@@ -284,5 +285,21 @@ describe('deleteStackMembers', () => {
       `end ${c.id}`,
     ]);
     expect(tried).toEqual([a.id, b.id, c.id]);
+  });
+});
+
+describe('stackSheets', () => {
+  it('is min(count - 1, 3) sheets, deepest first, and 0 for a lone media', () => {
+    expect(stackSheets(1)).toEqual([]);
+    expect(stackSheets(2).map((s) => s.depth)).toEqual([1]);
+    expect(stackSheets(9).map((s) => s.depth)).toEqual([3, 2, 1]);
+  });
+
+  it('is deterministic: the same call gives the same angles', () => {
+    expect(stackSheets(4)).toEqual(stackSheets(4));
+    expect(stackSheets(3).map((s) => s.transform)).toEqual([
+      'rotate(-6deg) scale(0.92)',
+      'rotate(4deg) scale(0.92)',
+    ]);
   });
 });
