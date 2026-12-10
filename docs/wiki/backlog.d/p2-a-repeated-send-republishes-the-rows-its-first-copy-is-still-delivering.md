@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -31,3 +33,9 @@ named-frame repeat this entry first blamed) is established from the code.
 publishes nothing. On a device enrolled after that stable, no `[QUEUE] ... arrived twice - THE SERVER
 PUBLISHED THE SAME ROW TWICE` line for a Welcome. A `DELIVERY_ALREADY_RAN` count is enough: read-only
 `docker logs ... | grep -c DELIVERY_ALREADY_RAN`.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On production, read-only, count `docker logs <chat-delivery> | grep -c DELIVERY_ALREADY_RAN` over the retained window (migration 058 must be in the running stable).
+2. PASS: a nonzero count (the re-send path is real and published nothing) and no `[QUEUE] ... arrived twice - THE SERVER PUBLISHED THE SAME ROW TWICE` line for a Welcome on a device enrolled after that stable.
+3. If the count is zero, record that and enroll a fresh web seat on dev, re-sending a Welcome, and read the same two lines there.

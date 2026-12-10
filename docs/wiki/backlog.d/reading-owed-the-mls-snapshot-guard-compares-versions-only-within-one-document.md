@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -11,3 +13,10 @@ _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 **The reading that closes it:** on the web, against dev on the build that carries it, TAB-4 (two tabs of one account, a send from each, a reload of each, then a hand-over: close the leader). Zero `collides` lines, zero `REFUSED as stale` lines in either console, and after the hand-over the new leader's first checkpoint is `written` (no refusal) and every message reads in both tabs after a reload of each. Plus one login whose saved state does not open (a rotation): no `REFUSED as stale` line, and the next login opens the fresh state.
 
 **2026-12-07, `1.9.0-alpha.7` on dev, the TAB-4 half PASSES** ([sitting](../device-verification.md#the-web-readings-of-2026-12-07-190-alpha7-the-chain-lesson-under-the-gesture-chooser-tab-4-on-one-account)): two tabs of one account on W2, a send from each, a reload of each, the leader closed; 0 `collides`, 0 `REFUSED as stale`, the new leader's first checkpoint persisted, every marker reads after a reload. **What is left**: the rotation, one login whose saved state does not open, with no `REFUSED as stale` line and the next login opening the fresh state.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On the web against dev, on the current alpha, sign in with a bench account whose saved MLS state will not open (a rotation: for example the account's local state cleared while the server copy remains), with the console open.
+2. Complete the login. PASS: no `REFUSED as stale` line in the console and the account opens on a usable state.
+3. Sign out and sign in again. PASS: the next login opens the fresh state (no rotation, no `REFUSED as stale`), and a message sent then reads after a reload.
+4. If the bench cannot produce a state that fails to open, record that in the entry with the date and the build; the TAB-4 half already passed (2026-12-07).

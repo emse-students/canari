@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -138,3 +140,10 @@ loudness comparison itself not taken; row 2 partial; rows 6 and 7 not taken that
 the iPhone on 2026-11-23). **Still owed:** row 3's sound on both phones.
 
 **2026-11-30, `1.8.4-alpha.6` ([Mi 9T sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): rows 1 and 2 PASS again, nothing new owed on the Mi 9T.** A 6.8 s and a 5.8 s note held in a dev DM: `capture as recording (call phase none)`, `the microphone reports one channel: recorded as granted`, `capture: echo=false noise=false agc=false rate=48000 size=16 ch=1 rec=as-granted device=unlabelled mime=audio/mp4 bps=128000`; `dumpsys audio` while holding: `Requested mode = MODE_NORMAL`, `Actual mode = MODE_NORMAL`; both notes sent (`encryptAndUpload: audio/mp4;codecs=opus`). Still owed: the iPhone's loudspeaker by ear (row 2).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Mi 9T, built-in microphone: play a speech sample from the workstation speaker next to the phone while holding the microphone in a dev DM for about 10 s; fetch the decrypted file from the peer web seat. PASS: `ffprobe` channels=1, no clipped sample (`astats`), spectral cutoff at or above 12 kHz (spectrogram).
+2. Same on the iPhone 12 through the lock gesture (WDA). PASS: `ffprobe` channels=1 and the same spectral and clipping criteria; the loudness target is decided (owner, 2026-11-22 decisions, item 6), so no loudness criterion remains.
+3. iPhone row 2: after a note, the voice note played right after recording comes out of the loudspeaker; read it from the syslog (`pymobiledevice3 syslog live`, the audio route line) when the ear cannot be used.
+4. Bluetooth headset (HFP): only if the bench owns one; its line reads `device=bluetooth`. Otherwise record that it was not takeable.

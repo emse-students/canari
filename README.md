@@ -3,7 +3,7 @@
 
 # Canari
 
-**End-to-end encrypted messaging & campus life platform for École des Mines de Saint-Étienne**
+**The end-to-end encrypted social network for École des Mines de Saint-Étienne student life**
 
 *Canari permet à chacun de retrouver toute sa vie étudiante au même endroit, sans être ni pisté, ni manipulé.*
 Our principles, in French, in order of importance: [Nos principes](docs/principes.md).
@@ -23,7 +23,9 @@ Our principles, in French, in order of importance: [Nos principes](docs/principe
 
 ## Overview
 
-Canari is the messaging and campus life platform for École des Mines de Saint-Étienne.
+Canari is the social network for École des Mines de Saint-Étienne student life: news feed,
+communities, associations, events, media and messaging in one place. Messaging is one piece of it,
+not the whole.
 Direct messages and group conversations are **end-to-end encrypted** with the
 [MLS protocol](docs/wiki/protocols/mls-protocol.md) (RFC 9420). Community messages are end-to-end
 encrypted too, by a different design: each sender seals its messages with a key derived from its own

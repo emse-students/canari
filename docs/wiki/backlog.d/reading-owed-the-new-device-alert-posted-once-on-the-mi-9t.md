@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -29,3 +31,10 @@ until the first open writes the pre-claim marker. Closes with that reading.
 **2026-11-14: the block that read #3550 (the revoked device's alert, deferred check at registration) left this entry** - #3550 is not in `v1.6.12`, and a reading of unshipped code is deleted (owner); it is refiled when #3550 ships in a pre-release. The 2026-11-14 defect reading (alert kept after a forced restart, a SPA navigation and a reload) stays the baseline ([mls-protocol](../protocols/mls-protocol.md)).
 
 **Mi 9T, 2026-11-16 (`1.7.0-alpha.2`, dev): the first half READ.** App dead (no process); `newdevice.mjs` added a device to the account from the web: `CanariFCM: decryptProto: 1 new device(s) on this account - local notification`, the shade row "Nouvel appareil / Un nouvel appareil a ete ajoute a votre compte...", ONE posting line in the whole window, no `[DEVICE_NOTICE] marker ... not written`, and opening the app raised no second one. **Left: the heal commit naming an OLD device right after an update and before the app's first open** (it needs an update to stage, on a pre-release after `alpha.2`).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Mi 9T on a pre-release newer than the one running: stage the update on the phone but do not open the app after installing.
+2. Before the first open, push a heal commit naming an OLD device of the bench account (`newdevice.mjs` or the web seat).
+3. PASS: no "new device" notification appears, the service log reads `new-device key(s) held - the app has not pre-claimed this account`, and after the first open the pre-claim marker is written and still no alert.
+4. Control: adding a genuinely NEW device afterwards posts the alert once, with no `[DEVICE_NOTICE] marker ... not written` line.

@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -31,3 +33,9 @@ Delete this entry once read.
 **2026-11-30, `1.8.4-alpha.6`, iPhone 12, light, a DM (the bench account replying to the peer's captioned photo, with a photo from the in-app camera): the light pass and the cold start PASS.** The reply photo has no yellow edge, the quote (header "You replied to ..." and the thumbnail with the caption) is attached above it with a seam that reads as one shape, and after the app was TERMINATED and relaunched the header and the thumbnail were still there on that same reply. **Still owed:** the dark pass, the peer's copy carrying the quote, the video quote, the CanaReel/file/voice-note text quotes, and the Mi 9T.
 
 **2026-11-30, `1.8.4-alpha.6` (Mi 9T, [sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): light AND dark PASS, the cold start is still not read.** A camera photo sent as a reply to a photo (and a text reply to a captioned photo, and one to a text): no yellow edge around the media-only reply, the quote attached above it with "Vous avez repondu a votre message", its thumbnail drawn small and semi-transparent on the quote bubble, light and dark; a quote of a captioned photo shows the thumbnail beside the caption, light and dark. **The cold start (kill and relaunch with the NEW reply photo, then look at the header and thumbnail) is not taken: the lane may not kill the app, and the system killed it by itself at 16:05 (see the sitting), leaving it on a system picker.** Owed: the cold start on a phone (the reply photo of this sitting is in the Mi 9T's DM with the Zeta test account), and the iPhone's dark pass.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Mi 9T, a DM with a test account: send a camera photo as a reply to a photo, then kill the app (`adb shell am crash fr.emse.canari` if `force-stop` is refused by the lane's rules, else swipe from Recents) and relaunch. PASS: the quote header and thumbnail are still there, light and dark, and the peer's copy (web seat) carries the quote too.
+2. iPhone 12 (WDA), dark theme: a photo reply has no yellow edge and its quote is attached above it. PASS: the seam reads as one shape.
+3. Reply to a video: the quote draws its blurred placeholder or the label, never a first frame. Reply to a CanaReel, a file and a voice note: the quote stays a text quote. PASS when all hold.

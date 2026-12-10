@@ -64,6 +64,12 @@ afterEach(() => {
 });
 
 describe('indexableText', () => {
+  it('drops a notice stored as plain text under the system sender', () => {
+    const notice = { ...row('g', '1', 'Alice a ajouté un appareil', 1), senderId: 'system' };
+    expect(indexableText(notice)).toBeNull();
+    expect(indexableText({ ...notice, senderId: 'SYSTEM' })).toBeNull();
+  });
+
   it('keeps what a reader wrote and drops what the app drew', () => {
     expect(indexableText(row('g', '1', text('Le gala'), 1))).toBe('Le gala');
     expect(indexableText({ ...row('g', '1', text('Le gala'), 1), isDeleted: true })).toBeNull();
