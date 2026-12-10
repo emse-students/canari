@@ -30,6 +30,17 @@ import { snippetAround } from './snippet';
 import type { LocalMessageIndex } from './localMessageIndex';
 import type { SearchHit, SearchProvider } from './types';
 
+/** One directory row as a result row: avatar, name, promo line (the people row of every search). */
+function personHit(u: DirectorySearchResult['users'][number]): SearchHit {
+  return {
+    key: u.id,
+    title: u.displayName?.trim() || getUserDisplayNameSync(u.id, m.user_unknown_label()),
+    subtitle: directoryUserFacts(u).join(' · ') || undefined,
+    href: `/profile/${encodeURIComponent(u.id)}`,
+    avatarUserId: u.id,
+  };
+}
+
 /** Personnes: the directory's own query, ranked by the server (`userSearch.ts`, trigram). */
 export function peopleProvider(deps: {
   searchDirectory: (p: { q: string; limit: number }) => Promise<DirectorySearchResult>;
@@ -39,16 +50,44 @@ export function peopleProvider(deps: {
     source: 'server',
     async search({ query, limit }) {
       const res = await deps.searchDirectory({ q: query.trim(), limit });
-      return {
-        total: res.total,
-        hits: res.users.map((u) => ({
-          key: u.id,
-          title: u.displayName?.trim() || getUserDisplayNameSync(u.id, m.user_unknown_label()),
-          subtitle: directoryUserFacts(u).join(' · ') || undefined,
-          href: `/profile/${encodeURIComponent(u.id)}`,
-          avatarUserId: u.id,
-        })),
-      };
+      return { total: res.total, hits: res.users.map(personHit) };
+    },
+  };
+}
+
+/**
+ * THE PEOPLE OF THE CHAT LIST'S SEARCH (owner, 2026-12-09): the same directory query as
+ * {@link peopleProvider}, minus the reader, the people who already have a direct conversation (the
+ * Discussions rows above show those) and the accounts the reader blocked. A row does not open a
+ * profile: it starts the direct conversation through `start`, the "+" panel's own path.
+ */
+export function discussionPeopleProvider(deps: {
+  searchDirectory: (p: { q: string; limit: number }) => Promise<DirectorySearchResult>;
+  /** Everyone who already has a direct conversation with the reader. */
+  directPeers: () => Promise<string[]>;
+  /** The accounts the reader blocked. */
+  blocked: () => Promise<string[]>;
+  selfId: () => string;
+  start: (peerId: string) => void;
+}): SearchProvider {
+  return {
+    section: 'people',
+    source: 'server',
+    async search({ query, limit }) {
+      console.debug('[SEARCH] chat-list people: asking the directory');
+      const [res, peers, blocked] = await Promise.all([
+        deps.searchDirectory({ q: query.trim(), limit: limit + 10 }),
+        deps.directPeers(),
+        deps.blocked(),
+      ]);
+      const hidden = new Set(
+        [deps.selfId(), ...peers, ...blocked].map((id) => id.trim().toLowerCase())
+      );
+      const hits: SearchHit[] = res.users
+        .filter((u) => !hidden.has(u.id.trim().toLowerCase()))
+        .slice(0, limit)
+        .map((u) => ({ ...personHit(u), href: undefined, open: () => deps.start(u.id) }));
+      return { total: hits.length, hits };
     },
   };
 }

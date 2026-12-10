@@ -27,7 +27,8 @@ function prefilledReply(): OutgoingMessage {
     ...emptyMessage(),
     to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
     subject: 'Re: Gala',
-    text: '\n\n> Le gala est samedi.',
+    text: '\n\nLe 9 décembre, BDE a écrit :\n> Le gala est samedi.',
+    origin: { kind: 'reply', messageId: 'm1', messageIdHeader: '<m1@x>' },
   };
 }
 
@@ -102,13 +103,13 @@ describe('MailCompose close', () => {
   it('a reply the reader wrote in is saved as a draft before it closes', async () => {
     const { app, api, onClose, target } = render(prefilledReply());
     const body = target.querySelector('textarea')!;
-    body.value = 'Merci !\n\n> Le gala est samedi.';
+    body.value = 'Merci !';
     body.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
     await app.close();
     expect(api.saveDraft).toHaveBeenCalledOnce();
     expect(api.saveDraft.mock.calls[0][0]).toMatchObject({
-      text: 'Merci !\n\n> Le gala est samedi.',
+      text: 'Merci !\n\nLe 9 décembre, BDE a écrit :\n> Le gala est samedi.',
     });
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -260,5 +261,82 @@ describe('MailCompose directory suggestions and flat fields', () => {
     expect(input.className).toContain('ui-control--quiet');
     expect(input.className).not.toContain('focus:shadow');
     expect(target.querySelector('#mail-subject')!.className).toContain('ui-control--quiet');
+  });
+});
+
+describe('MailCompose quoted original (owner, 2026-12-09)', () => {
+  const QUOTE = 'Le 9 décembre, BDE a écrit :\n> Le gala est samedi.';
+  const SEND = 'button[aria-label="Envoyer"], button[aria-label="Send"]';
+  const type = (target: HTMLElement, text: string) => {
+    const body = target.querySelector('textarea')!;
+    body.value = text;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+
+  it('a reply opens with an EMPTY field and the quote collapsed', () => {
+    const { target } = render(prefilledReply());
+    expect(target.querySelector('textarea')!.value).toBe('');
+    expect(target.querySelector('[data-mail-quote-toggle]')).not.toBeNull();
+    expect(target.querySelector('[data-mail-quote-body]')).toBeNull();
+  });
+
+  it('the toggle shows the original without chevrons, and hides it again', () => {
+    const { target } = render(prefilledReply());
+    const toggle = target.querySelector<HTMLElement>('[data-mail-quote-toggle]')!;
+    toggle.click();
+    flushSync();
+    const shown = target.querySelector('[data-mail-quote-body]')!;
+    expect(shown.textContent).toContain('Le 9 décembre, BDE a écrit :');
+    expect(shown.textContent).toContain('Le gala est samedi.');
+    expect(shown.textContent).not.toContain('>');
+    toggle.click();
+    flushSync();
+    expect(target.querySelector('[data-mail-quote-body]')).toBeNull();
+  });
+
+  it('the sent message carries the quote exactly as before, collapsed or not', async () => {
+    const { target, api } = render(prefilledReply());
+    type(target, 'Merci !');
+    target.querySelector<HTMLElement>(SEND)!.click();
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    expect(api.send.mock.calls[0][0].text).toBe(`Merci !\n\n${QUOTE}`);
+  });
+
+  it('an untouched reply sends the very text replyMessage built', async () => {
+    const { target, api } = render(prefilledReply());
+    target.querySelector<HTMLElement>(SEND)!.click();
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    expect(api.send.mock.calls[0][0].text).toBe(`\n\n${QUOTE}`);
+  });
+
+  it('a forward shows its header and body as the quote', () => {
+    const { target } = render({
+      ...emptyMessage(),
+      subject: 'Fwd: Gala',
+      text: '\n\n---- Message transféré ----\nDe : a\n\nLe gala est samedi.',
+      origin: { kind: 'forward', messageId: 'm1', messageIdHeader: null },
+    });
+    expect(target.querySelector('textarea')!.value).toBe('');
+    target.querySelector<HTMLElement>('[data-mail-quote-toggle]')!.click();
+    flushSync();
+    expect(target.querySelector('[data-mail-quote-body]')!.textContent).toContain(
+      'Message transféré'
+    );
+  });
+
+  it('a kept copy round-trips: the field gets the reader part, the quote stays once', async () => {
+    localStorage.clear();
+    const first = render(prefilledReply(), { userId: 'user-q', kind: 'reply' });
+    await first.restored();
+    type(first.target, 'Brouillon');
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-q')).toHaveLength(1));
+    first.stop();
+    const second = render(prefilledReply(), { userId: 'user-q', kind: 'reply' });
+    await vi.waitFor(() =>
+      expect(second.target.querySelector('textarea')!.value).toBe('Brouillon')
+    );
+    await second.app.close();
+    expect(second.api.saveDraft.mock.calls[0][0].text).toBe(`Brouillon\n\n${QUOTE}`);
   });
 });

@@ -2062,6 +2062,7 @@ export class ProductsService {
     if (!product) throw new NotFoundException('Product not found');
     if (product.type !== 'membership') {
       await this.productRepo.remove(product);
+      await this.associationsService.releaseMedia(product.iconMediaId, 'a product was deleted');
       return;
     }
     await this.productRepo.manager.transaction(async (manager) => {
@@ -2105,7 +2106,10 @@ export class ProductsService {
       }
       await this.assertNoOpenTierCheckout(current.id, manager);
       await this.assertNoOpenTierFormPayment(associationId, current.variantKey, manager);
+      const iconMediaId = current.iconMediaId;
       await manager.remove(current);
+      // In the delete's own transaction: the row exists if and only if the tier is gone.
+      await this.associationsService.releaseMedia(iconMediaId, 'a tier was deleted', {}, manager);
       // `remove` clears the entity's id, so the log names the one asked for.
       this.logger.log(
         `[COTISATION] tier ${productId.slice(0, 8)} of association=${associationId.slice(0, 8)} deleted`
@@ -2207,17 +2211,13 @@ export class ProductsService {
     const saved = await this.productRepo.save(product);
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.associationsService.deleteMediaBestEffort(oldMediaId, authorization);
+      await this.associationsService.releaseMedia(oldMediaId, 'a product icon was replaced');
     }
     return this.toSafeProduct(saved);
   }
 
   /** Removes a product's decorative icon, reverting it to the type-based fallback. */
-  async clearProductIcon(
-    associationId: string,
-    productId: string,
-    authorization: string | undefined
-  ): Promise<SafeProduct> {
+  async clearProductIcon(associationId: string, productId: string): Promise<SafeProduct> {
     const product = await this.productRepo.findOne({ where: { id: productId, associationId } });
     if (!product) throw new NotFoundException('Product not found');
     const oldMediaId = product.iconMediaId;
@@ -2225,8 +2225,8 @@ export class ProductsService {
     product.iconUrl = null;
     const saved = await this.productRepo.save(product);
 
-    if (oldMediaId && authorization?.startsWith('Bearer ')) {
-      await this.associationsService.deleteMediaBestEffort(oldMediaId, authorization);
+    if (oldMediaId) {
+      await this.associationsService.releaseMedia(oldMediaId, 'a product icon was removed');
     }
     return this.toSafeProduct(saved);
   }

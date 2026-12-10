@@ -11,12 +11,12 @@
    */
   import { Archive, Check, Mail, MailOpen, Paperclip, Star } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import MailSenderAvatar from './MailSenderAvatar.svelte';
+  import MailRowFaces from './MailRowFaces.svelte';
   import { longPress } from '$lib/actions/longPress';
   import { m } from '$lib/paraglide/messages';
   import type { ConversationSummary } from '$lib/mail/mailTypes';
   import type { MailSwipeAction } from '$lib/mail/mailGestures';
-  import { displayNameOf, mailListDate, sendersLine } from '$lib/mail/mailFormat';
+  import { mailListDate, rowFaces, sendersLine } from '$lib/mail/mailFormat';
 
   interface Props {
     conversation: ConversationSummary;
@@ -60,8 +60,7 @@
   }: Props = $props();
 
   const unread = $derived(conversation.unreadCount > 0 || conversation.flags.unread);
-  const firstSender = $derived(conversation.senders[0] ?? null);
-  const firstSenderName = $derived(firstSender ? displayNameOf(firstSender) : '');
+  const faces = $derived(rowFaces(conversation.senders, self));
   const senders = $derived(sendersLine(conversation.senders, self));
   const subject = $derived(conversation.subject || m.mail_no_subject());
 
@@ -134,11 +133,10 @@
     >
       <!-- The photo stays; selecting fades it and draws a check over it (owner, 2026-12-09). -->
       <span class="relative block">
-        <MailSenderAvatar
-          address={firstSender?.address ?? null}
-          name={firstSenderName}
+        <MailRowFaces
+          {faces}
           seed={conversation.id}
-          class="h-14 w-14 rounded-full text-lg transition-opacity {selected
+          class="transition-opacity {selected
             ? 'opacity-50'
             : selecting
               ? 'opacity-60'
