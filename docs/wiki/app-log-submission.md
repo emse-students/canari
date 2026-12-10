@@ -31,7 +31,8 @@ address in a captured line leave only as `[N chars]` / `[email]`.
 | `GET /api/users/admin/app-logs/:logId` | platform admin | one log as `text/plain`; the read is logged with the admin id |
 
 Refusals carry a stable `code`: `APP_LOG_TOO_LARGE` (413, over 4 MiB in UTF-8 bytes; never truncated),
-`APP_LOG_RATE_LIMITED` (429, five a rolling 24 hours per account), `APP_LOG_INVALID` (400). The daily
+`APP_LOG_RATE_LIMITED` (429, five a rolling 24 hours per account); a malformed body is the global
+ValidationPipe 400 (`SubmitAppLogDto`, no code: the client does not branch on it). The daily
 count is a `count(*)` on the table itself inside a transaction holding a per-account advisory lock, so
 it is durable state, survives a restart and cannot be passed by two simultaneous sends; a per-minute
 throttle only stops a script hammering it.
