@@ -179,6 +179,8 @@ server's retention clock the object is in use), so the order is exact to the day
 
 ### The local copy follows the cap (owner, 2026-12-10)
 
+**Planned half (1.10.2):** a media reopened from the cache after the server purged it by retention (HTTP 410, tombstone `retention_expired` or `reel_expired`, never a deliberate deletion) is re-uploaded under the same id, which restores principle 2 for what is read again. [Entry](../backlog.d/p2-a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device.md).
+
 [The decision](../decisions/2026-12-10/media-cache-follows-the-cap.md) replaces the sole-copy rule
 (items 8 and 9 of 2026-11-22, points 2 and 3 of [media-retention](../decisions/media-retention-2026-12-06.md)).
 **Why a device used to stay over its cap, measured** (owner's web log, `1.8.3`, two days): 110

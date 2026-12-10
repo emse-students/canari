@@ -757,7 +757,7 @@ under (b), so it is the owner's to choose; nothing is built.
 90-day idle server rule stays. The re-upload before eviction of 2026-12-06 is NOT built: no sole copy stays
 outside the cap, every cached copy is evictable, LRU, and the settings row shows used / cap. The server's
 retention is the product rule; the device cache is a cache (charter principle 2 weighed and accepted by the
-owner). The decision: [media-cache-follows-the-cap](decisions/2026-12-10/media-cache-follows-the-cap.md);
+owner), and a media reopened after the server purged it is re-uploaded from the device (1.10.2, [entry](backlog.d/p2-a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device.md)). The decision: [media-cache-follows-the-cap](decisions/2026-12-10/media-cache-follows-the-cap.md);
 the research of 2026-12-06 (others' retention, the law, production measurements) stands in
 [media-retention](decisions/media-retention-2026-12-06.md).
 
