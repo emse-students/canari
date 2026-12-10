@@ -36,8 +36,8 @@ Taken by the owner in person, about 09:10 and later that morning, relayed to the
    created, read, deleted from Settings and removed from the identity provider in S7.
 6. **Birthdays' "gone the next day" and campus trends (from 2026-11-23) are read AFTER the `1.7.0`
    stable**: both move to `1.7.1`
-   (birthdays,
-   campus trends).
+   ([birthdays](../backlog.d/reading-owed-birthdays-on-profiles-3180-first-stable-v1-6-9-birthdays.md),
+   [campus trends](../backlog.d/reading-owed-campus-trends-and-the-daily-cap-wp-8-wp-10-and-the-quieter-batch.md)).
 7. **The `1.7.0` stable is cut as soon as this last sitting is green.**
 8. **After `1.7.0`: the `1.7.1` defects first, then group calls.** `1.7.1` keeps its WHOLE list, even if
    it takes several weeks.

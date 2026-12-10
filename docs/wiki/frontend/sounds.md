@@ -343,7 +343,7 @@ that loses.
 pins: only `CallForegroundService.kt` sets `MODE_IN_COMMUNICATION`, no native code sets an
 `AVAudioSession` category or mode), `VoiceRecorder.gesture.svelte.test.ts` (what is asked, idle, in a
 call, during a ring) and `audioSession.test.ts`. **Verified by compiling only**: the readings on
-both phones are owed.
+both phones are [owed](../backlog.d/reading-owed-voice-notes-are-recorded-not-called.md).
 
 **One channel, whatever the engine granted (iPhone 12, `1.7.3-alpha.4`).** The note recorded on the
 iPhone was AAC in TWO channels: WebKit implements no `channelCount` (absent from

@@ -1,6 +1,8 @@
 ## P2 - group calls: what is left after the mesh client half and the SFU leg module
 
-target: 1.10.2
+target: 1.10.1
+
+_2026-12-10: back on `1.10.1`: its 3-way bench reading gates `group_calls_mode` (lead, owner: a takeable reading is done, never deleted)._
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

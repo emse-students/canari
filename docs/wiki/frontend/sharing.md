@@ -862,7 +862,7 @@ setup's, and the capture tells the gate before its thread starts), the plugin's
 `the_android_launch_sweep_leaves_a_pending_share_out_to_the_intake`,
 `ShareRulesTest.emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare` and `SharedOutGateTest`
 (a fresh task and a task recreated from recents whose share arrives by `onNewIntent` both keep it). Owed: the reading on the Mi 9T
-(backlog).
+([backlog](../backlog.d/share-out-and-back-into-canari-reading.md)).
 
 ## One copy helper, one share-failure path (2026-10-30)
 

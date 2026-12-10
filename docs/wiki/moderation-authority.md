@@ -451,7 +451,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.8.6` |
 | `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.6` |
 | `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
-| `BIO` | built, recorded and told; no peer reads the row | the reading, [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
+| `BIO` | built, recorded and told; no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);

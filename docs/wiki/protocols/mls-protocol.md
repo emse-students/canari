@@ -2540,7 +2540,7 @@ to arm the live publish and the push. It used to publish it unconditionally, so 
 while the first request was still publishing - or after it had - published the same row a second
 time. Seen on prod `1.7.3`, 2026-11-24: a new web device received one Welcome row live twice, 160 ms
 apart, and logged `THE SERVER PUBLISHED THE SAME ROW TWICE`; the server log of that day was gone
-before it was read, so the trigger is established from the code (a reading is owed, backlog). The store's lock ends with the store's
+before it was read, so the trigger is established from the code (a reading is owed, [backlog](../backlog.d/p2-a-repeated-send-republishes-the-rows-its-first-copy-is-still-delivering.md)). The store's lock ends with the store's
 transaction, before the publish, and the row could not say whether its delivery had run, was
 running or had died. It says so now: `queued_message."deliveryRan"` (migration 058), claimed by the
 transaction that publishes (`claimQueuedDelivery`, `utils/queued-delivery-claim.ts`;

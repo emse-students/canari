@@ -9,7 +9,7 @@ _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Found 2026-11-29 by the review of the Alumni merge fix
-(the merge's half). Any erasure of an
+([the merge's half](alumni-merge-cercle-webhook-deliveries-follow-the-target.md)). Any erasure of an
 account that has not been merged (a person deleting their own account, an admin's erasure) anonymises
 `webhook_deliveries.userId` (`account-erasure.ts`) with the rows still `pending`, `parked` or
 `failed`: the sweep then sends those top-ups to Le Cercle for `[deleted]`, which no sign-in claims,

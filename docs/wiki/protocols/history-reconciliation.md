@@ -3388,7 +3388,7 @@ checkpoint body: Tauri's `live-ahead` resume persist, and the device-key re-seal
 advance ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
 `mint_and_checkpoint` and `forget_and_checkpoint` (`src-tauri/src/commands/mls.rs`) are pinned by a cold
 start: the written state, reopened, carries the marks it was handed. What is left is the reading
-(backlog).
+([backlog](../backlog.d/p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance.md)).
 
 **Still unmeasured**: which path spends the generations - live delivery, the queue drain, or the archive
 replay's own successful pages. A console tailer cannot answer it (the row destroys the CDP target it would

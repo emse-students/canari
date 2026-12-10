@@ -2415,7 +2415,7 @@ bounds when every phone of a slot wakes at once. **What the school's server acce
 per account is not known** (no documented limit, and we never ask it by testing): parked in
 [open-questions](open-questions.md#what-does-the-schools-mail-server-accept-from-one-address-and-one-account-parked-2026-12-05),
 and read on the server's answers in the first days after the release (the
-reading entry). A refusal it answers is
+[reading entry](backlog.d/reading-owed-iphone-periodic-mail-check.md)). A refusal it answers is
 classified like any mail failure (`classifyMailFailure`) and logged by the check, never retried by it:
 the next wake is the next round.
 

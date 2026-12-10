@@ -10,7 +10,7 @@ Recorded so no question answered here is asked again.
 
 2. **Videos are compressed on the device to 720p by default** (owner, 2026-11-29): they are sent uncompressed today. Native work
    (Android `MediaCodec`, iOS `AVAssetExportSession`, through Tauri) is planned in
-   the backlog entry.
+   [the backlog entry](../backlog.d/on-device-video-compression-to-720p.md).
 
 3. **The media cache has no age-based retention** (owner, 2026-11-29): the size cap with least-recently-used eviction is enough. An
    age rule could not evict a copy that may be the only one (principle 2), so it would free nothing more than the cap.

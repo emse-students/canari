@@ -18,7 +18,7 @@ _2026-11-26: moved to 1.8.3 when 1.8.2 shipped, after the reading below._
 
 _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 
-**Seen on the iPhone 12, `1.8.0-alpha.6`** ([sitting](../device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)), reading row 6 of iPhone message banners as communication notifications. Not fixed here.
+**Seen on the iPhone 12, `1.8.0-alpha.6`** ([sitting](../device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)), reading row 6 of [iPhone message banners as communication notifications](ios-communication-notifications.md). Not fixed here.
 
 **What was seen.** `gamma` had received DMs from `delta` all day, so the notification extension had donated `delta` as a sender. `gamma` signed out from the dashboard: the app logged the sign-out (`logout 200`, `[SHARE] fenced at epoch 2 (signed out)`, `[Push] sign-out ended this device's push registration (ios)`, `signout: MiConnect end-session browser ended (cancelled)`). From Photos, Share on a photo: the share sheet still showed a person suggestion "Canari Test Delta" with the Canari badge, **90 s after the sign-out and again about 3 min after it**. The rule of this feature (the donations "leave with the account", [mobile](../frontend/mobile.md#communication-notifications-owner-2026-11-21)) says the next account's share sheet offers none of the previous account's senders.
 

@@ -680,7 +680,7 @@ gap, keyed durably by the record's key (`canari_applog_gaps_said`), so an export
 seam that loses lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
 
 Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Reading owed:
-reading entry.
+[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
 
 ### The push service's lines in the in-app log (2026-11-04)
 
@@ -1900,7 +1900,7 @@ setting off still removes the share sheet's own suggestions.
 `CanariShowMessageNotification`) stays plain; the extension draws the push banners.
 **Compiled by CI only; owed on the iPhone 12** - Focus with Canari allowed lets a message through,
 Focus without it holds it back, the avatar shows, groups (and their mentions) show their name, a signed-out phone donates nothing
-(backlog).
+([backlog](../backlog.d/ios-communication-notifications.md)).
 
 ### The extension's copy of the state follows every write (2026-11-05)
 
@@ -3515,7 +3515,7 @@ pushed with the app in the background, then the app brought back - one line each
 `0 added, 2 upgraded`. That was a WARM resume, whose path already injected first; the owner's case is
 a page started anew (whether its native process survived is not in the log), and the reading owed
 is one:
-the entry.
+[the entry](../backlog.d/reading-owed-a-pushed-message-is-not-announced-again-at-a-cold-start-on-the-mi-9t.md).
 Tests: `AlertedMessageTest`, `SupersededLinesTest`, `ReadElsewhereMarksTest` (JVM),
 `announced_wire_tests` (Rust), `dismissedNotificationReplay.test.ts`, `startupOrder.test.ts`,
 `nativeNotification.test.ts`.
@@ -4384,7 +4384,7 @@ Tests (JVM, `frontend/src-tauri/android-tests`): `ServerFetchTest`, `HeldFramesT
 `SupersededLinesTest` (including the insertion place), `PlaceholderRepliesTest` (including own lines
 skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-up, a yielding one and
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
-the reading.
+[the reading](../backlog.d/reading-owed-a-push-the-network-refused-is-replayed-on-the-mi-9t.md).
 
 ##### A wake-up push the network refused is held too (2026-12-03)
 
@@ -4995,7 +4995,7 @@ push's cache is injected, and a take (a directory check since 1.8.4-alpha.8) eve
 day for the entries a foreground app almost never receives: Android's foreground guard skips MLS
 pushes while the activity is in front, so an entry written with the page alive is one whose decrypt
 straddled the return, or a reply sent natively at the PIN gate. Guard: `fcmCacheSignal.test.ts`.
-The Mi 9T reading owed is in the backlog entry.
+The Mi 9T reading owed is in [the backlog entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
 
 ### The kind of conversation is its own field, because a name could never carry it (2026-09-21)
 
@@ -5359,7 +5359,7 @@ Tests: `SweepFailureLedgerTest` (runs that did not fail raise nothing, three rea
 notice on the third, a success resets the streak, a late request raises no second notice) and the
 two `cleanup_pending_db` tests in `background.rs` (no table is a success; exhausted and expired rows
 are pruned, the rest kept). The phone reading is
-owed.
+[owed](../backlog.d/reading-owed-the-sync-notice-is-not-raised-by-a-deferral.md).
 
 ### Outbox mirror
 
