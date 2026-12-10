@@ -34,6 +34,7 @@ import {
   askCanariSenders,
   canariSenderOf,
   forgetMailSenderFaces,
+  reaskUnmatchedMailSenders,
   wantCanariSender,
 } from './mailSenderFaces.svelte';
 
@@ -155,6 +156,40 @@ describe('mailSenderFaces', () => {
     await askCanariSenders(['a@etu.emse.fr', 'b@emse.fr']);
     expect(canariSenderOf('a@etu.emse.fr')).toBe(false);
     expect(canariSenderOf('b@emse.fr')).toBe(false);
+  });
+
+  it('a "no member" answer is asked again at the next mailbox visit, a member is kept', async () => {
+    const early = 'early.joiner@etu.emse.fr';
+    const known = 'already.found@etu.emse.fr';
+    net.answer = () => json({ [known]: 'u-known' });
+    await askCanariSenders([early, known]);
+    expect(canariSenderOf(early)).toBeNull();
+    expect(canariSenderOf(known)).toBe('u-known');
+    net.answer = () => json({ [early]: 'u-early', [known]: 'u-known' });
+    net.calls = [];
+    reaskUnmatchedMailSenders('test');
+    expect(canariSenderOf(early)).toBeUndefined();
+    expect(canariSenderOf(known)).toBe('u-known');
+    wantCanariSender(early);
+    await tick();
+    expect(net.calls).toEqual([[early]]);
+    expect(canariSenderOf(early)).toBe('u-early');
+  });
+
+  it('a "cannot tell" answer is asked again too, but a refusal of the reader is not lifted', async () => {
+    net.answer = () =>
+      new Response(JSON.stringify({ senders: {}, unknown: true }), { status: 200 });
+    await askCanariSenders(['a@etu.emse.fr']);
+    expect(canariSenderOf('a@etu.emse.fr')).toBe(false);
+    reaskUnmatchedMailSenders('test');
+    expect(canariSenderOf('a@etu.emse.fr')).toBeUndefined();
+    net.answer = () => new Response('{}', { status: 403 });
+    await askCanariSenders(['b@etu.emse.fr']);
+    reaskUnmatchedMailSenders('test');
+    net.calls = [];
+    wantCanariSender('c@etu.emse.fr');
+    await tick();
+    expect(net.calls).toEqual([]);
   });
 
   it('a block changed here, or a new reader, forgets every answer', async () => {

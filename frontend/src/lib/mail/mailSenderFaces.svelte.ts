@@ -22,11 +22,14 @@ import { mailClassOf, normalizeMailAddress } from './eligibility';
  * - ONLY A FACE ON SCREEN ASKS: a new-mail notice reads the answers already held and asks nothing.
  * - ONE REQUEST PER BURST: every row of a list asks in the same task, and the asks are gathered and
  *   sent once, in chunks of {@link MAX_ASKED_PER_REQUEST} (the server's bound).
- * - NO CLOCK. An answer - a member, or none - is held for the life of the page, keyed by the
- *   normalised address, and forgotten at the two events that can change it here: the signed-in
- *   reader changes (`registerPerReaderCache`), or the reader blocks or unblocks someone on this
- *   device (`onBlocksChanged`), after which every face on screen asks again. What it gives up: a
- *   sender who joins Canari, or a block made on another device, shows at the next load of the app.
+ * - NO CLOCK. A MEMBER answer is held for the life of the page, keyed by the normalised address,
+ *   and forgotten at the two events that can change it here: the signed-in reader changes
+ *   (`registerPerReaderCache`), or the reader blocks or unblocks someone on this device
+ *   (`onBlocksChanged`), after which every face on screen asks again.
+ * - A NEGATIVE ANSWER ("no member", "cannot tell") IS ONLY AS OLD AS THE MAILBOX VISIT: on Android a
+ *   page lives as long as the process, so a sender who joined Canari (or whose digest the nightly
+ *   sync wrote) after the first answer would keep initials for days. It is dropped when a Mail
+ *   screen opens and when the app returns to the foreground ({@link reaskUnmatchedMailSenders}).
  * - A FAILED ASK IS NOT AN ANSWER: the addresses stay unknown (initials drawn) and are asked again
  *   the next time a row needing them is drawn - never by a timer.
  * - A REFUSAL ABOUT THE READER IS HELD FOR THE PAGE (review of #4289): a 403 (this account has no
@@ -221,6 +224,28 @@ async function refusalCodeOf(res: Response): Promise<string | null> {
     Log.d('MAIL-FACE', `a refusal carried no JSON body (${String(err)})`);
     return null;
   }
+}
+
+/**
+ * Drops the NEGATIVE answers ("no member" `null`, "cannot tell" `false`) so every face on screen
+ * asks again; members already found stay. A fact, not a clock: called when a Mail screen opens and
+ * when the app returns to the foreground. A refusal about the reader (`readerRefused`) is NOT lifted.
+ */
+export function reaskUnmatchedMailSenders(why: string): void {
+  let dropped = 0;
+  for (const [address, answer] of answers) {
+    if (answer === null || answer === false) {
+      answers.delete(address);
+      dropped++;
+    }
+  }
+  if (dropped > 0) Log.d('MAIL-FACE', `${dropped} unmatched sender(s) asked again (${why})`);
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') reaskUnmatchedMailSenders('app in the foreground');
+  });
 }
 
 /** Forgets every answer: a new reader, a block changed here, or a test. */
