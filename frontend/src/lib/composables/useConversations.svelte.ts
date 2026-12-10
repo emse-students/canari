@@ -142,7 +142,7 @@ import {
 } from '$lib/utils/chat/tabCommitDelegation';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalError';
-import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
+import { compareMessageOrder, isSystemRow } from '$lib/utils/chat/messageOrder';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
 import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
@@ -1567,6 +1567,8 @@ export function useConversations() {
       const decodedAll = applyChannelEdits(decodedPlain, searchEdits, ctx.log);
       const matches: { id: string; ts: number }[] = [];
       for (const message of decodedAll) {
+        // A notice is drawn by the app, never written by anyone: never a match (owner, 2026-12-10).
+        if (isSystemRow(message)) continue;
         let text = message.content;
         try {
           text = getPreviewText(parseEnvelope(message.content));

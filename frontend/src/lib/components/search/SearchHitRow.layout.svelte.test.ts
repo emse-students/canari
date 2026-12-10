@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * A message hit's excerpt wraps onto several lines: the row must grow with it (never a fixed height,
- * which let the excerpt and the date spill over the next row) and the excerpt is clamped to two lines
+ * which let the excerpt and the date spill over the next row) and the excerpt is clamped to ONE line (owner, 2026-12-10, like the plain conversation rows)
  * with the date on its own line under it, in the chat list's tile rows as in the compact ones.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -36,10 +36,11 @@ describe('SearchHitRow layout', () => {
       const rowEl = document.querySelector('[data-search-hit]') as HTMLElement;
       expect(rowEl.className).not.toMatch(/(^|\s)h-\d/);
       const excerpt = document.querySelector('[data-search-snippet]') as HTMLElement;
-      expect(excerpt.className).toContain('line-clamp-2');
+      expect(excerpt.className).toContain('line-clamp-1');
       const date = excerpt.nextElementSibling as HTMLElement;
       expect(date.textContent).toBe('9 dec. 2026');
       expect(date.className).toContain('block');
+      expect(date.className).toContain('mt-0.5');
     });
   }
 });
