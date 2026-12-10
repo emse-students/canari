@@ -34,7 +34,18 @@ Taken by a reading agent on the Mi 9T (`versionCode 101000102`, `adb install -r`
 | Minesweeper lesson progress survives `adb install -r` (tutorial, level, flags kept) and the log holds no `[RESET]` line | Mi 9T | PASS |
 | Cold start x3 (force-stop, relaunch, unlock): no `unreadable for good`, no `secret-reuse`, no `HISTORY_RECONCILE` in 6168 logcat lines | Mi 9T | PASS as an observation; the TAB-3b row proper (kill between a send and its decrypt) was not run |
 
-**Not taken, and why.** The iPhone 12 still ran `1.10.1` build `101000101` (`alpha.1`): TestFlight had not offered `alpha.2` after a refresh, so every iPhone half is BLOCKED. Calls, the new-device alert, the media fan and folder pile, the mail swipe setting and its undo, undo-send, the mail thread view, new-group-on-top with a rejoin, and system lines in in-channel search were not taken in this pass (`newgroup.mjs` refused: the display name it was given matched no member). Observation, not a verdict: the share-sheet picker still truncates long names with an ellipsis (a different component from the one #4724 changed).
+
+Second pass, same day, Mi 9T plus two dev web clients (a sandbox group of Alpha, Beta, Gamma):
+
+| Reading | Where | Verdict |
+| --- | --- | --- |
+| 1:1 audio call, Mi 9T to a web seat with fake media: connected host to host, 25 s, 0 lost, concealed about 0%, E2E path check PASS (`decrypt-failed=0`, `no-key=0`), the thread shows "a demarre un appel qui a duree moins d'une minute" | Mi 9T, web (dev) | PASS (audio; video not dialled) |
+| Group call (mesh), same pair in the sandbox group: connected, 20 s, 0 lost, `E2E proven`, relay candidate pair at connect | Mi 9T, web (dev) | PASS, with an observation: the FIRST dial, right after the callee had been removed and re-added to the group, never rang the web seat for 120 s (the thread read "Appel sans reponse" on the phone, "Appel manque" on the web); the second dial rang at once. Not reproduced, cause unknown |
+| New-device alert: a genuinely new device minted on the owner account from a third browser profile posted "a ajoute un appareil" ONCE in the group (the owner's web seat); the phone log shows `app claims 1 key(s)` and no `marker ... not written` | web (dev), Mi 9T log | PASS for the new-device control; the stage-without-opening part of the procedure (an OLD device named in a heal commit) was NOT run |
+| System lines are not hits: "retire", "ajoute" and the literal "appareil" give "Aucun resultat" in the Discussions list search of a group holding only notices; a real message in the same group is found | web desktop (dev) | PASS for the list search. OBSERVATION: the in-conversation search of a group does count membership lines ("ajoute" 1/2, "retire" 1/1) - the wiki only promises the exclusion for the local message index |
+| A new group is the top row on the creator's web seat, on the invitee's web seat and on the Mi 9T; after a removal the group stays on top with "Vous avez ete retire", then rises again above a newer conversation once the member is re-added | web x2, Mi 9T | PASS |
+
+**Not taken, and why.** The iPhone 12 still ran `1.10.1` build `101000101` (`alpha.1`): TestFlight had not offered `alpha.2` after a refresh, so every iPhone half is BLOCKED. The TAB-3b row proper, the media fan and folder pile, the mail swipe setting and its undo, undo-send and the mail thread view were not taken in these passes. Observation, not a verdict: the share-sheet picker still truncates long names with an ellipsis (a different component from the one #4724 changed).
 
 ## The readings of 2026-12-10 (`1.10.0-alpha.2` to `alpha.4`, stable `1.10.0`): the Menu, the search page, one 1:1 per person, the swipe bar
 
