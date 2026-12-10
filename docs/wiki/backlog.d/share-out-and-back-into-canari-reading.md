@@ -1,6 +1,8 @@
 ## Reading owed - an attachment shared out of Canari and back into Canari (2026-12-03)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

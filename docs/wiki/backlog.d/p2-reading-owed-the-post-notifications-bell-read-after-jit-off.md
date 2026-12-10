@@ -1,6 +1,8 @@
 ## P2 - Reading owed - `GET /api/posts/notifications` answers in tens of milliseconds now that JIT is off (1.6.8 logs, 2026-11-09; cause fixed in 1.6.10)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

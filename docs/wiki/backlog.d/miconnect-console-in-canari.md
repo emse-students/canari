@@ -1,6 +1,8 @@
 ## P2 - The MiConnect console in Canari: groups, people and activation, for people who never signed in
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 Owner, 2026-12-08: everything MiConnect (authentik) holds must be manageable from Canari, **Canari
 admins only**, **MiConnect stays the source of truth** (Canari is an audited console writing through

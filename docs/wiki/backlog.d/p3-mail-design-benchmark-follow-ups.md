@@ -1,6 +1,8 @@
 ## P3 - Mail design: the benchmark improvements that need more than styling
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) shipped; the benchmark against Gmail, Apple Mail, Outlook mobile, Spark and Material 3 left these, each beyond a styling edit ([mail-client](../mail-client.md#the-design-pass-2026-12-08)):
 

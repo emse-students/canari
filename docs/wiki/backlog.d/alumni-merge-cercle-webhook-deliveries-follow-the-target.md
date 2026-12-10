@@ -1,6 +1,8 @@
 ## Reading owed - The Alumni merge: a Le Cercle top-up still owed to the duplicate follows the real account
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

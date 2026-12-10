@@ -1,6 +1,8 @@
 ## P2 - The native names copy learns a group's name and renames while the app is closed
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 Owner, 2026-12-09 ([decisions](../decisions/owner-decisions-of-2026-12-09.md), item 2): the sealed
 `group_names.json` that titles a dead-app push was written only by the WebView (`store_group_names`),

@@ -16,7 +16,7 @@ import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
 import { readmitTabCommitAccount } from '$lib/utils/chat/tabCommitStore';
-import { clearRecentSearches } from '$lib/search/recentSearches';
+import { eraseRecentSearches } from '$lib/search/recentSearches';
 // The notepad envelope is the same on both sides (AES-256-GCM under a hex key
 // held by its owner), so the association vault's implementation is reused rather
 // than copied - one envelope, one place to get right.
@@ -105,6 +105,8 @@ export function saveUserLocally(user: { id: string; displayName?: string; admin?
     // Nor are its notification settings left on the device (`notificationPreferences`); the new
     // account's own copy, if it signed in here before, is the one kept.
     eraseNotificationPreferenceCopies(user.id);
+    // Nor the words it searched (`search/recentSearches.ts`).
+    eraseRecentSearches(user.id);
     // Nor is any stored feed page written before the switch (`$lib/posts/feedStoreEpoch`).
     forgetStoredFeeds('change of account');
     // Nor the names the previous account's device had resolved (`peerNameDirectory.ts`).
@@ -157,9 +159,11 @@ export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): void
     forgetConversationPins(leaving);
     // The device's copy of its group names (sealed names, slice B) leaves with the account.
     void forgetGroupNameMirror(leaving);
-    // And the words it last searched (`search/recentSearches.ts`): a search is the member's own.
-    clearRecentSearches(leaving);
   }
+  // And the words it last searched (`search/recentSearches.ts`): a search is the member's own. By
+  // prefix, like the notification copies above, so a sign-out that never saw the bound account
+  // (behind the PIN gate, during a sign-in) still leaves none on a shared install.
+  eraseRecentSearches();
   setCurrentUserId(null);
 }
 

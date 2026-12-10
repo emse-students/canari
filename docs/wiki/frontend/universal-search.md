@@ -70,7 +70,7 @@ Empty until one types, and it shows only what comes from the member
 
 - **Recent searches**, up to 8, newest first, deduplicated case-insensitively, each with a cross and a
   "Tout effacer". Stored ON THE DEVICE, per account (`search/recentSearches.ts`, key
-  `ACCOUNT_KEY.recentSearches`, so the sign-out (`clearUserLocally`) and the account wipe erase it); never sent to the server. A
+  `ACCOUNT_KEY.recentSearches`, so the sign-out (`clearUserLocally`, every account by PREFIX through `eraseRecentSearches`, like the notification copies, so a sign-out that never saw the bound account still erases) and the account wipe erase it); never sent to the server. A
   search is recorded when it is submitted (Enter, a tapped recent, `?q=`) or a result is opened, not on a
   keystroke. A tap runs it. No recent search = the section is absent, with no prose.
 - **Type shortcuts**: the chip row of the results (FIVE chips, owner 2026-12-09: `Tout`, Personnes, Discussions, Associations,
