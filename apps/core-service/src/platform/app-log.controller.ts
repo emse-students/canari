@@ -15,6 +15,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
 import { RouteParams } from '../common/route-params';
+import { SubmitAppLogDto } from './dto/submit-app-log.dto';
 import { AppLogService, type AppLogSummary } from './app-log.service';
 
 /** Sending: a member's own account, the signed-in caller only. */
@@ -30,7 +31,10 @@ export class AppLogSendController {
   @HttpCode(201)
   @UseGuards(NginxAuthGuard, AccountThrottlerGuard)
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
-  submit(@Headers('x-user-id') xUserId: string, @Body() body: unknown): Promise<{ id: string }> {
+  submit(
+    @Headers('x-user-id') xUserId: string,
+    @Body() body: SubmitAppLogDto
+  ): Promise<{ id: string }> {
     return this.logs.submit(xUserId.trim().toLowerCase(), body);
   }
 }
