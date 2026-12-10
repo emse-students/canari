@@ -55,6 +55,7 @@
 - [Reporting and blocking](moderation-and-blocking.md) - the one report store, and what a block does and does not close
 - [The mail client](mail-client.md) - the school mailbox (RENATER Partage) inside Canari: TLS in the client, a blind relay for the web, the twelve decisions and the measurements (2026-11-27)
 - [Read receipt privacy](read-receipt-privacy.md) - every path that can move a salon's "Lu par", its evidence, and the closed chantier (2026-10-14)
+- [Sending the in-app log to the team](app-log-submission.md) - the confirmed "Envoyer mon journal a l'equipe" gesture, the admin-only read, the 5-a-day count, the 30-day sweep (2026-12-09)
 
 ### Frontend
 

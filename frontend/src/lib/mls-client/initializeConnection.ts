@@ -7,7 +7,12 @@ import { DeviceLimitReachedError } from './mlsDeliveryApi';
 import { KeyPackageRoundNotWrittenError } from './keyPackages';
 import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { isAppInForeground, onAppForegroundChange } from '$lib/utils/appForeground';
+import {
+  isAppInForeground,
+  isAppOnScreen,
+  onAppForegroundChange,
+  onAppScreenChange,
+} from '$lib/utils/appForeground';
 import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { onPageDeparture } from '$lib/utils/pageUnload';
@@ -484,13 +489,27 @@ export async function syncConnectionAfterWsOpen(
   // the party that may not commit its own eviction - so the leaf stays in every remaining tree,
   // holding key material for a conversation its owner has left. See `strayLeaves.ts` for the diff,
   // the one roster read it pays, the order that keeps it sound and why nothing is broadcast.
-  const strayChanged = await removeStrayLeaves(mlsService, strayCandidates, userId, log).catch(
-    (e) => {
-      log(`[STRAY] reconciliation failed: ${String(e).slice(0, 120)}`);
-      return [];
-    }
-  );
-  if (strayChanged.length > 0) stateMutated = true;
+  //
+  // NEVER STARTED OFF SCREEN. The pass is one roster read for every held group and then commits: begun
+  // after the app left the screen, the OS cut that read (owner's Android log, 2026-12-09: 23 of 156
+  // passes started hidden, `[ROSTER] batch of 170 group(s) could not be sent` seven times) and
+  // nothing was decided anyway. What it owes is the comparison, which the return makes from the
+  // durable tree and roster - never a clock - so it is armed for the foreground instead.
+  disarmStrayOwed();
+  if (!isAppOnScreen()) {
+    log(
+      `[STRAY] not started: the app is off screen - ${strayCandidates.length} group(s) are compared at the return`
+    );
+    armStrayAtForeground(deps, strayCandidates);
+  } else {
+    const strayChanged = await removeStrayLeaves(mlsService, strayCandidates, userId, log).catch(
+      (e) => {
+        log(`[STRAY] reconciliation failed: ${String(e).slice(0, 120)}`);
+        return [];
+      }
+    );
+    if (strayChanged.length > 0) stateMutated = true;
+  }
 
   // 3. Purge WASM state for groups no longer known to the server - the same call discovery makes,
   // over the same snapshot, with the same guard and the same log vocabulary. The guard used to live
@@ -532,6 +551,44 @@ export async function syncConnectionAfterWsOpen(
   const deviceId = mlsService.getDeviceId();
   await reconcileOnConnection(mlsService, userId, deviceId, log);
   return verdicts;
+}
+
+/** The one armed stray comparison a connection sync deferred because the app was off screen. */
+let strayOwedOff: (() => void) | null = null;
+
+/** Drops the armed stray comparison: a newer sync (or the session teardown) supersedes it. */
+export function disarmStrayOwed(): void {
+  strayOwedOff?.();
+  strayOwedOff = null;
+}
+
+/**
+ * Compares `candidates` at the next return to the screen, ONCE (see the step-5 comment in
+ * {@link syncConnectionAfterWsOpen}). A resume that reopens the socket runs a sync of its own, which
+ * disarms this one and compares on screen; this is for the socket that survived the background.
+ */
+function armStrayAtForeground(deps: SyncAfterConnectDeps, candidates: string[]): void {
+  const { mlsService, userId, deviceKeyB64, log } = deps;
+  const off = onAppScreenChange((onScreen) => {
+    if (!onScreen) return;
+    off();
+    if (strayOwedOff === off) strayOwedOff = null;
+    // A group left while the app was away has no tree to compare.
+    const still = new Set(mlsService.getLocalGroups());
+    const owed = candidates.filter((id) => still.has(id));
+    if (owed.length === 0) return;
+    log(
+      `[STRAY] back on screen - comparing the ${owed.length} group(s) deferred in the background`
+    );
+    void removeStrayLeaves(mlsService, owed, userId, log)
+      .then(async (changed) => {
+        if (changed.length > 0) {
+          await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64, log);
+        }
+      })
+      .catch((e: unknown) => log(`[STRAY] reconciliation failed: ${String(e).slice(0, 120)}`));
+  });
+  strayOwedOff = off;
 }
 
 /** The reason a pass is stopped by the app leaving the screen - the one a foreground return cures. */

@@ -231,6 +231,8 @@ export const CORE_ERASURE_STATEMENTS: readonly {
   },
   // The first-time helps the account has seen (migration 019): `user_id` is a varchar there.
   { label: 'help_seen', sql: `DELETE FROM help_seen WHERE user_id = $1` },
+  // The logs the account sent to the team (migration 047): the member's own, erased with them.
+  { label: 'app_log_submissions', sql: `DELETE FROM app_log_submissions WHERE user_id = $1` },
   {
     label: 'announcement_author',
     sql: `UPDATE platform_announcements SET created_by = $2::uuid WHERE created_by::text = $1`,
