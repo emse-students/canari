@@ -203,16 +203,19 @@ for a report only, to the moderators whose scope covers it (below).
   again, and it leaves every admin's list and count; it is refused for an account a non-cancelled merge names or that is not duplicate-shaped, and survives the erasure of either account. **It clears for every admin when one marks it for
   a merge** (the marked `alumni_merges` row is the state; no write to the flag), and the badges are
   told by `POST /internal/notifications/alumni-duplicates-changed` (mark, cancel, dismiss,
-  resolution) with NO push. **What the badge counts** is the flagged duplicates (the page's subset with a candidate), plus a
-  merge only REQUESTED whose mark was interrupted (listed under the open merges, "Reprendre"): both
-  need an admin. When MiConnect completes the merge nothing is announced: the item has been gone since
-  the mark. The flag is DELETED then - on the main path by the erasure of the duplicate's Canari
+  resolution) with NO push. **What the badge counts** (`alumniQueueCountSql`, [decision](../../decisions/2026-12-09/alumni-admin-page-shows-only-duplicates.md))
+  is the waiting flags (exactly what the page lists as duplicates) PLUS EVERY OPEN MERGE, requested or
+  marked, with no age threshold: a marked merge waits for the duplicate's next Alumni sign-in and used
+  to leave the count at the mark, unseen for 1-2 weeks. A flag and its open merge are one item; the
+  flag's single push stays as it was, and a merge closing (completion or cancel) recounts the badges,
+  no push. The flag is DELETED at completion - on the main path by the erasure of the duplicate's Canari
   account (`erasure-policy.ts`, requested just before), and by `DROP_DUPLICATE_FLAG_SQL` in the closing
   transaction of `AlumniMergeService.complete` for the rest (a duplicate with no Canari account, an
   erasure still queued, a duplicate deleted at MiConnect that was never merged): the one place every
   completion path - reconciler, push, a "Rattacher" resumed over a vanished duplicate - closes a row.
-  The unpaired duplicates of the manual merge ([profiles-and-access](../../profiles-and-access.md)) are
-  queue items when they have a candidate. Proved in `alumni-duplicate-queue.service.spec.ts` (once,
+  An Alumni account that matches nobody is no duplicate (owner, 2026-12-09): the page does not list it
+  (the section "Comptes Alumni sans correspondance" is gone), it is never flagged, and the page lists
+  exactly what the queue holds. Proved in `alumni-duplicate-queue.service.spec.ts` (once,
   never again, durable retry, batches, dismissal), `alumni-merge-queue.spec.ts` (the sign-in, the
   candidate rule, the page's list), `alumni-merge.service.spec.ts` (every completion path drops the
   flag), `alumni-duplicates-page.spec.ts` (the database clock, the dismissal),
