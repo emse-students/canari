@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { readPosterEntries } from '$lib/associations/partialWriteRecovery';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import { resolve } from '$app/paths';
@@ -532,6 +533,7 @@
     rows: { associationId: string; enabled?: boolean; zoneId?: string | null }[]
   ): Promise<void> {
     if (!project || rows.length === 0) return;
+    const projectId = project.id;
     const ids = rows.map((r) => r.associationId);
     busyEntries = [...busyEntries, ...ids];
     error = null;
@@ -545,6 +547,9 @@
       Log.d('admin.carte.id.writeEntries failed', e);
       error = m.common_save_error();
       entryRefusals++;
+      // Earlier chunks of a long list were written: take the server's rows, not the stale ones.
+      const stored = await readPosterEntries(projectId);
+      if (stored !== null) entries = stored;
     } finally {
       busyEntries = busyEntries.filter((id) => !ids.includes(id));
     }

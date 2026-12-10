@@ -231,8 +231,8 @@ initials through the ordinary avatar path (seeded by their user id, as everywher
 sender not known to be a member is seeded by the address).
 
 **The client, no clock** (`mailSenderFaces.svelte.ts`). Only a face drawn on screen asks. Every row of
-a burst asks in ONE request; an answer (a member, or none) is held for the life of the page, keyed by
-the normalised address, and forgotten when the reader changes or blocks/unblocks someone on this
+a burst asks in ONE request; a MEMBER answer is held for the life of the page, keyed by
+the normalised address; a NEGATIVE one (no member, cannot tell) is dropped when a Mail screen opens and when the app returns to the foreground (`reaskUnmatchedMailSenders`: on Android a page lives for days, and a sender who joined or whose digest the nightly sync wrote would keep initials); both are forgotten when the reader changes or blocks/unblocks someone on this
 device (every face on screen then asks again; an answer to a request sent before the forget is
 dropped). A failed request is no answer: the initials stay and the next row drawn asks again. A
 refusal about the READER - 403 (no mail class) or the daily cap - is held for the page: nothing more
@@ -379,11 +379,12 @@ screen - which D13 never sent - and keeps per hash only Gravatar's answer, unlin
 for 24 h; no log line holds a hash or a prefix of one. Declared in the register
 (C33, section 8: legal basis 6.1.f) and the privacy policy (sections 2, 4 and 5).
 
-## The order: newest on top, fixed (owner, 2026-12-05)
+## The order: newest first in a list, oldest first in a thread (owner, 2026-12-05, thread reversed 2026-12-10)
 
 Every list asks Partage for `sortBy: dateDesc` and the client never re-sorts or reverses a page (the
-pagination append keeps the server's order). An opened conversation is parsed newest first
-(`parseConversation`), the newest is the one open, and the answer buttons sit in each message header (see below). There is no setting.
+pagination append keeps the server's order, a page only being stably sorted on its rows' received date). An opened
+conversation is laid out OLDEST first, the last message open at the bottom (2026-12-10, [mail-thread](mail-thread.md)); the
+answer buttons sit in each message header (see below). There is no setting.
 
 ## A row's names and faces (owner, 2026-12-09)
 
@@ -405,7 +406,14 @@ wrote, the one thing the summary cannot tell. `ConversationSummary.senders` stay
   one face (the Canari photo, Gravatar or coloured initials, `MailSenderAvatar`); two or more are the
   two most recent stacked as in the chat's unnamed group, the most recent in front. The account's own
   face only when it is the only participant.
-- The thread view stays newest on top: that is the decision above (2026-12-05), not a defect.
+- **Selection** swaps the faces for one circle ([decision](decisions/2026-12-10/mail-list-selection-is-one-circle.md)).
+- **The thread count** (owner, 2026-12-10): its own muted pill after the names on line 1
+  (`data-mail-row-count`, aria-label `mail_thread_count`), never text of the subject, in every folder. The
+  subject stays heavier (`font-medium` read, bold unread) than the muted regular fragment.
+- **Sent keeps the senders' names**: a conversation summary carries only the `f` participants, not the
+  recipients, so an "À : X" naming would need a new field read from `c.e` (not measured on Partage); until
+  then "X, moi" names who wrote in the thread. Both photos of the two-face stack are clipped round.
+- The thread view is chronological, oldest on top (2026-12-10): [mail-thread](mail-thread.md).
 
 ## What was measured (2026-11-27)
 
@@ -495,7 +503,7 @@ Owner feedback on the Mail tab, from the Mi 9T:
 - **Answer buttons and the quote (2026-12-09).** Reply, Reply all (only when the message has other recipients) and Forward are icon buttons in EACH message header, beside the date (`data-mail-message-actions`); the bar under the thread is gone. In the composer the body field holds only what the reader writes: a reply's or forward's quoted original is split off (`splitQuote`), shown below the field collapsed behind a "..." toggle (attribution then the original, chevrons removed, left rule) and joined back on send, on save and in the device copy (`joinQuote`, `bodyWithoutQuote`), so the wire text is byte-identical to what `replyMessage` and `forwardMessage` build. A kept copy whose text no longer ends with the quote keeps its text and drops the quote (nothing shown twice). The field grows with its text (the dialog scrolls as one surface) and the free height below it puts the caret in the field.
 - **Left for later:** [p3-mail-design-benchmark-follow-ups](backlog.d/p3-mail-design-benchmark-follow-ups.md).
 - **Account block.** The folder column header shows the member's photo (shared `Avatar`) and NAME as the title, the address below ("Mail de l'ecole" dropped). **Desktop cards.** Folders, list and reader are the chat's own `.sidebar-panel` / `.chat-thread-panel` cards on the tinted ground; the list title is `text-base font-bold` like "Discussions".
-- **Reader.** On desktop one header row: subject and star left, the action icons right (`MailActionBar inline`); the reply buttons follow the last message instead of a pinned bar; the phone keeps its top app bar. The recipients line is one button: click shows every name and address (To and Cc apart), click again folds it (`foldRecipients`). Opening rule (`initiallyExpanded`): a lone message opens expanded; in a thread the newest and every unread one do, earlier read ones stay collapsed and clickable.
+- **Reader.** On desktop one header row: subject and star left, the action icons right (`MailActionBar inline`); the reply buttons follow the last message instead of a pinned bar; the phone keeps its top app bar. The recipients line is one button: click shows every name and address (To and Cc apart), click again folds it (`foldRecipients`). Opening rule (`initiallyExpanded`, `lib/mail/mailThread.ts`): a lone message opens expanded; in a thread the LAST and every unread one do, earlier read ones stay collapsed and clickable ([mail-thread](mail-thread.md)).
 - **Filter chips (Non lus, Suivis, Pieces jointes) did nothing.** Cause: the screen's `view` is only set by the screen that opened the list; when the store was already opened (the badge warm-up) it stayed `null`, and `onQuery` / `refresh` ran `if (view) ...`. Fix: `activeView(view, store.currentFolderId)` derives the view from the store's folder; the query is Zimbra's (`is:unread`, `is:flagged`, `has:attachment`), no local filtering. Tests: `mailView.test.ts` (one per chip).
 - **Tout marquer comme lu.** One `FolderActionRequest op=read` on the folder listed (`MailStore.markFolderRead`), optimistic with a rollback and a typed, logged failure; the folder count and the badge follow through `refreshFolders`. Not offered for a search or the Suivis view, and refused (`transport`) offline since a folder-wide read cannot be replayed as ids.
 - **Delete key.** On desktop, Delete (Backspace on a Mac) on a selected or open mail runs the SAME `apply('trash')` as the trash button, then opens the next mail (`mailShortcuts.ts`); ignored while a field has focus; the key is named in the button's title. It never permanently deletes: the Corbeille's "Supprimer definitivement" stays the menu action.
@@ -529,3 +537,6 @@ A member searched, left the Mail tab, came back: the field was empty ("Recherche
 
 `MailRow` takes `ConversationTile`'s geometry: `h-18`, `gap-3 px-3`, the `xl` avatar size (`h-14 w-14`), `text-sm` first line, no divider (`li` has no border). Line 2 is one truncated span: subject (main colour, bold while unread), the count digit, then " · " and the fragment (muted); the clip ends the line. The row keeps its own swipe, selection and star, so the component is not shared with `ConversationTile`; the sizes are the same classes. On PHONES create is a "+" in the search row (`MailList` `onCompose`, `data-mail-compose`), as `SidebarHeaderControls` does for Discussions, and the floating button (it hid the last row) is removed; on DESKTOP the folder column keeps its big "Ecrire un mail" button (owner, 2026-12-09). The selection bar is close, a one-line count, Archive, Delete and "..." (select all and read toggle in the menu, `mailSelectionMenu.ts`). The phone header shows the bell, launcher and avatar on every tab (`phoneHeaderControls`). Tests: `MailRow.svelte.test.ts`, `MailList.svelte.test.ts`, `mailPanelGutters.test.ts`. **Owed: one phone reading** (the rows against Discussions, light and dark; the "+" opens the composer).
 
+### Undo send (owner, 2026-12-10)
+
+"Envoyer" writes the send to the outbox (D16) with a `notBefore` of now + `UNDO_SEND_MS` (5 s) and attempts nothing; the screen shows the pill "Envoyé · Annuler" (`undoSendPill.ts`, owned by `MailScreen`). `drainOnce` skips a send whose `notBefore` is ahead and arms a wake-up (a nudge only), so the first drain after the window sends it, once, under its own suid, even after a kill; a send that succeeded after a window is silent, a failure or a hold is still told. `MailOutbox.cancelSend(slot)` runs under the same Web Lock as the drain and acts only if the entry is still there, kind send, never attempted, not held and inside its window. THE TAKE-BACK NEVER DELETES THE MAIL: it first writes the message (text, uploads) as a DEVICE DRAFT of its composer's slot (`takenBackSlot`, the sealed store of `mailLocalDraft.ts`) and clears the outbox entry only once that write succeeded, so the content moves from "to send" to "draft" and is never in neither place (a kill between the two leaves both: the mail goes out once and a draft waits, never a loss; a draft that cannot be written leaves the send queued). It returns the message and the composer reopens with it (`keep`: the composer then owns the draft and clears it once the server holds the mail). The pill outlives the screen but its restore writes INTO the screen, so leaving Mail ends the pill (`undoSendPill.leave`): the undo is forfeited, never the mail, which still leaves at the end of the window; a take-back already in flight when the screen leaves has already become that draft, and a small pill says so (`mail_undo_send_kept_as_draft`). There is no requeue path any more. A `notBefore` further ahead than the window itself (a clock that went BACKWARDS) is treated as due, never as a send held for an hour (`windowOpen`). A send queued just before the app is backgrounded leaves at the NEXT drain (the app back on screen, back online, a session ready), not at the instant the window ends: the wake-up timer does not fire in a frozen page, and the entry is durable. Otherwise it returns null and the pill says it is too late. Items inside the window are hidden from `items` (the list of what is owed). Tests: `mailOutbox.svelte.test.ts` ("the undo window", the clock going back), `undoSendPill.test.ts` (the screen leaving). Decision: [every notice is a small pill](decisions/2026-12-10/every-notice-is-a-small-pill-and-a-sent-mail-can-be-taken-back.md). Transport background: [mail-client-transport](mail-client-transport.md).

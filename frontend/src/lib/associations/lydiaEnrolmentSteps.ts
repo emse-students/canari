@@ -27,6 +27,8 @@ interface LydiaEnrolmentPause {
   cause: Extract<LydiaReadinessCause, 'request-refused' | 'request-blocked'>;
   /** ISO instant of the readiness change. */
   at: string;
+  /** Lydia's own sentence of the refusal (display only), null when none was recorded. */
+  detail: string | null;
 }
 
 /** Everything the enrolment screen draws, derived from ONE payout-account read. */
@@ -76,7 +78,7 @@ export function lydiaEnrolmentView(
     !ready &&
     readiness &&
     (readiness.cause === 'request-refused' || readiness.cause === 'request-blocked')
-      ? { cause: readiness.cause, at: readiness.at }
+      ? { cause: readiness.cause, at: readiness.at, detail: readiness.detail ?? null }
       : null;
 
   const detailsState: LydiaEnrolmentStepState = linked

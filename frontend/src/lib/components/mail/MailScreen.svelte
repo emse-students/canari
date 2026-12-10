@@ -59,11 +59,13 @@
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
   import { emptyMessage, forwardMessage, replyMessage } from '$lib/mail/mailCompose';
-  import { retakenMessage, type OutboxEvent } from '$lib/mail/mailOutbox.svelte';
+  import { retakenMessage, UNDO_SEND_MS, type OutboxEvent } from '$lib/mail/mailOutbox.svelte';
+  import { createUndoSendPill } from '$lib/mail/undoSendPill';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
   import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
+  import { reaskUnmatchedMailSenders } from '$lib/mail/mailSenderFaces.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import { emptyConfirmText } from '$lib/mail/mailEmpty';
@@ -186,7 +188,11 @@
   });
 
   // The open Mail tab: the live list follows the watch while this is mounted.
-  onMount(() => markMailScreenOpen());
+  onMount(() => {
+    // A mailbox visit re-asks the senders that showed no Canari face: a member may have joined since.
+    reaskUnmatchedMailSenders('mail screen opened');
+    return markMailScreenOpen();
+  });
 
   onMount(() => {
     void client.outbox.refresh();
@@ -213,6 +219,21 @@
       retakenSlot: slot,
     };
   }
+
+  /** "Envoyé · Annuler": the pill of a send inside its undo window, ended with this screen. */
+  const undoPill = createUndoSendPill({
+    cancelSend: (slot) => client.outbox.cancelSend(slot),
+    restore: (message) => {
+      compose = {
+        initial: message,
+        title: m.mail_compose_new(),
+        kind: message.origin ? message.origin.kind : 'new',
+        keep: true,
+      };
+      void refresh();
+    },
+  });
+  onMount(() => () => undoPill.leave());
 
   /**
    * "Renvoyer" on an uncertain send (owed again under the same suid, the reader having checked), or
@@ -515,6 +536,17 @@
       sheet = { kind: 'move', ids, flagged: false };
       return;
     }
+    if (action === 'unarchive') {
+      // "Remettre dans la boite de reception": a move to the inbox, through the shared move path.
+      const inbox = folders.find((f) => f.role === 'inbox');
+      if (!inbox) {
+        Log.w('MAIL-UI', 'unarchive: no inbox in the folder tree');
+        showToast(mailErrorText('internal'));
+        return;
+      }
+      await moveTo(inbox.id, ids);
+      return;
+    }
     sheet = null;
     Log.d('MAIL-UI', `action ${action} on ${ids.length}`);
     if (isWholeTarget(ids)) {
@@ -532,7 +564,9 @@
       else offerUndo(action, listedFolderId, undefined, moved);
       if (conversationId && ids.includes(conversationId) && LEAVES.has(action)) onNavigate(null);
     } catch (err) {
-      showToast(mailErrorText(classifyMailFailure(err).kind));
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `action ${action} failed (${kind})`);
+      showToast(mailErrorText(kind));
     }
   }
 
@@ -672,10 +706,10 @@
     return action === 'not_spam' ? folders.find((f) => f.role === 'inbox')?.id : undefined;
   }
 
-  async function moveTo(folderId: string) {
-    const ids = sheet?.ids ?? [];
+  async function moveTo(folderId: string, given?: string[]) {
+    const ids = given ?? sheet?.ids ?? [];
     sheet = null;
-    Log.d('MAIL-UI', `move ${ids.length}`);
+    Log.d('MAIL-UI', `move ${ids.length} to ${folderId}`);
     if (refuseDuringRun('move')) return;
     if (isWholeTarget(ids)) {
       await applyWhole('move', ids, folderId);
@@ -689,7 +723,9 @@
       } else offerUndo('move', listedFolderId, folderId, moved);
       if (conversationId && ids.includes(conversationId)) onNavigate(null);
     } catch (err) {
-      showToast(mailErrorText(classifyMailFailure(err).kind));
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `the move failed (${kind})`);
+      showToast(mailErrorText(kind));
     }
   }
 
@@ -701,7 +737,7 @@
 
   /** A swipe or a row-menu pick: the shared `apply`, never a second path. */
   function swiped(action: MailSwipeAction, id: string) {
-    void apply(action === 'toggle_read' ? readToggle(id) : 'archive', [id]);
+    void apply(action === 'toggle_read' ? readToggle(id) : action, [id]);
   }
 
   /** An entry of a row's menu, or the star of a row: `open`, or the shared `apply`. */
@@ -1099,17 +1135,18 @@
       bind:this={composer}
       api={client.api}
       unreachable={store.offline}
-      send={(message) => client.outbox.send(message)}
+      send={(message) => client.outbox.send(message, { undoWindowMs: UNDO_SEND_MS })}
       drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
       kind={compose.kind}
-      keep={retakenSlot !== undefined}
+      keep={retakenSlot !== undefined || compose.keep === true}
       onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
       initial={compose.initial}
       from={composeMailbox}
       title={compose.title}
       onClose={() => (compose = null)}
-      onSent={() => {
+      onSent={(outcome) => {
         compose = null;
+        if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
         void refresh();
       }}
     />

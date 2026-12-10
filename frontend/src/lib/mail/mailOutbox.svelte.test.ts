@@ -6,6 +6,7 @@ import { emptyMessage } from './mailCompose';
 import { MailError } from './mailErrors';
 import { mailCopyFor, mailLocalCopyKeys } from './mailLocalCopy';
 import { eraseMailLocalData } from './mailLocalData';
+import { mailDraftStoreFor, takenBackSlot } from './mailLocalDraft';
 import {
   MailOutbox,
   mailOutboxKeys,
@@ -76,18 +77,21 @@ function outbox(
     key?: string | null;
     mailbox?: string;
     storage?: Storage;
+    now?: () => number;
   } = {}
 ) {
-  const { ready = true, remembered = true, key = KEY_A, mailbox = BOX, storage } = opts;
+  const { ready = true, remembered = true, key = KEY_A, mailbox = BOX, storage, now } = opts;
   const state = { ready, remembered, key };
   const box = new MailOutbox({
     userId: USER,
     deviceKey: () => state.key,
     api: server,
+    drafts: (mb) => mailDraftStoreFor(USER, () => state.key, mb, storage),
     queueMailbox: () => (state.remembered ? mailbox : null),
     readyMailbox: () => (state.ready ? mailbox : null),
     notReadyCause: () => 'transport',
     storage,
+    now,
   });
   return { box, state };
 }
@@ -729,6 +733,156 @@ describe('the erasure and the key change', () => {
     // Still under the old key: parked, there for the reader, never removed by the re-seal.
     expect(moved.unreadable).toBe(1);
     expect(mailOutboxKeys(USER, storage)).toHaveLength(2);
+  });
+});
+
+describe('the undo window of a send (a not-before time on the durable entry)', () => {
+  const T0 = 1_000_000;
+  const clock = (start = T0) => {
+    const c = { t: start };
+    return { c, now: () => c.t };
+  };
+
+  it('is written and NOT sent now: an undoable outcome, nothing at the server, nothing shown as owed', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const outcome = await box.send(message(), { undoWindowMs: 5000 });
+    expect(outcome).toMatchObject({ kind: 'undoable', notBefore: c.t + 5000 });
+    expect(server.send).not.toHaveBeenCalled();
+    expect(mailOutboxKeys(USER)).toHaveLength(1);
+    await box.refresh();
+    expect(box.items).toEqual([]);
+  });
+
+  it('a drain INSIDE the window leaves it alone; the first after it sends it once, silently', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const events: OutboxEvent[] = [];
+    box.onEvent((e) => events.push(e));
+    await box.send(message(), { undoWindowMs: 5000 });
+    c.t += 4999;
+    await box.drain();
+    expect(server.send).not.toHaveBeenCalled();
+    c.t += 1;
+    await box.drain();
+    await box.drain();
+    expect(server.delivered).toHaveLength(1);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  it('a KILL during the window still sends it exactly once at the next run, never doubled', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const sent = message();
+    await outbox(server, { now }).box.send(sent, { undoWindowMs: 5000 });
+    // Killed: a new page, the same device, the window long over.
+    c.t += 60_000;
+    await outbox(server, { now }).box.drain();
+    await outbox(server, { now }).box.drain();
+    expect(server.delivered).toHaveLength(1);
+    expect(server.delivered[0].suid).toBe(sent.suid);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
+  it('a clock that jumped BACKWARDS never holds a send: it is due, and cannot be taken back', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const outcome = await box.send(message(), { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    c.t -= 3_600_000;
+    expect(await box.cancelSend(outcome.slot)).toBeNull();
+    await box.drain();
+    expect(server.delivered).toHaveLength(1);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
+  it('"Annuler" inside the window removes it and returns the whole message; nothing ever leaves', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const sent: OutgoingMessage = {
+      ...message(),
+      attachments: [
+        { uploadId: 'up-1', filename: 'a.pdf', contentType: 'application/pdf', size: 3 },
+      ],
+    };
+    const outcome = await box.send(sent, { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    c.t += 2000;
+    expect(await box.cancelSend(outcome.slot)).toEqual(sent);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+    c.t += 60_000;
+    await box.drain();
+    expect(server.send).not.toHaveBeenCalled();
+  });
+
+  it('a take-back leaves the mail as a DEVICE DRAFT, uploads included - a "kill" before the composer reopens loses nothing', async () => {
+    const server = fakeServer();
+    const { now } = clock();
+    const { box } = outbox(server, { now });
+    const sent: OutgoingMessage = {
+      ...message(),
+      attachments: [
+        { uploadId: 'up-1', filename: 'a.pdf', contentType: 'application/pdf', size: 3 },
+      ],
+    };
+    const outcome = await box.send(sent, { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    await box.cancelSend(outcome.slot);
+    // The "kill": nothing in memory survives. A new outbox and a new draft store read the disk only.
+    const afterKill = mailDraftStoreFor(USER, () => KEY_A, BOX);
+    const kept = await afterKill.load(takenBackSlot(sent));
+    expect(kept?.subject).toBe(sent.subject);
+    expect(kept?.text).toBe(sent.text);
+    expect(kept?.attachments).toEqual(sent.attachments);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+    await outbox(server, { now }).box.drain();
+    expect(server.send).not.toHaveBeenCalled();
+  });
+
+  it('a take-back whose draft cannot be written keeps the send queued: the mail is never in neither place', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box, state } = outbox(server, { now });
+    const outcome = await box.send(message(), { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    state.key = null;
+    expect(await box.cancelSend(outcome.slot)).toBeNull();
+    expect(mailOutboxKeys(USER)).toHaveLength(1);
+    state.key = KEY_A;
+    c.t += 5000;
+    await box.drain();
+    expect(server.delivered).toHaveLength(1);
+  });
+
+  it('"Annuler" after the window, or twice, is too late: null, and the mail is sent once', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const outcome = await box.send(message(), { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    c.t += 5000;
+    expect(await box.cancelSend(outcome.slot)).toBeNull();
+    await box.drain();
+    expect(await box.cancelSend(outcome.slot)).toBeNull();
+    expect(server.delivered).toHaveLength(1);
+  });
+
+  it('a failure after the window is still told (held, not silent)', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(new MailError('server', 'http-400'));
+    const { c, now } = clock();
+    const { box } = outbox(server, { now });
+    const events: OutboxEvent[] = [];
+    box.onEvent((e) => events.push(e));
+    await box.send(message(), { undoWindowMs: 5000 });
+    c.t += 5000;
+    await box.drain();
+    expect(events.map((e) => e.kind)).toEqual(['send_held']);
   });
 });
 

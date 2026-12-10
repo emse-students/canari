@@ -30,7 +30,11 @@
   import type { ChannelPollDraft } from '$lib/utils/chat/channelCrypto';
   import EmptyState from '../shared/EmptyState.svelte';
   import { groupMessages, isMessageGroupRow } from '$lib/utils/messageGrouping';
-  import { sliceAlignedToBatchRuns } from '$lib/utils/chat/mediaBatchGrouping';
+  import {
+    boxElementId,
+    sliceAlignedToBatchRuns,
+    stackLeadOfMembers,
+  } from '$lib/utils/chat/mediaBatchGrouping';
   import { computeMessageListSwitchTime } from '$lib/utils/chat/messageUtils';
   import {
     entryWindowStart,
@@ -1154,6 +1158,7 @@
       chatContainer.getBoundingClientRect().bottom,
       parseFloat(getComputedStyle(chatContainer).paddingBottom)
     );
+    let leadOfMember: Map<string, string> | undefined;
     const index = lastRowAbove(
       messageRows.length,
       (i) => {
@@ -1162,7 +1167,9 @@
         // A row below the window, or not yet drawn, is below; a DRAWN row with no element is boxless
         // (`null`): it must not steer the search (`lastRowAbove`).
         if (!row) return Infinity;
-        const el = document.getElementById(`msg-${row.message.id}`);
+        // A hidden member of a multi-media stack has no element of its own: it is drawn by its lead.
+        leadOfMember ??= stackLeadOfMembers(visibleMessageGroups);
+        const el = document.getElementById(boxElementId(row.message.id, leadOfMember));
         return el ? el.getBoundingClientRect().top : null;
       },
       limit,

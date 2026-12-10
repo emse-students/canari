@@ -183,7 +183,7 @@ function reportUnreadableLines(count: number, where: string): void {
   console.error(
     `[OUTBOX_MIRROR] ${where}: ${count} queued line(s) or file(s) could not be read back - the member is told`
   );
-  showToast(m.chat_outbox_lines_unreadable({ count }), 'error', 8000);
+  showToast(m.chat_outbox_lines_unreadable({ count }), 'error', { durationMs: 8000 });
 }
 
 /**
@@ -412,7 +412,7 @@ export function reportNativeQueueUnreachable(held: number, side: MirrorAdoptionS
   showToast(
     side === 'queue' ? m.chat_outbox_queue_unreadable() : m.chat_outbox_native_queue_unreachable(),
     'error',
-    8000
+    { durationMs: 8000 }
   );
 }
 

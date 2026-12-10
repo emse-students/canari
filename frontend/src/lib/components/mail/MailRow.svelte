@@ -2,7 +2,7 @@
   /**
    * ONE CONVERSATION OF THE LIST (mockups "Boîte de réception", "Sélection multiple").
    *
-   * The avatar, the senders, the date, the subject with the message count, the fragment, the clip
+   * The avatar, the senders, the date, the subject, the fragment, the message count pill, the clip
    * and the star - bold while unread. A press opens it; a press on the avatar (a circle appears over it
    * on hover, desktop) selects it, and so does Ctrl/Cmd+click anywhere on the row; Shift+click selects
    * the range from the row last toggled. Once selecting, every press toggles. The swipe is the LIST's (`MailList` hears the touch once for every
@@ -33,6 +33,8 @@
     offset: number;
     /** What letting go does now, when armed. */
     armed: MailSwipeAction | null;
+    /** What the left swipe does in the folder listed: "Archiver", or the way back in the archive. */
+    leftAction?: 'archive' | 'unarchive';
     onOpen: (id: string) => void;
     onToggle: (id: string) => void;
     /** Shift+click: the range from the row last toggled to this one (a plain toggle when omitted). */
@@ -52,6 +54,7 @@
     active,
     offset,
     armed,
+    leftAction = 'archive',
     onOpen,
     onToggle,
     onRange = onToggle,
@@ -104,7 +107,9 @@
         </span>
       {:else}
         <span class="flex items-center gap-2 {armed ? '' : 'opacity-60'}">
-          {m.mail_action_archive()}<Archive size={20} />
+          {leftAction === 'unarchive' ? m.mail_action_unarchive() : m.mail_action_archive()}<Archive
+            size={20}
+          />
         </span>
       {/if}
     </div>
@@ -131,27 +136,26 @@
       onmousedown={keepTextUnselected}
       data-mail-row-avatar
     >
-      <!-- The photo stays; selecting fades it and draws a check over it (owner, 2026-12-09). -->
-      <span class="relative block">
-        <MailRowFaces
-          {faces}
-          seed={conversation.id}
-          class="transition-opacity {selected
-            ? 'opacity-50'
-            : selecting
-              ? 'opacity-60'
-              : 'md:group-hover:opacity-60'}"
-        />
+      <!-- SELECTION SWAPS THE FACES FOR ONE CIRCLE (owner, 2026-12-10): empty and bordered while
+           selectable, filled accent with a check once selected; no opacity on a photo, no check over a
+           face. The circle is a single avatar's size, so a stack and a lone face line up alike. -->
+      <span class="relative block h-14 w-14">
         <span
-          class="text-text-main pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity {selected
-            ? 'opacity-100'
-            : selecting
-              ? 'opacity-60'
-              : 'opacity-0 md:group-hover:opacity-60'}"
-          aria-hidden="true"
-          data-mail-row-check
+          class={selecting || selected ? 'hidden' : 'md:group-hover:hidden'}
+          data-mail-row-faces-box
         >
-          <Check size={28} strokeWidth={3} />
+          <MailRowFaces {faces} seed={conversation.id} />
+        </span>
+        <span
+          class="h-14 w-14 items-center justify-center rounded-full border-2 {selecting || selected
+            ? 'flex'
+            : 'hidden md:group-hover:flex'} {selected
+            ? 'bg-accent border-accent text-on-accent'
+            : 'border-cn-border'}"
+          data-mail-row-check
+          data-selected={selected ? '' : undefined}
+        >
+          {#if selected}<Check size={28} strokeWidth={3} aria-hidden="true" />{/if}
         </span>
       </span>
     </Button>
@@ -163,24 +167,37 @@
       data-mail-row-open
     >
       <span class="flex items-baseline gap-2">
-        <span
-          class="text-text-main text-fade min-w-0 flex-1 text-sm {unread
-            ? 'font-bold'
-            : 'font-semibold'}">{senders}</span
-        >
+        <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span
+            class="text-text-main text-fade min-w-0 text-sm {unread
+              ? 'font-bold'
+              : 'font-semibold'}"
+            data-mail-row-senders>{senders}</span
+          >
+          <!-- THE THREAD COUNT: its own pill after the names, never part of the subject string
+               (owner, 2026-12-10: "Re: Gala XYZ3" read as one subject). -->
+          {#if conversation.messageCount > 1}
+            <span
+              class="bg-cn-surface-alt text-text-muted shrink-0 rounded-full px-1.5 text-xs font-semibold"
+              aria-label={m.mail_thread_count({ count: conversation.messageCount })}
+              data-mail-row-count>{conversation.messageCount}</span
+            >
+          {/if}
+        </span>
         <span class="shrink-0 text-xs {unread ? 'text-accent-text font-bold' : 'text-text-muted'}"
           >{mailListDate(conversation.date, now)}</span
         >
       </span>
-      <!-- LINE 2, AS A DISCUSSIONS ROW'S PREVIEW: the subject (main colour) then " · " and the
-           fragment (muted), ONE line with one ellipsis; the count digit stays after the subject. -->
+      <!-- LINE 2, AS A DISCUSSIONS ROW'S PREVIEW: the subject (main colour, heavier than the
+           fragment even when read) then " · " and the fragment (muted, regular), ONE line with one
+           ellipsis. The count lives on line 1. -->
       <span class="flex items-center gap-1.5">
         <span class="text-fade min-w-0 flex-1 text-sm" data-mail-row-line2>
-          <span class="text-text-main {unread ? 'font-bold' : 'font-normal'}">{subject}</span
-          >{#if conversation.messageCount > 1}<span class="text-text-muted text-xs font-bold">
-              {conversation.messageCount}</span
-            >{/if}{#if conversation.fragment}<span class="text-text-muted"
-              >&nbsp;·&nbsp;{conversation.fragment}</span
+          <span class="text-text-main {unread ? 'font-bold' : 'font-medium'}" data-mail-row-subject
+            >{subject}</span
+          >{#if conversation.fragment}<span
+              class="text-text-muted font-normal"
+              data-mail-row-fragment>&nbsp;·&nbsp;{conversation.fragment}</span
             >{/if}
         </span>
         {#if conversation.flags.attachment}

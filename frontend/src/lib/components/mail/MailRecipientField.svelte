@@ -103,7 +103,7 @@
   }
 </script>
 
-<div class="border-cn-border flex flex-col border-b" data-mail-recipients={id}>
+<div class="border-cn-border-field flex flex-col border-b" data-mail-recipients={id}>
   <div class="flex flex-wrap items-center gap-1.5 px-4 py-1.5">
     <label for={id} class="text-text-muted w-10 shrink-0 text-sm font-semibold">{label}</label>
     {#each recipients as recipient (recipient.address)}

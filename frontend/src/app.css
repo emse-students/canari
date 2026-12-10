@@ -86,6 +86,7 @@
      panel it sits on, which is lighter in dark and darker in light. */
   --color-control-fill: var(--control-fill);
   --color-cn-border: var(--cn-border);
+  --color-cn-border-field: var(--cn-border-field);
   --color-text-main: var(--text-main);
   --color-text-muted: var(--text-muted);
   --color-green-ok: var(--green-ok);
@@ -542,6 +543,11 @@
      and most of them have not been re-examined yet, so an input that has no fill of its own must
      not vanish outright. Take it down as surfaces get their fills. */
   --cn-border: rgba(0, 0, 0, 0.1);
+  /* A FIELD'S OWN BOUNDARY, for the line that is the ONLY affordance of a field (the quiet mail
+     fields, `Input quiet`): WCAG 1.4.11 asks 3:1 and `--cn-border` is 1.25:1 in light, 1.31:1 in
+     dark. Measured on `--cn-surface`: light 45% black = 3.36:1. Never a card or a divider -
+     `--cn-border` stays for those. `quietContrast.test.ts` asserts the ratio from this file. */
+  --cn-border-field: rgba(0, 0, 0, 0.45);
   /* ============================== THE CONTROLS ==============================
      ONE HEIGHT FOR EVERY CONTROL IN A ROW (owner, 2026-11-07: *"les boutons ne sont pas alignes, ont
      des hauteurs differentes et des styles differents"*): a button, a select and a text field are
@@ -765,6 +771,8 @@
   --cn-surface-card: #1c1c1c;
   /* Same reasoning as the light hairline above - see there. */
   --cn-border: rgba(255, 255, 255, 0.1);
+  /* Same purpose as the light `--cn-border-field`: dark 35% white on #121212 = 3.21:1. */
+  --cn-border-field: rgba(255, 255, 255, 0.35);
   /* Same reasoning as the light pair above - see there. */
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);

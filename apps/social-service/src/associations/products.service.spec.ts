@@ -524,6 +524,61 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
     });
   });
 
+  describe('editing a product the shop sells (owner, 2026-12-10)', () => {
+    it('saves a new price, names the fields in an audit line with the actor, and touches no purchase', async () => {
+      const { service, productRepo, assoRepo, purchaseRecordService, checkouts } = makeService();
+      assoRepo.findOne.mockResolvedValue(asso());
+      productRepo.findOne.mockResolvedValue(
+        product({ amountCents: 1000, description: 'secret text' })
+      );
+      const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+
+      await service.update(
+        'asso1',
+        'prod1',
+        { name: 'Polo', description: 'other secret', amountCents: 2500 } as any,
+        false,
+        'actor-user-id'
+      );
+
+      expect(productRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Polo', amountCents: 2500 })
+      );
+      const line = log.mock.calls.map((c) => String(c[0])).find((l) => l.includes('[AUDIT]'));
+      expect(line).toContain('actor-us');
+      expect(line).toContain('name');
+      expect(line).toContain('description');
+      expect(line).toContain('amountCents(1000->2500)');
+      expect(line).not.toContain('secret');
+      // History is never rewritten: no purchase record or checkout is created or updated.
+      expect(purchaseRecordService.create).not.toHaveBeenCalled();
+      expect(checkouts.tx.update).not.toHaveBeenCalled();
+      expect(checkouts.rows).toHaveLength(0);
+    });
+
+    it('logs no audit line for an edit that is refused (balance_topup by a non-admin)', async () => {
+      const { service, productRepo, assoRepo } = makeService();
+      assoRepo.findOne.mockResolvedValue(asso());
+      productRepo.findOne.mockResolvedValue(product({ type: 'balance_topup', amountCents: 1000 }));
+      const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+      jest.spyOn((service as any).logger, 'debug').mockImplementation(() => undefined);
+      await expect(
+        service.update('asso1', 'prod1', { amountCents: 2500 } as any, false, 'u1')
+      ).rejects.toThrow();
+      expect(productRepo.save).not.toHaveBeenCalled();
+      expect(log.mock.calls.map((c) => String(c[0])).join(' ')).not.toContain('[AUDIT]');
+    });
+
+    it('says no field changed when the save repeats the stored values', async () => {
+      const { service, productRepo, assoRepo } = makeService();
+      assoRepo.findOne.mockResolvedValue(asso());
+      productRepo.findOne.mockResolvedValue(product({ amountCents: 1000 }));
+      const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+      await service.update('asso1', 'prod1', { amountCents: 1000 } as any, false, 'u1');
+      expect(log.mock.calls.map((c) => String(c[0])).join(' ')).toContain('no field changed');
+    });
+  });
+
   describe('a product must be priced, and its free-amount bounds payable', () => {
     const unpriced = { name: 'Mystery', type: 'other' } as const;
 
@@ -4904,6 +4959,22 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       expect(t.records[0]).toMatchObject({ amountCents: 1500 });
     });
 
+    it('settles a base-price edit made while the buyer is at Lydia at the amount REQUESTED, under the name it had (owner, 2026-12-10)', async () => {
+      const shirt = product({ name: 'T-shirt', amountCents: 1000 });
+      const t = setup();
+      t.assoRepo.findOne.mockResolvedValue(asso());
+      t.productRepo.findOne.mockResolvedValue(shirt);
+      const { checkoutId, amountCents } = await t.checkout();
+      expect(amountCents).toBe(1000);
+
+      // The manager reprices and renames the product: the open attempt and its payment keep theirs.
+      t.productRepo.findOne.mockResolvedValue({ ...shirt, name: 'Polo', amountCents: 2500 });
+      t.setState('paid');
+      await t.service.confirmCheckout('asso1', 'prod1', checkoutId, 'user1');
+      expect(t.records).toHaveLength(1);
+      expect(t.records[0]).toMatchObject({ amountCents: 1000, productName: 'T-shirt' });
+    });
+
     // Nothing is delivered for a product deleted while its buyer was paying: the money is recorded
     // with the marker a refund is owed on, never as an ordinary paid purchase.
     it('a payment for a product deleted meanwhile is recorded paid_not_granted, at ERROR', async () => {
@@ -5372,7 +5443,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
     });
 
     it.each([
-      ['LYDIA_BUSINESS_NOT_VALIDATED', 'request-refused', 'PAYMENTS_NOT_ACTIVATED'],
+      ['LYDIA_BUSINESS_NOT_VALIDATED', 'request-refused', 'PAYMENTS_BLOCKED'],
       ['LYDIA_BUSINESS_BLOCKED', 'request-blocked', 'PAYMENTS_BLOCKED'],
     ])(
       'core`s %s (error 5 / 2701): the attempt released, the HOLDER reverted (%s), the payer`s typed 409 %s',
@@ -5381,18 +5452,30 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         (t.httpService.post as jest.Mock).mockImplementationOnce(() =>
           throwError(() =>
             Object.assign(new Error('refused'), {
-              response: { status: 400, data: { code: coreCode, providerCode: '5' } },
+              response: {
+                status: 400,
+                data: {
+                  code: coreCode,
+                  providerCode: '5',
+                  message: "Ce lieu d'activite est temporairement bloque",
+                },
+              },
             })
           )
         );
         const refusal = await t.checkout().catch((e: unknown) => e);
         expect(refusal).toBeInstanceOf(ConflictException);
         expect((refusal as ConflictException).getResponse()).toMatchObject({ code: payerCode });
+        // The payer is never told Lydia's sentence (the managers read it on their card).
+        expect(JSON.stringify((refusal as ConflictException).getResponse())).not.toContain(
+          'activite'
+        );
         expect(t.checkouts.rows[0].status).toBe('cancelled');
         expect(t.associationsService.revertLydiaReadinessAfterRefusal).toHaveBeenCalledWith(
           'acct_1',
           cause,
-          { path: 'shop', id: t.checkouts.rows[0].id }
+          { path: 'shop', id: t.checkouts.rows[0].id },
+          "Ce lieu d'activite est temporairement bloque"
         );
       }
     );
@@ -5436,7 +5519,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         .mockImplementationOnce(error5);
       const refusal = await t.checkout().catch((e: unknown) => e);
       expect((refusal as ConflictException).getResponse()).toMatchObject({
-        code: 'PAYMENTS_NOT_ACTIVATED',
+        code: 'PAYMENTS_BLOCKED',
       });
       expect(t.checkouts.rows.map((r) => r.status)).toEqual(['cancelled', 'cancelled']);
       expect(t.associationsService.revertLydiaReadinessAfterRefusal).toHaveBeenCalledTimes(2);
@@ -5493,7 +5576,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       const refusal = await t.checkout().catch((e: unknown) => e);
       expect(refusal).toBeInstanceOf(ConflictException);
       expect((refusal as ConflictException).getResponse()).toMatchObject({
-        code: 'PAYMENTS_NOT_ACTIVATED',
+        code: 'PAYMENTS_BLOCKED',
       });
       expect(t.calls.filter((c) => c.route === 'create-checkout-session')).toEqual([]);
       expect(t.checkouts.rows).toHaveLength(0);

@@ -1112,7 +1112,7 @@ Settings pages, fixed in one pull request:
 | `MailList`, `MailRow` | search, filter pills (`all`, `unread`, `flagged`, `attachment` - Zimbra terms, `mailFormat.ts`), pull to refresh, paging on `nearViewport`, the row's avatar (a tap selects), long-press to select, swipes |
 | `MailActionBar` | the selection bar (archive, trash, read or unread, more) and the conversation's bar |
 | `MailFolderList` | system folders with unread counts, "Suivis" (`is:flagged` over the whole mailbox, the reader's search in its own parentheses so an `or` cannot escape it - `viewSearch`), "Archives", the user's folders; never a half list - no row before the tree first loads (a failed mailbox says so there), the last known tree kept when a refresh fails |
-| `MailThread` | the conversation, oldest first: the newest open, earlier ones folded, beyond three a "N messages plus anciens" pill; marked read as it opens (through the store, so the badge follows); its read and flag state follow every action the server applied to it, whoever pressed it (`MailStore.onActed`); attachments downloaded with `saveBlobAs`; reply, reply all, forward |
+| `MailThread` | the conversation, oldest first (2026-12-10, [mail-thread](mail-thread.md)): the first folded, a "N messages" block for two or more read ones between, the last open at the bottom, Sent included, quotes behind a toggle; marked read as it opens (through the store, so the badge follows); its read and flag state follow every action the server applied to it, whoever pressed it (`MailStore.onActed`); attachments downloaded with `saveBlobAs`; reply, reply all, forward |
 | `MailCompose`, `MailRecipientField` | to/cc/bcc chips with the directory's suggestions (`MailApi.directory`, a request counter so a late answer never replaces a newer one), attachments uploaded as attached, sent as plain text through lot 2's `mailCompose.ts`; closing with something the reader WROTE saves a draft (`composeDirty`: a reply's or a `mailto:`'s prefilled recipients do not count), and every way out - the X, the scrim, Escape, system Back - goes through the composer's own `close`. **Below `sm` it is the whole screen** (owner, 2026-11-29): no scrim margin, no corners, the safe areas and `--keyboard-occlusion-bottom` padded inside it; from `sm` up the centred sheet. Done by `ModalOverlay`'s `phoneFullScreen` flag rather than a layer of the composer's own: the portal, the overlay stack's z-order, the history entry for Back and the double Escape binding stay ONE implementation, and only the plate's and the panel's classes vary |
 | `MailHtmlFrame` | D9, below |
 | `MailStatePanel` | every state: an error is an `alert` with "Réessayer" only when `mailErrorRetryable`, anything else a `status` |
@@ -1142,6 +1142,22 @@ archive folder, nothing to trash in the trash or junk (deleting for good is a pr
 The direction is decided once under the reply swipe's measured slop (`REPLY_SWIPE_LOCK_PX`); a
 vertical stroke is the list's scroll. Past 96 px letting go acts; the row stops following at 160 px.
 The touch listener is non-passive only on a coarse pointer.
+
+**As built (owner, 2026-12-10, iPhone): the swipes are RIGHT = read / unread, LEFT = archive, and in
+the archive folder LEFT = "Remettre dans la boite de reception" (`unarchive`, a move to the inbox
+through the shared move path).** The list's `<ul>` carries `data-owns-horizontal-swipe`, so the shell's
+tab swipe never arms on a stroke that starts on a row (it did: the row revealed "Marquer comme lu"
+while the whole page slid, [section navigation](frontend/section-navigation.md)).
+
+**"Deplacer vers" did nothing (same report, nothing logged at all).** The row menu CLOSED itself
+(clearing the list's `rowMenu` state) and only then named the pick; the list's handler read the row
+through a `$derived` of that state, already `null`, and threw before the screen's first log line.
+Every menu entry was exposed, not only the move - the move was the one the owner pressed. Now the
+menu names the pick FIRST and closes after, the list guards a missing row with a warning, and the
+screen's move and action catches log (`MAIL-UI`) before showing the error pill. Pinned by
+`MailList.rowMenu.svelte.test.ts` (it fails with `Cannot read properties of null` when the order is
+reverted). The archive's row menu offers the way back and no "Archiver"; "Deplacer vers" lists every
+folder but the one listed, Drafts and Sent.
 
 ### D9 - the HTML sandbox (`mail/mailHtml.ts`, `MailHtmlFrame.svelte`, `security/mailFrameScript.js`)
 
@@ -2527,3 +2543,7 @@ reaches the extension after a force-quit and is not throttled as background work
 cursor and the sealed copy in the App Group container, the Zimbra delta in the extension (Swift or the
 Rust FFI the extension already links), and the subscription column reused as it is. Planned in
 [the backlog entry](backlog.d/ios-new-mail-notifications-through-the-notification-filter.md).
+
+### The undo window of a send (2026-12-10)
+
+A send from the composer is written to the outbox with a not-before time five seconds ahead and leaves at the first drain after it, under the same suid as every replay; nothing in the transport changes. A send queued just before the app is backgrounded leaves at the next drain (the page may be frozen, so the wake-up timer is only a nudge). The mechanism, the cancel rule and its tests are in [mail-client](mail-client.md#undo-send-owner-2026-12-10).

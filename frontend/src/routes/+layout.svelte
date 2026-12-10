@@ -15,6 +15,7 @@
   import { cancelRestore } from '$lib/navigation/scrollMemory';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
   import { onMount, tick, untrack } from 'svelte';
+  import { enforceMediaCacheCap } from '$lib/utils/mediaCacheLedger';
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
@@ -264,6 +265,9 @@
     // And the camera's volume-key and sensor flag a camera of the previous page may have left armed.
     initCameraHardware();
     themeStore.init();
+    // A device already over the media cache's cap comes under it now, not at its next download (the
+    // cache is device-wide, so no account is needed). Never throws; says one line only if it evicts.
+    void enforceMediaCacheCap();
     startTabIndicator();
     publishTextZoom();
     const disposeDynamicType = followIosDynamicType(isIosApp);
@@ -372,7 +376,7 @@
     if (inAppBrowser || dndAskDone || !isAndroidTauriRuntime() || !globalSession.isLoggedIn) return;
     dndAskDone = true;
     askCallChannelDndIfOwed(window, (message, action, onClose) =>
-      showToast(message, 'warning', DND_REGRANT_TOAST_MS, action, onClose)
+      showToast(message, 'error', { durationMs: DND_REGRANT_TOAST_MS, action, onDismiss: onClose })
     );
   });
 

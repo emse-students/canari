@@ -128,6 +128,15 @@ describe('shouldIgnoreSwipeTarget', () => {
     expect(shouldIgnoreSwipeTarget(document.getElementById('m'))).toBe(true);
   });
 
+  it('ignores a touch that STARTS inside data-owns-horizontal-swipe, decided from the target alone', () => {
+    // A mail row's swipe and the tab swipe both heard the same stroke (iPhone, 2026-12-10).
+    document.body.innerHTML =
+      '<ul data-owns-horizontal-swipe><li><button id="row" type="button">Mail</button></li></ul>' +
+      '<ul><li><button id="plain" type="button">Card</button></li></ul>';
+    expect(shouldIgnoreSwipeTarget(document.getElementById('row'))).toBe(true);
+    expect(shouldIgnoreSwipeTarget(document.getElementById('plain'))).toBe(false);
+  });
+
   it('does NOT ignore a plain link or button - a feed of card links must stay swipeable', () => {
     // Used to be excluded outright, which left almost nothing in a card-heavy feed able to start
     // the gesture. `classifySwipeRelease` is what actually tells a tap from a drag, by
