@@ -132,3 +132,10 @@ apps/core-service/src/migrations/039_auth_session_token_received_backfill.sql 5d
 # It runs on dev through the next pre-release, with its backup, and its lock time and the boot backfill
 # are measured there before any stable. Any edit holds it again.
 apps/social-service/src/migrations/199_queued_write_ids.sql da23640389c3f3f51751098e5b17c96df5f3d6def290f01931e99f9b90e91ea8
+
+# 064: the group names nulled at rest once every row carries its sealed name (sealed names, slice D,
+# #4560). Data-only. Approved by the lead under the 2026-11-03 delegation on the owner's 2026-12-10
+# conditions: an adversarial deep review of #4560, the counts read on production (42 named groups,
+# 0 legacy) and dev (135, 0 legacy), the dump the deploy takes right before it, and a pass on dev
+# through the next pre-release (dev must then read would_null=0) before any stable ships it.
+apps/chat-delivery-service/src/migrations/064_null_the_group_names_at_rest.sql 17e08f4195c172f02f1327a9e50ff19d924c521adb60ec18edb5ea3335165fb4

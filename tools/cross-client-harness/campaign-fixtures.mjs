@@ -76,6 +76,10 @@ const sub = Object.fromEntries(SPEC.accounts.map((k) => [k, subjectFor(k)]));
 const keyOfUser = Object.fromEntries(Object.entries(sub).map(([k, s]) => [s.toLowerCase(), k]));
 const displayName = (key) => rows(psql(`SELECT "displayName" FROM users WHERE id = '${sub[key]}'`))[0]?.[0] ?? null;
 
+// NOTE (sealed names, slice C): since slice C a group row carries NO stored name (slice D nulls the old
+// ones), and the group's name is MLS state no SQL can read. A lookup by name finds only a group an
+// older build named, so it answers null for a recent one; no id is available to this tool, so the
+// limitation is documented rather than worked around.
 /** The live group `name` the OWNER is a member of, or null; ambiguity is a refusal. */
 function groupOf(name) {
   const found = rows(
