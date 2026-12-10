@@ -1,0 +1,66 @@
+import type { QuestionKind } from './limits';
+
+/** A question as the editor holds it and the API carries it. */
+export interface QuestionDraft {
+  kind: QuestionKind;
+  prompt: string;
+  points: number;
+  /** Seconds; null: the quiz's default. */
+  timeLimitSec: number | null;
+  config: Record<string, unknown>;
+}
+
+/** A blank question of a kind, with the defaults its kind needs to be valid once the prompt is typed. */
+export function blankQuestion(kind: QuestionKind): QuestionDraft {
+  const base = { kind, prompt: '', points: 1000, timeLimitSec: null };
+  switch (kind) {
+    case 'multiple_choice':
+      return {
+        ...base,
+        config: {
+          multi: false,
+          answers: [
+            { text: '', correct: true },
+            { text: '', correct: false },
+          ],
+        },
+      };
+    case 'poll':
+      return {
+        ...base,
+        points: 0,
+        config: { multi: false, answers: [{ text: '' }, { text: '' }] },
+      };
+    case 'true_false':
+      return { ...base, config: { correct: true } };
+    case 'typed_answer':
+      return { ...base, config: { accepted: [''] } };
+    case 'slide':
+      return { ...base, points: 0, config: { body: '' } };
+  }
+}
+
+/**
+ * Moves a question to a new kind keeping its prompt, and its timer when the kind has one: the
+ * kind-specific config starts blank, because an answer list of one kind means nothing in another.
+ */
+export function changeKind(q: QuestionDraft, kind: QuestionKind): QuestionDraft {
+  const next = blankQuestion(kind);
+  return {
+    ...next,
+    prompt: q.prompt,
+    timeLimitSec: kind === 'slide' ? null : q.timeLimitSec,
+    points: next.points === 0 ? 0 : q.points || next.points,
+  };
+}
+
+/** Moves the item at `from` to `to` in a copy of the list; out-of-range moves return the list as is. */
+export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) {
+    return [...list];
+  }
+  const copy = [...list];
+  const [item] = copy.splice(from, 1);
+  copy.splice(to, 0, item);
+  return copy;
+}
