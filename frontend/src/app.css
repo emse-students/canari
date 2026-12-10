@@ -1249,7 +1249,7 @@ html[data-swipe-nav]::view-transition-new(root) {
    page wrapper's box runs under the `fixed` bar, so the incoming page's snapshot - which paints its
    own background - covered the bar that `root` had drawn on the first frame, until the transition
    ended and the live DOM took over. A name of its own puts the bar in a group painted after the
-   pages (paint order), where it is on top from the first frame; the old capture stays under it (see below) and the
+   pages, kept on top by a z-index (below: paint order alone put the incoming page over it); the old capture stays under it (see below) and the
    new one does not animate, so the bar is never faded, morphed or left behind. Only while a swipe
    is under way: a bar with a permanent name would become a transition group of every navigation. */
 html[data-swipe-nav] #bottom-nav {
@@ -1261,6 +1261,16 @@ html[data-swipe-nav]::view-transition-old(bottom-nav),
 html[data-swipe-nav]::view-transition-new(bottom-nav) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* ABOVE THE PAGES BY A Z-INDEX, NOT BY PAINT ORDER (owner, 2026-12-10, Mi 9T screen recording of
+   1.10.0-alpha.3: Discussions -> Menu, the incoming page covered the bar for ~200 ms). The groups are
+   ordered by when their name was first captured: every OLD capture in paint order, then the names that
+   exist only in the new state appended after them. `swipe-nav-in` is such a name - the wrapper wears
+   `swipe-nav-out` in the old state - so its group lands after `bottom-nav` and paints over the bar,
+   whatever the DOM order. Groups are positioned, so a z-index decides it outright. */
+html[data-swipe-nav]::view-transition-group(bottom-nav) {
+  z-index: 1;
 }
 
 /* THE BAR NEVER BLINKS (owner, 2026-12-10, 1.10.0-alpha.2: the bar blinks between two pages).
