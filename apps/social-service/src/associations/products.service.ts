@@ -1619,18 +1619,13 @@ export class ProductsService {
       where: { id: productId, associationId },
     });
     if (!product) throw new NotFoundException('Product not found');
-    // The audit line of an edit: who, which fields (never a description's text). A price change
-    // applies to the NEXT purchase only - a purchase and its checkout carry the amount they were
-    // issued at, so history is never rewritten.
-    this.logger.log(
-      `[AUDIT] [SHOP] product ${productId.slice(0, 8)} of association ${associationId.slice(0, 8)} edited by ` +
-        `${(actorUserId ?? 'unknown').slice(0, 8)}: ${
-          changedProductFields(
-            product as unknown as Record<string, unknown>,
-            dto as unknown as Record<string, unknown>
-          ).join(', ') || 'no field changed'
-        }`
-    );
+    // Judged against the stored row NOW: the edit mutates it below. The audit line is written
+    // only once every check has passed (see `applyEdits`), so a refused edit never logs "edited".
+    const changedFields =
+      changedProductFields(
+        product as unknown as Record<string, unknown>,
+        dto as unknown as Record<string, unknown>
+      ).join(', ') || 'no field changed';
     const owner = await this.assoRepo.findOne({
       where: { id: associationId },
       select: {
@@ -1777,6 +1772,13 @@ export class ProductsService {
         target.maxPurchasesPerUser = null;
         target.maxPurchasesTotal = null;
       }
+      // The audit line of an edit: who, which fields (never a description's text). A price change
+      // applies to the NEXT purchase only - a purchase and its checkout carry the amount they were
+      // issued at, so history is never rewritten. Written after every check, just before the save.
+      this.logger.log(
+        `[AUDIT] [SHOP] product ${productId.slice(0, 8)} of association ${associationId.slice(0, 8)} edited by ` +
+          `${(actorUserId ?? 'unknown').slice(0, 8)}: ${changedFields}`
+      );
     };
     const retags =
       product.type === 'membership' &&

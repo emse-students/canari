@@ -556,6 +556,19 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       expect(checkouts.rows).toHaveLength(0);
     });
 
+    it('logs no audit line for an edit that is refused (balance_topup by a non-admin)', async () => {
+      const { service, productRepo, assoRepo } = makeService();
+      assoRepo.findOne.mockResolvedValue(asso());
+      productRepo.findOne.mockResolvedValue(product({ type: 'balance_topup', amountCents: 1000 }));
+      const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+      jest.spyOn((service as any).logger, 'debug').mockImplementation(() => undefined);
+      await expect(
+        service.update('asso1', 'prod1', { amountCents: 2500 } as any, false, 'u1')
+      ).rejects.toThrow();
+      expect(productRepo.save).not.toHaveBeenCalled();
+      expect(log.mock.calls.map((c) => String(c[0])).join(' ')).not.toContain('[AUDIT]');
+    });
+
     it('says no field changed when the save repeats the stored values', async () => {
       const { service, productRepo, assoRepo } = makeService();
       assoRepo.findOne.mockResolvedValue(asso());
