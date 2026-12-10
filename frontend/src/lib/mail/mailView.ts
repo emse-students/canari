@@ -27,6 +27,7 @@ export function viewSearch(
  */
 export type MailUiAction =
   | 'archive'
+  | 'unarchive'
   | 'trash'
   | 'read'
   | 'unread'

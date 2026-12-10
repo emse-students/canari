@@ -61,24 +61,21 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * POSTs message ACKs with exponential backoff; persists failed ids for the next session.
+ * Most ids one ACK request carries. THE EDGE WAF REFUSES A JSON BODY OF MORE THAN 1000 LEAVES with
+ * an HTML 403 (`jsonLeafBudget.ts`, 2026-12-09), and a device catching up on a backlog (5 526 rows
+ * measured) acknowledges thousands of ids at once: unchunked, every attempt was refused, the ids
+ * were persisted and merged with the next session's, and the mailbox never shrank. Each id is one
+ * leaf; the two identity fields add two.
  */
-export async function ackMessagesWithRetry(
+export const ACK_CHUNK_IDS = 500;
+
+/** One chunk with exponential backoff: true once the server acknowledged it. */
+async function ackChunk(
   historyUrl: string,
   headers: Record<string, string>,
-  body: PendingAckPayload,
+  payload: PendingAckPayload,
   log?: (msg: string) => void
-): Promise<void> {
-  const persisted = readPersistedPendingAcks();
-  const messageIds = [...new Set([...(persisted?.messageIds ?? []), ...body.messageIds])];
-  if (messageIds.length === 0) return;
-
-  const payload: PendingAckPayload = {
-    userId: body.userId,
-    deviceId: body.deviceId,
-    messageIds,
-  };
-
+): Promise<boolean> {
   for (let attempt = 0; attempt <= ACK_BACKOFF_MS.length; attempt++) {
     try {
       // `AbortController` AND NOT `AbortSignal.timeout`, which the oldest WKWebView this ships to
@@ -101,9 +98,7 @@ export async function ackMessagesWithRetry(
         // A portal's `200` acknowledged nothing: `NotFromApiError` lands in the catch below as a
         // failed attempt, so the ids are retried and then persisted, never forgotten.
         assertAnsweredByApi(res, 'POST /api/mls/messages/ack');
-        persistPendingAcks(null);
-        log?.(`[ACK] ${messageIds.length} message(s) acknowledged`);
-        return;
+        return true;
       }
       log?.(`[ACK] HTTP ${res.status} attempt ${attempt + 1}`);
     } catch (e) {
@@ -114,6 +109,31 @@ export async function ackMessagesWithRetry(
     }
   }
 
-  persistPendingAcks(payload);
-  log?.(`[ACK] ${messageIds.length} id(s) persisted for retry on next connect`);
+  return false;
+}
+
+/**
+ * POSTs message ACKs in chunks of {@link ACK_CHUNK_IDS}, each with exponential backoff; the ids a
+ * failed chunk and every chunk after it still owe are persisted for the next session.
+ */
+export async function ackMessagesWithRetry(
+  historyUrl: string,
+  headers: Record<string, string>,
+  body: PendingAckPayload,
+  log?: (msg: string) => void
+): Promise<void> {
+  const persisted = readPersistedPendingAcks();
+  const messageIds = [...new Set([...(persisted?.messageIds ?? []), ...body.messageIds])];
+  if (messageIds.length === 0) return;
+
+  for (let i = 0; i < messageIds.length; i += ACK_CHUNK_IDS) {
+    const chunk = { ...body, messageIds: messageIds.slice(i, i + ACK_CHUNK_IDS) };
+    if (await ackChunk(historyUrl, headers, chunk, log)) continue;
+    const owed = messageIds.slice(i);
+    persistPendingAcks({ ...body, messageIds: owed });
+    log?.(`[ACK] ${owed.length} id(s) persisted for retry on next connect`);
+    return;
+  }
+  persistPendingAcks(null);
+  log?.(`[ACK] ${messageIds.length} message(s) acknowledged`);
 }

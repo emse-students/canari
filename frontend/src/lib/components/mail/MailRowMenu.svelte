@@ -10,6 +10,7 @@
     Archive,
     CornerUpRight,
     FolderInput,
+    Inbox,
     Mail,
     MailOpen,
     Star,
@@ -30,7 +31,7 @@
     anchor: HTMLElement;
     unread: boolean;
     flagged: boolean;
-    /** The folder listed is the archive: no archive entry. */
+    /** The folder listed is not the archive: it offers "Archiver", the archive offers the way back. */
     canArchive: boolean;
     onSelect: (key: MailRowMenuKey) => void;
     onClose: () => void;
@@ -57,6 +58,7 @@
     flag: () => m.mail_action_flag(),
     unflag: () => m.mail_action_unflag(),
     archive: () => m.mail_action_archive(),
+    unarchive: () => m.mail_action_unarchive(),
     move: () => m.mail_action_move(),
     trash: () => m.mail_action_trash(),
   };
@@ -67,6 +69,7 @@
     flag: Star,
     unflag: StarOff,
     archive: Archive,
+    unarchive: Inbox,
     move: FolderInput,
     trash: Trash2,
   };
@@ -84,8 +87,10 @@
 
   function pick(key: string) {
     const opener = anchor;
-    onClose();
+    // Named BEFORE the menu closes: the list reads the row from the menu's own state, which the
+    // close clears (a pick made after it reached nobody: owner, 2026-12-10, "Deplacer vers").
     onSelect(key as MailRowMenuKey);
+    onClose();
     opener.focus?.();
   }
 </script>
