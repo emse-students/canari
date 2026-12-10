@@ -18,7 +18,6 @@
   import { clearMessageJumpWhenLeavingChat } from '$lib/utils/chat/pendingMessageJump';
   import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
   import { takeConversationToReopen } from '$lib/navigation/reopenConversation';
-  import { fade } from 'svelte/transition';
   import { m } from '$lib/paraglide/messages';
   import { showToast } from '$lib/stores/toast.svelte';
   import { flushOwedDmReadMarks } from '$lib/utils/chat/messaging';
@@ -1831,7 +1830,7 @@
   swap, and reported `no stable element` about a screen where the thing was plainly there
   (`openChannel`, 2026-09-05). Same one-attribute cost as `data-conversation-tile`, same reason.
 -->
-<div class="app-layout" data-route-mode={routeMode} in:fade>
+<div class="app-layout" data-route-mode={routeMode}>
   {#if session.isLoggedIn || isLocalPreview || isWorkspacePreview}
     <!-- NO BANNERS HERE ANY MORE, and the two that were are why this comment exists. Both said what
          another banner was already saying: "En attente de connexion" duplicated `OfflineBanner` at
