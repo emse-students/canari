@@ -15,3 +15,9 @@ On dev, once a pre-release carries it: run ADM-11/12 again, then read
 
 Zero is expected: clients at slice 3's build send no such commit. Delete this entry when read. The
 production half (14 days) is in [the production readings](p1-admission-fix-forward-the-production-readings.md).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. On dev, rerun ADM-11 and ADM-12 of tools/cross-client-harness on the current dev alpha.
+2. Read-only on the dev database: `SELECT kind, count(*) FROM uninvited_entries WHERE kind LIKE 'gate-%' GROUP BY kind;`.
+3. PASS: zero rows (clients at slice 3's build send no gated commit). Any row: keep the entry and name the kind. The production half stays in the production-readings entry.

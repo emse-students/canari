@@ -13,3 +13,9 @@ _2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Built 2026-11-29 ([sessions](../sessions.md)). The reading, on dev with the iPhone 12 and two test accounts: sign A in, kill the network, sign A out (the server session stays), restore the network, sign B in; then call A from another device. The iPhone must not ring, and the dev log must carry `[PUSH_REGISTER] ... took over a destination still listed for user=<A>` at B's registration.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. iPhone 12 on the current dev TestFlight build: sign in test account A and confirm its push registered.
+2. Network off, sign A out in Settings (the server session stays), network back on, sign in test account B.
+3. From a web seat call A. PASS: the iPhone does not ring, and the dev chat-delivery log holds `[PUSH_REGISTER] ... took over a destination` at B's registration; a call to B does ring.
