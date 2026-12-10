@@ -177,6 +177,7 @@ import {
 import { endSessionStatePersister, whenEndedSessionStateWritten } from './sessionStatePersisterEnd';
 import { forgetRefusedRotationReloads } from '$lib/mls-client/refusedRotationReloads';
 import { disarmForegroundRerun, disarmStrayOwed } from '$lib/mls-client/initializeConnection';
+import { releaseParkedApiRequests } from '$lib/utils/apiFetch';
 import { topUpKeyPackagesOnLowSignal } from '$lib/mls-client/keyPackageTopUp';
 import { mlsHostCapability } from '$lib/mls-client/mlsHost/mlsHostCapability';
 import {
@@ -4602,6 +4603,8 @@ export function tearDownLiveSession(
   // next sign-in's (or into none).
   disarmForegroundRerun();
   disarmStrayOwed();
+  // A GET parked for the foreground belongs to this session too.
+  releaseParkedApiRequests();
   // Same reason, and the presence poll outlives a logout: an edge arriving afterwards would
   // reconcile history for the user who just signed out.
   unregisterPeerReturn?.();

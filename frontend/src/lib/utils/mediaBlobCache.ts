@@ -14,11 +14,13 @@ import {
   MediaNotFoundError,
   MediaPurgedError,
   MediaUnreachableError,
+  markMediaCutIfSuspended,
   readMediaBody,
   resolveMediaCredential,
 } from './mediaErrors';
 import { noteMediaCacheHit } from './mediaTouch';
-import { markDeadlineIfSuspended, suspensionStamp } from './suspensionEpoch';
+import { suspensionStamp } from './suspensionEpoch';
+import { typeBareFetchRejection } from './transportFailure';
 import { mediaLoadHint } from './mediaLoadPolicy';
 import { readBodyUnderProgressDeadline } from './mediaBodyReader';
 import { GateRank, mediaRequestGate, type GateLane, type LoadHint } from './requestGate';
@@ -254,9 +256,11 @@ async function requestMedia<T = undefined>(
       } catch (err) {
         // An abandoned load is not an unreachable link: its own abort goes up unchanged.
         if (signal?.aborted) throw err;
-        // A request the app's suspension cut is told at the throw (`suspensionEpoch.ts`).
-        if (err instanceof Error) markDeadlineIfSuspended(stamp, err);
-        throw new MediaUnreachableError(err);
+        // A request the app's suspension cut is told at the throw (`suspensionEpoch.ts`), and only
+        // once typed: a bare fetch TypeError is the transport failure it says, nothing else is marked.
+        const typed = typeBareFetchRejection(err, url, { signal });
+        markMediaCutIfSuspended(stamp, typed);
+        throw new MediaUnreachableError(typed);
       }
       if (!res.ok && !(from !== undefined && res.status === 416)) {
         if (res.status === 410) throw new MediaPurgedError();

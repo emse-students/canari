@@ -194,6 +194,20 @@ describe('a deadline expiry while the app is STILL off screen', () => {
   });
 });
 
+describe('a dead server stays visible once the app is back on screen', () => {
+  // The off-screen rule above ends with the screen: an answer to another request, once the app is
+  // back, proves the link and the server, so a request that still fails is the failure it looks like.
+  it('is NOT marked when another request was answered after the return', async () => {
+    const parked = startRequest();
+    foregroundEdge(false);
+    foregroundEdge(true);
+    await answerFromApi();
+    parked.settle(new RequestDeadlineError('read', 20000, 'GET', '/x', 0));
+    const thrown = await parked.outcome;
+    expect(epoch.isSuspendedFailure(thrown)).toBe(false);
+  });
+});
+
 describe('what the suspension says about itself', () => {
   const said = (info: { mock: { calls: unknown[][] } }): string[] =>
     info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[SUSPENSION]'));

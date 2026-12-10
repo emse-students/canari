@@ -51,3 +51,21 @@ describe('a media body cut across the suspension', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('only a transport cut is marked as the suspension cut', () => {
+  it('keeps the warning for an integrity error thrown while the app is off screen', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await readMediaBody(() => Promise.resolve(1)); // installs the suspension listener
+    let fail!: (e: unknown) => void;
+    const body = readMediaBody(() => new Promise<number>((_, reject) => (fail = reject)));
+    foregroundEdge(false);
+    fail(new Error('integrity check failed'));
+    const err = await body.catch((e: unknown) => e);
+
+    expect(isSuspendedFailure(err)).toBe(false);
+    logMediaFailure('PostMedia', mediaFailureCause(err), 'm-1', err);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(info.mock.calls.some((c) => String(c[0]).includes('suspension'))).toBe(false);
+  });
+});
