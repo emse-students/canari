@@ -5372,7 +5372,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
     });
 
     it.each([
-      ['LYDIA_BUSINESS_NOT_VALIDATED', 'request-refused', 'PAYMENTS_NOT_ACTIVATED'],
+      ['LYDIA_BUSINESS_NOT_VALIDATED', 'request-refused', 'PAYMENTS_BLOCKED'],
       ['LYDIA_BUSINESS_BLOCKED', 'request-blocked', 'PAYMENTS_BLOCKED'],
     ])(
       'core`s %s (error 5 / 2701): the attempt released, the HOLDER reverted (%s), the payer`s typed 409 %s',
@@ -5381,18 +5381,30 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         (t.httpService.post as jest.Mock).mockImplementationOnce(() =>
           throwError(() =>
             Object.assign(new Error('refused'), {
-              response: { status: 400, data: { code: coreCode, providerCode: '5' } },
+              response: {
+                status: 400,
+                data: {
+                  code: coreCode,
+                  providerCode: '5',
+                  message: "Ce lieu d'activite est temporairement bloque",
+                },
+              },
             })
           )
         );
         const refusal = await t.checkout().catch((e: unknown) => e);
         expect(refusal).toBeInstanceOf(ConflictException);
         expect((refusal as ConflictException).getResponse()).toMatchObject({ code: payerCode });
+        // The payer is never told Lydia's sentence (the managers read it on their card).
+        expect(JSON.stringify((refusal as ConflictException).getResponse())).not.toContain(
+          'activite'
+        );
         expect(t.checkouts.rows[0].status).toBe('cancelled');
         expect(t.associationsService.revertLydiaReadinessAfterRefusal).toHaveBeenCalledWith(
           'acct_1',
           cause,
-          { path: 'shop', id: t.checkouts.rows[0].id }
+          { path: 'shop', id: t.checkouts.rows[0].id },
+          "Ce lieu d'activite est temporairement bloque"
         );
       }
     );
@@ -5436,7 +5448,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         .mockImplementationOnce(error5);
       const refusal = await t.checkout().catch((e: unknown) => e);
       expect((refusal as ConflictException).getResponse()).toMatchObject({
-        code: 'PAYMENTS_NOT_ACTIVATED',
+        code: 'PAYMENTS_BLOCKED',
       });
       expect(t.checkouts.rows.map((r) => r.status)).toEqual(['cancelled', 'cancelled']);
       expect(t.associationsService.revertLydiaReadinessAfterRefusal).toHaveBeenCalledTimes(2);
@@ -5493,7 +5505,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       const refusal = await t.checkout().catch((e: unknown) => e);
       expect(refusal).toBeInstanceOf(ConflictException);
       expect((refusal as ConflictException).getResponse()).toMatchObject({
-        code: 'PAYMENTS_NOT_ACTIVATED',
+        code: 'PAYMENTS_BLOCKED',
       });
       expect(t.calls.filter((c) => c.route === 'create-checkout-session')).toEqual([]);
       expect(t.checkouts.rows).toHaveLength(0);

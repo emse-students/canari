@@ -104,6 +104,8 @@ import {
   LYDIA_READINESS_LOG_TAG,
   paymentsNotReady,
   type LydiaReadinessCause,
+  cleanLydiaRefusalDetail,
+  isLydiaRefusalCause,
 } from './lydia-readiness';
 import {
   HELD_BUSINESSES_SQL,
@@ -586,6 +588,8 @@ interface LydiaReadinessHolder {
   ready: boolean;
   cause: LydiaReadinessCause | null;
   at: Date | string | null;
+  /** Lydia's own sentence for `cause` (migration 207), null when none. */
+  detail: string | null;
   type: Association['type'];
   paymentDelegationStatus: Association['paymentDelegationStatus'];
   paymentParentAssociationId: string | null;
@@ -6022,6 +6026,7 @@ ${rejectionReason}`
       activeReady: boolean;
       activeCause: LydiaReadinessCause | null;
       activeAt: Date | string | null;
+      activeDetail: string | null;
       enrolmentStartedAt: Date | string | null;
       responsableStartedAt: Date | string | null;
       state: LydiaBridgeState | null;
@@ -6035,7 +6040,8 @@ ${rejectionReason}`
     }> = await this.assoRepo.query(
       `SELECT a."lydiaAccountId" AS active, a."lydiaDashboardUrl" AS "activeUrl",
               a."lydiaOnboardingComplete" AS "activeReady", a."lydiaReadinessCause" AS "activeCause",
-              a."lydiaReadinessAt" AS "activeAt", a."lydiaEnrolmentStartedAt" AS "enrolmentStartedAt",
+              a."lydiaReadinessAt" AS "activeAt", a."lydiaReadinessDetail" AS "activeDetail",
+              a."lydiaEnrolmentStartedAt" AS "enrolmentStartedAt",
               a."lydiaResponsableStartedAt" AS "responsableStartedAt", b.state,
               b."enrolledVendorToken" AS enrolled, b."standbyDashboardUrl" AS "standbyUrl",
               b."standbyReady" AS "standbyReady", b."switchedAt" AS "switchedAt",
@@ -6071,7 +6077,11 @@ ${rejectionReason}`
         : {}),
       readiness:
         !historicalCollects && row.activeCause && row.activeAt
-          ? { cause: row.activeCause, at: iso(row.activeAt) as string }
+          ? {
+              cause: row.activeCause,
+              at: iso(row.activeAt) as string,
+              detail: row.activeDetail ?? null,
+            }
           : null,
       enrolmentInFlightSince: iso(row.enrolmentStartedAt),
       responsableInFlightSince: iso(row.responsableStartedAt),
@@ -6106,8 +6116,12 @@ ${rejectionReason}`
    * transaction writes a bell row to every global admin (`LYDIA_PAYMENTS_PAUSED_TYPE`, no push),
    * so the revert is a report a person sees, whatever the managers' switch says.
    *
-   * An UNSIGNED `webhook-validated` never clears a holder Lydia itself reported (`request-refused`,
-   * `request-blocked`): that is the global admin's `admin` call alone (`held-by-lydia`, a WARN).
+   * An UNSIGNED `webhook-validated` DOES clear a holder Lydia itself refused (`request-refused`,
+   * `request-blocked`; owner, 2026-12-10, superseding the 2026-10-30 rule): the cause becomes
+   * `webhook-validated`, logged at WARN with the earlier cause and date. A forged one cannot make
+   * anyone pay into nothing, since the next real request Lydia refuses reverts it at once. Only the
+   * BRIDGE's standby keeps the old rule (`held-by-lydia`, below). Lydia's own sentence of a refusal
+   * is stored with the cause (`detail`, display only) and cleared when the holder is ready.
    *
    * Going to true, the SAME transaction releases the withheld products of the holder (when it
    * collects on its own account) and of its approved delegates (`releaseWithheldProductsOf`), a
@@ -6132,7 +6146,8 @@ ${rejectionReason}`
     vendorToken: string,
     ready: boolean,
     cause: LydiaReadinessCause,
-    ref: LydiaReadinessRef
+    ref: LydiaReadinessRef,
+    detail: string | null = null
   ): Promise<LydiaReadinessOutcome> {
     const where = `${ref.path}${ref.id ? ` ${sanitizeLog(ref.id)}` : ''}`;
     this.logger.debug(
@@ -6141,7 +6156,6 @@ ${rejectionReason}`
     type Holder = LydiaReadinessHolder;
     type Step =
       | { kind: 'none'; inFlight: boolean }
-      | { kind: 'held'; holder: Holder }
       | { kind: 'standby-refused'; associationId: string }
       | {
           kind: 'standby-held';
@@ -6171,7 +6185,7 @@ ${rejectionReason}`
       const selectHolders = (): Promise<Holder[]> =>
         manager.query(
           `SELECT id, name, "lydiaOnboardingComplete" AS ready, "lydiaReadinessCause" AS cause,
-                  "lydiaReadinessAt" AS at, type, "paymentDelegationStatus",
+                  "lydiaReadinessAt" AS at, "lydiaReadinessDetail" AS detail, type, "paymentDelegationStatus",
                   "paymentParentAssociationId"
              FROM associations WHERE "lydiaAccountId" = $1 FOR UPDATE`,
           [vendorToken]
@@ -6224,32 +6238,27 @@ ${rejectionReason}`
         const back = await this.switchBackOnRefusal(manager, holder, vendorToken, where);
         if (back) return { kind: 'switched-back', holder, ...back };
       }
-      if (
-        !switched &&
-        ready &&
-        cause === 'webhook-validated' &&
-        !holder.ready &&
-        (holder.cause === 'request-refused' || holder.cause === 'request-blocked')
-      ) {
-        return { kind: 'held', holder };
-      }
+      // Lydia's sentence belongs to a refusal: a ready holder keeps none.
+      const storedDetail = ready ? null : cleanLydiaRefusalDetail(detail);
       const updated: unknown[] = await manager.query(
         `UPDATE associations
-            SET "lydiaOnboardingComplete" = $2, "lydiaReadinessCause" = $3, "lydiaReadinessAt" = now()
+            SET "lydiaOnboardingComplete" = $2, "lydiaReadinessCause" = $3, "lydiaReadinessAt" = now(),
+                "lydiaReadinessDetail" = $4
           WHERE id = $1 AND "lydiaOnboardingComplete" <> $2
           RETURNING id`,
-        [holder.id, ready, cause]
+        [holder.id, ready, cause, storedDetail]
       );
       // node-postgres answers an UPDATE ... RETURNING through TypeORM as [rows, count].
       const rows = Array.isArray(updated[0]) ? (updated[0] as unknown[]) : updated;
       const transitioned = rows.length > 0;
       let causeRefreshed = false;
-      if (!transitioned && !ready && holder.cause !== cause) {
-        // Already not ready, for another reason (5 then 2701): the cause follows Lydia's latest
-        // answer, with no transition and no second notice.
+      if (!transitioned && !ready && (holder.cause !== cause || holder.detail !== storedDetail)) {
+        // Already not ready, for another reason (5 then 2701) or with another sentence: the cause
+        // follows Lydia's latest answer, with no transition and no second notice.
         await manager.query(
-          `UPDATE associations SET "lydiaReadinessCause" = $2, "lydiaReadinessAt" = now() WHERE id = $1`,
-          [holder.id, cause]
+          `UPDATE associations SET "lydiaReadinessCause" = $2, "lydiaReadinessAt" = now(),
+                  "lydiaReadinessDetail" = $3 WHERE id = $1`,
+          [holder.id, cause, storedDetail]
         );
         causeRefreshed = true;
       }
@@ -6330,14 +6339,6 @@ ${rejectionReason}`
     const { holder } = step;
     const previousAt = holder.at ? new Date(holder.at) : null;
     const previous = { associationId: holder.id, previousCause: holder.cause, previousAt };
-    if (step.kind === 'held') {
-      this.logger.warn(
-        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)}: an unsigned BUSINESS_VALIDATED ` +
-          `does not clear Lydia's own ${holder.cause} (${where}) - nothing written; a global admin ` +
-          `re-checks and validates by hand`
-      );
-      return { kind: 'held-by-lydia', ...previous };
-    }
     const {
       transitioned,
       causeRefreshed,
@@ -6384,9 +6385,17 @@ ${rejectionReason}`
       : switched
         ? 'managers told at the first request Lydia issues on it'
         : 'managers told next';
-    if (ready) {
+    if (ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause)) {
+      // An UNSIGNED VALIDATED cleared a refusal Lydia itself gave (owner, 2026-12-10): believed, and
+      // said at WARN with what it overruled. A real request Lydia refuses again reverts it at once.
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)}: an unsigned BUSINESS_VALIDATED ` +
+          `CLEARED Lydia's own ${holder.cause} (${where}); before: ${before}; the next request Lydia ` +
+          `refuses reverts it; ${notices}`
+      );
+    } else if (ready) {
       // The designed path (the webhook or an admin validation): INFO. An anomaly on this path is
-      // logged where it is decided - the held refusal and the bridge switch above, at WARN.
+      // logged where it is decided - the cleared refusal and the bridge switch, at WARN.
       this.logger.log(
         `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)} marked READY by ${cause} ` +
           `(${where}); before: ${before}; ${notices}`
@@ -6738,10 +6747,11 @@ ${rejectionReason}`
   async revertLydiaReadinessAfterRefusal(
     vendorToken: string,
     cause: 'request-refused' | 'request-blocked',
-    ref: LydiaReadinessRef
+    ref: LydiaReadinessRef,
+    detail: string | null = null
   ): Promise<boolean> {
     try {
-      const outcome = await this.setLydiaReadiness(vendorToken, false, cause, ref);
+      const outcome = await this.setLydiaReadiness(vendorToken, false, cause, ref, detail);
       return outcome.kind === 'switched-back';
     } catch (err: unknown) {
       this.logger.error(

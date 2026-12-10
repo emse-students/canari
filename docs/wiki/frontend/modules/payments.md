@@ -859,9 +859,9 @@ admin's clear erase it. That 503 carries the typed code `LYDIA_ENROLMENT_PENDING
 so core logs the expected retry at WARN; every other failure to apply carries none and stays an
 ERROR, also answered 503. Any OTHER unknown token is a 200 that writes nothing, at WARN, so one stuck
 enrolment never turns every unknown token into a retry; failing to record the pending token is an
-ERROR and the enrolment goes on. **That Lydia retries a 503 is UNMEASURED.** An unsigned VALIDATED never clears a holder whose cause is Lydia's own answer
-(`request-refused`, `request-blocked`): 200, nothing written, a WARN - only the global admin's
-"Valider l'onboarding" clears those. `BUSINESS_UNVALIDATED` NEVER changes state and NOTIFIES NOBODY: its
+ERROR and the enrolment goes on. **That Lydia retries a 503 is UNMEASURED.** An unsigned VALIDATED DOES clear a holder whose cause is Lydia's own answer
+(`request-refused`, `request-blocked`): the cause becomes `webhook-validated`, a WARN names the earlier cause and date, and the next `request/do` Lydia refuses reverts it at once (owner, 2026-12-10, superseding the 2026-10-30 "never clears":
+[decision](../../decisions/2026-12-10/lydia-validated-clears-a-refusal.md)). `BUSINESS_UNVALIDATED` NEVER changes state and NOTIFIES NOBODY: its
 WARN line in core-service's log is the only record. Anything malformed or unknown writes nothing. So no
 body can make an association NOT ready. A spec drives every event, a forged field set and an oversized body
 through the real route and asserts exactly that. A global admin keeps "Valider l'onboarding", now the
@@ -887,7 +887,7 @@ after error 5) updates the cause and its date, with no transition and no second 
   `[LYDIA-READINESS] holder <id> marked READY by <cause> (<where>); before: <the earlier marking, or
   "no earlier marking on record">; managers told next` (`at the first request Lydia issues on it` after a bridge switch), or `managers not notified (notices off by
   switch, LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED)` when the kill switch is off. The anomalies
-  of this path keep their level: the held refusal and the bridge switch at WARN, the revert at ERROR.
+  of this path keep their level: the clear of a Lydia refusal and the bridge switch at WARN, the revert at ERROR.
 - **Reverted** when `request/do` answers **error 5** (not validated; core's typed
   `LYDIA_BUSINESS_NOT_VALIDATED`) or **2701** (blocked; `LYDIA_BUSINESS_BLOCKED`), from the shop and
   from a form (member or guest): the unissued attempt is released, then the HOLDER of the vendor token
@@ -899,13 +899,14 @@ after error 5) updates the cause and its date, with no transition and no second 
   validated" - comes from ONE homologation measurement and is believed to be a property of the
   Business, not of the payer's input; nothing yet rules out a payer-side cause, which is why the
   revert is a report a person sees (next bullet).
+- **Lydia's sentence is kept for the managers** (owner, 2026-12-10): the revert stores Lydia's own message with the cause in `lydiaReadinessDetail` (migration 207, nullable, cleaned, capped at 300, never a token, display only - nothing classifies on it), nulled when the holder turns ready. `getPayoutAccount` returns it as `readiness.detail`, and the collection card reads "Lydia refused the last payment: <message> (on <date>)" with what to do. A later VALIDATED clears the refusal ([decision](../../decisions/2026-12-10/lydia-validated-clears-a-refusal.md)); only the bridge's standby switch keeps its held rule.
 - **The global admins** (`users.admin`) get a bell row `lydia_payments_paused` (no push) written in
   the REVERT'S OWN transaction, so the state and its report commit together, whatever the managers'
   switch says. No alerting mechanism exists in this estate, so the existing bell is what was reused;
   an older native build draws it as the neutral unknown-type row, which still names the association.
   The managers' payments screen shows the pause with its cause and date, and says payments stay
   paused until a platform administrator re-checks the account with Lydia.
-- **The payer** reads the typed 409 `PAYMENTS_NOT_ACTIVATED` (or `PAYMENTS_BLOCKED` after a 2701),
+- **The payer** reads the typed 409 `PAYMENTS_NOT_ACTIVATED` while the Business is not yet validated, and `PAYMENTS_BLOCKED` after Lydia refused it (error 5 or 2701) with a neutral sentence (owner, 2026-12-10),
   from `assertPaymentsReady`, `preparePurchase`, and `decidePurchase`, which re-reads the routing
   under the buyer's lock BEFORE the product's own flag: a revert committed while the purchase was
   being prepared answers the code, never "product not found", and issues no request (an integration

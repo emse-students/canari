@@ -147,6 +147,7 @@ import {
   type LydiaRefusalsFinal,
   mapCorePaymentError,
   lydiaReadinessRefusal,
+  lydiaRefusalDetail,
 } from '../common/core-payment-error';
 import {
   describeCursus,
@@ -2497,7 +2498,8 @@ export class ProductsService {
           const reissue = await this.associationsService.revertLydiaReadinessAfterRefusal(
             vendorToken,
             cause,
-            { path: 'shop', id: checkout.id }
+            { path: 'shop', id: checkout.id },
+            lydiaRefusalDetail(err)
           );
           if (reissue && !bridgeReissue) {
             // NOT a fallback: the owner's decision for the bridge, scoped to error 5 on the

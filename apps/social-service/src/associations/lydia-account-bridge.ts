@@ -200,7 +200,8 @@ export async function swapBridge(
   await manager.query(
     `UPDATE associations
         SET "lydiaAccountId" = $2, "lydiaBusinessKeyCiphertext" = $3, "lydiaDashboardUrl" = $4,
-            "lydiaOnboardingComplete" = $5, "lydiaReadinessCause" = $6, "lydiaReadinessAt" = $7
+            "lydiaOnboardingComplete" = $5, "lydiaReadinessCause" = $6, "lydiaReadinessAt" = $7,
+            "lydiaReadinessDetail" = NULL
       WHERE id = $1`,
     [
       bridge.associationId,
