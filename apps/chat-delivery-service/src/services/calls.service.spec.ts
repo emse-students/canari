@@ -2607,7 +2607,7 @@ describe('CallsService', () => {
         groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         pushTokenRepo.find.mockResolvedValue([]);
-        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         const seen: boolean[] = [];
         groupMemberRepo.find.mockImplementation(() => {
           seen.push(redisStore.has('call:group:group-1:live'));
@@ -2637,7 +2637,7 @@ describe('CallsService', () => {
       it('does not keep a rung ledger for a 1:1 call, which an admission never rings', async () => {
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b'));
         pushTokenRepo.find.mockResolvedValue([]);
-        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         await service.ringGroup('caller', 'group-1', roomId, false);
         await new Promise((r) => setImmediate(r));
 
