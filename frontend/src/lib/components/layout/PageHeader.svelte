@@ -1,26 +1,29 @@
 <script lang="ts">
   import { ArrowLeft } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
-  import Breadcrumb from '$lib/components/navigation/Breadcrumb.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { Crumb } from '$lib/components/navigation/breadcrumb';
+  import { m } from '$lib/paraglide/messages';
+  import { resolveHeaderBack } from './pageHeaderBack';
 
   interface Props {
     /** The page title. Already localized by the caller. */
     title: string;
     /**
-     * A route this page is a sub-page OF, drawn as a back link above the title.
+     * The route this page is a sub-page OF: draws the ONE back arrow, at the left of the title, with
+     * no text (owner, 2026-12-08, every platform).
      *
      * ONLY FOR A PAGE ONE ACTUALLY ARRIVES AT FROM THERE. The agenda carried a back link to
      * `/associations` while being a top-level destination in the navigation, so following it sent
      * the reader somewhere they had never been; it was deleted rather than moved here.
      */
     backHref?: string;
-    /** The label for `backHref`. Required with it. */
+    /** The accessible name of the arrow ("Retour aux associations"); "Retour" when omitted. */
     backLabel?: string;
     /**
      * The full path to this page (root first, the current page last), for a page nested more than
-     * one level deep. Replaces `backHref`: its arrow goes to the previous crumb and every crumb is a
-     * link. Never pass both.
+     * one level deep. Only its parent is used: the arrow goes to the previous crumb and the path
+     * itself is not drawn. `backHref` wins when both are passed.
      */
     crumbs?: Crumb[];
     /** One line under the title. Omit for a page whose title says everything. */
@@ -32,15 +35,28 @@
   }
 
   let { title, subtitle, backHref, backLabel, crumbs, actions, children }: Props = $props();
+
+  const back = $derived(
+    resolveHeaderBack(backHref, backLabel, crumbs, {
+      generic: m.common_back(),
+      named: (label) => m.common_back_to({ label }),
+    })
+  );
 </script>
 
 <!--
-  THE ONE PAGE HEADING.
+  THE ONE PAGE HEADING, AND THE ONE BACK PATTERN (`backPatternGuard.test.ts` refuses every other).
 
-  NO ICON, ON ANY PAGE (user, 2026-09-09: the agenda, the shop and the dashboard each drew their own
-  logo beside the title). A glyph next to a word that already names the page is decoration that
-  costs a line of vertical space and makes three pages look like three products. The navigation
-  already carries the icons, and it is where the reader looks for them.
+  BACK IS A SINGLE ARROW AT THE TOP LEFT, NO TEXT, THE TITLE BESIDE IT (owner, 2026-12-08, after
+  reviewing every screen on web, Android and iOS: "Retour aux ..." links, breadcrumbs and hand-made
+  arrows each said it differently). The arrow is a ghost icon `Button` (40 px, the row height) so it
+  is a real tap target, and a link carrying `data-back-link`, which `backToOrigin.ts` turns into a
+  history step when the app itself brought the reader here and leaves as the explicit parent link
+  otherwise: deterministic, never a guess. The system back gesture and button do the same thing.
+
+  NO ICON BESIDE THE TITLE (user, 2026-09-09: the agenda, the shop and the dashboard each drew their
+  own logo beside the title). The back arrow is navigation, not decoration, and appears only on a
+  sub-page. The navigation already carries the icons.
 
   The sizes are the majority convention measured across all 34 routes - `text-2xl` bold, `text-sm`
   muted underneath - which the feed, the shop, the agenda and twenty others already used. The two
@@ -51,18 +67,6 @@
   that made one page look deliberate and the rest accidental.
 -->
 <header class="mb-6">
-  {#if crumbs && crumbs.length > 1}
-    <Breadcrumb {crumbs} />
-  {:else if backHref && backLabel}
-    <a
-      href={backHref}
-      data-back-link
-      class="text-text-muted hover:text-text-main mb-1 inline-flex items-center gap-1.5 text-sm transition-colors"
-    >
-      <ArrowLeft size={15} />
-      {backLabel}
-    </a>
-  {/if}
   <!--
     THE ACTIONS GO UNDER THE TITLE ON A PHONE, and this is not a preference.
 
@@ -81,11 +85,26 @@
     page - must wrap rather than escape its box, whatever the width turns out to be.
   -->
   <div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between">
-    <div class="min-w-0">
-      <h1 class="text-text-main text-2xl font-bold break-words">{title}</h1>
-      {#if subtitle}
-        <p class="text-text-muted mt-0.5 text-sm">{subtitle}</p>
+    <div class="flex min-w-0 items-start gap-1">
+      {#if back}
+        <Button
+          href={back.href}
+          variant="ghost"
+          icon
+          aria-label={back.label}
+          data-back-link
+          data-page-back
+          class="-ml-2"
+        >
+          <ArrowLeft size={20} />
+        </Button>
       {/if}
+      <div class="min-w-0 {back ? 'pt-1' : ''}">
+        <h1 class="text-text-main text-2xl font-bold break-words">{title}</h1>
+        {#if subtitle}
+          <p class="text-text-muted mt-0.5 text-sm">{subtitle}</p>
+        {/if}
+      </div>
     </div>
     {#if actions}
       <div class="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">

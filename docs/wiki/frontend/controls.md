@@ -168,3 +168,27 @@ Existing components, found before writing any: `ui/Button`, `ui/Input`, `ui/Sele
 - The `.ui-icon-button` header chrome keeps its 44 / 38 px until its migration; touch targets are
   governed by `touchTargets.test.ts`, which this page does not replace.
 - Switches and checkboxes are not controls in the sense of the three decisions.
+
+## The stock is drained to zero for 1.10.0 (owner, 2026-12-08)
+
+The ratchet above stops growth and nothing else: between 2026-11-07 and 2026-12-08 it moved from 263
+files and 833 raw controls to 251 and 787, because no one had planned to empty it. The owner confirmed
+the three decisions of 2026-11-07 (and the 8px corner) and chose to **drain the stock to ZERO before
+1.10.0**, one pull request per zone, ending with the deletion of `rawControlsRatchet.json` so the guard
+becomes absolute ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). The zones,
+with their files and counts:
+
+1. [posts and channels](../backlog.d/p2-controls-drain-1-of-8-posts-and-channels.md)
+2. [associations, institutions, shop](../backlog.d/p2-controls-drain-2-of-8-associations-and-institutions.md)
+3. [chat and sidebar](../backlog.d/p2-controls-drain-3-of-8-chat-and-sidebar.md)
+4. [messages, live, notifications](../backlog.d/p2-controls-drain-4-of-8-messages-live-notifications.md)
+5. [forms and pricing](../backlog.d/p2-controls-drain-5-of-8-forms-and-pricing.md)
+6. [bookings and reels](../backlog.d/p2-controls-drain-6-of-8-bookings-and-reels.md)
+7. [administration, settings, moderation](../backlog.d/p2-controls-drain-7-of-8-admin-settings-moderation.md)
+8. [shared, profile, calendar, auth and the long tail](../backlog.d/p2-controls-drain-8-of-8-shared-profile-calendar-auth-and-tail.md)
+9. [the ratchet reaches zero](../backlog.d/p2-ui-the-raw-controls-ratchet-reaches-zero.md)
+
+Pills (999px) are for chips, filters and badges only, never for a button. The same mechanism (a
+mandatory component, a test, its own ratchet, its own drain entries) now covers the back arrow
+(`layout/PageHeader.svelte`, `backPatternGuard.test.ts`), then the empty state, the desktop page layout
+and the legal-page shell.

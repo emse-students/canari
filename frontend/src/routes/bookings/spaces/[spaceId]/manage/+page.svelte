@@ -17,12 +17,7 @@
   import { gridUnitLimit } from '$lib/bookings/grid';
   import { redrawEveryMinuteAndAt } from '$lib/bookings/redrawClock';
   import { describeBookingRefusal } from '$lib/bookings/refusals';
-  import {
-    BOOKINGS_HREF,
-    spaceDashboardHref,
-    spaceEditorHref,
-    spaceHref,
-  } from '$lib/bookings/routes';
+  import { BOOKINGS_HREF, spaceEditorHref, spaceHref } from '$lib/bookings/routes';
   import { setPageTitle } from '$lib/seo/pageTitle.svelte';
   import { isCoarsePointerDevice, onCoarsePointerChange } from '$lib/utils/pointerDevice';
   import { m } from '$lib/paraglide/messages';
@@ -122,13 +117,8 @@
   <PageHeader
     title={space?.name ?? m.bookings_dashboard_title()}
     subtitle={space ? m.bookings_dashboard_title() : undefined}
-    crumbs={space
-      ? [
-          { label: m.bookings_page_title(), href: BOOKINGS_HREF },
-          { label: space.name, href: spaceHref(space.id) },
-          { label: m.bookings_dashboard_title(), href: spaceDashboardHref(space.id) },
-        ]
-      : undefined}
+    backHref={space ? spaceHref(space.id) : BOOKINGS_HREF}
+    backLabel={m.common_back_to({ label: space ? space.name : m.bookings_page_title() })}
   >
     {#snippet actions()}
       {#if space?.canManage}

@@ -3589,3 +3589,35 @@ form under `@supports`, so on a WebView without `color-mix` an INCOMING dark bub
 accent text on a solid accent pill, yellow on yellow again (about 1.13:1). Pinned by
 `MessageMentionChip.svelte.test.ts` (own has no accent text class, incoming keeps it, neither has a
 `bg-accent` class) and `MessageInlineText.svelte.test.ts` (the flag is forwarded).
+
+## 15. The back arrow and the desktop grid (owner, 2026-12-08)
+
+Decided after the owner reviewed every screen on web, Android and iOS
+([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)).
+
+### Back: one arrow, no text, the title beside it
+
+- **A single arrow at the top left, no text, the page title beside it, everywhere** (web phone, web
+  desktop, Android, iOS). Lucide `ArrowLeft` at 20px, in a ghost icon `Button` (40px, the row height,
+  [controls](controls.md)), with an accessible label from Paraglide (`common_back`, or `common_back_to`
+  naming the parent). The system back gesture or button does the same thing. On native the navigation
+  bar is OPAQUE, not a floating pill.
+- **ONE component draws it: `layout/PageHeader.svelte`** (`backHref` is the explicit parent route the
+  page passes). The arrow is a link carrying `data-back-link`: `navigation/backToOrigin.ts` makes it a
+  history step only when the app itself navigated here from another section, and leaves it as the
+  explicit parent link on a cold open, a shared link or a reload. Deterministic, never a guess.
+- **Refused, by `lib/styles/backPatternGuard.test.ts`**: a "Retour aux ..." or "Retour" text link, a
+  breadcrumb, a hand-drawn left arrow beside a back label, a `data-back-link` written by hand. Today's
+  offenders are listed in `backPatternRatchet.json`, which only shrinks
+  ([the rest of the stock](../backlog.d/p2-ui-back-pattern-the-rest-of-the-stock.md)).
+
+### The desktop grid
+
+- **Navigation on the left and ONE centred content column of limited width**, Facebook-style, with ONE
+  width rule per page type (`layout/pageWidth.ts`, drawn by `PageContainer`):
+  `reading` 680px for prose pages (the feed, a post, settings, a profile), `tool` for forms and
+  editors, `grid` for tables, the calendar and card grids.
+- **A list and its detail side by side** where the page has both (directory, settings, forms, shop): a
+  master-detail shell over `PageContainer`, [entry](../backlog.d/p2-ui-desktop-layout-shell-and-its-migration.md).
+- **The button corner stays 8px** (owner, 2026-12-08, confirming 2026-11-07): `rounded-lg`, the
+  `--radius-lg` step. 999px is for chips, filters and badges only.
