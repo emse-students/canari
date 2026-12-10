@@ -216,3 +216,27 @@ describe('SqliteStorage - the "deleted here" mark (`deleted_conversations`)', ()
     expect(await storage.wasConversationDeleted('g1')).toBe(false);
   });
 });
+
+describe('SqliteStorage - the admission instant (`admitted_at`)', () => {
+  afterEach(() => {
+    vi.doUnmock('@tauri-apps/plugin-sql');
+  });
+
+  const ADMITTED_AT = 1_790_000_400_000;
+
+  it('a save and a merge keep admittedAt, a re-save keeps it, and a row with none reads none', async () => {
+    const storage = await initialisedSqlite();
+    await storage.saveConversation({ ...conversation('a1'), admittedAt: ADMITTED_AT });
+    await storage.saveConversation({
+      ...conversation('a1'),
+      name: 'Renamed',
+      admittedAt: ADMITTED_AT,
+    });
+    await storage.mergeConversation({ ...conversation('a2'), admittedAt: ADMITTED_AT });
+    await storage.saveConversation(conversation('a3'));
+
+    expect((await storage.getConversation('a1'))?.admittedAt).toBe(ADMITTED_AT);
+    expect((await storage.getConversation('a2'))?.admittedAt).toBe(ADMITTED_AT);
+    expect((await storage.getConversation('a3'))?.admittedAt).toBeUndefined();
+  });
+});
