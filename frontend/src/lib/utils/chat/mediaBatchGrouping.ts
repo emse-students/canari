@@ -256,7 +256,7 @@ const FOLDER_TAB_MAX = 2;
 /** Extra rise in rem a tilted tab's corner reaches beyond its straight lift. */
 const FOLDER_TILT_ALLOWANCE_REM = 0.25;
 
-export interface StackFolderTab {
+interface StackFolderTab {
   /** 1 = just behind the front media; the deepest tab has the highest depth. */
   depth: number;
   /** Distance in rem from the top of the pile box to the top edge of this tab. */
@@ -270,7 +270,7 @@ export interface StackFolderTab {
 }
 
 /** The folder pile of a captioned stack: its tabs (deepest first) and the height to reserve above the media. */
-export interface StackFolder {
+interface StackFolder {
   tabs: StackFolderTab[];
   /** Height in rem the pile reserves above the front media, so the layout is fixed before any byte lands. */
   reserveRem: number;
