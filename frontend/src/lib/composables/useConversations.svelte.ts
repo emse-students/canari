@@ -143,7 +143,7 @@ import {
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalError';
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
-import { channelSearchMatches } from '$lib/utils/chat/channelSearchMatches';
+import { channelSearchMatches } from '$lib/utils/chat/threadSearch';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
 import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
