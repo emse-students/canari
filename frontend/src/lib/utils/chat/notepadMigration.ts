@@ -168,7 +168,14 @@ async function codeOf(res: Response): Promise<string | null> {
  * account's notepad key; a legacy plaintext is taken as it is.
  */
 export async function readNotepadForMove(): Promise<NotepadRead> {
+  // ASK THE FACT FIRST: `me/notepad-held` answers 200 either way, where reading `me/notes` of an
+  // account with no notepad is a 410 the browser files as a console error on EVERY new device.
+  const heldRes = await apiFetch(`${coreUrl()}/api/users/me/notepad-held`);
+  if (!heldRes.ok) throw new Error(`notepad held-check answered ${heldRes.status}`);
+  const { held } = (await heldRes.json()) as { held?: boolean };
+  if (held === false) return { kind: 'moved' };
   const res = await apiFetch(`${coreUrl()}/api/users/me/notes`);
+  // Still handled: the notepad can be moved by another device between the check and the read.
   if (res.status === 410 && (await codeOf(res)) === 'NOTEPAD_MOVED') return { kind: 'moved' };
   if (!res.ok) throw new Error(`notepad read answered ${res.status}`);
   const data = (await res.json()) as { ciphertext?: string; legacyNotes?: string };
