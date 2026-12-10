@@ -2,6 +2,7 @@ import { HttpException, Logger } from '@nestjs/common';
 import type { DataSource, Repository } from 'typeorm';
 import { InvalidUserIdError } from './user-id';
 import { UsersService } from './users.service';
+import { NAME_SORT_GROUP, NAME_SORT_KEY } from './userSearch';
 import type { UserBlocksService } from './user-blocks.service';
 import { User } from './entities/user.entity';
 import { AdminFlagChange } from './entities/admin-flag-change.entity';
@@ -766,6 +767,7 @@ describe('UsersService.directory campus and post filters', () => {
     const qb: Record<string, jest.Mock> = {};
     for (const m of [
       'select',
+      'addSelect',
       'orderBy',
       'addOrderBy',
       'skip',
@@ -853,6 +855,24 @@ describe('UsersService.directory campus and post filters', () => {
     const { service, orders } = makeService();
     await service.directory({ campus: 'gardanne' });
     expect(orders).toEqual(['orderBy:user.displayName', 'addOrderBy:user.id']);
+  });
+
+  it('sort=name orders by the normalised name, even when the closeness order was asked first', async () => {
+    const { service, orders } = makeService();
+    await service.directory({ campus: 'gardanne', sort: 'name' });
+    expect(orders).toEqual(['orderBy:name_group', 'addOrderBy:name_sort', 'addOrderBy:user.id']);
+  });
+
+  it('sorts A-Z on the folded, left-trimmed name in byte order, non-letters last', () => {
+    expect(NAME_SORT_KEY).toContain('unaccent(LOWER(user.displayName))');
+    expect(NAME_SORT_KEY).toContain("'^\\s+'");
+    expect(NAME_SORT_GROUP).toContain("~ '^[a-z]' THEN 0 ELSE 1");
+  });
+
+  it('keeps the plain name order when no sort is asked', async () => {
+    const { service, orders } = makeService();
+    await service.directory({ campus: 'gardanne' });
+    expect(orders[0]).toBe('orderBy:user.displayName');
   });
 });
 
