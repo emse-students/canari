@@ -1143,6 +1143,22 @@ The direction is decided once under the reply swipe's measured slop (`REPLY_SWIP
 vertical stroke is the list's scroll. Past 96 px letting go acts; the row stops following at 160 px.
 The touch listener is non-passive only on a coarse pointer.
 
+**As built (owner, 2026-12-10, iPhone): the swipes are RIGHT = read / unread, LEFT = archive, and in
+the archive folder LEFT = "Remettre dans la boite de reception" (`unarchive`, a move to the inbox
+through the shared move path).** The list's `<ul>` carries `data-owns-horizontal-swipe`, so the shell's
+tab swipe never arms on a stroke that starts on a row (it did: the row revealed "Marquer comme lu"
+while the whole page slid, [section navigation](frontend/section-navigation.md)).
+
+**"Deplacer vers" did nothing (same report, nothing logged at all).** The row menu CLOSED itself
+(clearing the list's `rowMenu` state) and only then named the pick; the list's handler read the row
+through a `$derived` of that state, already `null`, and threw before the screen's first log line.
+Every menu entry was exposed, not only the move - the move was the one the owner pressed. Now the
+menu names the pick FIRST and closes after, the list guards a missing row with a warning, and the
+screen's move and action catches log (`MAIL-UI`) before showing the error pill. Pinned by
+`MailList.rowMenu.svelte.test.ts` (it fails with `Cannot read properties of null` when the order is
+reverted). The archive's row menu offers the way back and no "Archiver"; "Deplacer vers" lists every
+folder but the one listed, Drafts and Sent.
+
 ### D9 - the HTML sandbox (`mail/mailHtml.ts`, `MailHtmlFrame.svelte`, `security/mailFrameScript.js`)
 
 **Redesigned after the independent security review (lead, 2026-11-27).** A first idea - granting

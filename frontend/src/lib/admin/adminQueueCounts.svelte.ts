@@ -175,6 +175,16 @@ function applyAnswer(body: unknown, seq: number): void {
 }
 
 /**
+ * Most ids one seen mark carries: one leaf each, half the edge WAF's 1000-leaf wall. WHY 500 AND NOT
+ * A CHUNKED SEND: a queue page lists tens of rows (the server pages them), so the cap is never
+ * reached in use; it exists only so a future page size cannot turn the mark into a 403. The ids are
+ * the newest rows first, which is what the dot is judged from, so the tail is dropped and said (a
+ * warning with both counts) rather than sent in a second request. Pinned by the cap test in
+ * `adminQueueCounts.svelte.test.ts`.
+ */
+const SEEN_IDS_MAX = 500;
+
+/**
  * THE PAGE OF A QUEUE DREW THESE ITEMS: they are no longer news for this reader (the dot goes out
  * once the server has them as seen, on every device). Called by the agenda page and the reported
  * posts page with the ids they LISTED - never "everything pending", so an item that arrived after
@@ -188,8 +198,17 @@ function applyAnswer(body: unknown, seq: number): void {
  * drawn directly - no second request. A failure keeps the dot lit (a wrong "seen" would hide news)
  * and is said; the next listing tries again.
  */
-export async function markQueueSeen(queue: SeenQueueKey, ids: readonly string[]): Promise<void> {
-  if (ids.length === 0) return;
+export async function markQueueSeen(queue: SeenQueueKey, allIds: readonly string[]): Promise<void> {
+  if (allIds.length === 0) return;
+  // A page of listed rows never nears the cap; if one does, the first rows are the newest and the
+  // dot is judged from them, so the rest is dropped and said rather than refused whole.
+  const ids = allIds.length > SEEN_IDS_MAX ? allIds.slice(0, SEEN_IDS_MAX) : allIds;
+  if (ids !== allIds) {
+    Log.w(
+      'adminQueueCounts',
+      `${queue} seen mark capped: ${allIds.length} ids listed, ${SEEN_IDS_MAX} sent`
+    );
+  }
   if (!answered) await loadAdminQueueCounts();
   const open = unseen[queue];
   if (open === undefined || open === 0) return;

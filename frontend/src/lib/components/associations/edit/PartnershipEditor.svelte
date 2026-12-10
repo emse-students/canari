@@ -36,6 +36,7 @@
     type PartnershipClaimMode,
     type PartnershipClaimRow,
   } from '$lib/associations/api';
+  import { readCardTotalCodes } from '$lib/associations/partialWriteRecovery';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import MarkdownComposerField from '$lib/components/shared/MarkdownComposerField.svelte';
   import CardIconEditor from '$lib/components/shared/CardIconEditor.svelte';
@@ -178,6 +179,9 @@
       onSaved({ ...card, totalCodes }, false);
     } catch (e) {
       error = m.common_save_error();
+      // Earlier chunks were written: show the stock the server holds, not the one from before.
+      const totalCodes = await readCardTotalCodes(asso.id, card.id);
+      if (totalCodes !== null) onSaved({ ...card, totalCodes }, false);
     } finally {
       savingCodes = false;
     }

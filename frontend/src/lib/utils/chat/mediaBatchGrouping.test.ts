@@ -4,6 +4,7 @@ import type { MediaRef } from '$lib/media';
 import { mkMediaEnvelope, serializeEnvelope } from '$lib/envelope';
 import type { MessageGroup } from '$lib/utils/messageGrouping';
 import {
+  boxElementId,
   collapseMediaBatches,
   deleteStackMembers,
   sliceAlignedToBatchRuns,
@@ -11,6 +12,7 @@ import {
   stackSheets,
   stackReactions,
   stackInFlight,
+  stackLeadOfMembers,
   stackViewerItems,
   stackableMedia,
 } from './mediaBatchGrouping';
@@ -285,6 +287,19 @@ describe('deleteStackMembers', () => {
       `end ${c.id}`,
     ]);
     expect(tried).toEqual([a.id, b.id, c.id]);
+  });
+});
+
+describe('stackLeadOfMembers and boxElementId', () => {
+  it('sends a hidden stack member to its lead element, and every other row to its own', () => {
+    const [a, b, c, lone] = [msg('send-1'), msg('send-1'), msg('send-1'), msg(null)];
+    const leads = stackLeadOfMembers([row(a), row(b), row(c), row(lone)]);
+    expect(leads.get(b.id)).toBe(a.id);
+    expect(leads.get(c.id)).toBe(a.id);
+    expect(leads.has(a.id)).toBe(false);
+    expect(boxElementId(b.id, leads)).toBe(`msg-${a.id}`);
+    expect(boxElementId(a.id, leads)).toBe(`msg-${a.id}`);
+    expect(boxElementId(lone.id, leads)).toBe(`msg-${lone.id}`);
   });
 });
 
