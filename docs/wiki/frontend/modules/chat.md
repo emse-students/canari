@@ -338,14 +338,13 @@ notification is raised, no `POST /read` leaves; reader returns: count cleared, o
 
 ### Mark all as read on the Discussions and Communities lists (owner, 2026-12-09)
 
-A quiet "Tout marquer comme lu" button (the same ghost `Button` as Mail's, top of the list, shown only
-while something is unread) on Discussions and Communautes. **No receipt, ever** (principle 1). Decision: [mark-all-read-is-one-local-action-per-list](../../decisions/2026-12-09/mark-all-read-is-one-local-action-per-list.md).
+A "Tout marquer comme lu" ICON button (`SidebarMarkAllReadButton`, `CheckCheck`, the same box and skin as the "+") in the sidebar HEADER, never a list row (owner, 2026-12-10, [decision](../../decisions/2026-12-10/mark-all-read-is-a-header-icon-not-a-list-row.md)): Discussions put it in `SidebarHeaderControls` beside the "+", Communautes in the community header beside the settings cog. It is always rendered and `disabled` while nothing is unread, so an unread message moves nothing. Test: `Sidebar.markAllRead.svelte.test.ts`. **No receipt, ever** (principle 1). Decision: [mark-all-read-is-one-local-action-per-list](../../decisions/2026-12-09/mark-all-read-is-one-local-action-per-list.md).
 Discussions: `markAllDiscussionsRead` (`useConversations`, pure part `utils/chat/discussionsRead.ts`)
 raises each DM/group/self thread's count-only `localReadSeed` over the unread rows it holds (an undated
 row only up to the server time seen), moves no watermark, saves the row; THIS DEVICE ONLY, other
-devices keep their badge until read there. The link and the clear share ONE predicate (a row is
-offered only if the clear would change it; rows the list hides and undated rows ahead of the server
-clock never offer it), the user id is lowercased like the rest of the read state, a failed save of one
+devices keep their badge until read there. The button and the clear share ONE predicate (a row is
+enabled only if the clear would change it; rows the list hides and undated rows ahead of the server
+clock never enable it), the user id is lowercased like the rest of the read state, a failed save of one
 row is logged and the loop goes on (one toast at the end), and the other TABS of this browser drop the
 badge through the count-only form of `publishConversationRead` (no mark; that tab's zero is not
 persisted by the relay, the saved row is, and the event CARRIES the clearing tab's seed (`seed` of `conversation_read`, applied in `tabReadRelay.ts`'s no-mark branch) so the receiving tab neither recounts old + 1 on the next arrival nor saves the row without it; a newer arrival already there is recounted from the seed - and the zero SHOULD NOT be persisted: the zero is a display of a count that is
