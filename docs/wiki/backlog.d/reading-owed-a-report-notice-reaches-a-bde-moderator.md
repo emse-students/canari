@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -36,3 +38,9 @@ a `1.8.5` pre-release.
 **2026-12-01, `1.8.5-alpha.2` (web seats, dev):** item 1 PASS on the web (a non-admin MODERATE holder was told by a bell row and the badge, the queue listed the report, the platform admin's dismissal cleared the row) and item 3 PASS (an out-of-scope report left that moderator's queue unchanged). Owed: the push on a phone (no bench phone holds that account) and item 2, the reported nickname ([readings](../device-verification.md#the-readings-of-2026-12-01-185-alpha2-build-100800502-the-minesweeper-lesson-that-fits-the-mode-picker-the-replay-viewer-the-report-notice-the-member-editor)).
 
 **2026-12-02, `1.8.5-alpha.3`, web seats on dev ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)): item 2 PASS on the web.** A member reported a community nickname set by the community's administrator while a second member held the moderator role: social-service logged `[ADMIN_QUEUES] community_nickname_report <id> told to 1 of 1 handler(s)`, the second moderator's bell read "Un pseudo a ete signale dans une de vos communautes : jugez-le depuis Modifier les pseudos." and the row left the bell once that moderator cleared the nickname. The platform admins were not counted among the handlers. **Owed:** the push on a phone (no bench phone holds a moderator seat) for items 1 and 2.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On a bench phone (Mi 9T), sign in as a dev account holding MODERATE in a BDE (not a platform admin; grant it on dev for the sitting, revoke after). A second account reports a personal post in that BDE's space. PASS: the push "Nouveau signalement" arrives and the tap opens `/admin/moderation` listing it; social-service logs `[ADMIN_QUEUES] admin_report <id> told to N of N handler(s)`.
+2. Same seat, a community moderator: a member reports a nickname. PASS: the push "Pseudo signale" opens the notifications list, clearing the nickname takes the row off the bell.
+3. Control: a report outside the BDE's spaces moves nothing on that phone. Delete the entry on PASS.

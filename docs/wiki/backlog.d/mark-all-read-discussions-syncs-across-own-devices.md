@@ -1,6 +1,8 @@
 ## P2 - "Tout marquer comme lu" on Discussions does not reach the member's other devices
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 The action shipped in #4653 clears a DM, group or self thread by raising the device-local, count-only
 `localReadSeed`: nothing is sent, so the member's phone and PC keep their old badges until each reads
