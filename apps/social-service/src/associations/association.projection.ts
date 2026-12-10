@@ -99,7 +99,8 @@ export type AssociationPayoutAccount = Pick<
    * reader holds that permission too.
    */
   payoutManagerIds?: string[];
-  readiness: { cause: LydiaReadinessCause; at: string } | null;
+  /** `detail`: Lydia's own sentence of the refusal (display only), for the managers' card. */
+  readiness: { cause: LydiaReadinessCause; at: string; detail: string | null } | null;
   enrolmentInFlightSince: string | null;
   /** The Responsable step's claim (`lydiaResponsableStartedAt`), for the global admin's clear. */
   responsableInFlightSince: string | null;
