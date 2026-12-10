@@ -204,6 +204,50 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
   });
 
+  it('under a caption (bleed) the next photos are straight folder tabs above the front one, not turned sheets', () => {
+    const { lead, stack } = stackOf(5);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.dataset.mediaStackStyle).toBe('folder');
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(0);
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((el) => el.dataset.mediaStackTab)).toEqual(['2', '1']);
+    expect(tabs.map((el) => el.style.transform)).toEqual(['', '']);
+    expect(tabs.map((el) => el.style.top)).toEqual(['0rem', '0.5rem']);
+    // The height the tabs take is reserved, so the row never grows when the pile appears.
+    expect(wrapper.style.paddingTop).toBe('1rem');
+    expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
+  });
+
+  it('the folder tabs lift on hover and press without taking the pointer, and not under reduced motion', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.className).toContain('group/pile');
+    // The zone the tabs rise into belongs to the hovered box, shown only while hovered.
+    expect(wrapper.className).toContain('hover:before:block');
+    // ... and is taller than the deepest lift, tilt included (derived from stackFolder, not typed).
+    expect(wrapper.className).toContain('before:h-(--zone)');
+    expect(wrapper.style.getPropertyValue('--zone')).toBe('2.375rem');
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((el) => el.style.getPropertyValue('--lift'))).toEqual(['2.125rem', '1rem']);
+    expect(tabs.map((el) => el.style.getPropertyValue('--tilt'))).toEqual(['2deg', '-2deg']);
+    for (const tab of tabs) {
+      expect(tab.className).toContain('pointer-events-none');
+      expect(tab.className).toContain('motion-safe:group-hover/pile:');
+      expect(tab.className).toContain('motion-safe:group-active/pile:');
+    }
+  });
+
+  it('without a caption the fan is kept and there is no tab', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    expect(document.querySelector('[data-media-fan]')).not.toBeNull();
+    expect(document.querySelector('[data-media-stack-style]')).toBeNull();
+    expect(document.querySelectorAll('[data-media-stack-tab]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(3);
+  });
+
   it('a media sent alone has no pill and no sheets', () => {
     render({ mediaRef: ref(0, { batchId: undefined, batchCount: undefined }) });
     expect(document.querySelector('[data-media-stack]')).toBeNull();
