@@ -107,6 +107,10 @@ apply_copy_strips() {
   # not onboarded (above), so it carries no cause for a readiness it does not have, and no marker for
   # a `business/create` or `business/addcashier` it never sent. Guarded on the column, like the key.
   "$sql" "DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'associations' AND column_name = 'lydiaReadinessCause') THEN UPDATE associations SET \"lydiaReadinessCause\" = NULL, \"lydiaReadinessAt\" = NULL, \"lydiaEnrolmentStartedAt\" = NULL, \"lydiaResponsableStartedAt\" = NULL, \"lydiaEnrolmentVendorToken\" = NULL WHERE \"lydiaReadinessCause\" IS NOT NULL OR \"lydiaReadinessAt\" IS NOT NULL OR \"lydiaEnrolmentStartedAt\" IS NOT NULL OR \"lydiaResponsableStartedAt\" IS NOT NULL OR \"lydiaEnrolmentVendorToken\" IS NOT NULL; END IF; END \$\$;" "$database"
+  # Lydia's stored refusal text and the refusal a clear overruled (migration 207): free text from the
+  # provider and an enum cause, blanked with the rest of the readiness state. Guarded on the column,
+  # because a dump taken before migration 207 reached production lacks it.
+  "$sql" "DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'associations' AND column_name = 'lydiaReadinessDetail') THEN UPDATE associations SET \"lydiaReadinessDetail\" = NULL, \"lydiaClearedRefusal\" = NULL WHERE \"lydiaReadinessDetail\" IS NOT NULL OR \"lydiaClearedRefusal\" IS NOT NULL; END IF; END \$\$;" "$database"
   # A Lydia cashier's phone, SEALED under production's secret (migration 118), and the Business it is
   # a cashier of: personal data and a live identifier, blanked like the key above ("unreadable today"
   # is a property of a secret). "vendorToken" is NOT NULL, so it is blanked rather than nulled.

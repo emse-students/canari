@@ -57,6 +57,17 @@ export class Association {
   lydiaReadinessAt: Date | null;
 
   /**
+   * Lydia's own sentence for the refusal behind `lydiaReadinessCause` (migration 207), DISPLAYED to
+   * the managers and never classified on. Null when ready, or when none was recorded. No token.
+   */
+  @Column({ type: 'varchar', length: 300, nullable: true, insert: false, update: false })
+  lydiaReadinessDetail: string | null;
+
+  /** The refusal cause an unproven VALIDATED cleared (migration 207); bounds the notice cycle. */
+  @Column({ type: 'varchar', length: 20, nullable: true, insert: false, update: false })
+  lydiaClearedRefusal: string | null;
+
+  /**
    * The durable "enrolment in flight" marker (migration 118): set atomically BEFORE
    * `business/create`, cleared by the link or a typed refusal, left set by an unconfirmed create so
    * a second Business cannot be created until a global admin clears it. Raw SQL writes only.

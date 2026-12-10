@@ -344,7 +344,7 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="flex min-h-full flex-col">
-      <div class="border-cn-border flex items-center gap-1.5 border-b px-4 py-2.5 text-sm">
+      <div class="border-cn-border-field flex items-center gap-1.5 border-b px-4 py-2.5 text-sm">
         <span class="text-text-muted w-10 shrink-0 font-semibold">{m.mail_compose_from()}</span>
         <span class="text-text-main truncate">{from}</span>
       </div>
@@ -377,7 +377,7 @@
           >
         </div>
       {/if}
-      <div class="border-cn-border border-b px-4 py-1.5">
+      <div class="border-cn-border-field border-b px-4 py-1.5">
         <Input
           id="mail-subject"
           bind:value={draft.subject}

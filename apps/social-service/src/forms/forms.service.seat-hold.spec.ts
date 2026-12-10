@@ -4455,17 +4455,18 @@ describe('FormsService - the seat a pending payment holds', () => {
     });
     const refusedBy = (code: string) =>
       Object.assign(new Error('refused'), {
-        response: { status: 400, data: { code, providerCode: '5' } },
+        response: {
+          status: 400,
+          data: {
+            code,
+            providerCode: '5',
+            message: "Ce lieu d'activite est temporairement bloque",
+          },
+        },
       });
 
     it.each([
-      [
-        'member',
-        'LYDIA_BUSINESS_NOT_VALIDATED',
-        'request-refused',
-        'PAYMENTS_NOT_ACTIVATED',
-        'form',
-      ],
+      ['member', 'LYDIA_BUSINESS_NOT_VALIDATED', 'request-refused', 'PAYMENTS_BLOCKED', 'form'],
       ['guest', 'LYDIA_BUSINESS_BLOCKED', 'request-blocked', 'PAYMENTS_BLOCKED', 'form-guest'],
     ])(
       'a %s submit: the row released, the holder reverted on %s (%s), the typed 409 %s',
@@ -4498,7 +4499,8 @@ describe('FormsService - the seat a pending payment holds', () => {
         expect(associationsService.revertLydiaReadinessAfterRefusal).toHaveBeenCalledWith(
           'vendor',
           cause,
-          { path, id: rows[0].id }
+          { path, id: rows[0].id },
+          "Ce lieu d'activite est temporairement bloque"
         );
       }
     );
