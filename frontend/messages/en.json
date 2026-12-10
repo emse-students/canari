@@ -8241,7 +8241,6 @@
   "canaquiz_tf_label": "The right answer is",
   "canaquiz_tf_true": "True",
   "canaquiz_tf_false": "False",
-  "canaquiz_accepted_label": "Accepted answers",
   "canaquiz_accepted_hint": "Capitals, extra spaces and punctuation are ignored. Accents count.",
   "canaquiz_accepted_add": "Add a variant",
   "canaquiz_accepted_placeholder": "Accepted answer {n}",

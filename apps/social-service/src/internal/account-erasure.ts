@@ -195,6 +195,10 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'submissions.respondentIdentity': { action: 'anonymise', via: 'userId' },
   'submissions.paymentSettledBy': { action: 'anonymise' },
   'forms.ownerId': { action: 'anonymise' },
+  // A quiz (migration 207) is kept for its association or its players' results, like a form: its
+  // owner becomes `[deleted]` and the row stays.
+  'quizzes.ownerId': { action: 'anonymise' },
+  'quiz_questions.config': NO_ACCOUNT('the prompt, choices and answers of a quiz question'),
   // A consumed code must stay consumed: NULL would hand it to the next student. The replacement is
   // unique PER ROW because `(cardId, claimedByUserId)` is a partial unique index.
   'partnership_codes.claimedByUserId': { action: 'anonymise' },
@@ -844,6 +848,7 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `UPDATE submissions SET "paymentSettledBy" = $2 WHERE "paymentSettledBy" = $1`,
   },
   { label: 'forms', sql: `UPDATE forms SET "ownerId" = $2 WHERE "ownerId" = $1` },
+  { label: 'quizzes', sql: `UPDATE quizzes SET "ownerId" = $2 WHERE "ownerId" = $1` },
   {
     label: 'form_item_images',
     sql: `UPDATE form_item_images SET "uploaderId" = $2 WHERE "uploaderId" = $1`,

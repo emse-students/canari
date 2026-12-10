@@ -8241,7 +8241,6 @@
   "canaquiz_tf_label": "La bonne réponse est",
   "canaquiz_tf_true": "Vrai",
   "canaquiz_tf_false": "Faux",
-  "canaquiz_accepted_label": "Réponses acceptées",
   "canaquiz_accepted_hint": "Majuscules, espaces en trop et ponctuation sont ignorés. Les accents comptent.",
   "canaquiz_accepted_add": "Ajouter une variante",
   "canaquiz_accepted_placeholder": "Réponse acceptée {n}",
