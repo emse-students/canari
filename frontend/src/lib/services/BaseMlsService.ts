@@ -221,7 +221,7 @@ import {
   type MlsStateWriteLatch,
 } from '$lib/utils/hex';
 import { m } from '$lib/paraglide/messages';
-import { showPinnedToast } from '$lib/stores/toast.svelte';
+import { showToast } from '$lib/stores/toast.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import {
   MAX_REFUSED_ROTATION_RELOADS,
@@ -5642,9 +5642,9 @@ export abstract class BaseMlsService implements IMlsService {
    * looks alive. The reload is the member's to take, once the other tabs are closed.
    */
   protected tellMemberThisPageEnded(): void {
-    showPinnedToast(m.mls_page_ended_other_tab_writing(), 'error', {
-      label: m.common_reload_button(),
-      run: () => this.reloadDocument(),
+    showToast(m.mls_page_ended_other_tab_writing(), 'error', {
+      pinned: true,
+      action: { label: m.common_reload_button(), run: () => this.reloadDocument() },
     });
   }
 

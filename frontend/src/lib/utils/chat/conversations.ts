@@ -114,6 +114,8 @@ export function toConversationMeta(
     serverReadWatermarks: convo.serverReadWatermarks,
     historyFloor: convo.historyFloor,
     startedAt: convo.startedAt,
+    // The admission instant, written once by the Welcome path: persisted so every reload keeps it.
+    ...(convo.admittedAt !== undefined ? { admittedAt: convo.admittedAt } : {}),
     // The server's floor under that key, persisted on its own so a reload keeps it a floor whatever
     // page of the history is loaded - `updatedAt` alone is read back only while no message is.
     ...(convo.serverLastMessageAt !== undefined
@@ -743,6 +745,8 @@ export interface ConversationRowSpec {
   serverReadWatermarks?: Conversation['serverReadWatermarks'];
   historyFloor?: Conversation['historyFloor'];
   startedAt?: Conversation['startedAt'];
+  /** See {@link Conversation.admittedAt}; absent keeps `existing`'s. */
+  admittedAt?: Conversation['admittedAt'];
   /** See {@link Conversation.nameAt}; absent keeps `existing`'s. */
   nameAt?: Conversation['nameAt'];
   /** The rank of the spec's `nameAt` (`NameRank`); read only beside it, whose rank it is. */
@@ -794,6 +798,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
   const serverReadWatermarks = spec.serverReadWatermarks ?? existing?.serverReadWatermarks;
   const historyFloor = spec.historyFloor ?? existing?.historyFloor;
   const startedAt = spec.startedAt ?? existing?.startedAt;
+  const admittedAt = spec.admittedAt ?? existing?.admittedAt;
   // A DATED NAME IS NOT A SITE'S TO REPLACE. Once an MLS frame stated this group's name, only a later
   // statement changes it (`groupName.ts`); a site rebuilding the row from the server's list or a
   // placeholder carries an undated name, which it beats by definition. Groups only - a DM's or a
@@ -834,6 +839,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
     ...(serverReadWatermarks !== undefined ? { serverReadWatermarks } : {}),
     ...(historyFloor !== undefined ? { historyFloor } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(admittedAt !== undefined ? { admittedAt } : {}),
     ...(nameAt !== undefined ? { nameAt } : {}),
     ...nameRank,
     ...(nameSync !== undefined ? { nameSync } : {}),
@@ -1455,6 +1461,7 @@ export function restoredConversationRow(
       serverReadWatermarks: meta.serverReadWatermarks,
       historyFloor: meta.historyFloor,
       startedAt: meta.startedAt,
+      admittedAt: meta.admittedAt,
       serverLastMessageAt: meta.serverLastMessageAt,
       hasRealMessage: meta.hasRealMessage ?? true,
       localReadSeed: meta.localReadSeed,
@@ -1494,6 +1501,7 @@ export function restoredConversationRow(
     serverReadWatermarks: meta.serverReadWatermarks,
     historyFloor: meta.historyFloor,
     startedAt: meta.startedAt,
+    admittedAt: meta.admittedAt,
     serverLastMessageAt: meta.serverLastMessageAt,
     hasRealMessage: meta.hasRealMessage ?? true,
     nameAt: meta.nameAt,
@@ -1686,6 +1694,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         const serverReadWatermarks = live.serverReadWatermarks ?? meta.serverReadWatermarks;
         const historyFloor = live.historyFloor ?? meta.historyFloor;
         const startedAt = live.startedAt ?? meta.startedAt;
+        const admittedAt = live.admittedAt ?? meta.admittedAt;
         const serverLastMessageAt = Math.max(
           live.serverLastMessageAt ?? 0,
           meta.serverLastMessageAt ?? 0
@@ -1699,6 +1708,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           ...(serverReadWatermarks !== undefined ? { serverReadWatermarks } : {}),
           ...(historyFloor !== undefined ? { historyFloor } : {}),
           ...(startedAt !== undefined ? { startedAt } : {}),
+          ...(admittedAt !== undefined ? { admittedAt } : {}),
           ...(serverLastMessageAt > 0 ? { serverLastMessageAt } : {}),
         });
       }
@@ -2116,6 +2126,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
  */
 export function conversationRecency(convo: RecencyFields): number {
   const server = convo.serverLastMessageAt ?? 0;
+  // A ROW HOLDING NOTICES ONLY AND A CREATION INSTANT sits at that instant, not at the server's
+  // floor: the floor counts an invitation frame, and a notice never lifts a row (2026-12-10).
+  const created = noticeOnlyCreation(convo);
+  if (created !== undefined) return created;
   for (let i = convo.messages.length - 1; i >= 0; i--) {
     if (isNoticeRow(convo.messages[i])) continue;
     const at = messageTime(convo.messages[i]);
@@ -2130,6 +2144,7 @@ export type RecencyFields = Pick<
   'messages' | 'lastMessageAt' | 'serverLastMessageAt' | 'hasRealMessage'
 > & {
   startedAt?: number;
+  admittedAt?: number;
 };
 
 /**
@@ -2151,6 +2166,38 @@ export type RecencyFields = Pick<
  *   nothing: it is also the creation moment of an empty room).
  */
 export function conversationHasActivity(convo: RecencyFields): boolean {
+  return conversationHasMessageActivity(convo) || noticeOnlyCreation(convo) !== undefined;
+}
+
+/**
+ * The instant a group was CREATED here or this account was ADMITTED to it, when the row holds no real
+ * message: the one fact that makes a brand-new group sit at the top like any messenger's (owner,
+ * 2026-12-10, refining 2026-12-01), then order normally once a message lands. A row with real
+ * messages, or none of these instants, yields `undefined`.
+ *
+ * - ADMITTED (`admittedAt`, the server time of the Welcome, written once and never moved by the
+ *   group sweep): the later of it and `startedAt`. The sweep that writes `startedAt` (the server's
+ *   creation time, weeks ago for an old group) must not sink a row this account joined today, and
+ *   a device that never saw the Welcome learns the same value from the sweep's `startedAt` alone.
+ * - CREATED here (no `admittedAt`): the seed (`lastMessageAt`, which no notice ever advances) while
+ *   the server states nothing about the row, else `startedAt`: once the server speaks, the persisted
+ *   seed also carries its floor, an invitation frame, which is not a creation. With no `startedAt`
+ *   the seed is the fallback, so the row never drops a tier for a field the sweep has not written.
+ */
+function noticeOnlyCreation(convo: RecencyFields): number | undefined {
+  if (conversationHasMessageActivity(convo)) return undefined;
+  const serverSpoke = (convo.serverLastMessageAt ?? 0) > 0;
+  const created =
+    convo.admittedAt !== undefined && convo.admittedAt > 0
+      ? Math.max(convo.startedAt ?? 0, convo.admittedAt)
+      : serverSpoke
+        ? (convo.startedAt ?? convo.lastMessageAt)
+        : (convo.lastMessageAt ?? convo.startedAt);
+  return created !== undefined && created > 0 ? created : undefined;
+}
+
+/** Real-message activity alone (no creation instant): see {@link conversationHasActivity}. */
+function conversationHasMessageActivity(convo: RecencyFields): boolean {
   const fromMessages = conversationActivityFromMessages(convo);
   if (fromMessages !== undefined) return fromMessages;
   // A STUB. The persisted fact first (written when a real message was stored): a cold start must

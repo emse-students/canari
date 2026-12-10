@@ -3,6 +3,7 @@ import { Log } from '$lib/utils/Log';
 import { sealedDraftStore, type SealedWrite } from '$lib/utils/sealedDraftStore';
 import { classifyMailFailure, MailError, type MailErrorKind } from './mailErrors';
 import { eraseMailLocalCopy } from './mailLocalCopy';
+import { takenBackDraftOf, takenBackSlot, type MailDraftStore } from './mailLocalDraft';
 import type { MailApi } from './mailApi';
 import {
   outboxSlot,
@@ -95,6 +96,13 @@ export type OutboxEntry =
       attempts: number;
       /** Why the drain leaves it to the reader; `null` while it is owed. */
       held: OutboxHold | null;
+      /**
+       * UNDO WINDOW: the epoch milliseconds before which the drain leaves this send alone, so the
+       * reader's "Annuler" can still take it back ({@link MailOutbox.cancelSend}). Absent: owed now.
+       * Durable like everything else here - a kill or a background during the window leaves the
+       * entry, and the first drain after `notBefore` sends it, once, under its own suid.
+       */
+      notBefore?: number;
     }
   | {
       kind: 'act';
@@ -130,12 +138,17 @@ export type OutboxEvent =
 
 /**
  * What a press of "Envoyer" came to: `sent`; `queued` (owed, with the failure that holds it, for the
- * reader's words); `uncertain` (held: the answer could not be read, the outbox shows it).
+ * `uncertain` (held: the answer could not be read, the outbox shows it); `undoable` (written with a
+ * not-before time: it leaves after `notBefore` unless {@link MailOutbox.cancelSend} takes it back).
  */
 export type SendOutcome =
   | { kind: 'sent' }
+  | { kind: 'undoable'; slot: string; notBefore: number }
   | { kind: 'queued'; cause: MailErrorKind }
   | { kind: 'uncertain' };
+
+/** How long "Envoyé · Annuler" can take a send back, in milliseconds (owner, 2026-12-10). */
+export const UNDO_SEND_MS = 5000;
 
 /** Whether `kind` says the network or the session is not there NOW: the item stays owed. */
 export function mailFailureWaits(kind: MailErrorKind): boolean {
@@ -259,6 +272,7 @@ function isEntry(raw: unknown): raw is OutboxEntry {
       m !== null &&
       typeof m.suid === 'string' &&
       typeof e.attempts === 'number' &&
+      (e.notBefore === undefined || typeof e.notBefore === 'number') &&
       (e.held === null || isHold(e.held))
     );
   }
@@ -278,6 +292,11 @@ export interface MailOutboxDeps {
   deviceKey(): string | null;
   api: Pick<MailApi, 'send' | 'act'>;
   /**
+   * The kept mails of a mailbox (`mailLocalDraft.ts`): where a send taken back is turned into a
+   * draft, so a take-back never deletes the mail.
+   */
+  drafts(mailbox: string): MailDraftStore;
+  /**
    * The canonical mailbox an item may be QUEUED for now: a ready session whose password is
    * remembered, or the device copy shown offline (which needs one); `null` otherwise.
    */
@@ -287,6 +306,8 @@ export interface MailOutboxDeps {
   /** Why no session is ready (the failure that last kept it closed), for the reader's words. */
   notReadyCause(): MailErrorKind;
   storage?: Storage;
+  /** The clock the undo window is read against (epoch ms); tests pass their own. */
+  now?: () => number;
 }
 
 /** A send's outcome in a drain, for the press that is waiting on it. */
@@ -337,6 +358,9 @@ export class MailOutbox {
   private readonly unopenableSeen = new Map<string, string>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- subscribers, never read by a template
   private readonly listeners = new Set<(event: OutboxEvent) => void>();
+  /** The pending wake-up for the earliest undo window still open; re-armed by every drain. */
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakeAt = Infinity;
 
   constructor(private readonly deps: MailOutboxDeps) {
     this.storage = deps.storage ?? localStorage;
@@ -365,7 +389,10 @@ export class MailOutbox {
    * removed: the composer still holds the message) or `device_storage` when it could not be kept.
    * Not queueable: sent at once.
    */
-  async send(message: OutgoingMessage): Promise<SendOutcome> {
+  async send(
+    message: OutgoingMessage,
+    options: { undoWindowMs?: number } = {}
+  ): Promise<SendOutcome> {
     const mailbox = this.deps.queueMailbox();
     const key = this.deps.deviceKey();
     if (!mailbox || !key) {
@@ -377,13 +404,29 @@ export class MailOutbox {
       return { kind: 'sent' };
     }
     const slot = this.slotFor('send', message.suid);
-    const entry: OutboxEntry = { kind: 'send', mailbox, message, attempts: 0, held: null };
+    const undoMs = options.undoWindowMs ?? 0;
+    const notBefore = undoMs > 0 ? this.now() + undoMs : undefined;
+    const entry: OutboxEntry = {
+      kind: 'send',
+      mailbox,
+      message,
+      attempts: 0,
+      held: null,
+      ...(notBefore !== undefined ? { notBefore } : {}),
+    };
     this.awaited.add(slot);
     try {
       const put = await this.put(slot, entry, false);
       if (put !== 'written') throw new MailError('device_storage', `outbox-${put}`);
       Log.i('MAIL-OUTBOX', 'a send is queued on this device');
       this.lastWait = null;
+      if (notBefore !== undefined) {
+        // UNDO WINDOW: nothing is attempted now. The entry is durable, so the send leaves at the first
+        // drain after `notBefore` whatever happens to this document; the wake-up is only the nudge.
+        Log.i('MAIL-OUTBOX', `the send is held back ${undoMs} ms for an undo (written, durable)`);
+        this.armWake(notBefore);
+        return { kind: 'undoable', slot, notBefore };
+      }
       await this.drain();
       const outcome = this.outcomes.get(slot);
       if (outcome?.kind === 'done') return { kind: 'sent' };
@@ -419,6 +462,97 @@ export class MailOutbox {
     const cause = this.lastWait ?? 'transport';
     Log.i('MAIL-OUTBOX', `the send stays owed (${cause}) - it leaves at the next drain`);
     return { kind: 'queued', cause };
+  }
+
+  /**
+   * "Annuler" on a send still inside its undo window: turns it into a DEVICE DRAFT and removes it
+   * from the outbox, returning its message for the composer (content and attachments), or `null`
+   * when it is TOO LATE (the window is over, an attempt was made, or another document already sent
+   * or held it) or the draft could not be written (the send then stays queued). A take-back never
+   * deletes the mail: the draft exists before the entry goes, so a screen that is gone, a throw or
+   * a kill after this leaves it waiting as a draft of its composer's slot.
+   *
+   * Runs behind the same lock as the drain, and decides on the entry's durable state alone: the entry
+   * is either still there with no attempt (taken back, so it never leaves) or it is not (it left, or
+   * is leaving), so a send is never both cancelled and sent, never neither.
+   */
+  async cancelSend(slot: string): Promise<OutgoingMessage | null> {
+    Log.d('MAIL-OUTBOX', 'cancelSend: asked to take a send back');
+    return this.underLockValue(async () => {
+      const entry = await this.read(slot);
+      if (entry === 'absent' || entry === 'unopenable' || entry.kind !== 'send') {
+        Log.i('MAIL-OUTBOX', 'cancelSend: too late - the entry is gone');
+        return null;
+      }
+      if (entry.held || entry.attempts > 0 || entry.notBefore === undefined) {
+        Log.i('MAIL-OUTBOX', 'cancelSend: too late - an attempt was made or the entry is held');
+        return null;
+      }
+      if (!this.windowOpen(entry.notBefore)) {
+        Log.i('MAIL-OUTBOX', 'cancelSend: too late - the undo window is over');
+        return null;
+      }
+      // THE CONTENT MOVES FROM "TO SEND" TO "DRAFT" IN THIS ORDER: the device draft is written FIRST
+      // and the entry cleared only once it is, so no kill and no failure leaves the mail in neither
+      // place. A kill between the two leaves both: the mail still goes out once, and a draft of it
+      // waits - a duplicate to delete, never a loss.
+      const kept = await this.deps
+        .drafts(entry.mailbox)
+        .save(takenBackSlot(entry.message), takenBackDraftOf(entry.message));
+      if (!kept) {
+        Log.w(
+          'MAIL-OUTBOX',
+          'ERROR: cancelSend: the draft could not be written - the send stays queued, not taken back'
+        );
+        return null;
+      }
+      store.clear(this.deps.userId, slot, this.storage);
+      Log.i('MAIL-OUTBOX', 'cancelSend: the send was taken back into a draft before it left');
+      void this.refresh();
+      return entry.message;
+    });
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  /**
+   * Whether a send's undo window is still open. A `notBefore` further away than the window itself
+   * can only come from a clock that jumped BACKWARDS after the write: that send is DUE, never held
+   * for an hour by a wrong clock (the undo it forfeits is the lesser loss).
+   */
+  private windowOpen(notBefore: number | undefined): boolean {
+    if (notBefore === undefined) return false;
+    const left = notBefore - this.now();
+    if (left > UNDO_SEND_MS) {
+      Log.w(
+        'MAIL-OUTBOX',
+        `a send's not-before is ${left} ms away (clock went back) - treated as due`
+      );
+      return false;
+    }
+    return left > 0;
+  }
+
+  /**
+   * Wakes the drain at `at` (the end of an undo window) - the earliest one wins. A NUDGE, not the
+   * mechanism: the entry is durable and every drain trigger (session ready, app back on screen,
+   * back online) sends what is due, so a timer that never fires (a backgrounded app) loses nothing.
+   */
+  private armWake(at: number): void {
+    if (at >= this.wakeAt && this.wakeTimer !== null) return;
+    if (this.wakeTimer !== null) clearTimeout(this.wakeTimer);
+    this.wakeAt = at;
+    this.wakeTimer = setTimeout(
+      () => {
+        this.wakeTimer = null;
+        this.wakeAt = Infinity;
+        Log.d('MAIL-OUTBOX', 'an undo window ended - draining');
+        void this.drain();
+      },
+      Math.max(0, at - this.now()) + 1
+    );
   }
 
   /**
@@ -555,6 +689,10 @@ export class MailOutbox {
         if (raw !== null) unopenable.set(slot, raw);
         continue;
       }
+      if (entry.kind === 'send' && this.windowOpen(entry.notBefore)) {
+        // Inside its undo window the send is the reader's own notice, not an owed item to show.
+        continue;
+      }
       items.push({
         slot,
         kind: entry.kind,
@@ -627,9 +765,13 @@ export class MailOutbox {
   }
 
   private async underLock(run: () => Promise<void>): Promise<void> {
+    await this.underLockValue(run);
+  }
+
+  private async underLockValue<T>(run: () => Promise<T>): Promise<T> {
     const locks = webLocks();
     if (!locks) return run();
-    await locks.request(`canari-mail-outbox-${this.deps.userId}`, run);
+    return locks.request(`canari-mail-outbox-${this.deps.userId}`, run);
   }
 
   private tell(event: OutboxEvent): void {
@@ -688,6 +830,15 @@ export class MailOutbox {
           `drain: an owed ${entry.kind} waits behind an earlier one on its item`
         );
         block(entry);
+        continue;
+      }
+      if (
+        entry.kind === 'send' &&
+        entry.notBefore !== undefined &&
+        this.windowOpen(entry.notBefore)
+      ) {
+        Log.d('MAIL-OUTBOX', 'drain: a send is inside its undo window - left for its end');
+        this.armWake(entry.notBefore);
         continue;
       }
       if (entry.kind === 'send') {
@@ -768,7 +919,10 @@ export class MailOutbox {
       store.clear(this.deps.userId, slot, this.storage);
       if (entry.kind === 'act') settled++;
       else if (this.awaited.has(slot)) this.outcomes.set(slot, { kind: 'done' });
-      else {
+      else if (entry.notBefore !== undefined) {
+        // The reader was told "Envoye" when it was written: its leaving is not news.
+        Log.i('MAIL-OUTBOX', 'a send held back for an undo left');
+      } else {
         Log.i('MAIL-OUTBOX', 'an owed send left');
         this.tell({ kind: 'sent' });
       }

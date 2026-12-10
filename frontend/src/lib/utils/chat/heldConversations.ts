@@ -68,6 +68,7 @@ function heldConversationFromMeta(meta: ConversationMeta, uid: string): HeldConv
       messages: [],
       lastMessageAt: meta.updatedAt,
       startedAt: meta.startedAt,
+      admittedAt: meta.admittedAt,
       serverLastMessageAt: meta.serverLastMessageAt,
       // A legacy meta (no field) keeps its stored position, as `restoredConversationRow` does.
       hasRealMessage: meta.hasRealMessage ?? true,

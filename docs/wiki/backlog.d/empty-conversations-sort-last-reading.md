@@ -20,7 +20,7 @@ Built 2026-12-01 ([chat](../frontend/modules/chat.md), `conversationHasActivity`
 
 1. After the restore, every conversation with a real message is above every empty or invitation-only one, on the sidebar and on the home panel.
 2. A conversation with real history that has not restored yet is NOT at the bottom once the connection sweep has run.
-3. A conversation you create stays below the active ones until its first message, then rises.
+3. A group you create (or are admitted to by a Welcome) sits at the TOP at once, then orders by its messages (owner, 2026-12-10, [decision](../decisions/2026-12-10/a-new-group-sits-at-the-top.md)); the old item 3 is replaced.
 
 **What closes it**: items 1 to 3 pass on a phone and on the web. A failure names the item.
 

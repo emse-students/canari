@@ -1612,7 +1612,7 @@ the inbound-queue STUCK alarm counts on-screen time only; a history reconciliati
 waits on its own group's members ([history-reconciliation](docs/wiki/protocols/history-reconciliation.md));
 "Mes notes" no longer asks for its group id as a user, and warns about its title only when the own
 profile answers with no name; the media cap says its state once per change
-([media-service](docs/wiki/services/media-service.md#why-a-device-stays-over-its-cap-and-what-the-log-says-about-it-2026-11-28));
+([media-service](docs/wiki/services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10));
 the restore says how long the history replay took.
 
 ### Fixed - a page opened by a link no longer inherits the previous page's scroll
@@ -2005,7 +2005,7 @@ It was printed twice, once plain and once as a warning or error; the cancelled-s
 
 ### Added - the media cache has a cap: 500 MB by default, 250 MB, 1 GB or unlimited in Settings, least recently used first and never a copy the server may no longer hold
 
-The cached ciphertext grew without bound. A copy leaves only when the server confirmed holding it within 30 days; any other may be the only one left and stays, even above the cap ([media-service](docs/wiki/services/media-service.md#the-cached-ciphertext-has-a-cap-500-mb-by-default-lru-never-a-sole-copy-182)).
+The cached ciphertext grew without bound. A copy leaves only when the server confirmed holding it within 30 days; any other may be the only one left and stays, even above the cap ([media-service](docs/wiki/services/media-service.md#the-cached-ciphertext-has-a-cap-500-mb-by-default-lru-every-copy-evictable-182-changed-2026-12-10)).
 
 ### Added - "@tous" (alias "@everyone") calls every member of a group, and of a salon when a moderator writes it
 

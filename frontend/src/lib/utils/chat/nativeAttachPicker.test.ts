@@ -74,7 +74,7 @@ describe('pickNatively - a pick that cannot be read is said', () => {
     const files = await pickNatively('library');
 
     expect(files.map((f) => f.name)).toEqual(['a.heic']);
-    const warnings = toastStore.toasts.filter((t) => t.type === 'warning');
+    const warnings = toastStore.toasts.filter((t) => t.type === 'error');
     expect(warnings.map((t) => t.message)).toEqual([
       m.composer_native_pick_unread({ count: 2, total: 3 }),
     ]);

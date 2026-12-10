@@ -574,7 +574,7 @@
       if (!outcome.ok) {
         newChatError = conversationRefusalMessage(outcome.reason);
         // Started from the search, no panel is open to read it: say it where the reader is.
-        if (!showNewChatModal) showToast(newChatError, 'warning');
+        if (!showNewChatModal) showToast(newChatError, 'error');
         return;
       }
       closeNewChatModal();
@@ -599,7 +599,7 @@
     const value = channelName.trim();
     if (!value) return;
     if (!selectedCommunityWorkspaceId) {
-      showToast(m.sidebar_select_community_first(), 'warning');
+      showToast(m.sidebar_select_community_first(), 'error');
       return;
     }
     onChannelInputChange?.(value);
