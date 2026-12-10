@@ -8099,6 +8099,7 @@
   "mail_sent": "Mail envoyé",
   "mail_sent_undoable": "Envoyé",
   "mail_undo_send_too_late": "Trop tard : le mail est déjà parti",
+  "mail_undo_send_kept_as_draft": "Mail gardé en brouillon",
   "mail_draft_saved": "Brouillon enregistré",
   "local_draft_restored": "Brouillon retrouvé sur cet appareil",
   "mail_local_draft_restored": "Mail retrouvé : votre brouillon n'a pas été perdu",

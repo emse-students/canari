@@ -3,6 +3,7 @@ import { Log } from '$lib/utils/Log';
 import { sealedDraftStore, type SealedWrite } from '$lib/utils/sealedDraftStore';
 import { classifyMailFailure, MailError, type MailErrorKind } from './mailErrors';
 import { eraseMailLocalCopy } from './mailLocalCopy';
+import { takenBackDraftOf, takenBackSlot, type MailDraftStore } from './mailLocalDraft';
 import type { MailApi } from './mailApi';
 import {
   outboxSlot,
@@ -291,6 +292,11 @@ export interface MailOutboxDeps {
   deviceKey(): string | null;
   api: Pick<MailApi, 'send' | 'act'>;
   /**
+   * The kept mails of a mailbox (`mailLocalDraft.ts`): where a send taken back is turned into a
+   * draft, so a take-back never deletes the mail.
+   */
+  drafts(mailbox: string): MailDraftStore;
+  /**
    * The canonical mailbox an item may be QUEUED for now: a ready session whose password is
    * remembered, or the device copy shown offline (which needs one); `null` otherwise.
    */
@@ -459,9 +465,12 @@ export class MailOutbox {
   }
 
   /**
-   * "Annuler" on a send still inside its undo window: removes it from the outbox and returns its
-   * message for the composer (content and attachments), or `null` when it is TOO LATE - the window
-   * is over, an attempt was made, or another document already sent or held it.
+   * "Annuler" on a send still inside its undo window: turns it into a DEVICE DRAFT and removes it
+   * from the outbox, returning its message for the composer (content and attachments), or `null`
+   * when it is TOO LATE (the window is over, an attempt was made, or another document already sent
+   * or held it) or the draft could not be written (the send then stays queued). A take-back never
+   * deletes the mail: the draft exists before the entry goes, so a screen that is gone, a throw or
+   * a kill after this leaves it waiting as a draft of its composer's slot.
    *
    * Runs behind the same lock as the drain, and decides on the entry's durable state alone: the entry
    * is either still there with no attempt (taken back, so it never leaves) or it is not (it left, or
@@ -483,8 +492,22 @@ export class MailOutbox {
         Log.i('MAIL-OUTBOX', 'cancelSend: too late - the undo window is over');
         return null;
       }
+      // THE CONTENT MOVES FROM "TO SEND" TO "DRAFT" IN THIS ORDER: the device draft is written FIRST
+      // and the entry cleared only once it is, so no kill and no failure leaves the mail in neither
+      // place. A kill between the two leaves both: the mail still goes out once, and a draft of it
+      // waits - a duplicate to delete, never a loss.
+      const kept = await this.deps
+        .drafts(entry.mailbox)
+        .save(takenBackSlot(entry.message), takenBackDraftOf(entry.message));
+      if (!kept) {
+        Log.w(
+          'MAIL-OUTBOX',
+          'ERROR: cancelSend: the draft could not be written - the send stays queued, not taken back'
+        );
+        return null;
+      }
       store.clear(this.deps.userId, slot, this.storage);
-      Log.i('MAIL-OUTBOX', 'cancelSend: the send was taken back before it left');
+      Log.i('MAIL-OUTBOX', 'cancelSend: the send was taken back into a draft before it left');
       void this.refresh();
       return entry.message;
     });

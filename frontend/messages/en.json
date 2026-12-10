@@ -8099,6 +8099,7 @@
   "mail_sent": "Mail sent",
   "mail_sent_undoable": "Sent",
   "mail_undo_send_too_late": "Too late: the mail has already left",
+  "mail_undo_send_kept_as_draft": "Mail kept as a draft",
   "mail_draft_saved": "Draft saved",
   "local_draft_restored": "Draft found on this device",
   "mail_local_draft_restored": "Mail found: your draft was not lost",

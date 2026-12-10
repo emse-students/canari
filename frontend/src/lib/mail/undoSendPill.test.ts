@@ -21,7 +21,6 @@ function clear() {
 function deps(cancelled: OutgoingMessage | null = MESSAGE) {
   return {
     cancelSend: vi.fn(async () => cancelled),
-    requeue: vi.fn(async () => ({ kind: 'sent' })),
     restore: vi.fn(),
   };
 }
@@ -43,7 +42,6 @@ describe('the "Envoye · Annuler" pill', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(d.cancelSend).toHaveBeenCalledWith('slot-1');
     expect(d.restore).toHaveBeenCalledWith(MESSAGE);
-    expect(d.requeue).not.toHaveBeenCalled();
   });
 
   it('leaving the screen ends the pill: no Annuler is left to restore into a dead composer', () => {
@@ -62,18 +60,27 @@ describe('the "Envoye · Annuler" pill', () => {
     expect(toastStore.current).toBeNull();
   });
 
-  it('a screen that left while the take-back was in flight sends the message after all', async () => {
+  it('a screen that left while the take-back was in flight says the mail waits as a draft, and opens nothing', async () => {
     let release: (m: OutgoingMessage | null) => void = () => {};
     const d = deps();
     d.cancelSend.mockImplementation(() => new Promise((r) => (release = r)));
     const pill = createUndoSendPill(d);
     pill.announce('slot-1');
-    toastStore.current!.action!.run();
+    const action = toastStore.current!.action!;
+    dismissToast(toastStore.current!.id);
+    action.run();
     pill.leave();
     release(MESSAGE);
     await vi.advanceTimersByTimeAsync(0);
     expect(d.restore).not.toHaveBeenCalled();
-    expect(d.requeue).toHaveBeenCalledWith(MESSAGE);
+    expect(toastStore.current?.message).toBe(m.mail_undo_send_kept_as_draft());
+  });
+
+  it('a send announced after the screen left shows no pill at all', () => {
+    const pill = createUndoSendPill(deps());
+    pill.leave();
+    pill.announce('slot-1');
+    expect(toastStore.current).toBeNull();
   });
 
   it('too late (the mail already left) says so and restores nothing', async () => {
@@ -84,7 +91,6 @@ describe('the "Envoye · Annuler" pill', () => {
     action.run();
     await vi.advanceTimersByTimeAsync(0);
     expect(d.restore).not.toHaveBeenCalled();
-    expect(d.requeue).not.toHaveBeenCalled();
     expect(toastStore.current?.message).toBe(m.mail_undo_send_too_late());
   });
 });

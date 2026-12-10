@@ -6,6 +6,7 @@ import { emptyMessage } from './mailCompose';
 import { MailError } from './mailErrors';
 import { mailCopyFor, mailLocalCopyKeys } from './mailLocalCopy';
 import { eraseMailLocalData } from './mailLocalData';
+import { mailDraftStoreFor, takenBackSlot } from './mailLocalDraft';
 import {
   MailOutbox,
   mailOutboxKeys,
@@ -85,6 +86,7 @@ function outbox(
     userId: USER,
     deviceKey: () => state.key,
     api: server,
+    drafts: (mb) => mailDraftStoreFor(USER, () => state.key, mb, storage),
     queueMailbox: () => (state.remembered ? mailbox : null),
     readyMailbox: () => (state.ready ? mailbox : null),
     notReadyCause: () => 'transport',
@@ -816,6 +818,45 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     c.t += 60_000;
     await box.drain();
     expect(server.send).not.toHaveBeenCalled();
+  });
+
+  it('a take-back leaves the mail as a DEVICE DRAFT, uploads included - a "kill" before the composer reopens loses nothing', async () => {
+    const server = fakeServer();
+    const { now } = clock();
+    const { box } = outbox(server, { now });
+    const sent: OutgoingMessage = {
+      ...message(),
+      attachments: [
+        { uploadId: 'up-1', filename: 'a.pdf', contentType: 'application/pdf', size: 3 },
+      ],
+    };
+    const outcome = await box.send(sent, { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    await box.cancelSend(outcome.slot);
+    // The "kill": nothing in memory survives. A new outbox and a new draft store read the disk only.
+    const afterKill = mailDraftStoreFor(USER, () => KEY_A, BOX);
+    const kept = await afterKill.load(takenBackSlot(sent));
+    expect(kept?.subject).toBe(sent.subject);
+    expect(kept?.text).toBe(sent.text);
+    expect(kept?.attachments).toEqual(sent.attachments);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+    await outbox(server, { now }).box.drain();
+    expect(server.send).not.toHaveBeenCalled();
+  });
+
+  it('a take-back whose draft cannot be written keeps the send queued: the mail is never in neither place', async () => {
+    const server = fakeServer();
+    const { c, now } = clock();
+    const { box, state } = outbox(server, { now });
+    const outcome = await box.send(message(), { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    state.key = null;
+    expect(await box.cancelSend(outcome.slot)).toBeNull();
+    expect(mailOutboxKeys(USER)).toHaveLength(1);
+    state.key = KEY_A;
+    c.t += 5000;
+    await box.drain();
+    expect(server.delivered).toHaveLength(1);
   });
 
   it('"Annuler" after the window, or twice, is too late: null, and the mail is sent once', async () => {

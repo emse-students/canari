@@ -4,9 +4,9 @@
  * The send is already a durable outbox entry with a not-before time, so it leaves whatever happens
  * to the screen that announced it. The pill is a global notice that OUTLIVES that screen, while its
  * "Annuler" restores INTO the screen's composer: with the screen gone, a restore would write into a
- * dead component and the mail would be lost. So the screen's end ends the pill (the undo is
- * forfeited, never the mail), and a take-back already in flight when the screen goes is handed back
- * to the outbox under its own suid.
+ * dead component. So the screen's end ends the pill (the undo is forfeited, never the mail), and a
+ * take-back already in flight when the screen goes has ALREADY become a device draft (the outbox
+ * writes the draft before it clears the entry): the reader is told, and the draft waits.
  */
 import { m } from '$lib/paraglide/messages';
 import { Log } from '$lib/utils/Log';
@@ -18,8 +18,6 @@ import type { OutgoingMessage } from '$lib/mail/mailTypes';
 export interface UndoSendDeps {
   /** Takes a send back out of the outbox ({@link MailOutbox.cancelSend}); `null` when too late. */
   cancelSend(slot: string): Promise<OutgoingMessage | null>;
-  /** Queues a message again, no undo window ({@link MailOutbox.send}). */
-  requeue(message: OutgoingMessage): Promise<unknown>;
   /** Reopens the composer with a taken-back message (the live screen only). */
   restore(message: OutgoingMessage): void;
 }
@@ -50,18 +48,10 @@ export function createUndoSendPill(deps: UndoSendDeps): UndoSendPill {
       return;
     }
     if (!alive) {
-      Log.w(
-        'MAIL-UI',
-        'the screen left while a send was taken back - the message is sent after all'
-      );
-      try {
-        await deps.requeue(message);
-      } catch (err) {
-        Log.w(
-          'MAIL-UI',
-          `ERROR: a taken-back send could not be re-queued: ${String(err).slice(0, 120)}`
-        );
-      }
+      // The take-back already turned the mail into a device draft (cancelSend): nothing is lost, and
+      // the reader is told where it went because no composer will open for it.
+      Log.i('MAIL-UI', 'the screen left while a send was taken back - it waits as a draft');
+      showToast(m.mail_undo_send_kept_as_draft());
       return;
     }
     deps.restore(message);
@@ -69,6 +59,10 @@ export function createUndoSendPill(deps: UndoSendDeps): UndoSendPill {
 
   return {
     announce(slot) {
+      if (!alive) {
+        Log.i('MAIL-UI', 'a send announced after the screen left - no pill, the send goes on');
+        return;
+      }
       pillId = showToast(m.mail_sent_undoable(), 'info', {
         durationMs: UNDO_SEND_MS,
         action: { label: m.common_undo_label(), run: () => void takeBack(slot) },

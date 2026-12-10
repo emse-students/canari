@@ -223,12 +223,12 @@
   /** "Envoyé · Annuler": the pill of a send inside its undo window, ended with this screen. */
   const undoPill = createUndoSendPill({
     cancelSend: (slot) => client.outbox.cancelSend(slot),
-    requeue: (message) => client.outbox.send(message),
     restore: (message) => {
       compose = {
         initial: message,
         title: m.mail_compose_new(),
         kind: message.origin ? message.origin.kind : 'new',
+        keep: true,
       };
       void refresh();
     },
@@ -1138,7 +1138,7 @@
       send={(message) => client.outbox.send(message, { undoWindowMs: UNDO_SEND_MS })}
       drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
       kind={compose.kind}
-      keep={retakenSlot !== undefined}
+      keep={retakenSlot !== undefined || compose.keep === true}
       onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
       initial={compose.initial}
       from={composeMailbox}
