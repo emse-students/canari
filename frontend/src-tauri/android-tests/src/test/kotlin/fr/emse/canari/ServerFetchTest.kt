@@ -41,4 +41,20 @@ class ServerFetchTest {
             ServerFetch.ofThrowable(IllegalStateException("bad body")),
         )
     }
+
+    @Test
+    fun `an unresolvable name is no network only when the OS reports none`() {
+        val unknown = java.net.UnknownHostException("server")
+        assertEquals(true, ServerFetch.hasNoNetwork(unknown, false))
+        // A network is present (wrong host, DNS misconfiguration, private DNS), or unreadable: a warning.
+        assertEquals(false, ServerFetch.hasNoNetwork(unknown, true))
+        assertEquals(false, ServerFetch.hasNoNetwork(unknown, null))
+    }
+
+    @Test
+    fun `a refused connection or a timeout is never no network`() {
+        listOf(java.net.ConnectException(), java.net.SocketTimeoutException(), java.io.EOFException()).forEach {
+            assertEquals(it.javaClass.simpleName, false, ServerFetch.hasNoNetwork(it, false))
+        }
+    }
 }
