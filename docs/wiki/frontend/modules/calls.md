@@ -3094,6 +3094,60 @@ participant's second device replaces the first on the relay's wire`, `the replac
 told with a PeerLeft naming nobody`). **Owed:** the reading - a participant switches from the phone
 to the desktop mid-call, the two others keep hearing them.
 
+## A member admitted while a group call rings is rung by the server (2026-12-10)
+
+**The defect.** Member A adds C to a group; peer B dials a group call before A's add commit is
+published (a window of about 2.5 s on dev, 1.10.1-alpha.2: C did not ring in 8 of 16 runs). B's MLS
+`group_call` invite is sealed at the epoch BEFORE the add, so C's device, whose leaf starts after it,
+can never read it. A web seat rings ONLY from that invite (it has no push), so C rang nowhere.
+
+**The mechanism (server-held call state, no MLS change).** The admission is the event, never a poll:
+
+1. `CallsService.openRingWindow` writes `call:group:<groupId>:live` = the room id for a GROUP room
+   (a seat cap in its binding), living as long as the ring window. A second group call in the same
+   conversation takes the key over.
+2. The accepted commit that admitted devices (`MessagingService.validateCommit`, after the lock is
+   released, started and never awaited like `announceAdmitted`) calls `CallsService.onMembersAdmitted`.
+3. It does nothing when there is no live group room, the ring ended (`ring_ended`), the window
+   closed, or calls are closed (`assertCallsOpen`). It leaves out the caller, the committer, a member
+   in a block with another member, a member outside the review cohort, and one who refused calls
+   here (`membersWhoTakeCalls`).
+4. Each admitted device is sent a `call_ring` control frame over the gateway's generic control path
+   (`utils/control-frame.ts`): `{type, groupId, callId, callerId, hasVideo, ringTimeoutMs}` - ids and
+   flags, the answer window the server has left, NO MLS content and no key. Once per device
+   (`call:room:<id>:told`). Zero gateway subscribers is a WARN and nothing else: there is no third path.
+5. Each admitted person is also pushed (FCM / VoIP, the ordinary ring fan-out) at most once
+   (`call:room:<id>:rung`): `fanOutRing` records everyone it pushed, the admission pushes a person
+   only when its `SADD` answered 1. A replayed admission therefore signals and pushes nobody.
+
+**The client.** `BaseMlsService.routeCallRing` (one copy behind both dispatchers) validates the frame
+and calls `CallService.ringFromServer`, which hands it to `handleCallSignal` as the group invite it
+stands for - so the kill switch, the call permission, a block, a busy device and an ended call are
+decided in ONE place - after dropping a call this device already holds. Answering waits for the
+call's group to be current (`acceptCall`'s `awaitCallGroup`), which is what lets a pending member
+answer before its Welcome is processed.
+
+**What it does NOT fix: the media key.** A group call's keys are exported from the MLS group
+(`mls-webrtc-media-group-v1`, context `<callId>|<user>`) ONCE, at the epoch the device holds when it
+sets the call up, and are never re-derived on an epoch change. A member whose leaf starts at epoch
+E+1 cannot derive epoch-E secrets (forward secrecy), so when the caller dialled at epoch E, C rings
+and joins but derives DIFFERENT keys: its media is undecryptable by the others and theirs by it (the
+worker reports it through `onUndecryptable`). Nothing here weakens encryption, and no key travels in
+the frame. The remedy is a key epoch rollover for a live call (every participant re-derives at E+1 on
+the add commit, receivers hold the previous and current keys, a sender switches after it has processed
+the commit): crypto-adjacent, owed in its own entry (`backlog.d/p2-a-group-call-keeps-its-media-key-across-an-add.md`).
+
+**Also owed.** Only a RINGING call is told (the window is open, the ring not ended). An ACTIVE call
+past its window is not: the server does not know who is in a room (call-service holds the seats), and
+the app has no control to join an ongoing call.
+
+**Pinned by** `calls.service.spec.ts` (`a member admitted while the call rings learns of it`: rung
+once with ids only, idempotent on replay, nobody without a live call or after `ring-end`, no second
+push for one the ring reached, the caller and a blocked member left out, a WARN when no gateway holds
+the device, nothing while calls are closed), `callRingFrame.test.ts` (both dispatchers) and
+`CallService.serverRing.test.ts`. **Owed:** the reading - the peer dials 0 ms after A's add dialog
+closes, 16 runs, expect C to ring 16/16 (it rings; whether its audio decrypts waits for the rollover).
+
 ## Noise suppression (RNNoise) - decided 2026-10-31, built, its clean-speech row fails
 
 **The decision (owner, D-B, 2026-10-31).** The call microphone goes through RNNoise, ON by

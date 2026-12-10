@@ -83,7 +83,19 @@ describe('CallsService', () => {
     sendVoipPush: jest.fn(),
   };
   const redisStore = new Map<string, string>();
+  /** The sets (`SADD`) the ring ledgers use; cleared with the store. */
+  const redisSets = new Map<string, Set<string>>();
   const redis = {
+    /** `SADD` of one member: 1 when it was new, 0 when the set already held it. */
+    sadd: jest.fn((key: string, member: string) => {
+      const set = redisSets.get(key) ?? new Set<string>();
+      redisSets.set(key, set);
+      if (set.has(member)) return Promise.resolve(0);
+      set.add(member);
+      return Promise.resolve(1);
+    }),
+    /** The gateway's subscriber count; one per publish unless a test says nobody listens. */
+    publish: jest.fn((_channel: string, _message: string) => Promise.resolve(1)),
     get: jest.fn((key: string) => Promise.resolve(redisStore.get(key) ?? null)),
     // Honours `NX` as Redis does: no write, and `null`, when the key already exists.
     set: jest.fn((key: string, value: string, ...args: (string | number)[]) => {
@@ -152,6 +164,7 @@ describe('CallsService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     redisStore.clear();
+    redisSets.clear();
     callsMode = 'audio_video';
     groupCallsMode = 'off';
     callRelay = 'none';
@@ -2428,6 +2441,159 @@ describe('CallsService', () => {
      * any caller's ring-end does; from a participant it is that member's view of a mesh, never a
      * fact about the room, so it stops only their own devices and marks nothing.
      */
+    describe('a member admitted while the call rings learns of it', () => {
+      /** The control frames published, decoded: who each went to and what it said. */
+      const frames = () =>
+        redis.publish.mock.calls.map(([, message]) => {
+          const env = JSON.parse(message) as {
+            recipientId: string;
+            deviceId: string;
+            proto: string;
+          };
+          return {
+            userId: env.recipientId,
+            deviceId: env.deviceId,
+            body: JSON.parse(Buffer.from(env.proto, 'base64').toString('utf8')) as Record<
+              string,
+              unknown
+            >,
+          };
+        });
+      /** A mesh call placed and rung by `caller` while `b` and `d` are the other members. */
+      const ringing = async (): Promise<string> => {
+        groupCallsMode = 'mesh';
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
+        pushTokenRepo.find.mockResolvedValue([]);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        await service.ringGroup('caller', 'group-1', roomId, false);
+        await new Promise((r) => setImmediate(r));
+        redis.publish.mockClear();
+        pushTokenRepo.find.mockClear();
+        // The add has landed: `c` now holds an admitted seat.
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd', 'c'));
+        return roomId;
+      };
+
+      beforeEach(() => {
+        jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      });
+
+      it('rings the admitted member once, over the realtime path and by push, with ids only', async () => {
+        const roomId = await ringing();
+        pushTokenRepo.find.mockResolvedValue([
+          { userId: 'c', platform: 'android', token: 't', groupCallVersion: 99 },
+        ]);
+
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+
+        expect(frames()).toEqual([
+          {
+            userId: 'c',
+            deviceId: 'dev-c',
+            body: {
+              type: 'call_ring',
+              groupId: 'group-1',
+              callId: roomId,
+              callerId: 'caller',
+              hasVideo: false,
+              ringTimeoutMs: expect.any(Number),
+            },
+          },
+        ]);
+        expect(JSON.stringify(frames())).not.toMatch(/key|secret|epoch|mls/i);
+        expect(lastTokenLookup()).toEqual(['c']);
+      });
+
+      it('is idempotent: a replayed admission neither signals nor pushes again', async () => {
+        await ringing();
+        pushTokenRepo.find.mockResolvedValue([]);
+
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+        redis.publish.mockClear();
+        pushTokenRepo.find.mockClear();
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+
+        expect(redis.publish).not.toHaveBeenCalled();
+        expect(pushTokenRepo.find).not.toHaveBeenCalled();
+      });
+
+      it('rings nobody when no group call is live', async () => {
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd', 'c'));
+
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+
+        expect(redis.publish).not.toHaveBeenCalled();
+        expect(pushTokenRepo.find).not.toHaveBeenCalled();
+      });
+
+      it('rings nobody once the ring has ended', async () => {
+        const roomId = await ringing();
+        redisStore.set(`call:room:${roomId}:ring_ended`, 'cancelled');
+
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+
+        expect(redis.publish).not.toHaveBeenCalled();
+      });
+
+      it('does not push a member the original ring already reached', async () => {
+        groupCallsMode = 'mesh';
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'c'));
+        pushTokenRepo.find.mockResolvedValue([]);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        await service.ringGroup('caller', 'group-1', roomId, false);
+        await new Promise((r) => setImmediate(r));
+        pushTokenRepo.find.mockClear();
+        redis.publish.mockClear();
+
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+
+        // Signalled on the device (the in-app invite was sealed too early), never pushed twice.
+        expect(frames().map((f) => f.userId)).toEqual(['c']);
+        expect(pushTokenRepo.find).not.toHaveBeenCalled();
+      });
+
+      it('never rings the caller, and drops a member in a block with another member', async () => {
+        await ringing();
+        groupMemberRepo.manager.query.mockImplementation((sql: string) =>
+          sql.includes('user_blocks')
+            ? Promise.resolve([{ blockerId: 'b', blockedId: 'c' }])
+            : baseQuery(sql)
+        );
+
+        await service.onMembersAdmitted(
+          'group-1',
+          [
+            { userId: 'caller', deviceId: 'dev-2' },
+            { userId: 'c', deviceId: 'dev-c' },
+          ],
+          'b'
+        );
+
+        expect(redis.publish).not.toHaveBeenCalled();
+      });
+
+      it('says so when no gateway holds the device, and does not push a second time for it', async () => {
+        await ringing();
+        const warn = jest.spyOn(Logger.prototype, 'warn');
+        redis.publish.mockImplementation(() => Promise.resolve(0));
+
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+
+        expect(captured(warn)).toContain('the signal reached nobody');
+        redis.publish.mockImplementation(() => Promise.resolve(1));
+      });
+
+      it('rings nobody while calls are closed', async () => {
+        await ringing();
+        callsMode = 'off';
+
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+
+        expect(redis.publish).not.toHaveBeenCalled();
+      });
+    });
+
     describe('an emptied room ends every ring (WP-GC7)', () => {
       /** A mesh group call opened by `caller`, with `b` holding a room token for it. */
       const openWithJoiner = async (): Promise<string> => {

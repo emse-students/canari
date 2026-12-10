@@ -576,6 +576,11 @@ export class TauriMlsService extends BaseMlsService {
       this.pinResetElsewhereCallback?.();
       return;
     }
+    if (msgType === 'call_ring') {
+      // A group call rings in a group this device was just admitted to (server-held call state).
+      this.routeCallRing(parsed);
+      return;
+    }
     if (msgType === 'key_packages_low') {
       // A claim left this device's one-time pool below half (delivery service, 2026-12-03): top it
       // up now rather than at the next connection.
