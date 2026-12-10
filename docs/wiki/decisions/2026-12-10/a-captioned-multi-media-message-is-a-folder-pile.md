@@ -17,3 +17,12 @@ with that height (`padding-top`), so nothing is measured: the row's height is fi
 lands and the tabs stay inside the bubble's own box, never over the row above. Colours and radius
 are tokens (`bg-cn-surface-alt`, `bg-control-fill`, `border-cn-border`, `rounded-t-2xl`), so light
 and dark follow the theme.
+
+**The tabs lift on hover and while pressed** (owner, 2026-12-10): the nearest tab rises 1rem and
+tilts -2deg, the second 2.125rem and +2deg, over .45s (`cubic-bezier(.2,.8,.2,1)`), only under
+`motion-safe` (no motion with `prefers-reduced-motion`). A tap still opens the viewer. Two traps
+avoided: the tabs are `pointer-events-none`, and while the pile is hovered a transparent zone above
+it (`before:`, shown only on hover so it never steals a click from the row above) belongs to the
+hovered box, so a lifted tab never leaves the pointer and the pile does not flicker. For the tabs to
+rise out of the box, a captioned stack drops the `overflow-hidden` of the bubble and of the media
+wrapper (the front photo clips its own top corners at the bubble radius).

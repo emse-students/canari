@@ -315,13 +315,13 @@ describe('stackFolder', () => {
   it('offsets each tab upward, narrower with depth, and reserves exactly the peeking height', () => {
     expect(stackFolder(3)).toEqual({
       tabs: [
-        { depth: 2, topRem: 0, insetPercent: 8 },
-        { depth: 1, topRem: 0.5, insetPercent: 4 },
+        { depth: 2, topRem: 0, insetPercent: 8, liftRem: 2.125, tiltDeg: 2 },
+        { depth: 1, topRem: 0.5, insetPercent: 4, liftRem: 1, tiltDeg: -2 },
       ],
       reserveRem: 1,
     });
     expect(stackFolder(2)).toEqual({
-      tabs: [{ depth: 1, topRem: 0, insetPercent: 4 }],
+      tabs: [{ depth: 1, topRem: 0, insetPercent: 4, liftRem: 1, tiltDeg: -2 }],
       reserveRem: 0.5,
     });
   });

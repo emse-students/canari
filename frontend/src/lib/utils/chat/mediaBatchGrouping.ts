@@ -198,6 +198,12 @@ const FOLDER_TAB_REM = 0.5;
 /** How much narrower, per side and per depth, a folder tab is than the front media (percent of its width). */
 const FOLDER_TAB_INSET_PERCENT = 4;
 
+/** How far, in rem, and how turned, in degrees, each tab lifts on hover or press: the nearest tab least (owner, 2026-12-10). */
+const FOLDER_TAB_LIFT = [
+  { rem: 1, deg: -2 },
+  { rem: 2.125, deg: 2 },
+] as const;
+
 /** At most this many tabs peek above the front media of a captioned stack. */
 const FOLDER_TAB_MAX = 2;
 
@@ -209,6 +215,10 @@ export interface StackFolderTab {
   topRem: number;
   /** Inset in percent on each side: deeper tabs are narrower. */
   insetPercent: number;
+  /** How far the tab rises, in rem, while the pile is hovered or pressed. */
+  liftRem: number;
+  /** The tilt of the tab while lifted, in degrees. */
+  tiltDeg: number;
 }
 
 /** The folder pile of a captioned stack: its tabs (deepest first) and the height to reserve above the media. */
@@ -232,6 +242,8 @@ export function stackFolder(count: number): StackFolder {
       depth,
       topRem: (back - depth) * FOLDER_TAB_REM,
       insetPercent: depth * FOLDER_TAB_INSET_PERCENT,
+      liftRem: FOLDER_TAB_LIFT[depth - 1].rem,
+      tiltDeg: FOLDER_TAB_LIFT[depth - 1].deg,
     });
   }
   return { tabs, reserveRem: back * FOLDER_TAB_REM };

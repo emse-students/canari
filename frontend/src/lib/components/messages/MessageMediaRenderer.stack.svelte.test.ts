@@ -143,6 +143,23 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
   });
 
+  it('the folder tabs lift on hover and press without taking the pointer, and not under reduced motion', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.className).toContain('group/pile');
+    // The zone the tabs rise into belongs to the hovered box, shown only while hovered.
+    expect(wrapper.className).toContain('hover:before:block');
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((el) => el.style.getPropertyValue('--lift'))).toEqual(['2.125rem', '1rem']);
+    expect(tabs.map((el) => el.style.getPropertyValue('--tilt'))).toEqual(['2deg', '-2deg']);
+    for (const tab of tabs) {
+      expect(tab.className).toContain('pointer-events-none');
+      expect(tab.className).toContain('motion-safe:group-hover/pile:');
+      expect(tab.className).toContain('motion-safe:group-active/pile:');
+    }
+  });
+
   it('without a caption the loose pile is kept and there is no tab', () => {
     const { lead, stack } = stackOf(4);
     render({ mediaRef: lead, mediaStack: stack });

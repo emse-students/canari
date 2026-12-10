@@ -412,7 +412,9 @@
        hook lives here and the download it gates lives in `MessageBubble`: that component renders
        a dozen mutually exclusive branches and has no root of its own to observe. -->
   <div
-    class="overflow-hidden {bleed ? '-mx-3 -mt-2' : 'rounded-3xl'}"
+    class={bleed
+      ? `-mx-3 -mt-2 ${mediaStack ? '' : 'overflow-hidden'}`
+      : 'overflow-hidden rounded-3xl'}
     use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
@@ -584,7 +586,9 @@
         <div
           data-media-stack={mediaStack.members.length}
           data-media-stack-style={bleed ? 'folder' : 'pile'}
-          class="relative w-fit max-w-full {bleed ? '' : 'px-3 py-2'}"
+          class="group/pile relative w-fit max-w-full {bleed
+            ? "before:absolute before:inset-x-0 before:bottom-full before:hidden before:h-9 before:content-[''] hover:before:block"
+            : 'px-3 py-2'}"
           style={bleed
             ? `padding-top: ${stackFolder(mediaStack.members.length).reserveRem}rem`
             : ''}
@@ -598,11 +602,11 @@
               <div
                 aria-hidden="true"
                 data-media-stack-tab={tab.depth}
-                class="border-cn-border pointer-events-none absolute rounded-t-2xl border border-b-0 {tab.depth ===
+                class="border-cn-border pointer-events-none absolute rounded-t-2xl border border-b-0 motion-safe:transition-transform motion-safe:duration-450 motion-safe:ease-[cubic-bezier(.2,.8,.2,1)] motion-safe:group-hover/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] motion-safe:group-active/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] {tab.depth ===
                 1
                   ? 'bg-cn-surface-alt'
                   : 'bg-control-fill'}"
-                style="top: {tab.topRem}rem; bottom: 0; left: {tab.insetPercent}%; right: {tab.insetPercent}%"
+                style="top: {tab.topRem}rem; bottom: 0; left: {tab.insetPercent}%; right: {tab.insetPercent}%; --lift: {tab.liftRem}rem; --tilt: {tab.tiltDeg}deg"
               ></div>
             {/each}
           {:else}
@@ -618,7 +622,7 @@
               ></div>
             {/each}
           {/if}
-          <div class="relative {bleed ? 'overflow-hidden rounded-t-2xl' : ''}">
+          <div class="relative {bleed ? 'rounded-t-bubble overflow-hidden' : ''}">
             {@render pictureFrame()}
             <span
               data-media-stack-count
