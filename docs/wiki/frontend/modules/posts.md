@@ -1156,6 +1156,7 @@ three (`PROFILE_POSTS_PREVIEW`; the read asks for four, which is how "there is m
 and a "Voir toutes les publications" button to `/profile/<id>/posts` (own profile included), which draws the
 same section with `infinite`: an IntersectionObserver sentinel asks the next page by its cursor, ten at a time,
 re-armed after every step. An association's page keeps ten at a time behind "Voir plus".
+A card deleted from a preview re-reads it (quietly), so it shows three again and the link follows whether a fourth exists; `/profile/<id>/posts` is titled "Publications" (noindex) and shows the refusal state to a reader outside the feed audience.
 Decision: [a profile previews its publications](../../decisions/2026-12-09/a-profile-previews-its-publications.md).
 
 **The server is `GET /api/posts/published-by?associationId=|authorId=&cursor=&limit=`**

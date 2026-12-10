@@ -12,6 +12,7 @@
   import { feedPostsOfferedTo } from '$lib/posts/feedAudience';
   import { getSavedUserId } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
+  import { Lock } from '@lucide/svelte';
 
   const id = $derived(page.params.id ?? '');
 </script>
@@ -24,5 +25,14 @@
   />
   {#if id && feedPostsOfferedTo(getSavedUserId())}
     <ProfilePostsSection publisher={{ kind: 'person', id }} infinite />
+  {:else}
+    <div
+      class="border-cn-border bg-cn-surface text-text-muted flex items-center gap-3 rounded-2xl border border-dashed p-5 text-sm"
+      role="status"
+      data-profile-posts-failure="outside"
+    >
+      <Lock size={18} class="shrink-0" />
+      <span>{m.profile_posts_outside_audience()}</span>
+    </div>
   {/if}
 </PageContainer>

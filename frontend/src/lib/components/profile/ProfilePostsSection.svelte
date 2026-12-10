@@ -66,13 +66,16 @@
   /** Monotonic: a page that lands after the publisher changed is dropped. */
   let readToken = 0;
 
-  /** Reads one page: the first (no cursor) replaces the list, a later one appends to it. */
-  async function readPage(cursor: string | null) {
+  /**
+   * Reads one page: the first (no cursor) replaces the list, a later one appends to it. `quiet`
+   * keeps the list on screen while the first page is re-read (a card was dropped from a preview).
+   */
+  async function readPage(cursor: string | null, quiet = false) {
     const token = cursor === null ? ++readToken : readToken;
     const who = `${publisher.kind} ${publisher.id.slice(0, 8)}`;
     Log.d('ProfilePostsSection', `${who}: reading ${cursor ? 'a later page' : 'the first page'}`);
     readFailed = null;
-    if (cursor === null) loading = true;
+    if (cursor === null) loading = !quiet;
     else loadingMore = true;
     try {
       // One extra row in preview mode: that is how "there is more" is known without a count.
@@ -162,7 +165,11 @@
 
   /** The card was deleted by its reader (an editor of the publisher): it leaves the list. */
   function dropPost(id: string) {
+    Log.d('ProfilePostsSection', `post ${id.slice(0, 8)} dropped`);
     posts = posts.filter((p) => p.id !== id);
+    // A preview holds a fixed count: re-read it so it shows the next post and the link follows
+    // whether a fourth still exists, instead of drawing two with a link to a list of two.
+    if (previewLimit) void readPage(null, true);
   }
 </script>
 

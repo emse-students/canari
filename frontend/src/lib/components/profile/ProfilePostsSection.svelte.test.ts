@@ -216,5 +216,36 @@ describe('ProfilePostsSection', () => {
       expect(armed()).toHaveLength(0);
       expect(t.querySelector('[data-profile-posts-sentinel]')).toBeNull();
     });
+
+    it('a later page that fails keeps the posts and the cursor, and Retry reads that cursor', async () => {
+      reads.page
+        .mockResolvedValueOnce({ posts: [{ id: 'p1' }], nextCursor: 'c1' })
+        .mockRejectedValueOnce(new TransportFailureError(new TypeError('Failed to fetch')))
+        .mockResolvedValueOnce({ posts: [{ id: 'p2' }], nextCursor: null });
+      const t = await render({ infinite: true });
+      armed()[0].cb([{ isIntersecting: true }]);
+      await settle();
+      expect(reads.page).toHaveBeenLastCalledWith(ASSO, 'c1');
+      expect(cards(t)).toEqual(['p1']);
+      expect(t.textContent).toContain(m.profile_posts_unavailable());
+      // A failed read stops the observer until the reader presses retry.
+      expect(armed()).toHaveLength(0);
+
+      const retry = [...t.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes(m.common_retry_button())
+      );
+      retry!.click();
+      await settle();
+      expect(reads.page).toHaveBeenLastCalledWith(ASSO, 'c1');
+      expect(cards(t)).toEqual(['p1', 'p2']);
+    });
+
+    it('draws no sentinel when the first page is already the end', async () => {
+      reads.page.mockResolvedValueOnce({ posts: [{ id: 'p1' }], nextCursor: null });
+      const t = await render({ infinite: true });
+      expect(cards(t)).toEqual(['p1']);
+      expect(t.querySelector('[data-profile-posts-sentinel]')).toBeNull();
+      expect(armed()).toHaveLength(0);
+    });
   });
 });
