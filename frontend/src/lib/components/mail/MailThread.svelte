@@ -410,8 +410,8 @@
                   class="h-8 w-8 shrink-0 rounded-full text-xs"
                 />
                 <span class="flex min-w-0 flex-1 flex-col">
-                  <span class="text-text-main truncate text-sm font-bold">{senderName}</span>
-                  <span class="text-text-muted truncate text-sm">{message.fragment}</span>
+                  <span class="text-text-main text-fade text-sm font-bold">{senderName}</span>
+                  <span class="text-text-muted text-fade text-sm">{message.fragment}</span>
                 </span>
                 <span class="text-text-muted shrink-0 text-xs"
                   >{mailListDate(message.date, Date.now())}</span
@@ -439,7 +439,7 @@
                     >
                       <span class="flex items-baseline gap-2">
                         <span
-                          class="text-text-main min-w-0 flex-1 truncate text-base font-extrabold"
+                          class="text-text-main text-fade min-w-0 flex-1 text-base font-extrabold"
                           >{senderName}</span
                         >
                         <span class="text-text-muted shrink-0 text-xs"
@@ -447,7 +447,7 @@
                         >
                       </span>
                       {#if sender}
-                        <span class="text-text-muted truncate text-xs">{sender.address}</span>
+                        <span class="text-text-muted text-fade text-xs">{sender.address}</span>
                       {/if}
                     </Button>
                     {#if recipientsLine(message, false)}
@@ -459,7 +459,7 @@
                         aria-expanded={open}
                         data-mail-recipients-toggle
                       >
-                        <span class={open ? 'break-words whitespace-pre-line' : 'truncate'}
+                        <span class={open ? 'break-words whitespace-pre-line' : 'text-fade'}
                           >{recipientsLine(message, open)}</span
                         >
                         <ChevronDown
@@ -560,7 +560,7 @@
                               <Download size={18} />
                             </span>
                             <span class="flex min-w-0 flex-col">
-                              <span class="text-text-main max-w-48 truncate text-sm font-bold"
+                              <span class="text-text-main text-fade max-w-48 text-sm font-bold"
                                 >{attachment.filename}</span
                               >
                               <span class="text-text-muted text-xs"

@@ -1,4 +1,4 @@
--- Migration 208 : a ranked Minesweeper win keeps four numbers of its log for the review list (owner, 2026-12-10,
+-- Migration 209 : a ranked Minesweeper win keeps four numbers of its log for the review list (owner, 2026-12-10,
 -- after an attacker and defender review; each mark measured at 0 of 448 ranked wins).
 --
 -- docs/wiki/frontend/modules/minesweeper.md, "The review list". The server computes them from the log it already

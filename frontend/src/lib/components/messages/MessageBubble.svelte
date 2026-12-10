@@ -1213,9 +1213,9 @@
             fill
           />
         </div>
-        <span class="truncate text-xs font-bold">{channelInvite.channelName}</span>
+        <span class="text-fade text-xs font-bold">{channelInvite.channelName}</span>
         {#if channelInvite.workspaceName && channelInvite.workspaceName !== channelInvite.channelName}
-          <span class="text-text-muted truncate text-xs font-medium"
+          <span class="text-text-muted text-fade text-xs font-medium"
             >· {channelInvite.workspaceName}</span
           >
         {/if}

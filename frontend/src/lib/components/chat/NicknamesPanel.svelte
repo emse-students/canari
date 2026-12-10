@@ -276,15 +276,15 @@
             >
               <div class="min-w-0 flex-1">
                 {#if item.nickname !== null}
-                  <div class="text-text-main truncate text-sm font-semibold">
+                  <div class="text-text-main text-fade text-sm font-semibold">
                     <EmojiText text={item.nickname} />
                   </div>
                 {:else}
-                  <div class="text-text-muted truncate text-xs">
+                  <div class="text-text-muted text-fade text-xs">
                     {m.chat_nicknames_reported_gone()}
                   </div>
                 {/if}
-                <div class="text-text-muted truncate text-xs">
+                <div class="text-text-muted text-fade text-xs">
                   <UserName userId={item.userId} link={false} />
                 </div>
               </div>
@@ -334,10 +334,10 @@
             <Avatar userId={row.userId} size="sm" />
             <div class="min-w-0 flex-1">
               {#if row.nickname !== null}
-                <div class="text-text-main truncate text-sm font-semibold">
+                <div class="text-text-main text-fade text-sm font-semibold">
                   <EmojiText text={row.nickname} />
                 </div>
-                <div class="text-text-muted truncate text-xs">
+                <div class="text-text-muted text-fade text-xs">
                   <UserName userId={row.userId} link={false} />
                   {#if row.setBy}
                     · {m.chat_nicknames_set_by({
@@ -351,7 +351,7 @@
                 <UserName
                   userId={row.userId}
                   link={false}
-                  class="text-text-main truncate text-sm font-semibold"
+                  class="text-text-main text-fade text-sm font-semibold"
                 />
                 {#if row.hiddenFromViewer}
                   <div data-nickname-hidden class="text-text-muted text-xs">

@@ -59,12 +59,13 @@ describe('the polls and pinned bars in the glass chrome', () => {
 describe('the glass name pill', () => {
   const header = readFileSync('src/lib/components/chat/ChatHeader.svelte', 'utf8');
 
-  it('hugs its content, centred, and truncates only past the free width (owner, 2026-12-09)', () => {
+  it('hugs its content, centred, and fades only past the free width (owner, 2026-12-09)', () => {
     const at = header.indexOf("id: 'chat-title'");
     const pill = header.slice(at, header.indexOf('</button>', at));
     expect(pill).toMatch(/flex max-w-full min-w-0 items-center/);
     expect(pill).not.toMatch(/flex-1|(?<![-w])w-full/);
-    expect(pill).toContain('truncate');
+    expect(pill).toContain('text-fade');
+    expect(pill).not.toContain('truncate');
     expect(header).toContain('flex min-w-0 flex-1 justify-center');
   });
 });

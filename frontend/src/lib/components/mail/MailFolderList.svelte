@@ -164,7 +164,7 @@
         class={current ? 'text-text-main' : 'text-text-muted'}
         aria-hidden="true"
       />
-      <span class="min-w-0 flex-1 truncate text-sm">{row.label}</span>
+      <span class="text-fade min-w-0 flex-1 text-sm">{row.label}</span>
       {#if row.count > 0}
         <span class="text-text-main text-xs font-extrabold">{row.count}</span>
         <span class="sr-only">{m.mail_folder_count_label({ count: row.count })}</span>
@@ -185,8 +185,8 @@
       />
     {/if}
     <div class="flex min-w-0 flex-col" data-mail-account>
-      <span class="text-text-main truncate text-sm font-bold" data-mail-account-name>{title}</span>
-      <span class="text-text-muted truncate text-xs">{account.address}</span>
+      <span class="text-text-main text-fade text-sm font-bold" data-mail-account-name>{title}</span>
+      <span class="text-text-muted text-fade text-xs">{account.address}</span>
     </div>
   </div>
   {#if !known}
