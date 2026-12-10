@@ -43,6 +43,7 @@ export const PRIVATE_PREFIXES = [
   '/bookings',
   // The CanaReels camera: a device, not a page.
   '/camera',
+  '/canaquiz',
   '/chat',
   '/communities',
   '/dashboard',
@@ -152,6 +153,8 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/associations/new': () => m.assoc_new_heading(),
   '/auth/callback': () => m.seo_auth_callback_title(),
   '/camera': () => m.reels_camera_title(),
+  '/canaquiz': () => m.canaquiz_title(),
+  '/canaquiz/new': () => m.canaquiz_editor_new_title(),
   '/login': () => m.seo_login_title(),
   '/directory': () => m.directory_heading(),
   // The dev-only preview of the mail screens (a 404 in every build).
@@ -237,6 +240,11 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
   // One game's rhythm profile (a global admin's page): named for what it is, never for the score id it carries.
   if (path.startsWith('/games/profile/')) {
     return appPageSeo(path, m.minesweeper_profile_open());
+  }
+
+  // One quiz's editor: named for what it is, never for the quiz id it carries.
+  if (/^\/canaquiz\/[^/]+\/edit$/.test(path)) {
+    return appPageSeo(path, m.canaquiz_editor_edit_title());
   }
 
   // One lesson of the tutorial: named for the tutorial, never for the lesson id it carries.

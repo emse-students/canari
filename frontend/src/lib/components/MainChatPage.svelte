@@ -14,6 +14,7 @@
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { foldForSearch } from '$lib/utils/textFold';
+  import { isSearchHit } from '$lib/utils/chat/threadSearch';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { clearMessageJumpWhenLeavingChat } from '$lib/utils/chat/pendingMessageJump';
   import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
@@ -1614,17 +1615,11 @@
     }
     if (!session.storage) return null;
     const msgs = await session.storage.getMessages(conversationId, session.deviceKeyB64);
-    return msgs
-      .filter((m) => !m.isDeleted && foldForSearch(messageSearchText(m.content)).includes(q))
-      .map((m) => m.id);
+    return msgs.filter((m) => isSearchHit(m, q, messageSearchText)).map((m) => m.id);
   }
 
   function messageSearchText(content: string): string {
-    try {
-      return getPreviewText(parseEnvelope(content));
-    } catch {
-      return content;
-    }
+    return getPreviewText(parseEnvelope(content));
   }
 
   /**

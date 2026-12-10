@@ -1007,7 +1007,7 @@ the median gap and the shape below catch without any reference. The distance is 
 
 **The four marks** (owner, 2026-12-10). An attacker and defender review of the review list, against the 448 ranked wins of 15 players (the definitions are the
 defender's, re-measured on this implementation at **0 of 448** for each). Four numbers are computed on every win of 100 moves
-or more (`TRAVEL_MIN_MOVES`), kept per score in nullable columns (migration 208, null = not measured, a score that predates
+or more (`TRAVEL_MIN_MOVES`), kept per score in nullable columns (migration 209, null = not measured, a score that predates
 them is never accused) and read by `reviewReasons` for the top ten:
 
 - **`fast_game_pace`**: moves over the time of the last one above **3.0 a second** (`gamePace`, `cheat.ts`; humans at most 2.74).
@@ -1032,7 +1032,7 @@ Pinned: `minesweeper.review.spec.ts` (each mark at its boundary, null never accu
 that opens or flags is no tap in vain), `minesweeper.replay.spec.ts` (`impossible_game_pace` stored rejected, a far rhythm
 accepted, the four numbers kept with the score).
 
-**What a win was played with** (`playContext.ts`, migration 209, owner, 2026-12-10). With a ranked win the client sends
+**What a win was played with** (`playContext.ts`, migration 210, owner, 2026-12-10). With a ranked win the client sends
 the pointer of the game's TRUSTED presses (`pointerType`: `mouse`, `touch` or `pen` when one kind made at least 90% of
 them, `mixed` otherwise, absent when there was no trusted press) and a coarse device class (`deviceClass`: `android-app`,
 `ios-app`, `desktop-app` from the native shell's platform, else `web-mobile` or `web-desktop` by the primary pointer,

@@ -1,4 +1,4 @@
--- Migration 209 : a ranked Minesweeper win keeps what it was played with (owner, 2026-12-10, after an attacker and
+-- Migration 210 : a ranked Minesweeper win keeps what it was played with (owner, 2026-12-10, after an attacker and
 -- defender review).
 --
 -- docs/wiki/frontend/modules/minesweeper.md, "What a win was played with". The client sends the pointer that made

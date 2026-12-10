@@ -77,4 +77,10 @@ describe('ConversationPickList on an unnamed group', () => {
     render(false);
     expect(document.querySelectorAll('[data-unnamed-group-face]')).toHaveLength(0);
   });
+
+  it('fades a long name instead of cutting it with an ellipsis (owner, 2026-12-10)', () => {
+    render(false);
+    expect(document.querySelector('.text-fade')).not.toBeNull();
+    expect(document.querySelector('.truncate')).toBeNull();
+  });
 });

@@ -6,6 +6,7 @@
   import { excludeRightEdgeOver } from '$lib/mobile/edgeGestureExclusion';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { foldForSearch } from '$lib/utils/textFold';
+  import { isSearchHit } from '$lib/utils/chat/threadSearch';
   import { ShieldCheck, TriangleAlert, LoaderCircle, CloudOff } from '@lucide/svelte';
   import {
     ArrowDown,
@@ -1300,7 +1301,7 @@
   function pinnedPreview(messageId: string): string | null {
     const msg = chatView?.conversation.messages.find((x) => x.id === messageId);
     if (!msg) return null;
-    const text = searchableText(msg).replace(/\s+/g, ' ').trim();
+    const text = readableText(msg.content).replace(/\s+/g, ' ').trim();
     return text.length > 80
       ? `${text.slice(0, 77)}…`
       : text || m.chat_pinned_message_default_label();
@@ -1585,11 +1586,17 @@
     }
   }
 
-  function searchableText(message: ChatMessage): string {
+  /** The text the user reads for a stored content: what a search matches against. */
+  function searchPreview(content: string): string {
+    return getPreviewText(parseEnvelope(content));
+  }
+
+  /** The preview text of a content, the raw content when it is not an envelope. */
+  function readableText(content: string): string {
     try {
-      return getPreviewText(parseEnvelope(message.content));
+      return searchPreview(content);
     } catch {
-      return message.content;
+      return content;
     }
   }
 
@@ -1597,7 +1604,7 @@
   function inMemoryMatches(q: string): string[] {
     if (!chatView) return [];
     return chatView.conversation.messages
-      .filter((m) => foldForSearch(searchableText(m)).includes(q))
+      .filter((m) => isSearchHit(m, q, searchPreview))
       .map((m) => m.id);
   }
 
