@@ -1,5 +1,6 @@
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
+import { chunkForLeafBudget, fitsLeafBudget } from '$lib/utils/jsonLeafBudget';
 import { Log } from '$lib/utils/Log';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl } from '$lib/utils/apiUrl';
@@ -3486,10 +3487,18 @@ export async function setPosterEntries(
   projectId: string,
   entries: { associationId: string; enabled?: boolean; zoneId?: string | null }[]
 ): Promise<PosterEntry[]> {
-  return request<PosterEntry[]>(
-    `/api/associations/poster/${encodeURIComponent(projectId)}/entries`,
-    { method: 'PUT', body: JSON.stringify({ entries }) }
-  );
+  // Up to 500 entries of three leaves each: over the edge WAF's 1000-leaf wall, so sent in chunks.
+  // Each chunk is its own idempotent write; the answers are the saved rows, concatenated.
+  const saved: PosterEntry[] = [];
+  for (const part of chunkForLeafBudget(entries, 3)) {
+    saved.push(
+      ...(await request<PosterEntry[]>(
+        `/api/associations/poster/${encodeURIComponent(projectId)}/entries`,
+        { method: 'PUT', body: JSON.stringify({ entries: part }) }
+      ))
+    );
+  }
+  return saved;
 }
 
 /** Creates a poster project owned by the caller. Admins / BDE super-admins only. */
@@ -3507,9 +3516,19 @@ export async function updatePosterProject(
   id: string,
   payload: UpdatePosterProjectPayload
 ): Promise<PosterProject> {
+  // THE OLD SHAPE WHEN IT FITS. A stable reaches the stores before production deploys, so a client
+  // can run against a server that predates `layoutText` (it ignores the field: the save would be
+  // lost without a word). The layout therefore goes as the plain object whenever the whole body is
+  // within the edge WAF's leaf budget, which every server reads; only a layout too big to be sent
+  // that way (it was refused with a 403 before) travels as TEXT. Removal: legacy-compatibility.md.
+  const { layout, ...rest } = payload;
+  const body =
+    layout === undefined || fitsLeafBudget({ ...rest, layout })
+      ? payload
+      : { ...rest, layoutText: JSON.stringify(layout) };
   return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
 }
 
@@ -3535,7 +3554,13 @@ export async function publishPosterProject(
 ): Promise<PosterProject> {
   return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}/publish`, {
     method: 'POST',
-    body: JSON.stringify({ carte: payload, fingerprint }),
+    // The object form when it fits the edge WAF's leaf budget (every server reads it, an older one
+    // answers 400 to text); the document as TEXT only when it is too big to travel as an object.
+    // Removal: legacy-compatibility.md.
+    body: JSON.stringify({
+      carte: fitsLeafBudget({ carte: payload, fingerprint }) ? payload : JSON.stringify(payload),
+      fingerprint,
+    }),
   });
 }
 
@@ -3685,10 +3710,19 @@ export async function addPartnershipCodes(
   cardId: string,
   codes: string[]
 ): Promise<{ added: number; totalCodes: number }> {
-  return request<{ added: number; totalCodes: number }>(
-    `/api/associations/${encodeURIComponent(associationId)}/partnerships/${encodeURIComponent(cardId)}/codes`,
-    { method: 'POST', body: JSON.stringify({ codes }) }
-  );
+  // A pasted stock can hold thousands of codes, one leaf each: sent in chunks under the edge WAF's
+  // 1000-leaf wall (`jsonLeafBudget.ts`). `added` is summed, `totalCodes` is the last answer's.
+  let added = 0;
+  let totalCodes = 0;
+  for (const part of chunkForLeafBudget(codes, 1)) {
+    const answer = await request<{ added: number; totalCodes: number }>(
+      `/api/associations/${encodeURIComponent(associationId)}/partnerships/${encodeURIComponent(cardId)}/codes`,
+      { method: 'POST', body: JSON.stringify({ codes: part }) }
+    );
+    added += answer.added;
+    totalCodes = answer.totalCodes;
+  }
+  return { added, totalCodes };
 }
 
 /** Lists claimed codes for a partnership card with claimant names (requires MANAGE_PARTNERSHIPS). */

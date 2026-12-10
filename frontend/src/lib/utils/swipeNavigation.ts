@@ -132,7 +132,8 @@ export function isSwipeNavRoute(pathname: string, gates: PlaceGates): boolean {
  * a tap that never moves enough never reaches `preventDefault`, so a card's own click still fires
  * exactly as before. Only regions with their OWN horizontal meaning stay excluded: a text field
  * (dragging to select text), a horizontally-scrollable strip (dragging to scroll it), and anything
- * carrying its own competing gesture (`data-swipe-reply` message bubbles).
+ * carrying its own competing gesture (`data-swipe-reply` message bubbles, and anything marked
+ * `data-owns-horizontal-swipe`: mail rows, video scrubbers, drag handles).
  */
 export function shouldIgnoreSwipeTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -141,6 +142,9 @@ export function shouldIgnoreSwipeTarget(target: EventTarget | null): boolean {
   while (node && node !== document.documentElement) {
     if (node instanceof HTMLElement) {
       if (node.dataset.swipeNavIgnore !== undefined) return true;
+      // A region with a horizontal stroke of its own (a row swipe, a scrubber, a drag handle): the
+      // gesture is decided HERE, at its start, from the target - never by a race of thresholds.
+      if (node.dataset.ownsHorizontalSwipe !== undefined) return true;
       if (node.dataset.swipeReply !== undefined) return true;
       const tag = node.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || node.isContentEditable) {
