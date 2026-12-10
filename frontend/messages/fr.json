@@ -8053,16 +8053,7 @@
   "mail_colours_adapt": "Adapter au mode sombre",
   "mail_to_line": "à {names}",
   "mail_to_more": "à {names} et {count} autres",
-  "mail_older_messages": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} message plus ancien",
-        "countPlural=other": "{count} messages plus anciens"
-      }
-    }
-  ],
+  "mail_thread_hidden_messages": "{count} messages",
   "mail_attachment_download": "Télécharger {name}",
   "mail_reply": "Répondre",
   "mail_reply_all": "Répondre à tous",
