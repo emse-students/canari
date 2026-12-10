@@ -2,7 +2,8 @@
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { Plus, Search } from '@lucide/svelte';
+  import { Plus } from '@lucide/svelte';
+  import SearchLinkButton from './SearchLinkButton.svelte';
   import CanariBrand from './CanariBrand.svelte';
   import EcosystemLauncher from './EcosystemLauncher.svelte';
   import PostNotificationBell from './PostNotificationBell.svelte';
@@ -88,14 +89,7 @@
         {:else if control === 'bell'}
           <PostNotificationBell />
         {:else if control === 'search'}
-          <a
-            href={resolve('/search')}
-            title={m.search_label()}
-            aria-label={m.search_label()}
-            class="ui-icon-button text-text-muted hover:text-text-main hover:bg-text-main/10 rounded-full"
-          >
-            <Search size={24} strokeWidth={2.5} />
-          </a>
+          <SearchLinkButton />
         {:else if control === 'launcher'}
           <EcosystemLauncher />
         {/if}

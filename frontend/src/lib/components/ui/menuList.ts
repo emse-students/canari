@@ -12,6 +12,8 @@ interface MenuListItem {
   selected?: boolean;
   /** A destructive action, drawn in the error colour. */
   danger?: boolean;
+  /** An unread marker at the right: a red count (`new`) or a yellow dot (`seen`). `label` names it for assistive technology. */
+  badge?: { kind: 'new' | 'seen'; count: number; label: string };
 }
 
 /** A titled run of entries of a `MenuList`. */

@@ -956,3 +956,118 @@ describe('MailStore - the usual tools (select all, ranges, empty, undo)', () => 
     expect(peak).toBeLessThanOrEqual(6);
   });
 });
+
+describe('MailStore - select the whole folder', () => {
+  it('counts the server pages, selects every conversation as a MODE, and leaves it on a toggle', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    store.selectAll();
+    // 2 loaded, the server holds more: the banner is offered.
+    expect(store.hasMore).toBe(true);
+    expect(store.canSelectWhole).toBe(true);
+    await store.selectWhole();
+    expect(store.selected).toEqual(['c1', 'c2', 'c3']);
+    expect(store.wholeTotal).toBe(3);
+    expect(store.wholeSelected).toBe(true);
+    expect(store.canSelectWhole).toBe(false);
+    expect(store.wholeReading).toBeNull();
+    store.toggle('c3');
+    expect(store.wholeSelected).toBe(false);
+  });
+
+  it('is not offered when everything is loaded, or when the loaded rows are not all selected', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    expect(store.canSelectWhole).toBe(false);
+    await store.loadMore();
+    store.selectAll();
+    expect(store.hasMore).toBe(false);
+    expect(store.canSelectWhole).toBe(false);
+  });
+
+  it('clearing, selectAll and opening another folder leave the mode', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    store.selectAll();
+    await store.selectWhole();
+    store.clearSelection();
+    expect(store.wholeTotal).toBeNull();
+    store.selectAll();
+    await store.selectWhole();
+    store.selectAll();
+    expect(store.wholeSelected).toBe(false);
+    await store.selectWhole();
+    await store.openFolder('300');
+    expect(store.wholeTotal).toBeNull();
+    expect(store.selected).toEqual([]);
+  });
+
+  it('a failed count selects nothing and rethrows the typed failure', async () => {
+    const { session, store, failing } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.openFolder('2');
+    store.selectAll();
+    failing.search = true;
+    await expect(store.selectWhole()).rejects.toBeInstanceOf(MailError);
+    expect(store.selected).toEqual(['c1', 'c2']);
+    expect(store.wholeTotal).toBeNull();
+    expect(store.wholeReading).toBeNull();
+  });
+
+  it('actWhole runs the batches with progress, and a failed batch does not stop the rest', async () => {
+    const { session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    const seen: string[][] = [];
+    const outcome = await store.actWhole(
+      async (batch) => {
+        seen.push(batch);
+        if (seen.length === 1) throw new Error('first');
+      },
+      ['a', 'b']
+    );
+    expect(seen).toEqual([['a', 'b']]);
+    expect(outcome.failed).toHaveLength(1);
+    expect(store.wholeProgress).toBeNull();
+  });
+
+  it('a press while a batched run is going is refused, and the folders reload ONCE after the run', async () => {
+    const { zimbra, session, store } = setup();
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.ensureFolders();
+    const folderLoads = () => zimbra.soapNames.filter((n) => n === 'GetFolderRequest').length;
+    const before = folderLoads();
+    const ids = Array.from({ length: 450 }, (_, i) => `x${i}`);
+    let second: Awaited<ReturnType<typeof store.actWhole>> | null = null;
+    const sent: number[] = [];
+    const first = await store.actWhole(async (batch) => {
+      sent.push(batch.length);
+      if (sent.length === 1) {
+        // Mid-run: the bar is busy, a second run is refused and sends nothing.
+        expect(store.wholeProgress).not.toBeNull();
+        second = await store.actWhole(async (b) => void sent.push(b.length), ['y1']);
+      }
+      await store.act('read', batch);
+    }, ids);
+    expect(sent).toEqual([200, 200, 50]);
+    expect(second).toEqual({ done: [], failed: [], stopped: null, notAttempted: ['y1'] });
+    expect(first.done).toHaveLength(450);
+    expect(store.wholeProgress).toBeNull();
+    expect(folderLoads() - before).toBe(1);
+  });
+
+  it('archiving 450 conversations with no Archives folder creates it ONCE and sends three batches', async () => {
+    const { zimbra, session, store } = setup({ archiveExists: false });
+    await session.signIn(ADDRESS, 'pw', false);
+    await store.refreshFolders();
+    expect(store.folders.some(isArchiveFolder)).toBe(false);
+    const ids = Array.from({ length: 450 }, (_, i) => `x${i}`);
+    const outcome = await store.actWhole((batch) => store.archive(batch), ids);
+    expect(outcome.done).toHaveLength(450);
+    expect(outcome.failed).toEqual([]);
+    expect(zimbra.soapNames.filter((n) => n === 'CreateFolderRequest')).toHaveLength(1);
+    expect(zimbra.soapNames.filter((n) => n === 'ConvActionRequest')).toHaveLength(3);
+  });
+});

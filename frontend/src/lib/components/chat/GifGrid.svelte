@@ -194,7 +194,7 @@
         onkeydown={(e) => {
           if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
         }}
-        class="border-cn-border text-text-main focus:ring-accent/40 w-full rounded-xl border bg-transparent py-2 pr-9 pl-9 text-sm focus:ring-2 focus:outline-none"
+        class="border-cn-border text-text-main w-full rounded-xl border bg-transparent py-2 pr-9 pl-9 text-sm focus:outline-none"
       />
       {#if query}
         <button

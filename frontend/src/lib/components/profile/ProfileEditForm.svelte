@@ -59,7 +59,7 @@
   let error = $state('');
 
   const field =
-    'bg-cn-surface w-full rounded-xl border border-black/10 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent/50 dark:border-white/10';
+    'bg-cn-surface w-full rounded-xl border border-black/10 px-3 py-2 text-sm outline-none dark:border-white/10';
 
   function addCursus() {
     cursus = [...cursus, { formation: 'ICM', promo: new Date().getFullYear() }];
