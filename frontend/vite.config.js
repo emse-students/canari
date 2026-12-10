@@ -6,6 +6,7 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import kitConfig from './kit.config.js';
 import tailwindcss from '@tailwindcss/vite';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
+import { workerStandIns } from './workerStandIns.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appPackage = JSON.parse(readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
@@ -156,6 +157,8 @@ if (!WEB_BUILD) throw new Error('kit.config.js names no version: the web build h
 
 export default defineConfig(async () => ({
   resolve: { alias: [LIB_ALIAS] },
+  // The page modules a worker cannot load are replaced by stand-ins in the WORKER passes only.
+  worker: { plugins: () => [workerStandIns()] },
   build: {
     // The app's shared chunk measures 1,058.59 kB (2026-12-08), the largest after it is the lazy
     // mediabunny encoder at 763.69 kB. The limit is that measured size rounded up, so the warning
