@@ -207,12 +207,12 @@ else
   fail "it applied files before refusing"
 fi
 
-# The remedy changed on 2026-10-16: dev no longer has a copy of production to fall back on, so a
-# virgin dev database gets a SCHEMA-ONLY restore (no row of production) and then the fictional seed.
-if grep -q 'SCHEMA-ONLY restore' <<<"$dev_out" && grep -q 'dev-reset' <<<"$dev_out"; then
-  ok "the dev refusal NAMES the schema-only restore and the job that seeds the database"
+# The remedy changed twice: on 2026-10-16 dev lost its copy of production, and with the baselines a
+# virgin (EMPTY) dev database builds its own schema, so this refusal is a damaged one: EMPTY it, then seed.
+if grep -q 'EMPTY it' <<<"$dev_out" && grep -q 'dev-reset' <<<"$dev_out"; then
+  ok "the dev refusal NAMES the empty-and-redeploy remedy and the job that seeds the database"
 else
-  fail "the dev refusal does not name the schema-only restore and the dev-reset job - the reader is left to find them"
+  fail "the dev refusal does not name the remedy and the dev-reset job - the reader is left to find them"
 fi
 if grep -qi 'from production' <<<"$dev_out"; then
   fail "the dev refusal still sends the reader to a copy of production"

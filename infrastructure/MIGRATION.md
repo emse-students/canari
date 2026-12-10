@@ -461,9 +461,12 @@ camelCase columns double-quoted, a fresh number in that service's directory, and
 that has already been applied - the checksum mismatch only warns, production keeps the old version.
 Full rationale in [`docs/wiki/infrastructure/databases.md`](../docs/wiki/infrastructure/databases.md).
 
-On a **fresh** host there is nothing to migrate: the migration files are a patch set on top of a
-schema TypeORM created long ago (migration 001 opens with `ALTER TABLE users`), so the database comes
-from the restore in step 6, and the migrations then apply on top.
+On a **fresh** host the schema comes from the baselines (`apps/*/src/baseline/baseline.sql`, see
+[migration-baseline](../docs/wiki/infrastructure/migration-baseline.md)): the first deploy on an EMPTY
+database applies them, then the newer migrations. The old files alone are a patch set on a schema TypeORM
+created long ago (migration 001 opens with `ALTER TABLE users`) and cannot build one. An EMPTY production
+database is refused (`BASELINE_FRESH_IN_PRODUCTION`) unless `CANARI_ALLOW_FRESH_BASELINE=1`; a restore
+(step 6) brings its own ledger and the baselines are then only recorded.
 
 ## 6. Data restore
 

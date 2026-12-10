@@ -74,11 +74,10 @@ require_orm_schema() {
   present="$(psql -At -c "SELECT to_regclass('public.${ORM_SENTINEL_TABLE}') IS NOT NULL" || true)"
   [ "$present" = "t" ] && return 0
 
-  printf '::error::the %s database has no schema - %s is absent, and no migration in this repository creates it (the ORM does, and it is disabled outside development). The migration files are deltas; they cannot bootstrap an empty database.\n' \
+  printf '::error::the %s database has no usable schema - %s is absent and no baseline is about to build one (a baseline builds the schema only on an EMPTY database; the migration files are deltas and cannot bootstrap one).\n' \
     "$ENVIRONMENT" "$ORM_SENTINEL_TABLE"
   if [ "$ENVIRONMENT" = "dev" ]; then
-    printf '::error::give it a schema first: the owner runs the SCHEMA-ONLY restore in docs/wiki/infrastructure/dev-environment.md (no production row is copied, only the schema and the %s ledger), then the "dev-reset" job of scheduled.yml loads the fictional seed.\n' \
-      "$MIGRATION_LEDGER_TABLE"
+    printf '::error::this dev database holds tables but not the schema (or a baseline row without it): EMPTY it (drop the public schema, ledger included) and deploy again, the baselines then build it; the "dev-reset" job of scheduled.yml loads the fictional seed. Details: docs/wiki/infrastructure/dev-environment.md.\n'
   else
     printf '::error::this is production and its schema is GONE. Do not deploy. Restore a backup.\n'
   fi
@@ -165,8 +164,8 @@ apply_migrations() {
   # every historic DROP a request - a refusal for the wrong reason, naming eighty files. It is read
   # BEFORE the schema guard now, because a baseline is decided from it (migration-baseline.sh).
   if ! ledger="$(psql -At -c "SELECT filename FROM ${MIGRATION_LEDGER_TABLE}" </dev/null)"; then
-    printf '::error::the %s ledger of the %s database could not be read, so nobody can say which migrations are new - refusing, NOTHING was applied.
-'       "$MIGRATION_LEDGER_TABLE" "$ENVIRONMENT"
+    printf '::error::the %s ledger of the %s database could not be read, so nobody can say which migrations are new - refusing, NOTHING was applied.\n' \
+      "$MIGRATION_LEDGER_TABLE" "$ENVIRONMENT"
     return 1
   fi
 
@@ -184,8 +183,7 @@ apply_migrations() {
 
   migrations="$(find apps/*/src/migrations -name '*.sql' 2>/dev/null | sort || true)"
   if [ -z "$migrations" ]; then
-    printf 'no migration files found
-'
+    printf 'no migration files found\n'
     return 0
   fi
 
@@ -193,8 +191,7 @@ apply_migrations() {
   pending=""
   while IFS= read -r migration; do
     [ -z "$migration" ] && continue
-    grep -qxF "$migration" <<<"$BASELINE_SKIP" || pending="${pending}${migration}"$'
-'
+    grep -qxF "$migration" <<<"$BASELINE_SKIP" || pending="${pending}${migration}"$'\n'
   done <<<"$migrations"
 
   require_owner_approvals "$pending" "$ledger"
@@ -204,6 +201,8 @@ apply_migrations() {
   apply_baselines
   status=$?
   [ "$status" -eq 0 ] || return 1
+
+  warn_edited_replaced
 
   applied=0
   skipped=0

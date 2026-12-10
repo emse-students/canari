@@ -7,6 +7,11 @@
 // applied on top. So "the schema as the chain builds it" is `synchronize(entities)` THEN the chain,
 // which is exactly what `buildReference` does - in PGlite (real PostgreSQL compiled to wasm), so the
 // builder needs neither Docker nor a server and runs the same on a laptop and in CI.
+//
+// FROZEN AT THE CUT. A baseline is a snapshot of the schema at a stable tag, so it is built from the entities
+// AND the files as they were AT THAT TAG (`git archive`), never from HEAD: HEAD's entities would bake later
+// changes into it and make the equality proof compare it with itself. HEAD's entities are used only by `check`,
+// which asks whether baseline + newer files still equal them. The tag must be fetched.
 import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
@@ -15,7 +20,7 @@ import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
 import { uuid_ossp } from '@electric-sql/pglite/contrib/uuid_ossp';
 import { pgDump } from '@electric-sql/pglite-tools/pg_dump';
 import { createRequire } from 'node:module';
-import { existsSync, globSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -200,35 +205,94 @@ export async function newDb() {
   return PGlite.create({ extensions: { btree_gist, pg_trgm, unaccent, uuid_ossp } });
 }
 
-/** Compiles a service's TypeScript so its entities load with the decorator metadata TypeORM reads (bun's own transpiler emits none). */
-export function compileService(service, { rebuild = false } = {}) {
-  const root = join(REPO, 'apps', service);
-  const out = join(root, '.baseline-build');
-  if (existsSync(out) && !rebuild) return out;
-  rmSync(out, { recursive: true, force: true });
-  const tsc = join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.exe' : 'tsc');
-  const bin = existsSync(tsc) ? tsc : join(root, 'node_modules', '.bin', 'tsc');
-  const r = spawnSync(bin, ['-p', 'tsconfig.build.json', '--outDir', '.baseline-build', '--incremental', 'false'], {
+const BUILD_DIR = '.baseline-build';
+const TSC_EXCLUDE = ['node_modules', 'test', 'dist', 'scripts', 'src/testing', '**/*spec.ts', '**/*.it-fixture.ts', BUILD_DIR];
+
+/** The migration files present in a git tag: what a cut replaces. Sorted the way the deploy sorts them. */
+export function filesAtTag(tag, root = REPO) {
+  const r = spawnSync('git', ['ls-tree', '-r', '--name-only', tag, '--', ...SERVICES.map((s) => migrationsDir(s))], {
     cwd: root,
     encoding: 'utf8'
   });
-  if (r.status !== 0) throw new Error(`tsc failed for ${service}:\n${r.stdout}${r.stderr}`);
+  if (r.status !== 0) throw new Error(`git ls-tree ${tag} failed (is the tag fetched?): ${r.stderr}`);
+  return r.stdout.split('\n').filter((f) => f.endsWith('.sql')).sort();
+}
+
+/** One file as the tag holds it. The cut's files are read from here, never from the working tree, so deleting them from the tree breaks nothing. */
+export function readAtTag(tag, path, root = REPO) {
+  const r = spawnSync('git', ['show', `${tag}:${path}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) throw new Error(`git show ${tag}:${path} failed: ${r.stderr}`);
+  return r.stdout;
+}
+
+/** The cut tag a set of baselines was generated from (every baseline carries the same one). */
+export function cutOf(baselines) {
+  const cuts = new Set(Object.values(baselines).map((sql) => /^-- canari:cut (.+)$/m.exec(sql)?.[1]));
+  if (cuts.size !== 1 || cuts.has(undefined)) throw new Error(`the baselines name no single cut: ${[...cuts].join(', ')}`);
+  return [...cuts][0];
+}
+
+/** Extracts one service's sources AS THE TAG HELD THEM into `dir`: the entities of the cut, not of HEAD. */
+function extractServiceAt(tag, service, dir) {
+  const paths = ['src', 'package.json', 'tsconfig.json', 'tsconfig.build.json'].map((f) => `apps/${service}/${f}`);
+  const tar = spawnSync('git', ['archive', '--format=tar', tag, '--', ...paths], { cwd: REPO, maxBuffer: 512 * 1024 * 1024 });
+  if (tar.status !== 0) throw new Error(`git archive ${tag} failed for ${service}: ${tar.stderr}`);
+  mkdirSync(dir, { recursive: true });
+  const x = spawnSync('tar', ['-x', '--strip-components=2'], { cwd: dir, input: tar.stdout });
+  if (x.status !== 0) throw new Error(`tar failed for ${service}: ${x.stderr}`);
+}
+
+/**
+ * Compiles a service's TypeScript so its entities load with the decorator metadata TypeORM reads (bun's
+ * own transpiler emits none). With `tag`, the entities are the ones that tag held (extracted with git
+ * archive): a baseline is the schema AS OF its cut, so it must never be built from today's entities.
+ * Both builds live under the service's `.baseline-build/`, inside the service so the compiled files
+ * resolve `typeorm` from its node_modules.
+ */
+export function compileService(service, { rebuild = false, tag } = {}) {
+  const root = join(REPO, 'apps', service);
+  const base = join(root, BUILD_DIR);
+  const which = tag ? `at-${tag}` : 'head';
+  const out = join(base, which);
+  if (existsSync(out) && !rebuild) return out;
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(base, { recursive: true });
+  let extendsPath = '../tsconfig.build.json';
+  let include = '../src/**/*';
+  let exclude = TSC_EXCLUDE.map((e) => `../${e}`);
+  if (tag) {
+    const src = join(base, `${which}-src`);
+    rmSync(src, { recursive: true, force: true });
+    extractServiceAt(tag, service, src);
+    extendsPath = `./${which}-src/tsconfig.build.json`;
+    include = `./${which}-src/src/**/*`;
+    exclude = TSC_EXCLUDE.map((e) => `./${which}-src/${e}`);
+  }
+  const wrapper = join(base, `${which}.tsconfig.json`);
+  writeFileSync(
+    wrapper,
+    JSON.stringify({ extends: extendsPath, include: [include], exclude, compilerOptions: { outDir: `./${which}`, incremental: false } })
+  );
+  const tsc = join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.exe' : 'tsc');
+  const bin = existsSync(tsc) ? tsc : join(root, 'node_modules', '.bin', 'tsc');
+  const r = spawnSync(bin, ['-p', wrapper], { cwd: root, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`tsc failed for ${service} (${which}):\n${r.stdout}${r.stderr}`);
   return out;
 }
 
 /** Removes every compiled copy `compileService` left in the apps. */
 export function cleanBuilds() {
-  for (const service of ORM_SERVICES) rmSync(join(REPO, 'apps', service, '.baseline-build'), { recursive: true, force: true });
+  for (const service of ORM_SERVICES) rmSync(join(REPO, 'apps', service, BUILD_DIR), { recursive: true, force: true });
 }
 
 /**
  * Builds the schema TypeORM `synchronize` would, for one service's entities, into `db`. Extensions come
  * first, as `synchronize-prerequisites.ts` does. A throwaway socket server fronts the PGlite instance
- * because TypeORM speaks the wire protocol.
+ * because TypeORM speaks the wire protocol. With `tag`, the entities are the tag's, not HEAD's.
  */
-export async function synchronizeService(db, service, port = 54399) {
+export async function synchronizeService(db, service, { port = 54399, tag } = {}) {
   const root = join(REPO, 'apps', service);
-  const buildDir = compileService(service);
+  const buildDir = compileService(service, { tag });
   const req = createRequire(join(root, 'package.json'));
   req('reflect-metadata');
   const { DataSource } = req('typeorm');
@@ -343,26 +407,48 @@ const readChain = (path) => readFileSync(join(REPO, path), 'utf8');
  * Every block of the final dump is attributed to the SERVICE whose phase first produced its key, so
  * a baseline holds exactly what its service's entities and files brought. Returns the database too,
  * for the analyses that read its catalog.
+ *
+ * `entitiesTag` names the tag whose entities are synchronized (default: HEAD's); `read` returns a
+ * file's text (default: the working tree). A cut's reference takes BOTH from the tag, so it needs
+ * nothing that a later PR may delete or change; the HEAD check keeps HEAD's entities on purpose, so a
+ * changed entity without its migration shows as a difference.
  */
-export async function buildReference({ files, log = () => {} }) {
+export async function buildReference({ files, read = readChain, entitiesTag, log = () => {} }) {
   const db = await newDb();
   const owners = new Map();
   const snapshot = async (owner) => {
     for (const b of parseDump(await dumpSchema(db))) if (!owners.has(b.key)) owners.set(b.key, owner);
   };
   for (const service of ORM_SERVICES) {
-    const n = await synchronizeService(db, service);
-    log(`synchronize ${service}: ${n} entity files`);
+    const n = await synchronizeService(db, service, { tag: entitiesTag });
+    log(`synchronize ${service}: ${n} entity files${entitiesTag ? ` at ${entitiesTag}` : ''}`);
     await snapshot(service);
   }
   const ormObjects = await catalogObjects(db);
   for (const service of SERVICES) {
     const mine = files.filter((f) => serviceOf(f) === service);
-    for (const path of mine) await runMigrationFile(db, path, readChain(path));
+    for (const path of mine) await runMigrationFile(db, path, read(path));
     log(`chain ${service}: ${mine.length} files`);
     await snapshot(service);
   }
   return { db, owners, ormObjects };
+}
+
+/** THE CUT'S REFERENCE: the entities and the migration files exactly as `tag` held them. What a baseline is generated from. */
+export function buildCutReference({ tag, log }) {
+  return buildReference({ files: filesAtTag(tag), read: (p) => readAtTag(tag, p), entitiesTag: tag, log });
+}
+
+/**
+ * THE WHOLE CHAIN AS IT STANDS TODAY, over HEAD's entities: the files the baselines replace (read from
+ * the cut tag, so they may be deleted from the tree) followed by every file on disk no baseline replaces.
+ */
+export function buildHeadReference({ baselines, log }) {
+  const tag = cutOf(baselines);
+  const replaced = new Set(Object.values(baselines).flatMap(replacedFiles));
+  const newer = newerFiles(baselines);
+  const files = [...replaced, ...newer].sort();
+  return buildReference({ files, read: (p) => (replaced.has(p) ? readAtTag(tag, p) : readChain(p)), log });
 }
 
 /** Every public table holding a row: the reference data the chain wrote (the schema dump carries none). */

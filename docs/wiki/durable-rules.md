@@ -2110,6 +2110,8 @@ before touching any login, cookie or rotation.
 
 ## Object storage, and deleting infrastructure -> [docker](infrastructure/docker.md)
 
+- **A BASELINE IS GENERATED AND FROZEN AT A STABLE TAG, AND IT IS PROVEN ON A REAL SERVER** ([migration-baseline](infrastructure/migration-baseline.md)). Never hand-edit `apps/*/src/baseline/baseline.sql`; regenerate it from the tag's entities and files (a baseline built from HEAD is circular: the proof compares it with itself). A new migration is a new file, never folded into a baseline. A stub `psql` and an in-process Postgres do not prove the SQL a runner sends: the fresh path failed 42P01 on every real install until a test ran it on the CI `postgres:18` service. A state that is "tables and no replaced file in the ledger" must be decided by the baseline's own row, or the next deploy replays the chain over a finished schema; and in production it is refused, not run.
+
 - **A DESTRUCTIVE CONTROL TAKES AN ALLOWLIST** - the rule is in `CLAUDE.md`'s THE RULES THAT APPLY TO EVERY TASK, not copied here. Its 2026-10-01 instance: the media sweep took every idle object no exemption named, so an association document whose upload named no class was swept and answered 410; it now takes `ephemeral` and nothing else ([media-service](services/media-service.md#the-sweep-is-an-allowlist-an-associations-document-was-swept-2026-10-01)).
 - **A COUNT is not a COMPARISON** - compare the KEY SETS, both directions. Ours held 306 against 200 and was still missing five.
 - **A rollback window on an object store is a window during which DELETED user content stays readable** - weigh that against what the window buys; it is not free time.

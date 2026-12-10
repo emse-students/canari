@@ -1361,6 +1361,24 @@ jobs:
     env:
       # Job-level so the archive cache below can key on it; the lint step verifies against it.
       SHELLCHECK_SHA256: 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
+      # The throwaway database below, read by migration-baseline-postgres.test.sh (a step of `make test-ci-scripts`).
+      MIGRATION_TEST_DATABASE_URL: postgres://canari:baseline-probe@localhost:5432/migration_baseline_probe
+    services:
+      # THE BASELINE ON A REAL SERVER, by production's digest (docs/wiki/infrastructure/migration-baseline.md):
+      # the stub runner and PGlite cannot catch SQL a real Postgres refuses. A throwaway database, nothing else.
+      postgres:
+        image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
+        env:
+          POSTGRES_USER: canari
+          POSTGRES_PASSWORD: baseline-probe
+          POSTGRES_DB: migration_baseline_probe
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U canari"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1395,6 +1413,9 @@ jobs:
       # ORM services install their dependencies first; minutes, hence a step of its own.
       - name: Migration baselines equal the chain
         run: |
+          # The baselines are frozen at a tag and rebuilt from it: the checkout is shallow and tagless.
+          cut="$(sed -n 's/^-- canari:cut //p' apps/core-service/src/baseline/baseline.sql | sed -n 1p)"
+          git fetch --no-tags --depth=1 origin "refs/tags/${cut}:refs/tags/${cut}"
           for s in chat-delivery-service core-service social-service; do
             (cd "apps/$s" && bun install --frozen-lockfile --silent)
           done

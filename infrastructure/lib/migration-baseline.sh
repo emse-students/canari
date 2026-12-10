@@ -12,12 +12,19 @@
 # THE ONE RULE: A DATABASE NEVER RUNS A BASELINE THAT STANDS FOR WHAT IT ALREADY HAS. The runner reads
 # its own ledger (`schema_migrations`) and puts each baseline in exactly one of four states:
 #
-#   past      every replaced file is recorded -> the baseline is only RECORDED (its own ledger row), nothing runs.
-#             This is production and dev.
+#   past      the baseline's OWN ledger row exists, or every replaced file is recorded -> the baseline is only
+#             RECORDED (when its row is missing), nothing runs. This is production and dev, AND a database the
+#             baseline built itself: a fresh install writes ONE row (the baseline's) in the same transaction as
+#             the schema, and that row alone means "past" - such a ledger never lists the replaced files, and
+#             once they are deleted from the tree the row is all that can say it.
 #   fresh     none is recorded AND the database holds no table at all -> the baseline runs in ONE transaction
 #             with its ledger row, then the files NO baseline replaces run as ordinary migrations.
 #   unused    none is recorded but the database is not empty (a schema built another way) -> the
-#             replaced files run as they always did; the baseline is not applicable, which is not an error.
+#             replaced files run as they always did; the baseline is not applicable, which is not an error
+#             EXCEPT IN PRODUCTION, refused (`BASELINE_UNUSED_IN_PRODUCTION`): production has every replaced
+#             file recorded, so "tables but no ledger" there is a LOST LEDGER, and replaying ~300 files
+#             (one-shot data migrations included) over live data is the damage, not the repair.
+#             CANARI_ALLOW_UNUSED_BASELINE=1 is the owner's explicit override.
 #   partial   SOME are recorded -> REFUSED, `BASELINE_PARTIAL_LEDGER`, nothing applied. The runner cannot know which
 #             of the two estates it holds, and "fixing" it by running either side would replay one-shot data
 #             migrations or skip schema. The remedy is the owner's, named in the message.
@@ -68,6 +75,15 @@ plan_baselines() {
         "$BASELINE_ERROR" "$baseline" "$ENVIRONMENT"
       return 1
     fi
+    # A RECORDED BASELINE MEANS PAST, WHATEVER THE REPLACED FILES SAY: a fresh install records the baseline
+    # alone (its schema and its row commit together), and a past database got the row from the branch below.
+    # Deciding from the replaced files only made the SECOND deploy of a fresh database see "unused" and
+    # replay ~300 files.
+    if grep -qxF "$baseline" <<<"$ledger"; then
+      BASELINE_SKIP="${BASELINE_SKIP}${replaced}"$'\n'
+      printf 'baseline %s: past - the baseline itself is recorded, so the files it replaces are never run.\n' "$baseline"
+      continue
+    fi
     total=0
     recorded=0
     while IFS= read -r file; do
@@ -78,12 +94,8 @@ plan_baselines() {
 
     if [ "$recorded" -eq "$total" ]; then
       BASELINE_SKIP="${BASELINE_SKIP}${replaced}"$'\n'
-      if grep -qxF "$baseline" <<<"$ledger"; then
-        printf 'baseline %s: past - all %s replaced files are recorded, and so is the baseline.\n' "$baseline" "$total"
-      else
-        BASELINE_TO_RECORD="${BASELINE_TO_RECORD}${baseline}"$'\n'
-        printf 'baseline %s: past - all %s replaced files are recorded; it is recorded, never run.\n' "$baseline" "$total"
-      fi
+      BASELINE_TO_RECORD="${BASELINE_TO_RECORD}${baseline}"$'\n'
+      printf 'baseline %s: past - all %s replaced files are recorded; it is recorded, never run.\n' "$baseline" "$total"
     elif [ "$recorded" -gt 0 ]; then
       BASELINE_ERROR="BASELINE_PARTIAL_LEDGER"
       printf '::error::[%s] %s replaces %s migration files and the %s ledger records %s of them. A database past the baseline has all of them, a fresh one none; this one is neither, so the runner will not guess which side to run - NOTHING was applied. Compare the ledger with the list (-- canari:replaces lines) and let the owner decide: record the missing ones only if the schema really holds them, or restore a consistent database.\n' \
@@ -108,6 +120,12 @@ plan_baselines() {
   fi
   if [ "$n_tables" -gt 0 ]; then
     printf 'baseline: %s table(s) already exist and no replaced file is recorded - the baseline is not applicable here, its replaced files run as migrations.\n' "$n_tables"
+    if [ "$ENVIRONMENT" = "production" ] && [ "${CANARI_ALLOW_UNUSED_BASELINE:-}" != "1" ]; then
+      BASELINE_ERROR="BASELINE_UNUSED_IN_PRODUCTION"
+      printf '::error::[%s] the production database holds %s table(s) but its ledger records none of the migrations a baseline replaces: the LEDGER is lost, not the schema. Replaying every replaced file over live data would re-run one-shot data migrations - NOTHING was applied. Restore the ledger from a backup (CANARI_ALLOW_UNUSED_BASELINE=1 is the owner'"'"'s explicit override).\n' \
+        "$BASELINE_ERROR" "$n_tables"
+      return 1
+    fi
     # The files those baselines replace must run: take them back out of the skip list.
     local keep="" skipped
     while IFS= read -r skipped; do
@@ -150,7 +168,10 @@ apply_baselines() {
     {
       printf 'BEGIN;\n'
       cat "$baseline"
-      printf "\nINSERT INTO %s (filename, checksum) VALUES ('%s', '%s') ON CONFLICT (filename) DO UPDATE SET checksum = EXCLUDED.checksum;\n" \
+      # THE BASELINE'S PREAMBLE EMPTIES search_path FOR THE SESSION, so the ledger is named with its schema
+      # (and the path is restored): unqualified, this INSERT failed 42P01 on every real fresh install and
+      # rolled the whole schema back.
+      printf "\nRESET search_path;\nINSERT INTO public.%s (filename, checksum) VALUES ('%s', '%s') ON CONFLICT (filename) DO UPDATE SET checksum = EXCLUDED.checksum;\n" \
         "$MIGRATION_LEDGER_TABLE" "$baseline" "$checksum"
       printf 'COMMIT;\n'
     } | psql
@@ -170,5 +191,30 @@ apply_baselines() {
       return 1
     fi
   done 3<<<"$BASELINE_TO_RECORD"
+  return 0
+}
+
+# THE CHECKSUM WARNING, kept for the files a baseline covers. The loop never visits them, so an edited
+# already-applied replaced file used to pass without a word. ONE query reads every recorded checksum (a
+# round trip per file would be ~300 `docker compose exec` calls on every deploy); a file no longer on disk
+# (its deletion PR) has nothing to compare and is skipped. Warns, and re-records the new checksum as the
+# loop does, so it is said once.
+warn_edited_replaced() {
+  [ -z "$BASELINE_SKIP" ] && return 0
+  local rows sum file recorded
+  if ! rows="$(psql -At -c "SELECT checksum || ' ' || filename FROM ${MIGRATION_LEDGER_TABLE}" </dev/null)"; then
+    printf '::warning::the %s ledger checksums could not be read, so edits of replaced migration files were not checked.\n' "$ENVIRONMENT"
+    return 0
+  fi
+  while IFS=' ' read -r recorded file; do
+    [ -z "$file" ] && continue
+    grep -qxF "$file" <<<"$BASELINE_SKIP" || continue
+    [ -f "$file" ] || continue
+    sum="$(sha256sum "$file" | cut -d' ' -f1)"
+    [ "$sum" = "$recorded" ] && continue
+    printf '::warning::%s changed after it was applied - the %s database still has the old version (a baseline now stands for it). Add a new migration instead of editing an applied one.\n' \
+      "$file" "$ENVIRONMENT"
+    psql -q -c "UPDATE ${MIGRATION_LEDGER_TABLE} SET checksum = '$sum' WHERE filename = '$file'" </dev/null
+  done <<<"$rows"
   return 0
 }

@@ -33,6 +33,7 @@ make_tree() {
     printf -- '-- canari:baseline core-service\n'
     printf -- '-- canari:replaces apps/core-service/src/migrations/001_a.sql\n'
     printf -- '-- canari:replaces apps/core-service/src/migrations/002_b.sql\n'
+    printf "SELECT pg_catalog.set_config('search_path', '', false);\n"
     printf 'CREATE TABLE public.dm_group_members (id int);\n'
   } >"$root/apps/core-service/src/baseline/baseline.sql"
 }
@@ -40,12 +41,13 @@ make_tree() {
 # run_case <name> <ledger lines, \n separated> <table count> <environment> [extra env assignment]
 # Leaves $TMP/<name>/{out,ledger,stdin.log,status}.
 run_case() {
-  local name="$1" ledger="$2" tables="$3" env="$4" extra="${5:-}"
+  local name="$1" ledger="$2" tables="$3" env="$4" extra="${5:-}" sums="${6:-}"
   local dir="$TMP/$name"
   make_tree "$dir"
   : >"$dir/ledger"
   [ -z "$ledger" ] || printf '%s\n' "$ledger" >"$dir/ledger"
   printf '%s\n' "$tables" >"$dir/tables"
+  [ -z "$sums" ] || printf '%s\n' "$sums" >"$dir/checksums"
   : >"$dir/stdin.log"
   (
     cd "$dir" || exit 1
@@ -61,6 +63,7 @@ run_case() {
       *"SELECT filename FROM"*) cat ledger ;;
       *to_regclass*) printf 't\n' ;;
       *"FROM pg_tables"*) cat tables ;;
+      *"SELECT checksum || "*) cat checksums 2>/dev/null || true ;;
       *"SELECT checksum FROM"*)
         local f
         f="$(printf '%s' "$args" | sed "s/.*filename = '\\([^']*\\)'.*/\\1/")"
@@ -75,7 +78,10 @@ run_case() {
         printf '%s\n--END--\n' "$input" >>stdin.log
         if [ -n "${FAIL_STDIN_MATCH:-}" ] && grep -q "$FAIL_STDIN_MATCH" <<<"$input"; then return 3; fi
         if grep -q '^BEGIN;' <<<"$input"; then
-          sed -n "s/^INSERT INTO schema_migrations (filename, checksum) VALUES ('\\([^']*\\)'.*/\\1/p" <<<"$input" >>ledger
+          # like the real server: the baseline's preamble empties search_path, so an UNQUALIFIED ledger table
+          # is 42P01 and the whole transaction rolls back (the defect of the first version of this runner)
+          if grep -q "set_config('search_path'" <<<"$input" && grep -q '^INSERT INTO schema_migrations' <<<"$input"; then return 3; fi
+          sed -n "s/^INSERT INTO public.schema_migrations (filename, checksum) VALUES ('\\([^']*\\)'.*/\\1/p" <<<"$input" >>ledger
         fi
         ;;
       esac
@@ -136,6 +142,27 @@ run_case prodempty "" 0 production
 [ "$(grep -c . "$TMP/prodempty/stdin.log")" = 0 ] && ok "nothing applied" || fail "something ran"
 run_case prodallowed "" 0 production CANARI_ALLOW_FRESH_BASELINE=1
 [ "$(status_of prodallowed)" = 0 ] && ledger_has prodallowed "$BASE" && ok "the explicit first-install flag lets it through" || fail "flag ignored: $(cat "$TMP/prodallowed/out")"
+
+printf '\nFRESH, THEN DEPLOYED AGAIN: a database the baseline built is PAST, not "unused" (ledger = baseline + a newer file, tables exist)\n'
+run_case second "$(printf '%s\n%s\n' "$BASE" "$N")" 99 production
+[ "$(status_of second)" = 0 ] && ok "exit 0 (production, tables exist, no replaced file in the ledger)" || fail "exit $(status_of second): $(cat "$TMP/second/out")"
+grep -q 'BASELINE_UNUSED_IN_PRODUCTION' "$TMP/second/out" && fail "a database the baseline built was read as lost-ledger" || ok "not read as a lost ledger"
+[ "$(grep -c . "$TMP/second/stdin.log")" = 0 ] && ok "no replaced file was put back into pending, nothing ran" || fail "psql was fed: $(cat "$TMP/second/stdin.log")"
+run_case second_new "$(printf '%s\n' "$BASE")" 99 dev
+stdin_has second_new 'SELECT 3' && ok "a newer file still runs after the baseline row alone" || fail "the newer file was dropped"
+stdin_has second_new 'SELECT 1;' && fail "a replaced file replayed on the second deploy" || ok "replaced files do not replay"
+
+printf '\nUNUSED IN PRODUCTION: tables but no ledger is a lost ledger, REFUSED, nothing applied\n'
+run_case produnused "" 7 production
+[ "$(status_of produnused)" != 0 ] && grep -q 'BASELINE_UNUSED_IN_PRODUCTION' "$TMP/produnused/out" && ok "refused, typed" || fail "a lost ledger was replayed: $(cat "$TMP/produnused/out")"
+[ "$(grep -c . "$TMP/produnused/stdin.log")" = 0 ] && ok "nothing applied" || fail "something ran"
+run_case produnused_ok "" 7 production CANARI_ALLOW_UNUSED_BASELINE=1
+[ "$(status_of produnused_ok)" = 0 ] && stdin_has produnused_ok 'SELECT 1;' && ok "the owner's override lets the replay through" || fail "override ignored: $(cat "$TMP/produnused_ok/out")"
+
+printf '\nAN EDITED REPLACED FILE still warns (the loop never visits it)\n'
+run_case edited "$(printf '%s\n%s\n%s\n' "$A" "$B" "$BASE")" 99 dev "" "$(printf '%s %s\n%s %s\n' deadbeef "$A" "$(printf 'SELECT 2;\n' | sha256sum | cut -d' ' -f1)" "$B")"
+grep -q "warning::$A changed after it was applied" "$TMP/edited/out" && ok "the edited replaced file is named" || fail "no warning: $(cat "$TMP/edited/out")"
+grep -q "warning::$B" "$TMP/edited/out" && fail "an unedited replaced file warned" || ok "an unedited one stays quiet"
 
 printf '\nA FAILING BASELINE records nothing and stops the run\n'
 FAIL_STDIN_MATCH='CREATE TABLE public.dm_group_members' run_case failing "" 0 dev

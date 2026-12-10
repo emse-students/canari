@@ -1661,8 +1661,7 @@ CREATE TABLE public.minesweeper_challenges (
 
 CREATE TABLE public.minesweeper_replays (
     "scoreId" uuid NOT NULL,
-    "packedMoves" text,
-    moves jsonb,
+    moves jsonb NOT NULL,
     "createdAt" timestamp with time zone DEFAULT now() NOT NULL
 );
 

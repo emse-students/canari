@@ -18,7 +18,16 @@ service as of a **cut**, in one file, GENERATED. Its header is what the runner r
 
 The files it replaces stay on disk in this release (see [the deletion](../backlog.d/delete-the-migrations-a-baseline-replaces.md)).
 The cut is the latest STABLE tag (`v1.9.2`), so a production database, which has applied exactly that file
-set, is "past" the baseline. Newer files (core `046`, social `204`) are ordinary migrations on top.
+set, is "past" the baseline. Newer files (core `046`, social `204`, `205` and `206`) are ordinary migrations on top.
+
+**THE BASELINE IS FROZEN AT ITS CUT.** It is generated from the entities AND the migration files AS THEY WERE AT
+THE TAG (`git archive`, compiled into `.baseline-build`), never from HEAD. A column an entity lost after the cut
+(social `packedMoves`) is therefore still in the baseline, and the newer file that drops it (`206`) takes it
+away: baseline + newer files is the chain at every commit, and the committed bytes do not move when the
+entities do. The equivalence test builds the REFERENCE the same way (the cut's files over the cut's entities,
+then the newer files, then HEAD's entities are compared by `check`), so it is not circular: a baseline built
+from HEAD would differ from it. The tag must be fetched (CI fetches it by name from the header; a shallow clone
+has none).
 
 ## Why the source is "entities, then the chain"
 
@@ -43,10 +52,18 @@ For each baseline, against the ledger `schema_migrations` (`filename`, `checksum
 
 | State | Ledger vs replaced files | Outcome |
 | --- | --- | --- |
-| past | ALL recorded | the baseline is only recorded (production, dev); nothing runs |
+| past | the baseline's OWN row is recorded, or ALL replaced files are | nothing runs (the baseline is recorded when only the files were); the replaced files are never run again |
 | fresh | NONE recorded, and no public table but the ledger | the baseline runs in ONE transaction with its ledger row |
-| unused | NONE recorded, but tables exist | the replaced files run as before (the baseline is not used) |
+| unused | NONE recorded, but tables exist | the replaced files run as before (the baseline is not used); REFUSED in production, `BASELINE_UNUSED_IN_PRODUCTION`, unless `CANARI_ALLOW_UNUSED_BASELINE=1` |
 | partial | SOME recorded | REFUSED, `BASELINE_PARTIAL_LEDGER`, nothing is "fixed" |
+
+**A fresh database is not replayed on its next deploy (decision 2026-12-10, option "a recorded baseline means
+past").** A database a baseline built holds the baseline's ledger row and NO replaced file, which looked like
+"unused" and would have replayed the old chain over a finished schema. The baseline's own row now answers
+"was this schema built from it" on its own, so the next deploy skips every replaced file. The alternative
+(recording every replaced file with the baseline) was refused: it writes ~300 rows that are not history, and
+a later deletion of the files would then have two ledgers to reconcile. An edited replaced file that still
+exists is only warned about (`warn_edited_replaced`), as the checksum rule always did.
 
 Other typed refusals: `BASELINE_NO_HEADER` (a baseline without its header), `BASELINE_PROBE_FAILED` (the
 database could not be asked), `BASELINE_FRESH_IN_PRODUCTION` (an EMPTY production database: it would be
@@ -84,11 +101,19 @@ would be a guess. Principle 2 (the essential is never lost) says stop and name t
   so a CHECK or partial index deparses two ways).
 - mutation proofs that run every time: a column added to a baseline, a constraint removed from one, a newer
   file forgotten, a baseline missing - each MUST be reported, or the test is not testing.
-- drift: regenerating from the replaced files reproduces every committed byte; a hand edit of a baseline
-  fails it.
 - the shell runner is tested with a stateful `psql` stub through the REAL `migrations.sh`
-  (`.github/scripts/tests/migration-baseline-runner.test.sh`, 26 assertions: each state, the production
-  guard, a failing baseline, a headerless one).
+  (`.github/scripts/tests/migration-baseline-runner.test.sh`, 36 assertions: each state, the production
+  guard, a failing baseline, a headerless one, FRESH THEN DEPLOYED AGAIN, UNUSED IN PRODUCTION, AN EDITED
+  REPLACED FILE; the stub refuses an unqualified ledger INSERT after the baseline's `search_path` preamble).
+- a REAL server: `.github/scripts/tests/migration-baseline-postgres.test.sh` (`make
+  test-migration-baseline-postgres`, a line of `make test-ci-scripts`, whose CI job feeds `CI passed` and holds the service; unset on a workstation it prints SKIPPED) runs the
+  real `apply_migrations` and the real `psql` against the CI `postgres:18` service on an EMPTY database, then
+  deploys a second time as production: nothing applied, nothing refused, the ledger unchanged. The first
+  version failed 42P01 on every real fresh install (the baseline empties `search_path`, the unqualified ledger
+  INSERT then found no table); the stub could not see it. The runner now sends `RESET search_path` and
+  `public.schema_migrations`.
+- frozen: regenerating from the cut tag reproduces every committed byte, with HEAD playing no part (`the
+  baselines are frozen at their cut`; mutated by building from HEAD's entities, it fails).
 
 **Deviation from the brief:** the comparison runs on PGlite (PG 19 wasm) inside a bun test, not against the
 CI Postgres 18 service, because the CI runners have no `pg_dump` 18. **Limitation:** "current entities +
@@ -99,8 +124,8 @@ step carries that proof ([entry](../backlog.d/delete-the-migrations-a-baseline-r
 
 ```sh
 cd tools/migration-baseline && bun install --frozen-lockfile
-bun cli.mjs generate            # same cut, from the files each header names
-bun cli.mjs generate --cut-tag v1.9.2   # a new cut, from the files that tag held
+bun cli.mjs generate            # same cut: the tag the header names, entities and files as they were there
+bun cli.mjs generate --cut-tag v1.9.2   # a new cut (fetch the tag first)
 bun cli.mjs check               # baseline + newer == chain
 bun churn.mjs                   # the report below, as JSON
 ```

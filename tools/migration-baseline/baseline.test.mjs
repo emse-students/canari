@@ -4,6 +4,9 @@
 //   3. that equivalence test can fail: a tampered baseline, a dropped newer file, a missing baseline each
 //      make `check` report a difference (the mutation proofs, run on every CI pass)
 //   4. the header each baseline carries is what the shell runner reads, and is consistent
+// THE BASELINES ARE FROZEN AT THEIR CUT: generated from the entities and the migration files exactly as the
+// cut tag held them, so neither an entity PR nor the deletion of the replaced files rewrites or breaks them.
+// The tag must be fetched (git fetch --depth=1 origin tag <cut>): the test fails, never skips, without it.
 // Run: cd tools/migration-baseline && bun test (the services' node_modules must be installed: the
 // entities are compiled with tsc to get decorator metadata).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -12,9 +15,9 @@ import { join } from 'node:path';
 import { check } from './cli.mjs';
 import { deadCandidates, statementKinds } from './churn.mjs';
 import {
-  EMPTY_DATABASE_NOOPS, REPO, SERVICES, buildReference, canonArrayCasts, cleanBuilds, compileService,
-  generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump, readBaselines,
-  replacedFiles, seedBlocks, splitStatements
+  EMPTY_DATABASE_NOOPS, REPO, SERVICES, buildCutReference, buildHeadReference, canonArrayCasts, cleanBuilds, compileService,
+  cutOf, filesAtTag, generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump,
+  readBaselines, replacedFiles, seedBlocks, splitStatements
 } from './lib.mjs';
 
 const MINUTES = 60_000;
@@ -94,15 +97,15 @@ describe('the committed baselines are well formed', () => {
       expect(sql.includes('\r')).toBe(false);
     }
   });
-  test('a baseline replaces only files of its own service, that exist, once', () => {
+  test('a baseline replaces only files of its own service, that its cut tag holds, once', () => {
     const seen = new Set();
-    const onDisk = new Set(listMigrations());
+    const atCut = new Set(filesAtTag(cutOf(baselines)));
     for (const [service, sql] of Object.entries(baselines)) {
       const files = replacedFiles(sql);
       expect(files.length).toBeGreaterThan(0);
       for (const f of files) {
         expect(f.startsWith(`apps/${service}/src/migrations/`)).toBe(true);
-        expect(onDisk.has(f)).toBe(true);
+        expect(atCut.has(f)).toBe(true);
         expect(seen.has(f)).toBe(false);
         seen.add(f);
       }
@@ -111,7 +114,7 @@ describe('the committed baselines are well formed', () => {
   test('a replaced set is a prefix of its service chain: no newer file sorts before a replaced one', () => {
     for (const [service, sql] of Object.entries(baselines)) {
       const replaced = new Set(replacedFiles(sql));
-      const chain = listMigrations().filter((f) => f.startsWith(`apps/${service}/`));
+      const chain = [...new Set([...replaced, ...listMigrations()])].sort().filter((f) => f.startsWith(`apps/${service}/`));
       const firstNewer = chain.findIndex((f) => !replaced.has(f));
       if (firstNewer === -1) continue;
       expect(chain.slice(firstNewer).some((f) => replaced.has(f))).toBe(false);
@@ -133,7 +136,7 @@ describe('equivalence with the whole chain, and the proof the test can fail', ()
   let reference;
   beforeAll(async () => {
     ORM_SERVICES.forEach((s) => compileService(s, { rebuild: true }));
-    reference = await buildReference({ files: listMigrations() });
+    reference = await buildHeadReference({ baselines });
   }, 15 * MINUTES);
   afterAll(async () => {
     await reference?.db.close();
@@ -177,12 +180,13 @@ describe('equivalence with the whole chain, and the proof the test can fail', ()
   }, 15 * MINUTES);
 });
 
-describe('no drift between the committed baselines and the generator', () => {
-  test('regenerating from the replaced files reproduces every committed byte', async () => {
-    ORM_SERVICES.forEach((s) => compileService(s, { rebuild: true }));
-    const replaces = Object.values(baselines).flatMap(replacedFiles);
-    const cut = /^-- canari:cut (.+)$/m.exec(Object.values(baselines)[0])[1];
-    const reference = await buildReference({ files: replaces });
+describe('the baselines are frozen at their cut', () => {
+  test('regenerating from the cut tag reproduces every committed byte, and HEAD plays no part', async () => {
+    const cut = cutOf(baselines);
+    const replaces = filesAtTag(cut);
+    expect([...replaces].sort()).toEqual(Object.values(baselines).flatMap(replacedFiles).sort());
+    ORM_SERVICES.forEach((s) => compileService(s, { rebuild: true, tag: cut }));
+    const reference = await buildCutReference({ tag: cut });
     try {
       const regenerated = await generateBaselines({ reference, replaces, cut });
       for (const service of SERVICES) expect(regenerated[service]).toBe(baselines[service]);
@@ -194,6 +198,12 @@ describe('no drift between the committed baselines and the generator', () => {
       cleanBuilds();
     }
   }, 15 * MINUTES);
+
+  test('the cut entities are not HEAD entities: the social baseline holds no column a post-cut migration adds', () => {
+    // 204 and 206 add these after the cut; a baseline built from HEAD's entities would already hold them.
+    expect(baselines['social-service']).not.toContain('packedMoves');
+    expect(baselines['social-service']).not.toContain('gapTail');
+  });
 
   test('the baseline files sit where the runner looks for them', () => {
     for (const service of SERVICES) expect(existsSync(join(REPO, 'apps', service, 'src', 'baseline', 'baseline.sql'))).toBe(true);

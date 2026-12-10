@@ -1,4 +1,4 @@
-.PHONY: garage-reset local-stack-up apply-local-migrations lint-ci-scripts check-services all install install-node install-bun install-rust install-oxvelte install-wasm-pack install-frontend install-services install-hooks setup-env setup-env-prod local-env production production-check build-frontend reload-services test test-gateway test-history test-frontend test-android test-harness test-ci-scripts test-migration-baseline bench-mls clean run-ci lint-frontend
+.PHONY: garage-reset local-stack-up apply-local-migrations lint-ci-scripts check-services all install install-node install-bun install-rust install-oxvelte install-wasm-pack install-frontend install-services install-hooks setup-env setup-env-prod local-env production production-check build-frontend reload-services test test-gateway test-history test-frontend test-android test-harness test-ci-scripts test-migration-baseline test-migration-baseline-postgres bench-mls clean run-ci lint-frontend
 
 # Cible par défaut : installation complète et déploiement LOCAL
 .DEFAULT_GOAL := all
@@ -361,6 +361,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/env-from-prod.test.sh
 	@bash .github/scripts/tests/deploy-migrations.test.sh
 	@bash .github/scripts/tests/migration-baseline-runner.test.sh
+	@bash .github/scripts/tests/migration-baseline-postgres.test.sh
 	@bash .github/scripts/tests/local-migrations.test.sh
 	@bun .github/scripts/tests/local-migrations.test.mjs
 	@bun .github/scripts/tests/migration-numbers.test.mjs
@@ -781,3 +782,8 @@ lint-frontend:
 # target and its own CI step rather than part of the seconds-long `test-ci-scripts`.
 test-migration-baseline:
 	@cd tools/migration-baseline && bun install --frozen-lockfile --silent && bun test --timeout 900000
+
+# The same baselines on a REAL Postgres (the CI service), through the real runner and the real psql: the one
+# proof the stub and PGlite cannot give. Needs MIGRATION_TEST_DATABASE_URL (a throwaway local migration_baseline_probe).
+test-migration-baseline-postgres:
+	@bash .github/scripts/tests/migration-baseline-postgres.test.sh
