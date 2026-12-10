@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { settleUntilStable } from '../../test/flush';
 
 const search = vi.hoisted(() => vi.fn());
 const listDirectory = vi.hoisted(() => vi.fn());
@@ -120,8 +121,9 @@ async function choose(key: string, option: string) {
   expect(choice, `option ${option}`).toBeDefined();
   choice!.click();
   await settle();
-  // Let the closing menu's outro run out before the next one opens (a happy-dom animation).
-  await new Promise((r) => setTimeout(r, 400));
+  // Let the closing menu's outro run out before the next one opens (a happy-dom animation): wait
+  // until the open options stop changing, never a fixed sleep.
+  await settleUntilStable(() => document.querySelectorAll('[role="option"]').length, 8);
   await settle();
 }
 const activeChips = () =>
