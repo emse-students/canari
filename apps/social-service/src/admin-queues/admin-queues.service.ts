@@ -26,7 +26,7 @@ import {
 import {
   LOCK_REPORT_SUBJECT_SQL,
   type ReportNoticeType,
-  alumniDuplicatePendingSql,
+  alumniQueueCountSql,
   reportAlreadyToldSql,
   calendarEventPendingSql,
   profileCorrectionPendingSql,
@@ -194,8 +194,7 @@ export class AdminQueuesService {
     if (isGlobalAdmin) {
       columns.push(`(SELECT count(*)::int FROM profile_correction_requests pcr
           WHERE ${profileCorrectionPendingSql('pcr')}) AS "profile-corrections"`);
-      columns.push(`(SELECT count(*)::int FROM alumni_duplicate_flags adf
-          WHERE ${alumniDuplicatePendingSql('adf')}) AS "alumni-duplicates"`);
+      columns.push(`${alumniQueueCountSql()} AS "alumni-duplicates"`);
     }
     for (const queue of SEEN_QUEUE_KEYS) {
       if (!doors[queue]) continue;
