@@ -1825,9 +1825,10 @@ export class AssociationsController {
     @Param('id') id: string,
     @Param('productId') productId: string,
     @Headers('x-global-admin') ga: string | undefined,
+    @Headers('x-user-id') actorUserId: string | undefined,
     @Body() dto: UpdateProductDto
   ) {
-    return this.productsService.update(id, productId, dto, ga === 'true');
+    return this.productsService.update(id, productId, dto, ga === 'true', actorUserId);
   }
 
   /** Removes a product from the association's boutique. Requires MANAGE_PRODUCTS flag. */
