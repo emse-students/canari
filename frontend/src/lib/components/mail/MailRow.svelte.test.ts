@@ -48,6 +48,7 @@ function renderRow(flagged: boolean, props: Partial<ComponentProps<typeof MailRo
       active: false,
       offset: 0,
       armed: null,
+      side: null,
       onOpen: () => {},
       onToggle: () => {},
       onFlag: () => {},
@@ -61,6 +62,24 @@ function renderRow(flagged: boolean, props: Partial<ComponentProps<typeof MailRo
 }
 
 describe('MailRow', () => {
+  it('the revealed colour, icon and words follow the action set for the side', () => {
+    const revealed = (side: ComponentProps<typeof MailRow>['side'], offset: number) =>
+      renderRow(false, { side, offset, armed: side }).querySelector('[data-swipe-action]');
+    const archive = revealed('archive', -120)!;
+    expect(archive.className).toContain('bg-green-solid');
+    expect(archive.textContent).toContain(m.mail_action_archive());
+    const trash = revealed('trash', -120)!;
+    expect(trash.className).toContain('bg-red-solid');
+    expect(trash.textContent).toContain(m.mail_action_trash());
+    const flag = revealed('toggle_flag', 120)!;
+    expect(flag.className).toContain('bg-amber-warn');
+    expect(flag.textContent).toContain(m.mail_action_flag());
+    expect(revealed('toggle_read', 120)!.textContent).toContain(m.mail_action_unread());
+    expect(revealed('restore', -120)!.textContent).toContain(m.mail_action_restore());
+    // A side with no action draws nothing, even dragged.
+    expect(revealed(null, -120)).toBeNull();
+  });
+
   it('the star asks to flag an unflagged row and to unflag a flagged one', () => {
     const onFlag = vi.fn();
     const plain = renderRow(false, { onFlag });

@@ -11,6 +11,7 @@ import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetSeenPosts } from '$lib/posts/seenPosts.svelte';
+import { forgetMailSwipeSetting } from '$lib/mail/mailSwipeSetting.svelte';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { noteMlsStateLoaded, promotedSinceLoad } from '$lib/mls-client/stateAuthority';
@@ -860,6 +861,7 @@ async function eraseAccountRecordsLocally(
   forgetConversationPins(userIdToReset);
   void forgetGroupNameMirror(userIdToReset);
   void forgetSeenPosts(userIdToReset);
+  forgetMailSwipeSetting(userIdToReset);
   clearConversationAnchors();
 
   const deviceNamePrefix = ACCOUNT_KEY.deviceName(userIdToReset, '');

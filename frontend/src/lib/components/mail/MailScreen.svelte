@@ -67,7 +67,14 @@
   import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
   import { reaskUnmatchedMailSenders } from '$lib/mail/mailSenderFaces.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
-  import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
+  import { mailSwipeSetting } from '$lib/mail/mailSwipeSetting.svelte';
+  import { isToggleOp, toggleUndoSteps, type ToggleOp } from '$lib/mail/mailToggleUndo';
+  import {
+    canEmpty,
+    isArchiveFolder,
+    type ActResult,
+    type QueuedMoveUndo,
+  } from '$lib/mail/mailStore.svelte';
   import { emptyConfirmText } from '$lib/mail/mailEmpty';
   import { wholeConfirmText } from '$lib/mail/mailWholeConfirm';
   import { goesInBatches } from '$lib/mail/mailWholeSelection';
@@ -254,7 +261,9 @@
   const folders = $derived(store.folders);
   const currentFolder = $derived(store.currentFolder);
   const inArchive = $derived(currentFolder !== null && isArchiveFolder(currentFolder));
-  const sides = $derived(mailSwipeSides(inArchive));
+  const sides = $derived(
+    mailSwipeSides(inArchive, mailSwipeSetting(client.userId), currentFolder?.role === 'trash')
+  );
   const selecting = $derived(store.selected.length > 0);
 
   /** The open list's title: the folder's name in the reader's words, or "Suivis". */
@@ -530,7 +539,7 @@
   ]);
 
   /** Applies `action` to `ids` in ONE call; says a failure; closes the conversation if it left. */
-  async function apply(action: MailUiAction, ids: string[]) {
+  async function apply(action: MailUiAction, ids: string[], opts: { toggleUndo?: boolean } = {}) {
     if (refuseDuringRun(`action ${action}`)) return;
     if (action === 'move') {
       sheet = { kind: 'move', ids, flagged: false };
@@ -555,13 +564,16 @@
     }
     const listedFolderId = store.currentFolderId;
     const moved = await messagesBefore(action, ids, listedFolderId);
+    // A swipe's toggle is undoable: the messages are read BEFORE it, so the undo restores exactly them.
+    const toggle = opts.toggleUndo && isToggleOp(action) ? action : null;
+    const before = toggle ? await store.messageStates(ids) : null;
     try {
-      const outcome =
+      const result =
         action === 'archive'
-          ? await store.archive(ids)
-          : await store.act(action as MailActionOp, ids, spamDestination(action));
-      if (outcome === 'queued') showToast(m.mail_action_queued(), 'info');
-      else offerUndo(action, listedFolderId, undefined, moved);
+          ? await store.archiveSlotted(ids)
+          : await store.actSlotted(action as MailActionOp, ids, spamDestination(action));
+      settleMove(action, result, { listedFolderId, moved, ids });
+      if (toggle) offerToggleUndo(toggle, ids, before);
       if (conversationId && ids.includes(conversationId) && LEAVES.has(action)) onNavigate(null);
     } catch (err) {
       const kind = classifyMailFailure(err).kind;
@@ -673,6 +685,90 @@
   }
 
   /**
+   * After a move, ONE notice: the undo pill, whether the server answered it or it is only OWED
+   * (offline, or queued after a transport failure). A "queued" notice is never shown first and
+   * replaced: the pill says "moved" and cancelling it cancels the owed entry (`undoQueuedMove`).
+   * Only a move that cannot be undone at all (an owed one from the "Suivis" view, with no origin
+   * known) says it is queued.
+   */
+  function settleMove(
+    action: MailUiAction,
+    result: ActResult,
+    ctx: { listedFolderId: string | null; moved: MovedMessage[] | null; ids: string[] },
+    moveToFolder?: string
+  ) {
+    if (result.outcome === 'applied' || result.slot === null) {
+      offerUndo(action, ctx.listedFolderId, moveToFolder, ctx.moved);
+      return;
+    }
+    const plan = undoPlan(action, ctx.listedFolderId, folders, moveToFolder);
+    const text = UNDO_TEXT[action];
+    const known = ctx.listedFolderId !== null || (ctx.moved?.length ?? 0) > 0;
+    if (!plan || !text || !known) {
+      Log.d('MAIL-UI', `${action} is owed and cannot be undone - it is said queued`);
+      showToast(m.mail_action_queued(), 'info');
+      return;
+    }
+    const undo: QueuedMoveUndo = {
+      slot: result.slot,
+      ids: ctx.ids,
+      origin: ctx.listedFolderId,
+      destinationRole:
+        flattenFolders(folders).find((f) => f.id === plan.fromFolderId)?.role ?? null,
+      moved: ctx.moved,
+    };
+    Log.d('MAIL-UI', `${action} is owed - its undo pill cancels the owed entry`);
+    showUndoToast(text(), () => void undoQueued(undo));
+  }
+
+  /** "Annuler" after a move that was only owed, said when it fails. */
+  async function undoQueued(undo: QueuedMoveUndo) {
+    Log.d('MAIL-UI', `undo an owed move of ${undo.ids.length} conversations`);
+    try {
+      if ((await store.undoQueuedMove(undo)) === 'queued')
+        showToast(m.mail_action_queued(), 'info');
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `the owed move's undo failed (${kind})`);
+      showToast(mailErrorText(kind));
+    }
+  }
+
+  /** What the pill after a swipe's toggle says. */
+  const TOGGLE_UNDO_TEXT: Record<ToggleOp, () => string> = {
+    read: m.mail_undo_read,
+    unread: m.mail_undo_unread,
+    flag: m.mail_undo_flagged,
+    unflag: m.mail_undo_unflagged,
+  };
+
+  /** After a swipe's toggle: an "Annuler" pill that puts back exactly what the toggle changed. */
+  function offerToggleUndo(
+    action: ToggleOp,
+    ids: string[],
+    before: Parameters<typeof toggleUndoSteps>[2]
+  ) {
+    const steps = toggleUndoSteps(action, ids, before);
+    if (steps.length === 0) {
+      Log.d('MAIL-UI', `no undo offered after ${action}: nothing changed`);
+      return;
+    }
+    showUndoToast(TOGGLE_UNDO_TEXT[action](), () => void undoToggle(steps));
+  }
+
+  /** "Annuler" after a toggle, said when it fails. */
+  async function undoToggle(steps: Parameters<typeof store.undoToggle>[0]) {
+    Log.d('MAIL-UI', `undo a toggle: ${steps.length} step(s)`);
+    try {
+      if ((await store.undoToggle(steps)) === 'queued') showToast(m.mail_action_queued(), 'info');
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `the toggle undo failed (${kind})`);
+      showToast(mailErrorText(kind));
+    }
+  }
+
+  /**
    * The messages `action` is about to move, read BEFORE it (an undo moves exactly these back, never
    * the whole conversation: a message trashed earlier stays in the Trash). `null` when the action
    * moves nothing, the view has no single origin, or they could not be read - no undo then.
@@ -683,7 +779,7 @@
     listedFolderId: string | null,
     moveTo?: string
   ): Promise<MovedMessage[] | null> {
-    if (!UNDO_TEXT[action] || listedFolderId === null) return Promise.resolve(null);
+    if (!UNDO_TEXT[action]) return Promise.resolve(null);
     return store.messagesToMove(ids, undefined, moveDestination(action, folders, moveTo));
   }
 
@@ -718,9 +814,8 @@
     const listedFolderId = store.currentFolderId;
     const moved = await messagesBefore('move', ids, listedFolderId, folderId);
     try {
-      if ((await store.act('move', ids, folderId)) === 'queued') {
-        showToast(m.mail_action_queued(), 'info');
-      } else offerUndo('move', listedFolderId, folderId, moved);
+      const result = await store.actSlotted('move', ids, folderId);
+      settleMove('move', result, { listedFolderId, moved, ids }, folderId);
       if (conversationId && ids.includes(conversationId)) onNavigate(null);
     } catch (err) {
       const kind = classifyMailFailure(err).kind;
@@ -737,7 +832,28 @@
 
   /** A swipe or a row-menu pick: the shared `apply`, never a second path. */
   function swiped(action: MailSwipeAction, id: string) {
-    void apply(action === 'toggle_read' ? readToggle(id) : action, [id]);
+    Log.d('MAIL-UI', `swipe action ${action}`);
+    // Every swipe is undoable: a move offers its pill through `offerUndo`, a toggle through `toggleUndo`.
+    switch (action) {
+      case 'toggle_read':
+        void apply(readToggle(id), [id], { toggleUndo: true });
+        break;
+      case 'toggle_flag':
+        void apply(flagToggle(id), [id], { toggleUndo: true });
+        break;
+      case 'restore':
+        // The Trash's way back, the same move as "unarchive" (to the inbox).
+        void apply('unarchive', [id]);
+        break;
+      default:
+        void apply(action, [id]);
+    }
+  }
+
+  /** The action that flips a row's star: the SAME one the row's star presses. */
+  function flagToggle(id: string): MailUiAction {
+    const row = store.conversations.find((c) => c.id === id);
+    return row?.flags.flagged ? 'unflag' : 'flag';
   }
 
   /** An entry of a row's menu, or the star of a row: `open`, or the shared `apply`. */

@@ -290,7 +290,7 @@
             active={conversation.id === activeId}
             {offset}
             armed={offset !== 0 ? mailSwipeAction(offset, sides) : null}
-            leftAction={sides.left === 'unarchive' ? 'unarchive' : 'archive'}
+            side={offset > 0 ? sides.right : sides.left}
             {onOpen}
             onToggle={(id) => store.toggle(id)}
             onRange={(id) => store.selectRange(id)}
