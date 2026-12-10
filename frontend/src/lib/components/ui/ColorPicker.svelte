@@ -214,6 +214,7 @@
         role="presentation"
         class="relative w-full overflow-hidden rounded-xl select-none"
         style="height:120px; background: linear-gradient(to bottom, transparent, #000), linear-gradient(to right, #fff, hsl({h}deg 100% 50%)); cursor:crosshair;"
+        data-owns-horizontal-swipe
         onmousedown={startSvDrag}
         ontouchstart={(e) => {
           e.preventDefault();
@@ -234,6 +235,7 @@
         role="presentation"
         class="relative w-full rounded-full select-none"
         style="height:14px; background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00); cursor:pointer;"
+        data-owns-horizontal-swipe
         onmousedown={startHueDrag}
         ontouchstart={(e) => {
           e.preventDefault();

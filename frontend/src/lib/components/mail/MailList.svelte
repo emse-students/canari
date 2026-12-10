@@ -278,7 +278,7 @@
         title={store.query ? m.mail_list_empty_search() : m.mail_list_empty()}
       />
     {:else}
-      <ul class="flex flex-col" use:rowSwipes aria-busy={store.loading}>
+      <ul class="flex flex-col" data-owns-horizontal-swipe use:rowSwipes aria-busy={store.loading}>
         {#each store.conversations as conversation (conversation.id)}
           {@const offset = swipe?.id === conversation.id ? swipe.offset : 0}
           <MailRow
@@ -290,6 +290,7 @@
             active={conversation.id === activeId}
             {offset}
             armed={offset !== 0 ? mailSwipeAction(offset, sides) : null}
+            leftAction={sides.left === 'unarchive' ? 'unarchive' : 'archive'}
             {onOpen}
             onToggle={(id) => store.toggle(id)}
             onRange={(id) => store.selectRange(id)}
@@ -330,7 +331,14 @@
     unread={menuRow.unreadCount > 0 || menuRow.flags.unread}
     flagged={menuRow.flags.flagged}
     {canArchive}
-    onSelect={(key) => onRowAction(key, menuRow.id)}
+    onSelect={(key) => {
+      const row = menuRow;
+      if (!row) {
+        Log.w('MAIL-UI', `a row menu pick (${key}) found no row - lost`);
+        return;
+      }
+      onRowAction(key, row.id);
+    }}
     onClose={() => (rowMenu = null)}
   />
 {/if}
