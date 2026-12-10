@@ -1,6 +1,6 @@
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
-import { chunkForLeafBudget } from '$lib/utils/jsonLeafBudget';
+import { chunkForLeafBudget, fitsLeafBudget } from '$lib/utils/jsonLeafBudget';
 import { Log } from '$lib/utils/Log';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl } from '$lib/utils/apiUrl';
@@ -3516,14 +3516,19 @@ export async function updatePosterProject(
   id: string,
   payload: UpdatePosterProjectPayload
 ): Promise<PosterProject> {
-  // The layout travels as TEXT (`layoutText`): a drawn map has thousands of JSON leaves and the edge
-  // WAF refuses a body of over 1000 (`jsonLeafBudget.ts`).
+  // THE OLD SHAPE WHEN IT FITS. A stable reaches the stores before production deploys, so a client
+  // can run against a server that predates `layoutText` (it ignores the field: the save would be
+  // lost without a word). The layout therefore goes as the plain object whenever the whole body is
+  // within the edge WAF's leaf budget, which every server reads; only a layout too big to be sent
+  // that way (it was refused with a 403 before) travels as TEXT. Removal: legacy-compatibility.md.
   const { layout, ...rest } = payload;
+  const body =
+    layout === undefined || fitsLeafBudget({ ...rest, layout })
+      ? payload
+      : { ...rest, layoutText: JSON.stringify(layout) };
   return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    body: JSON.stringify(
-      layout === undefined ? rest : { ...rest, layoutText: JSON.stringify(layout) }
-    ),
+    body: JSON.stringify(body),
   });
 }
 
@@ -3549,9 +3554,13 @@ export async function publishPosterProject(
 ): Promise<PosterProject> {
   return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}/publish`, {
     method: 'POST',
-    // The document travels as TEXT: a populated map has thousands of JSON leaves and the edge WAF
-    // refuses a body of over 1000 (`jsonLeafBudget.ts`). The server reads either form.
-    body: JSON.stringify({ carte: JSON.stringify(payload), fingerprint }),
+    // The object form when it fits the edge WAF's leaf budget (every server reads it, an older one
+    // answers 400 to text); the document as TEXT only when it is too big to travel as an object.
+    // Removal: legacy-compatibility.md.
+    body: JSON.stringify({
+      carte: fitsLeafBudget({ carte: payload, fingerprint }) ? payload : JSON.stringify(payload),
+      fingerprint,
+    }),
   });
 }
 

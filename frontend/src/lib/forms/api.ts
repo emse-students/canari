@@ -1453,7 +1453,6 @@ export interface GuestReceipt {
 export async function confirmGuestReceipt(receipt: string): Promise<GuestReceipt> {
   const url = `${socialUrl()}/api/public/forms/receipts/confirm`;
   const body = JSON.stringify({ receipt });
-  assertJsonLeafBudget('POST', url, body);
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1472,7 +1471,6 @@ export async function confirmGuestReceipt(receipt: string): Promise<GuestReceipt
 export async function switchGuestReceiptToCash(receipt: string): Promise<GuestReceipt> {
   const url = `${socialUrl()}/api/public/forms/receipts/switch-to-cash`;
   const body = JSON.stringify({ receipt });
-  assertJsonLeafBudget('POST', url, body);
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -37,7 +37,11 @@ instead of a silent `403` until they are packed.
 
 ## Deploy order, and the window
 
-`layoutText` and the carte text need the social service deployed BEFORE OR WITH the client; the old client keeps sending the object form, which the server still reads. **An OLD server strips `layoutText` (the DTO whitelist) and answers 200, so a layout save from a new client is silently lost.** That is why the social service ships before or with the client, never after. When both `layout` and `layoutText` arrive, `layoutText` wins; an invalid one is a 400 with a warning in the server log.
+**The client runs ahead of the server here, so it keeps the OLD shape whenever it fits.** A stable reaches the stores before production deploys, and an OLD server strips `layoutText` (the DTO whitelist) and answers 200 (the save is lost without a word), and answers 400 to a `carte` text. So `updatePosterProject` and `publishPosterProject` send the plain `layout` / `carte` object whenever the whole body is within the budget (`fitsLeafBudget`), which every server reads; only a body too big to travel as an object (a drawn map, refused with a 403 before this work) goes as `layoutText` / carte text. Against an old server a big map therefore still cannot be saved or published until production deploys: no regression, and the shim is listed in [legacy-compatibility](../legacy-compatibility.md#poster-layout-and-carte-sent-as-text-when-over-the-leaf-budget-removal-condition). The server reads both forms, and when both `layout` and `layoutText` arrive `layoutText` wins; an invalid one is a 400 with a warning in the server log. Tests: `posterBodies.test.ts` (old shape under the budget, text over it), `poster.controller.layout-text.spec.ts` (both server directions).
+
+**`markQueueSeen` caps its ids at 500** (`adminQueueCounts.svelte.ts`): a queue page lists tens of rows, so the cap is never reached in use and only guards a future page size from the wall; the tail is dropped and logged rather than sent in a second request (the dot is judged from the newest rows). Pinned in `adminQueueCounts.svelte.test.ts`.
+
+**Guard call sites.** `assertJsonLeafBudget` stays only where the body can grow (`submitPublicForm`, whose payload carries answers); the two guest-receipt calls were removed, a body of one leaf cannot exceed anything.
 
 ## A chunked write that fails halfway
 

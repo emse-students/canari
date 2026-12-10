@@ -174,7 +174,14 @@ function applyAnswer(body: unknown, seq: number): void {
   Log.d('adminQueueCounts', 'loaded', { counts, unseen });
 }
 
-/** Most ids one seen mark carries: one leaf each, far under the edge WAF's 1000-leaf wall. */
+/**
+ * Most ids one seen mark carries: one leaf each, half the edge WAF's 1000-leaf wall. WHY 500 AND NOT
+ * A CHUNKED SEND: a queue page lists tens of rows (the server pages them), so the cap is never
+ * reached in use; it exists only so a future page size cannot turn the mark into a 403. The ids are
+ * the newest rows first, which is what the dot is judged from, so the tail is dropped and said (a
+ * warning with both counts) rather than sent in a second request. Pinned by the cap test in
+ * `adminQueueCounts.svelte.test.ts`.
+ */
 const SEEN_IDS_MAX = 500;
 
 /**

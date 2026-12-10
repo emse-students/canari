@@ -2298,3 +2298,8 @@ A production rollback below the release that carries `reasonShown` (core migrati
 ## `GET /api/users/admin/list` removed with no shim (1.9.1, admin people S5)
 
 The unpaged admin list was replaced by the keyset page `GET /api/users/admin/people` ([core-service](services/core-service.md)). An installed build up to `1.9.0` still calls `admin/list`, so its `/admin/people` screen answers 404 and shows its error state. Decision: **no shim** - the screen is for global administrators only (a handful of accounts that update with the app), the old route returned every account in one body, which is what the paging exists to stop, and nothing else calls it. Nothing to retire later: the entry only records why an old admin build shows an error until it is updated.
+
+## Poster layout and carte sent as text when over the leaf budget (removal condition)
+
+`updatePosterProject` and `publishPosterProject` (`associations/api.ts`) send the plain `layout` / `carte` object when the body fits the edge WAF's leaf budget, and `layoutText` / a carte string only above it ([json-body-leaf-budget](frontend/json-body-leaf-budget.md)). The object-first order exists because a stable reaches the stores before production deploys: an older social service ignores `layoutText` (the save is lost silently) and answers 400 to a carte text. **Removal:** when the social service that reads `layoutText` and the carte text has been in production for a full stable cycle and the store floor is at or above the first build carrying the client change ([the floor rule](#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)), the object-first branch and `fitsLeafBudget` may go and the client may always send text. Until then both shapes stay.
+

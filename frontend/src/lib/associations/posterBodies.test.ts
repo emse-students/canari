@@ -58,7 +58,7 @@ describe('poster and partnership bodies stay under the leaf budget', () => {
     }
   });
 
-  it('sends the carte and the layout as one text leaf, whatever the document', async () => {
+  it('sends a carte and a layout over the budget as one text leaf', async () => {
     const big = { nodes: Array.from({ length: 3000 }, (_, i) => ({ id: i, x: i, y: i })) };
     await publishPosterProject('p1', big as never, 'fp');
     await updatePosterProject('p1', { name: 'n', layout: big } as never);
@@ -66,5 +66,16 @@ describe('poster and partnership bodies stay under the leaf budget', () => {
     expect(JSON.parse(JSON.parse(String(sent.calls[0].init.body)).carte)).toEqual(big);
     expect(leavesOf(1)).toBe(2);
     expect(JSON.parse(JSON.parse(String(sent.calls[1].init.body)).layoutText)).toEqual(big);
+  });
+
+  it('keeps the OLD shape a previous server reads when the body fits the budget', async () => {
+    const small = { nodes: [{ id: 1, x: 1, y: 2 }] };
+    await publishPosterProject('p1', small as never, 'fp');
+    await updatePosterProject('p1', { name: 'n', layout: small } as never);
+    const publish = JSON.parse(String(sent.calls[0].init.body));
+    expect(publish.carte).toEqual(small);
+    const patch = JSON.parse(String(sent.calls[1].init.body));
+    expect(patch.layout).toEqual(small);
+    expect(patch.layoutText).toBeUndefined();
   });
 });
