@@ -20,3 +20,9 @@ on alpha.7 was taken on a build that still ran the reconnect twice, so it does n
 step (3): the log shows ONE `link back` line for the episode and NO `media waiting for the link`
 line after it (no media retry spent against a dead link); the `online` hint itself emits nothing,
 the first answered request does.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Mi 9T on a build carrying #4553 (the current dev alpha): enable airplane mode, force-stop and cold-launch the app, unlock.
+2. Open the feed, a conversation with pictures and its shared-media panel, a reel and a comment thread with a picture (they fail as unreachable), then disable airplane mode and touch nothing.
+3. PASS: every failed picture draws within a few seconds; the log shows exactly ONE `link back` line for the episode and no `media waiting for the link` line after it.

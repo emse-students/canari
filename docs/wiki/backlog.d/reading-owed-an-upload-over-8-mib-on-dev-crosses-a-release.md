@@ -11,3 +11,9 @@ Built 2026-12-07, slice 3b of [the media-service entry](p2-media-service-and-cal
 1. Send a file over 8 MiB (a 10 to 20 MB video in a chat) with the deploy landing between two of its chunks: the upload FAILS (the client never retries a chunk) and the next attempt restarts under a new id and completes, the media plays, with exactly one `Chunk upload ... completed` line.
 2. Cancel a second upload of the same size mid-way: one `Upload session ... cancelled` line, and `uploadStagingCount` in the admin panel back to 0.
 3. No `Chunk upload ... could not be` ERROR and no `Upload staging ... not removed` WARN over the sitting.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Dev web, test account: send a 15-20 MB video into a DM. PASS: it completes and plays, with one `Chunk upload ... completed` line in the media-service dev log and no `could not be` ERROR.
+2. Start a second 15-20 MB upload and cancel it mid-way: one `Upload session ... cancelled` line, the staging count back to 0 within a minute, no `Upload staging ... not removed` WARN.
+3. If a dev deploy runs anyway, retry an upload across it: the next attempt restarts under a new id and completes.

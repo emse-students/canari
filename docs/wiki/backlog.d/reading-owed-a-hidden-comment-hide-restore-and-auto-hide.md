@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -32,3 +34,10 @@ Read on dev with three test accounts, on the web, then on a phone on a pre-relea
    mention), and back after a restore. A fifth report's auto-hide is restored by a moderator, not by A.
 
 **2026-12-02, `1.8.5-alpha.3`, web seats on dev ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)): items 1 to 3 PASS, items 4 and 5 not producible, the phone owed.** A (platform admin, the post's author) hid the comments of two other accounts. The server serves a plain reader (a non-admin, non-moderator seat) the hidden comment with `hidden: true`, an EMPTY text and no name, and the page draws "Commentaire masque par l'auteur du post"; A's own second browser draws it dimmed with "Masque pour les lecteurs (par l'auteur du post)" and the writer's whole text; the comment's own writer sees it unchanged; a reply under a hidden comment stays shown. `restore` by A makes it read normally for the plain reader. A `hide` of A's own comment answers the typed 403 `COMMENT_HIDE_FORBIDDEN`. Seen on the way: a BDE moderator whose scope covers the comment reads it like the author (dimmed, with the label), as designed. **Not producible:** item 4 needs five distinct reporters who are not the author (the bench holds five test accounts, one of them the author); item 5's bell check and the anonymous-comment case were not taken. The phone reading is owed.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Web, dev, three test accounts A, B, C: re-read items 1 to 3 on the current alpha, adding B's ANONYMOUS comment (if the post allows). PASS: C sees a grey line with no name for the hidden anonymous comment, replies stay.
+2. Item 4: seed five distinct reporter accounts on dev (create test accounts or reports through the API) none being the author. PASS: the fifth report makes a grey line "apres plusieurs signalements", A and a moderator can show it again.
+3. Item 5: read the bell of a notified account: PASS the hidden comment's words are absent, back after a restore; a fifth-report auto-hide is restored by a moderator, not by A.
+4. Phone: repeat items 1 and 3 on the Mi 9T (adb) and the iPhone 12; PASS the same lines and controls.

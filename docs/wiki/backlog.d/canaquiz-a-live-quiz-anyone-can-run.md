@@ -2,7 +2,9 @@
 
 target: 1.10.2
 
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only). 2026-12-10: moved to 1.10.2 and sliced; slice 1 is built behind its switch ([module page](../frontend/modules/canaquiz.md))._
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only). 2026-12-10: sliced; slice 1 is built behind its switch ([module page](../frontend/modules/canaquiz.md))._
 
 Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). Slice 1 (authoring) is built; the rest is not.
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
