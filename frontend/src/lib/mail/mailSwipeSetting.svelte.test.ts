@@ -1,9 +1,9 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_MAIL_SWIPE_SETTING } from './mailGestures';
 import {
   forgetMailSwipeSetting,
   mailSwipeSetting,
-  onMailSwipeStorageEvent,
   setMailSwipeChoice,
 } from './mailSwipeSetting.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
@@ -64,20 +64,18 @@ describe('the in-memory copy follows erasure and other tabs', () => {
   });
 
   it('re-reads on a storage event of its key, ignores other keys, and clears on a null key', () => {
-    const store = device();
-    setMailSwipeChoice('u-tab', 'left', 'none', store);
-    expect(mailSwipeSetting('u-tab', store).left).toBe('none');
-    store.setItem(
-      ACCOUNT_KEY.mailSwipe('u-tab'),
-      JSON.stringify({ left: 'trash', right: 'toggle_flag' })
-    );
-    onMailSwipeStorageEvent({ key: 'unrelated' }, store);
-    expect(mailSwipeSetting('u-tab', store).left).toBe('none');
-    onMailSwipeStorageEvent({ key: ACCOUNT_KEY.mailSwipe('u-tab') }, store);
-    expect(mailSwipeSetting('u-tab', store)).toEqual({ left: 'trash', right: 'toggle_flag' });
-    store.removeItem(ACCOUNT_KEY.mailSwipe('u-tab'));
-    expect(mailSwipeSetting('u-tab', store).left).toBe('trash');
-    onMailSwipeStorageEvent({ key: null }, store);
-    expect(mailSwipeSetting('u-tab', store)).toEqual(DEFAULT_MAIL_SWIPE_SETTING);
+    const fire = (key: string | null) => window.dispatchEvent(new StorageEvent('storage', { key }));
+    const key = ACCOUNT_KEY.mailSwipe('u-tab');
+    setMailSwipeChoice('u-tab', 'left', 'none');
+    expect(mailSwipeSetting('u-tab').left).toBe('none');
+    localStorage.setItem(key, JSON.stringify({ left: 'trash', right: 'toggle_flag' }));
+    fire('unrelated');
+    expect(mailSwipeSetting('u-tab').left).toBe('none');
+    fire(key);
+    expect(mailSwipeSetting('u-tab')).toEqual({ left: 'trash', right: 'toggle_flag' });
+    localStorage.removeItem(key);
+    expect(mailSwipeSetting('u-tab').left).toBe('trash');
+    fire(null);
+    expect(mailSwipeSetting('u-tab')).toEqual(DEFAULT_MAIL_SWIPE_SETTING);
   });
 });

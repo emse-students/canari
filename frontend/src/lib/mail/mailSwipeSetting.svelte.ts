@@ -75,7 +75,7 @@ export function forgetMailSwipeSetting(userId: string): void {
  * Another tab wrote (or cleared) the storage: this document's copy is re-read, so a list open here
  * follows a change made in the settings of another tab. `key === null` is `localStorage.clear()`.
  */
-export function onMailSwipeStorageEvent(
+function onMailSwipeStorageEvent(
   event: Pick<StorageEvent, 'key'>,
   store: Storage = localStorage
 ): void {

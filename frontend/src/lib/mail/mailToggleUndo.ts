@@ -29,7 +29,7 @@ export function isToggleOp(op: string): op is ToggleOp {
 }
 
 /** The op that undoes `op` on a whole conversation. */
-export const TOGGLE_INVERSE: Record<ToggleOp, ToggleOp> = {
+const TOGGLE_INVERSE: Record<ToggleOp, ToggleOp> = {
   read: 'unread',
   unread: 'read',
   flag: 'unflag',
