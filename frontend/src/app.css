@@ -281,6 +281,44 @@
   corner-shape: squircle;
 }
 
+/* ONE-LINE TEXT FADES, IT IS NEVER CUT WITH AN ELLIPSIS (owner, 2026-12-10). `.text-fade` keeps the
+   text on ONE line and, only when it does not fit, fades its last 2em to transparent.
+   WHY ONLY ON OVERFLOW: `overflow: hidden` makes the box a scroll container; a scroll timeline on it
+   is INACTIVE while nothing overflows, so the animation (and its mask) does not apply, and becomes
+   active the moment the content is wider than the box. No script, no measuring, no resize observer.
+   The two keyframes are identical, so the mask is the same at every scroll position.
+   Where scroll-driven animations are missing (Firefox today) the mask is always on: a short text
+   ends well before the last 2em so it is untouched, only a text ending inside them is softened.
+   RTL: the fade is on the line's end, so `:dir(rtl)` flips the gradient. */
+@keyframes text-fade-on {
+  from,
+  to {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2em), transparent);
+  }
+}
+@keyframes text-fade-on-rtl {
+  from,
+  to {
+    mask-image: linear-gradient(to left, #000 calc(100% - 2em), transparent);
+  }
+}
+@utility text-fade {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  animation: text-fade-on linear both;
+  animation-timeline: scroll(self inline);
+  &:dir(rtl) {
+    animation-name: text-fade-on-rtl;
+  }
+  @supports not (animation-timeline: scroll()) {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2em), transparent);
+    &:dir(rtl) {
+      mask-image: linear-gradient(to left, #000 calc(100% - 2em), transparent);
+    }
+  }
+}
+
 /* ==========================================================================================
    THE LAYER LADDER - EVERY Z-INDEX THAT CAN MEET ANOTHER ONE HAS A NAME HERE.
 

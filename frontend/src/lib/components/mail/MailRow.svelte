@@ -169,7 +169,9 @@
       <span class="flex items-baseline gap-2">
         <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span
-            class="text-text-main min-w-0 truncate text-sm {unread ? 'font-bold' : 'font-semibold'}"
+            class="text-text-main text-fade min-w-0 text-sm {unread
+              ? 'font-bold'
+              : 'font-semibold'}"
             data-mail-row-senders>{senders}</span
           >
           <!-- THE THREAD COUNT: its own pill after the names, never part of the subject string
@@ -190,7 +192,7 @@
            fragment even when read) then " · " and the fragment (muted, regular), ONE line with one
            ellipsis. The count lives on line 1. -->
       <span class="flex items-center gap-1.5">
-        <span class="min-w-0 flex-1 truncate text-sm" data-mail-row-line2>
+        <span class="text-fade min-w-0 flex-1 text-sm" data-mail-row-line2>
           <span class="text-text-main {unread ? 'font-bold' : 'font-medium'}" data-mail-row-subject
             >{subject}</span
           >{#if conversation.fragment}<span
