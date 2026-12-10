@@ -30,10 +30,33 @@ at once and connected. Not reproduced.
 3. The callee gate in `CallService.handleCallSignal` refused it: `callsAllowed(groupId)` is read from
    memory and never awaited, and the conversation row of a re-added group is re-created.
 
-### Reproduction to take next
+### Reproduction taken on dev (2026-12-10, three browser seats, one sandbox group)
 
-Three browser seats (owner, peer, third): the owner re-adds the third, and the peer dials a group
-call in the seconds after the commit; read `bun tools/cross-client-harness/srvlog.mjs --since 10m --raw`
-for `SEALED_BEFORE_ADMISSION` / `TRANSPORT_SKIPPED_OFFLINE` naming the third seat's device. If it is
-hypothesis 1, the fix belongs in the caller (apply pending commits for the group before sealing a
-call signal, a deterministic step and not a delay), with a test that dials after an unapplied commit.
+Setup: a creator seat removes the third seat then re-adds it; the peer (and, in a second ordering,
+the creator itself) dials a group call at once. Server logs read with `srvlog.mjs --since ... --raw`,
+the dialler's and the third seat's consoles dumped per run.
+
+| Dial moment | Dialler | Rang |
+| --- | --- | --- |
+| 0 ms after the add dialog returns (the commit is NOT yet on the server) | peer | 8 of 16 (5/8 and 3/8) |
+| after the third seat logged `[WELCOME] Group ... ready` | peer | 8 of 8 |
+| after the third seat logged `[WELCOME] Group ... ready` | creator | 6 of 6 |
+
+- **Hypothesis 1 is refuted for a published commit**: every dial that started after the add commit
+  was published rang, in 1.1 to 1.8 s, and no `SEALED_BEFORE_ADMISSION` was logged in any of the 30 runs.
+- **What fails is a dial that crosses the add itself.** The add dialog returns about 2.5 s BEFORE the
+  commit reaches the server; in the failing runs the dialler's invite left (`[SEND] START`) a few
+  hundred ms before the add `[COMMIT] START baseEpoch=23`, so it was sealed at epoch 23, when the third
+  seat was not a member yet: it was never a recipient (no `SEALED_BEFORE_ADMISSION` either), and its
+  own console shows the Welcome arriving 0.4 s after the invite left. Nothing is lost that was owed:
+  a call dialled before a member exists does not ring that member, and a seat admitted while a call is
+  already ringing is not told about it (a design question, not a defect of the dialling path).
+- **Hypothesis 2 is refuted** (the third seat was online, `realtime=3` on every invite send);
+  **hypothesis 3 is refuted** (the re-created conversation row rang in 14 of 14 gated runs).
+- **Not reproduced and still owed**: a dialler that is genuinely BEHIND the commit (a phone in the
+  background or catching up when the commit is published). A web dialler applies the commit during the
+  1 to 2 s the call setup takes before the invite is sealed. Reading: take a phone as the dialler,
+  background it across the re-add, dial the moment it is foregrounded, and read the server log for
+  `SEALED_BEFORE_ADMISSION` naming the re-added seat. If that shows the line, the fix belongs in the
+  caller (apply pending commits for the group before sealing a call signal, a deterministic step and
+  not a delay), with a test that dials after an unapplied commit.
