@@ -1,8 +1,8 @@
 ## P2 - A member admitted while a group call rings or is active is never told about it
 
-target: 1.10.2
+target: 1.10.1
 
-Found by the add-then-dial runs on dev (2026-12-10, 1.10.1-alpha.2): when ANOTHER member dials before
+**The reproduced defect** (dev, 2026-12-10, 1.10.1-alpha.2, the 8 of 16 of the reading entry): when ANOTHER member dials before
 the add commit is published (the dial and the add cross, "case B"), the invite is sealed at the epoch
 before the admission and the newly admitted member never receives it. Nothing later tells them: the
 call has no state a late member can read, and the invite is a one-shot transport frame. The member

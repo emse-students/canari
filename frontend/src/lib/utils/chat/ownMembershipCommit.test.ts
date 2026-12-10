@@ -46,4 +46,14 @@ describe('own membership commit hold', () => {
     b();
     expect(await settled(waiting)).toBe(true);
   });
+
+  it('a test reset wakes the waiters parked on a hold', async () => {
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    holdOwnMembershipCommit('g1');
+    const waiting = untilOwnMembershipCommitSettled('g1');
+    expect(await settled(waiting)).toBe(false);
+    resetOwnMembershipCommitForTest();
+    expect(await settled(waiting)).toBe(true);
+  });
 });

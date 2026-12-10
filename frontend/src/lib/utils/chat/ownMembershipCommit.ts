@@ -24,6 +24,9 @@
 /** Holds per group, counted: two invitations into one group may overlap. */
 const holds = new Map<string, Set<Promise<void>>>();
 
+/** The resolver of every open hold, so a test reset can wake the waiters parked on them. */
+const releases = new Set<() => void>();
+
 /**
  * Raises a hold on `groupId` for one membership gesture and returns the function that lowers it
  * (idempotent). The caller lowers it in a `finally`.
@@ -33,6 +36,7 @@ export function holdOwnMembershipCommit(groupId: string): () => void {
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
+  releases.add(release);
   const set = holds.get(groupId) ?? new Set<Promise<void>>();
   holds.set(groupId, set);
   set.add(hold);
@@ -42,6 +46,7 @@ export function holdOwnMembershipCommit(groupId: string): () => void {
   return () => {
     if (!set.delete(hold)) return;
     if (set.size === 0 && holds.get(groupId) === set) holds.delete(groupId);
+    releases.delete(release);
     console.debug(`[MEMBERSHIP_HOLD] ${groupId.slice(0, 8)}... lowered (${set.size} still open)`);
     release();
   };
@@ -53,22 +58,29 @@ export function holdOwnMembershipCommit(groupId: string): () => void {
  * same kind of commit.
  */
 export async function untilOwnMembershipCommitSettled(groupId: string): Promise<void> {
-  let waited = false;
+  let waitedSince: number | null = null;
   for (;;) {
     const set = holds.get(groupId);
     if (!set || set.size === 0) break;
-    if (!waited) {
-      waited = true;
+    if (waitedSince === null) {
+      waitedSince = performance.now();
       console.info(
         `[MEMBERSHIP_HOLD] ${groupId.slice(0, 8)}... a call waits for this client's own membership commit before sealing its signal`
       );
     }
     await Promise.all(set);
   }
+  if (waitedSince !== null) {
+    console.info(
+      `[MEMBERSHIP_HOLD] ${groupId.slice(0, 8)}... the call waited ${Math.round(performance.now() - waitedSince)} ms for the membership commit`
+    );
+  }
 }
 
 /** Drops every hold. Tests only. */
 export function resetOwnMembershipCommitForTest(): void {
-  for (const set of holds.values()) set.clear();
   holds.clear();
+  // A waiter parked on a hold must not outlive the test that raised it: every pending hold resolves.
+  for (const release of releases) release();
+  releases.clear();
 }

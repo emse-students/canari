@@ -3211,11 +3211,17 @@ export function useConversations() {
       if (getTabLeadership() === 'follower') {
         // The follower's own calls wait for the leader's commit too (`ownMembershipCommit.ts`).
         const lower = holdOwnMembershipCommit(convo.id);
-        const answer = await delegateCommitToLeader({
-          kind: 'invite',
-          groupId: convo.id,
-          memberIds: normalized,
-        }).finally(lower);
+        const answer = await (async () => {
+          try {
+            return await delegateCommitToLeader({
+              kind: 'invite',
+              groupId: convo.id,
+              memberIds: normalized,
+            });
+          } finally {
+            lower();
+          }
+        })();
         if (answer.status === 'refused') {
           reportDelegationRefusal(answer.reason);
           return;

@@ -811,6 +811,7 @@ function stubMedia(opts: { refuseFacing?: string; cameraCount?: number } = {}) {
 }
 
 afterEach(() => {
+  resetOwnMembershipCommitForTest();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -861,7 +862,25 @@ describe('a peer-to-peer call, client side', () => {
     await started;
     expect(apiFetch).toHaveBeenCalled();
     expect(fakeMls.sendMessage).toHaveBeenCalled();
-    resetOwnMembershipCommitForTest();
+  });
+
+  it('a hangup during the wait abandons the setup: no room, no ring, no frame', async () => {
+    // The hold must never trap the person: ending the call is immediate, and the setup that wakes
+    // afterwards finds its call over (`assertSetupLive`).
+    const service = new CallService(fakeMls);
+    const { apiFetch } = await import('$lib/utils/apiFetch');
+    vi.mocked(apiFetch).mockClear();
+    vi.mocked(fakeMls.sendMessage).mockClear();
+    const lower = holdOwnMembershipCommit('group-1');
+    const started = service.startCall('group-1', false);
+    await settle();
+    service.endCall(true, 'cancelled');
+    lower();
+    await started;
+    await settle();
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(fakeMls.sendMessage).not.toHaveBeenCalled();
+    expect(['ended', 'idle']).toContain(get(service.callState));
   });
 
   it('joins a p2p room with its room token, and builds its peer connection during the ring, offering nothing before PeerReady', async () => {

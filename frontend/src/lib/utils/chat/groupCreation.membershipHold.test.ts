@@ -60,4 +60,31 @@ describe('an invitation holds its group against call signals until it ends', () 
     await invitation;
     expect(await settled(call)).toBe(true);
   });
+
+  it('lowers the hold when the Add throws, so a call is never parked behind a failed invitation', async () => {
+    const mlsService = {
+      registerMember: vi.fn(async () => {
+        throw new Error('registerMember refused');
+      }),
+      fetchUserDevices: vi.fn(async () => []),
+      getDeviceId: vi.fn(() => 'dev-1'),
+    };
+    await inviteMembersToGroup(
+      ['bob'],
+      { id: 'group-2', name: 'g', conversationType: 'group' } as never,
+      {
+        mlsService: mlsService as never,
+        storage: null,
+        userId: 'alice',
+        deviceKeyB64: 'k',
+        historyBaseUrl: 'https://example.invalid',
+        conversations: new SvelteMap(),
+        selectConversation: vi.fn(),
+        saveConversation: vi.fn(async () => {}),
+        log: vi.fn(),
+      } as never
+    );
+    expect(mlsService.registerMember).toHaveBeenCalled();
+    expect(await settled(untilOwnMembershipCommitSettled('group-2'))).toBe(true);
+  });
 });

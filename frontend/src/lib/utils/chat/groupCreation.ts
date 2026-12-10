@@ -912,7 +912,14 @@ async function processBulkAddition(
   // (`ownMembershipCommit.ts`). Lowered in a `finally`, whatever the Add ends as.
   const lower = holdOwnMembershipCommit(conversation.id);
   try {
-    const attempt = await attemptBulkAddition(memberIds, conversation, deps, resumed, answering);
+    const attempt = await attemptBulkAddition(
+      memberIds,
+      conversation,
+      deps,
+      resumed,
+      answering,
+      lower
+    );
     narrateBulkAddition(conversation.id, attempt, resumed);
     return attempt.outcome;
   } finally {
@@ -926,7 +933,9 @@ async function attemptBulkAddition(
   conversation: Conversation,
   deps: InviteDeps,
   resumed?: ResumedInvitation,
-  answering?: AnsweredJoinAsk
+  answering?: AnsweredJoinAsk,
+  /** Lowers the call hold (`ownMembershipCommit.ts`); idempotent, called once the Welcomes are out. */
+  releaseCallHold: () => void = () => {}
 ): Promise<BulkAdditionAttempt> {
   const { mlsService, userId, deviceKeyB64, log } = deps;
   const notAdded = (reason: BulkAdditionRefusal, cause?: unknown): BulkAdditionAttempt => ({
@@ -1154,6 +1163,8 @@ async function attemptBulkAddition(
         log,
       });
       for (const u of deliveredUsers) announcedUsers.add(u);
+      // The epoch and the Welcomes are final: a call need not wait for the notice below.
+      releaseCallHold();
 
       log(
         `[OK] Added: ${targetUsers.join(', ')} (${bulk.addedDeviceIds.length} device(s)). (${announcedUsers.size} user(s) delivered)`
