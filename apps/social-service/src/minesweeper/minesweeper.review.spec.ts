@@ -8,6 +8,10 @@ import type { Repository } from 'typeorm';
 import { MinesweeperService } from './minesweeper.service';
 import {
   REPEATED_REJECTIONS,
+  REVIEW_FLAG_TAP_FLOOR,
+  REVIEW_GAME_PACE_CEILING,
+  REVIEW_GAP_SHAPE_FLOOR,
+  REVIEW_MEDIAN_GAP_FLOOR_MS,
   REVIEW_ODDS_FLOOR,
   REVIEW_GAP_TAIL_FLOOR,
   REVIEW_TRAVEL_RHO_FLOOR,
@@ -26,6 +30,10 @@ const base = {
   domTampered: false as boolean | null,
   travelRho: 0.5 as number | null,
   gapTail: 0.08 as number | null,
+  gamePace: 2 as number | null,
+  medianGapMs: 300 as number | null,
+  gapShape: 3 as number | null,
+  flagTapShare: 0.3 as number | null,
   rejections: 0,
 };
 
@@ -57,6 +65,34 @@ describe('reviewReasons', () => {
     ]);
     expect(reviewReasons({ ...base, gapTail: REVIEW_GAP_TAIL_FLOOR })).toEqual([]);
     expect(reviewReasons({ ...base, gapTail: null })).toEqual([]);
+  });
+  it('marks a whole game faster than the ceiling, at the boundary not, and never when unmeasured', () => {
+    expect(reviewReasons({ ...base, gamePace: REVIEW_GAME_PACE_CEILING + 0.01 })).toEqual([
+      'fast_game_pace',
+    ]);
+    expect(reviewReasons({ ...base, gamePace: REVIEW_GAME_PACE_CEILING })).toEqual([]);
+    expect(reviewReasons({ ...base, gamePace: null })).toEqual([]);
+  });
+  it('marks a median gap under the floor, at the boundary not, and never when unmeasured', () => {
+    expect(reviewReasons({ ...base, medianGapMs: REVIEW_MEDIAN_GAP_FLOOR_MS - 1 })).toEqual([
+      'fast_median_gap',
+    ]);
+    expect(reviewReasons({ ...base, medianGapMs: REVIEW_MEDIAN_GAP_FLOOR_MS })).toEqual([]);
+    expect(reviewReasons({ ...base, medianGapMs: null })).toEqual([]);
+  });
+  it('marks a flat shape of the gaps, at the boundary not, and never when unmeasured', () => {
+    expect(reviewReasons({ ...base, gapShape: REVIEW_GAP_SHAPE_FLOOR - 0.01 })).toEqual([
+      'narrow_rhythm',
+    ]);
+    expect(reviewReasons({ ...base, gapShape: REVIEW_GAP_SHAPE_FLOOR })).toEqual([]);
+    expect(reviewReasons({ ...base, gapShape: null })).toEqual([]);
+  });
+  it('marks a game with almost no flag and no tap in vain, at the boundary not, and never when unmeasured', () => {
+    expect(reviewReasons({ ...base, flagTapShare: REVIEW_FLAG_TAP_FLOOR - 0.001 })).toEqual([
+      'no_flags_or_chords',
+    ]);
+    expect(reviewReasons({ ...base, flagTapShare: REVIEW_FLAG_TAP_FLOOR })).toEqual([]);
+    expect(reviewReasons({ ...base, flagTapShare: null })).toEqual([]);
   });
   it('names an account refused again and again', () => {
     expect(reviewReasons({ ...base, rejections: REPEATED_REJECTIONS })).toEqual([
@@ -100,7 +136,13 @@ describe('the ranking a global admin reads', () => {
       {} as unknown as Repository<MinesweeperReplay>
     );
   };
-  const rows = [row(1, { witnessed: false }), row(2), row(3, { honestOdds: 1e-5 }), row(4)];
+  const rows = [
+    row(1, { witnessed: false }),
+    row(2),
+    row(3, { honestOdds: 1e-5 }),
+    row(4),
+    row(5, { gamePace: 3.2, medianGapMs: 150, gapShape: 2, flagTapShare: 0.05 }),
+  ];
 
   it('tells which places are worth a read, and why', async () => {
     const page = await build(rows).leaderboard(10, 'admin', 0, undefined, true);
@@ -109,6 +151,7 @@ describe('the ranking a global admin reads', () => {
       ['repeated_rejections'],
       ['low_odds'],
       [],
+      ['fast_game_pace', 'fast_median_gap', 'narrow_rhythm', 'no_flags_or_chords'],
     ]);
   });
 

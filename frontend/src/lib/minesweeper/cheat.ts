@@ -6,6 +6,8 @@
  *
  * - **PACE**: more than {@link PACE_LIMIT_MOVES} moves in less than a second. Above the clicking speed
  *   of the fastest hands, so an honest game never meets it.
+ * - **WHOLE-GAME PACE**: more than {@link GAME_PACE_LIMIT} moves a second over a game of
+ *   {@link GAME_PACE_MIN_MOVES} moves or more.
  * - **LEAPS**: a hand does not cross the board in a blink. Moves less than {@link LEAP_GAP_MS} apart that land
  *   {@link LEAP_CELLS} cells or more apart are leaps, and {@link LEAP_LIMIT} of them in one game are no hand
  *   (owner, 2026-12-02). A bot hopping between distant regions makes them by the dozen; a person with two
@@ -26,7 +28,7 @@
  *   their own test. The constants are a judgement tuned on those replays.
  * - **ODDS**: a reveal the numbers could not have told safe is a GUESS, and a guess survives with the
  *   probability of not being a mine. Surviving many in a row has a probability, and below
- *   {@link HONEST_ODDS_FLOOR} the player was not guessing.
+ *   {@link HONEST_ODDS_FLOOR} the player was not guessing. The cells a chord opens are judged like digs.
  *
  * "Could the numbers have told" is asked of the position as the player saw it, with the reasoning the
  * generator's own solver has and people play with (`analyse`): a number whose mines are all its cells, one
@@ -51,6 +53,16 @@ const PACE_WINDOW_MS = 1000;
  */
 export const SUSTAINED_LIMIT_MOVES = 150;
 const SUSTAINED_WINDOW_MS = 30_000;
+
+/**
+ * WHOLE-GAME PACE (owner, 2026-12-10, after an attacker and defender review): a win of
+ * {@link GAME_PACE_MIN_MOVES} moves or more played at more than {@link GAME_PACE_LIMIT} moves a second over its
+ * whole length is no hand. Over 448 ranked wins of 15 players the whole-game pace was 2.74 a second at most (99th
+ * percentile 2.60). The two windowed rules above cannot see a program that stays under both for a whole game.
+ */
+export const GAME_PACE_LIMIT = 3.5;
+/** A game shorter than this many moves is not judged on its whole-game pace: too few moves to mean anything. */
+export const GAME_PACE_MIN_MOVES = 100;
 
 /** Two moves closer in time than this are one gesture's reach; farther in space than {@link LEAP_CELLS}, a leap. */
 const LEAP_GAP_MS = 100;
@@ -102,6 +114,26 @@ export function sustainedPaceFault(times: readonly number[]): boolean {
     if (times[i + SUSTAINED_LIMIT_MOVES] - times[i] < SUSTAINED_WINDOW_MS) return true;
   }
   return false;
+}
+
+/** Moves a second of `count` moves whose last is at `lastT` ms; null under {@link GAME_PACE_MIN_MOVES} moves or at 0 ms. */
+function paceOf(count: number, lastT: number): number | null {
+  if (count < GAME_PACE_MIN_MOVES || lastT <= 0) return null;
+  return count / (lastT / 1000);
+}
+
+/**
+ * Moves a second over a whole game: the number of moves over the time of the last one (the first is at 0). Null
+ * under {@link GAME_PACE_MIN_MOVES} moves, or when the last move is still at 0.
+ */
+export function gamePace(times: readonly number[]): number | null {
+  return paceOf(times.length, times[times.length - 1] ?? 0);
+}
+
+/** Whether the moves, in order, make a game played faster than {@link GAME_PACE_LIMIT} moves a second over its length. */
+export function gamePaceFault(times: readonly number[]): boolean {
+  const pace = gamePace(times);
+  return pace !== null && pace > GAME_PACE_LIMIT;
 }
 
 /** A move as the log has it: where, and when (ms from the first dig). */
@@ -212,6 +244,28 @@ function around(board: WatchedBoard, i: number): number[] {
     }
   }
   return out;
+}
+
+/**
+ * What a reveal on an OPEN cell does, as the game's chord does it (`chordCell`): on a number whose flags make its
+ * count, it OPENS its hidden neighbours (`opens`, never empty); on a number whose hidden neighbours are exactly
+ * the mines it still lacks, it FLAGS them; anything else (a blank, a number that is neither) does nothing. A
+ * reveal on a cell that is not open is no chord: null.
+ */
+export function chordEffect(
+  board: WatchedBoard,
+  index: number
+): { kind: 'opens'; opens: number[] } | { kind: 'flags' } | { kind: 'none' } | null {
+  const cell = board.cells[index];
+  if (cell?.state !== 'revealed') return null;
+  if (cell.adjacent === 0) return { kind: 'none' };
+  const near = around(board, index);
+  const flagged = near.filter((n) => board.cells[n].state === 'flagged').length;
+  const hidden = near.filter((n) => board.cells[n].state === 'hidden');
+  const lacking = cell.adjacent - flagged;
+  if (lacking > 0 && lacking === hidden.length) return { kind: 'flags' };
+  if (lacking === 0 && hidden.length > 0) return { kind: 'opens', opens: hidden };
+  return { kind: 'none' };
 }
 
 /** One equation read off an open number: `count` of the still-unknown `vars` are mines. */
@@ -517,8 +571,9 @@ export interface CheatWatch {
   /** The timestamps of the last {@link SUSTAINED_LIMIT_MOVES} + 1 moves, and whether they fit inside the window. */
   recentLong: number[];
   sustainedBreach: boolean;
-  /** The last move seen, and how many leaps (`isLeap`) the game has made so far. */
+  /** The last move seen, how many moves were seen (for the whole-game pace), and how many leaps (`isLeap`) so far. */
   last: PlacedMove | null;
+  moveCount: number;
   leaps: number;
   /** The gaps between moves, and the first rhythm of a program they showed. */
   gapSeries: GapSeries;
@@ -537,6 +592,7 @@ export function createCheatWatch(): CheatWatch {
     recentLong: [],
     sustainedBreach: false,
     last: null,
+    moveCount: 0,
     leaps: 0,
     gapSeries: createGapSeries(),
     rhythm: null,
@@ -552,6 +608,7 @@ export function watchMove(watch: CheatWatch, t: number, x: number, y: number): v
   if (watch.last && isLeap(watch.last, move)) watch.leaps++;
   if (watch.last) watch.rhythm ??= pushGap(watch.gapSeries, t - watch.last.t);
   watch.last = move;
+  watch.moveCount++;
   watch.recent.push(t);
   if (watch.recent.length > PACE_LIMIT_MOVES + 1) watch.recent.shift();
   if (
@@ -572,27 +629,46 @@ export function watchMove(watch: CheatWatch, t: number, x: number, y: number): v
 
 /**
  * Looks at a reveal BEFORE it is applied to `board`. A hidden cell the numbers could not tell safe is a
- * guess; its survival (one minus its mine probability) joins the odds. A cell told safe, or one the analysis
- * could not judge, adds nothing.
+ * guess; its survival (one minus its mine probability) joins the odds. A reveal on an open number whose flags
+ * make its count is a CHORD, and every hidden cell it opens is judged the same way (owner, 2026-12-10: a chord
+ * opening cells the numbers could not tell safe is as much a guess as a dig). A cell told safe, or one the
+ * analysis could not judge, adds nothing.
  */
 export function watchReveal(watch: CheatWatch, board: WatchedBoard, index: number): void {
-  if (board.minesPlaced === false || board.cells[index]?.state !== 'hidden') return;
-  const opened = board.revealedCount ?? board.cells.filter((c) => c.state === 'revealed').length;
-  if (opened === 0) return;
-  if (watch.seen?.opened !== opened) watch.seen = { opened, analysis: analyse(board) };
-  const odds = watch.seen.analysis.oddsOf(index);
-  if (odds === null || odds <= 0) return;
-  watch.guesses++;
-  watch.logOdds += Math.log(Math.max(0.001, 1 - odds));
+  if (board.minesPlaced === false) return;
+  const state = board.cells[index]?.state;
+  let opened: number[];
+  if (state === 'hidden') opened = [index];
+  else {
+    const chord = chordEffect(board, index);
+    if (chord?.kind !== 'opens') return;
+    opened = chord.opens;
+  }
+  const open = board.revealedCount ?? board.cells.filter((c) => c.state === 'revealed').length;
+  if (open === 0) return;
+  if (watch.seen?.opened !== open) watch.seen = { opened: open, analysis: analyse(board) };
+  for (const cell of opened) {
+    const odds = watch.seen.analysis.oddsOf(cell);
+    if (odds === null || odds <= 0) continue;
+    watch.guesses++;
+    watch.logOdds += Math.log(Math.max(0.001, 1 - odds));
+  }
 }
 
-/** Why the game is judged a cheat, or null when it is not. */
+/**
+ * Why the game is judged a cheat, or null when it is not. The whole-game pace is judged only on the move that
+ * `wins` the game: a pace held for a while is not a whole game's (measured: one honest game of the 448 ran above
+ * {@link GAME_PACE_LIMIT} for a stretch after its 100th move, and ended under it).
+ */
 export function cheatVerdict(
-  watch: CheatWatch
-): 'pace' | 'sustained' | 'leaps' | 'regular' | 'periodic' | 'odds' | null {
+  watch: CheatWatch,
+  wins = false
+): 'pace' | 'sustained' | 'leaps' | 'game_pace' | 'regular' | 'periodic' | 'odds' | null {
   if (watch.paceBreach) return 'pace';
   if (watch.sustainedBreach) return 'sustained';
   if (watch.leaps >= LEAP_LIMIT) return 'leaps';
+  const pace = paceOf(watch.moveCount, watch.last?.t ?? 0);
+  if (wins && pace !== null && pace > GAME_PACE_LIMIT) return 'game_pace';
   if (watch.rhythm) return watch.rhythm;
   return watch.logOdds < LOG_ODDS_FLOOR ? 'odds' : null;
 }

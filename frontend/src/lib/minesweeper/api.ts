@@ -51,7 +51,11 @@ export type ReviewReason =
   | 'repeated_rejections'
   | 'dom_tampered'
   | 'no_travel_time'
-  | 'no_long_pauses';
+  | 'no_long_pauses'
+  | 'fast_game_pace'
+  | 'fast_median_gap'
+  | 'narrow_rhythm'
+  | 'no_flags_or_chords';
 
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */

@@ -93,7 +93,7 @@ fi
 # with nothing to say so - so the list is derived rather than written out.
 #
 # WHICH PROPERTIES COUNT IS A DECISION, exactly as "which payment providers exist" is one: any
-# property whose name contains `media`, plus the three mirrors that carry a media reference without
+# property whose name has `media` as a camelCase word, plus the three mirrors that carry a media reference without
 # saying so in their name. `logoUrl` and `imageUrl` hold `/api/media/public/<uuid>` - `logoUrl` is
 # the one `associationLogoCache` actually fetches, so clearing the id without it fixes nothing - and
 # `attachments` is a jsonb array whose elements each carry a `mediaId`.
@@ -128,8 +128,9 @@ media_columns=$(find apps -name '*.entity.ts' -print0 2>/dev/null | xargs -0 -r 
     name = $0;
     sub(/^[ \t]+/, "", name);
     sub(/[?!]?[ \t]*:.*$/, "", name);
-    low = tolower(name);
-    if (index(low, "media") > 0 || name == "logoUrl" || name == "imageUrl" || name == "attachments")
+    # `media` as a camelCase WORD (`media`, `mediaId`, `reelMediaId`), never inside another one: `medianGapMs`
+    # is a time, and a substring match read it as a media column (2026-12-10).
+    if (name ~ /(^m|M)edia([A-Z0-9_]|$)/ || name == "logoUrl" || name == "imageUrl" || name == "attachments")
       print (col != "" ? col : name);
     col = "";
   }

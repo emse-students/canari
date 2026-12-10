@@ -318,3 +318,4 @@ replay apps/social-service/src/migrations/205_media_delete_outbox.sql SET timeou
 replay apps/social-service/src/migrations/206_minesweeper_gap_tail.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/207_lydia_readiness_detail.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/208_canaquiz.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+replay apps/social-service/src/migrations/209_minesweeper_review_marks.sql SET timeout, ADD COLUMN IF NOT EXISTS
