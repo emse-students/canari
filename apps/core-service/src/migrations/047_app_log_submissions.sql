@@ -12,16 +12,20 @@
 -- Idempotent: the deploy ledger replays a file whose predecessor failed mid-run.
 
 CREATE TABLE IF NOT EXISTS app_log_submissions (
-    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id          UUID NOT NULL DEFAULT gen_random_uuid(),
     user_id     VARCHAR(255) NOT NULL,
     app_version VARCHAR(64) NOT NULL,
     platform    VARCHAR(32) NOT NULL,
     size_bytes  INTEGER NOT NULL,
     body        TEXT NOT NULL,
-    received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- The name TypeORM derives for this table, so a database built by `synchronize` and one built by
+    -- this file hold the same constraint (tools/migration-baseline).
+    CONSTRAINT "PK_fe6d762a9aec409e27a23c1da34" PRIMARY KEY (id)
 );
 
--- The daily count per account, and the admin list newest first.
-CREATE INDEX IF NOT EXISTS "IDX_app_log_submissions_user_received" ON app_log_submissions (user_id, received_at DESC);
+-- The daily count per account, and the admin list newest first (the index is ascending: the entity
+-- decorator cannot say DESC, and a backward scan serves the same order).
+CREATE INDEX IF NOT EXISTS "IDX_app_log_submissions_user_received" ON app_log_submissions (user_id, received_at);
 -- The retention sweep deletes by age.
 CREATE INDEX IF NOT EXISTS "IDX_app_log_submissions_received" ON app_log_submissions (received_at);
