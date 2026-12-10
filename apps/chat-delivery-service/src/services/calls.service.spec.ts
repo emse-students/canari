@@ -94,6 +94,9 @@ describe('CallsService', () => {
       set.add(member);
       return Promise.resolve(1);
     }),
+    srem: jest.fn((key: string, member: string) =>
+      Promise.resolve(redisSets.get(key)?.delete(member) ? 1 : 0)
+    ),
     /** The gateway's subscriber count; one per publish unless a test says nobody listens. */
     publish: jest.fn((_channel: string, _message: string) => Promise.resolve(1)),
     get: jest.fn((key: string) => Promise.resolve(redisStore.get(key) ?? null)),
@@ -141,6 +144,7 @@ describe('CallsService', () => {
           queued.push(() => redis.hsetnx(key, field, value)),
           chain
         ),
+        sadd: (key: string, member: string) => (queued.push(() => redis.sadd(key, member)), chain),
         pexpire: (key: string, ms: number) => (queued.push(() => redis.pexpire(key, ms)), chain),
         exec: async () => {
           if (queued.length === 0) {
@@ -2582,6 +2586,51 @@ describe('CallsService', () => {
 
         expect(captured(warn)).toContain('the signal reached nobody');
         redis.publish.mockImplementation(() => Promise.resolve(1));
+        // A device nobody reached is NOT marked told: a replay of the admission tries it again.
+        redis.publish.mockClear();
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+        expect(redis.publish).toHaveBeenCalledTimes(1);
+      });
+
+      it('makes the room findable BEFORE the ring reads the roster, so an add in between is rung', async () => {
+        groupCallsMode = 'mesh';
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
+        pushTokenRepo.find.mockResolvedValue([]);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const seen: boolean[] = [];
+        groupMemberRepo.find.mockImplementation(() => {
+          seen.push(redisStore.has('call:group:group-1:live'));
+          return Promise.resolve(members('caller', 'b', 'd'));
+        });
+
+        await service.ringGroup('caller', 'group-1', roomId, false);
+
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen[0]).toBe(true);
+      });
+
+      it('gives each ledger its expiry in the same transaction as the write', async () => {
+        await ringing();
+        redis.multi.mockClear();
+        redis.pexpire.mockClear();
+
+        await service.onMembersAdmitted('group-1', [{ userId: 'c', deviceId: 'dev-c' }], 'b');
+
+        // Told ledger, rung claim, and the fan-out's own rung record: each set and its TTL land
+        // in one transaction, so a failure between two commands cannot leave a set that never
+        // expires. No expiry is ever issued outside a transaction.
+        expect(redis.multi).toHaveBeenCalledTimes(3);
+        expect(redis.pexpire).toHaveBeenCalledTimes(3);
+      });
+
+      it('does not keep a rung ledger for a 1:1 call, which an admission never rings', async () => {
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b'));
+        pushTokenRepo.find.mockResolvedValue([]);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        await service.ringGroup('caller', 'group-1', roomId, false);
+        await new Promise((r) => setImmediate(r));
+
+        expect(redisSets.has(`call:room:${roomId}:rung`)).toBe(false);
       });
 
       it('rings nobody while calls are closed', async () => {
