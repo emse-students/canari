@@ -9,14 +9,14 @@ import { REPLY_SWIPE_LOCK_PX } from '$lib/utils/messageSwipeReply';
  *
  * - A swipe RIGHT toggles read / unread (the row stays, its weight changes), a swipe LEFT archives
  *   it (the row leaves) - fixed, no setting (owner, 2026-12-08).
- * - In the archive folder a left swipe has nothing to do.
+ * - In the archive folder a left swipe puts the mail back in the inbox (`unarchive`).
  * - The stroke's direction is decided ONCE, under the engines' touch slop
  *   ({@link REPLY_SWIPE_LOCK_PX}, the reply swipe's measured value): a mostly vertical stroke is the
  *   list's scroll and never moves a row.
  */
 
 /** What a completed swipe does. */
-export type MailSwipeAction = 'archive' | 'toggle_read';
+export type MailSwipeAction = 'archive' | 'unarchive' | 'toggle_read';
 
 /** Horizontal travel past which letting go acts. */
 export const MAIL_SWIPE_TRIGGER_PX = 96;
@@ -34,7 +34,7 @@ export interface MailSwipeSides {
 
 /** The actions the rows of a folder offer (`isArchive`: the archive folder is listed). */
 export function mailSwipeSides(isArchive: boolean): MailSwipeSides {
-  return { right: 'toggle_read', left: isArchive ? null : 'archive' };
+  return { right: 'toggle_read', left: isArchive ? 'unarchive' : 'archive' };
 }
 
 /** The phase after a move of (`dx`, `dy`) from the stroke's start. Decided once, then kept. */

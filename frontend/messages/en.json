@@ -7862,6 +7862,7 @@
   "mail_folders_mine": "My folders",
   "mail_folders_open": "Open folders",
   "mail_action_archive": "Archive",
+  "mail_action_unarchive": "Move back to the inbox",
   "mail_action_open": "Open",
   "mail_row_menu_label": "Message menu",
   "mail_action_trash": "Delete",
