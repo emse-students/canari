@@ -24,3 +24,7 @@ touches it. The key of a message-less row is `max(startedAt, admittedAt)`. A row
 `admittedAt` and keeps the seed rule; when the server spoke but `startedAt` is not written yet, the
 seed is the fallback instead of dropping the row a tier. The in-channel search loop moved to
 `channelSearchMatches` so its system-line skip has a real test.
+
+## A rejoin rises again; a downgrade loses the field
+
+`admittedAt` is write-once for a row that stayed a member: a repair re-Welcome keeps it. A Welcome that finds the row NOT `active` (removed or kicked, i.e. `deletedRemotely`, or still pending) is a new admission and takes the new server time, so a rejoined group rises again. The test is durable lifecycle state, never a clock; a Welcome with no server time never erases the value a row holds. An older app version does not name `admitted_at` in its `INSERT OR REPLACE`, so a downgrade writes NULL there: the field is absent and the row falls back to `startedAt`/the seed until the next Welcome, which is acceptable (no migration step reads it).

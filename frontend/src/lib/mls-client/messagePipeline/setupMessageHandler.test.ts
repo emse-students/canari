@@ -1465,6 +1465,52 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       expect(deps.conversations.get(joined)?.lastMessageAt).toBe(seeded);
     });
 
+    // `admittedAt` is the durable fact the sidebar keys a message-less row on: written by the first
+    // Welcome, kept by a repair re-Welcome of a member, taken anew by a rejoin after a removal.
+    it('admittedAt: the first Welcome writes it, a re-Welcome of an active row keeps it, a rejoin takes the new one', async () => {
+      const first = await deliverWelcome(
+        { name: 'Equipe', isGroup: true },
+        { queuedCreatedAt: ADMITTED_AT }
+      );
+      expect(first.deps.conversations.get(joined)?.admittedAt).toBe(ADMITTED_AT);
+
+      const OLD = ADMITTED_AT - 3_600_000;
+      const kept = await deliverWelcome(
+        { name: 'Equipe', isGroup: true },
+        { queuedCreatedAt: ADMITTED_AT },
+        {
+          conversations: createTestConversations([
+            [joined, emptyConversation(joined, { lifecycle: 'active', admittedAt: OLD })],
+          ]),
+        }
+      );
+      expect(kept.deps.conversations.get(joined)?.admittedAt).toBe(OLD);
+
+      const rejoined = await deliverWelcome(
+        { name: 'Equipe', isGroup: true },
+        { queuedCreatedAt: ADMITTED_AT },
+        {
+          conversations: createTestConversations([
+            [joined, emptyConversation(joined, { lifecycle: 'removed', admittedAt: OLD })],
+          ]),
+        }
+      );
+      expect(rejoined.deps.conversations.get(joined)?.admittedAt).toBe(ADMITTED_AT);
+      expect(rejoined.deps.conversations.get(joined)?.lifecycle).toBe('active');
+    });
+
+    it('admittedAt: a Welcome with no server time never erases the one a row holds', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      restores.push(() => warn.mockRestore());
+      const OLD = ADMITTED_AT - 3_600_000;
+      const { deps } = await deliverWelcome({ name: 'Equipe', isGroup: true }, undefined, {
+        conversations: createTestConversations([
+          [joined, emptyConversation(joined, { lifecycle: 'removed', admittedAt: OLD })],
+        ]),
+      });
+      expect(deps.conversations.get(joined)?.admittedAt).toBe(OLD);
+    });
+
     it('a row restored with the persisted 0 of an unseeded row takes the admission', async () => {
       // `toConversationMeta` writes `updatedAt` as the recency, 0 for a row with no message, seed or
       // start, and the load reads it back as `lastMessageAt: 0` - a value that is the ABSENCE of a seed.
