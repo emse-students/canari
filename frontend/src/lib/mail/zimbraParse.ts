@@ -193,7 +193,7 @@ const OWN_FOLDERS = new Set(['5', '6']);
  * in a conversation result (`l` the folder, `d`, else `sf` the sort value); with none that carries a
  * date, or when every one is the account's own (a Sent list), the conversation's own `d`.
  */
-export function receivedDate(c: Json): number {
+function receivedDate(c: Json): number {
   const dates: number[] = [];
   for (const hit of list(c.m)) {
     if (OWN_FOLDERS.has(str(hit.l) ?? '')) continue;
