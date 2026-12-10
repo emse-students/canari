@@ -766,6 +766,7 @@ describe('UsersService.directory campus and post filters', () => {
     const qb: Record<string, jest.Mock> = {};
     for (const m of [
       'select',
+      'addSelect',
       'orderBy',
       'addOrderBy',
       'skip',
@@ -853,6 +854,18 @@ describe('UsersService.directory campus and post filters', () => {
     const { service, orders } = makeService();
     await service.directory({ campus: 'gardanne' });
     expect(orders).toEqual(['orderBy:user.displayName', 'addOrderBy:user.id']);
+  });
+
+  it('sort=name orders by the normalised name, even when the closeness order was asked first', async () => {
+    const { service, orders } = makeService();
+    await service.directory({ campus: 'gardanne', sort: 'name' });
+    expect(orders).toEqual(['orderBy:name_sort', 'addOrderBy:user.id']);
+  });
+
+  it('keeps the plain name order when no sort is asked', async () => {
+    const { service, orders } = makeService();
+    await service.directory({ campus: 'gardanne' });
+    expect(orders[0]).toBe('orderBy:user.displayName');
   });
 });
 
