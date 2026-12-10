@@ -63,6 +63,9 @@ export function showPinnedToast(message: string, type: Toast['type'], action: To
   _toasts = [..._toasts, { id: _nextId++, message, type, action, dismissible: false }];
 }
 
+/** The id of the undo pill on screen, `null` when none: the one the next undo pill replaces. */
+let _undoToastId: number | null = null;
+
 /** How long an "Undo" stays offered: longer than a plain notice, since it asks for a decision. */
 export const UNDO_TOAST_MS = 6000;
 
@@ -73,7 +76,13 @@ export const UNDO_TOAST_MS = 6000;
  * write, so closing the page while the toast is up loses nothing.
  */
 export function showUndoToast(message: string, undo: () => void): void {
+  const previous = _undoToastId;
   showToast(message, 'info', UNDO_TOAST_MS, { label: m.common_undo_label(), run: undo });
+  _undoToastId = _toasts[_toasts.length - 1]?.id ?? null;
+  // Only the LATEST action is undoable (owner, 2026-12-10, Gmail's convention): the new pill takes the
+  // place of the one before it, which is dismissed. The reverse never happens: a plain notice is a
+  // separate toast and never closes an undo pill.
+  if (previous !== null) dismissToast(previous);
 }
 
 /** Immediately remove a toast by its id. */

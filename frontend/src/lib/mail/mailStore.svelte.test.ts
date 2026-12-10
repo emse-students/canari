@@ -501,6 +501,107 @@ describe('MailStore - the copy kept on the device (decision 14)', () => {
     expect(mailOutboxKeys('u')).toEqual([]);
   });
 
+  /** A device killed offline on the inbox: the rows come from the sealed copy, nothing is sent. */
+  async function offlineInbox() {
+    const first = setup();
+    const online = withLocal(first);
+    await first.session.signIn(ADDRESS, 'pw', true);
+    await online.store.ensureFolders();
+    await online.store.openFolder('2');
+    await vi.waitFor(() => expect(mailLocalCopyKeys('u').length).toBeGreaterThanOrEqual(3));
+    const second = setup();
+    const offline = withLocal(second);
+    expect(await offline.store.showDeviceCopy(ADDRESS)).toBe(true);
+    await offline.store.ensureFolders();
+    await offline.store.openFolder('2');
+    return { ...offline, base: second };
+  }
+
+  it('an OFFLINE move is undone by cancelling its owed entry: nothing is ever sent, the row is back', async () => {
+    const { store, base } = await offlineInbox();
+    const result = await store.actSlotted('move', ['c1'], '3');
+    expect(result.outcome).toBe('queued');
+    expect(result.slot).not.toBeNull();
+    expect(store.conversations.map((c) => c.id)).toEqual(['c2']);
+    expect(mailOutboxKeys('u')).toHaveLength(1);
+
+    const outcome = await store.undoQueuedMove({
+      slot: result.slot!,
+      ids: ['c1'],
+      origin: '2',
+      destinationRole: 'trash',
+      moved: null,
+    });
+    expect(outcome).toBe('applied');
+    expect(mailOutboxKeys('u')).toEqual([]);
+    expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2']);
+    expect(base.zimbra.soapNames).toEqual([]);
+  });
+
+  it('an offline move already REPLAYED is undone by a move back to the folder it was listed in', async () => {
+    const { store, outbox, base } = await offlineInbox();
+    const result = await store.actSlotted('move', ['c1'], '3');
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await outbox.drain();
+    expect(mailOutboxKeys('u')).toEqual([]);
+    const sent = () => base.zimbra.requests.filter((r) => r.soap?.name === 'ConvActionRequest');
+    expect(sent()).toHaveLength(1);
+
+    await store.undoQueuedMove({
+      slot: result.slot!,
+      ids: ['c1'],
+      origin: '2',
+      destinationRole: 'trash',
+      moved: null,
+    });
+    expect(sent().map((r) => r.soap!.element.action)).toEqual([
+      expect.objectContaining({ op: 'move', id: 'c1', l: '3' }),
+      expect.objectContaining({ op: 'move', id: 'c1', l: '2' }),
+    ]);
+  });
+
+  it('a move queued ONLINE (a transport failure) hands back its slot, and its undo cancels it', async () => {
+    const { session, store, outbox, zimbra } = (() => {
+      const base = setup();
+      return { ...base, ...withLocal(base) };
+    })();
+    await session.signIn(ADDRESS, 'pw', true);
+    await store.ensureFolders();
+    await store.openFolder('2');
+    vi.spyOn(store['api'], 'act').mockRejectedValueOnce(new MailError('transport', 'offline-test'));
+    // The drain that follows the write fails too (the network is still down): the move stays owed.
+    vi.spyOn(outbox, 'drain').mockResolvedValue(undefined);
+    const result = await store.actSlotted('move', ['c1'], '3');
+    expect(result.outcome).toBe('queued');
+    expect(result.slot).not.toBeNull();
+    expect(outbox.owesActions()).toBe(true);
+    const before = zimbra.requests.filter((r) => r.soap?.name === 'ConvActionRequest').length;
+
+    expect(
+      await store.undoQueuedMove({
+        slot: result.slot!,
+        ids: ['c1'],
+        origin: '2',
+        destinationRole: 'trash',
+        moved: [{ id: 'm1', folderId: '2' }],
+      })
+    ).toBe('applied');
+    expect(outbox.owesActions()).toBe(false);
+    expect(zimbra.requests.filter((r) => r.soap?.name === 'ConvActionRequest')).toHaveLength(
+      before
+    );
+    expect(store.conversations.map((c) => c.id)).toContain('c1');
+  });
+
+  it('an action the server answered has no slot: its undo is the ordinary move back', async () => {
+    const base = setup();
+    const { store } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.ensureFolders();
+    await store.openFolder('2');
+    expect((await store.actSlotted('move', ['c1'], '3')).slot).toBeNull();
+  });
+
   it('while an action is owed, a newer one goes BEHIND it: the older never lands last', async () => {
     const base = setup();
     const { store, outbox } = withLocal(base);

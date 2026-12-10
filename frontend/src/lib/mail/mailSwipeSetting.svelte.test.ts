@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_MAIL_SWIPE_SETTING } from './mailGestures';
-import { mailSwipeSetting, setMailSwipeChoice } from './mailSwipeSetting.svelte';
+import {
+  forgetMailSwipeSetting,
+  mailSwipeSetting,
+  onMailSwipeStorageEvent,
+  setMailSwipeChoice,
+} from './mailSwipeSetting.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /** A minimal Storage over a map, so each test has its own device. */
@@ -45,5 +50,34 @@ describe('the per-device swipe setting', () => {
       left: 'archive',
       right: 'toggle_flag',
     });
+  });
+});
+
+describe('the in-memory copy follows erasure and other tabs', () => {
+  it('forgets an erased account: the next read goes to the storage and finds the default', () => {
+    const store = device();
+    setMailSwipeChoice('u-erased', 'left', 'none', store);
+    store.removeItem(ACCOUNT_KEY.mailSwipe('u-erased'));
+    expect(mailSwipeSetting('u-erased', store).left).toBe('none');
+    forgetMailSwipeSetting('u-erased');
+    expect(mailSwipeSetting('u-erased', store)).toEqual(DEFAULT_MAIL_SWIPE_SETTING);
+  });
+
+  it('re-reads on a storage event of its key, ignores other keys, and clears on a null key', () => {
+    const store = device();
+    setMailSwipeChoice('u-tab', 'left', 'none', store);
+    expect(mailSwipeSetting('u-tab', store).left).toBe('none');
+    store.setItem(
+      ACCOUNT_KEY.mailSwipe('u-tab'),
+      JSON.stringify({ left: 'trash', right: 'toggle_flag' })
+    );
+    onMailSwipeStorageEvent({ key: 'unrelated' }, store);
+    expect(mailSwipeSetting('u-tab', store).left).toBe('none');
+    onMailSwipeStorageEvent({ key: ACCOUNT_KEY.mailSwipe('u-tab') }, store);
+    expect(mailSwipeSetting('u-tab', store)).toEqual({ left: 'trash', right: 'toggle_flag' });
+    store.removeItem(ACCOUNT_KEY.mailSwipe('u-tab'));
+    expect(mailSwipeSetting('u-tab', store).left).toBe('trash');
+    onMailSwipeStorageEvent({ key: null }, store);
+    expect(mailSwipeSetting('u-tab', store)).toEqual(DEFAULT_MAIL_SWIPE_SETTING);
   });
 });

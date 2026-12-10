@@ -61,3 +61,36 @@ export function setMailSwipeChoice(
     Log.w('MAIL-UI', `ERROR: the swipe setting could not be saved (${String(err)})`);
   }
 }
+
+/**
+ * Drops the in-memory setting of `userId` (the account was erased): the next read goes to the storage,
+ * which no longer holds it, so the DEFAULT swipe applies again.
+ */
+export function forgetMailSwipeSetting(userId: string): void {
+  Log.d('MAIL-UI', 'the in-memory swipe setting is forgotten');
+  values.delete(userId);
+}
+
+/**
+ * Another tab wrote (or cleared) the storage: this document's copy is re-read, so a list open here
+ * follows a change made in the settings of another tab. `key === null` is `localStorage.clear()`.
+ */
+export function onMailSwipeStorageEvent(
+  event: Pick<StorageEvent, 'key'>,
+  store: Storage = localStorage
+): void {
+  const prefix = ACCOUNT_KEY.mailSwipe('');
+  if (event.key === null) {
+    Log.d('MAIL-UI', 'the storage was cleared - the swipe settings are forgotten');
+    values.clear();
+    return;
+  }
+  if (!event.key.startsWith(prefix)) return;
+  const userId = event.key.slice(prefix.length);
+  Log.d('MAIL-UI', 'the swipe setting changed in another tab - it is read again');
+  values.set(userId, readStored(userId, store));
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => onMailSwipeStorageEvent(event));
+}

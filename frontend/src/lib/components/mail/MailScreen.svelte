@@ -68,7 +68,12 @@
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { mailSwipeSetting } from '$lib/mail/mailSwipeSetting.svelte';
   import { isToggleOp, toggleUndoSteps, type ToggleOp } from '$lib/mail/mailToggleUndo';
-  import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
+  import {
+    canEmpty,
+    isArchiveFolder,
+    type ActResult,
+    type QueuedMoveUndo,
+  } from '$lib/mail/mailStore.svelte';
   import { emptyConfirmText } from '$lib/mail/mailEmpty';
   import { wholeConfirmText } from '$lib/mail/mailWholeConfirm';
   import { goesInBatches } from '$lib/mail/mailWholeSelection';
@@ -547,12 +552,11 @@
     const toggle = opts.toggleUndo && isToggleOp(action) ? action : null;
     const before = toggle ? await store.messageStates(ids) : null;
     try {
-      const outcome =
+      const result =
         action === 'archive'
-          ? await store.archive(ids)
-          : await store.act(action as MailActionOp, ids, spamDestination(action));
-      if (outcome === 'queued') showToast(m.mail_action_queued(), 'info');
-      else offerUndo(action, listedFolderId, undefined, moved);
+          ? await store.archiveSlotted(ids)
+          : await store.actSlotted(action as MailActionOp, ids, spamDestination(action));
+      settleMove(action, result, { listedFolderId, moved, ids });
       if (toggle) offerToggleUndo(toggle, ids, before);
       if (conversationId && ids.includes(conversationId) && LEAVES.has(action)) onNavigate(null);
     } catch (err) {
@@ -664,6 +668,56 @@
     showUndoToast(text(), () => void undo(moved));
   }
 
+  /**
+   * After a move, ONE notice: the undo pill, whether the server answered it or it is only OWED
+   * (offline, or queued after a transport failure). A "queued" notice is never shown first and
+   * replaced: the pill says "moved" and cancelling it cancels the owed entry (`undoQueuedMove`).
+   * Only a move that cannot be undone at all (an owed one from the "Suivis" view, with no origin
+   * known) says it is queued.
+   */
+  function settleMove(
+    action: MailUiAction,
+    result: ActResult,
+    ctx: { listedFolderId: string | null; moved: MovedMessage[] | null; ids: string[] },
+    moveToFolder?: string
+  ) {
+    if (result.outcome === 'applied' || result.slot === null) {
+      offerUndo(action, ctx.listedFolderId, moveToFolder, ctx.moved);
+      return;
+    }
+    const plan = undoPlan(action, ctx.listedFolderId, folders, moveToFolder);
+    const text = UNDO_TEXT[action];
+    const known = ctx.listedFolderId !== null || (ctx.moved?.length ?? 0) > 0;
+    if (!plan || !text || !known) {
+      Log.d('MAIL-UI', `${action} is owed and cannot be undone - it is said queued`);
+      showToast(m.mail_action_queued(), 'info');
+      return;
+    }
+    const undo: QueuedMoveUndo = {
+      slot: result.slot,
+      ids: ctx.ids,
+      origin: ctx.listedFolderId,
+      destinationRole:
+        flattenFolders(folders).find((f) => f.id === plan.fromFolderId)?.role ?? null,
+      moved: ctx.moved,
+    };
+    Log.d('MAIL-UI', `${action} is owed - its undo pill cancels the owed entry`);
+    showUndoToast(text(), () => void undoQueued(undo));
+  }
+
+  /** "Annuler" after a move that was only owed, said when it fails. */
+  async function undoQueued(undo: QueuedMoveUndo) {
+    Log.d('MAIL-UI', `undo an owed move of ${undo.ids.length} conversations`);
+    try {
+      if ((await store.undoQueuedMove(undo)) === 'queued')
+        showToast(m.mail_action_queued(), 'info');
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `the owed move's undo failed (${kind})`);
+      showToast(mailErrorText(kind));
+    }
+  }
+
   /** What the pill after a swipe's toggle says. */
   const TOGGLE_UNDO_TEXT: Record<ToggleOp, () => string> = {
     read: m.mail_undo_read,
@@ -744,9 +798,8 @@
     const listedFolderId = store.currentFolderId;
     const moved = await messagesBefore('move', ids, listedFolderId, folderId);
     try {
-      if ((await store.act('move', ids, folderId)) === 'queued') {
-        showToast(m.mail_action_queued(), 'info');
-      } else offerUndo('move', listedFolderId, folderId, moved);
+      const result = await store.actSlotted('move', ids, folderId);
+      settleMove('move', result, { listedFolderId, moved, ids }, folderId);
       if (conversationId && ids.includes(conversationId)) onNavigate(null);
     } catch (err) {
       const kind = classifyMailFailure(err).kind;
