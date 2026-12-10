@@ -73,6 +73,9 @@ while IFS= read -r held; do
   printf '%s %s\n' "$held" "$(sha256sum "$held" | cut -d' ' -f1)" >>"$MIGRATION_APPROVALS_FILE"
 done < <(grep -lE "$MIGRATION_HOLD_MARKER_PATTERN" apps/*/src/migrations/*.sql 2>/dev/null)
 
+# The caller's backup hook for an approved held file: a throwaway database has nothing to dump.
+migration_backup() { printf 'probe: no backup of the throwaway database before %s\n' "$1"; }
+
 printf '\nFIRST DEPLOY: an empty database is built by the baselines, then the newer files\n'
 ENVIRONMENT=dev apply_migrations </dev/null >"$OUT1" 2>&1
 status=$?
