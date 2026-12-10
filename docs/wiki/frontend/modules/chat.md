@@ -9602,3 +9602,15 @@ While words are typed in the Discussions field, a "Personnes" section under the 
 Review fix, 2026-12-10: a Welcome-admitted group keys on `max(startedAt, admittedAt)`, `admittedAt`
 being persisted once by the Welcome path (`admitted_at`) and never moved by the group sweep, so the
 sweep writing an old `startedAt` cannot sink it ([decision](../../decisions/2026-12-10/a-new-group-sits-at-the-top.md)).
+
+### In-thread search never returns a system line (2026-12-10)
+
+A system row ("X a ajouté un appareil", "X a ajouté Y", "X a retiré Y", an invitation card) is never a
+search hit (owner, 2026-12-10). ONE predicate decides it, `isSearchHit` in
+`frontend/src/lib/utils/chat/threadSearch.ts`, built on `isSystemRow` (the system sender or the
+`isSystem` flag, never the wording), and EVERY in-thread path calls it: a group's stored history
+(`MainChatPage.searchConversation`), a channel's server history (`channelSearchMatches`), and the
+loaded-window fallback (`ChatArea.inMemoryMatches`). The Discussions list search reaches the same
+rule through `LocalMessageIndex.indexableText`. #4723 fixed channels and the list only: the group path
+filtered stored rows on `isDeleted` alone, so a membership line counted ("ajouté" 1/2, "retiré" 1/1,
+read on 1.10.1-alpha.2). Held by `threadSearch.test.ts`.

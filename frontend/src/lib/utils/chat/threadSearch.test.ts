@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelSearchMatches } from './channelSearchMatches';
+import { channelSearchMatches, isSearchHit } from './threadSearch';
 import type { ChatMessage } from '$lib/types';
 
 function row(id: string, content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
@@ -26,5 +26,25 @@ describe('channelSearchMatches', () => {
       throw new Error('not an envelope');
     };
     expect(channelSearchMatches([row('1', 'plain jolan')], 'jolan', boom)).toHaveLength(1);
+  });
+});
+
+describe('isSearchHit - a group conversation (stored rows, not channel pages)', () => {
+  // A stored row has no `isSystem` flag: the system SENDER is the durable form of a notice.
+  const preview = (c: string) => c;
+  const stored = [
+    { id: 'm1', senderId: 'system', content: 'Jolan a ajouté Léa' },
+    { id: 'm2', senderId: 'system', content: 'Jolan a retiré Léa' },
+    { id: 'm3', senderId: 'jolan', content: 'je l’ai ajouté au drive' },
+    { id: 'm4', senderId: 'jolan', content: 'ajouté puis supprimé', isDeleted: true },
+  ];
+
+  it('only the real message matches a word the membership lines also hold', () => {
+    const hits = stored.filter((m) => isSearchHit(m, 'ajoute', preview)).map((m) => m.id);
+    expect(hits).toEqual(['m3']);
+  });
+
+  it('a removal line is not a hit either', () => {
+    expect(stored.filter((m) => isSearchHit(m, 'retire', preview))).toEqual([]);
   });
 });
