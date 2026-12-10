@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { callKeyId } from './callFrameAad';
 import {
   CALL_GROUP_MEDIA_EXPORT_LABEL,
   CALL_MEDIA_EXPORT_LABEL,
   deriveCallKeys,
   deriveGroupCallKeys,
+  deriveGroupCallKeysAt,
+  deriveSenderKeyAt,
   deriveSenderKey,
   directionContext,
   keyFingerprint,
@@ -185,5 +188,87 @@ describe('keyFingerprint', () => {
     const other = Uint8Array.from(key);
     other[31] ^= 1;
     expect(await keyFingerprint(other)).not.toBe(await keyFingerprint(key));
+  });
+});
+
+/** An exporter whose secret depends on the epoch the group is at, as the real one does. */
+function epochExporter(epochRef: { epoch: number }): ExportSecret {
+  return (groupId, label, context, len) =>
+    exporter(`${groupId}@${epochRef.epoch}`, label, context, len);
+}
+
+describe('the call key follows the epoch', () => {
+  it('callKeyId is the low 16 bits of the epoch', () => {
+    expect(callKeyId(7)).toBe(7);
+    expect(callKeyId(0x10007)).toBe(7);
+    expect(callKeyId(0xffff)).toBe(0xffff);
+  });
+
+  it('a member admitted at E+1 derives the same key as the others at E+1, and not the epoch-E one', async () => {
+    const group = { epoch: 7 };
+    const at7 = await deriveGroupCallKeysAt(
+      epochExporter(group),
+      () => group.epoch,
+      'g',
+      'c',
+      'alice',
+      ['bob']
+    );
+    group.epoch = 8;
+    const alice = await deriveGroupCallKeysAt(
+      epochExporter(group),
+      () => group.epoch,
+      'g',
+      'c',
+      'alice',
+      ['bob', 'dave']
+    );
+    // Dave joins by Welcome at epoch 8: his first derivation is at 8.
+    const dave = await deriveGroupCallKeysAt(
+      epochExporter(group),
+      () => group.epoch,
+      'g',
+      'c',
+      'dave',
+      ['alice', 'bob']
+    );
+    expect(dave.epoch).toBe(8);
+    expect(dave.keyId).toBe(8);
+    expect(dave.receive.get('alice')).toEqual(alice.send);
+    expect(dave.send).toEqual(alice.receive.get('dave'));
+    expect(at7.keyId).toBe(7);
+    expect(at7.send).not.toEqual(alice.send);
+  });
+
+  it('re-derives when a commit lands during the exports, and returns keys of ONE epoch', async () => {
+    const group = { epoch: 7 };
+    const inner = epochExporter(group);
+    let first = true;
+    const racing: ExportSecret = async (g, l, c, n) => {
+      const out = await inner(g, l, c, n);
+      if (first) {
+        first = false;
+        group.epoch = 8; // the commit lands after the first export
+      }
+      return out;
+    };
+    const keys = await deriveGroupCallKeysAt(racing, () => group.epoch, 'g', 'c', 'alice', ['bob']);
+    expect(keys.epoch).toBe(8);
+    const clean = await deriveGroupCallKeysAt(inner, () => group.epoch, 'g', 'c', 'alice', ['bob']);
+    expect(keys.send).toEqual(clean.send);
+    expect(keys.receive.get('bob')).toEqual(clean.receive.get('bob'));
+  });
+
+  it('deriveSenderKeyAt reports the epoch it exported at', async () => {
+    const group = { epoch: 12 };
+    const { key, epoch } = await deriveSenderKeyAt(
+      epochExporter(group),
+      () => group.epoch,
+      'g',
+      'c',
+      'bob'
+    );
+    expect(epoch).toBe(12);
+    expect(key).toHaveLength(32);
   });
 });

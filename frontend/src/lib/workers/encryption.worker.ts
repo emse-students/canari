@@ -3,9 +3,12 @@
 import { isValidOpusPacket } from '../utils/opusPacket';
 import { clearHeaderBytes, framesAsVp8 } from '../utils/callVideoFrame';
 import {
+  CALL_KEY_ID_MAX,
   callMediaKind,
   DECRYPT_MISMATCH_FAILURES,
   frameAad,
+  readKeyId,
+  writeKeyId,
   type CallTransformOptions,
 } from '../utils/callFrameAad';
 import type { CallMediaKind } from '../utils/callE2eReport';
@@ -30,9 +33,32 @@ interface TransformEventLike {
 let sendKey: CryptoKey | null = null;
 /** SHA-256 of the raw send key: a receive key equal to it is refused, without keeping the bytes. */
 let sendDigest: string | null = null;
-const receiveKeys = new Map<string, CryptoKey>();
-/** SHA-256 of each raw receive key, by peer: two peers posted one key are refused (`installKeys`). */
-const receiveDigests = new Map<string, string>();
+/**
+ * The key id the send key is sealed under in every frame (`utils/callKeys.ts`, `callKeyId`), or
+ * `null` in a 1:1 call, whose frames carry none. A group call always has one.
+ */
+let sendKeyId: number | null = null;
+
+/** One key of one sender: the id its frames name it by (`null` = a 1:1 call), the key, its digest. */
+interface Generation {
+  id: number | null;
+  key: CryptoKey;
+  digest: string;
+}
+/**
+ * What this worker opens ONE sender's frames with. A group call rolls its keys when the group's MLS
+ * epoch moves (`rollKeys`), so a sender is held under at most TWO generations: the `current` one,
+ * and the `previous` one until the first frame of the current one opens (`retirePrevious`). A frame
+ * names its generation in its IV (`readKeyId`), so no key is ever tried to find the right one.
+ * `retiredId` remembers only the id of the generation dropped, so a straggler of it is told from a
+ * frame of a key this worker never held.
+ */
+interface PeerKeys {
+  current: Generation;
+  previous: Generation | null;
+  retiredId: number | null;
+}
+const receiveKeys = new Map<string, PeerKeys>();
 /** The receive-key slot of a 1:1 call, whose receiver transforms name no peer. */
 const DIRECT_PEER = '';
 
@@ -75,6 +101,10 @@ interface PeerCounts {
   decrypted: number;
   failed: number;
   droppedNoKey: number;
+  /** Frames naming a key id this worker holds no key for: refused, never tried (`decryptFrame`). */
+  unknownKeyId: number;
+  /** Stragglers of a key retired once the sender's new key opened (`retirePrevious`): refused. */
+  lateRetired: number;
 }
 /**
  * The receiver outcomes PER PARTICIPANT, keyed by the transform's `peer` (`''` is the 1:1 slot).
@@ -86,7 +116,13 @@ const byPeer: Record<string, PeerCounts> = {};
 
 /** The counts of `peer`, created on its first frame. */
 function countsOf(peer: string): PeerCounts {
-  byPeer[peer] ??= { decrypted: 0, failed: 0, droppedNoKey: 0 };
+  byPeer[peer] ??= {
+    decrypted: 0,
+    failed: 0,
+    droppedNoKey: 0,
+    unknownKeyId: 0,
+    lateRetired: 0,
+  };
   return byPeer[peer];
 }
 /** Plaintext audio payloads that are NOT Opus packets, per side (see `checkOpus`). */
@@ -148,6 +184,8 @@ interface WorkerCommand {
   receive?: ArrayBuffer | PostedPeerKey[];
   peer?: string;
   key?: ArrayBuffer;
+  /** The key id of a group call's keys (`callKeyId`): in every group key command, absent in 1:1. */
+  keyId?: number;
 }
 
 /**
@@ -156,6 +194,8 @@ interface WorkerCommand {
  * `addReceiveKey` posted after a `setGroupKeys` could finish first and be wiped by its `clear()`,
  * a `dropReceiveKey` could run inside an add's import and the dropped key come back. One promise
  * chain applies them in the order the page posted them - the order is the proof, not a timing.
+ * The same order is what makes a rollover deterministic: the page posts `rollGroupKeys` after it
+ * processed the commit, and every frame this worker seals after that command carries the new id.
  */
 let commandQueue: Promise<void> = Promise.resolve();
 
@@ -175,17 +215,31 @@ async function handleCommand(data: WorkerCommand): Promise<void> {
         self.postMessage(workerReport(data.tag ?? ''));
         return;
       case 'setKeys':
-        // A 1:1 call: one send key, one receive key for the other end.
-        await installKeys(data.send, [
-          { peer: DIRECT_PEER, key: data.receive as ArrayBuffer | undefined },
-        ]);
+        // A 1:1 call: one send key, one receive key for the other end, no key id in any frame.
+        await installKeys(
+          data.send,
+          [{ peer: DIRECT_PEER, key: data.receive as ArrayBuffer | undefined }],
+          null
+        );
         return;
       case 'setGroupKeys':
         // A group call: one send key, one receive key per other participant (possibly none yet).
-        await installKeys(data.send, Array.isArray(data.receive) ? data.receive : []);
+        await installKeys(
+          data.send,
+          Array.isArray(data.receive) ? data.receive : [],
+          groupKeyId(data)
+        );
+        return;
+      case 'rollGroupKeys':
+        // The group's epoch moved: a new generation of every key, under a new key id.
+        await rollKeys(
+          data.send,
+          Array.isArray(data.receive) ? data.receive : [],
+          groupKeyId(data)
+        );
         return;
       case 'addReceiveKey':
-        await addReceiveKey(data.peer, data.key);
+        await addReceiveKey(data.peer, data.key, groupKeyId(data));
         return;
       case 'dropReceiveKey': {
         if (typeof data.peer !== 'string' || data.peer === DIRECT_PEER) {
@@ -198,7 +252,6 @@ async function handleCommand(data: WorkerCommand): Promise<void> {
         }
         const peer = normalizePeer(data.peer);
         receiveKeys.delete(peer);
-        receiveDigests.delete(peer);
         self.postMessage({ type: 'peerKeyDropped', peer });
         return;
       }
@@ -206,6 +259,14 @@ async function handleCommand(data: WorkerCommand): Promise<void> {
   } catch (e) {
     self.postMessage({ type: 'keyError', peer: data?.peer, detail: String(e) });
   }
+}
+
+/** The key id a group key command carries: a 16-bit integer, or `null` for a command without one. */
+function groupKeyId(data: WorkerCommand): number | null {
+  const id = data.keyId;
+  return typeof id === 'number' && Number.isInteger(id) && id >= 0 && id <= CALL_KEY_ID_MAX
+    ? id
+    : null;
 }
 
 /** SHA-256 of raw key bytes, in hex: how two keys are compared without keeping either. */
@@ -220,23 +281,30 @@ function lengthProblem(what: string, raw: ArrayBuffer | undefined): string | nul
   return null;
 }
 
+/** A whole set of keys, checked and imported but not yet applied (`prepareKeySet`). */
+interface PreparedKeys {
+  send: Generation;
+  receive: Map<string, Generation>;
+}
+
 /**
- * Replaces EVERY key at once - the send key and the whole receive map - then posts `keyReady`. All
- * or nothing: a frame never meets one call's send key and another's receive key, and a refused set
- * leaves the previous one in place. A receive key EQUAL to the send key is refused: it would put two
- * senders back in one nonce space and let a reflected frame open - only a broken derivation makes it.
+ * Checks and imports a whole key set under `keyId`, applying NOTHING: the set, or a `keyError` and
+ * `null`. A receive key EQUAL to the send key is refused (it would put two senders back in one nonce
+ * space and let a reflected frame open - only a broken derivation makes it), and so are two
+ * participants given one key.
  */
-async function installKeys(
+async function prepareKeySet(
   send: ArrayBuffer | undefined,
-  receive: Array<{ peer: string; key: ArrayBuffer | undefined }>
-): Promise<void> {
+  receive: Array<{ peer: string; key: ArrayBuffer | undefined }>,
+  keyId: number | null
+): Promise<PreparedKeys | null> {
   const problem =
     lengthProblem('send', send) ??
     receive.map((r) => lengthProblem('receive', r.key)).find((p) => p !== null) ??
     null;
   if (problem) {
     self.postMessage({ type: 'keyError', detail: problem });
-    return;
+    return null;
   }
   const digest = await digestOf(send!);
   const digests = new Map<string, string>();
@@ -245,12 +313,12 @@ async function installKeys(
     const d = await digestOf(r.key!);
     if (d === digest) {
       self.postMessage({ type: 'keyError', detail: 'the send and receive keys are equal' });
-      return;
+      return null;
     }
     // Two senders under one key share one nonce space, and either could pass for the other.
     if (seen.has(d)) {
       self.postMessage({ type: 'keyError', detail: 'two participants were given one receive key' });
-      return;
+      return null;
     }
     seen.add(d);
     digests.set(normalizePeer(r.peer), d);
@@ -258,29 +326,110 @@ async function installKeys(
   const importedSend = await crypto.subtle.importKey('raw', send!, { name: 'AES-GCM' }, false, [
     'encrypt',
   ]);
-  const imported = new Map<string, CryptoKey>();
+  const imported = new Map<string, Generation>();
   for (const r of receive) {
-    imported.set(
-      normalizePeer(r.peer),
-      await crypto.subtle.importKey('raw', r.key!, { name: 'AES-GCM' }, false, ['decrypt'])
-    );
+    const peer = normalizePeer(r.peer);
+    imported.set(peer, {
+      id: keyId,
+      key: await crypto.subtle.importKey('raw', r.key!, { name: 'AES-GCM' }, false, ['decrypt']),
+      digest: digests.get(peer)!,
+    });
   }
-  sendKey = importedSend;
-  sendDigest = digest;
+  return { send: { id: keyId, key: importedSend, digest }, receive: imported };
+}
+
+/**
+ * Replaces EVERY key at once - the send key and the whole receive map - then posts `keyReady`. All
+ * or nothing: a frame never meets one call's send key and another's receive key, and a refused set
+ * leaves the previous one in place. `keyId` is the group call's key id; `null` is a 1:1 call, whose
+ * frames carry none. A group call's keys without a valid one are refused: a frame sealed without an
+ * id could not be told from one of another generation.
+ */
+async function installKeys(
+  send: ArrayBuffer | undefined,
+  receive: Array<{ peer: string; key: ArrayBuffer | undefined }>,
+  keyId: number | null
+): Promise<void> {
+  const isGroup = !(receive.length === 1 && receive[0].peer === DIRECT_PEER);
+  if (isGroup && keyId === null) {
+    self.postMessage({ type: 'keyError', detail: 'group call keys without a valid key id' });
+    return;
+  }
+  const set = await prepareKeySet(send, receive, keyId);
+  if (!set) return;
+  sendKey = set.send.key;
+  sendDigest = set.send.digest;
+  sendKeyId = keyId;
   receiveKeys.clear();
-  receiveDigests.clear();
-  for (const [peer, k] of imported) receiveKeys.set(peer, k);
-  for (const [peer, d] of digests) receiveDigests.set(peer, d);
+  for (const [peer, gen] of set.receive) {
+    receiveKeys.set(peer, { current: gen, previous: null, retiredId: null });
+  }
   self.postMessage({ type: 'keyReady', peers: receiveKeys.size });
+}
+
+/**
+ * THE KEY ROLLOVER (a group call, the group's MLS epoch moved): installs a new generation of EVERY
+ * key under a new key id, in one step. After it this worker SEALS under the new key only - the old
+ * send key is gone, so a member removed by the commit is not given another frame it could open - and
+ * it OPENS each sender it still holds under the new key AND, until that sender's first frame under
+ * the new key opens (`retirePrevious`), under the key it held before. A sender absent from the new
+ * set (a member the commit removed) loses its keys at once. Refused, with the previous set left in
+ * place, for a call that was never keyed as a group call, a missing id, or the id already current
+ * (the epoch moved by a multiple of 65 536: it could not be told from the key it replaces).
+ */
+async function rollKeys(
+  send: ArrayBuffer | undefined,
+  receive: Array<{ peer: string; key: ArrayBuffer | undefined }>,
+  keyId: number | null
+): Promise<void> {
+  if (sendKeyId === null || !sendKey) {
+    self.postMessage({ type: 'keyError', detail: 'a rollover of a call that holds no group keys' });
+    return;
+  }
+  if (keyId === null) {
+    self.postMessage({ type: 'keyError', detail: 'a rollover without a valid key id' });
+    return;
+  }
+  if (keyId === sendKeyId) {
+    self.postMessage({
+      type: 'keyError',
+      detail: `a rollover to the key id already current (${keyId})`,
+    });
+    return;
+  }
+  const set = await prepareKeySet(send, receive, keyId);
+  if (!set) return;
+  const next = new Map<string, PeerKeys>();
+  for (const [peer, gen] of set.receive) {
+    const held = receiveKeys.get(peer);
+    next.set(peer, {
+      current: gen,
+      previous: held?.current ?? null,
+      retiredId: held?.previous?.id ?? held?.retiredId ?? null,
+    });
+  }
+  const droppedPeers = [...receiveKeys.keys()].filter((p) => !next.has(p));
+  sendKey = set.send.key;
+  sendDigest = set.send.digest;
+  sendKeyId = keyId;
+  receiveKeys.clear();
+  for (const [peer, keys] of next) receiveKeys.set(peer, keys);
+  self.postMessage({ type: 'keysRolled', keyId, peers: receiveKeys.size, dropped: droppedPeers });
 }
 
 /**
  * Adds (or replaces) ONE participant's receive key in a group call - a participant who arrived after
  * the call was keyed - and posts `peerKeyReady` naming it, which the page awaits before it creates
- * that participant's peer connection. Refused without a send key (the call was never keyed) and for
- * a key equal to the send key or to another participant's. Ids are lowercased ({@link normalizePeer}).
+ * that participant's peer connection. Refused without a send key (the call was never keyed), for a
+ * key id other than the send key's (the page derived it for a generation a rollover has since
+ * replaced: it derives again), and for a key equal to the send key or to another participant's. Ids
+ * are lowercased ({@link normalizePeer}).
  */
-async function addReceiveKey(posted: string | undefined, raw: ArrayBuffer | undefined) {
+async function addReceiveKey(
+  posted: string | undefined,
+  raw: ArrayBuffer | undefined,
+  keyId: number | null
+) {
   if (typeof posted !== 'string' || posted === DIRECT_PEER) {
     self.postMessage({
       type: 'keyError',
@@ -295,13 +444,21 @@ async function addReceiveKey(posted: string | undefined, raw: ArrayBuffer | unde
     self.postMessage({ type: 'keyError', peer, detail: problem ?? 'no send key yet' });
     return;
   }
+  if (keyId === null || keyId !== sendKeyId) {
+    self.postMessage({
+      type: 'keyError',
+      peer,
+      detail: `a receive key of key id ${String(keyId)} while the call holds ${String(sendKeyId)}`,
+    });
+    return;
+  }
   const digest = await digestOf(raw!);
   if (digest === sendDigest) {
     self.postMessage({ type: 'keyError', peer, detail: 'the send and receive keys are equal' });
     return;
   }
-  for (const [other, d] of receiveDigests) {
-    if (other !== peer && d === digest) {
+  for (const [other, keys] of receiveKeys) {
+    if (other !== peer && keys.current.digest === digest) {
       self.postMessage({
         type: 'keyError',
         peer,
@@ -310,11 +467,15 @@ async function addReceiveKey(posted: string | undefined, raw: ArrayBuffer | unde
       return;
     }
   }
-  receiveKeys.set(
-    peer,
-    await crypto.subtle.importKey('raw', raw!, { name: 'AES-GCM' }, false, ['decrypt'])
-  );
-  receiveDigests.set(peer, digest);
+  receiveKeys.set(peer, {
+    current: {
+      id: keyId,
+      key: await crypto.subtle.importKey('raw', raw!, { name: 'AES-GCM' }, false, ['decrypt']),
+      digest,
+    },
+    previous: null,
+    retiredId: null,
+  });
   self.postMessage({ type: 'peerKeyReady', peer });
 }
 
@@ -377,8 +538,8 @@ workerScope.onrtctransform = (event: Event) => {
       if (!mediaKind) return;
       const kindKey = framesKey(epoch, sideKey, mediaKind);
       framesInBy[kindKey] = (framesInBy[kindKey] ?? 0) + 1;
-      const receiveKey = receiveKeys.get(peer);
-      if (!sendKey || (side === 'receiver' && !receiveKey)) {
+      const peerKeys = receiveKeys.get(peer);
+      if (!sendKey || (side === 'receiver' && !peerKeys)) {
         droppedNoKey++;
         if (side === 'receiver') countsOf(peer).droppedNoKey++;
         if (droppedNoKey <= 3 || droppedNoKey % 200 === 0) {
@@ -430,7 +591,7 @@ workerScope.onrtctransform = (event: Event) => {
           }
           // Counted only when it decrypted: a failed frame is `decryptError`, and counting it here
           // too made a wrong-key call log `decryptOk` (measured in Chrome 155, 2026-10-17).
-          const outcome = await decryptFrame(frame, controller, mediaKind, vp8, receiveKey!);
+          const outcome = await decryptFrame(frame, controller, mediaKind, vp8, peerKeys!, peer);
           if (outcome === 'failed') countsOf(peer).failed++;
           if (outcome === 'failed' && !opened && ++failedUnopened === DECRYPT_MISMATCH_FAILURES) {
             self.postMessage({
@@ -738,11 +899,15 @@ async function encryptFrame(
   }
   const header = data.subarray(0, clear);
   const iv = crypto.getRandomValues(new Uint8Array(ivLength));
+  // The key and its id are read TOGETHER, before the first await: a rollover that lands while this
+  // frame is being sealed cannot give it one generation's key and another's id.
+  const key = sendKey!;
+  if (sendKeyId !== null) writeKeyId(iv, sendKeyId);
   // The ring is the AUDIO double-encryption probe's window: 30 video IVs a second would flush it.
   if (mediaKind === 'audio') rememberIv(iv);
   const ciphertext = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: frameAad(mediaKind, header) },
-    sendKey!,
+    key,
     data.subarray(clear)
   );
 
@@ -783,6 +948,35 @@ function noteUnexpectedVideoCodec(
 type DecryptOutcome = 'opened' | 'skipped' | 'failed';
 
 /**
+ * Names the key a frame is sealed under (`readKeyId`) and answers the generation of `keys` it
+ * selects, or why none: `unknown` (an id this worker never held) or `retired` (the id of the
+ * generation dropped once the sender's new key opened). A 1:1 call's keys carry no id: its one key.
+ * NEVER A TRIAL: the id is read off the frame, and a frame whose id selects nothing is refused.
+ */
+function generationFor(keys: PeerKeys, iv: Uint8Array): Generation | 'unknown' | 'retired' {
+  if (keys.current.id === null) return keys.current;
+  const id = readKeyId(iv);
+  if (id === keys.current.id) return keys.current;
+  if (keys.previous && id === keys.previous.id) return keys.previous;
+  return id === keys.retiredId ? 'retired' : 'unknown';
+}
+
+/**
+ * THE EVENT THAT ENDS A ROLLOVER'S OVERLAP: the first frame of `peer` that opened under its CURRENT
+ * key proves that sender has switched, and every later frame of it carries the new id. The previous
+ * key is dropped there, once, and nothing else drops it (no timer). A frame of the old key still
+ * in flight behind that one (the network may reorder) is then refused as `lateRetired` - counted,
+ * never a failure. A no-op for a stale record: a rollover that landed while the frame was opening
+ * already replaced it.
+ */
+function retirePrevious(peer: string, keys: PeerKeys): void {
+  if (!keys.previous || receiveKeys.get(peer) !== keys) return;
+  keys.retiredId = keys.previous.id;
+  keys.previous = null;
+  self.postMessage({ type: 'previousKeyRetired', peer, keyId: keys.current.id });
+}
+
+/**
  * Decrypts one frame with its sender's RECEIVE key (`clear header || IV || ciphertext`, see `encryptFrame`)
  * and forwards it with its header put back.
  */
@@ -791,7 +985,8 @@ async function decryptFrame(
   controller: TransformStreamDefaultController,
   mediaKind: CallMediaKind,
   vp8: boolean,
-  receiveKey: CryptoKey
+  keys: PeerKeys,
+  peer: string
 ): Promise<DecryptOutcome> {
   const data = new Uint8Array(frame.data);
   // An empty video frame was passed through by the sender (`encryptFrame`): passed on the same way.
@@ -826,6 +1021,29 @@ async function decryptFrame(
   const iv = data.slice(clear, clear + ivLength);
   const ciphertext = data.slice(clear + ivLength);
 
+  const generation = generationFor(keys, iv);
+  if (typeof generation === 'string') {
+    const counts = countsOf(peer);
+    if (generation === 'retired') {
+      counts.lateRetired++;
+      return 'skipped';
+    }
+    counts.unknownKeyId++;
+    if (counts.unknownKeyId <= 3 || counts.unknownKeyId % 200 === 0) {
+      // WHICH ids, never a key: the page's log can say "this member's frames name an epoch we
+      // have not reached" (a commit still on its way here) from "an old build" (a random id).
+      self.postMessage({
+        type: 'unknownKeyId',
+        peer,
+        keyId: readKeyId(iv),
+        held: [keys.current.id, keys.previous?.id ?? null],
+        count: counts.unknownKeyId,
+        mediaKind,
+      });
+    }
+    return 'skipped';
+  }
+  const receiveKey = generation.key;
   try {
     const plaintext = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv, additionalData: frameAad(mediaKind, header) },
@@ -844,6 +1062,7 @@ async function decryptFrame(
       frame.data = out.buffer;
     }
     controller.enqueue(frame);
+    if (generation === keys.current) retirePrevious(peer, keys);
     return 'opened';
   } catch (e) {
     decryptFailures++;
