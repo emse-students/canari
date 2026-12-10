@@ -572,9 +572,34 @@ export class LydiaPaymentProvider implements PaymentProvider {
    * tokens, and the names are what shows a changed shape); a refusal is logged by the caller with
    * its code and message; only a body that is NEITHER - no `error` and no `status` key, or not an
    * object - is dumped, redacted, because that is the case the old line existed to make
-   * diagnosable and a parsed outcome cannot describe it.
+   * diagnosable and a parsed outcome cannot describe it. `answerKey` is the field a CALLER knows
+   * its path answers with instead of `error` (`request/state` answers `{state, signature, ...}`):
+   * a body carrying it is a recognised outcome, logged once with that value.
    */
-  private logLydiaOutcome(path: string, data: unknown, errorCode: string | null): void {
+  private logLydiaOutcome(
+    path: string,
+    data: unknown,
+    errorCode: string | null,
+    answerKey?: string
+  ): void {
+    if (
+      answerKey &&
+      !errorCode &&
+      data &&
+      typeof data === 'object' &&
+      !('error' in data) &&
+      !('status' in data) &&
+      Object.hasOwn(data, answerKey)
+    ) {
+      // The caller knows this path answers `{<answerKey>, signature, ...}` with no `error` (the
+      // `request/state` shape), so it is an outcome, not an unknown shape: the discriminator is
+      // logged (a state code is no secret) with the field NAMES, never the other values.
+      const value = (data as Record<string, unknown>)[answerKey];
+      this.logger.log(
+        `${path} -> ${answerKey} ${String(value)} (fields: ${Object.keys(data).join(',')})`
+      );
+      return;
+    }
     if (data && typeof data === 'object' && ('error' in data || 'status' in data)) {
       this.logger.log(
         errorCode
@@ -600,7 +625,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
     path: string,
     fields: Record<string, string>,
     answers: readonly string[] = [],
-    timeoutMs: number = LYDIA_CALL_TIMEOUT_MS
+    timeoutMs: number = LYDIA_CALL_TIMEOUT_MS,
+    answerKey?: string
   ): Promise<T & { error?: string }> {
     const body = new URLSearchParams(fields);
     let res;
@@ -660,7 +686,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
         : null;
     const statusError = res.data?.status === 'error' ? (res.data.code ?? 'unknown') : null;
     const errorCode = numericError ?? statusError;
-    this.logLydiaOutcome(path, res.data, errorCode);
+    this.logLydiaOutcome(path, res.data, errorCode, answerKey);
     if (errorCode && answers.includes(String(errorCode))) {
       this.logger.debug(`${path} answered error ${errorCode}, which the caller reads as an answer`);
       return res.data;
@@ -1210,7 +1236,9 @@ export class LydiaPaymentProvider implements PaymentProvider {
       byOrderRef
         ? { order_ref: lookup.orderRef, vendor_token: connectAccountId }
         : { request_uuid: lookup.requestUuid, vendor_token: connectAccountId },
-      byOrderRef ? [LYDIA_STATE_NOT_FOUND] : []
+      byOrderRef ? [LYDIA_STATE_NOT_FOUND] : [],
+      LYDIA_CALL_TIMEOUT_MS,
+      'state'
     );
     if (byOrderRef && String(data.error ?? '0') === LYDIA_STATE_NOT_FOUND) {
       this.logger.log(`Lydia holds no request with order_ref ${named}`);
