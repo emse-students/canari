@@ -516,7 +516,7 @@ configured" line instead of an onboarding flow, and `PayoutFeeHint` renders noth
 
 ## A provider-specific card waits for the provider (2026-10-07)
 
-Found on dev `v1.1.2-alpha.1`: a direct load of `/associations/<slug>/edit?section=payments` drew the
+Found on dev `v1.1.2-alpha.1`: a direct load of `/associations/<slug>/edit?section=payments` (since 2026-12-09 the loader redirects it to `shop`, and the Lydia card lives in the `collection` section, [five groups](../section-navigation.md#the-settings-hub-in-five-groups-owner-2026-12-09)) drew the
 old Stripe "Configurer les paiements" card on a Lydia platform, and its button got a 400 from
 `/api/payments/onboarding`. The edit page held its OWN `activePaymentProvider` initialised to
 `'stripe'` and fetched it only on a click of the tab, so a deep link (no click) never fetched it, and
@@ -525,7 +525,7 @@ a failed fetch fell back to `'stripe'` too. Both are the fallback `CLAUDE.md` fo
 - The page now reads the shared store (`activePaymentProvider.svelte.ts`) like every other screen,
   and starts the load on mount. `current` is `null` until known; `failed` separates "loading" from
   "the fetch failed" (`activePaymentProvider.test.ts` pins the three states).
-- Payments tab: `null` + not failed draws a loading line, `null` + failed draws a visible error with a
+- Payments card (now the `collection` section): `null` + not failed draws a loading line, `null` + failed draws a visible error with a
   retry button, and only a KNOWN provider draws its card (`lydia` or `disabled`).
 - `onlinePaymentsReady` is false while the provider is unknown.
 

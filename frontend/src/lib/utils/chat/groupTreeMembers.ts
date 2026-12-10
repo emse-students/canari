@@ -39,6 +39,11 @@ import {
 export interface GroupTreeReader {
   holds: (groupId: string) => boolean;
   read: (groupId: string) => Promise<string[]>;
+  /**
+   * Erases the stale member name `name` from `groupId`'s stored row, once it is found (see
+   * {@link isStaleMemberName}). Optional: a session with no row store has nothing to erase.
+   */
+  eraseStaleName?: (groupId: string, name: string) => void;
 }
 
 const membersByGroup = new SvelteMap<string, readonly string[]>();
@@ -188,8 +193,13 @@ export function isStaleMemberName(groupId: string, name: string): boolean {
     reportedStaleNames.add(mark);
     Log.w(
       'GROUP_LABEL',
-      `${groupId.slice(0, 8)}... holds an undated stored name that is a member's (written by a build before sealed names): ignored, the label is drawn from the tree`
+      `${groupId.slice(0, 8)}... holds an undated stored name that is a member's (written by a build before sealed names): ignored, the label is drawn from the tree, and the stored name is erased`
     );
+    // ERASED ONCE, so the line stops accusing at every cold start: the row is repaired where it is
+    // stored. Deferred a microtask because this runs inside a `$derived` render, which may not write
+    // state; an ordering, never a clock.
+    const erase = reader?.eraseStaleName;
+    if (erase) queueMicrotask(() => erase(groupId, name));
   }
   return stale;
 }

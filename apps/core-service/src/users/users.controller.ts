@@ -787,7 +787,8 @@ export class UsersController {
 
   /**
    * The Alumni duplicates (D47): every account an Alumni sign-in created (`alumni-<af_id>`) and no open merge
-   * holds, with the accounts it matches by name and promo (none: it is attached by hand, D55), read
+   * holds and that has a candidate to attach to, with the accounts it matches by name and promo
+   * (possibly none: it is then attached by hand, D55), read
    * from MiConnect. Global admin only; production
    * only, like the profile edit (dev shares production MiConnect): the refusals are its codes.
    */
@@ -805,10 +806,10 @@ export class UsersController {
       );
       return (await this.alumniMerge.listDuplicates()).duplicates;
     }
-    // What the queue holds as pending is the page's FLAGGABLE subset (`AlumniMergeService.listDuplicates`:
-    // an account with a candidate to attach to, not dismissed, not in an open merge) - an account the
-    // page lists with no candidate is on the page only: the queue converges on the subset (a flaggable
-    // duplicate is flagged - told once, by the event path only, never by this reading - a flag no longer flaggable is resolved if the reading began
+    // What the queue holds as pending is exactly what the page lists (`AlumniMergeService.listDuplicates`:
+    // an account with a candidate to attach to, not dismissed, not in an open merge): the queue converges
+    // on it (a flaggable duplicate is flagged - told once, by the event path only, never by this reading -
+    // and a flag no longer flaggable is resolved if the reading began
     // after it was flagged, `AlumniDuplicateQueue`). A failed reading is not "no longer listed": it
     // throws before any reconcile. Never throws after it.
     const { duplicates, flaggable } = await this.alumniMerge.listDuplicates();

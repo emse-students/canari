@@ -6634,3 +6634,39 @@ The reading that proved the cause is in [device-verification](../device-verifica
 The background Welcome answer (`processWelcomeRequestBackground`) asks the server for the Redis add-lock. `acquireAddLock` used to return `null` for a held lock, an HTTP refusal and a phone that could not resolve the name alike, and the caller logged all three `Redis lock not acquired` and retried three times. It now returns an `AddLockAnswer` (`push/AddLockAnswer.kt`, JVM-tested by `AddLockAnswerTest`), classified where it is thrown: `Acquired`, `Held` (201, not acquired), `Answered(code)`, `Unreachable` (an `IOException`, via `ServerFetch.ofThrowable`), `Unreadable`. Only `Held` is retried; the others abort at once (a timeout or reset is transient, but one attempt is kept on purpose: the foreground path takes over the Welcome, so a clock-driven retry would only add load) with the typed answer in the log. A non-201 body is never read, so the `IOException` of an error stream is not mistaken for a network failure.
 
 The `FCM token registration failed HTTP 429` x3 of the 1.6.8 logs was already closed on the TS side: a 4xx (429 included) is a `refused` answer in `FINAL_FAILURES`, sent once and never laddered (`PushNotificationService.refusal.test.ts`, now with a 429 case). `refreshTokenOnBackend` (native) sends once and does not retry.
+
+## The seven lines of the 1.9.2 log (owner's Mi 9T, 2026-12-09)
+
+Each line was either explained and made one honest line, or fixed where it starts. None was muted.
+
+- **`[MAIL-HTTP] POST /service/soap failed HttpProtocolError: HTTP ended: inside a line`** (51 W,
+  about 70 ms after `[MAIL-WATCH] stop`). The watch closes its own channel; the read in flight then
+  ends. `ResponseReader.endedError` (`mail/http1.ts`) types that end `closed_by_us` AT the throw,
+  from the stream's own `end.kind`, never from a message; `exchange` logs it at debug. `classifyMailFailure` maps it to the `cancelled` kind (never `transport`): the watch loop ends its run, `checkOnce` logs it at info, the outbox treats it as a wait, and no screen offers a retry.
+- **`[GROUP_LABEL] ... undated stored name`** repeated at every cold start. The row is erased once
+  (`eraseStaleStoredName`, `chat/conversations.ts`), from a microtask because the reader runs inside
+  a `$derived` where Svelte 5 forbids a write.
+- **`[DELETE] groupDeleted notice ... NOT delivered`**. A 410 is an answer ("already done"): one quiet
+  line, no warning; any other failure is one warning, once.
+- **`[ConversationMediaPanel.download] media not shown`** x8 for one id. One load rejects every
+  waiter with the SAME error object, so `logMediaFailure` reports an error object once.
+- **`[nativeGround] no opaque ground at the bottom edge`** (7 W at a cold start). A hit test that
+  returns nothing is no evidence about the ground. Hidden document: debug and one re-read on
+  `visibilitychange`. Visible with an empty body: a `requestAnimationFrame` re-read until the layout
+  mounts a child. Visible with a mounted layout that still hits nothing: a warning, no polling. That a
+  notification-launched start is the hidden case is UNMEASURED (inferred from the cold-start log, not
+  read from `visibilityState`). A hit element with nothing
+  opaque under it still warns.
+- **`[download] the provider took N bytes but records 0`** (E). The Downloads provider records the
+  size from a close listener on its own thread, so asked right after the close the column can still
+  be the 0 it was created with. `write_staged_document` now also answers `onDisk` (a read
+  descriptor's own size). Whole file and lagging record: one warning; short file: the error.
+  What stays unmeasured: whether the column always catches up. The save dialog is the owner's hand.
+- **`[TAURI] Couldn't find callback id`** (20, a different id each time, one page, no reload,
+  after entering /mail). NOT established from source: the mail socket's channel and the invoke
+  response callbacks both unregister themselves in the runtime (`Channel` on its end marker,
+  `invoke` on its first answer), and the warning cannot be reproduced on the bench account
+  (no mailbox). `tauriCallbackAudit.ts` stamps each registration in the runtime's exposed registry (the Error is kept unread: its stack is formatted only when the runtime warns),
+  and when the runtime warns it adds ONE info line (the runtime's own warning is the accusation) naming the id's age and the frames that registered
+  it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
+  command answered twice. The next log decides the owner; muting the line would hide it.

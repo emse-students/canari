@@ -281,6 +281,21 @@ describe('MailCompose quoted original (owner, 2026-12-09)', () => {
     expect(target.querySelector('[data-mail-quote-body]')).toBeNull();
   });
 
+  it('the pill names itself in a title that follows its state, and its hit area is wider than the pill', () => {
+    const { target } = render(prefilledReply());
+    const toggle = target.querySelector<HTMLElement>('[data-mail-quote-toggle]')!;
+    expect(toggle.getAttribute('title')).toBe(toggle.getAttribute('aria-label'));
+    const closed = toggle.getAttribute('title');
+    expect(closed).toBeTruthy();
+    // The pill stays h-6 to the eye; a pseudo-element widens what a thumb can hit.
+    expect(toggle.className).toContain('h-6');
+    expect(toggle.className).toContain('before:-inset-y-3');
+    toggle.click();
+    flushSync();
+    expect(toggle.getAttribute('title')).not.toBe(closed);
+    expect(toggle.getAttribute('title')).toBe(toggle.getAttribute('aria-label'));
+  });
+
   it('the toggle shows the original without chevrons, and hides it again', () => {
     const { target } = render(prefilledReply());
     const toggle = target.querySelector<HTMLElement>('[data-mail-quote-toggle]')!;

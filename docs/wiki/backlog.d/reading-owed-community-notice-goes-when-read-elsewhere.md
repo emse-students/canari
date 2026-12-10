@@ -1,6 +1,8 @@
 ## Reading owed - a community notice on the Mi 9T goes when the web reads the last salon message (2026-12-06)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

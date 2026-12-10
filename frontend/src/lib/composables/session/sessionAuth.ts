@@ -270,6 +270,7 @@ import {
 import {
   buildConversationRow,
   deriveConversationIdentity,
+  eraseStaleStoredName,
   markConversationDeletedRemotely,
 } from '$lib/utils/chat/conversations';
 import { answerBaseRefreshRequest } from '$lib/utils/chat/staleBase';
@@ -2718,6 +2719,13 @@ export async function loginImpl(
       // read, whose refusal is then reported rather than silently skipped.
       holds: (groupId) => !mlsService.heldGroupsKnown() || holdsGroupState(mlsService, groupId),
       read: (groupId) => mlsService.getGroupMemberIdentities(groupId),
+      eraseStaleName: (groupId, name) =>
+        void eraseStaleStoredName({
+          conversations: cb.conversations,
+          groupId,
+          name,
+          saveConversation: cb.saveConversation,
+        }),
     });
     setupMessageHandler({
       mlsService,

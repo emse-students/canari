@@ -1,6 +1,8 @@
 ## P2 - Every empty screen: one soft icon, one short sentence, one useful action
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 Owner decision 2026-12-09 ([decision](../decisions/2026-12-09/every-empty-screen-one-icon-one-sentence-one-action.md)), part of
 the homogeneity programme: the same pattern on every empty screen of the app. Inventory the empty

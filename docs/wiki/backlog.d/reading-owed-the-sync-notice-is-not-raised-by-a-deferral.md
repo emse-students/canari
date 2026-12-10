@@ -1,6 +1,8 @@
 ## Reading owed - P2 - "Synchronisation en attente" is no longer raised with the app open, on the Mi 9T
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
