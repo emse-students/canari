@@ -6844,3 +6844,74 @@ describe('a group call, client side (WP-GC2)', () => {
     expect(get(service.callState)).not.toBe('incall');
   });
 });
+
+describe('ringFromServer rings through the same gates as an in-app invite', () => {
+  const ring = {
+    groupId: 'group-1',
+    callId: 'room-9',
+    callerId: 'peer@example.org',
+    hasVideo: false,
+    ringTimeoutMs: 40_000,
+  };
+
+  it('rings the incoming call when every gate lets it through', async () => {
+    const service = new CallService(fakeMls);
+
+    await service.ringFromServer(ring, 'me@example.org', 'device-1');
+
+    expect(get(service.callState)).toBe('incoming');
+    expect(service.currentCallId).toBe('room-9');
+    expect(service.incomingCallerId).toBe('peer@example.org');
+    expect(get(service.isGroupCall)).toBe(true);
+  });
+
+  it('does not ring in a conversation whose call permission refuses it', async () => {
+    const { notificationPreferences } = await import('$lib/stores/notificationPreferences.svelte');
+    vi.mocked(notificationPreferences.callsAllowed).mockReturnValueOnce(false);
+    const service = new CallService(fakeMls);
+
+    await service.ringFromServer(ring, 'me@example.org', 'device-1');
+
+    expect(notificationPreferences.callsAllowed).toHaveBeenCalledWith('group-1');
+    expect(get(service.callState)).toBe('idle');
+    expect(service.currentCallId).toBeNull();
+  });
+
+  it('does not ring while the server kill switch reads off', async () => {
+    serverSwitch.mode = 'off';
+    try {
+      const service = new CallService(fakeMls);
+
+      await service.ringFromServer(ring, 'me@example.org', 'device-1');
+
+      expect(get(service.callState)).toBe('idle');
+    } finally {
+      serverSwitch.mode = 'audio';
+    }
+  });
+
+  it('does not ring a caller this device has blocked', async () => {
+    const { isBlockedWith } = await import('$lib/users/blocks');
+    vi.mocked(isBlockedWith).mockResolvedValueOnce(true);
+    const service = new CallService(fakeMls);
+
+    await service.ringFromServer(ring, 'me@example.org', 'device-1');
+
+    expect(get(service.callState)).toBe('idle');
+  });
+
+  it('a device already in another call does not ring and keeps its call (no busy in a group)', async () => {
+    const service = new CallService(fakeMls);
+    await callerJoined(service);
+    const held = service.currentCallId;
+    const state = get(service.callState);
+    vi.mocked(fakeMls.sendMessage).mockClear();
+
+    await service.ringFromServer({ ...ring, groupId: 'group-2' }, 'me@example.org', 'device-1');
+
+    expect(service.currentCallId).toBe(held);
+    expect(get(service.callState)).toBe(state);
+    // A group call never answers busy (WP-C11): the device simply does not ring.
+    expect(sentCallFrames()).toHaveLength(0);
+  });
+});

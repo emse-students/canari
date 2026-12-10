@@ -854,11 +854,26 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     if (opened !== 'OK') {
       this.logger.warn(`[ring] call=${roomId} rung again - the first window stands`);
     }
-    if (binding.maxSeats !== undefined) {
-      // A GROUP room is findable from its conversation while its window lasts: a member admitted
-      // meanwhile is rung through it (`onMembersAdmitted`). Written for the group calls only.
-      await this.redis.set(callGroupLiveKey(groupId), roomId, 'PX', remainingMs);
-    }
+  }
+
+  /**
+   * Makes a GROUP room findable from its conversation ({@link callGroupLiveKey}) for the rest of its
+   * binding, so a member admitted meanwhile is rung through it (`onMembersAdmitted`). Only the
+   * room's own caller writes it; a 1:1 room and a room that is not this caller's are left alone
+   * (`openRingWindow` refuses the latter right after).
+   */
+  private async markGroupRoomLive(
+    callerId: string,
+    groupId: string,
+    roomId: string
+  ): Promise<void> {
+    const binding = await this.readRoomBinding(roomId);
+    if (!binding || binding.groupId !== groupId || binding.callerId !== callerId) return;
+    if (binding.maxSeats === undefined) return;
+    const remainingMs = await this.redis.pttl(callRoomKey(roomId));
+    if (remainingMs <= 0) return;
+    this.logger.debug(`[ring] call=${roomId} group=${groupId} is live for admissions`);
+    await this.redis.set(callGroupLiveKey(groupId), roomId, 'PX', remainingMs);
   }
 
   /**
@@ -1206,6 +1221,10 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(`[ring] ringGroup caller=${callerId} group=${groupId} call=${callId}`);
     await this.assertCallsOpen(`ring call=${callId}`, callerId, hasVideo);
     await this.assertMembership(callerId, groupId, 'ring');
+    // A GROUP room becomes findable from its conversation BEFORE the roster is read: an admission
+    // committing after this finds the live key (and rings the newcomer), one committing before it is
+    // in the roster read below. Written after the room is proven this caller's, never before.
+    await this.markGroupRoomLive(callerId, groupId, callId);
     const others = await this.otherMemberIds(groupId, callerId);
     let calleeIds = others;
     // A GROUP call is what `initiate` bound as one (a seat cap), never a member count read again
@@ -1262,7 +1281,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       return { rang: 0 };
     }
 
-    await this.recordRung(callId, ringable);
+    if (group) await this.recordRung(callId, ringable);
     const registered = await this.pushTokenRepo.find({ where: { userId: In(ringable) } });
     // A GROUP call rings only binaries that speak the mesh: an older one would ring, then join as
     // a 1:1 call and break the others' legs - never offered (WP-GC2). Its member is not told.
@@ -1315,15 +1334,38 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Adds `members` to the set `key` and gives the set its expiry in ONE transaction, so no set can
+   * outlive the room (a failure between two commands would leave one with no TTL).
+   *
+   * @returns The members that were NEW to the set, in order; throws when the transaction failed.
+   */
+  private async addToLedger(key: string, members: string[], ttlMs: number): Promise<string[]> {
+    const tx = this.redis.multi();
+    for (const m of members) tx.sadd(key, m);
+    tx.pexpire(key, ttlMs);
+    const replies = await tx.exec();
+    if (replies === null || replies.some(([err]) => err !== null)) {
+      throw new Error(replies === null ? 'transaction aborted' : 'a command failed');
+    }
+    return members.filter((_, i) => replies[i]?.[1] === 1);
+  }
+
+  /**
    * Records `userIds` as rung for `callId` ({@link callRungKey}), so a later admission does not push
-   * them a second time. Best-effort and logged: a failed write costs at worst one repeated push,
-   * which the device's own call-id dedupe absorbs.
+   * them a second time. GROUP rooms only (the only ones an admission rings). Best-effort and
+   * logged: a failed write costs at worst one repeated push, which the device's own call-id dedupe
+   * absorbs.
    */
   private async recordRung(callId: string, userIds: string[]): Promise<void> {
     try {
-      for (const id of userIds) await this.redis.sadd(callRungKey(callId), id);
       const ttl = await this.redis.pttl(callAnswerByKey(callId));
-      if (ttl > 0) await this.redis.pexpire(callRungKey(callId), ttl);
+      if (ttl <= 0) {
+        this.logger.warn(
+          `[ring] call=${callId} rung ledger NOT written: no answer window (pttl=${ttl})`
+        );
+        return;
+      }
+      await this.addToLedger(callRungKey(callId), userIds, ttl);
     } catch (e) {
       this.logger.error(`[ring] call=${callId} rung ledger NOT written: ${String(e)}`);
     }
@@ -1401,23 +1443,45 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     const devices = admitted.filter((a) => ringable.includes(a.userId));
     let told = 0;
     for (const d of devices) {
-      const first = await this.redis.sadd(callToldKey(roomId), `${d.userId}:${d.deviceId}`);
-      if (first !== 1) {
+      const who = `${d.userId}:${d.deviceId}`;
+      let first: string[];
+      try {
+        first = await this.addToLedger(callToldKey(roomId), [who], ttl);
+      } catch (e) {
+        this.logger.error(
+          `[ring] admission call=${roomId}: told ledger NOT written for ${cutUserId(d.userId)}, not signalled: ${String(e)}`
+        );
+        continue;
+      }
+      if (first.length === 0) {
         this.logger.log(
           `[ring] admission call=${roomId}: ${cutUserId(d.userId)} was already told - not again`
         );
         continue;
       }
       const receivers = await this.signalAdmittedDevice(roomId, groupId, binding, d, ttl);
-      if (receivers > 0) told++;
+      if (receivers > 0) {
+        told++;
+        continue;
+      }
+      // Nobody received it: the device is NOT told, so a replay of the admission may try again.
+      await this.redis
+        .srem(callToldKey(roomId), who)
+        .catch((e: unknown) =>
+          this.logger.error(`[ring] admission call=${roomId}: told mark NOT released: ${String(e)}`)
+        );
     }
-    await this.redis.pexpire(callToldKey(roomId), ttl);
 
-    const claimed: string[] = [];
-    for (const id of ringable) {
-      if ((await this.redis.sadd(callRungKey(roomId), id)) === 1) claimed.push(id);
+    let claimed: string[] = [];
+    try {
+      claimed = await this.addToLedger(callRungKey(roomId), ringable, ttl);
+    } catch (e) {
+      // Unknown whether any was claimed: push none from here (the signal above reached the
+      // devices that are connected); the original ring's push is the other path.
+      this.logger.error(
+        `[ring] admission call=${roomId}: rung ledger NOT written, no push from the admission: ${String(e)}`
+      );
     }
-    await this.redis.pexpire(callRungKey(roomId), ttl);
     if (claimed.length === 0) {
       this.logger.log(
         `[ring] admission call=${roomId} group=${groupId}: every admitted member was already pushed - signalled=${told}/${devices.length}`
