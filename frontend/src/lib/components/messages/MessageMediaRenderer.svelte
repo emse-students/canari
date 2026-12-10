@@ -31,16 +31,17 @@
   import { buildViewerSequence, viewerItemKey } from '$lib/utils/chat/viewerSequence';
   import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
   import { Log } from '$lib/utils/Log';
-  import { normalizedAspectRatio } from '$lib/utils/mediaLayout';
+  import { measuredMediaSize } from '$lib/utils/mediaSizeCache';
   import {
     stackCount,
     stackSheets,
     stackFanPadding,
+    stackFanColumns,
+    stackCardHeight,
     stackFanTransform,
     STACK_FAN_MAX_ANGLE,
     STACK_FAN_SPREAD,
     STACK_CARD_WIDTH,
-    STACK_CARD_MAX_HEIGHT,
     stackInFlight,
     stackViewerItems,
     type MediaBatchStack,
@@ -218,10 +219,7 @@
   }
   function onFanPress(e: PointerEvent) {
     if (e.pointerType === 'mouse') return; // a mouse spreads on hover, in CSS
-    if (prefersReducedMotion()) {
-      Log.d('MessageMediaRenderer', 'fan press ignored: reduced motion');
-      return;
-    }
+    if (prefersReducedMotion()) return; // no spread for this reader: nothing to log per press
     fanPressed = true;
   }
   function onFanRelease() {
@@ -230,12 +228,7 @@
   /** The fan's wrapper padding, from the front card's own shape, so the layout box holds the cards. */
   const fanPad = $derived.by(() => {
     if (!fanned || !mediaRef || !mediaStack) return { x: 0, top: 0, bottom: 0 };
-    const ratio = normalizedAspectRatio(
-      mediaRef.width,
-      mediaRef.height,
-      mediaRef.type === 'video' ? 16 / 9 : undefined
-    );
-    const height = Math.min(STACK_CARD_MAX_HEIGHT, STACK_CARD_WIDTH / ratio);
+    const height = stackCardHeight(mediaRef, measuredMediaSize(mediaRef.mediaId || undefined));
     return stackFanPadding(STACK_CARD_WIDTH, height, mediaStack.members.length);
   });
   let showReelViewer = $state(false);
@@ -445,6 +438,10 @@
   {/if}
 {/snippet}
 
+<!-- A finger lifted OFF the fan (or a gesture the browser took over) must still close it: the
+     document sees every release, whatever element it lands on. -->
+<svelte:window onpointerup={onFanRelease} onpointercancel={onFanRelease} />
+
 {#if mediaRef}
   <!-- THE ROW'S ONE ELEMENT THAT ALWAYS EXISTS WHEN THERE IS MEDIA, which is why the viewport
        hook lives here and the download it gates lives in `MessageBubble`: that component renders
@@ -630,17 +627,17 @@
           data-media-stack={mediaStack.members.length}
           data-media-fan
           data-pressed={fanPressed}
-          class="media-fan relative w-fit max-w-full"
-          style="padding: {fanPad.top}px {fanPad.x}px {fanPad.bottom}px{fanPressed
+          class="media-fan relative grid w-fit max-w-full"
+          style="grid-template-columns: {stackFanColumns(
+            fanPad.x
+          )}; padding: {fanPad.top}px 0 {fanPad.bottom}px{fanPressed
             ? `; --s: ${STACK_FAN_SPREAD}`
             : ''}"
           onpointerdowncapture={onFanPress}
-          onpointerup={onFanRelease}
-          onpointercancel={onFanRelease}
           onpointerleave={onFanRelease}
+          onlostpointercapture={onFanRelease}
         >
-          <span aria-hidden="true" class="absolute -inset-x-10 -inset-y-4"></span>
-          <div class="relative">
+          <div class="relative col-start-2">
             {#each stackSheets(mediaStack.members.length) as sheet (sheet.depth)}
               <div
                 aria-hidden="true"

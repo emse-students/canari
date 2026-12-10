@@ -127,7 +127,12 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     const { lead, stack } = stackOf(4);
     render({ mediaRef: lead, mediaStack: stack });
     const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
-    expect(wrapper.getAttribute('style')).toMatch(/padding: [0-9]+px [1-9][0-9]*px [0-9]+px/);
+    expect(wrapper.getAttribute('style')).toMatch(
+      /grid-template-columns: minmax\(0, [1-9][0-9]*px\) 192px minmax/
+    );
+    // nothing but the padded box catches the pointer: no always-present overhang span
+    expect(wrapper.querySelectorAll('span[aria-hidden]')).toHaveLength(0);
+    expect(wrapper.innerHTML).not.toContain('-inset-');
     expect(wrapper.className).not.toContain('overflow');
     expect(wrapper.parentElement?.className).not.toContain('overflow-hidden');
     expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
@@ -142,6 +147,51 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     flushSync();
     expect(wrapper.getAttribute('style')).toContain('--s: 1.7');
     wrapper.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }));
+    flushSync();
+    expect(wrapper.getAttribute('style')).not.toContain('--s');
+  });
+
+  const press = (target: Element, type: string, pointerType = 'touch') =>
+    target.dispatchEvent(new PointerEvent(type, { pointerType, bubbles: true }));
+
+  it('closes the fan on pointercancel, on a release anywhere, and on a lost capture', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-fan]')!;
+    for (const end of [
+      () => press(wrapper, 'pointercancel'),
+      () => press(document.body, 'pointerup'),
+      () => wrapper.dispatchEvent(new Event('lostpointercapture')),
+    ]) {
+      press(wrapper, 'pointerdown');
+      flushSync();
+      expect(wrapper.getAttribute('style')).toContain('--s: 1.7');
+      end();
+      flushSync();
+      expect(wrapper.getAttribute('style')).not.toContain('--s');
+    }
+  });
+
+  it('does not spread under reduced motion, and logs nothing per press', () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes('reduce'), media: q })) as never;
+    try {
+      const { lead, stack } = stackOf(3);
+      render({ mediaRef: lead, mediaStack: stack });
+      const wrapper = document.querySelector<HTMLElement>('[data-media-fan]')!;
+      press(wrapper, 'pointerdown');
+      flushSync();
+      expect(wrapper.getAttribute('style')).not.toContain('--s');
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
+  it('a mouse press does not spread: the mouse spreads on hover, in CSS', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-fan]')!;
+    press(wrapper, 'pointerdown', 'mouse');
     flushSync();
     expect(wrapper.getAttribute('style')).not.toContain('--s');
   });

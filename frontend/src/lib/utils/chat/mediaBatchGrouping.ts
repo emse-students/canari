@@ -7,6 +7,8 @@ import { isMessageGroupRow, type MessageGroup } from '$lib/utils/messageGrouping
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
 import { Log } from '$lib/utils/Log';
+import { validMediaSize } from '$lib/utils/mediaFrame';
+import { normalizedAspectRatio } from '$lib/utils/mediaLayout';
 
 /** One stack of the thread: the messages of one send, drawn as a single item. */
 export interface MediaBatchStack {
@@ -213,6 +215,32 @@ export function stackSheets(count: number): StackSheet[] {
     sheets.push({ depth, angle, transform: stackFanTransform(angle) });
   }
   return sheets;
+}
+
+/**
+ * The height, in px, a fan card is drawn at: the shape the message DECLARED, else the shape this
+ * device MEASURED, else the tallest a card may be. An old message with neither is padded for the
+ * worst case, so its card can never need more room than the box holds.
+ */
+export function stackCardHeight(
+  declared: { width?: number; height?: number },
+  measured: { width: number; height: number } | null
+): number {
+  const size = validMediaSize(declared.width, declared.height) ?? measured;
+  if (!size) return STACK_CARD_MAX_HEIGHT;
+  return Math.min(
+    STACK_CARD_MAX_HEIGHT,
+    STACK_CARD_WIDTH / normalizedAspectRatio(size.width, size.height)
+  );
+}
+
+/**
+ * The grid columns of the fan wrapper: the card keeps its fixed width in the middle and the side
+ * room shrinks first (down to 0) when the bubble is narrower than the fan, so the card stays centred
+ * and is never squeezed.
+ */
+export function stackFanColumns(x: number): string {
+  return `minmax(0, ${x}px) ${STACK_CARD_WIDTH}px minmax(0, ${x}px)`;
 }
 
 /**

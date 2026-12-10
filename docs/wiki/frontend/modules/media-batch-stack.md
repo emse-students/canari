@@ -45,12 +45,18 @@ and `MessageMediaRenderer`. A stack WITH a caption (`bleed`) keeps its own path,
   CSS sets `--s: 1.7`; on touch the wrapper sets it while a finger is DOWN (pointerdown to
   pointerup/cancel/leave, mouse excluded). A `.25s` transition animates it; under
   `prefers-reduced-motion` there is no transition and no spread. A tap still opens the viewer.
-- **Hit area:** the wrapper (padding included, plus a transparent extension) is what is hovered, and
-  the back cards take no pointer events, so the spread fan cannot flicker its own hover off.
+- **Hit area:** the wrapper (a grid whose side columns are the rest padding) is what is hovered or
+  pressed, and the back cards take no pointer events. There is NO overhang element: an invisible
+  span past the box caught taps, long-presses and reply swipes meant for the neighbouring message.
+  A finger lifted anywhere (window `pointerup`/`pointercancel`) or a lost pointer capture closes a
+  press spread, so it cannot stay open. Reduced motion: no spread, no log per press.
 - **Layout box:** `stackFanPadding(width, height, count)` is the room the cards turned by 14 degrees
-  need around the front card, computed from the declared shape, so at rest nothing is clipped and
-  the bubble does not move when the fan appears. The wrapper and the media wrapper above it have no
-  `overflow-hidden` for a fan, because the SPREAD (23.8 degrees) overflows the box transiently.
+  need around the front card; `stackCardHeight` takes the declared shape, else the measured one,
+  else the tallest card (224 px), so an old undeclared media is never padded too little. The wrapper
+  is a grid `minmax(0, x) 192px minmax(0, x)`: in a bubble narrower than the fan the side room
+  shrinks first and the card stays centred at 192 px. A test turns every card of 2, 3 and 4 and
+  asserts no corner leaves the padded box at rest. The SPREAD (23.8 degrees) overflows the box
+  transiently, so neither the wrapper nor the media wrapper above it has `overflow-hidden`.
 
 ## Edge cases and what was chosen
 

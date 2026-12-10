@@ -10,6 +10,8 @@ import {
   stackCount,
   stackSheets,
   stackFanPadding,
+  stackFanColumns,
+  stackCardHeight,
   stackReactions,
   stackInFlight,
   stackViewerItems,
@@ -320,5 +322,59 @@ describe('stackFanPadding', () => {
   it('contains a card turned 14 degrees about its bottom centre, and grows with its height', () => {
     expect(stackFanPadding(192, 224, 3)).toEqual({ x: 52, top: 17, bottom: 24 });
     expect(stackFanPadding(192, 144, 2).x).toBeLessThan(stackFanPadding(192, 224, 2).x);
+  });
+});
+
+describe('the fan at rest stays inside its padded box', () => {
+  /** The extreme points of a w x h card turned by `deg` about its bottom centre, y up from the pivot. */
+  function corners(w: number, h: number, deg: number): Array<[number, number]> {
+    const a = (deg * Math.PI) / 180;
+    return [
+      [-w / 2, 0],
+      [w / 2, 0],
+      [-w / 2, h],
+      [w / 2, h],
+    ].map(([x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]);
+  }
+
+  it('holds every card of 2, 3 and 4 at every height, on all four sides', () => {
+    for (const count of [2, 3, 4, 9]) {
+      for (const h of [100, 144, 192, 224]) {
+        const pad = stackFanPadding(192, h, count);
+        const angles = [14, ...stackSheets(count).map((sh) => sh.angle)];
+        for (const deg of angles) {
+          for (const [x, y] of corners(192, h, deg)) {
+            expect(x).toBeGreaterThanOrEqual(-96 - pad.x);
+            expect(x).toBeLessThanOrEqual(96 + pad.x);
+            expect(y).toBeLessThanOrEqual(h + pad.top);
+            expect(y).toBeGreaterThanOrEqual(-pad.bottom);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('stackCardHeight', () => {
+  it('follows the declared shape, capped at the tallest card', () => {
+    expect(stackCardHeight({ width: 400, height: 300 }, null)).toBe(144);
+    expect(stackCardHeight({ width: 300, height: 900 }, null)).toBe(224);
+  });
+
+  it('follows the measured shape of an old undeclared media', () => {
+    expect(stackCardHeight({}, { width: 400, height: 300 })).toBe(144);
+  });
+
+  it('is never smaller than a card may need when nothing is known', () => {
+    expect(stackCardHeight({}, null)).toBe(224);
+    expect(stackCardHeight({ width: 0, height: 0 }, null)).toBe(224);
+  });
+});
+
+describe('stackFanColumns', () => {
+  it('keeps the card fixed and lets only the side room shrink in a narrow bubble', () => {
+    // 300 px and 260 px bubbles: the card track is 192 px whatever the sides get.
+    expect(stackFanColumns(52)).toBe('minmax(0, 52px) 192px minmax(0, 52px)');
+    expect(stackFanColumns(52).split(' ')).toContain('192px');
   });
 });
