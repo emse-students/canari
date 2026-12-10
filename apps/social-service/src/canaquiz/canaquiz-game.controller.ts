@@ -1,0 +1,65 @@
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
+import { RouteParams } from '../common/route-params';
+import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
+import { CanaquizGameService } from './canaquiz-game.service';
+import { AnswerDto, CreateGameDto, JoinGameDto, NextDto } from './dto/game.dto';
+
+/**
+ * CanaQuiz live game (slice 2). Same lock as authoring: 404 for everyone while `CANAQUIZ_ENABLED` is
+ * off. Host routes answer 404 to anyone who does not host the game.
+ */
+@RouteParams({ id: 'uuid' })
+@Controller('canaquiz')
+@UseGuards(CanaquizEnabledGuard, NginxAuthGuard)
+export class CanaquizGameController {
+  constructor(private readonly games: CanaquizGameService) {}
+
+  /** Host: creates a game of a quiz and returns its join code. */
+  @Post('quizzes/:id/games')
+  create(
+    @Headers('x-user-id') userId: string,
+    @Param('id') quizId: string,
+    @Body() dto: CreateGameDto
+  ) {
+    return this.games.createGame(userId, quizId, dto.mode);
+  }
+
+  /** A member joins by the 6-digit code. */
+  @Post('games/join')
+  @HttpCode(200)
+  join(@Headers('x-user-id') userId: string, @Body() dto: JoinGameDto) {
+    return this.games.join(userId, dto.code, dto.pseudonym);
+  }
+
+  /** The state of a game for its host or one of its players. */
+  @Get('games/:id/state')
+  state(@Headers('x-user-id') userId: string, @Param('id') id: string) {
+    return this.games.stateFor(id, userId);
+  }
+
+  @Post('games/:id/start')
+  @HttpCode(200)
+  start(@Headers('x-user-id') userId: string, @Param('id') id: string) {
+    return this.games.start(id, userId);
+  }
+
+  @Post('games/:id/next')
+  @HttpCode(200)
+  next(@Headers('x-user-id') userId: string, @Param('id') id: string, @Body() dto: NextDto) {
+    return this.games.next(id, userId, dto.from);
+  }
+
+  @Post('games/:id/end')
+  @HttpCode(200)
+  end(@Headers('x-user-id') userId: string, @Param('id') id: string) {
+    return this.games.end(id, userId);
+  }
+
+  /** A player's answer to the open question (idempotent by game, question, player). */
+  @Post('games/:id/answer')
+  @HttpCode(200)
+  answer(@Headers('x-user-id') userId: string, @Param('id') id: string, @Body() dto: AnswerDto) {
+    return this.games.answer(id, userId, dto.questionIndex, dto.answer);
+  }
+}

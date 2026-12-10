@@ -1,0 +1,78 @@
+import { rankPlayers, standingOf, topOf, type RankablePlayer } from './canaquiz-ranking';
+
+const at = (n: number) => new Date(2026, 0, 1, 0, 0, n);
+const player = (id: string, points: number, joined = 0, streak = 0): RankablePlayer => ({
+  id,
+  name: id.toUpperCase(),
+  points,
+  streak,
+  joinedAt: at(joined),
+});
+
+describe('rankPlayers', () => {
+  it('orders by points, shares the rank on a tie and keeps the joining order inside it', () => {
+    const ranked = rankPlayers([player('c', 100, 3), player('a', 300, 1), player('b', 300, 2)]);
+    expect(ranked.map((p) => [p.playerId, p.rank])).toEqual([
+      ['a', 1],
+      ['b', 1],
+      ['c', 3],
+    ]);
+  });
+
+  it('shows the head only', () => {
+    const ranked = rankPlayers(
+      Array.from({ length: 9 }, (_, i) => player(`p${i}`, 900 - i * 10, i))
+    );
+    expect(topOf(ranked)).toHaveLength(5);
+  });
+});
+
+describe('standingOf: the gap is always toward the player ahead', () => {
+  const ranked = rankPlayers([
+    player('clara', 1000, 1),
+    player('tom', 700, 2, 2),
+    player('hugo', 580, 3),
+    player('zoe', 100, 4, 5),
+  ]);
+
+  it('gives a follower the points to the player just above, never below', () => {
+    const s = standingOf(ranked, 'hugo');
+    expect(s?.rank).toBe(3);
+    expect(s?.gapUp).toEqual({ playerId: 'tom', name: 'TOM', points: 120 });
+    expect(s?.leadOver).toBeNull();
+  });
+
+  it('gives the leader the lead over the second', () => {
+    const s = standingOf(ranked, 'clara');
+    expect(s?.rank).toBe(1);
+    expect(s?.gapUp).toBeNull();
+    expect(s?.leadOver).toEqual({ playerId: 'tom', name: 'TOM', points: 300 });
+  });
+
+  it('treats the last player like any other: a gap up, no lead, no total, no "last"', () => {
+    const s = standingOf(ranked, 'zoe');
+    expect(s).toEqual({
+      rank: 4,
+      points: 100,
+      streak: 5,
+      gapUp: { playerId: 'hugo', name: 'HUGO', points: 480 },
+      leadOver: null,
+    });
+    expect(Object.keys(s ?? {})).not.toContain('last');
+  });
+
+  it('measures a tied follower to the nearest player strictly ahead', () => {
+    const tied = rankPlayers([player('a', 500, 1), player('b', 300, 2), player('c', 300, 3)]);
+    expect(standingOf(tied, 'c')?.gapUp).toEqual({ playerId: 'a', name: 'A', points: 200 });
+  });
+
+  it('gives a tied leader a lead of zero, and a lone leader no lead at all', () => {
+    const tie = rankPlayers([player('a', 500, 1), player('b', 500, 2)]);
+    expect(standingOf(tie, 'a')?.leadOver).toEqual({ playerId: 'b', name: 'B', points: 0 });
+    expect(standingOf(rankPlayers([player('a', 5)]), 'a')?.leadOver).toBeNull();
+  });
+
+  it('knows nobody it was not given', () => {
+    expect(standingOf(ranked, 'nobody')).toBeNull();
+  });
+});

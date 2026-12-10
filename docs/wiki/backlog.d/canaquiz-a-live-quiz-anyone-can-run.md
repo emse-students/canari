@@ -6,7 +6,7 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only). 2026-12-10: sliced; slice 1 is built behind its switch ([module page](../frontend/modules/canaquiz.md))._
 
-Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). Slice 1 (authoring) is built; the rest is not.
+Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). Slices 1 (authoring) and 2 (the live game, server) are built; the rest is not.
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
 score on correctness and speed, and a ranking shows between the questions. **It is our own
 design**: no other product's name, branding, layout or look is reused.
@@ -95,7 +95,7 @@ re-engagement push, and a player is notified only of a game they joined.
 **Slicing plan** (each slice ships behind the server switch `CANAQUIZ_ENABLED`, OFF by default, and names its tests):
 
 1. **Authoring (built).** Tables `quizzes` and `quiz_questions`, create/edit/list/delete with the forms authority, the editor screens for multiple choice, true/false, typed answer, poll and slide. Tests: unit and integration specs of social-service, the shared contract cases run by both validators, frontend vitest.
-2. **The game and its authority.** A `quiz_games` row, a join code, host start/next/end, the server-held question and timer, idempotent answers by `(game, question, player)`, server-clock scoring. Tests: scoring and timing units on a fake clock, an idempotence spec, a two-player integration game.
+2. **The game and its authority (built, server only).** A `quiz_games` row, a join code, host start/next/end, the server-held question and timer, idempotent answers by `(game, question, player)`, server-clock scoring. Tests: scoring and timing units on a fake clock, an idempotence spec, a two-player integration game.
 3. **Players and realtime.** Guest and member join, pseudonyms, a signed guest game token for the WebSocket, the phone screen, reconnect rule, projected and phones-only modes, rankings. Tests: gateway spec, reconnect specs, a browser spec of a two-context game.
 4. **Moderation and results.** Hide and remove gestures, results view, summary PDF, the 30-day retention sweep, Art. 30 register. Tests: sweep spec, hidden-text-never-in-results spec.
 5. **The other question types** (ordering, slider, pin, word cloud, open answer, brainstorm, scale) and images, one family at a time.
