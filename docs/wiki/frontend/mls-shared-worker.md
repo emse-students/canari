@@ -408,6 +408,8 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
            workers run on the shared worker's own thread: a mint or a catch-up page stalls every tab's
            calls, and `terminate()` cannot stop a mint that is running. Scenario: a 50-package mint
            with a tab waiting on `describe`.
+   2b. **The gesture host** (`mlsGestureHost.ts`, [below](#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)):
+      every commit-bearing gesture asks one seam which tab runs it; in-page, no behaviour change.
    3. **The socket and the persister move into the worker.**
    4. **The boot is wired**, with the gate review's three items: "a gesture" is any `pointerdown` or
       `keydown`; an immediate re-attach once the dead worker PROVED progress; an `onConnection` hook.
@@ -445,6 +447,28 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
    release, eligibility, `stateAuthority`'s load fact, the follower boot, `tabCommitDelegation`'s
    executors and the `emit-frame` / `seal-salon-message` handovers. In the same change as slice 3's
    switch-on for production: removing the reload-on-lead-change and the follower boot is one change.
+
+### The gesture host, a step of slice 3 between pull requests 2 and 3 (2026-12-06)
+
+`IMlsService` forwards the service's methods (pull requests 1 and 2), but a commit-bearing GESTURE
+(a send, an invite, a rename, a pin change, a Graine seal) never called the service on its own: it
+first asked which tab runs it, reading `refusesCommitsHere()` or the tab role, and handed it to the
+leader over `delegateCommitToLeader` otherwise. That decision lived in about thirty call sites. The
+worker has no such tab, so the decision needs ONE seam before the boot (pull request 4) is wired,
+or the boot would edit every site. **The web behaves exactly as before: the host is in-page.**
+
+**`mls-client/mlsGestureHost.ts`** - `runsHere()` (may this document write: `!refusesCommitsHere()`),
+`handsOver()` (is a gesture routed to the owner: this tab follows - a leader promoted in place still
+runs it, and the service refuses it, typed) and `handOver(op)` (the delegation, answered by value).
+33 sites that read `refusesCommitsHere()`, called `delegateCommitToLeader` or routed a gesture on
+`getTabLeadership() === 'follower'` ask the host instead, and `mlsGestureHost.test.ts` fails any new
+one. The service's own write guards stay, allow-listed: they move with the service. Every OTHER read
+of the tab's role (15, in 10 files: read gates, the outbox, repair, calls) is pinned by an exact
+inventory in that test - pull request 4's work list, since a tab that runs no election would
+otherwise read as a leader. So is `promotedSinceLoad()`, which still guards hand-overs
+(`frameFromAnyTab`, `channelSeal`, `outbox`, `repair`): pull request 4 gives it a meaning under the
+worker host, or pull request 5 deletes it with the promotion it describes. Pull request 4 then
+installs a worker gesture host (`runsHere()` false in every tab, `handOver` a call over the port).
 
 ## Readings owed
 

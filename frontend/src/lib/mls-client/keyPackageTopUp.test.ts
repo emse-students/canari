@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authority = vi.hoisted(() => ({ refuses: false }));
-vi.mock('./stateAuthority', async (importOriginal) => ({
+vi.mock('$lib/mls-client/stateAuthority', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./stateAuthority')>()),
   refusesCommitsHere: () => authority.refuses,
 }));

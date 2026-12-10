@@ -132,9 +132,7 @@ import {
   reportMemberRemovalFailure,
 } from '$lib/utils/chat/conversationRefusalMessage';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
-import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import {
-  delegateCommitToLeader,
   type DelegatedCommitExecutors,
   type DelegatedOutcome,
   type DelegatedRemovalResult,
@@ -189,6 +187,7 @@ import { currentEntryKey, memoryFor } from '$lib/navigation/historyEntry';
 import { sectionOf } from '$lib/navigation/backToOrigin';
 import { captureSelectionTurn, type SelectionTurn } from '$lib/utils/chat/selectionTurn';
 import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /** Messages loaded per scroll-up DB page request. */
 const OLDER_MESSAGES_PAGE = 50;
@@ -2202,7 +2201,7 @@ export function useConversations() {
     // A FOLLOWER TAB ASKS NO PEER: the ask is an MLS frame, which only the leader's copy sends, and
     // the answer arrives on the leader's socket, which only the leader stores. The reader is told to
     // scroll in the main tab - a typed refusal, never a silent `unavailable`.
-    if (refusesCommitsHere()) {
+    if (!mlsGestureHost().runsHere()) {
       ctx.log(
         `[HISTORY_RANGE] ${contactName.slice(0, 8)}… not asked from a follower tab - the main tab asks`
       );
@@ -2865,10 +2864,10 @@ export function useConversations() {
       releaseLanding: true,
     });
     // A FOLLOWER TAB HANDS THE CREATION TO THE LEADER, which alone may commit (`tabCommitDelegation`).
-    if (getTabLeadership() === 'follower') {
+    if (mlsGestureHost().handsOver()) {
       return createThroughLeader(
         turn,
-        () => delegateCommitToLeader({ kind: 'create-group', name: nameRaw }),
+        () => mlsGestureHost().handOver({ kind: 'create-group', name: nameRaw }),
         ctx,
         'group-create'
       );
@@ -2917,10 +2916,10 @@ export function useConversations() {
     const turn = silent
       ? captureSelectionTurn()
       : noteReaderGesture({ label: 'Mes notes', from: 'tap', releaseLanding: true });
-    if (getTabLeadership() === 'follower') {
+    if (mlsGestureHost().handsOver()) {
       return createThroughLeader(
         turn,
-        () => delegateCommitToLeader({ kind: 'create-self' }),
+        () => mlsGestureHost().handOver({ kind: 'create-self' }),
         ctx,
         silent ? null : 'tap',
         (key) => loadHistoryOf(key, ctx)
@@ -3172,8 +3171,8 @@ export function useConversations() {
     try {
       // A FOLLOWER TAB HANDS THE INVITATION TO THE LEADER (`tabCommitDelegation.ts`) and reports
       // the leader's answer exactly as its own.
-      if (getTabLeadership() === 'follower') {
-        const answer = await delegateCommitToLeader({
+      if (mlsGestureHost().handsOver()) {
+        const answer = await mlsGestureHost().handOver({
           kind: 'invite',
           groupId: convo.id,
           memberIds: normalized,
@@ -3328,10 +3327,10 @@ export function useConversations() {
       select === 'tap'
         ? noteReaderGesture({ label: 'a DM', from: 'tap', releaseLanding: true })
         : captureSelectionTurn();
-    if (getTabLeadership() === 'follower') {
+    if (mlsGestureHost().handsOver()) {
       return createThroughLeader(
         turn,
-        () => delegateCommitToLeader({ kind: 'start-direct', contact: contactNameRaw }),
+        () => mlsGestureHost().handOver({ kind: 'start-direct', contact: contactNameRaw }),
         ctx,
         select
       );
@@ -3722,7 +3721,7 @@ export function useConversations() {
     // commit is owed (`MemberRemovalNotCommittedError`): the person is out either way. Outside the
     // `try`, so a failed reread is never reported as a failed removal.
     let recorded: boolean;
-    if (getTabLeadership() === 'follower') {
+    if (mlsGestureHost().handsOver()) {
       recorded = await removeThroughLeader(convo.id, memberId, ctx);
     } else {
       recorded = await removeHere(convo.id, key, memberId, ctx);
@@ -3773,7 +3772,7 @@ export function useConversations() {
     memberId: string,
     ctx: ConversationContext
   ): Promise<boolean> {
-    const answer = await delegateCommitToLeader({ kind: 'remove', groupId, memberId });
+    const answer = await mlsGestureHost().handOver({ kind: 'remove', groupId, memberId });
     if (answer.status === 'refused') {
       ctx.log(`[REMOVE_MEMBER] ${memberId.slice(0, 8)} not removed: ${answer.reason}`);
       reportDelegationRefusal(answer.reason);

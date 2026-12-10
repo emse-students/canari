@@ -2,18 +2,18 @@ import type { IMlsService } from './IMlsService';
 import { DELIVERY } from './frameDelivery';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { FollowerTabSendError } from './commitSubmission';
-import { promotedSinceLoad, refusesCommitsHere } from './stateAuthority';
+import { promotedSinceLoad } from './stateAuthority';
 import { openSealedBytes, sealBytes } from '$lib/encryption';
 import { requireGraineRuntime } from '$lib/utils/graine/runtime';
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import {
-  delegateCommitToLeader,
   type DelegatedCommitExecutors,
   type DelegationRefusal,
   type HandedFrameDelivery,
   type HandedOverBytes,
   type HandoverUnsent,
 } from '$lib/utils/chat/tabCommitDelegation';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /**
  * A FOLLOWER TAB'S MLS FRAME, SENT BY THE LEADER (2026-11-11).
@@ -138,7 +138,7 @@ export async function sendFrameFromThisTab(
   options: { messageId?: string; delivery?: HandedFrameDelivery } = {}
 ): Promise<{ receivedAt: number | null }> {
   const delivery = options.delivery ?? 'visible';
-  if (!refusesCommitsHere()) {
+  if (mlsGestureHost().runsHere()) {
     try {
       const sent = await mlsService.sendMessage(
         groupId,
@@ -157,7 +157,7 @@ export async function sendFrameFromThisTab(
   if (promotionReloadOwed(`the frame of ${groupId.slice(0, 8)}...`)) {
     throw new FrameNotHandedError(groupId, 'reload-owed');
   }
-  const answer = await delegateCommitToLeader({
+  const answer = await mlsGestureHost().handOver({
     kind: 'emit-frame',
     groupId,
     frame: await sealForHandover(bytes),
