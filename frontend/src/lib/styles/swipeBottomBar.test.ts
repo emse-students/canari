@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const APP_CSS = readFileSync('src/app.css', 'utf8');
+const LAYOUT = readFileSync('src/routes/+layout.svelte', 'utf8');
 const NAV = readFileSync('src/lib/components/navigation/BottomNav.svelte', 'utf8');
 
 describe('the bottom bar during a tab swipe', () => {
@@ -22,10 +23,28 @@ describe('the bottom bar during a tab swipe', () => {
     expect(APP_CSS).not.toMatch(/(^|\n)#bottom-nav\s*\{[^}]*view-transition-name/);
   });
 
-  it('is never faded, morphed or left behind: old hidden, group and new do not animate', () => {
-    expect(APP_CSS).toMatch(/::view-transition-old\(bottom-nav\)\s*\{\s*display: none;/);
+  it('is never faded, morphed or left behind: the three pseudo-elements do not animate', () => {
     expect(APP_CSS).toMatch(
-      /::view-transition-group\(bottom-nav\),\s*html\[data-swipe-nav\]::view-transition-new\(bottom-nav\)\s*\{\s*animation: none;/
+      /::view-transition-group\(bottom-nav\),\s*html\[data-swipe-nav\]::view-transition-old\(bottom-nav\),\s*html\[data-swipe-nav\]::view-transition-new\(bottom-nav\)\s*\{\s*animation: none;/
     );
+  });
+
+  // THE BLINK (owner, 2026-12-10): the old capture was display:none, so the bar was absent for the
+  // whole wait on navigation.complete. It must stay painted until the new, opaque capture covers it.
+  it('keeps the old capture painted: hiding it made the bar vanish while the page loaded', () => {
+    expect(APP_CSS).not.toMatch(
+      /html\[data-swipe-nav\]::view-transition-old\(bottom-nav\)\s*\{[^}]*(display: none|opacity: 0)/
+    );
+  });
+
+  it('hides the old capture when the destination draws no bar (camera), keyed on the marker', () => {
+    expect(APP_CSS).toMatch(
+      /html\[data-swipe-nav\]:not\(\[data-swipe-nav-bar\]\)::view-transition-old\(bottom-nav\)\s*\{\s*display: none;/
+    );
+    expect(LAYOUT).toContain("root.dataset.swipeNavBar = ''");
+  });
+
+  it('does not transition its own tab pill while the swipe is under way', () => {
+    expect(APP_CSS).toMatch(/html\[data-swipe-nav\] #bottom-nav \*\s*\{\s*transition: none;/);
   });
 });
