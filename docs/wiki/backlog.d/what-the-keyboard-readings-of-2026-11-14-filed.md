@@ -9,7 +9,7 @@ _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
 Read on the owner's Pixel 6a (Android 17, 60 Hz), Canari `1.6.12`, screen-recorded and read frame by
-frame ([the motion study](keyboard-motion-like-android-messages.md)). Of the four findings of that
+frame ([the keyboard motion](../frontend/keyboard-and-send-motion.md)). Of the four findings of that
 session, three are closed: the photo DM that landed on older messages
 ([the flag is only ever the reader's](../frontend/modules/chat.md#the-flag-is-only-ever-the-readers-2026-11-21)),
 the short DM's history spinner and double jump, and the short DM sitting at the top (both
