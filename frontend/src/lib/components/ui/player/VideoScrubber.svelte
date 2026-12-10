@@ -123,6 +123,7 @@
       : 'h-11 items-center'}"
     style={variant === 'line' ? `height: ${SEEK_LINE_TOUCH_REM}rem` : undefined}
     role="slider"
+    data-owns-horizontal-swipe
     tabindex="0"
     aria-label={m.video_seek_label()}
     aria-valuemin={0}

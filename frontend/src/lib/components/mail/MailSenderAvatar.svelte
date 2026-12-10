@@ -74,7 +74,7 @@
 </script>
 
 {#if member}
-  <div class="shrink-0 {className}" data-mail-sender-member>
+  <div class="shrink-0 overflow-hidden {className}" data-mail-sender-member>
     <Avatar userId={member} fill fallbackLabel={name} />
   </div>
 {:else}
