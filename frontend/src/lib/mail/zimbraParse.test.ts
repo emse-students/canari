@@ -188,6 +188,38 @@ describe('lists', () => {
     });
   });
 
+  it("a row is dated and sorted by its newest RECEIVED message, never the account's own", () => {
+    const page = parseConversationPage(
+      {
+        SearchResponse: {
+          c: [
+            // Answered last by the account: its Sent hit (300) must not date or bump the row.
+            {
+              id: 'a',
+              d: 300,
+              m: [
+                { id: '1', l: '2', d: 100 },
+                { id: '2', l: '5', d: 300 },
+              ],
+            },
+            { id: 'b', d: 200, m: [{ id: '3', l: '2', sf: '200' }] },
+            // Every hit is the account's own (a Sent list): the own date stands.
+            { id: 'c', d: 50, m: [{ id: '4', l: '5', d: 50 }] },
+            // No hits carrying a date: the conversation's own date.
+            { id: 'd', d: 400 },
+          ],
+        },
+      },
+      0
+    );
+    expect(page.items.map((c) => [c.id, c.date])).toEqual([
+      ['d', 400],
+      ['b', 200],
+      ['a', 100],
+      ['c', 50],
+    ]);
+  });
+
   it('a message page', () => {
     const page = parseMessagePage(
       {

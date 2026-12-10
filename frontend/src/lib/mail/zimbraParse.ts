@@ -184,6 +184,25 @@ export function flattenFolders(folders: readonly MailFolder[]): MailFolder[] {
   return folders.flatMap((f) => [f, ...flattenFolders(f.children)]);
 }
 
+/** The folders whose messages are the account's OWN (Sent 5, Drafts 6): they never date a row. */
+const OWN_FOLDERS = new Set(['5', '6']);
+
+/**
+ * The date a row shows and sorts by: the newest RECEIVED message of the conversation (owner,
+ * 2026-12-10), so the account's own answer never bumps a thread. Read from the `m` hits Zimbra puts
+ * in a conversation result (`l` the folder, `d`, else `sf` the sort value); with none that carries a
+ * date, or when every one is the account's own (a Sent list), the conversation's own `d`.
+ */
+export function receivedDate(c: Json): number {
+  const dates: number[] = [];
+  for (const hit of list(c.m)) {
+    if (OWN_FOLDERS.has(str(hit.l) ?? '')) continue;
+    const d = num(hit.d) || num(hit.sf);
+    if (d > 0) dates.push(d);
+  }
+  return dates.length ? Math.max(...dates) : num(c.d);
+}
+
 function conversationOf(c: Json): ConversationSummary | null {
   const id = str(c.id);
   if (!id) return null;
@@ -191,7 +210,7 @@ function conversationOf(c: Json): ConversationSummary | null {
     id,
     subject: str(c.su) ?? '',
     fragment: str(c.fr) ?? '',
-    date: num(c.d),
+    date: receivedDate(c),
     messageCount: num(c.n),
     unreadCount: num(c.u),
     senders: addresses(c.e, 'f'),
@@ -219,9 +238,13 @@ function messageSummaryOf(m: Json): MessageSummary | null {
 export function parseConversationPage(body: Json, offset: number): Page<ConversationSummary> {
   const response = responseOf(body, 'SearchResponse');
   return {
+    // Stable, newest received first: the server's order already is, unless an own message moved a row.
     items: list(response.c)
       .map(conversationOf)
-      .filter((c): c is ConversationSummary => c !== null),
+      .filter((c): c is ConversationSummary => c !== null)
+      .map((c, index) => ({ c, index }))
+      .sort((a, b) => b.c.date - a.c.date || a.index - b.index)
+      .map((entry) => entry.c),
     offset,
     hasMore: response.more === true,
   };

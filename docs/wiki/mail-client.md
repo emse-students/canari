@@ -379,11 +379,12 @@ screen - which D13 never sent - and keeps per hash only Gravatar's answer, unlin
 for 24 h; no log line holds a hash or a prefix of one. Declared in the register
 (C33, section 8: legal basis 6.1.f) and the privacy policy (sections 2, 4 and 5).
 
-## The order: newest on top, fixed (owner, 2026-12-05)
+## The order: newest first in a list, oldest first in a thread (owner, 2026-12-05, thread reversed 2026-12-10)
 
 Every list asks Partage for `sortBy: dateDesc` and the client never re-sorts or reverses a page (the
-pagination append keeps the server's order). An opened conversation is parsed newest first
-(`parseConversation`), the newest is the one open, and the answer buttons sit in each message header (see below). There is no setting.
+pagination append keeps the server's order, a page only being stably sorted on its rows' received date). An opened
+conversation is laid out OLDEST first, the last message open at the bottom (2026-12-10, [mail-thread](mail-thread.md)); the
+answer buttons sit in each message header (see below). There is no setting.
 
 ## A row's names and faces (owner, 2026-12-09)
 
@@ -405,7 +406,7 @@ wrote, the one thing the summary cannot tell. `ConversationSummary.senders` stay
   one face (the Canari photo, Gravatar or coloured initials, `MailSenderAvatar`); two or more are the
   two most recent stacked as in the chat's unnamed group, the most recent in front. The account's own
   face only when it is the only participant.
-- The thread view stays newest on top: that is the decision above (2026-12-05), not a defect.
+- The thread view is chronological, oldest on top (2026-12-10): [mail-thread](mail-thread.md).
 
 ## What was measured (2026-11-27)
 
@@ -495,7 +496,7 @@ Owner feedback on the Mail tab, from the Mi 9T:
 - **Answer buttons and the quote (2026-12-09).** Reply, Reply all (only when the message has other recipients) and Forward are icon buttons in EACH message header, beside the date (`data-mail-message-actions`); the bar under the thread is gone. In the composer the body field holds only what the reader writes: a reply's or forward's quoted original is split off (`splitQuote`), shown below the field collapsed behind a "..." toggle (attribution then the original, chevrons removed, left rule) and joined back on send, on save and in the device copy (`joinQuote`, `bodyWithoutQuote`), so the wire text is byte-identical to what `replyMessage` and `forwardMessage` build. A kept copy whose text no longer ends with the quote keeps its text and drops the quote (nothing shown twice). The field grows with its text (the dialog scrolls as one surface) and the free height below it puts the caret in the field.
 - **Left for later:** [p3-mail-design-benchmark-follow-ups](backlog.d/p3-mail-design-benchmark-follow-ups.md).
 - **Account block.** The folder column header shows the member's photo (shared `Avatar`) and NAME as the title, the address below ("Mail de l'ecole" dropped). **Desktop cards.** Folders, list and reader are the chat's own `.sidebar-panel` / `.chat-thread-panel` cards on the tinted ground; the list title is `text-base font-bold` like "Discussions".
-- **Reader.** On desktop one header row: subject and star left, the action icons right (`MailActionBar inline`); the reply buttons follow the last message instead of a pinned bar; the phone keeps its top app bar. The recipients line is one button: click shows every name and address (To and Cc apart), click again folds it (`foldRecipients`). Opening rule (`initiallyExpanded`): a lone message opens expanded; in a thread the newest and every unread one do, earlier read ones stay collapsed and clickable.
+- **Reader.** On desktop one header row: subject and star left, the action icons right (`MailActionBar inline`); the reply buttons follow the last message instead of a pinned bar; the phone keeps its top app bar. The recipients line is one button: click shows every name and address (To and Cc apart), click again folds it (`foldRecipients`). Opening rule (`initiallyExpanded`, `lib/mail/mailThread.ts`): a lone message opens expanded; in a thread the LAST and every unread one do, earlier read ones stay collapsed and clickable ([mail-thread](mail-thread.md)).
 - **Filter chips (Non lus, Suivis, Pieces jointes) did nothing.** Cause: the screen's `view` is only set by the screen that opened the list; when the store was already opened (the badge warm-up) it stayed `null`, and `onQuery` / `refresh` ran `if (view) ...`. Fix: `activeView(view, store.currentFolderId)` derives the view from the store's folder; the query is Zimbra's (`is:unread`, `is:flagged`, `has:attachment`), no local filtering. Tests: `mailView.test.ts` (one per chip).
 - **Tout marquer comme lu.** One `FolderActionRequest op=read` on the folder listed (`MailStore.markFolderRead`), optimistic with a rollback and a typed, logged failure; the folder count and the badge follow through `refreshFolders`. Not offered for a search or the Suivis view, and refused (`transport`) offline since a folder-wide read cannot be replayed as ids.
 - **Delete key.** On desktop, Delete (Backspace on a Mac) on a selected or open mail runs the SAME `apply('trash')` as the trash button, then opens the next mail (`mailShortcuts.ts`); ignored while a field has focus; the key is named in the button's title. It never permanently deletes: the Corbeille's "Supprimer definitivement" stays the menu action.

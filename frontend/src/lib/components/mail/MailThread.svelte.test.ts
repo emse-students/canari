@@ -109,12 +109,12 @@ describe('MailThread answer buttons', () => {
 
   it('give each message of a thread its own set, acting on that message', async () => {
     const { target, onCompose } = await render([
-      message('2', 1, 1),
-      { ...message('1', 1), flags: { ...message('1', 1).flags, unread: true } },
+      { ...message('1', 1), date: 1, flags: { ...message('1', 1).flags, unread: true } },
+      { ...message('2', 1, 1), date: 2 },
     ]);
     const sets = target.querySelectorAll('[data-mail-message-actions]');
     expect(sets).toHaveLength(2);
-    sets[1].querySelector('button')!.click();
+    sets[0].querySelector('button')!.click();
     expect(onCompose).toHaveBeenCalledWith('reply', expect.objectContaining({ id: '1' }));
   });
 });
@@ -140,5 +140,69 @@ describe('MailThread reply all follows replyMessage', () => {
     expect(labels(target.querySelector('[data-mail-message-actions]')!)).toContain(
       'Répondre à tous'
     );
+  });
+});
+
+describe('MailThread chronological layout', () => {
+  const at = (id: string, date: number, extra: Partial<MailMessage> = {}) => ({
+    ...message(id, 1),
+    date,
+    ...extra,
+  });
+  const order = (root: Element) =>
+    [
+      ...root.querySelectorAll(
+        '[data-mail-message], [data-mail-message-folded], [data-mail-thread-gap]'
+      ),
+    ].map((el) =>
+      el.hasAttribute('data-mail-thread-gap')
+        ? 'gap'
+        : el.hasAttribute('data-mail-message-folded')
+          ? 'folded'
+          : 'open:' + el.getAttribute('data-mail-message-id')
+    );
+
+  it('shows first folded, a block for the middle ones, the last open - oldest to newest', async () => {
+    const { target } = await render([at('4', 4), at('1', 1), at('3', 3), at('2', 2)].map((x) => x));
+    // Four messages: one middle pair -> block.
+    expect(order(target)).toEqual(['folded', 'gap', 'open:4']);
+  });
+
+  it('includes the account own sent answer, last and open, when it answered last', async () => {
+    const own = at('9', 9, { folderId: '5', from: { address: 'me@etu.emse.fr', name: null } });
+    const { target } = await render([at('1', 1), own], ['me@etu.emse.fr']);
+    expect(order(target)).toEqual(['folded', 'open:9']);
+  });
+
+  it('opens the middle block on a tap', async () => {
+    const { target } = await render([at('1', 1), at('2', 2), at('3', 3), at('4', 4)]);
+    (target.querySelector('[data-mail-thread-gap]') as HTMLElement).click();
+    flushSync();
+    expect(order(target)).toEqual(['folded', 'folded', 'folded', 'open:4']);
+  });
+
+  it('opens scrolled to the last message', async () => {
+    const calls: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      calls.push(this.getAttribute('data-mail-message-id') ?? '?');
+    };
+    try {
+      await render([at('1', 1), at('2', 2)]);
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('2'));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('collapses the quoted history of a text message behind a toggle', async () => {
+    const { target } = await render([
+      at('1', 1, { text: ['Oui.', '', 'Le 9 dec, Anne a ecrit :', '> Tu viens ?'].join('\n') }),
+    ]);
+    expect(target.textContent).toContain('Oui.');
+    expect(target.textContent).not.toContain('Tu viens');
+    (target.querySelector('[data-mail-quote-toggle]') as HTMLElement).click();
+    flushSync();
+    expect(target.textContent).toContain('Tu viens');
   });
 });

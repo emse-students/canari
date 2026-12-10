@@ -2,8 +2,10 @@
   /**
    * A CONVERSATION OPENED (mockup "Lecture d'un fil", the desktop's third column).
    *
-   * Loaded whole (`MailApi.conversation`), newest first: the newest message on top and open, the earlier ones
-   * folded to one line each below it, and beyond two of them a "N messages plus anciens" pill. An unread
+   * Loaded whole (`MailApi.conversation`) and laid out chronologically (`threadLayout`, owner, 2026-12-10):
+   * the first message folded to a line, a "N messages" block for two or more read ones between, the last
+   * message open at the bottom with every unread one, the view opening on the last. The account's own
+   * answers (Sent) are part of it; what each message quotes sits behind a "..." toggle. An unread
    * conversation is marked read as it opens - one call, through the store, so the list and the
    * badge follow. Its read and flag state follow EVERY action the server applied to it, whoever
    * pressed it (`MailStore.onActed`), so the star and the bar always offer the opposite of what it
@@ -13,6 +15,7 @@
   import {
     ChevronDown,
     Download,
+    Ellipsis,
     Forward,
     LoaderCircle,
     Reply,
@@ -34,19 +37,33 @@
     attachmentFileName,
     displayNameOf,
     foldRecipients,
-    initiallyExpanded,
     isSelf,
     mailFullDate,
     mailListDate,
   } from '$lib/mail/mailFormat';
   import { isInlineImagePart } from '$lib/mail/mailHtml';
   import { replyMessage } from '$lib/mail/mailCompose';
+  import { splitQuotedHtml, splitQuotedText } from '$lib/mail/mailQuote';
+  import {
+    initiallyExpanded,
+    scrollTargetId,
+    threadLayout,
+    threadMessages,
+  } from '$lib/mail/mailThread';
   import type { MailConversation, MailMessage, OutgoingMessage } from '$lib/mail/mailTypes';
   import type { MailUiAction } from '$lib/mail/mailView';
   import { formatFileSize } from '$lib/utils/fileSize';
   import { saveBlobAs } from '$lib/utils/fileDownload';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
+
+  /** What a message quotes: its own part (html or text) and the quoted tail (text only). */
+  interface MessageQuote {
+    quoted: boolean;
+    html: string;
+    text: string;
+    tail: string;
+  }
 
   interface Props {
     client: MailClient;
@@ -83,7 +100,11 @@
   let failure = $state<MailError | null>(null);
   let loading = $state(false);
   let expanded = $state<ReadonlySet<string>>(new Set());
-  let showOlder = $state(false);
+  /** The folded middle block was opened. */
+  let showMiddle = $state(false);
+  /** The messages whose quoted history is shown. */
+  let quotesOpen = $state<ReadonlySet<string>>(new Set());
+  let scroller = $state<HTMLElement | null>(null);
   /** The messages whose whole recipients line is open (folded to "à A, B et N autres" otherwise). */
   let recipientsOpen = $state<ReadonlySet<string>>(new Set());
 
@@ -103,11 +124,12 @@
     return load(conversationId);
   }
 
-  /** Draws `opened`: the newest message open, the older ones folded. */
+  /** Draws `opened`: the last message and the unread ones open, the rest folded. */
   function show(opened: MailConversation) {
     conversation = opened;
-    expanded = initiallyExpanded(opened.messages);
-    showOlder = false;
+    expanded = initiallyExpanded(threadMessages(opened.messages));
+    showMiddle = false;
+    quotesOpen = new Set();
   }
 
   /**
@@ -173,14 +195,15 @@
     })
   );
 
-  const messages = $derived(conversation?.messages ?? []);
+  /** Oldest first, Sent included, Trash and Junk out, one copy per Message-ID. */
+  const messages = $derived(threadMessages(conversation?.messages ?? []));
 
   /**
-   * The R, A and F keys: reply, reply all or forward the NEWEST message, as the buttons in each message's
+   * The R, A and F keys: reply, reply all or forward the LAST message, as the buttons in each message's
    * header do. Resolves `false` while the thread is not drawn yet (nothing to answer: logged).
    */
   export function composeNewest(kind: 'reply' | 'reply_all' | 'forward'): boolean {
-    const newest = messages[0];
+    const newest = messages.at(-1);
     if (!newest) {
       Log.d('MAIL-UI', `${kind} key: the thread is not drawn yet - nothing to answer`);
       return false;
@@ -198,16 +221,44 @@
   }
   const anyUnread = $derived(messages.some((msg) => msg.flags.unread));
   const flagged = $derived(messages.some((msg) => msg.flags.flagged));
-  /** Folded messages after the newest (the list is newest first): the newest and the oldest stay, the middle ones sit behind the pill. */
-  const visible = $derived(
-    showOlder || messages.length <= 3
-      ? messages
-      : messages.filter(
-          (msg, i) =>
-            i === 0 || i === messages.length - 1 || msg.flags.unread || expanded.has(msg.id)
-        )
-  );
-  const hiddenCount = $derived(messages.length - visible.length);
+  const layout = $derived(threadLayout(messages, expanded, showMiddle));
+  /** What each message quotes, found once per message. */
+  const quotes = $derived.by(() => {
+    const found = new Map<string, MessageQuote>();
+    for (const msg of messages) {
+      if (msg.html !== null) {
+        const split = splitQuotedHtml(msg.html);
+        found.set(msg.id, { quoted: split.quoted, html: split.visible, text: '', tail: '' });
+      } else {
+        const split = splitQuotedText(msg.text ?? msg.fragment);
+        found.set(msg.id, {
+          quoted: split.quoted !== '',
+          html: '',
+          text: split.visible,
+          tail: split.quoted,
+        });
+      }
+    }
+    return found;
+  });
+
+  function toggleQuote(id: string) {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a copy, assigned whole to the state
+    const next = new Set(quotesOpen);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    quotesOpen = next;
+    Log.d('MAIL-UI', `quoted history ${next.has(id) ? 'shown' : 'hidden'}`);
+  }
+
+  /** The view opens on the last message (its top), once per drawn thread. */
+  $effect(() => {
+    const target = scrollTargetId(messages);
+    if (!target || !scroller) return;
+    const el = scroller.querySelector(`[data-mail-message-id="${CSS.escape(target)}"]`);
+    Log.d('MAIL-UI', 'thread scrolled to the last message');
+    el?.scrollIntoView?.({ block: 'start' });
+  });
 
   function toggleExpanded(id: string) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a copy, assigned whole to the state
@@ -269,7 +320,7 @@
     />
   {/if}
 
-  <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+  <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4" bind:this={scroller}>
     {#if failure && !conversation}
       <MailStatePanel
         Icon={TriangleAlert}
@@ -317,171 +368,206 @@
       </div>
 
       <div class="flex flex-col gap-3">
-        {#each visible as message, i (message.id)}
-          {@const sender = message.from}
-          {@const senderName = sender
-            ? isSelf(sender, self)
-              ? m.mail_sender_me()
-              : displayNameOf(sender)
-            : m.mail_sender_unknown()}
-          {#if i === 1 && hiddenCount > 0}
+        {#each layout as item, i (item.kind === 'gap' ? `gap-${i}` : item.message.id)}
+          {#if item.kind === 'gap'}
             <Button
               variant="soft"
               size="compact"
               class="self-start rounded-full"
-              onclick={() => (showOlder = true)}
+              onclick={() => (showMiddle = true)}
+              data-mail-thread-gap
             >
-              {m.mail_older_messages({ count: hiddenCount })}
-            </Button>
-          {/if}
-          {#if !expanded.has(message.id)}
-            <Button
-              variant="bare"
-              class="bg-cn-surface-alt flex items-center gap-3 rounded-lg px-3 py-2 text-left"
-              onclick={() => toggleExpanded(message.id)}
-              data-mail-message-folded
-            >
-              <MailSenderAvatar
-                address={sender?.address ?? null}
-                name={senderName}
-                seed={message.id}
-                class="h-8 w-8 shrink-0 rounded-full text-xs"
-              />
-              <span class="flex min-w-0 flex-1 flex-col">
-                <span class="text-text-main truncate text-sm font-bold">{senderName}</span>
-                <span class="text-text-muted truncate text-sm">{message.fragment}</span>
-              </span>
-              <span class="text-text-muted shrink-0 text-xs"
-                >{mailListDate(message.date, Date.now())}</span
-              >
+              {m.mail_thread_hidden_messages({ count: item.count })}
             </Button>
           {:else}
-            <article class="flex flex-col gap-3" data-mail-message>
-              <div class="flex items-start gap-3">
+            {@const message = item.message}
+            {@const quote = quotes.get(message.id)}
+            {@const quoteShown = quotesOpen.has(message.id)}
+            {@const sender = message.from}
+            {@const senderName = sender
+              ? isSelf(sender, self)
+                ? m.mail_sender_me()
+                : displayNameOf(sender)
+              : m.mail_sender_unknown()}
+            {#if !expanded.has(message.id)}
+              <Button
+                variant="bare"
+                class="bg-cn-surface-alt flex items-center gap-3 rounded-lg px-3 py-2 text-left"
+                onclick={() => toggleExpanded(message.id)}
+                data-mail-message-folded
+              >
                 <MailSenderAvatar
                   address={sender?.address ?? null}
                   name={senderName}
                   seed={message.id}
-                  class="h-10 w-10 shrink-0 rounded-full text-sm"
+                  class="h-8 w-8 shrink-0 rounded-full text-xs"
                 />
-                <div class="flex min-w-0 flex-1 flex-col">
-                  <Button
-                    variant="bare"
-                    class="flex min-w-0 flex-col text-left"
-                    onclick={() => toggleExpanded(message.id)}
-                    aria-expanded="true"
-                  >
-                    <span class="flex items-baseline gap-2">
-                      <span class="text-text-main min-w-0 flex-1 truncate text-base font-extrabold"
-                        >{senderName}</span
-                      >
-                      <span class="text-text-muted shrink-0 text-xs"
-                        >{mailFullDate(message.date)}</span
-                      >
-                    </span>
-                    {#if sender}
-                      <span class="text-text-muted truncate text-xs">{sender.address}</span>
-                    {/if}
-                  </Button>
-                  {#if recipientsLine(message, false)}
-                    {@const open = recipientsOpen.has(message.id)}
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span class="text-text-main truncate text-sm font-bold">{senderName}</span>
+                  <span class="text-text-muted truncate text-sm">{message.fragment}</span>
+                </span>
+                <span class="text-text-muted shrink-0 text-xs"
+                  >{mailListDate(message.date, Date.now())}</span
+                >
+              </Button>
+            {:else}
+              <article
+                class="flex flex-col gap-3"
+                data-mail-message
+                data-mail-message-id={message.id}
+              >
+                <div class="flex items-start gap-3">
+                  <MailSenderAvatar
+                    address={sender?.address ?? null}
+                    name={senderName}
+                    seed={message.id}
+                    class="h-10 w-10 shrink-0 rounded-full text-sm"
+                  />
+                  <div class="flex min-w-0 flex-1 flex-col">
                     <Button
                       variant="bare"
-                      class="text-text-muted flex min-w-0 items-start gap-1 text-left text-xs"
-                      onclick={() => toggleRecipients(message.id)}
-                      aria-expanded={open}
-                      data-mail-recipients-toggle
+                      class="flex min-w-0 flex-col text-left"
+                      onclick={() => toggleExpanded(message.id)}
+                      aria-expanded="true"
                     >
-                      <span class={open ? 'break-words whitespace-pre-line' : 'truncate'}
-                        >{recipientsLine(message, open)}</span
-                      >
-                      <ChevronDown
-                        size={14}
-                        class="mt-px shrink-0 {open ? 'rotate-180' : ''}"
-                        aria-hidden="true"
-                      />
+                      <span class="flex items-baseline gap-2">
+                        <span
+                          class="text-text-main min-w-0 flex-1 truncate text-base font-extrabold"
+                          >{senderName}</span
+                        >
+                        <span class="text-text-muted shrink-0 text-xs"
+                          >{mailFullDate(message.date)}</span
+                        >
+                      </span>
+                      {#if sender}
+                        <span class="text-text-muted truncate text-xs">{sender.address}</span>
+                      {/if}
                     </Button>
-                  {/if}
-                </div>
-                <div class="flex shrink-0 items-center" data-mail-message-actions>
-                  <Button
-                    variant="ghost"
-                    icon
-                    aria-label={m.mail_reply()}
-                    title={m.mail_reply()}
-                    onclick={() => onCompose('reply', message)}
-                  >
-                    <Reply size={20} />
-                  </Button>
-                  {#if offersReplyAll(message)}
+                    {#if recipientsLine(message, false)}
+                      {@const open = recipientsOpen.has(message.id)}
+                      <Button
+                        variant="bare"
+                        class="text-text-muted flex min-w-0 items-start gap-1 text-left text-xs"
+                        onclick={() => toggleRecipients(message.id)}
+                        aria-expanded={open}
+                        data-mail-recipients-toggle
+                      >
+                        <span class={open ? 'break-words whitespace-pre-line' : 'truncate'}
+                          >{recipientsLine(message, open)}</span
+                        >
+                        <ChevronDown
+                          size={14}
+                          class="mt-px shrink-0 {open ? 'rotate-180' : ''}"
+                          aria-hidden="true"
+                        />
+                      </Button>
+                    {/if}
+                  </div>
+                  <div class="flex shrink-0 items-center" data-mail-message-actions>
                     <Button
                       variant="ghost"
                       icon
-                      aria-label={m.mail_reply_all()}
-                      title={m.mail_reply_all()}
-                      onclick={() => onCompose('reply_all', message)}
+                      aria-label={m.mail_reply()}
+                      title={m.mail_reply()}
+                      onclick={() => onCompose('reply', message)}
                     >
-                      <ReplyAll size={20} />
+                      <Reply size={20} />
                     </Button>
-                  {/if}
-                  <Button
-                    variant="ghost"
-                    icon
-                    aria-label={m.mail_forward()}
-                    title={m.mail_forward()}
-                    onclick={() => onCompose('forward', message)}
-                  >
-                    <Forward size={20} />
-                  </Button>
-                </div>
-              </div>
-
-              {#if message.html !== null}
-                <MailHtmlFrame
-                  html={message.html}
-                  attachments={message.attachments}
-                  api={client.api}
-                  title={conversation.subject || m.mail_no_subject()}
-                  onMailto={onComposeMessage}
-                />
-              {:else}
-                <p class="text-text-main text-base break-words whitespace-pre-wrap">
-                  {message.text ?? message.fragment}
-                </p>
-              {/if}
-
-              {#if message.attachments.some((a) => !isInlineImagePart(a))}
-                <ul class="flex flex-wrap gap-2">
-                  {#each message.attachments as attachment, index (attachment.part)}
-                    {#if !isInlineImagePart(attachment)}
-                      <li>
-                        <Button
-                          variant="bare"
-                          class="border-cn-border flex items-center gap-3 rounded-lg border py-2 pr-3 pl-2 text-left"
-                          onclick={() => void download(message, index)}
-                          aria-label={m.mail_attachment_download({ name: attachment.filename })}
-                        >
-                          <span
-                            class="bg-cn-surface-alt text-text-main flex h-9 w-9 items-center justify-center rounded-lg"
-                            aria-hidden="true"
-                          >
-                            <Download size={18} />
-                          </span>
-                          <span class="flex min-w-0 flex-col">
-                            <span class="text-text-main max-w-48 truncate text-sm font-bold"
-                              >{attachment.filename}</span
-                            >
-                            <span class="text-text-muted text-xs"
-                              >{formatFileSize(attachment.size)}</span
-                            >
-                          </span>
-                        </Button>
-                      </li>
+                    {#if offersReplyAll(message)}
+                      <Button
+                        variant="ghost"
+                        icon
+                        aria-label={m.mail_reply_all()}
+                        title={m.mail_reply_all()}
+                        onclick={() => onCompose('reply_all', message)}
+                      >
+                        <ReplyAll size={20} />
+                      </Button>
                     {/if}
-                  {/each}
-                </ul>
-              {/if}
-            </article>
+                    <Button
+                      variant="ghost"
+                      icon
+                      aria-label={m.mail_forward()}
+                      title={m.mail_forward()}
+                      onclick={() => onCompose('forward', message)}
+                    >
+                      <Forward size={20} />
+                    </Button>
+                  </div>
+                </div>
+
+                {#if message.html !== null}
+                  <MailHtmlFrame
+                    html={quote?.quoted && !quoteShown ? quote.html : message.html}
+                    attachments={message.attachments}
+                    api={client.api}
+                    title={conversation.subject || m.mail_no_subject()}
+                    onMailto={onComposeMessage}
+                  />
+                {:else}
+                  <p class="text-text-main text-base break-words whitespace-pre-wrap">
+                    {quote?.quoted ? quote.text : (message.text ?? message.fragment)}
+                  </p>
+                {/if}
+                {#if quote?.quoted}
+                  <div data-mail-quote>
+                    <Button
+                      variant="bare"
+                      class="bg-cn-surface-alt text-text-muted hover:text-text-main flex h-6 items-center justify-center rounded-full px-3"
+                      title={quoteShown ? m.mail_compose_quote_hide() : m.mail_compose_quote_show()}
+                      aria-label={quoteShown
+                        ? m.mail_compose_quote_hide()
+                        : m.mail_compose_quote_show()}
+                      aria-expanded={quoteShown}
+                      data-mail-quote-toggle
+                      onclick={() => toggleQuote(message.id)}
+                    >
+                      <Ellipsis size={16} aria-hidden="true" />
+                    </Button>
+                    {#if quoteShown && message.html === null}
+                      <p
+                        class="border-cn-border text-text-muted mt-1 border-l-2 pl-3 text-sm break-words whitespace-pre-wrap"
+                        data-mail-quote-body
+                      >
+                        {quote.tail}
+                      </p>
+                    {/if}
+                  </div>
+                {/if}
+
+                {#if message.attachments.some((a) => !isInlineImagePart(a))}
+                  <ul class="flex flex-wrap gap-2">
+                    {#each message.attachments as attachment, index (attachment.part)}
+                      {#if !isInlineImagePart(attachment)}
+                        <li>
+                          <Button
+                            variant="bare"
+                            class="border-cn-border flex items-center gap-3 rounded-lg border py-2 pr-3 pl-2 text-left"
+                            onclick={() => void download(message, index)}
+                            aria-label={m.mail_attachment_download({ name: attachment.filename })}
+                          >
+                            <span
+                              class="bg-cn-surface-alt text-text-main flex h-9 w-9 items-center justify-center rounded-lg"
+                              aria-hidden="true"
+                            >
+                              <Download size={18} />
+                            </span>
+                            <span class="flex min-w-0 flex-col">
+                              <span class="text-text-main max-w-48 truncate text-sm font-bold"
+                                >{attachment.filename}</span
+                              >
+                              <span class="text-text-muted text-xs"
+                                >{formatFileSize(attachment.size)}</span
+                              >
+                            </span>
+                          </Button>
+                        </li>
+                      {/if}
+                    {/each}
+                  </ul>
+                {/if}
+              </article>
+            {/if}
           {/if}
         {/each}
       </div>

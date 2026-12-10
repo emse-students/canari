@@ -8027,16 +8027,7 @@
   "mail_colours_adapt": "Adapt to dark mode",
   "mail_to_line": "to {names}",
   "mail_to_more": "to {names} and {count} others",
-  "mail_older_messages": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} older message",
-        "countPlural=other": "{count} older messages"
-      }
-    }
-  ],
+  "mail_thread_hidden_messages": "{count} messages",
   "mail_attachment_download": "Download {name}",
   "mail_reply": "Reply",
   "mail_reply_all": "Reply all",
