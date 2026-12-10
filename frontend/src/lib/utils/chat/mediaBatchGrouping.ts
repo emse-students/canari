@@ -191,13 +191,13 @@ export const STACK_FAN_MAX_ANGLE = 14;
 export const STACK_FAN_SPREAD = 1.7;
 
 /** The most cards the fan draws: the front photo and up to three behind it. The pill says the rest. */
-export const STACK_FAN_MAX_CARDS = 4;
+const STACK_FAN_MAX_CARDS = 4;
 
 /** The width of one card of the fan, in px (`w-48`): narrow enough for the fan to fit a phone bubble. */
 export const STACK_CARD_WIDTH = 192;
 
 /** The tallest a card of the fan may be, in px (`max-h-56`): a tall photo is cropped, the fan stays bounded. */
-export const STACK_CARD_MAX_HEIGHT = 224;
+const STACK_CARD_MAX_HEIGHT = 224;
 
 /** One decorative card behind the front media of a stack. */
 export interface StackSheet {
