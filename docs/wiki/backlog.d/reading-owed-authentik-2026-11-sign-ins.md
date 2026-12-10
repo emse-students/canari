@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -49,3 +51,10 @@ MiConnect upgraded by it, dev pointing at it):
 
 So the stable may proceed once the base URL secrets are set and the morning preflight on the new pin
 is green. The Alumni sign-in on production is considered read (owner, 2026-12-07: it needs his own account).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Dev web: sign in to Canari through the CAS, sign out, sign in again. PASS: both complete, and the test stack worker logs no `Failed to decode task` after its first start on 2026.11 (one upgrade burst is expected).
+2. Sky, MiGallery and Le Cercle: one sign-in each through MiConnect (handoff from Canari and the direct sign-in), with a test account. PASS: each lands signed in.
+3. A passing sign-in on dev ended from Canari: PASS it reaches the CAS logout with no page on the way.
+4. Read the morning preflight run of the new pin (gh run list): PASS green on both stacks. The Alumni sign-in on production needs the owner's own account and is considered read (owner, 2026-12-07); the lead watches production auth logs read-only for failures after the stable.

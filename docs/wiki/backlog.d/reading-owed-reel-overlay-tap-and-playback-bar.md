@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -46,3 +48,10 @@ _2026-11-19, sitting [S10](../device-verification.md#the-phone-readings-of-2026-
 **Read on the iPhone 12, `1.8.4-alpha.6` (2026-11-30), on dev: item 1 PASSES for the tap, items 2 to 4 not read.** In the CanaReels viewer, on a photo reel and on a 3 s video reel: one tap hid the caption, author, rail, tabs and close button and a second tap brought them back; on the video the playback line stayed drawn while hidden and showed its yellow played part ahead of the grey rest; a tap on the rail's like button left the overlay shown. The long press, the double tap and the swipe were not read for "toggles nothing". **Item 2 (VoiceOver):** with the overlay hidden WebDriverAgent's tree lists no "Show the controls" element (only the video player and its position slider, "0:01 of 0:03"), so it could not confirm that the label is announced; owed with VoiceOver itself. **Items 3 and 4** (the slow link, a reel from a conversation tile) not read, and the Mi 9T.
 
 **2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT taken beyond the viewer opening.** The CanaReels viewer opened on dev (a five-picture test post, "Pour toi" and "Recents" tabs, close button, like, comment and send on the rail) in the dark theme; rows 2 to 4 need TalkBack, a throttled link and a reel received in a conversation, none of which were arranged.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Mi 9T and iPhone 12, CanaReel and one-video post: PASS long press pauses and resumes, double tap likes and swipe toggle nothing, a rail or close tap never hides the overlay, next reel shows it again.
+2. Slow link: apply the bench throttled profile, open a reel cold. PASS the line never moves backwards, the grey part grows ahead of the played part; repeat on a non-reel one-video post and a carousel video: no jump back.
+3. Open a reel received in a conversation: PASS the line is fixed from the first frame.
+4. Screen readers: the Mi 9T's TalkBack can be switched on with adb and read; VoiceOver cannot be driven from the bench, so say so in one line and let the lead decide.
