@@ -74,7 +74,7 @@
   <span class="min-w-0 flex-1 text-left">
     <span class="text-text-main block truncate text-sm font-semibold">{hit.title}</span>
     {#if hit.snippet}
-      <span class="text-text-main line-clamp-2 block {lineClass}" data-search-snippet>
+      <span class="text-text-main line-clamp-1 block {lineClass}" data-search-snippet>
         {#each pieces as piece, i (i)}
           {#if piece.marked}<mark class="bg-accent/30 text-text-main rounded-sm">{piece.text}</mark
             >{:else}{piece.text}{/if}
@@ -82,7 +82,7 @@
       </span>
     {/if}
     {#if hit.subtitle}
-      <span class="text-text-muted block truncate {lineClass}">{hit.subtitle}</span>
+      <span class="text-text-muted mt-0.5 block truncate {lineClass}">{hit.subtitle}</span>
     {/if}
   </span>
   {#if hit.thumbnailUrl}

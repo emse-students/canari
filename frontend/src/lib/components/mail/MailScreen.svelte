@@ -59,7 +59,8 @@
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
   import { emptyMessage, forwardMessage, replyMessage } from '$lib/mail/mailCompose';
-  import { retakenMessage, type OutboxEvent } from '$lib/mail/mailOutbox.svelte';
+  import { retakenMessage, UNDO_SEND_MS, type OutboxEvent } from '$lib/mail/mailOutbox.svelte';
+  import { createUndoSendPill } from '$lib/mail/undoSendPill';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
@@ -218,6 +219,21 @@
       retakenSlot: slot,
     };
   }
+
+  /** "Envoyé · Annuler": the pill of a send inside its undo window, ended with this screen. */
+  const undoPill = createUndoSendPill({
+    cancelSend: (slot) => client.outbox.cancelSend(slot),
+    restore: (message) => {
+      compose = {
+        initial: message,
+        title: m.mail_compose_new(),
+        kind: message.origin ? message.origin.kind : 'new',
+        keep: true,
+      };
+      void refresh();
+    },
+  });
+  onMount(() => () => undoPill.leave());
 
   /**
    * "Renvoyer" on an uncertain send (owed again under the same suid, the reader having checked), or
@@ -1119,17 +1135,18 @@
       bind:this={composer}
       api={client.api}
       unreachable={store.offline}
-      send={(message) => client.outbox.send(message)}
+      send={(message) => client.outbox.send(message, { undoWindowMs: UNDO_SEND_MS })}
       drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
       kind={compose.kind}
-      keep={retakenSlot !== undefined}
+      keep={retakenSlot !== undefined || compose.keep === true}
       onSettled={retakenSlot ? () => client.outbox.discard(retakenSlot) : undefined}
       initial={compose.initial}
       from={composeMailbox}
       title={compose.title}
       onClose={() => (compose = null)}
-      onSent={() => {
+      onSent={(outcome) => {
         compose = null;
+        if (outcome.kind === 'undoable') undoPill.announce(outcome.slot);
         void refresh();
       }}
     />

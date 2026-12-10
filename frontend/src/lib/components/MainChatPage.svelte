@@ -19,7 +19,7 @@
   import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
   import { takeConversationToReopen } from '$lib/navigation/reopenConversation';
   import { m } from '$lib/paraglide/messages';
-  import { showToast } from '$lib/stores/toast.svelte';
+  import { showErrors, showToast } from '$lib/stores/toast.svelte';
   import { flushOwedDmReadMarks } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
   import { registerLeavingFlush } from '$lib/utils/backgroundFlush';
@@ -1297,7 +1297,7 @@
   /** Reports held sends that will never go: toast for the member, log line for the reader. */
   function reportUnsent(dropped: { what: string }[], why: string, notice: string) {
     if (dropped.length === 0) return;
-    showToast(notice, 'error', 8000);
+    showToast(notice, 'error', { durationMs: 8000 });
     log(
       `[LANDING_PREVIEW] ${dropped.length} held send(s) NOT sent (${why}): ` +
         dropped.map((h) => h.what).join(', ')
@@ -1500,17 +1500,20 @@
     );
     // Signed out meanwhile: nobody is here to be told, and the next account must not be.
     if (!stillWanted()) return;
-    if (lost > 0) showToast(m.share_items_lost({ count: lost }), 'error');
+    // ONE pill for both sentences: a second showToast would replace the first, and a lost file is
+    // not to go unsaid.
+    const told: string[] = [];
+    if (lost > 0) told.push(m.share_items_lost({ count: lost }));
     if (tooLarge.length > 0 && limits) {
-      showToast(
+      told.push(
         m.chat_media_too_large({
           size: (tooLarge[0].size / 1024 / 1024).toFixed(1),
           limit: Math.round(limits.maxBytes / 1024 / 1024),
-        }),
-        'error'
+        })
       );
       log(`[SHARE] ${tooLarge.length} shared file(s) over the upload ceiling, deleted unread`);
     }
+    showErrors(told);
   }
 
   /** Opens the forward picker for a given message. */
@@ -1654,7 +1657,7 @@
           if (outcome.kind === 'owed') {
             log(`[PIN] pinned=${next} of ${messageId.slice(0, 8)} kept, sent on reconnect`);
             // Memory only, on purpose (a pin replayed tomorrow would overwrite the community's): said.
-            showToast(m.channel_owed_memory_only(), 'warning');
+            showToast(m.channel_owed_memory_only(), 'error');
             return;
           }
           if (outcome.kind === 'sent') return;
@@ -1670,7 +1673,7 @@
           );
           showToast(
             describeApiRefusal(status, m.channel_action_pin()) ?? m.channel_pin_error(),
-            'warning'
+            'error'
           );
         }
       );
@@ -1726,7 +1729,7 @@
         if (outcome.kind === 'owed') {
           log(`[POLL] vote on ${messageId.slice(0, 8)} kept, sent on reconnect`);
           // Memory only, on purpose (a vote replayed tomorrow may meet a closed poll): said.
-          showToast(m.channel_owed_memory_only(), 'warning');
+          showToast(m.channel_owed_memory_only(), 'error');
           return;
         }
         if (outcome.kind === 'sent') return;
@@ -1745,7 +1748,7 @@
         );
         showToast(
           describeApiRefusal(status, m.channel_action_poll_vote()) ?? m.channel_poll_vote_error(),
-          'warning'
+          'error'
         );
       }
     );
@@ -1768,7 +1771,7 @@
       log(`[POLL] close refused (status=${status ?? 'none'}): ${String(e)}`);
       showToast(
         describeApiRefusal(status, m.channel_action_poll_close()) ?? m.channel_poll_close_error(),
-        'warning'
+        'error'
       );
     }
   }
@@ -1807,7 +1810,7 @@
     if (!convo) return;
     if (convo.conversationType !== 'direct' && convo.conversationType !== 'group') return;
     if (convo.lifecycle !== 'active') {
-      showToast(m.chat_call_session_not_ready(), 'warning');
+      showToast(m.chat_call_session_not_ready(), 'error');
       return;
     }
     session.callService.startCall(convo.id, video).catch((e: unknown) => {
@@ -1816,7 +1819,7 @@
       // carried in prose, and one that had already rotted: NOTHING in this client throws either
       // sentence. `describeCallFailure` reads the status `CallInitiateError` now carries.
       log(`[CALL] startCall failed: ${String(e)}`);
-      showToast(describeCallFailure(e), 'warning');
+      showToast(describeCallFailure(e), 'error');
     });
   }
 </script>
@@ -1960,7 +1963,7 @@
                         done: run.ended,
                         skipped: run.skipped,
                       }),
-                      'warning'
+                      'error'
                     );
                 })}
           onEdit={isSelectedChannel
