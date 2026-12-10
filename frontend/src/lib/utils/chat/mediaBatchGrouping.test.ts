@@ -10,6 +10,9 @@ import {
   sliceAlignedToBatchRuns,
   stackCount,
   stackSheets,
+  stackFanPadding,
+  stackFanColumns,
+  stackCardHeight,
   stackReactions,
   stackInFlight,
   stackLeadOfMembers,
@@ -304,17 +307,89 @@ describe('stackLeadOfMembers and boxElementId', () => {
 });
 
 describe('stackSheets', () => {
-  it('is min(count - 1, 3) sheets, deepest first, and 0 for a lone media', () => {
+  it('is min(count, 4) - 1 cards behind the front one, deepest first, and 0 for a lone media', () => {
     expect(stackSheets(1)).toEqual([]);
     expect(stackSheets(2).map((s) => s.depth)).toEqual([1]);
     expect(stackSheets(9).map((s) => s.depth)).toEqual([3, 2, 1]);
   });
 
-  it('is deterministic: the same call gives the same angles', () => {
+  it('fills [-14, +14] uniformly, the front photo at +14 (exact angles for 2, 3, 4)', () => {
+    expect(stackSheets(2).map((s) => s.angle)).toEqual([-14]);
+    expect(stackSheets(3).map((s) => s.angle)).toEqual([-14, 0]);
+    expect(stackSheets(4).map((s) => s.angle)).toEqual([-14, -4.667, 4.667]);
+    expect(stackSheets(7).map((s) => s.angle)).toEqual([-14, -4.667, 4.667]);
+  });
+
+  it('writes each angle as a multiple of the spread variable, and is deterministic', () => {
     expect(stackSheets(4)).toEqual(stackSheets(4));
     expect(stackSheets(3).map((s) => s.transform)).toEqual([
-      'rotate(-6deg) scale(0.92)',
-      'rotate(4deg) scale(0.92)',
+      'rotate(calc(-14deg * var(--s, 1)))',
+      'rotate(calc(0deg * var(--s, 1)))',
     ]);
+  });
+});
+
+describe('stackFanPadding', () => {
+  it('is empty for a lone media', () => {
+    expect(stackFanPadding(192, 224, 1)).toEqual({ x: 0, top: 0, bottom: 0 });
+  });
+
+  it('contains a card turned 14 degrees about its bottom centre, and grows with its height', () => {
+    expect(stackFanPadding(192, 224, 3)).toEqual({ x: 52, top: 17, bottom: 24 });
+    expect(stackFanPadding(192, 144, 2).x).toBeLessThan(stackFanPadding(192, 224, 2).x);
+  });
+});
+
+describe('the fan at rest stays inside its padded box', () => {
+  /** The extreme points of a w x h card turned by `deg` about its bottom centre, y up from the pivot. */
+  function corners(w: number, h: number, deg: number): Array<[number, number]> {
+    const a = (deg * Math.PI) / 180;
+    return [
+      [-w / 2, 0],
+      [w / 2, 0],
+      [-w / 2, h],
+      [w / 2, h],
+    ].map(([x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]);
+  }
+
+  it('holds every card of 2, 3 and 4 at every height, on all four sides', () => {
+    for (const count of [2, 3, 4, 9]) {
+      for (const h of [100, 144, 192, 224]) {
+        const pad = stackFanPadding(192, h, count);
+        const angles = [14, ...stackSheets(count).map((sh) => sh.angle)];
+        for (const deg of angles) {
+          for (const [x, y] of corners(192, h, deg)) {
+            expect(x).toBeGreaterThanOrEqual(-96 - pad.x);
+            expect(x).toBeLessThanOrEqual(96 + pad.x);
+            expect(y).toBeLessThanOrEqual(h + pad.top);
+            expect(y).toBeGreaterThanOrEqual(-pad.bottom);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('stackCardHeight', () => {
+  it('follows the declared shape, capped at the tallest card', () => {
+    expect(stackCardHeight({ width: 400, height: 300 }, null)).toBe(144);
+    expect(stackCardHeight({ width: 300, height: 900 }, null)).toBe(224);
+  });
+
+  it('follows the measured shape of an old undeclared media', () => {
+    expect(stackCardHeight({}, { width: 400, height: 300 })).toBe(144);
+  });
+
+  it('is never smaller than a card may need when nothing is known', () => {
+    expect(stackCardHeight({}, null)).toBe(224);
+    expect(stackCardHeight({ width: 0, height: 0 }, null)).toBe(224);
+  });
+});
+
+describe('stackFanColumns', () => {
+  it('keeps the card fixed and lets only the side room shrink in a narrow bubble', () => {
+    // 300 px and 260 px bubbles: the card track is 192 px whatever the sides get.
+    expect(stackFanColumns(52)).toBe('minmax(0, 52px) 192px minmax(0, 52px)');
+    expect(stackFanColumns(52).split(' ')).toContain('192px');
   });
 });

@@ -31,9 +31,17 @@
   import { buildViewerSequence, viewerItemKey } from '$lib/utils/chat/viewerSequence';
   import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
   import { Log } from '$lib/utils/Log';
+  import { measuredMediaSize } from '$lib/utils/mediaSizeCache';
   import {
     stackCount,
     stackSheets,
+    stackFanPadding,
+    stackFanColumns,
+    stackCardHeight,
+    stackFanTransform,
+    STACK_FAN_MAX_ANGLE,
+    STACK_FAN_SPREAD,
+    STACK_CARD_WIDTH,
     stackInFlight,
     stackViewerItems,
     type MediaBatchStack,
@@ -199,6 +207,30 @@
    * intent, never by the file name or the bytes - a picked clip stays an ordinary video.
    */
   const isReel = $derived(isReelMessage(mediaRef));
+  /** The photo fan (no caption): the stack drawn as turned cards. A caption keeps its own path. */
+  const fanned = $derived(!!mediaStack && !bleed);
+  /** True while a finger or pen is DOWN on the fan: the touch twin of hover, it spreads the fan. */
+  let fanPressed = $state(false);
+  /** A reader who asked for less motion gets no spread, hover or press. */
+  function prefersReducedMotion(): boolean {
+    return (
+      typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  }
+  function onFanPress(e: PointerEvent) {
+    if (e.pointerType === 'mouse') return; // a mouse spreads on hover, in CSS
+    if (prefersReducedMotion()) return; // no spread for this reader: nothing to log per press
+    fanPressed = true;
+  }
+  function onFanRelease() {
+    fanPressed = false;
+  }
+  /** The fan's wrapper padding, from the front card's own shape, so the layout box holds the cards. */
+  const fanPad = $derived.by(() => {
+    if (!fanned || !mediaRef || !mediaStack) return { x: 0, top: 0, bottom: 0 };
+    const height = stackCardHeight(mediaRef, measuredMediaSize(mediaRef.mediaId || undefined));
+    return stackFanPadding(STACK_CARD_WIDTH, height, mediaStack.members.length);
+  });
   let showReelViewer = $state(false);
   /**
    * The conversation the viewer was opened from, copied at the tap: props are live, and a 410 that
@@ -406,12 +438,16 @@
   {/if}
 {/snippet}
 
+<!-- A finger lifted OFF the fan (or a gesture the browser took over) must still close it: the
+     document sees every release, whatever element it lands on. -->
+<svelte:window onpointerup={onFanRelease} onpointercancel={onFanRelease} />
+
 {#if mediaRef}
   <!-- THE ROW'S ONE ELEMENT THAT ALWAYS EXISTS WHEN THERE IS MEDIA, which is why the viewport
        hook lives here and the download it gates lives in `MessageBubble`: that component renders
        a dozen mutually exclusive branches and has no root of its own to observe. -->
   <div
-    class="overflow-hidden {bleed ? '-mx-3 -mt-2' : 'rounded-3xl'}"
+    class="{fanned ? '' : 'overflow-hidden'} {bleed ? '-mx-3 -mt-2' : 'rounded-3xl'}"
     use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
@@ -448,7 +484,11 @@
           measureKey={mediaRef.mediaId || undefined}
           fallbackAspect={mediaRef.type === 'video' ? 16 / 9 : undefined}
           placeholder={mediaRef.type === 'image' || !blobUrl ? mediaRef.placeholder : undefined}
-          class="group/media max-w-full {bleed ? 'w-68' : 'w-56 rounded-3xl'} {frameSurfaceClass}"
+          class="group/media max-w-full {bleed
+            ? 'w-68'
+            : fanned
+              ? 'max-h-56! w-48 rounded-3xl'
+              : 'w-56 rounded-3xl'} {frameSurfaceClass}"
         >
           {#snippet children(frame)}
             {#if blobUrl && mediaRef.type === 'image'}
@@ -574,29 +614,67 @@
           {/snippet}
         </MediaFrame>
       {/snippet}
-      {#if mediaStack}
-        <!-- A PILE OF SHEETS (owner, 2026-12-10): the front media straight, up to three flat
-             rounded sheets behind it at FIXED angles (stackSheets, no randomness) so their corners
-             show on every side. The padding (px-3 py-2) is the room those corners need, inside the
-             wrapper's own box: nothing is clipped and the bubble does not move when the pile
-             appears. The sheets are decoration: the count is said once, by the pill. -->
+      {#if mediaStack && fanned}
+        <!-- A FAN OF PHOTOS (owner, 2026-12-10): the cards fill [-14, +14] degrees uniformly about
+             their bottom centre, the front photo at +14 and the others behind it in order. The
+             wrapper's padding (stackFanPadding) is the room the turned corners need AT REST, inside
+             the layout box: nothing is clipped (no overflow-hidden here or above) and the bubble
+             does not move when the fan appears. Hover, or a finger down, multiplies every angle by
+             --s (1.7): the wrapper is the hit area and the spread fan stays inside its hover, so it
+             never flickers; the back cards take no pointer events. The count is said once, by the
+             pill, on the front card. -->
         <div
           data-media-stack={mediaStack.members.length}
-          class="relative w-fit max-w-full {bleed ? '' : 'px-3 py-2'}"
+          data-media-fan
+          data-pressed={fanPressed}
+          class="media-fan relative grid w-fit max-w-full"
+          style="grid-template-columns: {stackFanColumns(
+            fanPad.x
+          )}; padding: {fanPad.top}px 0 {fanPad.bottom}px{fanPressed
+            ? `; --s: ${STACK_FAN_SPREAD}`
+            : ''}"
+          onpointerdowncapture={onFanPress}
+          onpointerleave={onFanRelease}
+          onlostpointercapture={onFanRelease}
         >
-          {#if !bleed}
+          <div class="relative col-start-2">
             {#each stackSheets(mediaStack.members.length) as sheet (sheet.depth)}
               <div
                 aria-hidden="true"
                 data-media-stack-sheet={sheet.depth}
-                class="border-cn-border pointer-events-none absolute inset-x-3 inset-y-2 rounded-3xl border {sheet.depth ===
+                data-angle={sheet.angle}
+                class="media-fan-card border-cn-border pointer-events-none absolute inset-0 rounded-3xl border {sheet.depth ===
                 1
                   ? 'bg-cn-surface-alt'
                   : 'bg-control-fill'}"
                 style="transform: {sheet.transform}"
               ></div>
             {/each}
-          {/if}
+            <div
+              data-media-fan-front
+              class="media-fan-card relative"
+              style="transform: {stackFanTransform(STACK_FAN_MAX_ANGLE)}"
+            >
+              {@render pictureFrame()}
+              <span
+                data-media-stack-count
+                role="img"
+                aria-label={m.msg_media_stack_count_label({ count: stackCount(mediaStack) })}
+                class="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-black/60 px-2 text-xs font-bold text-white shadow-lg {stackInFlight(
+                  mediaStack
+                )
+                  ? 'animate-pulse'
+                  : ''}"
+              >
+                {stackCount(mediaStack)}
+              </span>
+            </div>
+          </div>
+        </div>
+      {:else if mediaStack}
+        <!-- Under a caption the stack keeps its own path (another change turns it into a folder
+             pile): the front media straight, with the pill. -->
+        <div data-media-stack={mediaStack.members.length} class="relative w-fit max-w-full">
           <div class="relative">
             {@render pictureFrame()}
             <span
@@ -869,3 +947,19 @@
     reactedEmojis={reactedByMe}
   />
 {/if}
+
+<style>
+  .media-fan-card {
+    transform-origin: 50% 100%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .media-fan-card {
+      transition: transform 0.25s ease;
+    }
+    @media (hover: hover) {
+      .media-fan:hover {
+        --s: 1.7;
+      }
+    }
+  }
+</style>
