@@ -2624,7 +2624,7 @@ describe('CallsService', () => {
         groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         pushTokenRepo.find.mockResolvedValue([]);
-        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         redis.publish.mockClear();
         let admitted = false;
         groupMemberRepo.find.mockImplementation(async () => {
@@ -2645,7 +2645,7 @@ describe('CallsService', () => {
       it('leaves no window and no live key behind for a group ring refused after it opened', async () => {
         groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
-        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         jest.spyOn(service as never, 'refuseAcrossReviewCohort').mockImplementation(() => {
           throw new ForbiddenException('cohort');
         });
