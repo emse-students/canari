@@ -66,7 +66,8 @@ export function cleanLydiaRefusalDetail(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   // oxlint-disable-next-line no-control-regex -- stripping control characters is the point
   const text = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
-  return text ? text.slice(0, LYDIA_READINESS_DETAIL_MAX) : null;
+  // Capped on a code-point boundary, never through a surrogate pair.
+  return text ? Array.from(text).slice(0, LYDIA_READINESS_DETAIL_MAX).join('') : null;
 }
 
 /**

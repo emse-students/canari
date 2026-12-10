@@ -319,18 +319,19 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
     expect(delegationTells(PENDING_CLUB)).toEqual([]);
 
     // An unsigned VALIDATED CLEARS Lydia's own refusal (owner, 2026-12-10): released, the sentence
-    // erased, the managers told "active".
+    // erased, nobody told (the clear is silent; "active" is heard at the next success).
     await expect(
       products.markLydiaReady(VENDOR, 'webhook-validated', { path: 'webhook' })
     ).resolves.toMatchObject({ kind: 'transitioned', previousCause: 'request-refused' });
     expect(await stateOf(HOLDER)).toEqual({ ready: true, cause: 'webhook-validated' });
     expect(await detailOf(HOLDER)).toBeNull();
-    expect(tell).toHaveBeenLastCalledWith(expect.anything(), 'active', ['manager-1']);
+    expect(tellsTo(HOLDER)).toBe(1);
+    expect(tell).toHaveBeenLastCalledWith(expect.anything(), 'paused', ['manager-1']);
     expect(await flags(own.id)).toEqual({ isActive: true, activationWithheld: false });
     expect(await flags(delegate.id)).toEqual({ isActive: true, activationWithheld: false });
     expect(await flags(offSale.id)).toEqual({ isActive: false, activationWithheld: false });
-    // Released in the readiness transaction, and told so.
-    expect(delegationTells(CLUB)).toEqual(['receiver-not-ready', 'resumed']);
+    // Released in the readiness transaction; the clear tells nobody.
+    expect(delegationTells(CLUB)).toEqual(['receiver-not-ready']);
 
     takeLogged(
       'error',
@@ -338,7 +339,7 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
     );
     takeLogged(
       'warn',
-      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED CLEARED Lydia's own request-refused \(webhook\); before: was marked by request-refused at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; the next request Lydia refuses reverts it; managers told next$/
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED CLEARED Lydia's own request-refused \(webhook\); before: was marked by request-refused at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; the next request Lydia refuses reverts it; managers not told (a clear of a Lydia refusal is silent)$/
     );
   });
 

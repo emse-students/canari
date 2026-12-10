@@ -63,6 +63,10 @@ export class Association {
   @Column({ type: 'varchar', length: 300, nullable: true, insert: false, update: false })
   lydiaReadinessDetail: string | null;
 
+  /** The refusal cause an unproven VALIDATED cleared (migration 207); bounds the notice cycle. */
+  @Column({ type: 'varchar', length: 20, nullable: true, insert: false, update: false })
+  lydiaClearedRefusal: string | null;
+
   /**
    * The durable "enrolment in flight" marker (migration 118): set atomically BEFORE
    * `business/create`, cleared by the link or a typed refusal, left set by an unconfirmed create so

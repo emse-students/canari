@@ -590,6 +590,12 @@ interface LydiaReadinessHolder {
   at: Date | string | null;
   /** Lydia's own sentence for `cause` (migration 207), null when none. */
   detail: string | null;
+  /**
+   * The refusal cause an UNPROVEN validation cleared (migration 207), null when none. The durable
+   * fact that bounds the notices: a refusal of the SAME cause, with nothing proven in between,
+   * tells nobody again.
+   */
+  clearedRefusal: LydiaReadinessCause | null;
   type: Association['type'];
   paymentDelegationStatus: Association['paymentDelegationStatus'];
   paymentParentAssociationId: string | null;
@@ -6134,8 +6140,8 @@ ${rejectionReason}`
    * transaction and under the same lock (the association row, then its bridge row):
    * - `ready` for the ENROLLED Business of a bridge whose historical account collects SWITCHES it in
    *   (`swapBridge`), then runs the ordinary transition on it - so the release, the managers'
-   *   "active" notice and the replay rule are the ones above, and the held-by-lydia rule is skipped
-   *   for it: a later VALIDATED switches again (the owner's decision). The delegates are told only
+   *   "active" notice and the replay rule are the ones above, and the held-by-lydia rule (which now
+   *   applies ONLY to the standby, below) is skipped for it: a later VALIDATED switches again (the owner's decision). The delegates are told only
    *   when their collecting changed (the historical account was not ready);
    * - `request-refused` (error 5) on the Business a switch made active SWITCHES BACK to the
    *   historical account (`switched-back`), with a bell row to every global admin; the caller
@@ -6185,7 +6191,8 @@ ${rejectionReason}`
       const selectHolders = (): Promise<Holder[]> =>
         manager.query(
           `SELECT id, name, "lydiaOnboardingComplete" AS ready, "lydiaReadinessCause" AS cause,
-                  "lydiaReadinessAt" AS at, "lydiaReadinessDetail" AS detail, type, "paymentDelegationStatus",
+                  "lydiaReadinessAt" AS at, "lydiaReadinessDetail" AS detail,
+                  "lydiaClearedRefusal" AS "clearedRefusal", type, "paymentDelegationStatus",
                   "paymentParentAssociationId"
              FROM associations WHERE "lydiaAccountId" = $1 FOR UPDATE`,
           [vendorToken]
@@ -6240,13 +6247,23 @@ ${rejectionReason}`
       }
       // Lydia's sentence belongs to a refusal: a ready holder keeps none.
       const storedDetail = ready ? null : cleanLydiaRefusalDetail(detail);
+      // An unsigned VALIDATED that overrules a Lydia refusal remembers WHICH refusal; a refusal of
+      // that same cause afterwards (nothing proven in between) is then a silent revert; any other
+      // marking, the admin's hand included, forgets it. Durable state, no clock.
+      const clearsRefusal =
+        ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause);
+      const clearedRefusal: LydiaReadinessCause | null = clearsRefusal
+        ? holder.cause
+        : !ready && holder.clearedRefusal === cause
+          ? holder.clearedRefusal
+          : null;
       const updated: unknown[] = await manager.query(
         `UPDATE associations
             SET "lydiaOnboardingComplete" = $2, "lydiaReadinessCause" = $3, "lydiaReadinessAt" = now(),
-                "lydiaReadinessDetail" = $4
+                "lydiaReadinessDetail" = $4, "lydiaClearedRefusal" = $5
           WHERE id = $1 AND "lydiaOnboardingComplete" <> $2
           RETURNING id`,
-        [holder.id, ready, cause, storedDetail]
+        [holder.id, ready, cause, storedDetail, clearedRefusal]
       );
       // node-postgres answers an UPDATE ... RETURNING through TypeORM as [rows, count].
       const rows = Array.isArray(updated[0]) ? (updated[0] as unknown[]) : updated;
@@ -6272,7 +6289,10 @@ ${rejectionReason}`
         const byId = await withholdOnSaleProductsOf(manager, [holder.id, ...delegateIds]);
         withheld = [...byId.values()].reduce((sum, n) => sum + n, 0);
         delegatesWithheld = new Map([...byId].filter(([id]) => id !== holder.id));
-        admins = await this.reportRevertToGlobalAdmins(manager, holder, cause, where);
+        // The same refusal again after an unproven clear: the admins were told of it already.
+        if (holder.clearedRefusal !== cause) {
+          admins = await this.reportRevertToGlobalAdmins(manager, holder, cause, where);
+        }
       }
       if (ready) {
         // The release is the SAME transaction as the readiness (owner review of #2967): a commit
@@ -6361,7 +6381,12 @@ ${rejectionReason}`
     // the holder TRANSITIONS to ready - they route through it - whatever products they have (a
     // forms-only list included). A replay changes nobody's collecting, so it tells nobody; nor does
     // a bridge switch from a historical account that was collecting already.
-    if (transitioned && ready && !(switched && switched.historicalWasReady)) {
+    // A clear of a Lydia refusal by an unsigned VALIDATED tells nobody ("active" is heard at the next
+    // real success or the admin's validation): a forged or repeated one cannot cycle the notices.
+    const clearsRefusal =
+      ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause);
+    const sameRefusalAgain = !ready && holder.clearedRefusal === cause;
+    if (transitioned && ready && !clearsRefusal && !(switched && switched.historicalWasReady)) {
       await this.tellDelegates(delegates, 'resumed', 'receiver ready', delegatesReleased);
     }
     if (!transitioned) {
@@ -6384,7 +6409,11 @@ ${rejectionReason}`
       ? 'managers not notified (notices off by switch, LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED)'
       : switched
         ? 'managers told at the first request Lydia issues on it'
-        : 'managers told next';
+        : ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause)
+          ? 'managers not told (a clear of a Lydia refusal is silent)'
+          : !ready && holder.clearedRefusal === cause
+            ? 'managers not told (the same refusal again, nothing proven since)'
+            : 'managers told next';
     if (ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause)) {
       // An UNSIGNED VALIDATED cleared a refusal Lydia itself gave (owner, 2026-12-10): believed, and
       // said at WARN with what it overruled. A real request Lydia refuses again reverts it at once.
@@ -6416,12 +6445,20 @@ ${rejectionReason}`
         `${LYDIA_BRIDGE_LOG_TAG} association ${sanitizeLog(holder.id)}: managers told "active" ` +
           `at the first request Lydia issues on the switched-to Business`
       );
+    } else if (clearsRefusal || sameRefusalAgain) {
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)}: ${
+          clearsRefusal
+            ? 'the clear of a Lydia refusal'
+            : 'the same refusal again, nothing proven since'
+        } tells the managers nobody (a notice cycle is bounded by durable state)`
+      );
     } else {
       await this.tellPayoutManagers(holder, ready ? 'active' : 'paused');
     }
     // Those who collect THROUGH this holder stop collecting with it (owner, 2026-11-02), products
     // or none - their paid forms pause too.
-    if (!ready) {
+    if (!ready && !sameRefusalAgain) {
       await this.tellDelegates(
         delegates,
         'receiver-not-ready',
@@ -6519,7 +6556,7 @@ ${rejectionReason}`
       // Lydia itself answered error 5 or 2701 for this Business (a switch back, or a block recorded
       // on it since): an unsigned VALIDATED does not overrule Lydia - otherwise a stream of forged
       // ones re-switches after every switch back. Only a global admin, who re-checked with Lydia,
-      // switches it (the same rule `held-by-lydia` applies to an active Business).
+      // switches it (the active Business has no such rule since 2026-12-10: there a VALIDATED clears the refusal).
       return {
         kind: 'held',
         associationId,

@@ -10,7 +10,11 @@
 --
 -- ROLLBACK. An older image never reads the column:
 --   ALTER TABLE associations DROP COLUMN IF EXISTS "lydiaReadinessDetail";
+--   ALTER TABLE associations DROP COLUMN IF EXISTS "lydiaClearedRefusal";
 
 SET lock_timeout = '5s';
 
 ALTER TABLE associations ADD COLUMN IF NOT EXISTS "lydiaReadinessDetail" varchar(300) NULL;
+
+-- The refusal cause an unsigned VALIDATED cleared, so the same refusal again (nothing proven between) tells nobody twice.
+ALTER TABLE associations ADD COLUMN IF NOT EXISTS "lydiaClearedRefusal" varchar(20) NULL;
