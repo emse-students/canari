@@ -64,6 +64,7 @@
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
   import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
+  import { reaskUnmatchedMailSenders } from '$lib/mail/mailSenderFaces.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import { emptyConfirmText } from '$lib/mail/mailEmpty';
@@ -186,7 +187,11 @@
   });
 
   // The open Mail tab: the live list follows the watch while this is mounted.
-  onMount(() => markMailScreenOpen());
+  onMount(() => {
+    // A mailbox visit re-asks the senders that showed no Canari face: a member may have joined since.
+    reaskUnmatchedMailSenders('mail screen opened');
+    return markMailScreenOpen();
+  });
 
   onMount(() => {
     void client.outbox.refresh();
@@ -515,6 +520,17 @@
       sheet = { kind: 'move', ids, flagged: false };
       return;
     }
+    if (action === 'unarchive') {
+      // "Remettre dans la boite de reception": a move to the inbox, through the shared move path.
+      const inbox = folders.find((f) => f.role === 'inbox');
+      if (!inbox) {
+        Log.w('MAIL-UI', 'unarchive: no inbox in the folder tree');
+        showToast(mailErrorText('internal'));
+        return;
+      }
+      await moveTo(inbox.id, ids);
+      return;
+    }
     sheet = null;
     Log.d('MAIL-UI', `action ${action} on ${ids.length}`);
     if (isWholeTarget(ids)) {
@@ -532,7 +548,9 @@
       else offerUndo(action, listedFolderId, undefined, moved);
       if (conversationId && ids.includes(conversationId) && LEAVES.has(action)) onNavigate(null);
     } catch (err) {
-      showToast(mailErrorText(classifyMailFailure(err).kind));
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `action ${action} failed (${kind})`);
+      showToast(mailErrorText(kind));
     }
   }
 
@@ -672,10 +690,10 @@
     return action === 'not_spam' ? folders.find((f) => f.role === 'inbox')?.id : undefined;
   }
 
-  async function moveTo(folderId: string) {
-    const ids = sheet?.ids ?? [];
+  async function moveTo(folderId: string, given?: string[]) {
+    const ids = given ?? sheet?.ids ?? [];
     sheet = null;
-    Log.d('MAIL-UI', `move ${ids.length}`);
+    Log.d('MAIL-UI', `move ${ids.length} to ${folderId}`);
     if (refuseDuringRun('move')) return;
     if (isWholeTarget(ids)) {
       await applyWhole('move', ids, folderId);
@@ -689,7 +707,9 @@
       } else offerUndo('move', listedFolderId, folderId, moved);
       if (conversationId && ids.includes(conversationId)) onNavigate(null);
     } catch (err) {
-      showToast(mailErrorText(classifyMailFailure(err).kind));
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `the move failed (${kind})`);
+      showToast(mailErrorText(kind));
     }
   }
 
@@ -701,7 +721,7 @@
 
   /** A swipe or a row-menu pick: the shared `apply`, never a second path. */
   function swiped(action: MailSwipeAction, id: string) {
-    void apply(action === 'toggle_read' ? readToggle(id) : 'archive', [id]);
+    void apply(action === 'toggle_read' ? readToggle(id) : action, [id]);
   }
 
   /** An entry of a row's menu, or the star of a row: `open`, or the shared `apply`. */
