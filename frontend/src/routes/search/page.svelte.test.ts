@@ -111,6 +111,17 @@ describe('the search page is ONE fixed layout (owner, 2026-12-09, keyboard open)
     expect(scroller.className).not.toContain('--keyboard-layout-inset-bottom');
   });
 
+  it('paints no ground of its own: the header and the column show the app background (owner, 2026-12-10)', () => {
+    // A flat `bg-cn-bg` here drew a grey band the width of the column over the app's tinted ground
+    // (`--app-bg-gradient`), two backgrounds on one screen. Nothing scrolls under the header, so it
+    // needs no fill at all.
+    open();
+    const header = document.getElementById('universal-search-header')!;
+    const page = document.querySelector<HTMLElement>('[data-search-page]')!;
+    expect(header.className).not.toMatch(/(^|\s)bg-/);
+    expect(page.className).not.toMatch(/(^|\s)bg-/);
+  });
+
   it('has no other vertical scroller, and nothing above it clips with a fixed height', () => {
     open();
     const page = document.querySelector<HTMLElement>('[data-search-page]')!;

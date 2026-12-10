@@ -332,7 +332,7 @@
 <div class="flex h-full min-h-0 flex-col" data-search-layout>
   <div
     id="universal-search-header"
-    class="bg-cn-bg z-20 shrink-0 pt-(--safe-area-inset-top,0px)"
+    class="z-20 shrink-0 pt-(--safe-area-inset-top,0px)"
     role="search"
   >
     <SearchRow
