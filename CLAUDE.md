@@ -34,7 +34,7 @@
 | Secrets, services, bootstrap steps | `infrastructure/MIGRATION.md` |
 | Private operations notes (access routes, hosts) | outside the repo, local only: `../../canari-private-docs`, relative to the repository (never commit) |
 | Store texts and screenshots, refreshed without personal data | [docs/wiki/store-listings.md](docs/wiki/store-listings.md) |
-| The second estate (`dev.canari-emse.fr`, the pre-release target): isolation, the prod copy, the declared version gap | [dev-environment.md](docs/wiki/infrastructure/dev-environment.md) |
+| The second estate (`dev.canari-emse.fr`, the pre-release target): isolation, its fictional seed (NO production data since 2026-10-16), the declared version gap | [dev-environment.md](docs/wiki/infrastructure/dev-environment.md) |
 | The move onto the Portail-etu host, then onto `emse.fr`: the phases, the decisions, the traps | [estate-migration.md](docs/wiki/infrastructure/estate-migration.md) |
 | Whether the BOXES take their security updates, and what reports it | [host-updates.md](docs/wiki/infrastructure/host-updates.md) |
 | What the USER must do by hand, and the long-term dev/release workflow (French) | [workflow-developpement.md](docs/user-guide/workflow-developpement.md) |
@@ -136,7 +136,7 @@ rerun`, which needs no new tag** (2026-09-07). **A RERUN RESCUES THAT GATE ONLY,
 failed.* The emergency path is a human with admin rights, written into `CHANGELOG.md` when taken.
 
 **Afterwards**: delete the local branch (`git branch -D`; squash merges are invisible to `--merged`,
-and a kept one is what a later push RESURRECTS - pushed and UNSHIPPED), update SESSION STATE, STOP.
+and a kept one is what a later push RESURRECTS - pushed and UNSHIPPED), update SESSION STATE, then **CLEAN UP** (owner, 2026-12-09: always): remove the PR's worktree and branch, delete `node_modules`, `target`, `dist`, `.svelte-kit` of inactive worktrees, empty the scratch directory, stop the processes THIS session started (never another's). STOP. A worker brief says the same.
 
 ## **ARCHITECTURE & CONSTRAINTS**
 
@@ -210,7 +210,6 @@ slowness ([report](docs/wiki/frontend/community-open-slowness-mi9t-2026-10-13.md
 
 **[plan](docs/wiki/plan.md) is the order** - every open entry under its version, P1 first then the oldest, generated
 (`bun tools/backlog-plan/plan.mjs`, run before reading it) from the `target:` line of each [backlog.d/](docs/wiki/backlog.d/README.md) file (owner, 2026-11-13). Nothing is
-listed here a second time. `1.9.1` is the next tier (`1.9.0` shipped 2026-12-08, `1.8.7` 2026-12-05): every entry owed only a reading sits in it, as
-the [checklist](docs/wiki/plan.md#readings-owed), TAKEN the day its pre-release is installed; ONE STABLE A WEEK through
-`1.9.1`-`1.9.2`, `1.10.0` (~Dec 30), four stables in December (owner, 2026-12-06, [roadmap](docs/wiki/roadmap.md)),
+listed here a second time. **`1.10.0` shipped 2026-12-10** (production, Google Play; the App Store is waiting for review; `1.9.2` 2026-12-09). `1.10.1` is the next stable: every entry owed only a reading sits in it, as
+the [checklist](docs/wiki/plan.md#readings-owed), TAKEN the day its pre-release is installed; ONE STABLE A WEEK (owner, 2026-12-06, [roadmap](docs/wiki/roadmap.md)),
 reliability first (owner, 2026-11-19, [decisions](docs/wiki/decisions/owner-decisions-of-2026-11-19.md)).

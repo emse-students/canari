@@ -1,6 +1,6 @@
 ## P3 - The directory contact card has no "Appel" action
 
-target: 1.9.2
+target: 1.10.1
 
 The owner asked (2026-12-08) for Message, Appel and Voir le profil on the directory's contact card.
 Message and Voir le profil reuse the profile page's own routes

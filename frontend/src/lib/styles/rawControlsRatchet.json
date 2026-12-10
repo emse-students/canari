@@ -530,7 +530,7 @@
     "input": 0
   },
   "src/lib/components/messages/MessageMediaRenderer.svelte": {
-    "button": 8,
+    "button": 7,
     "select": 0,
     "input": 0
   },
@@ -1135,11 +1135,6 @@
     "input": 0
   },
   "src/routes/associations/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/associations/[slug]/edit/[[section]]/+page.svelte": {
     "button": 1,
     "select": 0,
     "input": 0

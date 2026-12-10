@@ -36,6 +36,8 @@ import {
   BlockUserDto,
   SetAdminDto,
   AdminFlagJournalQueryDto,
+  AdminPeopleQueryDto,
+  AdminPeopleNamesDto,
 } from './dto/user.dto';
 import { AuthSessionsService } from '../auth/auth-sessions.service';
 import { UserIdTakenError } from './user-write';
@@ -690,11 +692,48 @@ export class UsersController {
     });
   }
 
-  /** Returns all users with their admin status; requires global admin. */
+  /**
+   * One keyset page of the admin people list, searched and filtered ON THE SERVER (S5): the page
+   * never holds every account. `source` keys where the rows come from, so a later source (people who
+   * never signed in) is one more key and not a new route. Global admin only.
+   */
   @UseGuards(NginxAuthGuard, GlobalAdminGuard)
-  @Get('admin/list')
-  listAll() {
-    return this.usersService.listAll();
+  @Get('admin/people')
+  adminPeople(@Query() query: AdminPeopleQueryDto) {
+    return this.usersService.listPeople({
+      source: query.source,
+      q: query.q,
+      adminsOnly: query.admins,
+      limit: query.limit,
+      cursor: query.cursor || undefined,
+    });
+  }
+
+  /** The counts above the people list: every account and the administrators. Global admin only. */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Get('admin/people-summary')
+  adminPeopleSummary() {
+    return this.usersService.peopleSummary();
+  }
+
+  /** The names of the accounts a journal mentions, by id (at most 100). Global admin only. */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Post('admin/people/names')
+  adminPeopleNames(@Body() body: AdminPeopleNamesDto) {
+    return this.usersService.personNames(body.ids);
+  }
+
+  /**
+   * A person's profile edit history, newest first (owner decision 4, 2026-12-06; register C1): who
+   * changed which fields, and when. Global admin only.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Get('admin/people/:id/profile-changes')
+  adminProfileChanges(@Param('id') id: string, @Query() query: AdminFlagJournalQueryDto) {
+    return this.usersService.listProfileChanges(id, {
+      limit: query.limit,
+      cursor: query.cursor || undefined,
+    });
   }
 
   /**
@@ -748,7 +787,8 @@ export class UsersController {
 
   /**
    * The Alumni duplicates (D47): every account an Alumni sign-in created (`alumni-<af_id>`) and no open merge
-   * holds, with the accounts it matches by name and promo (none: it is attached by hand, D55), read
+   * holds and that has a candidate to attach to, with the accounts it matches by name and promo
+   * (possibly none: it is then attached by hand, D55), read
    * from MiConnect. Global admin only; production
    * only, like the profile edit (dev shares production MiConnect): the refusals are its codes.
    */
@@ -766,10 +806,10 @@ export class UsersController {
       );
       return (await this.alumniMerge.listDuplicates()).duplicates;
     }
-    // What the queue holds as pending is the page's FLAGGABLE subset (`AlumniMergeService.listDuplicates`:
-    // an account with a candidate to attach to, not dismissed, not in an open merge) - an account the
-    // page lists with no candidate is on the page only: the queue converges on the subset (a flaggable
-    // duplicate is flagged and told once, a flag no longer flaggable is resolved if the reading began
+    // What the queue holds as pending is exactly what the page lists (`AlumniMergeService.listDuplicates`:
+    // an account with a candidate to attach to, not dismissed, not in an open merge): the queue converges
+    // on it (a flaggable duplicate is flagged - told once, by the event path only, never by this reading -
+    // and a flag no longer flaggable is resolved if the reading began
     // after it was flagged, `AlumniDuplicateQueue`). A failed reading is not "no longer listed": it
     // throws before any reconcile. Never throws after it.
     const { duplicates, flaggable } = await this.alumniMerge.listDuplicates();

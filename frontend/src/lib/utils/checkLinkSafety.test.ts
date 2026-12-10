@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const showConfirmMock = vi.fn();
+const showConfirmMock = vi.hoisted(() => vi.fn());
 vi.mock('$lib/stores/confirm.svelte', () => ({
   showConfirm: showConfirmMock,
 }));

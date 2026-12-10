@@ -36,7 +36,6 @@ import {
   type GranterStanding,
   type MemberGranter,
 } from './member-flag-ceiling';
-import { describeHttpError } from '../common/http-error-log';
 import {
   SecretBoxUnavailableError,
   isSecretBoxConfigured,
@@ -56,7 +55,10 @@ import FormData from 'form-data';
 import { AxiosError } from 'axios';
 import { mediaUrl } from '../internal/service-urls';
 import { MEMBER_CHANGED_MEANWHILE } from '../channels/permissions';
+import { refusedMediaOf } from '../internal/reel-media';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
+import { lockMediaReferences, queueMediaDeletes } from '../internal/media-delete-outbox';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import { releaseUncitedPosters } from '../bookings/booking-poster-media';
 import type { SpaceSelection } from './directory-query';
 import {
@@ -1010,6 +1012,11 @@ export class AssociationsService {
     placement?: AssociationPlacement
   ) {
     return this.assoRepo.manager.transaction(async (manager) => {
+      // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
+      // lock before the row that stores it is written (ids are not secrets).
+      if (dto.logoMediaId2) {
+        await citePublicMediaInTx(manager, this.logger, [dto.logoMediaId2], userId, 'create logo2');
+      }
       // Its base cotisation tag must never coincide with another association's tag names.
       await assertCotisationStemFree(manager, null, asso.slug);
       const dependency = await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
@@ -1398,7 +1405,7 @@ export class AssociationsService {
   }
 
   /** Partially updates an association (blank text fields normalised to null) and invalidates post-list caches. */
-  async update(id: string, dto: UpdateAssociationDto) {
+  async update(id: string, dto: UpdateAssociationDto, actorUserId?: string) {
     const asso = await this.findById(id);
     // Enabling a cotisation creates a product: only an entity that may collect now (an
     // association, or a list through an approved delegate). Disabling one (or editing a stored
@@ -1488,7 +1495,16 @@ export class AssociationsService {
       patch.cotisationExpiresAt =
         dto.cotisationMode === 'dated' ? deriveCotisationTag(asso.slug, 'dated').expiresAt : null;
     }
-    if (dto.archived !== undefined || dto.cotisationMode === null) {
+    // A second logo id the client NAMES, and that is not the one already stored, is cited under the
+    // delete drain's lock in the same transaction as the write (ids are not secrets: only the
+    // actor's own upload may be stored).
+    const citedLogo2 =
+      typeof dto.logoMediaId2 === 'string' &&
+      dto.logoMediaId2 !== '' &&
+      dto.logoMediaId2 !== asso.logoMediaId2
+        ? dto.logoMediaId2
+        : null;
+    if (dto.archived !== undefined || dto.cotisationMode === null || citedLogo2 !== null) {
       // Archiving is ordered against a purchase on the association ROW: `decidePurchase` reads it
       // FOR SHARE under the buyer's lock, so this write waits for a checkout already deciding, and a
       // checkout deciding after it reads `archived` committed (docs/wiki/cotisations.md).
@@ -1496,6 +1512,17 @@ export class AssociationsService {
       // (`assertCotisationModeClearable`, 409 `COTISATION_MODE_IN_USE`), the order a members-only
       // save's `FOR SHARE` gate reads the mode in.
       await this.assoRepo.manager.transaction(async (manager) => {
+        if (citedLogo2 !== null) {
+          // No actor means no proof of ownership: refused, never stored on trust.
+          if (!actorUserId) throw new ForbiddenException('That image is not yours to use');
+          await citePublicMediaInTx(
+            manager,
+            this.logger,
+            [citedLogo2],
+            actorUserId,
+            'update logo2'
+          );
+        }
         if (dto.cotisationMode === null) {
           await assertCotisationModeClearable(manager, id, this.logger);
         } else {
@@ -1647,6 +1674,24 @@ export class AssociationsService {
       // flip). Read under the association's lock, with the same rows the cascade would take.
       const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE');
       this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers);
+      // Every arm is cast to text: these columns are uuid in some tables and varchar in others, and
+      // a UNION of the two is a type error that failed the whole delete.
+      // The stored images and vault documents this association owns, read BEFORE the rows go and
+      // queued in this transaction (below): the drain re-checks every id against the references, so
+      // an image an archived form still cites is kept.
+      const imageRows: { id: string | null }[] = await manager.query(
+        `SELECT "logoMediaId"::text AS id FROM associations WHERE id = $1
+         UNION ALL SELECT "logoMediaId2"::text FROM associations WHERE id = $1
+         UNION ALL SELECT "imageMediaId"::text FROM association_calendar_events WHERE "associationId" = $1
+         UNION ALL SELECT "iconMediaId"::text FROM association_products WHERE "associationId" = $1
+         UNION ALL SELECT "iconMediaId"::text FROM partnership_cards WHERE "associationId" = $1
+         UNION ALL SELECT "imageMediaId"::text FROM forms WHERE "associationId" = $1`,
+        [id]
+      );
+      const documentRows: { id: string | null }[] = await manager.query(
+        `SELECT "mediaId" AS id FROM association_documents WHERE "associationId" = $1`,
+        [id]
+      );
       await manager.delete(AssociationCalendarEvent, { associationId: id });
       await retireForms(manager, { associationId: id });
       await manager.delete(AssociationMember, { associationId: id });
@@ -1658,6 +1703,19 @@ export class AssociationsService {
         [id]
       );
       await manager.delete(Association, id);
+      await queueMediaDeletes(
+        manager,
+        this.logger,
+        imageRows.map((r) => r.id),
+        `association ${id} was deleted`
+      );
+      await queueMediaDeletes(
+        manager,
+        this.logger,
+        documentRows.map((r) => r.id),
+        `association ${id} was deleted (vault)`,
+        { vault: true }
+      );
     });
     // Released only where no surviving space cites them, the one release rule of every poster.
     await releaseUncitedPosters(
@@ -1735,28 +1793,25 @@ export class AssociationsService {
   }
 
   /**
-   * Tries to delete a media object; silently ignores errors (the object may already be gone).
-   * Sends `x-internal-secret` so media-service accepts the server-to-server deletion: that route
-   * rejects direct client calls, trusting social-service to have already enforced association-admin
-   * authz on the logo/event-image/form-banner/document being replaced.
+   * Owes the stored object a delete, RELIABLY: one row in the media delete outbox, retried until
+   * media-service confirms (`internal/media-delete-outbox.ts`; owner, 2026-12-09). It replaces the
+   * best-effort HTTP call that logged at debug and forgot, which stranded every image whose delete
+   * failed once. A queue that cannot be written is logged at error and left to the reconciler.
+   * Shared by logos, event images, products, partners and forms; `vault` marks a vault document.
    */
-  async deleteMediaBestEffort(mediaId: string, authorization: string): Promise<void> {
-    try {
-      await firstValueFrom(
-        this.httpService.delete(mediaUrl(`media/${mediaId}`), {
-          headers: {
-            Authorization: authorization,
-            'x-internal-secret': process.env.INTERNAL_SECRET ?? '',
-          },
-        })
-      );
-    } catch (err) {
-      // non-fatal - the object may already be gone. Logged through describeHttpError because the
-      // raw error carries the x-internal-secret header this call authenticated with.
-      this.logger.debug(
-        `Media delete best-effort failed for ${mediaId}: ${describeHttpError(err)}`
-      );
-    }
+  async releaseMedia(
+    mediaId: string | null | undefined,
+    why: string,
+    options: { vault?: boolean } = {},
+    manager?: Pick<EntityManager, 'query'>
+  ): Promise<void> {
+    if (!mediaId) return;
+    // Inside the caller's transaction a failed write must abort it (a swallowed error would leave
+    // the transaction aborted for the next statement); alone, the delete is the net's to catch up.
+    await queueMediaDeletes(manager ?? this.assoRepo.manager, this.logger, [mediaId], why, {
+      vault: options.vault,
+      swallow: manager === undefined,
+    });
   }
 
   /** Validates the uploaded file (size ≤ 2 MB, JPEG/PNG/WebP), uploads it to the media-service, then updates the chosen logo slot and deletes the previous object if one existed. */
@@ -1798,7 +1853,7 @@ export class AssociationsService {
     }
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.deleteMediaBestEffort(oldMediaId, bearer);
+      await this.releaseMedia(oldMediaId, 'a logo was replaced');
     }
 
     await this.invalidatePostListCaches();
@@ -1806,11 +1861,7 @@ export class AssociationsService {
   }
 
   /** Removes a stored logo: clears the DB columns for the chosen slot and attempts to delete the old media object. */
-  async clearStoredLogo(
-    associationId: string,
-    authorization: string | undefined,
-    slot: LogoSlot = 'primary'
-  ): Promise<Association> {
+  async clearStoredLogo(associationId: string, slot: LogoSlot = 'primary'): Promise<Association> {
     await this.findById(associationId);
     const row = await this.assoRepo.findOne({
       where: { id: associationId },
@@ -1823,10 +1874,7 @@ export class AssociationsService {
       slot === 'second' ? { logoMediaId2: null } : { logoMediaId: null, logoUrl: null }
     );
 
-    const bearer = authorization?.trim();
-    if (oldMediaId && bearer?.startsWith('Bearer ')) {
-      await this.deleteMediaBestEffort(oldMediaId, bearer);
-    }
+    if (oldMediaId) await this.releaseMedia(oldMediaId, 'a logo was removed');
 
     await this.invalidatePostListCaches();
     return this.findById(associationId);
@@ -1868,7 +1916,7 @@ export class AssociationsService {
     await this.calendarRepo.update(eventId, { imageMediaId: mediaId, imageUrl });
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.deleteMediaBestEffort(oldMediaId, bearer);
+      await this.releaseMedia(oldMediaId, 'an event image was replaced');
     }
 
     const updated = await this.calendarRepo.findOne({ where: { id: eventId } });
@@ -1876,12 +1924,7 @@ export class AssociationsService {
   }
 
   /** Removes the poster image from a calendar event. */
-  async clearEventImage(
-    associationId: string,
-    eventId: string,
-    authorization: string | undefined,
-    tier: EventWriteTier
-  ) {
+  async clearEventImage(associationId: string, eventId: string, tier: EventWriteTier) {
     const ev = await this.findCalendarEventForAssociation(
       eventId,
       associationId,
@@ -1891,10 +1934,7 @@ export class AssociationsService {
     const oldMediaId = ev.imageMediaId;
     await this.calendarRepo.update(eventId, { imageMediaId: null, imageUrl: null });
 
-    const bearer = authorization?.trim();
-    if (oldMediaId && bearer?.startsWith('Bearer ')) {
-      await this.deleteMediaBestEffort(oldMediaId, bearer);
-    }
+    if (oldMediaId) await this.releaseMedia(oldMediaId, 'an event image was removed');
 
     const updated = await this.calendarRepo.findOne({ where: { id: eventId } });
     return this.serializeCalendarEvent(updated);
@@ -5359,6 +5399,7 @@ ${rejectionReason}`
       const targetAssocId = ev.associationId;
       const title = ev.title;
       await this.calendarRepo.delete({ id: eventId });
+      await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
       // Told whatever the status READ above: the row was read unlocked, so a demotion committed
       // since would make "it was not pending" a guess - and a deletion is rare.
       void this.tellAdminQueues({ queue: 'agenda', associationId: targetAssocId });
@@ -5384,6 +5425,7 @@ ${rejectionReason}`
         throw partnerOrganiserOnlyRefusal('delete');
       }
       await this.calendarRepo.delete({ id: eventId });
+      await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
       // Whatever the status read above, as for a cross-association deletion.
       void this.tellAdminQueues({ queue: 'agenda', associationId: ev.associationId });
       this.logger.debug(
@@ -5516,6 +5558,12 @@ ${rejectionReason}`
       );
     }
 
+    // The stored object must be one the caller uploaded: the row is what later releases it, and
+    // the `association` class is applied only after this check (ids are not secrets).
+    // Locked first and written in the SAME transaction: the lock is the one the delete drain takes
+    // (a delete in progress on this id finishes first, and the ownership check then finds the
+    // object gone); it ends only once the row is committed. Nothing is un-queued here: the drain
+    // drops its row itself once it sees this citation.
     const doc = this.docRepo.create({
       associationId,
       name: dto.name.trim(),
@@ -5528,7 +5576,25 @@ ${rejectionReason}`
       visibility: 'private',
       originalFilename: dto.originalFilename?.trim() || dto.name.trim(),
     });
-    const saved = await this.docRepo.save(doc);
+    const saved = await this.docRepo.manager.transaction(async (m) => {
+      await lockMediaReferences(m, this.logger, [dto.mediaId]);
+      let refused: string[];
+      try {
+        refused = await refusedMediaOf(this.httpService, [dto.mediaId], userId);
+      } catch (e) {
+        this.logger.error(
+          `Vault document refused, ownership of ${sanitizeLog(dto.mediaId)} could not be read: ${sanitizeLog(String(e))}`
+        );
+        throw new ServiceUnavailableException('The file could not be checked, try again');
+      }
+      if (refused.length > 0) {
+        this.logger.warn(
+          `Vault document refused: ${sanitizeLog(dto.mediaId)} is not the caller's upload`
+        );
+        throw new ForbiddenException('That file is not yours to add');
+      }
+      return m.save(doc);
+    });
     this.logger.debug(
       `Vault document "${sanitizeLog(saved.name)}" (${sanitizeLog(saved.id)}) created for asso ${sanitizeLog(associationId)}`
     );
@@ -5549,11 +5615,7 @@ ${rejectionReason}`
   }
 
   /** Deletes a document record and attempts to delete the media blob. */
-  async deleteDocument(
-    associationId: string,
-    docId: string,
-    authorization: string | undefined
-  ): Promise<{ ok: boolean }> {
+  async deleteDocument(associationId: string, docId: string): Promise<{ ok: boolean }> {
     await this.findById(associationId);
     const doc = await this.docRepo.findOne({ where: { id: docId, associationId } });
     if (!doc) throw new NotFoundException('Document not found');
@@ -5563,10 +5625,8 @@ ${rejectionReason}`
       `Vault document "${sanitizeLog(doc.name)}" (${sanitizeLog(docId)}) deleted from asso ${sanitizeLog(associationId)}`
     );
 
-    const bearer = authorization?.trim();
-    if (bearer?.startsWith('Bearer ')) {
-      await this.deleteMediaBestEffort(doc.mediaId, bearer);
-    }
+    // Reliable whatever the caller sent: the blob is owed a delete as soon as its row is gone.
+    await this.releaseMedia(doc.mediaId, 'a vault document was deleted', { vault: true });
     return { ok: true };
   }
 

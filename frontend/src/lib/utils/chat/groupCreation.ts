@@ -12,6 +12,7 @@ import {
   claimNameStatementSend,
   ownNameStatementOutcome,
   releaseNameStatementSend,
+  withDatedGroupName,
   withNameSync,
   type OwnNameStatement,
 } from './groupName';
@@ -47,6 +48,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { AddAbortedError, addDevicesRebuildingOnRace } from './commitRace';
 import {
+  DirectConversationExistsError,
   MemberNotAdmittedError,
   SELF_CONVERSATION_VERSION,
   SelfConversationExistsError,
@@ -294,7 +296,7 @@ async function stateCreatedGroupName(params: {
     releaseNameStatementSend(conversationKey);
   }
   log(
-    `[GROUP_NAME] creation's name statement for ${conversationKey.slice(0, 8)}…: ${Object.keys(outcome)[0]} - the row ${next?.nameAt !== undefined ? 'dated' : 'undated, settled by the next connection'}`
+    `[GROUP_NAME] creation's name statement for ${conversationKey.slice(0, 8)}…: ${Object.keys(outcome)[0]} - the row ${next?.nameSync?.statement === undefined ? 'settled' : 'still owes it, re-sent by the next connection'}`
   );
 }
 
@@ -578,7 +580,7 @@ async function createOwnedGroup(
     const createdStatement: Omit<OwnNameStatement, 'answered'> | null = groupDisplayName
       ? { name: groupDisplayName, messageId: crypto.randomUUID(), sentAt: Date.now() }
       : null;
-    const createdRow = buildConversationRow({
+    const undatedRow = buildConversationRow({
       id: groupId,
       lifecycle: 'active',
       identity:
@@ -594,6 +596,20 @@ async function createOwnedGroup(
       // server's write-once fact and a local clock would pre-empt it.
       lastMessageAt: Date.now(),
     });
+    // THE CREATOR'S CHOSEN NAME IS DELIBERATE, SO IT IS DATED FROM THE MOMENT IT IS CHOSEN, at the
+    // statement's own minted time: an undated row reads as a stored member's name an older build
+    // wrote (`isStaleMemberName`), and a creator who named the group after a member would see the
+    // tree label on their own new group until the statement landed (never, if the send fails). The
+    // statement stays the source of truth for the others: its server time replaces this date when it
+    // lands (`ownNameStatementOutcome`), at the same rank.
+    const dated = createdStatement
+      ? withDatedGroupName(undatedRow, {
+          name: createdStatement.name,
+          at: createdStatement.sentAt,
+          statement: true,
+        })
+      : null;
+    const createdRow = dated && 'row' in dated ? dated.row : undatedRow;
     // ITS SEND IS CLAIMED BEFORE THE RECORD IS VISIBLE: a connection sweep reading the row in the gap
     // before `stateCreatedGroupName` sends would otherwise send the same `messageId` too. Released
     // by that send once handed to it, or here if anything from the claim to the hand-off throws -
@@ -1641,9 +1657,62 @@ export async function inviteMembersToGroup(
  * Every way this can decline is named in the answer rather than left in a log line - see
  * `ConversationOutcome`.
  */
-export async function startNewConversation(
+export function startNewConversation(
   contactName: string,
   deps: GroupCreationDeps
+): Promise<ConversationOutcome> {
+  const contact = contactName.trim().toLowerCase();
+  if (!contact || contact === deps.userId) return Promise.resolve({ ok: true, key: null });
+  // SINGLE-FLIGHT PER PEER, AT THE ONE PLACE EVERY ENTRY POINT PASSES THROUGH (profile "Message",
+  // a people tap, the pending-open landing, a salon's silent DM, a tab's delegated start). The
+  // lookup of an existing conversation and the creation are ONE critical section: a second start
+  // for the same person arriving while the first runs JOINS its promise instead of looking, finding
+  // nothing yet, and creating a second group (2026-12-09: two live 1:1s with one person, the first
+  // creation having stalled behind a slow block-status and an app hand-off). The window is not a
+  // timer: the entry is removed when the promise settles, whatever it settled to.
+  const flightKey = `${deps.userId}|${contact}`;
+  const flying = startsInFlight.get(flightKey);
+  if (flying) {
+    deps.log(`[1v1] A start for ${contact} is already running - joining it, not creating again.`);
+    return flying.promise.then((outcome) => {
+      // The joiner's own gesture still opens the conversation when the first caller was silent.
+      if (flying.silent && !(deps.silent ?? false) && outcome.ok && outcome.key) {
+        deps.selectConversation(outcome.key);
+      }
+      return outcome;
+    });
+  }
+  // A start that never settles (a request that hangs) is joined by every later tap until the page
+  // reloads: a request timeout is out of scope here (backlog, one-direct-conversation-per-peer).
+  const promise: Promise<ConversationOutcome> = runStartNewConversation(
+    contact,
+    deps,
+    'first'
+  ).finally(() => {
+    if (startsInFlight.get(flightKey)?.promise === promise) startsInFlight.delete(flightKey);
+  });
+  startsInFlight.set(flightKey, { promise, silent: deps.silent ?? false });
+  return promise;
+}
+
+/** The starts running now, by (account, peer) - see {@link startNewConversation}. */
+const startsInFlight = new Map<
+  string,
+  { promise: Promise<ConversationOutcome>; silent: boolean }
+>();
+
+/**
+ * The body of {@link startNewConversation}. `stage` bounds the 409 handling to TWO more runs, never a
+ * loop: `first`; `afterExists`, the re-run after the server answered that a live 1:1 with this peer
+ * already stands (`DirectConversationExistsError`), whose server-group lookup then finds it; and
+ * `afterRepair`, the one re-run after the group the 409 named was NOT found by that lookup (the
+ * server counts only groups the caller is seated in, so this is a stale or racing row) and was ended
+ * by its creator's unseated shortcut. A 409 in `afterRepair` is a refusal.
+ */
+async function runStartNewConversation(
+  contactName: string,
+  deps: GroupCreationDeps,
+  stage: 'first' | 'afterExists' | 'afterRepair'
 ): Promise<ConversationOutcome> {
   const { mlsService, userId, conversations, selectConversation, saveConversation, log } = deps;
   const silent = deps.silent ?? false;
@@ -1864,6 +1933,31 @@ export async function startNewConversation(
     console.log(`[DM] 1v1 conversation with ${contact} ready (groupId=${groupId})`);
     return { ok: true, key: conversationKey };
   } catch (_e: unknown) {
+    // The server already holds a live 1:1 of ours with this peer (a creation of another device won
+    // the race): nothing was written here (`groupId` is unset), so look the group up and open it.
+    if (_e instanceof DirectConversationExistsError && !groupId && stage === 'first') {
+      log(
+        `[1v1] The server already holds a live 1:1 with ${contact} (${_e.groupId}) - opening it.`
+      );
+      return runStartNewConversation(contact, deps, 'afterExists');
+    }
+    if (_e instanceof DirectConversationExistsError && !groupId && stage === 'afterExists') {
+      // The lookup of the re-run did not find the group the server named. End it ONLY through the
+      // creator's unseated shortcut (`onlyIfUnseated`): the server refuses any group a seat exists
+      // in, the peer's included, and that refusal is FINAL - logged, no retry, no loop.
+      log(
+        `[1v1] The 409 named ${_e.groupId}, which the lookup does not find - asking the server to end it if nobody holds a seat.`
+      );
+      try {
+        await mlsService.deleteGroupOnServer(_e.groupId, undefined, true);
+      } catch (deleteError: unknown) {
+        log(
+          `[1v1] The server kept ${_e.groupId} (${String(deleteError)}) - it is someone's conversation, not an orphan; refusing the creation.`
+        );
+        return { ok: false, reason: creationRefusal(_e) };
+      }
+      return runStartNewConversation(contact, deps, 'afterRepair');
+    }
     log(`Creation error: ${String(_e)}`);
     if (groupId) conversations.delete(groupId);
 

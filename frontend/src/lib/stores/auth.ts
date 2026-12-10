@@ -84,7 +84,11 @@ import { readApiJson, refusalOrigin, responseOrigin } from '$lib/utils/apiJson';
 import { revokedDeviceOfRefusal, type RevokedDeviceIdentity } from '$lib/utils/refusalCodes';
 import { setAvatarToken } from '$lib/utils/avatarUrl';
 import { mailClassOf } from '$lib/mail/eligibility';
-import type { TokenVerdict } from '$lib/utils/tokenVerdict';
+import {
+  SessionExpiredError,
+  SessionEndedByDeviceRevocationError,
+  SignOutInProgressError,
+} from '$lib/stores/authErrors';
 import {
   REFRESH_HEADER,
   clearNativeRefreshToken,
@@ -129,6 +133,33 @@ const SCHOOL_MAIL_KEY = 'canari_school_mail';
  * {@link accountHasNoSchoolMail}. Written and removed with {@link SCHOOL_MAIL_KEY}, by the same paths.
  */
 const NO_SCHOOL_MAIL_KEY = 'canari_school_mail_none';
+/** The member pressed "Activer" and has not come back from MiConnect yet (durable: a web redirect reloads the page). */
+const ACTIVATION_ASKED_KEY = 'canari_school_mail_asked';
+/** The last activation came back and MiConnect STILL sent no school address: the card says so. */
+const ACTIVATION_EMPTY_KEY = 'canari_school_mail_empty';
+
+const schoolMailListeners = new Set<() => void>();
+
+/**
+ * Runs `listener` each time a MiConnect sign-in has written (or cleared) the school address on this
+ * device: the mail client re-reads the account's eligibility on that EVENT, because the same user id
+ * keeps the same client across the re-sign-in (no timer). Returns the unsubscribe.
+ */
+export function onSchoolMailWritten(listener: () => void): () => void {
+  schoolMailListeners.add(listener);
+  return () => void schoolMailListeners.delete(listener);
+}
+
+function notifySchoolMailWritten(): void {
+  alog(`school mail written: ${schoolMailListeners.size} reader(s) told`);
+  for (const listener of schoolMailListeners) {
+    try {
+      listener();
+    } catch (err) {
+      console.error(`[A] a school-mail listener threw: ${err}`);
+    }
+  }
+}
 const OIDC_STORE_FILE = 'oidc-state.json';
 
 /**
@@ -297,68 +328,11 @@ function codedRefusalOf(body: unknown): { code: string | null; maintenanceMessag
 }
 
 /**
- * Thrown when the HttpOnly refresh cookie has expired or been revoked (HTTP 401).
- * Callers must distinguish this from transient network errors to avoid retrying
- * a definitively dead session.
+ * The three session errors are defined in `authErrors.ts` so the browser-wide MLS worker links the
+ * SAME classes (an `instanceof` across the page and the worker must agree) without this store; they
+ * are re-exported here, where every caller has always imported them.
  */
-export class SessionExpiredError extends Error {
-  /** What this says instead of a token, for a reader that cannot import this type (`tokenVerdict.ts`). */
-  readonly tokenVerdict: TokenVerdict;
-
-  constructor(
-    verdict: Extract<TokenVerdict, 'session-expired' | 'device-revoked'> = 'session-expired'
-  ) {
-    super('Session expired - please log in again');
-    this.name = 'SessionExpiredError';
-    this.tokenVerdict = verdict;
-  }
-}
-
-/**
- * The refresh endpoint said WHY the session is dead: its OWNER REVOKED THIS DEVICE
- * (`DEVICE_REVOKED_BY_OWNER` on the 401, core-service `device_revoked_sessions`).
- *
- * A {@link SessionExpiredError}, so every consumer that stops on a dead session still stops - and a
- * distinct type, because this one dead session is answered with a full local reset rather than a
- * sign-out that keeps the stores (`wipeRevokedDevice`). It is the device's ONLY way to learn its
- * revocation once the revocation has ended its session: the revocation check is asked with an access
- * token that died with that session, so it can only be answered here (DEV-2, 2026-10-25).
- */
-export class SessionEndedByDeviceRevocationError extends SessionExpiredError {
-  /**
-   * @param revoked The device and account the refusal names - the device the session was bound to,
-   *   which is not necessarily the device asking (its id may have rotated since the session opened).
-   */
-  constructor(readonly revoked: RevokedDeviceIdentity) {
-    super('device-revoked');
-    this.message = 'A device was revoked by its owner - this session has ended';
-    this.name = 'SessionEndedByDeviceRevocationError';
-  }
-
-  /** Whether the revoked device is `userId:deviceId` - the only case a reset may follow. */
-  names(userId: string, deviceId: string): boolean {
-    return this.revoked.userId === userId && this.revoked.deviceId === deviceId;
-  }
-}
-
-/**
- * A refresh refused or dropped because the USER is signing out (see `_signOutGeneration`).
- *
- * NOT a {@link SessionExpiredError}, deliberately, and not a subtype of it: that type says "the
- * server proved the session dead", and its consumers answer with a logout and a redirect - a SECOND
- * sign-out, the very thing the refusal exists to prevent. Nobody proved anything here: the sign-out
- * already under way IS the outcome, so a consumer stops the work it was doing, quietly, and does
- * nothing else - no logout, no redirect, no retry, no error shown.
- */
-export class SignOutInProgressError extends Error {
-  /** What this says instead of a token, for a reader that cannot import this type (`tokenVerdict.ts`). */
-  readonly tokenVerdict: TokenVerdict = 'signing-out';
-
-  constructor(stage: string) {
-    super(`refresh ${stage} dropped - a sign-out is in progress`);
-    this.name = 'SignOutInProgressError';
-  }
-}
+export { SessionExpiredError, SessionEndedByDeviceRevocationError, SignOutInProgressError };
 
 /**
  * The refresh endpoint ANSWERED with no token: {@link RefreshFailedError} (an app-origin 4xx, a
@@ -1083,14 +1057,39 @@ async function adoptSignedInSession(
     await rememberMiconnectIdToken(data.id_token);
     await rememberSignInSource(data.signin_via_alumni);
     await rememberSchoolMail(data.school_mail, data.no_school_mail === true);
+    await settleSchoolMailActivation();
+    notifySchoolMailWritten();
   } else {
     await removeOidcEntry(OIDC_ID_TOKEN_KEY);
     await removeOidcEntry(OIDC_SIGNIN_VIA_ALUMNI_KEY);
-    await forgetSchoolMail();
+    // The school address is KEPT, never erased: the server stores only its class, so a restore on
+    // the same device must not lose a known address (a new phone holds none and is offered the
+    // activation card).
     alog(
-      'restored session: no MiConnect id_token nor school address, by construction - the sign-out will not end MiConnect, and the mail sign-in will not be prefilled'
+      'restored session: no MiConnect id_token, by construction - the sign-out will not end MiConnect; the school address this device holds, if any, is kept'
     );
   }
+}
+
+/**
+ * Closes a pending "Activer": when the member asked for it and this sign-in left NEITHER an address
+ * NOR "never one", MiConnect still sends no claim - said to the person by the card
+ * ({@link schoolMailActivationEmpty}) and accused here, since it is the rollout state surfacing.
+ */
+async function settleSchoolMailActivation(): Promise<void> {
+  if ((await getOidcEntry(ACTIVATION_ASKED_KEY)) === null) return;
+  await removeOidcEntry(ACTIVATION_ASKED_KEY);
+  if ((await schoolMailAddress()) === null && !(await accountHasNoSchoolMail())) {
+    awarn('mail activation: MiConnect still sent no school address after "Activer"');
+    await setOidcEntry(ACTIVATION_EMPTY_KEY, '1');
+  } else {
+    await removeOidcEntry(ACTIVATION_EMPTY_KEY);
+  }
+}
+
+/** Whether the last "Activer" came back with no school address (the card tells the person). */
+export async function schoolMailActivationEmpty(): Promise<boolean> {
+  return (await getOidcEntry(ACTIVATION_EMPTY_KEY)) !== null;
 }
 
 /** Forgets both facts of the school address on this device: the address, and "never one". */
@@ -1148,8 +1147,10 @@ async function rememberSchoolMail(
  * entry point, {@link startOidcLogin}, and nothing else: one path writes the class.
  * @public called by the mail tab's activation button (lot 3)
  */
-export function startSchoolMailActivation(returnTo: string): Promise<OidcLoginStart> {
+export async function startSchoolMailActivation(returnTo: string): Promise<OidcLoginStart> {
   alog(`mail activation: re-running the MiConnect sign-in (return ${returnTo})`);
+  await removeOidcEntry(ACTIVATION_EMPTY_KEY);
+  await setOidcEntry(ACTIVATION_ASKED_KEY, '1');
   return startOidcLogin(returnTo);
 }
 
@@ -2114,6 +2115,8 @@ async function clearAuthUnderway(
   // that cannot be written never holds the sign-out: it is accused, and the sign-out goes on.
   try {
     await forgetSchoolMail();
+    await removeOidcEntry(ACTIVATION_ASKED_KEY);
+    await removeOidcEntry(ACTIVATION_EMPTY_KEY);
   } catch (err) {
     console.error(
       `[A] could not forget the school address at sign-out - it stays prefilled: ${err}`

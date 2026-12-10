@@ -27,6 +27,7 @@
   import { isAbsentUser } from '$lib/utils/users/absentUsers';
   import ProfileLink from '../shared/ProfileLink.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { askProbeWhileBlocked, needsConnectionNow } from '$lib/utils/needsConnection';
   import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -37,6 +38,8 @@
     groupId?: string;
     /** Human-readable name displayed in the header. */
     displayName: string;
+    /** A group with no name of its own: the avatar draws its members' faces (phone pill and desktop alike). */
+    unnamedGroup?: boolean;
     /** Whether the MLS session is fully established. */
     isReady: boolean;
     /** Whether the conversation is a group (vs. a direct message). */
@@ -99,6 +102,7 @@
     contactName,
     groupId = '',
     displayName,
+    unnamedGroup = false,
     isReady,
     isGroupConversation = true,
     isChannel = false,
@@ -131,6 +135,14 @@
 
   /** The phone apps draw the glass header; the website keeps the classic one (`usesGlassChrome`). */
   const glass = usesGlassChrome();
+
+  /** A call needs a live peer and the server: offline, the buttons say so before the tap. */
+  const callBlockedTitle = $derived(needsConnectionNow() ? m.needs_connection_note() : undefined);
+  // The call controls are disabled by the verdict, so they must be able to lift it (see
+  // askProbeWhileBlocked): one probe run is asked when they are shown blocked.
+  $effect(() => {
+    if (callBlockedTitle !== undefined) askProbeWhileBlocked('chat header call controls');
+  });
 
   const settingsLabel = $derived(
     isChannel
@@ -178,6 +190,7 @@
         label: m.chat_audio_call_label(),
         icon: Phone,
         onSelect: onStartAudioCall,
+        disabledReason: callBlockedTitle,
       });
     }
     if (showCallButtons && onStartVideoCall) {
@@ -186,6 +199,7 @@
         label: m.chat_video_call_label(),
         icon: Video,
         onSelect: onStartVideoCall,
+        disabledReason: callBlockedTitle,
       });
     }
     if (onOpenMembers) {
@@ -295,7 +309,7 @@
   reverted); a long name is truncated by `min-w-0` + `max-w-full`.
 -->
 {#if glass}
-  <div class="chat-header-phone flex items-center gap-2 px-3 py-2 md:hidden">
+  <div class="chat-header-phone flex items-center gap-2 px-(--chat-side-inset) py-2 md:hidden">
     {#if onBack}
       <button
         type="button"
@@ -341,7 +355,14 @@
           </span>
         {:else if isGroupConversation}
           <span data-glass-avatar class="flex h-8 w-8 shrink-0 items-center justify-center">
-            <GroupAvatar id={groupId} {imageMediaId} name={displayName} size="md" shape="circle" />
+            <GroupAvatar
+              id={groupId}
+              {imageMediaId}
+              name={displayName}
+              size="md"
+              shape="circle"
+              unnamed={unnamedGroup}
+            />
           </span>
         {:else}
           <span
@@ -412,7 +433,7 @@
     </div>
   {:else if isGroupConversation}
     <div class="flex h-10 w-10 shrink-0 items-center justify-center">
-      <GroupAvatar id={groupId} {imageMediaId} name={displayName} fill />
+      <GroupAvatar id={groupId} {imageMediaId} name={displayName} unnamed={unnamedGroup} fill />
     </div>
   {:else}
     <div class="relative flex h-10 w-10 shrink-0 items-center justify-center">
@@ -479,12 +500,17 @@
   <!-- Actions (calls, members, search, settings) -->
   <div class="flex shrink-0 items-center gap-1">
     {#if showCallButtons}
+      {#if callBlockedTitle !== undefined}
+        <span id="chat-call-blocked-reason" class="sr-only">{callBlockedTitle}</span>
+      {/if}
       {#if onStartAudioCall}
         <button
           onclick={onStartAudioCall}
+          disabled={callBlockedTitle !== undefined}
           aria-label={m.chat_audio_call_label()}
-          title={m.chat_audio_call_label()}
-          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
+          title={callBlockedTitle ?? m.chat_audio_call_label()}
+          aria-describedby={callBlockedTitle === undefined ? undefined : 'chat-call-blocked-reason'}
+          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
         >
           <Phone size={20} strokeWidth={2.5} />
         </button>
@@ -492,9 +518,11 @@
       {#if onStartVideoCall}
         <button
           onclick={onStartVideoCall}
+          disabled={callBlockedTitle !== undefined}
           aria-label={m.chat_video_call_label()}
-          title={m.chat_video_call_label()}
-          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
+          title={callBlockedTitle ?? m.chat_video_call_label()}
+          aria-describedby={callBlockedTitle === undefined ? undefined : 'chat-call-blocked-reason'}
+          class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
         >
           <Video size={20} strokeWidth={2.5} />
         </button>

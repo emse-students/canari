@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { Log } from '$lib/utils/Log';
@@ -68,6 +69,8 @@
     isGroupConversation: boolean;
     /** Media-service id of the current group avatar; null when none is set. */
     imageMediaId?: string | null;
+    /** A group with no name of its own: its avatar draws the members' faces. */
+    unnamedGroup?: boolean;
     /** ID of the currently authenticated user (used to label "Vous" in the member list). */
     currentUserId: string;
     /** List of member user IDs in the group. */
@@ -109,6 +112,7 @@
     inviteName = null,
     isGroupConversation,
     imageMediaId = null,
+    unnamedGroup = false,
     currentUserId,
     groupMembers,
     membersWithoutDevice = [],
@@ -365,7 +369,13 @@
         title={m.chat_group_change_photo_label()}
         class="group/avatar squircle focus-visible:ring-accent-icon relative h-[3.25rem] w-[3.25rem] shrink-0 overflow-hidden shadow-inner transition-transform outline-none focus-visible:ring-2 active:scale-95 disabled:opacity-60"
       >
-        <GroupAvatar id={groupId} {imageMediaId} name={effectiveDisplayName} fill />
+        <GroupAvatar
+          id={groupId}
+          {imageMediaId}
+          name={effectiveDisplayName}
+          unnamed={unnamedGroup}
+          fill
+        />
         <span
           class="absolute inset-0 flex items-center justify-center bg-black/45 text-white opacity-0 transition-opacity group-hover/avatar:opacity-100"
         >
@@ -422,7 +432,7 @@
           type="text"
           bind:value={renameInput}
           onkeydown={handleRenameKey}
-          class="text-text-main bg-cn-surface focus:border-accent/50 focus:ring-accent/50 min-w-0 flex-1 rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold shadow-inner transition-all outline-none focus:ring-2 dark:border-white/10"
+          class="text-text-main bg-cn-surface min-w-0 flex-1 rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold shadow-inner transition-all outline-none dark:border-white/10"
         />
         <Button onclick={submitRename} aria-label={m.chat_group_validate_rename_label()}>
           <Check size={16} strokeWidth={3} />
@@ -817,7 +827,14 @@
       }}
     />
 
-    <Button class="mt-2 w-full" onclick={handleInviteMembers} disabled={newMembers.length === 0}>
+    <NeedsConnectionNote id="group-invite-needs-connection" />
+    <Button
+      class="mt-2 w-full"
+      requiresServer
+      aria-describedby="group-invite-needs-connection"
+      onclick={handleInviteMembers}
+      disabled={newMembers.length === 0}
+    >
       {m.chat_group_send_invite_button()}{newMembers.length > 0 ? ` (${newMembers.length})` : ''}
     </Button>
   </div>

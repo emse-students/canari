@@ -1,6 +1,8 @@
 ## A file question on a PUBLIC form needs an abuse design first (asked by the user 2026-10-15, re-read 2026-11-11)
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

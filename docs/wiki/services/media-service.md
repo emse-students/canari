@@ -451,6 +451,8 @@ community image (`channel_workspaces`) was unclassified, uploaded before `upload
   `null`, the release - a body that forgot the field silently moved a batch onto the idle clock.
 - **`remove()` keeps an existing tombstone's date and reason**, so the next loss stays readable
   after the member deletes the dead row.
+- **Unclassified entries since 2026-12-08**: see
+  [the one-off pass](#the-one-off-classification-pass-and-the-download-that-minted-entries-2026-12-08).
 - **The cost, measured**: the 225 live unclassified objects (~31.5 MB on 2026-10-01, mostly legacy
   chat media) are now kept for ever, and so is every chat upload from an installed client older than
   this change. `getStorageStats` reports them as `unclassified*`, and the vault as `association*`,
@@ -1942,6 +1944,10 @@ through the variable.
 | `MEDIA_PENDING_REEL_TTL_MS`             | no       | How long an unclaimed `reel-pending` upload lives (default 24 h). Milliseconds; under 1 h (3600000) the service REFUSES TO START, and the effective value is logged at boot                                  |
 | `MEDIA_CHAT_REEL_DAILY_BYTES`           | no       | Per-member `chat-reel` upload budget per rolling 24 h (default 500 MB)                                                                                                                                       |
 | `MEDIA_MEMBER_DAILY_UPLOAD_BYTES`       | no       | Per-member bound per rolling 24 h on every class and every MEMBER upload route together (plain, legacy chunked, resumable sessions; default 2 GB). Outside it on purpose: public assets (no owner), and the server-to-server routes `internal/form-file` and `internal/live`, which have their own caps; a refusal is a 422 with `code: member-upload-over-budget` (a 422 because an app older than the code retries an attachment's 429 each minute and fails a 422 for good) and one `[MEMBER_UPLOAD_BUDGET]` WARN line Chosen from 60 days of production's index read on 2026-11-13 (853 uploads by 123 members; per member per day p50 1, p95 8, max 22 uploads, 100 MB a file at most). The refusal is a 422 carrying `code: member-upload-over-budget`, not a 429, because an app released before the code retries a 429 without end and fails a 422 for good. Read on production on 2026-11-14, three hours after the `1.6.12` deploy that carries it: no `[MEMBER_UPLOAD_BUDGET]` line, and the largest total one member had uploaded with a recorded size was 0.7 MB. A refusal writes that WARN line with the member's uploads and bytes of the day; one for an ordinary day of use means the value is too low. |
+| `MEDIA_ORPHAN_RECLAIM_APPLY`            | no       | `1` lets the orphan reconciler DELETE (see [reclaiming](#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09)); anything else is a dry-run that only logs counts. Flipped by the lead after the dev reading |
+| `MEDIA_RECLAIM_APPLY`                   | no       | Read by social-service: `1` lets its daily public-image reclaim queue deletes; anything else is a dry-run |
+| `MEDIA_CLASSIFY_APPLY`                  | no       | Read by social-service: `1` lets the classification pass write classes; anything else runs an `apply` request as a dry run |
+| `MEDIA_DELETE_OUTBOX_APPLY`             | no       | Read by social-service: `1` lets the hourly drain delete; anything else only reports |
 | `MEDIA_RETENTION_SWEEP_MS`              | no       | Retention sweep interval (default 1 h); also the upload-session sweep's                                                                                                                                      |
 | `MEDIA_UPLOAD_SESSION_DIR`              | no       | Where sessions stage (default `./upload_sessions`, NOT a volume: see the residuals of [sessions](#upload-sessions-streamed-resumable-every-body-under-8-mib-wp-s1-2026-10-10))                               |
 | `MEDIA_UPLOAD_SESSION_TTL_MS`           | no       | The resume window, from the opening (default 24 h)                                                                                                                                                           |
@@ -1976,3 +1982,114 @@ such blobs on first request. It now posts to `/api/media/upload/public` (JPEG/PN
 the ids (`channel_workspaces."imageMediaId"` and the groups' `imageMediaId`); the service promotes
 only blobs that DECODE as JPEG, PNG or WebP, under the content type the decoder reports, so a wrong
 id cannot publish ciphertext. Refused ids are returned and logged.
+
+## The one-off classification pass, and the download that minted entries (2026-12-08)
+
+**Measured on production 2026-12-08**: 436 live entries with no `retentionClass` (created 2026-05-24
+to 2026-12-03), 234 of them not read for 90 days, **none carrying a `size`**. Every upload path records
+`ownerId` and `size` through `setAccess`, so none of the 436 came from an upload. The path that
+creates an entry with neither was `recordAccess`: a served download called `setAccess` even when the
+entry was gone, re-creating it with no class, owner or size (an index loss, or an upload that never
+recorded). **That is an inference from the shape of the entries, not a measurement of the writer.**
+
+- **Source, fixed**: `recordAccess` no longer creates an entry for an object that has none. The bytes
+  are still served, and the line is an ERROR (`[INDEX] ... served from storage with NO index entry`),
+  because it means the index lost something. Pinned by `media.service.retention-class.spec.ts`.
+- **Left as is, on purpose**: an upload from an old client that sends no class is still stored
+  unclassified (kept, never swept). Defaulting it to `ephemeral` would put a feed photo on the sweep
+  before social-service's backfills claimed it (charter principle 2); every current client sends a class.
+- **The pass** (social-service, shared database): `POST /api/internal/media/classify-unclassified`,
+  `X-Internal-Secret`, body `{"apply": true}`; **dry-run is the default** and writes nothing. It pages
+  the entries from `GET /api/media/internal/unclassified`, finds what cites each id by reading every
+  text, uuid and json column of every table but `media_*` (no list of known columns: the column nobody
+  thought of is the one that loses a file; one unreadable table aborts the pass), then: cited by
+  `association_documents` -> `association`; cited by a reel post -> left to the reel claim; cited by
+  anything else -> `archive`; cited by nothing and under 7 days old -> left alone; cited by nothing ->
+  `ephemeral`. **It never deletes**: `ephemeral` joins the existing sweep and its idle window. It logs
+  per-class counts and how many `ephemeral` entries are already idle past the window (the sweep takes
+  those at its next run). Idempotent: it lists only what is still unclassified.
+- **Scope**: only the entries with no `size` are listed (the re-created population). An old client's
+  upload left unclassified on purpose has a size and is not this pass's to touch. Each write carries
+  `onlyIfUnclassified`: media-service skips an entry classified since the listing (it logs how many).
+- **Other services' columns** (audited 2026-12-08): core-service, call-service and chat-gateway hold no
+  media-id column. chat-delivery holds one, `groups.imageMediaId` (a group avatar), in a database
+  social-service cannot assume to share, so the pass asks it over `POST /api/internal/media-references`
+  (internal secret, 500 ids a call); a cited id is `archive`, never `ephemeral`. If that call fails the
+  pass refuses, like an unreadable table.
+- **Load**: each table scan runs under `SET LOCAL statement_timeout` (60 s) and logs its duration.
+  Run it off-peak (the scan reads every text column of the database).
+- **Chat attachments** are inside MLS ciphertext, so no row can cite them: they come out `ephemeral`,
+  as an upload from a current client already is.
+- **Running it** (nginx routes no `/api/internal`, so inside the social-service container):
+  `docker exec <social-service> bun -e "const r=await fetch('http://localhost:3014/api/internal/media/classify-unclassified',{method:'POST',headers:{'content-type':'application/json','x-internal-secret':process.env.INTERNAL_SECRET},body:JSON.stringify({apply:false})});console.log(await r.text())"`,
+  then the same with `apply:true` once the counts are read.
+
+## Reclaiming stored media: reliable deletes and two reconcilers (owner, 2026-12-09)
+
+Seven decisions, one file each in [decisions/2026-12-09/](../decisions/2026-12-09/) (public images, vault documents and reliable deletes, the orphan reconciler, old unclassified objects, message deletion, backup retention, device caches).
+Every destructive step has an allowlist, durable state, a dry-run, a log line and a test that a
+referenced object survives and a failed delete is retried.
+
+- **The outbox** (social-service, `media_delete_outbox`, migration 205). Code that makes a stored image
+  or vault document useless calls `queueMediaDeletes` (`src/internal/media-delete-outbox.ts`): an
+  idempotent insert, inside the caller's transaction when there is one. `MediaDeleteOutbox.drain` runs
+  hourly (:41), oldest-attempt first with a per-row backoff by attempts. It acts only when
+  `MEDIA_DELETE_OUTBOX_APPLY=1`; otherwise it reports what it would do and touches no row. Per row it
+  takes an advisory lock on the id, re-reads the references (the classification pass's scan, per-table
+  timing recorded, plus chat-delivery's group avatars) INSIDE that lock, and drops the row when the id
+  is cited again; otherwise it calls `POST /api/media/internal/public-asset-delete` and drops the row
+  only on confirmation. A table that cannot be read decides nothing (the batch is left for the next
+  run). A failure keeps the row (`attempts + 1`, `lastError`) and logs a warn. The table is named `media_*` on purpose: the
+  scanner skips those tables, so a queued id never counts as cited. Callers: logo, event, product,
+  partner and form image replace or clear, association remove, product and event delete, workspace image
+  replace and delete, vault document delete.
+- **The media-service allowlist.** `removePublicAssets` deletes only an entry with `publicAsset === true`,
+  or class `association` when the row carries `includeVault`. No entry, or anything else, is `refused`.
+- **Group avatars** (chat-delivery): chat-delivery never deletes. After the change commits it hands the
+  replaced id to social-service's queue (`POST /api/internal/media/queue-delete`, queue only,
+  `utils/group-avatar-media.ts`), and the drain decides, so the release goes through the
+  reference-checked queue. A new avatar must be an object the caller uploaded (media
+  `POST internal/owned-public`, backed by `publicUploadedBy` on the index entry, which is not an
+  owner for the daily upload budget and is stripped on erasure). A deleted group sets `imageMediaId`
+  to null, so its avatar is cited by nothing and the daily reclaim finds it.
+- **Vault documents**: a document is created only from an object the caller uploaded, checked before
+  the `association` class is applied; the delete path then releases that id through the queue.
+- **The public-image reclaim** (social-service, daily 03:27): lists `GET /api/media/internal/public-images`,
+  keeps what a row cites, skips images under 7 days, queues the rest. Dry-run unless `MEDIA_RECLAIM_APPLY=1`.
+- **The delete ordering protocol** (ordering and hardening; the media-service index section is the ONE
+  ordering point, because no database transaction can span an HTTP call). The drain, per chunk: (1) RESERVE
+  the ids with a fresh token (`POST internal/public-asset-reservation`, action `reserve`; stored as
+  `deleteReservation` on the index entry, distinct from the existing `deletePending`); an id already
+  tombstoned answers `gone` and its row is dropped. (2) RESCAN the references under the per-id advisory locks
+  in a short transaction that ends BEFORE any HTTP delete; an id cited again is released
+  (`release`) and its row dropped. (3) DELETE with the token (`internal/public-asset-delete`, outside any
+  transaction). The tokened delete refuses (`reservationLost`) when the reservation was cleared or replaced,
+  writes the tombstone (`deletePending: true`) BEFORE `storage.delete`, and a store failure stays owed to
+  `retryPendingDeletes`, never resurrected. A CITATION CLEARS THE RESERVATION: `internal/owned` and
+  `internal/owned-public` are the citation calls every writer makes, so a writer that cites after the
+  reservation always wins, and one that cites before it is seen by the rescan.
+  Writers come in two orders. **Lock-holding writers** (social-service: community image, vault document,
+  association and tier logos) take `lockMediaReferences` (one SORTED batch per transaction, enforced by a
+  guard in code, so two writers can never lock in opposite orders), then make the citation call, then write,
+  then commit. **Lock-free writers** (chat-delivery group avatar) go CITE, WRITE, CITE AGAIN, and take the
+  write back (only while the row still names the new id) if the second citation is refused. The helper
+  drops no queue row; the drain drops a row itself when its scan sees the committed citation. The
+  dry-run drain pages through the whole queue with a keyset cursor, does one scan and a forecast, and
+  reserves and drops nothing.
+- **The orphan reconciler** (media-service, end of every sweep, `POST /api/media/internal/reclaim-orphans`
+  for a manual run): objects with no index entry, or tombstoned and still present. Allowlist: UUID-shaped
+  key, older than the grace (twice the upload-session TTL, 24 h by default). Only a SETTLED `tombstone`
+  is deleted. An object with no index entry is never deleted: it is registered as a plain unclassified entry
+  (so the normal rules and the classification pass see it) with its retention clock starting at the
+  re-registration. A file signature never makes an object public: only a promotion (which refuses a
+  form file) or the classification from a row that cites it does. Each delete is re-judged in the index
+  section right before it. At most 500 a run. Dry-run unless `MEDIA_ORPHAN_RECLAIM_APPLY=1`; the manual
+  route refuses `apply:true` while the switch is off. Each run logs one report line; each delete a warn.
+- **Classification, measured first**: `POST /api/internal/media/classify-unclassified` with
+  `{"scope":"all"}` also lists entries that carry a `size` (the old and ownerless ones) and reports counts
+  per inferred class and bytes. Run it with `apply:false`, read it, then apply as a separate step.
+- **Unchanged**: a message deleted for everyone and a conversation left by all keep the 90-day idle rule.
+
+**Readings owed on dev**: one drain with a failed then a recovered delete, the dry-run reports of the
+public-image reclaim and the orphan reconciler (counts must look like garbage, not like the index), then
+the lead flips the two switches.

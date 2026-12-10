@@ -8,6 +8,8 @@
  * AND IT DOES NOT TAKE A ROW OLDER THAN ITS OWN WRITE (second review): a feed GET issued before a
  * tap can land after the tap's own POST answered, and adopting that row whole erased the tap.
  */
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import PostCard from './PostCard.svelte';
@@ -60,6 +62,7 @@ vi.mock('$lib/moderation/muteCheck', async (importOriginal) => ({
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
+  signInForOwedWrites('alice');
   for (const fn of [
     addReaction,
     votePoll,
@@ -82,6 +85,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  signOutOfOwedWrites();
   while (mounted.length) mounted.pop()!();
   document.body.innerHTML = '';
   vi.restoreAllMocks();
@@ -114,6 +118,15 @@ function row(extra: Partial<PostEntity>): PostEntity {
     updatedAt: '2026-10-15T08:00:00.000Z',
     ...extra,
   };
+}
+
+/** The row the server answers a vote with: alice's vote on the first option is in the tally. */
+function votedRow(): PostEntity {
+  const r = row({});
+  const poll = r.polls![0];
+  poll.options[0].votes = ['alice'];
+  poll.votesByUser = { alice: ['o1'] };
+  return r;
 }
 
 /** A row as `$lib/posts/api` hands it over: stamped with the point its read was issued at. */
@@ -241,7 +254,7 @@ it('a row whose read was issued BEFORE a reaction answered does not erase the re
 it('a row whose read was issued BEFORE a vote answered does not erase the vote', async () => {
   const { target, props } = mountCard(row({ canVote: true }));
   const getIssuedAt = nextPostSequence();
-  vi.mocked(votePoll).mockResolvedValue(row({}));
+  vi.mocked(votePoll).mockResolvedValue(votedRow());
   (target.querySelector('[data-poll-option][aria-disabled="false"]') as HTMLButtonElement).click();
   await settle();
   expect(tallied(target)).toBe(true);
@@ -263,7 +276,7 @@ it('a row landing while the vote is still out does not erase it either', async (
   // Issued after the tap, answered before the vote committed: it does not have the vote.
   props.post = servedRow(nextPostSequence(), { canVote: true, markdown: 'served text' });
   flushSync();
-  answer.resolve(row({}));
+  answer.resolve(votedRow());
   await settle();
 
   expect(target.textContent).toContain('served text');
@@ -286,7 +299,7 @@ it('a failed reaction rolls back ONLY the reactions, to the row adopted while it
   });
   flushSync();
 
-  answer.reject(new Error('offline'));
+  answer.reject(new ApiRefusalError(400, 'REFUSED', 'refused'));
   await settle();
 
   expect(target.textContent).toContain('served text');

@@ -810,7 +810,7 @@
               >
               <input
                 id="server-name"
-                class="bg-cn-surface text-text-main border-cn-border focus:ring-accent/50 w-full rounded-xl border px-4 py-2.5 outline-none read-only:cursor-not-allowed read-only:opacity-60 focus:ring-2"
+                class="bg-cn-surface text-text-main border-cn-border w-full rounded-xl border px-4 py-2.5 outline-none read-only:cursor-not-allowed read-only:opacity-60"
                 value={selectedWorkspace ? selectedWorkspace.name : ''}
                 readonly={!canManage}
               />

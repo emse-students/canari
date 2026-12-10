@@ -111,6 +111,7 @@ skip apps/core-service/src/migrations/042_bio_erasures_told_at.sql UPDATE bio_er
 replay apps/core-service/src/migrations/043_admin_flag_changes.sql CREATE TABLE, CREATE INDEX
 replay apps/core-service/src/migrations/044_avatar_choices.sql transaction wrapper, SET timeout, CREATE TABLE
 replay apps/core-service/src/migrations/045_platform_config_changes.sql CREATE TABLE, CREATE INDEX
+replay apps/core-service/src/migrations/046_users_people_order_index.sql CREATE INDEX
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/003_media_upload_sessions.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS
@@ -308,3 +309,8 @@ replay apps/social-service/src/migrations/198_minesweeper_honest_odds.sql SET ti
 skip apps/social-service/src/migrations/199_queued_write_ids.sql CREATE OR REPLACE is not schema-only
 replay apps/social-service/src/migrations/200_post_notifications_erasure_unique.sql transaction wrapper, SET timeout, CREATE INDEX
 replay apps/social-service/src/migrations/201_minesweeper_dom_tampered.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/social-service/src/migrations/202_minesweeper_travel_rho.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/social-service/src/migrations/203_channel_unread_mentions.sql SET timeout, CREATE TABLE, CREATE INDEX
+skip apps/social-service/src/migrations/204_minesweeper_replays_packed.sql ALTER TABLE minesweeper_replays is not schema-only
+replay apps/social-service/src/migrations/205_media_delete_outbox.sql SET timeout, CREATE TABLE
+replay apps/social-service/src/migrations/206_minesweeper_gap_tail.sql SET timeout, ADD COLUMN IF NOT EXISTS

@@ -169,7 +169,7 @@
       bind:value={query}
       placeholder={m.emoji_picker_search_label()}
       aria-label={m.emoji_picker_search_label()}
-      class="bg-cn-bg text-text-main placeholder:text-text-muted focus:border-accent/60 min-w-0 flex-1 rounded-2xl border border-black/5 px-4 py-2 text-sm outline-none dark:border-white/10"
+      class="bg-cn-bg text-text-main placeholder:text-text-muted min-w-0 flex-1 rounded-2xl border border-black/5 px-4 py-2 text-sm outline-none dark:border-white/10"
     />
     <button
       type="button"

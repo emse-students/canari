@@ -1,0 +1,258 @@
+// @vitest-environment happy-dom
+/**
+ * THE PHOTOS OF ONE SEND ARE ONE STACK, AND THE THUMBNAIL NO LONGER CARRIES A DOWNLOAD BUTTON
+ * (owner, 2026-12-09).
+ *
+ * The stack: the lead in front, the sheets behind it, a count pill, a tap opening the viewer on the
+ * SEND's own items (not the conversation's gallery). The download: gone from every thumbnail, still
+ * in the full-screen viewer (and, through `MessageBubble`, the long-press sheet and the hover menu).
+ */
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+/** The viewer fetches the members it has not decrypted yet; resolved offline here. */
+vi.mock('$lib/media', async (orig) => ({
+  ...(await orig<typeof import('$lib/media')>()),
+  MediaService: class {
+    downloadAndDecrypt(ref: { mediaId: string }) {
+      return Promise.resolve(`blob:test/${ref.mediaId}`);
+    }
+  },
+}));
+import MessageMediaRenderer from './MessageMediaRenderer.svelte';
+import MessageMobileActions from './MessageMobileActions.svelte';
+import MessageBubbleToolbar from './MessageBubbleToolbar.svelte';
+import type { MediaRef } from '$lib/media';
+import type { ChatMessage } from '$lib/types';
+import { collapseMediaBatches } from '$lib/utils/chat/mediaBatchGrouping';
+import { mkMediaEnvelope, serializeEnvelope } from '$lib/envelope';
+import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+import { m } from '$lib/paraglide/messages';
+
+const BLOB = 'blob:https://canari.emse.fr/9af53ef2-55f1-45a1-ae36-fcd0e84318d8';
+
+const mounted: (() => void)[] = [];
+let release: (() => void) | null = null;
+
+afterEach(() => {
+  while (mounted.length) mounted.pop()!();
+  release?.();
+  release = null;
+  document.body.innerHTML = '';
+});
+
+function ref(i: number, over: Partial<MediaRef> = {}): MediaRef {
+  return {
+    type: 'image',
+    mediaId: `media-${i}`,
+    key: '00'.repeat(32),
+    iv: '00'.repeat(12),
+    mimeType: 'image/jpeg',
+    size: 10,
+    batchId: 'send-1',
+    batchCount: 4,
+    ...over,
+  };
+}
+
+function stackOf(count: number, over: Partial<MediaRef> = {}) {
+  const messages: ChatMessage[] = Array.from({ length: count }, (_, i) => ({
+    id: `m-${i}`,
+    senderId: 'alice',
+    content: serializeEnvelope(mkMediaEnvelope(ref(i, over))),
+    timestamp: new Date(1000 + i),
+    isOwn: false,
+  }));
+  const { stacks } = collapseMediaBatches(
+    messages.map((message) => ({ type: 'message', message }))
+  );
+  return { lead: ref(0, over), stack: stacks.get('m-0')! };
+}
+
+function render(props: Record<string, unknown>): void {
+  release = adoptTransitionAnimations();
+  const instance = mount(MessageMediaRenderer, {
+    target: document.body,
+    props: {
+      blobUrl: BLOB,
+      failure: null,
+      textContent: '',
+      messageId: 'm-0',
+      mediaRef: ref(0),
+      ...props,
+    } as never,
+  });
+  mounted.push(() => unmount(instance));
+  flushSync();
+}
+
+describe('MessageMediaRenderer - a stack of one send', () => {
+  it('draws the count of the send in a pill, said once to a screen reader', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    const pill = document.querySelector('[data-media-stack-count]');
+    expect(pill?.textContent?.trim()).toBe('4');
+    expect(pill?.getAttribute('aria-label')).toBe(m.msg_media_stack_count_label({ count: 4 }));
+    expect(document.querySelector('[data-media-stack="4"]')).not.toBeNull();
+  });
+
+  it('draws at most two decorative sheets behind the front media', () => {
+    const { lead, stack } = stackOf(5);
+    render({ mediaRef: lead, mediaStack: stack });
+    expect(document.querySelectorAll('[data-media-stack] > [aria-hidden="true"]')).toHaveLength(2);
+  });
+
+  it('draws ONE sheet for a stack of two', () => {
+    const { lead, stack } = stackOf(2);
+    render({ mediaRef: lead, mediaStack: stack });
+    expect(document.querySelectorAll('[data-media-stack] > [aria-hidden="true"]')).toHaveLength(1);
+  });
+
+  it('a media sent alone has no pill and no sheets', () => {
+    render({ mediaRef: ref(0, { batchId: undefined, batchCount: undefined }) });
+    expect(document.querySelector('[data-media-stack]')).toBeNull();
+    expect(document.querySelector('[data-media-stack-count]')).toBeNull();
+  });
+
+  it('a tap opens the viewer on the send: it swipes through the members and stops at the last', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
+    flushSync();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    const next = () =>
+      document.querySelector<HTMLButtonElement>(
+        `button[aria-label="${m.media_lightbox_next_aria()}"]`
+      );
+    expect(
+      document.querySelector(`button[aria-label="${m.media_lightbox_prev_aria()}"]`),
+      'it opens on the first of the send'
+    ).toBeNull();
+    let steps = 0;
+    while (next() && steps < 10) {
+      next()!.click();
+      flushSync();
+      steps++;
+    }
+    // Four members: three steps, and nothing of the conversation beyond them.
+    expect(steps).toBe(3);
+  });
+});
+
+describe('the download left the thumbnail', () => {
+  it('a photo thumbnail has no download button, stacked or not', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack });
+    expect(document.querySelector(`[aria-label="${m.common_download_label()}"]`)).toBeNull();
+    expect(document.querySelector(`[title="${m.common_download_label()}"]`)).toBeNull();
+  });
+
+  it('a lone photo thumbnail has none either', () => {
+    render({ mediaRef: ref(0, { batchId: undefined, batchCount: undefined }) });
+    expect(document.querySelector(`[title="${m.common_download_label()}"]`)).toBeNull();
+  });
+
+  it('the full-screen viewer has the download', () => {
+    render({ mediaRef: ref(0, { batchId: undefined, batchCount: undefined }) });
+    document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
+    flushSync();
+    expect(document.querySelector(`[aria-label="${m.common_download_label()}"]`)).not.toBeNull();
+  });
+
+  it('the long-press sheet offers it when given the action, and not otherwise', () => {
+    release = adoptTransitionAnimations();
+    const open = (props: Record<string, unknown>) => {
+      const component = mount(MessageMobileActions, {
+        target: document.body,
+        props: { visible: true, onClose: () => {}, isOwn: false, ...props },
+      });
+      mounted.push(() => unmount(component, { outro: false }));
+      flushSync();
+    };
+    let downloads = 0;
+    open({ onDownload: () => downloads++ });
+    const button = document.body.querySelector<HTMLButtonElement>(
+      `button[aria-label="${m.common_download_label()}"]`
+    );
+    expect(button).not.toBeNull();
+    button!.click();
+    expect(downloads).toBe(1);
+  });
+
+  it('the hover menu offers it in its overflow', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    let downloads = 0;
+    const app = mount(MessageBubbleToolbar, {
+      target,
+      props: {
+        isOwn: false,
+        isDeleted: false,
+        showEmojiPicker: false,
+        onDownload: () => downloads++,
+      },
+    });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    const more = Array.from(target.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.getAttribute('aria-label') === m.msg_more_actions_label()
+    );
+    expect(more, 'the overflow trigger').toBeTruthy();
+    more!.click();
+    flushSync();
+    const item = Array.from(target.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) =>
+      el.textContent?.includes(m.common_download_label())
+    );
+    expect(item).toBeTruthy();
+    item!.click();
+    expect(downloads).toBe(1);
+  });
+});
+
+describe('reacting inside the viewer of a stack', () => {
+  it('reacts to the WHOLE send, whichever photo is on screen', () => {
+    const { lead, stack } = stackOf(3);
+    const reacted: string[] = [];
+    render({
+      mediaRef: lead,
+      mediaStack: stack,
+      onReactSend: (emoji: string) => reacted.push(emoji),
+    });
+    document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
+    flushSync();
+    expect(document.querySelector('[data-viewer-reactions]')).not.toBeNull();
+    document
+      .querySelector<HTMLButtonElement>(`button[aria-label="${m.media_lightbox_next_aria()}"]`)!
+      .click();
+    flushSync();
+    document.querySelector<HTMLButtonElement>('[data-viewer-reactions] button')!.click();
+    // The send's handler is called without any message id: the caller binds it to the lead.
+    expect(reacted).toEqual(['❤️']);
+  });
+
+  it('highlights what the reader already put on the send', () => {
+    const { lead, stack } = stackOf(2);
+    render({ mediaRef: lead, mediaStack: stack, onReactSend: () => {}, reactedByMe: ['❤️'] });
+    document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
+    flushSync();
+    const pressed = [...document.querySelectorAll('[data-viewer-reactions] button')].filter(
+      (b) => b.getAttribute('aria-pressed') === 'true'
+    );
+    expect(pressed.map((b) => b.getAttribute('aria-label'))).toEqual(['❤️']);
+  });
+
+  it('a lone photo has no reaction bar in its viewer', () => {
+    render({
+      mediaRef: ref(0, { batchId: undefined, batchCount: undefined }),
+      onReactSend: () => {},
+    });
+    document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
+    flushSync();
+    expect(document.querySelector('[data-viewer-reactions]')).toBeNull();
+  });
+
+  it('the pill shows the declared count while a member has not arrived', () => {
+    const { lead, stack } = stackOf(2, { batchCount: 4 });
+    render({ mediaRef: lead, mediaStack: stack });
+    expect(document.querySelector('[data-media-stack-count]')?.textContent?.trim()).toBe('4');
+  });
+});

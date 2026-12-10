@@ -1,3 +1,4 @@
+import { playAppSound } from '$lib/utils/appSound';
 import { Log } from '$lib/utils/Log';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { onAppScreenChange } from '$lib/utils/appForeground';
@@ -101,11 +102,29 @@ export function createOnceReader<T>(readOne: () => Promise<T>): OnceReader<T> {
   };
 }
 
-/** A {@link PaymentReader} over `read`, the page's confirm call for one answer. */
+/**
+ * A {@link PaymentReader} over `read`, the page's confirm call for one answer.
+ *
+ * THE PAYMENT SOUND LIVES HERE, ON THE TRANSITION, never in the shared read: it plays when a read
+ * answers `confirmed` AND this checkout was observed unpaid - started by this page (`startedHere`,
+ * handed to Lydia from it) or read `pending` earlier. A checkout found already paid on its first
+ * read (an old note, a reload) is stale news and stays silent, and a settled reader plays once.
+ */
 export function createPaymentReader<T extends PaymentAnswer>(
-  read: () => Promise<T>
+  read: () => Promise<T>,
+  startedHere = false
 ): PaymentReader {
-  return createOnceReader(() => readPaymentReturnOnce(read));
+  let observedUnpaid = startedHere;
+  return createOnceReader(async () => {
+    const outcome = await readPaymentReturnOnce(read);
+    if (outcome === 'pending') observedUnpaid = true;
+    if (outcome === 'confirmed' && observedUnpaid) {
+      observedUnpaid = false;
+      Log.d('checkoutReturn', 'payment observed pending -> confirmed, sounding once');
+      playAppSound('payment');
+    }
+    return outcome;
+  });
 }
 
 /**

@@ -57,12 +57,27 @@ beforeEach(() => {
   confirm.showConfirm.mockReset();
   api.apiFetch.mockReset().mockImplementation(async (url: string, init?: { method?: string }) => {
     if (init?.method === 'PATCH') return json({ ok: true });
-    if (url.endsWith('/api/users/admin/list')) {
-      return json([
-        { id: 'me-id', displayName: 'Moi', admin: true },
-        { id: 'u-ana', displayName: 'Ana Dupont', admin: false },
-      ]);
+    if (url.includes('/api/users/admin/people?')) {
+      return json({
+        rows: [{ id: 'u-ana', displayName: 'Ana Dupont', admin: false }],
+        next: null,
+      });
     }
+    if (url.includes('/profile-changes')) {
+      return json({
+        rows: [
+          {
+            id: 'c1',
+            actorId: 'me-id',
+            requestId: null,
+            fields: ['campus', 'posts'],
+            at: '2026-12-03T10:00:00Z',
+          },
+        ],
+        next: null,
+      });
+    }
+    if (url.endsWith('/admin/people/names')) return json([{ id: 'me-id', displayName: 'Moi' }]);
     if (url.endsWith('/api/users/u-ana')) return json({ id: 'u-ana', displayName: 'Ana Dupont' });
     return json({}, 404);
   });
@@ -80,7 +95,25 @@ describe('the admin person page', () => {
     const sw = target.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(sw.checked).toBe(false);
     const urls = api.apiFetch.mock.calls.map(([u]) => String(u));
-    expect(urls.every((u) => /\/api\/users\/(admin\/list|u-ana)$/.test(u))).toBe(true);
+    // Profile, this one id from the server-searched list, and the profile history with its names:
+    // never a message, a session, a sign-in or the whole list.
+    const allowed = [
+      /\/api\/users\/u-ana$/,
+      /\/api\/users\/admin\/people\?.*q=u-ana/,
+      /\/api\/users\/admin\/people\/u-ana\/profile-changes$/,
+      /\/api\/users\/admin\/people\/names$/,
+    ];
+    expect(urls.every((u) => allowed.some((re) => re.test(u)))).toBe(true);
+  });
+
+  it('has ONE h1 (the name) and no profile heading: the layout breadcrumb is the only bar', async () => {
+    const target = await render();
+    expect([...target.querySelectorAll('h1')].map((h) => h.textContent)).toEqual(['Ana Dupont']);
+    expect([...target.querySelectorAll('h2')].map((h) => h.textContent?.trim())).toEqual([
+      m.admin_person_rights_title(),
+      m.admin_person_changes_title(),
+    ]);
+    expect(target.querySelector('[data-back-link]')).toBeNull();
   });
 
   it('sends a non-admin away and reads nothing', async () => {
@@ -109,11 +142,25 @@ describe('the admin person page', () => {
     expect(sw().checked).toBe(true);
   });
 
+  it('shows who changed which fields of the profile, never the values', async () => {
+    const target = await render();
+    const section = () => target.querySelector('[data-testid="admin-person-changes"]')!;
+    await vi.waitFor(() =>
+      expect(section().querySelectorAll('[data-testid="admin-person-change-row"]')).toHaveLength(1)
+    );
+    expect(section().textContent).toContain(
+      m.admin_person_changes_line({
+        actor: 'Moi',
+        fields: `${m.admin_person_field_campus()}, ${m.admin_person_field_posts()}`,
+      })
+    );
+  });
+
   it('says so when the person does not exist', async () => {
     api.apiFetch
       .mockReset()
       .mockImplementation(async (url: string) =>
-        url.endsWith('/admin/list') ? json([]) : json({}, 404)
+        url.includes('/admin/people?') ? json({ rows: [], next: null }) : json({}, 404)
       );
     const target = await render();
     expect(target.querySelector('[data-testid="admin-person-error"]')!.textContent).toContain(

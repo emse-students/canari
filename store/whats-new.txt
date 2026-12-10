@@ -1,2 +1,12 @@
-version: 1.9.1
-Un gros fichier envoyé dans une communauté reprend là où il s'était arrêté, au lieu de repartir de zéro sur une mauvaise connexion. Un sondage créé hors ligne dans une communauté part dès que le réseau revient. Le mail de l'école s'ouvre aussi sur le web.
+version: 1.10.0
+Nouveau :
+- Les photos et vidéos envoyées ensemble forment une pile
+- Tout marquer comme lu, dans chaque liste
+- Le Tableau de bord devient Menu
+- Tout sélectionner dans un dossier du Mail
+- De nouveaux sons Canari
+Corrigé :
+- Un nouveau mail s'affiche sans recharger
+- Une notification ouvre la bonne conversation
+- L'en-tête en verre est de retour dans les conversations
+- L'image des invitations à une communauté s'affiche

@@ -59,6 +59,8 @@ What exists now, to reuse in the next lots:
 
 **Lot 5 DONE (2026-10-10): the account settings.** The inventory of lots 1-4 was exhausted, so the audit of the routes found `/settings`, eight cards stacked on one page. `lib/settings/settingsSections.ts` is the ONE table (keys, labels reused from each card's own heading, icons, the destructive row last and `danger`-toned): it feeds the hub rows, the loader and the trail `Settings > Section`. Routes: `settings/+layout.svelte` (the ONE sign-in guard, now returning to the page asked, and the page container), `+page.svelte` (hub plus the device-id footer for the easter egg), `[section]/+page.ts` (an unknown segment is sent to the hub) and `[section]/+page.svelte`. It is NOT an optional `[[section]]` segment on purpose: `STATIC_PAGE_ROUTES` derives the static routes by excluding any path with `[`, and `/settings` must stay one (its title test failed with the optional form). `/settings` was already a private SEO prefix; `resolveSeoForPath` now gives a section its own title. Tested in `settingsSections.test.ts` and `seoTitles.test.ts`. Headless Chrome with a fixture API at 390 and 1280: hub, a row, the arrow, reload on a section, an unknown segment, no horizontal scroll. NOT verified: both phones, the signed-in MLS state (the fixture had no PIN session, so a PIN overlay sat over the page).
 
+**Sign-out also closes the settings hub (2026-12-08, owner request).** `/settings` ends with a danger-tone "Se déconnecter" action row (the dashboard's row: `LogOut`, `dashboard_signout_label`, after "Delete my account"), built in `settings/+page.svelte` from `HubRow.onSelect` and kept OUT of `settingsHubRows()` and `settingsSearchIndex()` (they list places; an action has no route to open). The double-tap guard ("a second tap must not send a second logout") is ONE helper, `stores/guardedSignOut.svelte.ts` `createGuardedSignOut(tag)`, used by the dashboard, the navbar and this page; each surface owns its own `busy`. Tested in `guardedSignOut.svelte.test.ts` and `routes/settings/page.svelte.test.ts`.
+
 **Lot 6 DONE (2026-10-10, user's call): `/profile`.** The identity block (avatar, name, chips, correction request, settings link) stays on the hub, with a row per section: `bio`, `associations`, `subscriptions`, `career`, `sponsorship`, `info` (the `notepad` row left on 2026-11-26: it moved into "Mes notes", [chat](modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)) (`lib/profile/profileSections.ts`, the ONE table). Sections are `/profile/me/<section>`: **`me` is the disambiguator**, because `/profile/<id>` is somebody else's profile and a bare section key would have competed with a user id for one segment (`/profile/me` itself is sent to the hub by the id route). The page lives in the route group `routes/profile/(me)/`, whose layout owns the ONE sign-in/load/error gate and ONE `MyProfileModel` (`lib/profile/myProfileModel.svelte.ts`, in context): identity and the three extras are fetched once per visit, each extra isolated, so a dead sponsorship endpoint blanks nothing else. Sponsorship exists only with someone in the tree (same rule for the hub row and the route, `mayOpenProfileSection`). A route group is not in the URL, so `STATIC_PAGE_ROUTES` now strips `(group)` segments (a test pins it). The bio save error is inline now (it used to replace the whole page). Tested in `profileSections.test.ts`, `myProfileModel.test.ts`, `seoTitles.test.ts`. NOT verified in a browser (no signed-in fixture session in this pass) nor on a phone: owed one look at hub, a section, Back, reload on a section.
 
 **The "Mes associations" row counts BY KIND (2026-10-31)**: the section lists associations, lists and institutions, so `associationsSummary` (`profileSections.ts`) reads "7 associations · 1 liste · 1 institution" through `groupAssociationsForSelect`, zero parts omitted, a finished campaign list left out exactly as the section leaves it out. The heading stays "Mes associations".
@@ -135,3 +137,107 @@ Tested in `backToOrigin.test.ts` (`backOriginSection`), `postBackLabel.test.ts`,
 iPhone 12, `1.8.7-alpha.3`: a post opened from a conversation, dragged rightward from the screen edge, opened the CanaReels camera, and closing it left the post reading "Back to posts". The camera tab's close REPLACES its own entry with its origin, and a replace inherits the camera entry's origin, which is the post itself (`backDecision` then says `up`), so the conversation was gone.
 
 **Decision: the swipe does not run over a post page** (`isSwipeNavRoute` refuses `/posts/<id>`, `swipeNavigation.ts`), rather than restoring the origin across the camera round trip. Why: the swipe walks the TABS and a post is a page the reader went DOWN into, like the association, profile and event pages the swipe already excludes (this model: "going deeper", not "every tab"). Restoring the origin instead would mean teaching a replace to carry the origin of the entry BELOW the one it overwrites, and the history would still hold the post twice. The feed (`/posts`) still swipes to the camera and to Communities. The iPhone reading [passed on 2026-12-05](../device-verification.md#the-readings-of-2026-12-05-190-alpha1-on-the-mi-9t-the-iphone-12-and-dev).
+
+## The seen dot (2026-12-08)
+
+Owner decision 2026-12-08 ([decisions](../decisions/owner-decisions-of-2026-12-07.md)): on the
+three tabs a reader can leave unread on purpose (`chat`, `communities`, `mail`), the badge has three
+states, `PlaceBadge = none | seen | new` (`navigation/placeSeenState.ts`, pure):
+
+- `new`: red, with the count of items NEW since the last look (the whole total for a tab never
+  visited);
+- `seen`: a small yellow dot (`bg-accent`, label "N non lus deja vus") - unread items remain, nothing
+  arrived since the look;
+- `none`: nothing unread.
+
+**How "new since the visit" is known, with no clock and no server.** Per tab and account the device
+keeps one number, the BASELINE (`ACCOUNT_KEY.placeSeen`, `localStorage`, swept at account deletion):
+the unread total the reader last accounted for. `advanceBaseline` raises it to the total while the tab
+is the active place (looking accounts for everything listed) and only ever LOWERS it while away
+(reading accounts for an item). So `total - baseline` is what arrived after the last look, whatever was
+read in between (5 seen, 2 read, 1 arrives: baseline 3, total 4, one new). Nothing is compared to a
+timestamp, so no message date or time-of-day guess is involved.
+
+**A total that is not the real one yet is ignored** (`known = false`). A restored row starts at
+`unreadCount` 0, which means "not counted yet", not "all read": the real counts arrive later from
+`publishBootCount` (stored page, then the replay, which may raise them). So `known` for the chat and
+communities tabs is `globalConvs.unreadCountsPublished` (`useConversations.svelte.ts`): a success-only fact,
+false while a restore pass runs and after sign-out, true only once a pass ran to its end replay included.
+It is not "rows exist" (the first version, a blocker: it persisted baseline min(5, 0) = 0 and showed a false
+red "5 new" at every restart). For Mail it is "the inbox folder is listed". While unknown the baseline is
+left untouched, so a replay raising the count above the stored page is compared with the baseline of the
+last session and only the genuine arrivals read as new. `forgetPlaceSeen` clears the in-memory copy in the
+account-deletion sweep. Tested by driving `watchPlaceSeen` itself (`placeBadge.svelte.test.ts`).
+
+**One function, three bars.** `placeBadge(placeId, isActive)` (`placeBadge.svelte.ts`) returns the
+`PlaceBadge` for `BottomNav`, `AppSidebar` and the native `NativeTabBar`; `placeBadgeLabel` words the
+accessible name. `watchPlaceSeen` (root layout, once) records the baselines. The notifications and
+dashboard places keep their plain red count. The native iOS bar and the OS app-icon badge are
+unchanged: UIKit has no yellow dot, so the native bar draws its dot for `new` only (a seen tab shows
+nothing there), and the OS badge still counts all unread.
+
+## One navigation bar under the admin layout (2026-12-08)
+
+Owner report: opening a person in the admin showed several stacked bars. Measured from source (not read live on dev: the harness seat was not reachable from this session): the app shell header, then the admin layout's `Breadcrumb` (`routes/admin/+layout.svelte`, from `adminTrail`), then `PageHeader`'s own back link to `/admin/people` (`people/[id]/+page.svelte` passed `backHref`), then an `h1` with the name, then `ProfileHeader`'s second `h1` with the same name, then a "Profile" `h2`. THE RULE: the layout's breadcrumb is the ONLY navigation bar of an admin page, so no `PageHeader` under `routes/admin` passes `backHref` or `crumbs`. It is enforced by `lib/admin/adminNavOwnership.test.ts`, which scans every admin `.svelte` and fails on one (an explicit guard, not a silent override inside `PageHeader`, which would swallow a caller's own prop). The person page uses `ProfileHeader` as its only header, then the rights section; `page.person.svelte.test.ts` asserts one `h1` (the name), no profile heading and no back link. Other admin pages: none passed `backHref` or `crumbs` (only the person page did). `admin/database` draws its own `h1` with an icon instead of `PageHeader` (a heading inconsistency, not a bar, untouched); `admin/carte/[id]` is a full-screen editor with its own single top bar covering the layout, by design. Owed: a look on both viewports on dev once pre-released.
+
+## The rail overflows into a "Plus" menu (2026-12-09)
+
+The desktop rail (`AppSidebar.svelte`) used to cut off its lower buttons on a short window or at a large zoom. The order and the places are unchanged (this chantier stays closed); only the fit is new. A ResizeObserver on the rail's list measures the room (no timer), the height of a rendered button and the list's gap are read from the DOM, and `railVisibleCount` (`lib/navigation/railFit.ts`, pure) returns how many places fit together with a "Plus" button of the same height. The rest go into a `FloatingSurface` + `MenuList` (arrow keys, Home/End, Escape) in the same order; the "Plus" button carries the active state when the current place is inside it, and is drawn whenever anything overflowed, so nothing is hidden and the rail has no scroll container. Settings (signed in) is the LAST entry of the measured list, pinned to the bottom while everything fits and the first pushed into "Plus" otherwise (`/settings` makes "Plus" active). Because "Plus" takes a slot, the first overflow also moves the last place into the menu. Zero room gives zero places plus "Plus"; an unmeasured rail shows everything. Tested in `railFit.test.ts` and `AppSidebar.overflow.svelte.test.ts` (layout stubbed). Owed: a look on the web at 200% zoom and in a short window, collapsed and unfolded.
+
+**A place folded into Plus keeps its badge.** Each row of the Plus menu carries its own badge (`MenuList` item `badge`), and the Plus button carries the aggregate (`aggregateBadges` in `placeSeenState.ts`: the sum of the new counts as a red count, else a yellow dot when only seen items remain), drawn like a place's (a dot collapsed, the count unfolded). The button is `aria-haspopup="menu"`, and Escape closes the menu and returns focus to it. Pinned in `AppSidebar.overflow.svelte.test.ts` and `placeSeenState.test.ts`.
+
+## The Menu and the desktop rail (owner, 2026-12-09)
+
+Decisions: [the rail](../decisions/2026-12-09/the-desktop-rail-is-the-phone-places-plus-notifications-and-agenda.md) and [the Menu grid](../decisions/2026-12-09/the-menu-page-is-a-grid-of-icons-in-two-headed-groups.md).
+
+A reorganisation of the place list the owner decided, on a closed chantier: nothing else is reopened.
+**The desktop rail** is the phone's places plus Notifications and Agenda: Feed, Communities, Chats, Mail
+(gated), Notifications, Agenda, then the Menu, with Settings pinned at the bottom. Forms, Bookings and
+Shop leave the rail and live in the Menu, as on a phone. ONE registry, `places.ts`: each place carries a
+`desktopNav` flag beside `mobileNav`, and `desktopNavPlaces(gates)` is what `AppSidebar` draws.
+**"Tableau de bord" is now "Menu"** (fr and en: `nav_dashboard_label`, the tab name, the page title).
+The route stays `/dashboard` (a rename would need a redirect for every saved link and notification
+target; the label is the only user-visible name). `admin_dashboard_link` and `bookings_dashboard_title`
+are other dashboards and keep their name. **The Menu page** (`dashboardSections.ts`): identity row, then
+two headed GRID groups, **Vie du campus** (Agenda, Associations, Listes, Institutions, Annuaire) and
+**Services** (Boutique, Formulaires, Reservations, Jeux), `SectionGrid.svelte` (icon above a label, 3
+columns on a phone, 4 from `sm`, 5 from `lg`, the card radius and tokens). Notifications is no longer an
+entry (the bell is it; the Menu page no longer loads `postNotifStore`: the rail and the phone bell share ONE poll, `notifications/unreadPoll.ts`, because both bars are mounted in the same page and only CSS hides one). The managed groups ("Ce que je
+gere"), Administration, Documents and Compte keep their rows and probe gating: the managed rows stay
+ROWS because they carry an organisation's name and role, which a tile cannot hold. Tested in
+`bottomNavNames.test.ts` (desktop set and order, mobile set unchanged), `dashboardSections.test.ts` and
+`routes/dashboard/page.svelte.test.ts`. Owed: a look at the web rail and at the phone tab bar and Menu grid.
+
+## The settings hub in five groups (owner, 2026-12-09)
+
+`lib/associations/editSections.ts` is the ONE registry of the association, list and institution settings (`/associations/<slug>/edit/[[section]]`, `/lists/<slug>/edit/[[section]]`). `EDIT_GROUPS` gives five headed groups in order - identity [profile], people [members, membership], money [shop, sales, collection], activities [forms, bookings, partnerships, collaborations], vault [documents] - and `EDIT_BOTTOM_SECTIONS` the separate `archive` zone (12 section keys). `editHubLayout(rights, kind)` drops what the reader or the kind cannot open, heading included; `buildEditHub` (`editSectionView.ts`) dresses it for `EditSectionHub.svelte`, shared by both routes.
+
+| Old key | Now | Gate (unchanged) |
+| --- | --- | --- |
+| payments | `shop` (boutique) + `collection` (Lydia block) | products / payout account |
+| achats | `sales` | products |
+| cotisations | `membership` | members or products |
+| delegation | `collection` (delegation block) | products |
+| formulaires | `forms` | forms |
+| reservations | `bookings` | bookings |
+| republications | `collaborations` | proposals |
+| audience | `profile` (audience block) | audience (platform admin or BDE super-admin) |
+| danger | `archive` | archive |
+
+`payments` redirects to `shop` in the loader, which cannot know the rights. The page's refusal guard asks `refusedSectionTarget` (the ONE place): a reader without the shop right but with the payout right (payout-only member) is moved on to `collection`, anyone else to the hub. `page.collectionWiring.svelte.test.ts` (association and list routes) pins the `showLydia` / `showDelegation` props and that move.
+
+Blocks (`EditBlock`: audience, lydia, delegation) carry the per-kind availability (`kindHasBlock`) and the right (`mayOpenEditBlock`) inside a section: a list has no Lydia block, an institution no delegation and no money group. `resolveEditSection` maps every old key (`LEGACY_EDIT_SECTIONS`), and both `+page.ts` loaders redirect it, `?section=` included. Known limit: the redirect is static (no rights at load), so an old `payments` link goes to `shop`; a reader with only the payout right lands on the hub and finds Encaissement there. Notification targets (`notificationTarget.ts`) point at the new keys. Tested in `editSections.test.ts`, `editSectionsGroups.test.ts` (old gate versus new block over every flag subset, tier and kind) and `page.load.test.ts`. Owed: a web look as an association admin, a list, an institution and a member holding one right.
+
+### The swipe walks the bar, and the bar stays on screen (2026-12-10, reading owed)
+
+Owner, 1.10.0-alpha.2: the swipe skipped the Mail page relative to the bottom bar's order, and the bar blinked between two pages.
+
+**Order.** `swipePlaces(gates)` (`swipeNavigation.ts`) is the camera followed by `mobileNavPlaces(gates)`, the list `BottomNav` and `NativeTabBar` draw. It replaces the constant `MOBILE_SWIPE_PLACES`, which read `MOBILE_NAV_PLACES` (the UNGATED four): Chats swiped straight to the Dashboard and `/mail` was not a swipe route at all. The gates are an argument of `isSwipeNavRoute`, `resolveSwipeNavIndex`, `swipeNavTargetHref`, `isSwipeNavArmed`, `SwipeNavContext` and `wantsTabLeftEdgeExclusion`; the root layout holds `swipeGates = $derived({ mail: mailTabVisible() })`, read exactly as the bars read it, so a gate opening re-orders the swipe with the bar. `MOBILE_NAV_PLACES` stays for `GuideOverlay` (the tour points at the four fixed tabs on purpose).
+
+**Blink.** During a swipe the bar is its own view-transition group (`#bottom-nav`, `app.css`). Its OLD capture was `display: none`, and the update callback awaits `navigation.complete` (the destination's code and data), so for that whole wait the group had only a hidden image: the bar vanished, then came back with the new capture. The old capture now stays painted and the new one (opaque, like the bar) covers it from its first frame; all three pseudo-elements have `animation: none; mix-blend-mode: normal`, and the bar's own `transition-*` (active pill, 300 ms) is off while `data-swipe-nav` is set, so the live new capture does not fade the pill either. The hidden old capture dates from #1358 (2026-10-02), so it is in 1.9.2 too: not a 1.10.0 regression of that CSS, but the Mail tab is a heavier destination, so the window is longer there. The root group (header) keeps its hidden old capture: the glass header is translucent and an old capture under it would ghost. iOS: `NativeTabBar` is a native UIKit bar outside the WebView, so no view-transition touches it; this blink is web (Android and browser) only.
+
+Tested: `swipeNavigation.test.ts` (chat -> mail -> dashboard both ways with the gate open, skipped when shut, `/mail` armed only when open), `edgeGestureExclusion.test.ts`, `swipeBottomBar.test.ts` (old capture not hidden). Owed: one look on the Mi 9T, a slow route (Mail) swiped to.
+
+**The old bar capture only stays toward a destination with a bar.** Toward a full-screen place (the camera, where `BottomNav` is not mounted) there is no new capture to cover it, so it would float over the sliding pages. `swipeDestinationDrawsBar(href)` (`!isFullScreenPlace`, the shell's own predicate) decides; the `onNavigate` sets `data-swipe-nav-bar` on `<html>` only when true, and `app.css` keeps the old capture `display: none` otherwise. The layout reads `mailTabVisible()` without calling `watchMailTab()` (only the bars do): harmless, the swipe is armed on tab routes where a bar already watches, and an unread gate is shut, like the bar's.
+
+**The bar group is above the pages by a z-index (Mi 9T, 1.10.0-alpha.3).** A screen recording of Discussions -> Menu, read frame by frame (the bar strip's darkest pixel per frame), still showed the INCOMING page painted over the bar for ~6 frames (~200 ms). The groups of a view transition are ordered by when each name was first captured: every old capture in paint order, then the names that exist only in the new state, appended. The page wrapper wears `swipe-nav-out` when the old state is captured and `swipe-nav-in` for the new one, so `swipe-nav-in` is appended AFTER `bottom-nav` and paints over it whatever the DOM order (the outgoing page, captured first, never did). The earlier comment trusted paint order; `::view-transition-group(bottom-nav) { z-index: 1 }` decides it outright. `swipeBottomBar.test.ts` pins the z-index and that no page group carries one.

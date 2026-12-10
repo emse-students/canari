@@ -8,7 +8,7 @@
  */
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import { isAppActive, isAppInForeground, isAppInFront } from '$lib/utils/appForeground';
-import { isSalonMuted } from '$lib/utils/chat/salonUnread';
+import { salonArrivalCounts } from '$lib/utils/chat/salonUnread';
 import type { AnnouncedMessage } from '$lib/utils/chat/announcedMessages';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { movedKeyOf, forgetConversationMoves } from '$lib/utils/chat/conversationMoves';
@@ -129,6 +129,7 @@ import {
   parseEnvelope,
   serializeEnvelope,
 } from '$lib/envelope';
+import { assignMediaBatch } from '$lib/mediaBatch';
 import {
   encodeAppMessage,
   forwardedMediaMsg,
@@ -370,7 +371,7 @@ type StoredBodyVerdict =
  * for anything that is not a group, which keeps its own rule (`notificationGroupName`).
  */
 function notificationGroupTitle(
-  convo: Pick<Conversation, 'id' | 'name' | 'contactName' | 'conversationType'>,
+  convo: Pick<Conversation, 'id' | 'name' | 'contactName' | 'conversationType' | 'nameAt'>,
   userId: string
 ): string | null {
   if ((convo.conversationType ?? 'group') !== 'group') return null;
@@ -380,6 +381,7 @@ function notificationGroupTitle(
       name: convo.name,
       contactName: convo.contactName,
       conversationType: convo.conversationType,
+      nameAt: convo.nameAt ?? null,
     },
     userId
   ).displayName;
@@ -1709,6 +1711,72 @@ export function useMessaging() {
     }
   }
 
+  /**
+   * The level's refusal as far as the CACHE knows it, or null: for the catch-up's one trill, which
+   * must not be owed for a conversation whose level already refuses it. A salon never read yet has
+   * no level and is not refused (the live frames read it; a drain does not wait for it).
+   */
+  function cachedLevelRefusal(
+    conversationKey: string,
+    convo: Conversation,
+    mentionsMe: boolean
+  ): string | null {
+    const level =
+      categoryOfConversation(conversationKey) === 'messages'
+        ? notificationPreferences.groupLevel(convo.id)
+        : notificationPreferences.channelLevel(conversationKey);
+    return level === undefined ? null : conversationLevelRefusal(level, mentionsMe);
+  }
+
+  /**
+   * The arrival tone of an inbound message, under the conversation's own level (all / mentions /
+   * none) - the SAME decision as the banner (`conversationLevelRefusal`), which the tone used to skip:
+   * a salon at `mentions` still chimed for every message (owner, 2026-12-08), because only the
+   * banner asked the level. A salon's level is read once (shared with the banner's read); the tone
+   * of the first frame waits for it and re-enters with `salonLevelRead`. A failed read plays as
+   * `all`; the read warns once per failure episode, not once per frame.
+   */
+  function playArrivalTone(
+    ctx: MessagingContext,
+    conversationKey: string,
+    convo: Conversation,
+    mentionsMe: boolean,
+    salonLevelRead = false
+  ): void {
+    let level: ConversationNotificationLevel | undefined;
+    if (categoryOfConversation(conversationKey) === 'messages') {
+      level = notificationPreferences.groupLevel(convo.id);
+    } else {
+      level = notificationPreferences.channelLevel(conversationKey);
+      if (level === undefined && !salonLevelRead) {
+        console.log(`[NOTIF] Tone in ${conversationKey} waits for the salon's level.`);
+        void notificationPreferences.loadChannelLevel(conversationKey).then((outcome) => {
+          if (outcome === 'superseded') return;
+          try {
+            playArrivalTone(ctx, conversationKey, convo, mentionsMe, true);
+          } catch (e) {
+            console.error(`[NOTIF] the tone after the level read threw in ${conversationKey}:`, e);
+          }
+        });
+        return;
+      }
+      if (level === undefined) {
+        // The failure itself was warned ONCE per episode by `loadChannelLevel` (which now remembers it
+        // until the next counts answer), so this per-frame line is the decision, not a new alarm.
+        console.log(
+          `[NOTIF] Tone in ${conversationKey} - the salon's level is unreadable (warned once); played as "all".`
+        );
+      }
+    }
+    const refusal = level === undefined ? null : conversationLevelRefusal(level, mentionsMe);
+    if (refusal) {
+      console.log(`[NOTIF] Tone in ${conversationKey} - ${refusal}; no sound.`);
+      return;
+    }
+    if (ctx.playReceiveTone) ctx.playReceiveTone(mentionsMe);
+    else ctx.playNotificationTone();
+  }
+
   function notifyInbound(
     ctx: MessagingContext,
     conversationKey: string,
@@ -2960,7 +3028,15 @@ export function useMessaging() {
       const mineNow = countingReadPoint(row, ctx.userId.toLowerCase());
       const shouldMarkUnread =
         !verdict.reading &&
-        !isSalonMuted(normalized) &&
+        // THE MEMBER'S LEVEL FOR THIS SALON (none counts nothing, mentions only a message naming them).
+        salonArrivalCounts(
+          normalized,
+          mentionsUser(
+            content,
+            ctx.userId,
+            everyoneMentionOf(isChannelConversationId(normalized), options.everyoneVouched === true)
+          )
+        ) &&
         isUnreadForUser(newMsg, mineNow.stamped, mineNow.server);
       const unreadCount = shouldMarkUnread
         ? (row.unreadCount ?? 0) + 1
@@ -3159,18 +3235,22 @@ export function useMessaging() {
         !quietCatchUp &&
         arrival.seen
       ) {
-        if (ctx.playReceiveTone) {
-          ctx.playReceiveTone(mentionsUser(content, ctx.userId, everyone));
-        } else {
-          ctx.playNotificationTone();
-        }
+        playArrivalTone(ctx, normalized, convo, mentionsUser(content, ctx.userId, everyone));
       }
     });
 
     // ONE DECISION, ASKED BY BOTH INBOUND PATHS - see `notifyInbound`.
     if (!newMsg.isDeleted && quietCatchUp && !isOwn && !isSystem) {
       // The drain's one signal is owed (state, no clock): spent when its last window closes.
-      if (arrival.seen) catchUpHeardWhereSeen = true;
+      const refusal = cachedLevelRefusal(
+        normalized,
+        convo,
+        mentionsUser(content, ctx.userId, everyone)
+      );
+      if (arrival.seen && !refusal) catchUpHeardWhereSeen = true;
+      else if (arrival.seen) {
+        console.log(`[NOTIF] Catch-up row in ${normalized} - ${refusal}; no trill owed.`);
+      }
       console.log(
         `[NOTIF] Inbound ${newMsg.id.slice(0, 8)} in ${normalized} came by catch-up - no tone, no notification (unread counts as usual).`
       );
@@ -3822,10 +3902,19 @@ export function useMessaging() {
       );
     }
     const mine = countingReadPoint(base, ctx.userId.toLowerCase());
-    // A MUTED SALON RAISES NOTHING, the server's count of it being zero by the same rule.
-    const addedUnread = isSalonMuted(normalized)
-      ? 0
-      : toAdd.filter((msg) => isUnreadForUser(msg, mine.stamped, mine.server)).length;
+    // A MUTED SALON RAISES NOTHING and one at `mentions` only what names the member, the server's
+    // count of it following the same rule (`salonArrivalCounts`).
+    const addedUnread = toAdd.filter(
+      (msg) =>
+        salonArrivalCounts(
+          normalized,
+          mentionsUser(
+            msg.content,
+            ctx.userId,
+            everyoneMentionOf(isChannelConversationId(normalized), everyoneVouchedIds.has(msg.id))
+          )
+        ) && isUnreadForUser(msg, mine.stamped, mine.server)
+    ).length;
     const nextUnreadCount = isConversationOpen ? 0 : (base.unreadCount ?? 0) + addedUnread;
 
     // AGAINST THE ROW SHOWN NOW, like `toAdd`: a live edit or reaction that landed on one of these
@@ -3882,7 +3971,23 @@ export function useMessaging() {
         );
         // Owed only while a drain is open to spend it: with none, nothing would ever clear it.
         if (arrival.seen && (bulkIngestActive() || messageCatchupDepth > 0)) {
-          catchUpHeardWhereSeen = true;
+          const namesMe = toAdd.some(
+            (msg) =>
+              isInbound(msg) &&
+              catchUpIds.has(msg.id) &&
+              mentionsUser(
+                msg.content,
+                ctx.userId,
+                everyoneMentionOf(
+                  isChannelConversationId(normalized),
+                  everyoneVouchedIds.has(msg.id)
+                )
+              )
+          );
+          const refusal = cachedLevelRefusal(normalized, convo, namesMe);
+          if (refusal) {
+            console.log(`[NOTIF] Catch-up rows in ${normalized} - ${refusal}; no trill owed.`);
+          } else catchUpHeardWhereSeen = true;
         }
       }
       // AND IT ASKS THE APP, NOT THE DOCUMENT - THIS GUARD WAS THE ONE SITE IN THIS FILE THAT STILL
@@ -4232,6 +4337,18 @@ export function useMessaging() {
             ? 'audio'
             : 'file';
 
+    // ONE SEND, ONE BATCH: the photos and videos picked together and sent in this gesture share an id
+    // every reader groups them by (`MediaMsg.batch_id`); two separate sends never do, whatever the gap.
+    const batches = assignMediaBatch(
+      fileEntries.map((entry) => mediaTypeFromMime(entry.file.type)),
+      () => crypto.randomUUID()
+    );
+    if (batches.some(Boolean)) {
+      ctx.log(
+        `[SEND] ${fileEntries.length} file(s) of one send: ${batches[batches.findIndex(Boolean)]?.batchCount} photos/videos stacked as one batch`
+      );
+    }
+
     if (fileEntries.length > 0) {
       // The staging was claimed at the tap, above; a failure below re-stages what is unsent.
       // EVERY FILE OF ONE TAP IS DATED BY THE TAP, one millisecond apart in staging order: the queue
@@ -4266,6 +4383,7 @@ export function useMessaging() {
             ...(entry.voiceNote ? { voiceNote: true } : {}),
             ...(entry.durationMs ? { durationMs: entry.durationMs } : {}),
             ...(entry.loudness ? { loudness: entry.loudness } : {}),
+            ...batches[index],
           };
           // The quote the placeholder row is drawn with (the real envelope is built from the same
           // reference once the upload names the blob).

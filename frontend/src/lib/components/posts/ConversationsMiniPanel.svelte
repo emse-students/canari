@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { getSavedUserId } from '$lib/stores/user';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
   import { MessageCircle, ChevronRight, LoaderCircle } from '@lucide/svelte';
@@ -20,6 +21,8 @@
   import { previewContentOf } from '$lib/utils/chat/listPreview';
   import { recentSalonRows, type RecentSalonRow } from '$lib/utils/chat/recentSalonRows';
   import { isSalonMuted } from '$lib/utils/chat/salonUnread';
+  import { readStoredSalonPreviewLines } from '$lib/utils/chat/storedSalonPreview';
+  import { getStorage } from '$lib/db';
   import { m } from '$lib/paraglide/messages';
 
   /** The panel's ceiling: the twenty most recent conversations. */
@@ -34,11 +37,16 @@
 
   let idbItems = $state<HeldConversation[]>([]);
   let idbLoading = $state(true);
+  /** Candidate lines of each salon's stored copy: salon key, then row id (see the effect). */
+  const storedSalonPreviews = new SvelteMap<string, Map<string, string>>();
+  /** Salons whose stored copy was already asked for, so a re-render never reads one twice. */
+  const salonPreviewsAsked = new SvelteSet<string>();
 
   /**
-   * A salon's row: the salon beside its community, the community's avatar, and the preview ONLY when
-   * a row of the salon is already decrypted in memory (a salon's messages are not kept on the device,
-   * so the list never reads or opens one for this card).
+   * A salon's row: the salon beside its community, the community's avatar, and the preview from a
+   * row already decrypted in memory, else the stored row (F4) whose id is PROVEN to be the salon's
+   * current last message (`serverLastMessageId`), else none. The proof is evaluated HERE, live, so a
+   * newer or deleted last message hides the line at once: a deleted message is never a preview.
    */
   function buildItemFromSalon(row: RecentSalonRow): PanelItem {
     const { conv } = row;
@@ -56,11 +64,16 @@
         community: row.communityName,
       }),
       displayNameResolved: true,
+      unnamedGroup: false,
       conversationType: 'channel',
       isReady: true,
       unreadCount: conv.unreadCount ?? 0,
       imageMediaId: null,
-      lastMessageContent: conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined,
+      lastMessageContent:
+        (conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined) ??
+        (conv.serverLastMessageId
+          ? storedSalonPreviews.get(row.key)?.get(conv.serverLastMessageId)
+          : undefined),
       lastActivityAt: conversationRecency(conv),
       order: conv,
       salon: row,
@@ -93,6 +106,50 @@
     return [...held, ...salons]
       .sort((a, b) => compareConversationRecency(a.order, b.order))
       .slice(0, PANEL_ROWS);
+  });
+
+  /**
+   * THE SALON ROWS' PREVIEW COMES FROM THE STORE, never from opening the salon: each listed salon
+   * with no row in memory has its stored copy read once, as soon as the device key is held (it seals
+   * the copy). No history request is made; the proof that a stored row is current is checked live in `buildItemFromSalon`.
+   */
+  $effect(() => {
+    const uid = globalSession.userId ?? getSavedUserId() ?? '';
+    const deviceKey = globalSession.deviceKeyB64;
+    if (!uid || !deviceKey) return;
+    const wanted = displayItems.flatMap((item) =>
+      item.salon && !(item.salon.conv.messages?.length > 0) ? [item.salon] : []
+    );
+    // The bookkeeping is not a dependency: only the listed salons are.
+    const fresh = untrack(() => wanted.filter((salon) => !salonPreviewsAsked.has(salon.key)));
+    if (fresh.length === 0) return;
+    untrack(() => {
+      for (const salon of fresh) salonPreviewsAsked.add(salon.key);
+    });
+    void (async () => {
+      let storage;
+      try {
+        storage = await getStorage(uid);
+      } catch (e) {
+        console.warn('[POSTS] could not open the store for the salon previews:', e);
+        return;
+      }
+      for (const salon of fresh) {
+        try {
+          const lines = await readStoredSalonPreviewLines({
+            storage,
+            deviceKeyB64: deviceKey,
+            userId: uid,
+            salonId: salon.key,
+          });
+          // A late answer after an account switch belongs to nobody now.
+          if ((globalSession.userId ?? getSavedUserId() ?? '') !== uid) continue;
+          storedSalonPreviews.set(salon.key, lines);
+        } catch (e) {
+          console.warn(`[POSTS] stored preview of ${salon.key.slice(0, 16)} not read:`, e);
+        }
+      }
+    })();
   });
 
   const isLoading = $derived(idbLoading && displayItems.length === 0);
@@ -199,6 +256,7 @@
             isSelected={false}
             unreadCount={item.unreadCount}
             imageMediaId={item.imageMediaId}
+            unnamedGroup={item.unnamedGroup}
             lastActivityAt={item.lastActivityAt}
             communityAvatar={item.salon
               ? {
@@ -207,7 +265,7 @@
                   name: item.salon.communityName,
                 }
               : undefined}
-            previewFallback={item.salon ? m.post_conversations_salon_preview_unloaded() : undefined}
+            previewFallback={item.salon ? '' : undefined}
             onClick={() => navigateToConversation(item.meta.id)}
           />
         {/each}

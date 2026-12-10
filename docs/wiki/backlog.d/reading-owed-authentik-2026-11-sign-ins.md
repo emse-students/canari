@@ -1,6 +1,8 @@
 ## Reading owed - every sign-in path on authentik 2026.11 (dev)
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 

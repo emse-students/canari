@@ -1,3 +1,4 @@
+import { playAppSound } from '$lib/utils/appSound';
 import {
   paymentReturnVerdict,
   type PaymentRequestState,
@@ -50,13 +51,20 @@ export async function pollPaymentReturn<
   onRead: (answer: T) => void = () => {},
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms))
 ): Promise<PaymentReturnOutcome> {
+  // The sound is the TRANSITION's: an answer already paid on the first read (a reload of an old
+  // success page or receipt) is stale and silent; one read unpaid and then paid sounds once.
+  let sawUnpaid = false;
   for (let attempt = 0; attempt < RETURN_MAX_POLLS; attempt++) {
     const answer = await read();
     onRead(answer);
     const outcome = returnOutcomeOf(
       paymentReturnVerdict(answer.paymentStatus, answer.requestState)
     );
-    if (outcome) return outcome;
+    if (outcome) {
+      if (outcome === 'confirmed' && sawUnpaid) playAppSound('payment');
+      return outcome;
+    }
+    sawUnpaid = true;
     await sleep(RETURN_POLL_INTERVAL_MS);
   }
   return 'pending';

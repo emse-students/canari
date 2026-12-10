@@ -42,6 +42,24 @@ import {
   DirectoryUserRow,
 } from './dto/user.dto';
 import { applyFuzzyNameSearch, NAME_NORM_EXPR } from './userSearch';
+import {
+  DEFAULT_PEOPLE_SOURCE,
+  PEOPLE_NAME_KEY,
+  PEOPLE_SOURCES,
+  applyPeopleSearch,
+  decodePeopleCursor,
+  encodePeopleCursor,
+  type AdminPeoplePage,
+  type AdminPeopleSummary,
+  type AdminPersonRow,
+  type PeopleSource,
+} from './admin-people';
+import {
+  PEOPLE_NAMES_MAX,
+  changedProfileFields,
+  type ProfileChangePage,
+  type ProfileChangeRow,
+} from './profile-change-history';
 import { AlumniMergeService } from './alumni-merge.service';
 import { cursusEntryFilter } from './cursus-filter';
 import { earliestCursus, type UserSearchRow } from './user-search-row';
@@ -50,8 +68,9 @@ import { isMailClass, NO_SCHOOL_MAIL } from './mail-class';
 import {
   EMPTY_PROFILE,
   legacyColumns,
-  sameCursus,
+  profileChanges,
   type MiconnectProfile,
+  type ProfileSnapshot,
 } from './miconnect-profile';
 import { socialUrl } from '../internal/service-urls';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
@@ -440,19 +459,6 @@ export class UsersService implements OnModuleInit {
     // authentik owns outright, so a claim that vanished there must clear here (WP3). `promo` and
     // `formation` are the first cursus entry until every consumer reads `cursus` (WP6).
     const { promo, formation } = legacyColumns(profile.cursus);
-    const sameProfile = (u: User) =>
-      u.miconnectUuid === profile.miconnectUuid &&
-      u.campus === profile.campus &&
-      sameCursus(u.cursus ?? [], profile.cursus) &&
-      JSON.stringify(u.posts ?? []) === JSON.stringify(profile.posts) &&
-      (u.alumniLinked ?? null) === profile.alumniLinked &&
-      // An ungranted sign-in carries no class and so cannot change it (`MiconnectProfile.mailClass`).
-      (profile.mailClass === undefined || (u.mailClass ?? null) === profile.mailClass) &&
-      // Absent for the same sign-ins, and when this process has no digest key (`schoolMailDigest`).
-      (profile.schoolMailDigest === undefined ||
-        (u.schoolMailDigest ?? null) === profile.schoolMailDigest) &&
-      (u.promo ?? null) === promo &&
-      (u.formation ?? null) === formation;
     const user = await this.userRepository.findOne({ where: { id } });
     if (
       user &&
@@ -472,30 +478,20 @@ export class UsersService implements OnModuleInit {
       profile = withoutClass;
     }
     if (user) {
-      const changes: QueryDeepPartialEntity<User> = {};
-      if (displayName && user.displayName !== displayName) changes.displayName = displayName;
-      // A claim the provider did not send may not ERASE what is stored: `firstName` is an optional
-      // custom claim on this provider, and an Authentik mapping that stops emitting it must leave
-      // the name alone rather than blank it. Same shape as `displayName` above, and as `promo`.
-      if (firstName && user.firstName !== firstName) changes.firstName = firstName;
-      if (lastName && user.lastName !== lastName) changes.lastName = lastName;
-      if (!sameProfile(user)) {
+      // ONE diff with the nightly sync (`profileChanges`): a sign-in and the sync write the same row.
+      const diff = profileChanges(user, { displayName, firstName, lastName }, profile);
+      const changes: QueryDeepPartialEntity<User> = diff.columns as QueryDeepPartialEntity<User>;
+      if (diff.changed.some((k) => k !== 'displayName' && k !== 'firstName' && k !== 'lastName')) {
         this.logger.debug(`OIDC profile changed for ${id.slice(0, 8)}: campus=${profile.campus}`);
         // Every audience decision reads these two columns: a sign-in that takes away the campus,
         // or the whole cursus, takes away every space - and an emptied cursus with a campus kept
         // makes the person STAFF. It is the provider's answer and it is applied (WP3), but it
         // accuses: a mapping that stopped emitting looks exactly the same.
-        const lostCampus = !!user.campus && !profile.campus;
-        const lostCursus = (user.cursus ?? []).length > 0 && profile.cursus.length === 0;
-        if (lostCampus || lostCursus) {
+        if (diff.lostCampus || diff.lostCursus) {
           this.logger.warn(
-            `[OIDC_PROFILE_SHRANK] ${id.slice(0, 8)} lost ${[lostCampus && 'its campus', lostCursus && 'its whole cursus'].filter(Boolean).join(' and ')} at sign-in: the profile it signed in with opens no space`
+            `[OIDC_PROFILE_SHRANK] ${id.slice(0, 8)} lost ${[diff.lostCampus && 'its campus', diff.lostCursus && 'its whole cursus'].filter(Boolean).join(' and ')} at sign-in: the profile it signed in with opens no space`
           );
         }
-        const { mailClass, schoolMailDigest, ...claimed } = profile;
-        Object.assign(changes, claimed, { promo, formation });
-        if (mailClass !== undefined) changes.mailClass = mailClass;
-        if (schoolMailDigest !== undefined) changes.schoolMailDigest = schoolMailDigest;
       }
       if (Object.keys(changes).length > 0) {
         // The mail class alone joins the returned row only once it is WRITTEN: the callback hands
@@ -743,13 +739,134 @@ export class UsersService implements OnModuleInit {
     return open;
   }
 
-  /** Returns all users (id, displayName, admin) - admin-only listing. */
-  async listAll(): Promise<Pick<User, 'id' | 'displayName' | 'admin'>[]> {
+  /**
+   * One keyset page of the admin people list (`/admin/people`, S5): ordered by name then id and
+   * paged on that pair, so a page costs the same at any depth and an account created meanwhile never
+   * shifts the next one (the index `IDX_users_name_key_id`, migration 046, serves the order).
+   *
+   * - `source` picks where the rows come from ({@link PEOPLE_SOURCES}); the cursor carries it.
+   * - `q` narrows to accounts whose folded name contains every term, or whose id starts with it.
+   * - `adminsOnly` keeps the platform administrators.
+   * - `limit` defaults to 50, at most 200; `cursor` is the previous page's `next`.
+   */
+  async listPeople(
+    opts: {
+      source?: PeopleSource;
+      q?: string;
+      adminsOnly?: boolean;
+      limit?: number;
+      cursor?: string;
+    } = {}
+  ): Promise<AdminPeoplePage> {
+    const source = opts.source ?? DEFAULT_PEOPLE_SOURCE;
+    const take = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 200);
+    const after = opts.cursor ? decodePeopleCursor(opts.cursor, source) : null;
+    const qb = this.userRepository
+      .createQueryBuilder('user')
+      .select('user.id', 'id')
+      .addSelect('user.displayName', 'displayName')
+      .addSelect('user.admin', 'admin');
+    PEOPLE_SOURCES[source](qb);
+    const terms = applyPeopleSearch(qb, opts.q ?? '');
+    if (opts.adminsOnly) qb.andWhere('user.admin = true');
+    if (after) {
+      const anchor = await this.userRepository
+        .createQueryBuilder('user')
+        .select(PEOPLE_NAME_KEY, 'name')
+        .where('user.id = :id', { id: after.id })
+        .getRawOne<{ name: string }>();
+      if (!anchor) {
+        this.logger.warn(`[ADMIN] people cursor refused: its row ${after.id.slice(0, 8)} is gone`);
+        throw new BadRequestException('This people cursor points at an account that is gone.');
+      }
+      qb.andWhere(`(${PEOPLE_NAME_KEY}, user.id) > (:afterName, :afterId)`, {
+        afterName: anchor.name,
+        afterId: after.id,
+      });
+    }
+    this.logger.debug(
+      `[ADMIN] people read source=${source} terms=${terms} adminsOnly=${opts.adminsOnly === true} take=${take} paged=${after !== null}`
+    );
+    const found = await qb
+      .orderBy(PEOPLE_NAME_KEY, 'ASC')
+      .addOrderBy('user.id', 'ASC')
+      .limit(take + 1)
+      .getRawMany<AdminPersonRow>();
+    const rows = found.slice(0, take);
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      next: found.length > take && last ? encodePeopleCursor({ source, id: last.id }) : null,
+    };
+  }
+
+  /** The counts above the people list: every account, and the platform administrators among them. */
+  async peopleSummary(): Promise<AdminPeopleSummary> {
+    const row = await this.userRepository
+      .createQueryBuilder('user')
+      .select('COUNT(*)', 'total')
+      .addSelect('COUNT(*) FILTER (WHERE user.admin = true)', 'admins')
+      .getRawOne<{ total: string; admins: string }>();
+    return { total: Number(row?.total ?? 0), admins: Number(row?.admins ?? 0) };
+  }
+
+  /**
+   * The names of at most {@link PEOPLE_NAMES_MAX} accounts, for the journals that name an actor or a
+   * target by id. An id with no row (an erased account) is simply absent from the answer.
+   */
+  async personNames(ids: string[]): Promise<{ id: string; displayName: string | null }[]> {
+    const unique = [...new Set(ids)].slice(0, PEOPLE_NAMES_MAX);
+    this.logger.debug(`[ADMIN] names read asked=${ids.length} used=${unique.length}`);
+    if (unique.length === 0) return [];
     return this.userRepository
       .createQueryBuilder('user')
-      .select(['user.id', 'user.displayName', 'user.admin'])
-      .orderBy('user.displayName', 'ASC')
-      .getMany();
+      .select('user.id', 'id')
+      .addSelect('user.displayName', 'displayName')
+      .where('user.id IN (:...unique)', { unique })
+      .getRawMany<{ id: string; displayName: string | null }>();
+  }
+
+  /**
+   * One page of a person's profile edit history (`profile_changes`, owner decision 4, 2026-12-06),
+   * newest first on `(at, id)` like the flag journal. Each row names WHAT changed (the fields), never
+   * the values: the page shows the history, the profile itself shows the content. Global admin only.
+   */
+  async listProfileChanges(
+    userId: string,
+    opts: { limit?: number; cursor?: string } = {}
+  ): Promise<ProfileChangePage> {
+    const take = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 200);
+    const after = opts.cursor ? decodeJournalCursor(opts.cursor) : null;
+    this.logger.debug(
+      `[ADMIN] profile changes read user=${userId.slice(0, 8)} take=${take} paged=${after !== null}`
+    );
+    const params: unknown[] = [userId, take + 1];
+    let where = '';
+    if (after) {
+      params.push(after.at, after.id);
+      where = 'AND ("at", id) < ($3::timestamptz, $4::uuid)';
+    }
+    const found: (Omit<ProfileChangeRow, 'fields'> & {
+      before: ProfileSnapshot | null;
+      after: ProfileSnapshot;
+    })[] = await this.dataSource.query(
+      `SELECT id, "actorId", "requestId", "before", "after",
+              to_char("at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "at"
+         FROM profile_changes
+        WHERE "userId" = $1 ${where}
+        ORDER BY "at" DESC, id DESC
+        LIMIT $2`,
+      params
+    );
+    const rows = found.slice(0, take).map(({ before, after: written, ...row }) => ({
+      ...row,
+      fields: changedProfileFields(before, written),
+    }));
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      next: found.length > take && last ? encodeJournalCursor({ at: last.at, id: last.id }) : null,
+    };
   }
 
   /**

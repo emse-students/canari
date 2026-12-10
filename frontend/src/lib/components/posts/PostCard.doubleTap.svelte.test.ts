@@ -7,6 +7,8 @@
  * any reaction) gets the heart and NO request; a poll option or the action bar keeps its own taps;
  * a signed-out reader likes nothing; and a like given in the reel viewer reaches the card.
  */
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setEmojiStyle } from '$lib/utils/emojiStyle';
 import { flushSync, mount, unmount } from 'svelte';
@@ -16,6 +18,7 @@ import { addReaction, removeReaction, votePoll } from '$lib/posts/api';
 import { cachedMuteStatus } from '$lib/moderation/muteCheck';
 import { publishPostReactions } from '$lib/posts/postReaction';
 import { apiFetch } from '$lib/utils/apiFetch';
+import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import { flushMacrotask } from '../../../test/flush';
 
@@ -33,6 +36,7 @@ vi.mock('$lib/utils/apiFetch', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/apiFetch')>()),
   apiFetch: vi.fn(),
 }));
+vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 vi.mock('$lib/moderation/muteCheck', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/moderation/muteCheck')>()),
   assertNotMuted: async () => {},
@@ -42,6 +46,7 @@ vi.mock('$lib/moderation/muteCheck', async (importOriginal) => ({
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
+  signInForOwedWrites('alice');
   for (const fn of [addReaction, removeReaction, votePoll, apiFetch]) vi.mocked(fn).mockReset();
   vi.mocked(cachedMuteStatus).mockReturnValue(null);
   vi.mocked(apiFetch).mockImplementation(() => new Promise(() => {}));
@@ -53,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  signOutOfOwedWrites();
   while (mounted.length) mounted.pop()!();
   document.body.innerHTML = '';
   vi.unstubAllGlobals();
@@ -232,7 +238,7 @@ it('a known mute refuses it as it refuses the heart button: no request, no heart
 });
 
 it('a failed request rolls the like back and says so, as the heart button does', async () => {
-  vi.mocked(addReaction).mockRejectedValue(new Error('refused'));
+  vi.mocked(addReaction).mockRejectedValue(new ApiRefusalError(400, 'REFUSED', 'refused'));
   const target = mountCard(row());
 
   doubleTap(text(target));
@@ -240,7 +246,7 @@ it('a failed request rolls the like back and says so, as the heart button does',
   await settle();
 
   expect(myReaction(target)).toBeNull();
-  expect(target.textContent).toContain(m.post_reaction_error());
+  expect(showToast).toHaveBeenCalledWith(m.post_reaction_not_applied(), 'error');
 });
 
 it('a signed-out reader likes nothing', async () => {

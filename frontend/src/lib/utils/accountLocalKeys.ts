@@ -73,6 +73,11 @@ export const ACCOUNT_KEY = {
   agendaSpaceFilter: (userId: string) => `canari_agenda_space_filter:v1:${userId}`,
   /** `directory/viewPreference.ts`: the directory view (list or grid) the account last chose. */
   directoryView: (userId: string) => `canari_directory_view:v1:${userId}`,
+  /**
+   * `search/recentSearches.ts`: the words the account last searched on this device - a JSON array,
+   * newest first. Never sent anywhere (charter principle 1).
+   */
+  recentSearches: (userId: string) => `canari_recent_searches:v1:${userId}`,
   /** `postComposerDraft.ts`: the account's unsent post (its text and choices, never its media). */
   postComposerDraft: (userId: string) => `canari_post_composer_draft:${userId}`,
   /** `postCommentDraft.ts`: the account's unsent comment on one post. */
@@ -284,6 +289,12 @@ export const ACCOUNT_KEY = {
    */
   mailNotifications: (userId: string) => `canari_mail_notifications:v1:${userId}`,
   /**
+   * `mail/mailWatchSwitch.svelte.ts`: `'1'` once the first-opening card asking to be told of new mail
+   * was answered, or the switch was ever set, on THIS device - the card is never shown again. Erased
+   * with the mail data (D8): a closed mailbox opened anew is a first opening.
+   */
+  mailNotifPrompt: (userId: string) => `canari_mail_notif_prompt:v1:${userId}`,
+  /**
    * `mail/mailGravatarSwitch.svelte.ts`: `'0'` when this account turned OFF the Gravatar of non-member
    * mail senders on THIS device (on by default, so absent = on). DELIBERATELY KEPT by the D8 erasure of
    * a closed mailbox and by a sign-out (review of #4323): it names one account and reveals nothing to
@@ -293,11 +304,23 @@ export const ACCOUNT_KEY = {
    */
   mailGravatar: (userId: string) => `canari_mail_gravatar:v1:${userId}`,
   /**
+   * `services/promptDeclinePolicy.ts`: how many times this account answered "later" to one of the
+   * app's asking prompts on THIS device (`prompt` is its id, e.g. `push`) - a bare count, or the
+   * limit once the person acted on it. Erased with the account's local data.
+   */
+  promptDeclines: (userId: string, prompt: string) =>
+    `canari_prompt_declines:v1:${userId}:${prompt}`,
+  /**
    * `guidance/seenHelps.svelte.ts`: the first-time helps this account has seen, and those whose
    * record the server has not acknowledged yet - help ids only. The server's `help_seen` is the
    * truth; this is the optimistic copy that keeps a help from replaying offline.
    */
   seenHelps: (userId: string) => `canari_seen_helps:v1:${userId}`,
+  /**
+   * `navigation/placeSeen.svelte.ts`: per tab (chat, communities, mail), the unread total the reader
+   * last accounted for - what turns the tab's red badge yellow once looked at. Numbers only.
+   */
+  placeSeen: (userId: string) => `canari_place_seen:v1:${userId}`,
   /**
    * `birthdays/birthdaysToday.svelte.ts`: whether the account has entered a birthday - one boolean
    * about the account itself, never the date - so the feed's prompt card is decided before the
@@ -400,6 +423,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.directoryView(userId),
+    ACCOUNT_KEY.recentSearches(userId),
     ACCOUNT_KEY.postComposerDraft(userId),
     ACCOUNT_KEY.workspaceSnapshot(userId),
     ACCOUNT_KEY.notificationPreferences(userId),
@@ -427,6 +451,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.legacyMlsAutosave(userId),
     ACCOUNT_KEY.syncGuideSeen(userId),
     ACCOUNT_KEY.seenHelps(userId),
+    ACCOUNT_KEY.placeSeen(userId),
     ACCOUNT_KEY.ownBirthdayKnown(userId),
     ACCOUNT_KEY.pendingAnnouncement(userId),
     ACCOUNT_KEY.lastActive(userId),
@@ -436,6 +461,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailSealedPassword(userId),
     ACCOUNT_KEY.mailWatchCursor(userId),
     ACCOUNT_KEY.mailNotifications(userId),
+    ACCOUNT_KEY.mailNotifPrompt(userId),
     ACCOUNT_KEY.mailGravatar(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),
@@ -463,6 +489,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.mailLocalDraft(userId, ''),
     ACCOUNT_KEY.mailLocalCopy(userId, ''),
     ACCOUNT_KEY.mailOutbox(userId, ''),
+    ACCOUNT_KEY.promptDeclines(userId, ''),
   ];
 }
 
@@ -547,4 +574,39 @@ export function accountLocalStorageKeysIn(store: Storage, userId: string): strin
   }
   found.push(...legacyConversationKeysIn(store, userId).proven);
   return found;
+}
+
+/** The builders whose key is `<prefix><id>` with nothing after the id: each names its account back. */
+const ACCOUNT_ID_SUFFIX_KEYS = [
+  ACCOUNT_KEY.deviceId,
+  ACCOUNT_KEY.sendRatchetLedger,
+  ACCOUNT_KEY.visitorAccount,
+  ACCOUNT_KEY.pinProven,
+  ACCOUNT_KEY.pinSaltSealedUnder,
+  ACCOUNT_KEY.workspaceSnapshot,
+  ACCOUNT_KEY.notificationPreferences,
+  ACCOUNT_KEY.deviceKeyEpoch,
+  ACCOUNT_KEY.seenCipherIndex,
+  ACCOUNT_KEY.owedInvitations,
+] as const;
+
+/**
+ * Every account id this store holds a per-account key for - the WIDEST answer to "who lives on this
+ * install", read from many key families and not from the device-id key alone, because an account
+ * that signed in without recording a device id still leaves a PIN, a workspace or a visitor key.
+ * Used to decide whether a device-wide cache may be emptied, so it errs towards more ids.
+ *
+ * @throws when the store cannot be enumerated (the caller must read that as "unknown", never "empty")
+ */
+export function accountIdsIn(store: Storage): Set<string> {
+  const prefixes = ACCOUNT_ID_SUFFIX_KEYS.map((build) => build(''));
+  const ids = new Set<string>();
+  for (let i = 0; i < store.length; i++) {
+    const key = store.key(i);
+    if (key === null) continue;
+    for (const prefix of prefixes) {
+      if (key.startsWith(prefix) && key.length > prefix.length) ids.add(key.slice(prefix.length));
+    }
+  }
+  return ids;
 }

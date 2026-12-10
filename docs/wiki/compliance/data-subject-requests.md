@@ -29,7 +29,7 @@ the CNIL and the courts as remedies. Free of charge in every case.
 | Access (Art. 15) | the export below, plus the information of Art. 15(1): purposes, categories, recipients, retention, source (MiConnect, the CAS), rights | message CONTENT is end-to-end encrypted: the server holds only ciphertext; the person reads and backs it up on their own devices (Paramètres > Sauvegarde) |
 | Portability (Art. 20) | the same export, JSON | only data the person provided, processed on 6.1.b |
 | Rectification (Art. 16) | MiConnect profile (formation, promo, campus) via the MiConnect editor or the in-app correction request; name: at the source (the school's CAS) | - |
-| Erasure (Art. 17) | Canari: the person deletes the account in the app, or the admin performs the same deletion (the account's `DELETE /api/users/me` fan-out); other services below | backups keep deleted data 14 days (databases) and up to 6 months (client-encrypted media); accounting rows are kept detached from the account; a new sign-in re-creates an account |
+| Erasure (Art. 17) | Canari: the person deletes the account in the app, or the admin performs the same deletion (the account's `DELETE /api/users/me` fan-out); other services below | backups keep deleted data 14 days (databases) and up to about 2 months (media: 14 daily and 8 weekly restic points, no monthly one since 2026-12-09); accounting rows are kept detached from the account; a new sign-in re-creates an account |
 | Objection (Art. 21) | stop the processing based on 6.1.f for that person: e.g. delete their `legacy_cotisations` row, remove them from the Portail-etu showcase (30 days), hide them in Sky | the controller may refuse only on compelling legitimate grounds, written |
 | Restriction (Art. 18) | freeze the account: no processing other than storage (today by hand: a moderation mute stops posting, the rest is a written commitment) | no restriction flag exists in code (OPEN) |
 
@@ -84,7 +84,7 @@ wrote in the answers (a reference they quote, `guestReference` = the first eight
 `id`), and the requester proves the answer is theirs - say so in the reply rather than guess.
 
 **Erasure is an ANONYMISATION of the row, never its deletion** - the same choice the account
-erasure makes for a member's answer (`submissions`: `"userId"`, `email` NULL, `answers = '{}'`):
+erasure makes for a member's answer (`submissions`: `"userId"` NULL, `answers = '{}'`; `email` is unmapped and no longer written, its DROP is the 1.10.0 backlog entry):
 
 ```sql
 UPDATE submissions
@@ -174,7 +174,7 @@ de bout en bout : il n'est lisible que sur vos appareils, et sa sauvegarde se fa
 l'application (Paramètres > Sauvegarde).
 
 [Effacement :] Votre compte et les données associées ont été supprimés le [date]. Certaines
-données subsistent dans nos sauvegardes pendant 14 jours au plus (6 mois pour les fichiers,
+données subsistent dans nos sauvegardes pendant 14 jours au plus (environ 2 mois pour les fichiers,
 dans un dépôt chiffré), puis disparaissent ; vos achats restent dans la comptabilité des associations,
 détachés de votre compte.
 

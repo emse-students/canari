@@ -24,6 +24,8 @@
     CircleSlash,
     FolderInput,
     Inbox,
+    Keyboard,
+    LoaderCircle,
     Mail,
     MailX,
     Menu,
@@ -39,10 +41,18 @@
   import MenuList from '$lib/components/ui/MenuList.svelte';
   import type { MenuListSection } from '$lib/components/ui/menuList';
   import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
+  import { mailKeyAction, nextConversationId, shortcutTargets } from '$lib/mail/mailShortcuts';
+  import { neighbourId } from '$lib/mail/mailSelection';
+  import { moveDestination, undoPlan } from '$lib/mail/mailUndo';
+  import type { MovedMessage } from '$lib/mail/mailMovedMessages';
+  import type { MailRowMenuKey } from '$lib/mail/mailRowMenu';
   import MailActionBar from './MailActionBar.svelte';
+  import { SELECT_ALL_KEY, selectionMenuSection } from '$lib/mail/mailSelectionMenu';
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
   import MailList from './MailList.svelte';
+  import MailNotifPrompt from './MailNotifPrompt.svelte';
+  import MailShortcutHelp from './MailShortcutHelp.svelte';
   import MailSignIn from './MailSignIn.svelte';
   import MailStatePanel from './MailStatePanel.svelte';
   import MailThread from './MailThread.svelte';
@@ -53,10 +63,15 @@
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
+  import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
-  import { isArchiveFolder } from '$lib/mail/mailStore.svelte';
+  import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
+  import { emptyConfirmText } from '$lib/mail/mailEmpty';
+  import { wholeConfirmText } from '$lib/mail/mailWholeConfirm';
+  import { goesInBatches } from '$lib/mail/mailWholeSelection';
   import type { MailMessage, MailActionOp, OutgoingMessage } from '$lib/mail/mailTypes';
   import {
+    activeView,
     viewSearch,
     type MailComposeState,
     type MailUiAction,
@@ -65,7 +80,9 @@
   import { flattenFolders } from '$lib/mail/zimbraParse';
   import { overlayLayout } from '$lib/stores/phoneViewport.svelte';
   import { startSchoolMailActivation } from '$lib/stores/auth';
-  import { showToast } from '$lib/stores/toast.svelte';
+  import MailSelectBanner from './MailSelectBanner.svelte';
+  import { showConfirm } from '$lib/stores/confirm.svelte';
+  import { showToast, showUndoToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
@@ -95,10 +112,24 @@
   let address = $state<string | null>(null);
   let addressRead = $state(false);
   let view = $state<MailView | null>(null);
-  let search = $state('');
-  let filter = $state<MailListFilter>('all');
+  /**
+   * The search field's text while it is typed. The list's own search and filter live in the store
+   * (`searchText`, `filter`) so a remount cannot part the field from the list; the field is drawn
+   * from the store again whenever the store changes them.
+   */
+  let search = $state(untrack(() => client.store.searchText));
+  const filter = $derived(store.filter);
   /** The ids a "Plus d'actions" or "Déplacer vers" sheet acts on, and whether they are flagged. */
-  let sheet = $state<{ kind: 'more' | 'move'; ids: string[]; flagged: boolean } | null>(null);
+  let sheet = $state<{
+    kind: 'more' | 'move';
+    ids: string[];
+    flagged: boolean;
+    selection?: boolean;
+  } | null>(null);
+  /** The keyboard shortcuts sheet ("?"). */
+  let helpOpen = $state(false);
+  /** The thread drawn, so R, A and F answer its newest message. */
+  let thread = $state<ReturnType<typeof MailThread> | null>(null);
   /** "Se reconnecter" pressed on a closed or unavailable account: the sign-in form is drawn. */
   let signInAsked = $state(false);
   /** The composer drawn, so every way of closing it goes through its own `close` (the draft). */
@@ -147,6 +178,16 @@
     }
   }
 
+  // The phone has no header on /mail, so the status strip takes the mail surface (see app.css).
+  $effect(() => {
+    if (wide) return;
+    document.documentElement.setAttribute('data-mail-phone', '');
+    return () => document.documentElement.removeAttribute('data-mail-phone');
+  });
+
+  // The open Mail tab: the live list follows the watch while this is mounted.
+  onMount(() => markMailScreenOpen());
+
   onMount(() => {
     void client.outbox.refresh();
     return client.outbox.onEvent(onOutboxEvent);
@@ -192,7 +233,7 @@
   const folders = $derived(store.folders);
   const currentFolder = $derived(store.currentFolder);
   const inArchive = $derived(currentFolder !== null && isArchiveFolder(currentFolder));
-  const sides = $derived(mailSwipeSides(currentFolder?.role ?? null, inArchive));
+  const sides = $derived(mailSwipeSides(inArchive));
   const selecting = $derived(store.selected.length > 0);
 
   /** The open list's title: the folder's name in the reader's words, or "Suivis". */
@@ -216,12 +257,25 @@
     }
   });
 
-  /** Lists `next` with the current search and filter. */
-  async function openView(next: MailView) {
+  $effect(() => {
+    const listed = store.searchText;
+    untrack(() => {
+      if (search !== listed)
+        Log.d('MAIL-UI', 'the search field follows the list it is parted from');
+      search = listed;
+    });
+  });
+
+  /** Lists `next` with the search and filter given (the store's own by default). */
+  async function openView(
+    next: MailView,
+    words = store.searchText,
+    picked: MailListFilter = store.filter
+  ) {
     view = next;
     let scope: { folderId: string | null; query: string };
     try {
-      scope = viewSearch(next, mailListQuery(search, filter));
+      scope = viewSearch(next, mailListQuery(words, picked));
     } catch (err) {
       // A search the mailbox cannot run (unbalanced parentheses): said, and the list stays as it is.
       const kind = classifyMailFailure(err).kind;
@@ -229,7 +283,7 @@
       showToast(mailErrorText(kind));
       return;
     }
-    await store.openFolder(scope.folderId, scope.query);
+    await store.openFolder(scope.folderId, scope.query, { search: words, filter: picked });
   }
 
   /**
@@ -260,20 +314,189 @@
     // A refresh over a failure is a retry: it starts on a new connection (`restartConnection`).
     if (store.error) client.session.restartConnection('a retry after a failure');
     await store.refreshFolders();
-    if (view) await openView(view);
+    const current = activeView(view, store.currentFolderId, store.query);
+    if (current) await openView(current);
   }
 
   function selectView(next: MailView) {
     drawerOpen = false;
     store.clearSelection();
     if (conversationId) onNavigate(null);
-    void openView(next);
+    // A new folder or view starts without the search of the last one (the field is emptied with it).
+    Log.d('MAIL-UI', 'a view is picked: the search and the filter start over');
+    // Explicit: unsubmitted text leaves the store's '' unchanged, so the sync effect would not fire.
+    search = '';
+    void openView(next, '', 'all');
   }
 
   function onQuery(nextSearch: string, nextFilter: MailListFilter) {
+    // Explicit for the same reason as `selectView`: the field takes what the list is searched with.
     search = nextSearch;
-    filter = nextFilter;
-    if (view) void openView(view);
+    // The store's folder when this screen did not open the list itself (a chip did nothing then).
+    const current = activeView(view, store.currentFolderId, store.query);
+    Log.d('MAIL-UI', `the list is searched again (words: ${nextSearch.trim() ? 'yes' : 'no'})`);
+    if (current) void openView(current, nextSearch, nextFilter);
+  }
+
+  /**
+   * "Vider la corbeille" / "Vider le spam": asked first (it deletes for good), then ONE request for
+   * the whole folder (`MailStore.emptyFolder`); a refusal is said. Closes the open conversation when
+   * it was in the folder.
+   */
+  async function emptyFolder() {
+    const folder = currentFolder;
+    if (!folder || !canEmpty(folder)) {
+      Log.d('MAIL-UI', 'empty the folder: not emptiable - nothing asked');
+      return;
+    }
+    const trash = folder.role === 'trash';
+    Log.d('MAIL-UI', `empty the ${trash ? 'trash' : 'spam'}: asked`);
+    const confirmed = await showConfirm(emptyConfirmText(folder), {
+      danger: true,
+      confirmLabel: m.mail_empty_confirm_label(),
+    });
+    if (!confirmed) {
+      Log.d('MAIL-UI', 'empty the folder: declined');
+      return;
+    }
+    const listed = store.conversations.map((c) => c.id);
+    try {
+      if (await store.emptyFolder(folder.id)) {
+        showToast(trash ? m.mail_emptied_trash() : m.mail_emptied_junk(), 'info');
+        if (conversationId && listed.includes(conversationId)) onNavigate(null);
+      }
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `empty the folder failed (${kind})`);
+      showToast(mailErrorText(kind));
+    }
+  }
+
+  /** The list's "Vider ..." button: Trash and Junk only, never the Suivis view nor without the network. */
+  const emptyAction = $derived(
+    currentFolder && canEmpty(currentFolder) && view?.kind !== 'flagged' && !store.offline
+      ? {
+          label: currentFolder.role === 'trash' ? m.mail_empty_trash() : m.mail_empty_junk(),
+          onEmpty: () => void emptyFolder(),
+        }
+      : undefined
+  );
+
+  /** "Tout marquer comme lu": the whole folder listed, in one request; a failure is said. */
+  async function markAllRead() {
+    Log.d('MAIL-UI', 'mark all read');
+    try {
+      await store.markFolderRead();
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `mark all read failed (${kind})`);
+      showToast(mailErrorText(kind));
+    }
+  }
+
+  /**
+   * A conversation action that may take the open mail out of the list (trash, archive): applied by
+   * the shared `apply`, then the NEXT mail opens when the open one left - the Delete key and the E
+   * key both end here, as the buttons do.
+   */
+  async function applyAndAdvance(action: MailUiAction, ids: string[]) {
+    const open = conversationId;
+    const next = nextConversationId(
+      store.conversations.map((c) => c.id),
+      ids
+    );
+    await apply(action, ids);
+    if (
+      open &&
+      ids.includes(open) &&
+      next &&
+      !store.conversations.some((c) => ids.includes(c.id))
+    ) {
+      onNavigate(next);
+    }
+  }
+
+  /** Focuses the search field of the list (the "/" key). */
+  function focusSearch() {
+    document.getElementById('mail-search')?.focus();
+  }
+
+  /**
+   * The keyboard (wide layout only): `mailKeyAction` says what a key asks - nothing in a field, a
+   * dialog or a menu - and this runs the SAME handlers as the buttons, never a second path. Ignored
+   * while the composer or a sheet is open.
+   */
+  function onKey(event: KeyboardEvent) {
+    if (!wide || compose || composer || sheet || helpOpen) return;
+    const action = mailKeyAction(event);
+    if (!action) return;
+    const ids = shortcutTargets({ selected: store.selected, openId: conversationId });
+    Log.d('MAIL-UI', `key ${action} (${ids.length} target(s))`);
+    switch (action) {
+      case 'select_all':
+        event.preventDefault();
+        if (refuseDuringRun('select all')) return;
+        store.selectAll();
+        return;
+      case 'escape':
+        if (selecting && refuseDuringRun('clear the selection')) return;
+        if (selecting) store.clearSelection();
+        else if (conversationId) onNavigate(null);
+        else return;
+        event.preventDefault();
+        return;
+      case 'trash':
+        if (ids.length === 0) return;
+        if (currentFolder?.role === 'trash') {
+          Log.d('MAIL-UI', 'delete key in the trash: nothing (no permanent delete by key)');
+          return;
+        }
+        event.preventDefault();
+        void applyAndAdvance('trash', ids);
+        return;
+      case 'archive':
+        if (ids.length === 0 || inArchive) return;
+        event.preventDefault();
+        void applyAndAdvance('archive', ids);
+        return;
+      case 'unread':
+      case 'read':
+        if (ids.length === 0) return;
+        event.preventDefault();
+        void apply(action, ids);
+        return;
+      case 'reply':
+      case 'reply_all':
+      case 'forward':
+        if (!conversationId) return;
+        event.preventDefault();
+        thread?.composeNewest(action);
+        return;
+      case 'compose':
+        event.preventDefault();
+        openCompose('new');
+        return;
+      case 'search':
+        event.preventDefault();
+        focusSearch();
+        return;
+      case 'next':
+      case 'previous': {
+        const target = neighbourId(
+          store.conversations.map((c) => c.id),
+          conversationId,
+          action === 'next' ? 1 : -1
+        );
+        if (!target || target === conversationId) return;
+        event.preventDefault();
+        onNavigate(target);
+        return;
+      }
+      case 'help':
+        event.preventDefault();
+        helpOpen = true;
+        return;
+    }
   }
 
   /** The actions that take a conversation out of the list it was opened from. */
@@ -287,21 +510,160 @@
 
   /** Applies `action` to `ids` in ONE call; says a failure; closes the conversation if it left. */
   async function apply(action: MailUiAction, ids: string[]) {
+    if (refuseDuringRun(`action ${action}`)) return;
     if (action === 'move') {
       sheet = { kind: 'move', ids, flagged: false };
       return;
     }
     sheet = null;
     Log.d('MAIL-UI', `action ${action} on ${ids.length}`);
+    if (isWholeTarget(ids)) {
+      await applyWhole(action, ids);
+      return;
+    }
+    const listedFolderId = store.currentFolderId;
+    const moved = await messagesBefore(action, ids, listedFolderId);
     try {
       const outcome =
         action === 'archive'
           ? await store.archive(ids)
           : await store.act(action as MailActionOp, ids, spamDestination(action));
       if (outcome === 'queued') showToast(m.mail_action_queued(), 'info');
+      else offerUndo(action, listedFolderId, undefined, moved);
       if (conversationId && ids.includes(conversationId) && LEAVES.has(action)) onNavigate(null);
     } catch (err) {
       showToast(mailErrorText(classifyMailFailure(err).kind));
+    }
+  }
+
+  /**
+   * A batched run is going: a press (button, shortcut, sheet) is refused, never queued behind it. The
+   * run shrinks the selection after each batch, so a press now would send what is left in ONE request.
+   */
+  function refuseDuringRun(what: string): boolean {
+    if (store.wholeProgress === null) return false;
+    Log.d('MAIL-UI', `${what} refused: a batched run is going`);
+    return true;
+  }
+
+  /**
+   * Whether `ids` goes out in batches, with the count confirmed when destructive: the WHOLE folder
+   * selection (the mode), or ANY selection larger than a batch - SIZE decides, so a retry of the ids
+   * that failed (no longer the "whole" mode, the run shrank the selection) is batched and confirmed too.
+   */
+  function isWholeTarget(ids: readonly string[]): boolean {
+    return goesInBatches(ids.length, store.wholeSelected && ids.length === store.wholeTotal);
+  }
+
+  /**
+   * A bulk action on the whole folder / search: confirmed when destructive (the dialog names N),
+   * then run in server-sized batches (`store.actWhole`) through the SAME `act` / `archive` the
+   * buttons use. A failed batch is counted and said; the rest go on. No undo is offered (N messages
+   * would have to be read first).
+   */
+  async function applyWhole(action: MailUiAction, ids: string[], folderId?: string) {
+    const count = ids.length;
+    Log.d('MAIL-UI', `whole-folder action ${action} on ${count}`);
+    const confirmText = wholeConfirmText(action, count);
+    if (confirmText !== null) {
+      const confirmed = await showConfirm(confirmText, {
+        danger: true,
+        confirmLabel: m.mail_select_whole_confirm_label(),
+      });
+      if (!confirmed) {
+        Log.d('MAIL-UI', `whole-folder ${action}: declined`);
+        return;
+      }
+    }
+    const outcome = await store.actWhole((batch) =>
+      action === 'archive'
+        ? store.archive(batch)
+        : store.act(action as MailActionOp, batch, folderId ?? spamDestination(action))
+    );
+    const failed = outcome.failed.reduce((n, f) => n + f.ids.length, 0);
+    Log.d('MAIL-UI', `whole-folder ${action}: ${outcome.done.length} done, ${failed} failed`);
+    if (outcome.stopped !== null) {
+      // What stopped it, and how many stay selected (the failed batch and the ones never sent).
+      const left = failed + outcome.notAttempted.length;
+      showToast(
+        m.mail_select_whole_stopped({ count: left, reason: mailErrorText(outcome.stopped) })
+      );
+      Log.w(
+        'MAIL-UI',
+        `whole-folder ${action}: stopped (${outcome.stopped}), ${left} stay selected`
+      );
+    } else if (failed > 0) {
+      showToast(m.mail_select_whole_partial({ count: failed }));
+      Log.w('MAIL-UI', `whole-folder ${action}: ${outcome.failed.length} batch(es) failed`);
+    }
+    if (conversationId && outcome.done.includes(conversationId) && LEAVES.has(action)) {
+      onNavigate(null);
+    }
+  }
+
+  /** "Select all N": counts the folder's conversations from the server, says a failure. */
+  async function selectWhole() {
+    try {
+      await store.selectWhole();
+    } catch (err) {
+      showToast(mailErrorText(classifyMailFailure(err).kind));
+    }
+  }
+
+  /** What the toast after a move says, by the action that moved. */
+  const UNDO_TEXT: Partial<Record<MailUiAction, () => string>> = {
+    archive: m.mail_undo_archived,
+    trash: m.mail_undo_trashed,
+    spam: m.mail_undo_spam,
+    not_spam: m.mail_undo_not_spam,
+    move: m.mail_undo_moved,
+  };
+
+  /**
+   * After a move the server answered: an "Annuler" toast (`undoPlan` says whether one is offered).
+   * The move was NOT held back for it - the undo is a second, inverse move through the same queue.
+   */
+  function offerUndo(
+    action: MailUiAction,
+    listedFolderId: string | null,
+    moveTo: string | undefined,
+    moved: MovedMessage[] | null
+  ) {
+    const plan = undoPlan(action, listedFolderId, folders, moveTo);
+    const text = UNDO_TEXT[action];
+    if (!plan || !text || !moved || moved.length === 0) {
+      Log.d('MAIL-UI', `no undo offered after ${action}`);
+      return;
+    }
+    showUndoToast(text(), () => void undo(moved));
+  }
+
+  /**
+   * The messages `action` is about to move, read BEFORE it (an undo moves exactly these back, never
+   * the whole conversation: a message trashed earlier stays in the Trash). `null` when the action
+   * moves nothing, the view has no single origin, or they could not be read - no undo then.
+   */
+  function messagesBefore(
+    action: MailUiAction,
+    ids: string[],
+    listedFolderId: string | null,
+    moveTo?: string
+  ): Promise<MovedMessage[] | null> {
+    if (!UNDO_TEXT[action] || listedFolderId === null) return Promise.resolve(null);
+    return store.messagesToMove(ids, undefined, moveDestination(action, folders, moveTo));
+  }
+
+  /** "Annuler": the inverse move of exactly the messages that moved, said when it fails. */
+  async function undo(moved: MovedMessage[]) {
+    Log.d('MAIL-UI', `undo a move of ${moved.length} messages`);
+    try {
+      if ((await store.undoMove(moved)) === 'queued') {
+        showToast(m.mail_action_queued(), 'info');
+      }
+    } catch (err) {
+      const kind = classifyMailFailure(err).kind;
+      Log.w('MAIL-UI', `the undo failed (${kind})`);
+      showToast(mailErrorText(kind));
     }
   }
 
@@ -314,18 +676,39 @@
     const ids = sheet?.ids ?? [];
     sheet = null;
     Log.d('MAIL-UI', `move ${ids.length}`);
+    if (refuseDuringRun('move')) return;
+    if (isWholeTarget(ids)) {
+      await applyWhole('move', ids, folderId);
+      return;
+    }
+    const listedFolderId = store.currentFolderId;
+    const moved = await messagesBefore('move', ids, listedFolderId, folderId);
     try {
       if ((await store.act('move', ids, folderId)) === 'queued') {
         showToast(m.mail_action_queued(), 'info');
-      }
+      } else offerUndo('move', listedFolderId, folderId, moved);
       if (conversationId && ids.includes(conversationId)) onNavigate(null);
     } catch (err) {
       showToast(mailErrorText(classifyMailFailure(err).kind));
     }
   }
 
+  /** The action that flips a row's read state: the SAME one the action bar presses. */
+  function readToggle(id: string): MailUiAction {
+    const row = store.conversations.find((c) => c.id === id);
+    return row && (row.unreadCount > 0 || row.flags.unread) ? 'read' : 'unread';
+  }
+
+  /** A swipe or a row-menu pick: the shared `apply`, never a second path. */
   function swiped(action: MailSwipeAction, id: string) {
-    void apply(action, [id]);
+    void apply(action === 'toggle_read' ? readToggle(id) : 'archive', [id]);
+  }
+
+  /** An entry of a row's menu, or the star of a row: `open`, or the shared `apply`. */
+  function rowAction(key: MailRowMenuKey, id: string) {
+    Log.d('MAIL-UI', `row action ${key}`);
+    if (key === 'open') onNavigate(id);
+    else void apply(key, [id]);
   }
 
   function openCompose(kind: 'new' | 'reply' | 'reply_all' | 'forward', original?: MailMessage) {
@@ -358,14 +741,6 @@
   }
 
   /**
-   * The address the sign-in prefills: the mailbox whose password is asked again, else the account's
-   * own school address (MiConnect's claim), else none - the member types it (owner, 2026-11-29).
-   */
-  const prefill = $derived(
-    session.kind === 'needs_password' && session.account ? session.account : address
-  );
-
-  /**
    * After the relay refused the account (4005): lot 1's re-run of the MiConnect sign-in, which
    * writes the account's mail class and comes back here. It leaves the page.
    */
@@ -386,6 +761,9 @@
     const junk = currentFolder?.role === 'junk';
     const trash = currentFolder?.role === 'trash';
     return [
+      ...(sheet.selection
+        ? [selectionMenuSection({ allSelected: store.allSelected, anyUnread: anySelectedUnread })]
+        : []),
       {
         items: [
           { key: 'move', label: m.mail_action_move(), Icon: FolderInput },
@@ -436,6 +814,8 @@
   );
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 {#snippet folderColumn()}
   {#if account}
     <MailFolderList
@@ -454,13 +834,25 @@
       mode="selection"
       count={store.selected.length}
       anyUnread={anySelectedUnread}
+      busy={store.wholeProgress !== null}
       canArchive={!inArchive}
       onBack={() => store.clearSelection()}
       onAction={(action) => void apply(action, [...store.selected])}
-      onMore={() => (sheet = { kind: 'more', ids: [...store.selected], flagged: false })}
+      onMore={() =>
+        (sheet = { kind: 'more', ids: [...store.selected], flagged: false, selection: true })}
+    />
+    <MailSelectBanner
+      offerWhole={store.canSelectWhole}
+      wholeTotal={store.wholeSelected ? store.wholeTotal : null}
+      reading={store.wholeReading}
+      progress={store.wholeProgress}
+      loaded={store.conversations.length}
+      folderName={listTitle}
+      onSelectWhole={() => void selectWhole()}
+      onCancel={() => store.clearSelection()}
     />
   {:else}
-    <header class="flex min-h-14 items-center gap-2 px-4 pt-2 pb-1">
+    <header class="flex items-center gap-2 {wide ? 'px-4 py-3' : 'min-h-12 px-3 py-2'}">
       {#if !wide}
         <Button
           variant="soft"
@@ -472,17 +864,35 @@
           <Menu size={22} />
         </Button>
       {/if}
-      <h1
-        class="font-display text-text-main min-w-0 flex-1 text-2xl font-semibold break-words"
-        data-mail-list-title
-      >
+      <h1 class="text-text-main min-w-0 flex-1 text-base font-bold" data-mail-list-title>
         {listTitle}
       </h1>
+      {#if wide}
+        <Button
+          variant="ghost"
+          icon
+          aria-label={m.mail_shortcuts_open()}
+          title={m.mail_shortcuts_open()}
+          onclick={() => (helpOpen = true)}
+          data-mail-shortcuts-open
+        >
+          <Keyboard size={18} />
+        </Button>
+      {/if}
     </header>
   {/if}
-  {#if store.offline}
+  {#if store.copyBanner}
     <p class="text-text-muted px-4 pb-1 text-sm" role="status" data-mail-device-copy>
       {m.mail_device_copy_banner()}
+    </p>
+  {:else if store.offline && store.resuming}
+    <!-- The copy is drawn while the mailbox opens: small, non-blocking, gone once the server answers. -->
+    <p
+      class="text-text-muted flex items-center gap-2 px-4 pb-1 text-sm"
+      role="status"
+      data-mail-refreshing
+    >
+      <LoaderCircle size={14} class="animate-spin" aria-hidden="true" />{m.mail_refreshing()}
     </p>
   {/if}
   {#if owedSends > 0}
@@ -503,6 +913,9 @@
         {m.mail_outbox_discard()}
       </Button>
     </div>
+  {/if}
+  {#if session.kind === 'ready'}
+    <MailNotifPrompt userId={client.userId} remembered={session.remembered} />
   {/if}
   {#each heldItems as item (item.slot)}
     {@const hold = item.held!}
@@ -552,15 +965,21 @@
     bind:search
     {filter}
     {onQuery}
+    onMarkAllRead={() => void markAllRead()}
+    emptyFolder={emptyAction}
+    canArchive={!inArchive}
+    onRowAction={rowAction}
     onOpen={(id) => onNavigate(id)}
     onSwipe={swiped}
     onRefresh={refresh}
-    fabClearance={!wide}
+    onActivate={activate}
+    onCompose={wide ? undefined : () => openCompose('new')}
   />
 {/snippet}
 
 {#snippet threadColumn(id: string)}
   <MailThread
+    bind:this={thread}
     {client}
     conversationId={id}
     {self}
@@ -574,24 +993,35 @@
   />
 {/snippet}
 
-<div class="bg-cn-surface relative flex h-full min-h-0 flex-col" data-mail-screen>
+<!-- WIDE: the columns are the chat's own cards (`.sidebar-panel`, `.chat-thread-panel`: 12px corner,
+     gutters, opaque fill) on the app's tinted ground, so this tab is not a flat white sheet beside
+     Discussions (owner, 2026-12-08). The phone keeps the full-bleed surface. -->
+<div
+  class="relative flex h-full min-h-0 flex-col {wide &&
+  (session.kind === 'ready' || store.deviceAccount)
+    ? ''
+    : 'bg-cn-surface'}"
+  data-mail-screen
+>
   {#if session.kind === 'ready' || store.deviceAccount}
     {#if wide}
-      <div class="flex min-h-0 flex-1 gap-3 p-3" data-mail-layout="wide">
-        <aside class="flex w-60 shrink-0 flex-col gap-2 overflow-y-auto">
+      <div class="flex min-h-0 flex-1" data-mail-layout="wide">
+        <aside class="sidebar-panel bg-cn-surface flex w-60 shrink-0 flex-col gap-2 p-2">
           <Button class="justify-start rounded-2xl" onclick={() => openCompose('new')}>
             <Pencil size={18} aria-hidden="true" />{m.mail_compose_open()}
           </Button>
-          {@render folderColumn()}
+          <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {@render folderColumn()}
+          </div>
         </aside>
         <section
-          class="bg-cn-surface-card border-cn-border flex min-h-0 w-96 shrink-0 flex-col overflow-hidden rounded-2xl border"
+          class="sidebar-panel bg-cn-surface flex w-96 shrink-0 flex-col"
           aria-label={m.mail_list_label()}
         >
           {@render listColumn()}
         </section>
         <section
-          class="bg-cn-surface-card border-cn-border flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border"
+          class="chat-thread-panel flex min-h-0 min-w-0 flex-1 flex-col"
           aria-label={m.mail_thread_label()}
         >
           {#if conversationId}
@@ -607,15 +1037,6 @@
       {@render threadColumn(conversationId)}
     {:else}
       {@render listColumn()}
-      {#if !selecting}
-        <Button
-          class="absolute right-4 bottom-4 z-10 h-13 rounded-full px-5 shadow-lg"
-          onclick={() => openCompose('new')}
-          data-mail-compose-fab
-        >
-          <Pencil size={20} aria-hidden="true" />{m.mail_compose_open()}
-        </Button>
-      {/if}
     {/if}
   {:else if (session.kind === 'closed' || session.kind === 'unavailable') && !signInAsked}
     <MailStatePanel
@@ -626,9 +1047,21 @@
     >
       <Button variant="link" onclick={() => (signInAsked = true)}>{m.mail_signin_again()}</Button>
     </MailStatePanel>
+  {:else if client.session.resumeOwed}
+    <!-- A resume owed (signed out, or the device key not held yet) with a remembered password: the resume decides, the form never flashes. -->
+    {#if store.error}
+      <MailStatePanel
+        Icon={Wrench}
+        tone="error"
+        title={mailErrorText(store.error.kind)}
+        onRetry={() => void client.warmUp()}
+      />
+    {:else}
+      <MailStatePanel Icon={LoaderCircle} spin title={m.mail_loading()} />
+    {/if}
   {:else if addressRead}
     <MailSignIn
-      address={prefill}
+      {address}
       reason={session.kind === 'needs_password' ? session.reason : null}
       onSignIn={signIn}
       onActivate={activate}
@@ -642,6 +1075,7 @@
     open={drawerOpen}
     onClose={() => (drawerOpen = false)}
     label={m.mail_folders_label()}
+    flushSheet={false}
     panelClass="bg-cn-surface max-h-full w-full max-w-sm overflow-y-auto rounded-2xl p-3"
   >
     {@render folderColumn()}
@@ -686,6 +1120,7 @@
   open={sheet !== null}
   onClose={() => (sheet = null)}
   label={sheet?.kind === 'move' ? m.mail_action_move() : m.mail_action_more()}
+  flushSheet={false}
   panelClass="bg-cn-surface max-h-full w-full max-w-sm overflow-y-auto rounded-2xl p-2"
 >
   {#if sheet?.kind === 'move'}
@@ -699,7 +1134,23 @@
     <MenuList
       sections={sheetSections}
       label={m.mail_action_more()}
-      onSelect={(key) => void apply(key as MailUiAction, ids)}
+      onSelect={(key) => {
+        if (key === SELECT_ALL_KEY) {
+          sheet = null;
+          if (refuseDuringRun('select all toggle')) return;
+          if (store.allSelected) store.clearSelection();
+          else store.selectAll();
+        } else void apply(key as MailUiAction, ids);
+      }}
     />
   {/if}
+</ModalOverlay>
+
+<ModalOverlay
+  open={helpOpen}
+  onClose={() => (helpOpen = false)}
+  label={m.mail_shortcuts_title()}
+  panelClass="bg-cn-surface max-h-full w-full max-w-sm overflow-y-auto rounded-2xl p-4"
+>
+  <MailShortcutHelp />
 </ModalOverlay>

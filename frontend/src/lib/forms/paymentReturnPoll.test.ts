@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { playAppSound } from '$lib/utils/appSound';
 import { pollPaymentReturn, RETURN_MAX_POLLS, RETURN_POLL_INTERVAL_MS } from './paymentReturnPoll';
 import type { PaymentRequestState } from './paymentReturn';
 
@@ -10,6 +11,25 @@ const reads = (...answers: Answer[]) => {
   return read;
 };
 const noSleep = vi.fn(async () => {});
+
+vi.mock('$lib/utils/appSound', () => ({ playAppSound: vi.fn() }));
+beforeEach(() => vi.mocked(playAppSound).mockClear());
+
+describe('the payment sound belongs to the observed transition', () => {
+  it('stays silent when the FIRST read is already paid (a reload of an old success page)', async () => {
+    await pollPaymentReturn(reads({ paymentStatus: 'paid' }), undefined, noSleep);
+    expect(playAppSound).not.toHaveBeenCalled();
+  });
+  it('sounds once for a pending read then a paid one', async () => {
+    await pollPaymentReturn(
+      reads({ paymentStatus: 'pending' }, { paymentStatus: 'paid' }),
+      undefined,
+      noSleep
+    );
+    expect(playAppSound).toHaveBeenCalledTimes(1);
+    expect(playAppSound).toHaveBeenCalledWith('payment');
+  });
+});
 
 describe('pollPaymentReturn', () => {
   it('stops on the first final answer, and hands every answer to the page', async () => {

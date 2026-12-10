@@ -180,7 +180,7 @@ class MailShownTest {
         assertEquals(MailGroupSummary.CANCEL, mailGroupSummaryAfter(mailShownRemoved(afterZ, setOf(3L))))
         // An unblock, another channel, or another action drops nothing.
         assertFalse(mailShownDroppedByBlock(MAIL_SHOWN_ACTION_APP_BLOCK, blocked = false, channelId = null))
-        assertFalse(mailShownDroppedByBlock(MAIL_SHOWN_ACTION_CHANNEL_BLOCK, blocked = true, channelId = "canari_messages_v2"))
+        assertFalse(mailShownDroppedByBlock(MAIL_SHOWN_ACTION_CHANNEL_BLOCK, blocked = true, channelId = "canari_messages_v3"))
         assertFalse(mailShownDroppedByBlock("android.intent.action.BOOT_COMPLETED", blocked = true, channelId = MAIL_CHANNEL_ID))
     }
 }

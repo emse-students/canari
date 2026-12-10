@@ -3,19 +3,20 @@
    * ONE CONVERSATION OF THE LIST (mockups "Boîte de réception", "Sélection multiple").
    *
    * The avatar, the senders, the date, the subject with the message count, the fragment, the clip
-   * and the star - bold while unread. A press opens it; a hold, or a press on the avatar, selects it
-   * (then every press toggles). The swipe is the LIST's (`MailList` hears the touch once for every
+   * and the star - bold while unread. A press opens it; a press on the avatar (a circle appears over it
+   * on hover, desktop) selects it, and so does Ctrl/Cmd+click anywhere on the row; Shift+click selects
+   * the range from the row last toggled. Once selecting, every press toggles. The swipe is the LIST's (`MailList` hears the touch once for every
    * row, `mailGestures.ts` decides); the row only paints the offset it is handed and the action
    * revealed under it.
    */
-  import { Archive, Check, Paperclip, Star, Trash2 } from '@lucide/svelte';
+  import { Archive, Check, Mail, MailOpen, Paperclip, Star } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import MailSenderAvatar from './MailSenderAvatar.svelte';
+  import MailRowFaces from './MailRowFaces.svelte';
   import { longPress } from '$lib/actions/longPress';
   import { m } from '$lib/paraglide/messages';
   import type { ConversationSummary } from '$lib/mail/mailTypes';
   import type { MailSwipeAction } from '$lib/mail/mailGestures';
-  import { displayNameOf, mailListDate, sendersLine } from '$lib/mail/mailFormat';
+  import { mailListDate, rowFaces, sendersLine } from '$lib/mail/mailFormat';
 
   interface Props {
     conversation: ConversationSummary;
@@ -34,6 +35,12 @@
     armed: MailSwipeAction | null;
     onOpen: (id: string) => void;
     onToggle: (id: string) => void;
+    /** Shift+click: the range from the row last toggled to this one (a plain toggle when omitted). */
+    onRange?: (id: string) => void;
+    /** The star: flips the flag through the screen's shared handler. */
+    onFlag: (id: string) => void;
+    /** The row's menu was asked (right click, long press, Menu key, Shift+F10). */
+    onMenu: (id: string, anchor: HTMLElement) => void;
   }
 
   let {
@@ -47,22 +54,38 @@
     armed,
     onOpen,
     onToggle,
+    onRange = onToggle,
+    onFlag,
+    onMenu,
   }: Props = $props();
 
   const unread = $derived(conversation.unreadCount > 0 || conversation.flags.unread);
-  const firstSender = $derived(conversation.senders[0] ?? null);
-  const firstSenderName = $derived(firstSender ? displayNameOf(firstSender) : '');
+  const faces = $derived(rowFaces(conversation.senders, self));
   const senders = $derived(sendersLine(conversation.senders, self));
   const subject = $derived(conversation.subject || m.mail_no_subject());
 
-  function press() {
-    if (selecting) onToggle(conversation.id);
+  /** A press on the row: Ctrl/Cmd toggles, Shift selects a range, else it toggles while selecting, or opens. */
+  function press(event: MouseEvent) {
+    if (event.ctrlKey || event.metaKey) onToggle(conversation.id);
+    else if (event.shiftKey) onRange(conversation.id);
+    else if (selecting) onToggle(conversation.id);
     else onOpen(conversation.id);
+  }
+
+  /** The avatar: Shift+click is the range, a plain click toggles. */
+  function pressAvatar(event: MouseEvent) {
+    if (event.shiftKey) onRange(conversation.id);
+    else onToggle(conversation.id);
+  }
+
+  /** Shift+mousedown would select text across the rows: the range is the gesture, not the text. */
+  function keepTextUnselected(event: MouseEvent) {
+    if (event.shiftKey) event.preventDefault();
   }
 </script>
 
 <li
-  class="relative overflow-hidden"
+  class="group relative overflow-hidden"
   data-conversation-id={conversation.id}
   data-unread={unread ? '' : undefined}
 >
@@ -70,31 +93,32 @@
     <div
       class="absolute inset-0 flex items-center px-5 text-sm font-extrabold {offset > 0
         ? 'bg-accent text-on-accent justify-start'
-        : 'bg-red-solid justify-end text-white'}"
+        : 'bg-green-solid justify-end text-white'}"
       aria-hidden="true"
     >
       {#if offset > 0}
         <span class="flex items-center gap-2 {armed ? '' : 'opacity-60'}">
-          <Archive size={20} />{m.mail_action_archive()}
+          {#if unread}<MailOpen size={20} />{m.mail_action_read()}{:else}<Mail
+              size={20}
+            />{m.mail_action_unread()}{/if}
         </span>
       {:else}
         <span class="flex items-center gap-2 {armed ? '' : 'opacity-60'}">
-          {m.mail_action_trash()}<Trash2 size={20} />
+          {m.mail_action_archive()}<Archive size={20} />
         </span>
       {/if}
     </div>
   {/if}
   <div
-    class="relative flex items-start gap-3 px-4 py-2.5 {selected
+    class="relative flex h-18 items-center gap-3 px-3 {selected
       ? 'bg-accent/20'
       : active
         ? 'bg-cn-surface-alt'
-        : unread
-          ? 'bg-accent/5'
-          : 'bg-cn-surface'}"
+        : 'bg-cn-surface'}"
     style={offset !== 0 ? `transform: translateX(${offset}px)` : undefined}
     use:longPress={{
-      onHold: () => onToggle(conversation.id),
+      onHold: (anchor) => onMenu(conversation.id, anchor),
+      onContextMenu: (anchor) => onMenu(conversation.id, anchor),
       pointerTypes: ['touch', 'pen'],
     }}
   >
@@ -103,54 +127,62 @@
       class="shrink-0 rounded-full"
       aria-label={selected ? m.mail_unselect() : m.mail_select()}
       aria-pressed={selected}
-      onclick={() => onToggle(conversation.id)}
+      onclick={pressAvatar}
+      onmousedown={keepTextUnselected}
       data-mail-row-avatar
     >
-      {#if selected}
-        <span
-          class="bg-accent text-on-accent flex h-11 w-11 items-center justify-center rounded-full"
-        >
-          <Check size={22} strokeWidth={3} aria-hidden="true" />
-        </span>
-      {:else}
-        <MailSenderAvatar
-          address={firstSender?.address ?? null}
-          name={firstSenderName}
+      <!-- The photo stays; selecting fades it and draws a check over it (owner, 2026-12-09). -->
+      <span class="relative block">
+        <MailRowFaces
+          {faces}
           seed={conversation.id}
-          class="h-11 w-11 rounded-full text-base"
+          class="transition-opacity {selected
+            ? 'opacity-50'
+            : selecting
+              ? 'opacity-60'
+              : 'md:group-hover:opacity-60'}"
         />
-      {/if}
+        <span
+          class="text-text-main pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity {selected
+            ? 'opacity-100'
+            : selecting
+              ? 'opacity-60'
+              : 'opacity-0 md:group-hover:opacity-60'}"
+          aria-hidden="true"
+          data-mail-row-check
+        >
+          <Check size={28} strokeWidth={3} />
+        </span>
+      </span>
     </Button>
     <Button
       variant="bare"
-      class="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
+      class="flex min-w-0 flex-1 flex-col justify-center gap-0.5 text-left"
       onclick={press}
+      onmousedown={keepTextUnselected}
       data-mail-row-open
     >
       <span class="flex items-baseline gap-2">
         <span
-          class="text-text-main min-w-0 flex-1 truncate text-base {unread
-            ? 'font-extrabold'
-            : 'font-normal'}">{senders}</span
+          class="text-text-main min-w-0 flex-1 truncate text-sm {unread
+            ? 'font-bold'
+            : 'font-semibold'}">{senders}</span
         >
-        <span
-          class="shrink-0 text-xs {unread ? 'text-accent-text font-extrabold' : 'text-text-muted'}"
+        <span class="shrink-0 text-xs {unread ? 'text-accent-text font-bold' : 'text-text-muted'}"
           >{mailListDate(conversation.date, now)}</span
         >
       </span>
+      <!-- LINE 2, AS A DISCUSSIONS ROW'S PREVIEW: the subject (main colour) then " · " and the
+           fragment (muted), ONE line with one ellipsis; the count digit stays after the subject. -->
       <span class="flex items-center gap-1.5">
-        <span
-          class="text-text-main min-w-0 flex-1 truncate text-sm {unread
-            ? 'font-extrabold'
-            : 'font-normal'}">{subject}</span
-        >
-        {#if conversation.messageCount > 1}
-          <span class="text-text-muted shrink-0 text-xs font-bold">{conversation.messageCount}</span
-          >
-        {/if}
-      </span>
-      <span class="flex items-center gap-1.5">
-        <span class="text-text-muted min-w-0 flex-1 truncate text-sm">{conversation.fragment}</span>
+        <span class="min-w-0 flex-1 truncate text-sm" data-mail-row-line2>
+          <span class="text-text-main {unread ? 'font-bold' : 'font-normal'}">{subject}</span
+          >{#if conversation.messageCount > 1}<span class="text-text-muted text-xs font-bold">
+              {conversation.messageCount}</span
+            >{/if}{#if conversation.fragment}<span class="text-text-muted"
+              >&nbsp;·&nbsp;{conversation.fragment}</span
+            >{/if}
+        </span>
         {#if conversation.flags.attachment}
           <Paperclip
             size={15}
@@ -158,15 +190,25 @@
             aria-label={m.mail_has_attachment()}
           />
         {/if}
-        {#if conversation.flags.flagged}
-          <Star
-            size={16}
-            class="text-accent-icon shrink-0 fill-current"
-            aria-label={m.mail_flagged()}
-          />
-        {/if}
       </span>
       {#if unread}<span class="sr-only">{m.mail_unread()}</span>{/if}
+    </Button>
+    <!-- The star: always shown once flagged, else on hover or focus (desktop, as Gmail). -->
+    <Button
+      variant="bare"
+      class="shrink-0 rounded-full p-1 {conversation.flags.flagged
+        ? ''
+        : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:hidden'}"
+      aria-label={conversation.flags.flagged ? m.mail_action_unflag() : m.mail_action_flag()}
+      aria-pressed={conversation.flags.flagged}
+      onclick={() => onFlag(conversation.id)}
+      data-mail-row-flag
+    >
+      <Star
+        size={18}
+        class={conversation.flags.flagged ? 'text-accent-icon fill-current' : 'text-text-muted'}
+        aria-hidden="true"
+      />
     </Button>
   </div>
 </li>

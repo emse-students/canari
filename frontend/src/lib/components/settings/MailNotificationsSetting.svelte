@@ -17,10 +17,10 @@
   import {
     mailNotificationsWanted,
     setMailNotificationsWanted,
+    turnOnMailNotifications,
   } from '$lib/mail/mailWatchSwitch.svelte';
   import { m } from '$lib/paraglide/messages';
   import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
-  import { Log } from '$lib/utils/Log';
 
   const client = $derived(mailTabVisible() ? currentMailClient() : null);
   const shown = $derived(client !== null && client.store.eligibility === 'eligible');
@@ -54,12 +54,8 @@
     }
     busy = true;
     try {
-      if (!(await askMailNotificationPermission())) {
-        Log.i('SETTINGS', 'new-mail notifications not turned on: the device refuses notifications');
-        blocked = true;
-        return;
-      }
-      setMailNotificationsWanted(userId, true);
+      blocked =
+        (await turnOnMailNotifications(userId, askMailNotificationPermission)) === 'blocked';
     } finally {
       busy = false;
     }

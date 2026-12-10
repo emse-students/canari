@@ -71,6 +71,13 @@ export type TabMessageBody =
        * scroll button) agrees with the badge on its list instead of only the badge falling.
        */
       mark?: { at: number; clock: ReadClock };
+      /**
+       * The count-only seed ("Tout marquer comme lu" on Discussions, `localReadSeed`) the clearing tab
+       * saved. Local and never a mark: a receiver adopts it so its zero survives the next arrival (the
+       * count is recomputed from the messages, which ignores a zero it holds without the seed) and so
+       * its own save of the row cannot overwrite the seed.
+       */
+      seed?: number;
     }
   /**
    * ONE read mark the LEADER just moved on a received event: a peer's receipt, this account's read
@@ -239,13 +246,15 @@ export function publishComposedMessage(event: TabMessageBody & { type: 'own_mess
 export function publishConversationRead(
   conversationId: string,
   readAt: number,
-  mark?: { at: number; clock: ReadClock }
+  mark?: { at: number; clock: ReadClock },
+  seed?: number
 ): void {
   post({
     type: 'conversation_read',
     conversationId,
     readAt,
     ...(mark ? { mark } : {}),
+    ...(seed ? { seed } : {}),
   });
 }
 

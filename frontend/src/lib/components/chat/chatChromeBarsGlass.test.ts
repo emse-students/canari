@@ -55,3 +55,26 @@ describe('the polls and pinned bars in the glass chrome', () => {
     expect(markup.match(/class="chat-chrome-panel /g)).toHaveLength(2);
   });
 });
+
+describe('the glass name pill', () => {
+  const header = readFileSync('src/lib/components/chat/ChatHeader.svelte', 'utf8');
+
+  it('hugs its content, centred, and truncates only past the free width (owner, 2026-12-09)', () => {
+    const at = header.indexOf("id: 'chat-title'");
+    const pill = header.slice(at, header.indexOf('</button>', at));
+    expect(pill).toMatch(/flex max-w-full min-w-0 items-center/);
+    expect(pill).not.toMatch(/flex-1|(?<![-w])w-full/);
+    expect(pill).toContain('truncate');
+    expect(header).toContain('flex min-w-0 flex-1 justify-center');
+  });
+});
+
+describe('the phone conversation side inset', () => {
+  it('is ONE token, read by the glass header and by the composer (owner, 2026-12-09)', () => {
+    const header = readFileSync('src/lib/components/chat/ChatHeader.svelte', 'utf8');
+    const composer = readFileSync('src/lib/components/chat/ChatComposer.svelte', 'utf8');
+    expect(css).toMatch(/--chat-side-inset:\s*0\.75rem/);
+    expect(header).toMatch(/chat-header-phone[^"]*px-\(--chat-side-inset\)/);
+    expect(composer).toContain("'px-(--chat-side-inset)'");
+  });
+});

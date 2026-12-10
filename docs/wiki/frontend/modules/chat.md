@@ -135,6 +135,15 @@ stood by one mechanism with no clock and no scroll listener (`utils/chat/scrollA
   bottom stays bottom, a position is spent once, a cancelled or same-path navigation keeps nothing, another conversation or newer messages decline it, a message arriving mid-restore keeps the row). **Owed: one phone reading** (the rig row of the brief -
   open a profile from a sender name half-way up a long conversation, come back - is a reading, not a test).
 
+- **RESTORED 2026-12-09 (owner: *"je veux revenir au style verre que tu viens de retirer sur les
+  conversations mobiles"*, [decisions](../../decisions/2026-12-09/glass-header-of-phone-conversations-is-back.md)): THE PHONE
+  HEADER IS GLASS AGAIN.** #4620 (2026-12-08) had made it an opaque in-flow bar; the glass layer,
+  the native twins (`nativeGlassPiece`) and the `--chat-header-height` reserve are back as described
+  below, with `chatChromeBarsGlass.test.ts` (which also pins the pill). The title pill HUGS its content, never stretched (owner, 2026-12-09), centred in the
+  free width (`min-w-0 max-w-full`), so a name truncates only on a real overflow. The tab bar
+  reserve of #4620 is unchanged. The composer shares the header's side inset (`--chat-side-inset`). **Owed: one phone reading** (glass header over a scrolling thread,
+  light and dark, a long and a short name, on the Mi 9T and the iPhone 12 - the iOS native twin's
+  width for a long name is the point to read).
 - **It floats over the thread.** `ChatArea` puts header, search, polls and pinned into one layer,
   `.chat-chrome-slot`, and publishes its height as `--chat-header-height`, the way the composer
   publishes `--chat-composer-height`. In the apps (`.chat-glass-chrome` on the panel) the layer is
@@ -208,10 +217,10 @@ live `conversations` map that `useMessaging` bumps on an incoming message and ze
 dot lights live and clears with the last read, with no second ledger. The state is spoken by the
 button's label (`sidebar_community_unread_label`), the dot is `aria-hidden`.
 
-**There is no mute filter, on purpose:** a salon's notification level (`all`/`mentions`/`none`) is a
+**The level feeds the dot too:** a salon's notification level (`all`/`mentions`/`none`) is a
 server-held PUSH preference read one channel at a time by the settings panel; the salon rows' badges
-ignore it too, so the dot agrees with what it summarises. Filtering it would need a new bulk read of
-a preference, decided with the user, not guessed. Read-receipt settings do not enter: the count is
+follow it too (a muted or `mentions`-only salon counts less, 2026-12-08), so the dot agrees with what it
+summarises. Read-receipt settings do not enter: the count is
 local and receipts are only what OTHERS see. `Sidebar.communityUnreadDot.svelte.test.ts`.
 
 ### Unread counts of salons: the server counts, this device only merges (2026-10-08)
@@ -326,6 +335,27 @@ question about the communities sidebar and was not measured. **Owed:** one readi
 next pre-release - reader on `/posts` with a salon selected, owner posts: the title count rises, an OS
 notification is raised, no `POST /read` leaves; reader returns: count cleared, one `read` and one
 `read-mark`.
+
+### Mark all as read on the Discussions and Communities lists (owner, 2026-12-09)
+
+A quiet "Tout marquer comme lu" button (the same ghost `Button` as Mail's, top of the list, shown only
+while something is unread) on Discussions and Communautes. **No receipt, ever** (principle 1). Decision: [mark-all-read-is-one-local-action-per-list](../../decisions/2026-12-09/mark-all-read-is-one-local-action-per-list.md).
+Discussions: `markAllDiscussionsRead` (`useConversations`, pure part `utils/chat/discussionsRead.ts`)
+raises each DM/group/self thread's count-only `localReadSeed` over the unread rows it holds (an undated
+row only up to the server time seen), moves no watermark, saves the row; THIS DEVICE ONLY, other
+devices keep their badge until read there. The link and the clear share ONE predicate (a row is
+offered only if the clear would change it; rows the list hides and undated rows ahead of the server
+clock never offer it), the user id is lowercased like the rest of the read state, a failed save of one
+row is logged and the loop goes on (one toast at the end), and the other TABS of this browser drop the
+badge through the count-only form of `publishConversationRead` (no mark; that tab's zero is not
+persisted by the relay, the saved row is, and the event CARRIES the clearing tab's seed (`seed` of `conversation_read`, applied in `tabReadRelay.ts`'s no-mark branch) so the receiving tab neither recounts old + 1 on the next arrival nor saves the row without it; a newer arrival already there is recounted from the seed - and the zero SHOULD NOT be persisted: the zero is a display of a count that is
+derived from the messages and the `localReadSeed`, so a bare persisted zero without the seed is recomputed to the old count on the next load and persists nothing;
+the clearing tab already saved the row WITH the seed, and a second tab writing the same row races it (last writer wins, and could drop the seed or a message that landed meanwhile). One writer, one durable row).
+`saveClearedRows` is the per-row save loop (exported so it is tested). Communautes: `markAllCommunitiesRead`
+(`useChannelWorkspaces`) calls `markCommunityRead` for each community with a badge, so one
+`unread/clear` request per such community (below), private `clearedMarks`, synced to the other devices;
+`Promise.allSettled`, so one refused community never drops the others, and ONE toast however many refuse.
+The Communautes link sits at the top of the list whether or not a community is open.
 
 ### Mark a whole community as read (2026-10-13)
 
@@ -927,7 +957,7 @@ in Rust), whitespace is collapsed first, and it is capped at 60 code points with
 quote is also cut by `cutReplyPreview`. Cosmetic edges (`is_invisible`): Rust strips per character,
 TS per grapheme, so a name's emoji joiners (ZWJ), Arabic/Syriac/Indic joiners (ZWNJ/ZWJ) and a
 subdivision flag's tag characters (U+E0020-U+E007F) survive in the app and not in a banner. The text-GIF preview (a pasted GIF link) keeps `[GIF]`.
-A media envelope holds ONE file (several files are several messages), so there is no `N photos` line.
+A media envelope holds ONE file (several files are several messages), so there is no `N photos` line. Several files of one send are drawn as one stack since 2026-12-09 ([media batch stack](media-batch-stack.md)); a stack member still previews as its own message.
 **A reply quote already stored as `[Média]` stays as persisted:** it is written once, into the reply,
 and is not rebuilt. Tests: `envelope.mediaPreview.test.ts`, and `push_text.rs` / `proto_fields.rs`.
 **Read on both phones (2026-11-22, `1.7.3-alpha.5`; Mi 9T 2026-11-20 in French, iPhone 12 in English):** the list row, the reply strip and the stored quote, and the native banner give the same words (`GIF`, `Video: caption`, `File: name`; a file with a caption drops its name, `Attachment: caption`).
@@ -8393,8 +8423,8 @@ Now `conversationRecency(convo)` (`utils/chat/conversations.ts`) is the time (`m
 Owner, 2026-12-05: _"ca pourrait etre bien aussi d'avoir les salons recents, pas que les discussions"_. Reversible lead decision, charter principle 3 (your attention is not for sale) deciding the muted case. `ConversationsMiniPanel.svelte` (the card with "Tout voir" and "Ouvrir la messagerie") draws ONE list, the same 20 rows as before, ordered by the ONE recency rule (`compareConversationRecency`), conversations and salons together.
 
 - **Which salons** (`utils/chat/recentSalonRows.ts`, pure and tested): a salon row of the conversations map (`channel_<uuid>`, which exists only for a community the account belongs to and a salon it may read), active, with ACTIVITY (`conversationHasActivity`: an empty salon is not news), and NOT muted (`isSalonMuted`, so a busy salon the member silenced never drowns the personal conversations). A community muted as a whole is every one of its salons muted, which is how the client holds it.
-- **Where the time comes from.** A salon's rows are not kept on the device, so before this the client knew a salon's last activity only from a live arrival of the session. `GET /api/channels/unread-counts` now also answers `lastAt: { [channelId]: ms }`, the newest NON-SILENT row's time per countable salon (one index probe per salon on `IDX_channel_messages_channel_created`; a muted salon is absent, like from `counts`). The existing `reconcileSalonUnreadFromServer` applies it (`applySalonLastActivity`) to the salon's `serverLastMessageAt`, raised only: no second request, and the time only is sent - nothing of a row. An older server sends no `lastAt` and the salons listed are the ones this device already holds rows for.
-- **A row** shows the community's avatar (`ConversationTile` `communityAvatar`; the sidebar keeps its `#`), the title `# <salon> · <community>` (`post_conversations_salon_title`), the relative time, the unread badge, and a preview ONLY when a row of the salon is already decrypted in memory (live arrival or a salon opened this session, `previewContentOf`). The salon list itself shows no preview, so nothing is decrypted or fetched for this card; with no row loaded the line reads "Ouvrir pour lire les messages" (`post_conversations_salon_preview_unloaded`) rather than the conversation's "E2E channel established".
+- **Where the time comes from.** Before this the client (without reading the stored copy) knew a salon's last activity only from a live arrival of the session. `GET /api/channels/unread-counts` now also answers `lastAt: { [channelId]: ms }`, the newest NON-SILENT row's time per countable salon (one index probe per salon on `IDX_channel_messages_channel_created`; a muted salon is absent, like from `counts`). The existing `reconcileSalonUnreadFromServer` applies it (`applySalonLastActivity`) to the salon's `serverLastMessageAt`, raised only: no second request, and the time only is sent - nothing of a row. An older server sends no `lastAt` and the salons listed are the ones this device already holds rows for.
+- **A row** shows the community's avatar (`ConversationTile` `communityAvatar`; the sidebar keeps its `#`), the title `# <salon> · <community>` (`post_conversations_salon_title`), the relative time, the unread badge, and a preview line: a row already decrypted in memory (`previewContentOf`) wins, else the copy of the salon's last page this device keeps (F4, read at boot by `storedSalonPreview.ts`, one store read per listed salon once the device key is held, no history request, no salon opened), else NO line (`previewFallback=""`; the old "Open to read the messages" placeholder and its keys are gone). THE RULE (owner, 2026-12-08: _"Un message supprime ne doit jamais rester en apercu"_): a stored row is drawn ONLY while its id is PROVEN to be the salon's current last message. `GET /api/channels/unread-counts` answers `lastId: { [channelId]: messageId }` beside `lastAt` (the id of the newest non-silent row, the id only), `applySalonLastMessageIds` puts it on `Conversation.serverLastMessageId` (in memory, cleared for a salon the answer does not name, never set to an id this session saw removed), and `markChannelMessageDeleted` clears it the moment that row is removed live. The proof is evaluated live where the row is built, never cached with the line, so a newer or deleted last message hides the preview at once; an older server (no `lastId`) proves nothing and shows no line. THE PROOF IS WITHDRAWN on every path that could change the row without the answer: a live delete, a live edit of that row (`withdrawSalonLastMessageProof`, from the delete path, the edit frame handler and the reader's own edit; an edit is kept in a session ledger so an answer counted before it cannot restore the id), and EVERY salon's proof when the live stream drops (`noteLiveStreamTransition(false)` -> `withdrawAllSalonLastMessageProofs`: a delete or edit made during the gap reaches the device by no path; the answer asked when the stream returns, `live stream back`, proves again - no timer). THE TRUST BELONGS TO THE REQUEST, NOT ITS CALLER: the stream state is recorded on the request when it is SENT, so a reconcile that joins a request sent while the stream was down inherits that and proves nothing. THE FIRST CONNECT COUNTS TOO: a proof is trusted only when its answer was asked while the stream was up and no drop happened before it landed (`noteSalonStreamState`, fed by every reading of `isWsConnected` in `ChatBackgroundService`, the first included); a boot answer asked before the stream was up applies its counts and times but proves nothing, and the reconcile the first connect triggers (`live stream back`) is the answer that does. A baseline reading that is ALREADY up (a remount with a connected socket) or a login with the stream up asks that reconcile once too (`liveStreamProofEdge`), or the session would show no stored line at all. THE COST, STATED PLAINLY: because the server names `lastId` only when the newest row of any kind is the visible one, in a lively salon (a reaction or an edit after the last message) the card shows NO stored line until a newer message arrives. The owner rule ("never") wins over the preview. AN EDIT IS A SILENT ROW the server cannot tell from a reaction (opaque frames), so the server names `lastId` only when the newest row of ANY kind is that visible row: a last message followed by a reaction or an edit shows no stored line until a newer message arrives (the cost of "never", chosen over showing a pre-edit text). The relay to FOLLOWER tabs (`unread_counts`) carries counts and times but no ids, so a follower tab shows no stored line until its own reconcile (it receives no live delete or edit to withdraw from, so relaying ids would break the proof). A stored tombstone is never a candidate. The read itself is shared with the salon open (`readStoredSalonPage`).
 - **A tap** opens the salon: the same carried opening as a conversation (`requestConversationOpening`), navigating to `/communities` (`chatDeepLinkRoute`), where `MainChatPage` selects it as a salon.
 - **Offline**: as before for the conversations (the stored baseline). Salon rows need the live map, so a cold offline start shows none until the communities are listed (the community rail is snapshot-hydrated, but its conversation rows are not) - the card never invents one.
 - **A mute is reactive** (`mutedSalons` is a `SvelteSet`, replaced in place): a salon muted here, or named muted by an `unread-counts` answer (another device, or the first answer after a cold start), leaves the card at once. Before the first answer nothing is known to be muted, so a salon held in memory is drawn until then. Follower tabs receive the salons' times with the counts (`unread_counts.lastAt`).
@@ -8532,8 +8562,10 @@ wanted to read:
   the same tick counter as `openedAtTick`, so an answer asked BEFORE it and landing after cannot
   undo it. **Unmuting brings back what arrived while muted**: the server counts against the read
   mark, which muting never moved, so those messages re-enter the badge at the next count - a mute
-  silences, it does not read. **`mentions` still counts**: the
-  row is encrypted, the server cannot tell which rows mention the member. An older server sends no
+  silences, it does not read. **`mentions` counts only what names the member** (2026-12-08): the sender's cleartext
+  `mentionedUserIds` becomes one `channel_unread_mentions` entry per named member, deleted once read (never a list on the message),
+  the server count keeps a row at `mentions` only if the member has an entry (or `@tous`, or it predates the flag), and the live tally and the
+  arrival tone apply the same rule on the device ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)). An older server sends no
   `muted`, and nothing is muted then.
 
 Tests: `channel-unread-counts.spec.ts`, `channel.service.spec.ts`, `salonUnread.test.ts`,
@@ -8848,6 +8880,18 @@ choose, and the label is composed from what each device already holds.
   three, two are named and the rest counted ("Alice, Bob et 3 autres"), so the count is never one.
   The viewer is never named; alone in it, the group reads
   "Groupe".
+- **The avatar is the members' faces** (owner, 2026-12-08): an unnamed group with no image of its own
+  draws TWO member faces overlapping (Messenger-like) instead of the generic icon, in the chat list
+  in the global search rows, the open conversation's header (desktop and the phone pill), its side
+  panel and both share pickers (owner, 2026-12-09; the flag is `resolveConversationListPresentation`'s
+  `unnamedGroup`, carried as `ChatHeader`/`ChatGroupPanel` `unnamedGroup` and `ShareCandidate.unnamedGroup`;
+  two faces, never three, so a face is always a name of the title). ONE implementation: `GroupAvatar` (`unnamed`) draws two `Avatar`s, so
+  each face keeps its initials fallback and the birthday ring (nothing around the faces clips). The two
+  are the FIRST of `otherMembersSorted`, the very list the label spells (`UNNAMED_GROUP_FACES`,
+  `unnamedGroupFaceIds`), so a face is always one of the names in the title. The flag travels as
+  `ConversationListPresentation.unnamedGroup` (tile, mini panel) and `SearchHit.unnamedGroupId` (a
+  message row shows the GROUP's faces, never the sender's: charter principle 1). Until the tree is read
+  the generic icon stands. Named groups and image groups are unchanged.
 - **Everywhere a name shows** reads `resolveConversationListPresentation`, whose last resort is now
   the members' label before "Groupe": the list and its search, the thread header, the conversation
   panel, the share sheet, a call's peers - and an in-app or Android-builder notification
@@ -8857,7 +8901,9 @@ choose, and the label is composed from what each device already holds.
   `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls for EVERY
   push that declares a group (`isGroup`; since sealed names slice B the device's own copy of the
   group's name, `group_names.json`, answers first, then a name the push still carries, then the
-  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device)):
+  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device));
+  the same call first LEARNS a name statement the push's own decrypt read, so a rename made while the app was
+  closed titles its banner, [sealed-names](../../protocols/sealed-names.md#the-native-copy-learns-a-name-while-the-app-is-closed-2026-12-09):
   the Android FCM service (`groupTitle`, through `nativeUnnamedGroupTitle`), and on iOS both the
   extension (`groupTitle`) and the app process (`CanariGroupTitle`, `canari_push.mm`, reading the
   copies in the app's data directory) through `canari_native_unnamed_group_title`;
@@ -8903,6 +8949,14 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 `a_changed_name_without_a_first_name_drops_the_stale_one` (`display_names.rs`). Nothing here runs
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
 [the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
+
+#### A stale member name stored by an older build (2026-12-08)
+
+**Cause of the owner's report: a group of two others titled by one member's full name (Android 1.9.0, web correct).** Until slice C of sealed names (`1.9.0-alpha.7`, #4537) a Welcome wrote `gData?.name ?? senderNorm` on the new group row: the server's name or the INVITER's id. A row keeps the name it has (`upsertConversation`), and the list takes any stored name that is not a raw id as the group's own (`resolveConversationListPresentation`), so a phone that restored such a row drew the inviter as the group's title for good; the web store was younger. The Welcome code is not at fault any more, only the old rows.
+
+**The rule.** A stored name counts only when a frame of the group dated it (`nameAt`). An UNDATED name that is the id, the full name or the first name of someone the tree holds (`isStaleMemberName`, `groupTreeMembers.ts`) is ignored and the title is drawn from the tree by the one label function; it is decided from durable state (no `nameAt`, the tree), never a clock, and said once per group at warn on `[GROUP_LABEL]`. An undated name that is nobody's is kept (a legacy real name). `nameAt` is a REQUIRED field of the resolver's input (`number | null`, `null` = undated), so a caller that forgets it fails `bun run check` - the open-chat header and the side panel once omitted it and dropped a DATED name that the sidebar kept. Only STORED names (`name`, `metaName`) are tested: `fallbackDisplayName` is an already resolved label, never filtered. **A group the user creates is dated at creation** (`createOwnedGroup`: the minted statement's own `sentAt`, at a statement's rank), because the creator's chosen name is deliberate: left undated, a group named after a member would show the tree label on its creator's own device until the statement landed, and for good if the send failed. The MLS statement stays the source of truth for the others, and its server time replaces that date UNCONDITIONALLY when it lands (`ownNameStatementOutcome`: landing is the only event that replaces a pending mint, so a creator's clock running ahead never keeps a future date; a skip that remains elsewhere is logged). Renames and answers outrank the rank-0 mint whatever the clocks (`groupNameSupersedes` compares rank first), so the local date cannot shadow them. The Rust push composer's title for a dead app is NOT covered here.
+
+**The discovery line.** Removed rows awaiting their person's deletion were said once PER ROW per start (six lines for six rows, by design a log is a session); they are now one line naming the count and what to do.
 
 #### A group held as a 1:1 is re-typed from the server's `isGroup` (2026-12-03)
 
@@ -9541,3 +9595,7 @@ Re-encodes of a conversation's staged photos run one at a time (`photoSyncByConv
 RUNS and encodes only the entries whose `hd` marker differs from it, so the last requested state wins whatever order the encodes
 finish in. A pick that finished after the switch moved queues a pass as well. The flag is kept only while photos are staged (set
 only with something staged, deleted when the staging empties, cleared at sign-out).
+
+### The sidebar search also offers members with no conversation (owner, 2026-12-09)
+
+While words are typed in the Discussions field, a "Personnes" section under the conversation rows lists matching members with no direct conversation (never the reader, an existing DM peer or a blocked account); a tap starts the DM through `Sidebar`'s `handleStartDirect`, the "+" panel's own path (`onAddContact`), and a refusal is a toast. The list also lost its top padding on that tab (the band under the field). Mechanism: [universal-search](../universal-search.md#people-with-no-conversation-yet-and-the-gap-under-the-field-owner-2026-12-09).

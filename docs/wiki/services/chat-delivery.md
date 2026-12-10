@@ -2512,8 +2512,7 @@ alone, and listing one in the NSE's switch is a branch that cannot execute.
 the extension, [sounds](../frontend/sounds.md)): the "message" trill on an MLS alert (a `mentions`
 frame stays soundless and the extension sets the "mention" trill once it reads a mention); on an
 internal alert, the trill of the Android channel the same push lands on - a salon message "mention"
-or "message" by the per-recipient `mentioned`, a message reaction "reaction", and posts, comments and
-forms the system default (`canari_social`, `canari_forms`). `frontend/src/lib/mobile/channelPushFields.test.ts` pins both directions across the
+or "message" by the per-recipient `mentioned`, a message reaction "reaction", and comments "comment", forms "confirm", and every other social kind (posts, likes, followers, the agenda, a live, a win) NO sound: the key is omitted, as Android's silent `canari_social` (owner, 2026-12-09). `frontend/src/lib/mobile/channelPushFields.test.ts` pins both directions across the
 seam.
 
 **Client config & build:** the Firebase client config files are gitignored and injected by CI
@@ -3482,8 +3481,8 @@ answers "not an address" and skips the literal check entirely. `unbracketHost` s
 | POST | `/api/calls/initiate` | Verify membership, bind the room ID to the group and its caller (Redis `call:room:<id>`, TTL = 60 s ring window + 4 h), return a room token + room ID + `ringTimeoutMs` for the in-repo `call-service`. The answer window is NOT open yet: `/api/calls/ring` opens it. 403 `USER_BLOCKED` when a block stands between the caller and the other member - no room is bound ([calls](../frontend/modules/calls.md#the-switches-agree-and-a-silent-frame-stays-unread)) |
 | GET | `/api/calls/room-token` | Get room token for recipient: 403 for a room bound to another group, 403 `USER_BLOCKED` for a block set while it rang, 410 for an unknown/expired room or after the ring window ([calls lot 1](../frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)) |
 | GET | `/api/calls/ice-servers` | Get ICE server configuration. STUN only, typed `turn: { status: 'unavailable', code }`, once the month's egress METERED by Cloudflare (GraphQL analytics, account-wide, `TurnUsageMeter`) reaches `CLOUDFLARE_TURN_MONTHLY_BUDGET_GB` (`TURN_BUDGET_REACHED`), or when that meter is unconfigured or unreadable (`TURN_METER_UNAVAILABLE`, error log, failure cached 30 s; every readable day re-asked and stored in `turn:metered:days:<YYYY-MM>` for the days past retention, meter readings single-flight (credentials never shared), 5 s timeouts, an hourly `[TURN-METER]` report while calls are open) - no TURN credential without a budget, and no refused call that needs no relay ([calls](../frontend/modules/calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)) |
-| POST | `/api/calls/presence` | Report device presence in call |
-| GET | `/api/calls/sibling-status` | Check sibling device call status |
+| POST | `/api/calls/presence` | Report device presence in call (`call:user_active:<user>`, a 2 h lease, cleared by the same device) |
+| GET | `/api/calls/sibling-status` | Check sibling device call status: a presence is believed only while the call it names still has its room binding (`call:room:<id>`); otherwise it is stale, answered "not active" and its key deleted. **The binding is itself a lease (ring window + 4 h), and the seats live in call-service memory, so a killed app inside that life still reads as in a call for up to the presence lease** - proving it over needs a heartbeat or a room-occupancy read, [parked](../backlog.d/call-presence-needs-a-liveness-proof.md) |
 | POST | `/api/calls/ring` | Open the room's 60 s answer window (`call:room:<id>:answer_by`, one `SET NX` expiring with the binding; once, from its caller only; 403 otherwise, 410 for an unknown or expired room), then fan out an incoming-call ring to all group members (WP-XP-5) |
 | POST | `/api/calls/ring-end` | Stop the ring everywhere (reason: answered/cancelled/ended) |
 | POST, PUT, GET | `/api/calls/sfu/session`, `/tracks`, `/renegotiate`, `/tracks/close`, `/roster`, `/leave` | The Cloudflare Realtime proxy of a group call whose room says `mode: cloudflare` (`call_relay = cloudflare`): a seat per user claimed with the room token, the sessions/tracks API driven with the app secret this service alone holds, every pull checked against the room's seats; 503/502 `GROUP_CALL_RELAY_UNAVAILABLE`, 409 `GROUP_CALL_ROOM_FULL` ([calls](../frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)) |
@@ -3553,7 +3552,7 @@ reads the server file so the two cannot drift.
 - **Unverified on hardware**: native delivery with a category off is covered by unit tests on what
   reaches FCM, not by a phone.
 
-## A conversation's notification level - the server applies `none`, the device decides `mentions`
+## A conversation's notification level - the server applies `none` and counts at `mentions`, the device decides the banner
 
 Decided 2026-10-14 (user: the salon's three levels for private groups, DMs included). A member sets
 `all` / `mentions` / `none` on ONE private conversation, with the same control a salon uses
@@ -3697,6 +3696,33 @@ neither phone has run it.
 rule, the default and the client half:
 [calls](../frontend/modules/calls.md#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18).
 
+
+**A salon at `mentions` stays quiet for a message naming nobody (2026-12-08).** The owner set a salon
+to Mentions and still got the tone, the community dot and the "1" badge for a message that did not
+mention them. Three causes, one rule: the level decides the SOUND and the COUNT, not only the banner.
+(1) `playArrivalTone` (`useMessaging.svelte.ts`) played the tone before any level was read; it now
+reads the salon or group level and applies `conversationLevelRefusal` first (a failed read plays as
+`all`; it is warned ONCE per failure episode and not re-asked on every frame - `loadChannelLevel` remembers the failure until the next unread-counts answer or a level change). (2) The live tally (`salonArrivalCounts`, `salonUnread.ts`) counted every row; a
+salon at `mentions` now counts only a row whose plaintext names the member. (3) The server count
+(`listUnreadCounts`) could not tell which rows mention the member, so it counted all. The sender's
+cleartext `mentionedUserIds` (already used by the push filter) is NOT kept on the message (principle 1,
+data minimisation: a list on the row would keep "who named whom" for the life of the message). At
+send time, inside the send transaction, each named member who is in the salon's audience (the author
+excluded) gets one row in `channel_unread_mentions(messageId, userId, channelId, createdAt)`
+(migration 203, `ON DELETE CASCADE` on the message and the salon); the message only carries the flag
+`metadata.mentionsTracked`. For the salons at `mentions` (returned as `mentionsOnly`) the count keeps a
+row if the member has an entry for it, or `metadata.mentionsEveryone` is true (a vouched @tous, no ids),
+or the row has no `mentionsTracked` flag. **A row without the flag predates this change and is
+counted** (principle 2, the essential is never lost). An edit carries no mention list (like the push), so it adds no entry. Entries are written for
+the named members **at every level**, not only those at `mentions` now: a member who switches a salon to
+Mentions later must be counted correctly for what already arrived. **An entry lives until read, with no clock**: it is deleted when the member's read mark
+passes it (`advanceChannelReadMark`, `clearWorkspaceUnread`: `sweepReadMentions`, best-effort and
+logged), when the message is deleted or the salon goes (cascade), when the member leaves the community
+or loses the salon (`dropMentionsOfLeaver`, `stripFromChannels`), and at account erasure
+(`ERASURE_STATEMENTS`, by `userId`). The primary key serves the count (one message, one member); the index `(userId, channelId, createdAt)` serves the sweep and the departure delete, and one on `channelId` the cascade of a salon's deletion. A save that narrows a private salon's roster drops the removed members' entries in the same transaction (`updateChannelAccess`). The roster is read inside the send transaction: the salon row first, share-locked (the row an access edit locks first, so the two cannot deadlock and readability is judged on the fresh row), then the named members' rows in id order, share-locked, so neither a departure nor an access edit can slip between the read and the insert. The
+dot and the row badge derive from the count, so they follow with no change. Register row C4. Tests: `channel-unread-counts.spec.ts`, `channel-unread-mentions.integration.spec.ts` (real PostgreSQL, CI), `salonUnread.test.ts`,
+`useMessaging.salonLevelTone.svelte.test.ts`.
+
 ## @tous - a call to every member, and who may make it (decided 2026-11-26)
 
 Asked by the owner on 2026-11-25 (groups AND salons; in a salon admins and moderators only; it counts
@@ -3780,6 +3806,16 @@ and then at its 10th, 100th... send (`utils/log-repeat.ts`), and both cut ids to
 (device, so the `web-`/`ios-` prefix the rig's classifier keys on survives). How many devices cannot
 be pushed is a population question, answered by `tools/cross-client-harness/devices.mjs
 --unpushable`, never by counting this line.
+
+## One live 1:1 per creator and peer (2026-12-09)
+
+**The defect.** Owner's Mi 9T, 1.9.2: a profile's "Message" produced TWO fully built 1:1s with one person. The first start stalled behind a 6.4 s `block-status` and the app's hand-off to the background engines; a second start for the same peer ran its lookup (`getUserGroups`: nothing yet), then both called `createRemoteGroup`. `startNewConversation` was "look, then create" with an `await` between, reachable from five doors (profile, people tap, picker, pending-open landing, a salon's silent DM) and from a follower tab's delegation - nothing serialised them.
+
+**Client.** `startNewConversation` (`groupCreation.ts`) is single-flight per (account, peer): a second start joins the first's promise (a non-silent joiner of a silent first still opens the result), and the entry leaves the map when the promise settles - no timer. The lookup and the creation are one critical section. `groupCreation.singleFlight.test.ts` fails without the map.
+
+**Server.** `POST mls/groups` for a 1:1 (`name` = the caller's own `creator::peer` key) runs under `pg_advisory_xact_lock` keyed by the UNORDERED pair, reads the caller's live 1:1 with that peer (one the caller CREATED and HOLDS A SEAT in), and answers `409 DIRECT_CONVERSATION_EXISTS` with its `groupId` instead of writing (`utils/direct-pair.ts`). The client types it (`DirectConversationExistsError`) and re-runs the server-group lookup ONCE, which finds and opens the group. **Invariant: a group the caller is seated in is a group the client lookup finds** (`GET mls/users/:userId/groups` is seat-based), so a 409 always names a group the client can open. If the re-run's lookup does NOT find the named group, it is an unseated orphan (app killed between `createRemoteGroup` and `registerMember`): the client asks `DELETE mls/groups/:id?only=unseated`, which the server honours ONLY through the creator's unseated shortcut (`isCreatorsUnseatedGroup`) and refuses (403 `NOT_A_MEMBER`) for any group a seat exists in, the peer's included, then creates once more. That refusal is final (logged, no retry, no loop); a 409 after the repair is a refusal too. Counting an unseated row would lock the person out of that peer for good, which is why the predicate is seat-based. Measured on production, 2026-12-09: 228 of 479 live 1:1 groups have an unseated creator, 0 have no member. Price: a creation racing another one inside the window before the first is seated is not caught by the server (the single-flight covers one device). Older clients read the 409 as a plain failure and run neither the open nor the repair: no duplicate is written, but the start does not open the existing group (it stays reachable from the conversation list) until they update. Scope: the caller's own groups only; a peer-created group is not handed back (the caller holds no seat in it), so the cross-creator race stays a client-lookup matter (backlog entry).
+
+**The MLS hand-off.** `holdForHandOff` takes the MLS mutex and closes the catch-up gate, so sends, decrypts and commits park until `releaseHandOff`. `createGroup` was in none of those: it called the native `creer_groupe` directly (`BaseMlsService.createGroup`), so the log shows `Local MLS group created` at 12:40:23 and 12:40:29 inside the hand-off while the Adds (`COMMIT ... admits`) only ran after the resume. A group created after the export is absent from the checkpoint the native engines start from, and the resume reload read the page as diverged (`epoch-regression`, "live state kept"); that this is the sole cause is likely, not proven. `createGroup` now parks behind the take-back like `createDecryptSession`; `BaseMlsService.handOff.test.ts` fails without it. No key handling changed. `createRemoteGroup` parks behind the same take-back, BEFORE the server row is written, so a kill while parked leaves nothing seated without local state; `registerMember` still runs during the hand-off (it touches no MLS state). The pair key is parsed, matched and locked lower-cased, so `Alice::Bob` and `alice::bob` are one pair (`direct-pair.spec.ts`). The expected race outcome is logged at `log`, not `warn`. Known limit: single-flight joins later taps to a start that is hung until reload; a request timeout is out of scope here.
 
 ## Mes notes - the self conversation
 

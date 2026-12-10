@@ -21,7 +21,9 @@ import { MailOutbox, mailFailureWaits } from './mailOutbox.svelte';
 import { endShownMailNotices } from './mailShownNotices';
 import { MailStore } from './mailStore.svelte';
 import { hasRememberedMailPassword, readRememberedMailPassword } from './sealedMailPassword';
+import { onSchoolMailWritten } from '$lib/stores/auth';
 import { ZimbraSoapClient } from './soapClient';
+import { loadMailTlsEngine } from './tlsConnection';
 
 /**
  * THE MAIL CLIENT OF THE SIGNED-IN CANARI ACCOUNT, AND WHETHER ITS TAB IS SHOWN
@@ -129,12 +131,30 @@ export class MailClient {
    */
   async warmUp(): Promise<void> {
     Log.d('MAIL', 'warm up');
+    const started = performance.now();
+    // THE DEVICE COPY DOES NOT WAIT FOR THE NETWORK: it is sealed under the device key, so it is drawn
+    // as soon as the key is held, in parallel with the resume, and the session's answer replaces it.
+    const copyDrawn = this.drawCopyWhileResuming(started);
     try {
-      if (await this.session.resume()) await this.store.ensureFolders();
+      const resumed = await this.session.resume();
+      await copyDrawn;
+      if (resumed) {
+        const ready = performance.now() - started;
+        await this.store.ensureFolders();
+        Log.i(
+          'MAIL',
+          `timing: session ready ${Math.round(ready)} ms, folder tree ${Math.round(performance.now() - started)} ms after the warm-up began (copy drawn: ${this.copyDrawnMs === null ? 'none' : `${this.copyDrawnMs} ms`})`
+        );
+      } else {
+        this.store.dropDeviceCopy();
+      }
       this.lastOpenFailure = null;
     } catch (err) {
+      await copyDrawn;
       const failure = classifyMailFailure(err);
       this.lastOpenFailure = failure.kind;
+      // A copy drawn while resuming stays only when the NETWORK is what failed (shown as offline then).
+      if (!mailFailureWaits(failure.kind)) this.store.dropDeviceCopy();
       this.store.error = failure;
       Log.w(
         'MAIL',
@@ -143,8 +163,35 @@ export class MailClient {
       // The network is what failed, and the password is remembered: the copy kept on this device is
       // shown, and what is done there is owed until the mailbox answers (decision 14).
       if (mailFailureWaits(failure.kind)) {
+        // Set directly: the copy may already be drawn (spinner on) and a second draw may return false.
+        this.store.resuming = false;
         await this.store.showDeviceCopy(await this.rememberedMailbox());
       }
+    }
+  }
+
+  /** Milliseconds from the warm-up's start to the copy being drawn, for the timing line (`null`: none). */
+  private copyDrawnMs: number | null = null;
+
+  /**
+   * Draws the device copy while the session resumes (never throws). Nothing is drawn when the session
+   * is already open, when the device key is not held yet (the key's arrival warms up again,
+   * `resumeOnDeviceKey`), or when no mailbox is remembered.
+   */
+  private async drawCopyWhileResuming(started: number): Promise<void> {
+    try {
+      if (this.session.state.kind === 'ready') return;
+      const mailbox = await this.rememberedMailbox();
+      if (!mailbox) {
+        Log.d('MAIL', 'no device copy drawn before the session: no mailbox readable yet');
+        return;
+      }
+      if (await this.store.showDeviceCopy(mailbox, true)) {
+        this.copyDrawnMs = Math.round(performance.now() - started);
+        Log.i('MAIL', `timing: the device copy was drawn ${this.copyDrawnMs} ms into the warm-up`);
+      }
+    } catch (err) {
+      Log.w('MAIL', 'ERROR: the device copy could not be drawn while resuming', err);
     }
   }
 
@@ -248,6 +295,19 @@ function buildClient(userId: string): MailClient {
   );
   client.retireConnectionOffScreen((reason) => soap.retire(reason));
   client.followReconnect();
+  // THE TLS WASM IS FETCHED WHILE THE ELIGIBILITY IS READ, not after the first request is queued: a
+  // mailbox remembered here WILL open, and the ~0.6 s download used to sit in the path of every reload.
+  if (hasRememberedMailPassword(userId, localStorage)) {
+    Log.d(
+      'MAIL',
+      'a mailbox is remembered: the mail-tls WASM is fetched ahead of its first request'
+    );
+    // Offline is an expected state here (the load already logged its own failure at warn level):
+    // the prefetch only notes that the first call will ask again.
+    loadMailTlsEngine().catch(() =>
+      Log.d('MAIL', 'the mail-tls WASM was not fetched ahead (the first call asks again)')
+    );
+  }
   return client;
 }
 
@@ -297,9 +357,10 @@ export function currentMailClient(): MailClient | null {
 
 /**
  * Whether the Mail tab is shown (D10): the server's switch is on (D12) AND the account's eligibility
- * has been read and is not a refusal (D1) - an eligible address, or no address yet (the sign-in then
- * asks for it, owner 2026-11-29). An address off the school domains hides it.
- * Reactive: a bar that reads it follows both.
+ * has been read and says ELIGIBLE (D1): the account's school address is known on this device. No
+ * address yet (`unknown`, signed in before the claim) hides it too - the feed offers the MiConnect
+ * sign-in that stores it ({@link mailActivationDue}; owner, 2026-12-08, reversing 2026-11-29's "no
+ * address yet shows the tab"). Reactive: a bar that reads it follows both.
  */
 export function mailTabVisible(): boolean {
   if (mailTabMode() !== 'on') return false;
@@ -308,13 +369,38 @@ export function mailTabVisible(): boolean {
     client !== null &&
     client.userId === currentUserId() &&
     client.eligibilityRead &&
-    client.store.eligibility !== 'not_eligible'
+    client.store.eligibility === 'eligible'
+  );
+}
+
+/**
+ * Whether the feed offers "Activer le mail" (owner, 2026-12-08): the switch is on and the account's
+ * eligibility was read as `unknown` - signed in before the claim, so no address and no "never"
+ * stored on this device. `not_eligible` (NO_SCHOOL_MAIL, or an address off the domains) is never
+ * offered anything. Reactive.
+ */
+export function mailActivationDue(): boolean {
+  if (mailTabMode() !== 'on') return false;
+  const client = current;
+  return (
+    client !== null &&
+    client.userId === currentUserId() &&
+    client.eligibilityRead &&
+    client.store.eligibility === 'unknown'
   );
 }
 
 /** The inbox's unread count, the tab's badge (D10); 0 while the tab is hidden. Reactive. */
 export function mailInboxUnread(): number {
   return mailTabVisible() ? (current?.store.inboxUnread ?? 0) : 0;
+}
+
+/**
+ * Whether {@link mailInboxUnread} is the real count: the mailbox's folders are listed with the inbox. False before
+ * that, when a 0 means "not loaded" and not "all read" (the tab's seen baseline waits on it).
+ */
+export function mailInboxKnown(): boolean {
+  return mailTabVisible() && (current?.store.folders.some((f) => f.role === 'inbox') ?? false);
 }
 
 let watching = false;
@@ -342,6 +428,11 @@ export function watchMailTab(): void {
       // writes as it opens is not, or every state change would open it again.
       untrack(() => followMailSwitch(userId, on));
     });
+    // A MiConnect sign-in WROTE THE SCHOOL ADDRESS: the same user id keeps the same client, so its
+    // eligibility, read once, would stay `unknown` (the card kept, the tab hidden) until a restart.
+    // The adoption is the event; the eligibility is read again, no timer. Native deep-link callback
+    // and web alike.
+    onSchoolMailWritten(() => void rereadEligibility());
     // THE KEY'S ARRIVAL IS THE EVENT: a cold start opens the mailbox before the Canari unlock has
     // put the device key in memory, which reads `device_locked`. Its only dependency is whether the
     // key is held, so the remembered mailbox resumes the moment it is - no timer, no retry loop.
@@ -350,6 +441,26 @@ export function watchMailTab(): void {
       untrack(() => resumeOnDeviceKey(keyHeld));
     });
   });
+}
+
+/**
+ * Reads the current client's eligibility again after a MiConnect sign-in stored (or cleared) the
+ * school address, and opens a remembered mailbox when it is now eligible, as {@link openTabOf} does.
+ * Exported for its test.
+ */
+export async function rereadEligibility(): Promise<void> {
+  const client = current;
+  if (!client) return;
+  Log.d('MAIL', 'the school address was written: the eligibility is read again');
+  try {
+    await client.readEligibility();
+    if (current !== client) return;
+    if (client.store.eligibility !== 'not_eligible' && client.session.state.kind === 'signed_out') {
+      await client.warmUp();
+    }
+  } catch (err) {
+    Log.w('MAIL', `ERROR: the eligibility could not be read again (${String(err)})`);
+  }
 }
 
 /**
@@ -416,7 +527,7 @@ function openTabOf(userId: string, build: (userId: string) => MailClient): void 
     Log.d(
       'MAIL',
       eligibility === 'unknown'
-        ? 'the mail tab is shown (no school address on this device: the sign-in asks for it)'
+        ? 'the mail tab stays hidden (no school address on this device: the feed offers the MiConnect sign-in)'
         : 'the mail tab is shown'
     );
     if (client.session.state.kind === 'signed_out') await client.warmUp();

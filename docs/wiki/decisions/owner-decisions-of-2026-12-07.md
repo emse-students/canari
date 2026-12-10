@@ -80,3 +80,24 @@ the owner declares done is not kept open.
 
 15. **Full autonomy to the lead (2026-12-07): no more questions.** A choice is taken on the
     recommended option and written to the wiki.
+
+## Decisions of 2026-12-08 (from phone screenshots of production 1.9.1): the search rows
+
+16. **Discussions tab on a phone: ONE row under the Canari header.** The rounded grey "Rechercher..."
+    field (the conversation filter) with the "+" (new conversation) beside it. No "Discussions" title
+    row, no separate magnifier icon.
+17. **Homogeneity: the same top row, only where useful** - Fil (global search), Discussions (filter),
+    Mail (search mail); Communautes keeps no row. ONE component for the three
+    (`components/search/SearchRow.svelte`), same field style, same height, same spacing, no per-tab copy.
+18. **The global search is a DEDICATED PAGE (`/search`).** The Fil row and the header's magnifier (on
+    `/posts`) open a full-screen page with a back button (Instagram-like) and a clean transition; the
+    inline expansion (yellow-bordered field, header gone, layout jump when the keyboard opens) is
+    removed. The field is focused on open without layout jumps, the existing results and the "Chercher
+    partout" entry points work, `/posts?q=` deep links land on the page, and Back returns to the feed at
+    its scroll position. Charter principle 7, simplicity; see
+    [universal-search](../frontend/universal-search.md#where-it-sits).
+19. **Tab badge: "seen" yellow dot (owner, 2026-12-08).** Users leave items unread on purpose. On
+    Messagerie, Communautes and Mail, once the tab has been visited and nothing new arrived since,
+    the red badge becomes a small yellow dot ("non lus deja vus"); a new item brings the red badge
+    back with the count NEW since the visit; the lists keep their bold and per-conversation counts.
+    Per device, no server state ([the seen dot](../frontend/section-navigation.md#the-seen-dot-2026-12-08)).

@@ -20,6 +20,7 @@
  *   plugin can name.
  * - Web and desktop have no native shade: nothing is listed, nothing fails.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { appRouteForDeepLink, proposalQueueAssociationId } from '$lib/mobile/deepLinkRoutes';
 
@@ -60,7 +61,6 @@ type ListedNotice = { deepLink: string; postedAt: number | null };
 async function listNoticeBanners(): Promise<ListedNotice[]> {
   if (!isMobileTauriRuntime()) return [];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     return await invoke<ListedNotice[]>('list_delivered_notices');
   } catch (e) {
     console.warn(`[noticeShade] listing the notice banners failed - they may stay: ${String(e)}`);
@@ -73,7 +73,6 @@ async function withdrawNoticeBanners(notices: readonly ListedNotice[]): Promise<
   // Never asked empty: there is nothing to take down, and the native side refuses an empty ask.
   if (notices.length === 0) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const done = await invoke<boolean>('remove_delivered_notices', { notices });
     if (!done) {
       console.error('[noticeShade] the native side refused to remove the notice banners');

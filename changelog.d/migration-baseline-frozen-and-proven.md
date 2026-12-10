@@ -1,0 +1,3 @@
+### Fixed - the baseline is frozen at its stable tag, builds on a real Postgres, and is not replayed on the next deploy
+
+The first fresh install failed on a real server (the baseline empties `search_path`, then the ledger insert found no table), a freshly built database replayed the old chain on its next deploy, and the baseline was generated from HEAD, so its equality proof was circular. It is now built from the entities and files at `v1.9.2`, a baseline's own ledger row means "past", an unused baseline is refused in production, and CI runs the real runner against the `postgres:18` service. See [migration-baseline](docs/wiki/infrastructure/migration-baseline.md).

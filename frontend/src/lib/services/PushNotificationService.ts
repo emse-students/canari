@@ -20,10 +20,12 @@ import type { SignOutCause } from '$lib/stores/signOutCause';
 import { invoke } from '@tauri-apps/api/core';
 import { isPermissionGranted, requestPermission } from '@tauri-apps/plugin-notification';
 import { markPermissionPromptShown } from './notificationReport';
+import { endPrompt, mayAutoPrompt, recordDecline } from './promptDeclinePolicy';
 import { detectRuntimeDeviceOs } from '$lib/mls-client/mlsPlatform';
 import { currentUserId } from '$lib/stores/user';
 import { isTauriRuntime } from '$lib/utils/openExternal';
-import { showConfirm } from '$lib/stores/confirm.svelte';
+import { openAppSettings } from '$lib/reels/gallery';
+import { showConfirmAnswer } from '$lib/stores/confirm.svelte';
 import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/i18n';
 import { CALLS_NATIVE_RING_COMPILED, PUSH_WAKE_DECLARED } from '$lib/features';
@@ -593,6 +595,9 @@ export async function startPushService(
     return;
   }
 
+  // Narrowed once for the nested ladder below, which a `const` captures and a `let`-like param would not.
+  const accountId: string = userId;
+
   // THE TOKEN A SIGN-OUT STILL OWES THE DELETION OF IS NEVER REGISTERED FOR THE NEXT SESSION: the
   // deletion completes first, or nothing registers (see `endPushRegistration`).
   if (!(await completeOwedPushTokenDeletion())) {
@@ -782,16 +787,29 @@ export async function startPushService(
     try {
       noteStage('permission', generation);
       let permissionGranted = await isPermissionGranted();
-      if (!permissionGranted) {
-        const askNow = await showConfirm(m.push_permission_rationale(), {
+      if (!permissionGranted && !mayAutoPrompt(accountId, 'push')) {
+        // TWO "LATER" ANSWERS, OR AN "ACTIVER" ALREADY ACTED ON, END THE PROMPT (owner, 2026-12-08):
+        // it used to show at EVERY start, because the decline stored nothing and this ladder runs
+        // once per process. Settings > Notifications stays the way to turn it on.
+        console.info(
+          '[Push] rationale not shown - the person already answered it (decline policy)'
+        );
+      } else if (!permissionGranted) {
+        const answer = await showConfirmAnswer(m.push_permission_rationale(), {
           confirmLabel: m.push_permission_enable_button(),
           cancelLabel: m.push_permission_later_button(),
         });
-        if (askNow) {
+        if (answer === 'confirmed') {
           const permission = await requestPermission();
           markPermissionPromptShown();
+          // Granted or denied, the OS has answered: the prompt is over for this account.
+          endPrompt(accountId, 'push');
           permissionGranted = permission === 'granted';
+        } else if (answer === 'replaced') {
+          // Another dialog overwrote it before it was seen: not an answer, so nothing is counted.
+          console.info('[Push] rationale replaced unseen - not counted as a decline');
         } else {
+          recordDecline(accountId, 'push');
           console.info('[Push] rationale declined - the OS permission dialog was not opened');
         }
       }
@@ -1046,4 +1064,40 @@ function pushPlatform(): PushPlatform | null {
   if (!isTauriRuntime()) return null;
   const deviceOs = detectRuntimeDeviceOs('desktop');
   return deviceOs === 'android' ? 'android' : deviceOs === 'ios' ? 'ios' : null;
+}
+
+/**
+ * Asks the OS for the notification permission on the person's own initiative (Settings >
+ * Notifications), with no rationale card: they pressed the button. Returns whether it is granted.
+ * Ends the auto prompt for good, whatever the answer; when the OS does not grant, opens the app's system settings, the only way left.
+ */
+export async function askPushPermissionFromSettings(): Promise<boolean> {
+  console.info('[Push] permission asked from Settings');
+  try {
+    if (await isPermissionGranted()) return true;
+    const permission = await requestPermission();
+    markPermissionPromptShown();
+    const userId = currentUserId();
+    if (userId) endPrompt(userId, 'push');
+    console.info(`[Push] Settings permission answer: ${permission}`);
+    if (permission === 'granted') return true;
+    // THE OS WILL NOT ASK AGAIN (iOS after one refusal, Android 13+ after two): the only way left is
+    // its settings page for this app, so the button takes the person there.
+    console.info('[Push] permission not granted - opening the system settings');
+    await openAppSettings();
+    return false;
+  } catch (err) {
+    console.warn('[Push] Settings permission request failed', err);
+    return false;
+  }
+}
+
+/** Whether the OS permission is granted now; false when unreadable (logged). */
+export async function pushPermissionGranted(): Promise<boolean> {
+  try {
+    return await isPermissionGranted();
+  } catch (err) {
+    console.warn('[Push] cannot read the notification permission', err);
+    return false;
+  }
 }

@@ -11,8 +11,15 @@ import { createFormHint } from './createFormHint';
 import { createPostHint } from './createPostHint';
 import { feedTabsHint } from './feedTabsHint';
 import { reelsHint } from './reelsHint';
-import { whatsNew190, whatsNew190Mail } from './whatsNew190';
+import { whatsNew1100 } from './whatsNew1100';
 import { welcomeTour } from './welcomeTour';
+
+/**
+ * The base version (`1.10.1`) that deliberately ships NO what's-new, or `null` while one is
+ * declared. A version with no visible novelty shows nothing (owner, 2026-12-09); `guideNews.test.ts`
+ * accepts exactly one of the two for the app's version, so a stale news id is still caught.
+ */
+export const NO_NEWS_FOR: string | null = null;
 
 /**
  * EVERY FIRST-TIME HELP THE APP DECLARES, IN PRIORITY ORDER: when several apply to a route and none
@@ -26,9 +33,8 @@ export const GUIDES: readonly GuideDefinition[] = [
   // before the contextual hints (one help per visit, so those wait for the next).
   profilePhotoPrompt,
   profilePhotoReminder,
-  // The version's news, mail first: see whatsNew190.ts for why it is two ids.
-  whatsNew190Mail,
-  whatsNew190,
+  // The version's news: one id (whatsNew1100.ts).
+  whatsNew1100,
   createPostHint,
   feedTabsHint,
   reelsHint,

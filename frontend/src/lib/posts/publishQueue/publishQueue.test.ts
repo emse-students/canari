@@ -46,6 +46,7 @@ import type { MediaRef } from '$lib/media';
 import type { PostComment } from '$lib/posts/api';
 import { REEL_MEDIA_EXPIRED } from '$lib/reels/reelMediaExpired';
 import { VideoPrepareError } from '$lib/video/prepareVideoForUpload';
+import { announcePublished } from './announcePublished';
 import { PublishScreenHold, publishHoldsTheScreen } from './publishScreenHold';
 
 /** An in-memory stand-in for `PublishQueueStore`, cloning like IndexedDB does. */
@@ -1627,6 +1628,40 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
       ['iv', 'key', 'mediaId', 'mimeType', 'size', 'type'].sort()
     );
     expect(r.results).toEqual([{ comment: { id: 'comment-1' } }]);
+  });
+
+  it('a comment of TEXT ALONE (no media) is replayed under its id and lands through the announcer', async () => {
+    const r = rig();
+    r.store.posts.set('comment-t', {
+      kind: 'comment',
+      id: 'comment-t',
+      queuedAt: 1,
+      postId: 'post-9',
+      payload: { text: 'hello' },
+      media: [],
+      landing: null,
+    });
+    await r.queue.drain();
+    expect(r.calls).toEqual(['comment:comment-t']);
+    const sent = r.sent[0] as { comment: string; payload: Record<string, unknown> };
+    expect(sent.comment).toBe('post-9');
+    expect(sent.payload).toMatchObject({ id: 'comment-t', text: 'hello' });
+    expect(sent.payload.media).toBeUndefined();
+    expect(r.published).toEqual(['comment-t']);
+    const told: unknown[] = [];
+    announcePublished(
+      r.store.posts.get('comment-t') ??
+        ({ kind: 'comment', id: 'comment-t', postId: 'post-9' } as never),
+      r.results[0],
+      {
+        toast: () => {},
+        comment: (postId, change) => told.push([postId, change]),
+        edited: () => {},
+        texts: { post: '', edit: '' },
+        log: () => {},
+      }
+    );
+    expect(told).toEqual([['post-9', { kind: 'upsert', comment: { id: 'comment-t' } }]]);
   });
 
   it('a queued reply to a reply reaches addComment with the comment it answers', async () => {

@@ -72,7 +72,7 @@ import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
  *   carried, so its reading no longer proves the person holds no leaf. Nothing was touched.
  * - `gone`: no seat - answered or expired before.
  */
-export const JOIN_DECLINE_OUTCOMES = [
+const JOIN_DECLINE_OUTCOMES = [
   'withdrawn',
   'already-admitted',
   'not-awaiting',
@@ -173,7 +173,7 @@ export function boundAddLockWait(stated: number | undefined): number | undefined
  * already pathological, which is the point - it is a hang-guard and nothing else decides how big a
  * page may be.
  */
-export const PENDING_PAGE_STALL_MS = 10_000;
+const PENDING_PAGE_STALL_MS = 10_000;
 
 /**
  * The largest number of groups `POST /api/mls/history/batch` will accept in one request.
@@ -400,7 +400,7 @@ export class DeviceRevokedByOwnerError extends Error {
  * one back in - and it is said at `error`, because it costs the user a sign-out
  * (`docs/wiki/legacy-compatibility.md`).
  */
-export async function classifyRevokedDeviceRefusal(
+async function classifyRevokedDeviceRefusal(
   response: Response,
   deviceId: string
 ): Promise<DeviceRevokedError | DeviceRevokedByOwnerError | null> {
@@ -487,7 +487,7 @@ export class AwaitingAdmissionError extends ApiRefusalError {
  * body is read from a CLONE, so a caller that classifies the response further is not starved; a 409
  * with any other body (another conflict) is not this answer.
  */
-export async function awaitingAdmissionFrom(
+async function awaitingAdmissionFrom(
   res: Response,
   groupId: string
 ): Promise<AwaitingAdmissionError | null> {
@@ -870,6 +870,18 @@ export class SelfConversationExistsError extends Error {
   ) {
     super(`A self conversation is already live (${groupId}, ${otherHolders} other holder(s))`);
     this.name = 'SelfConversationExistsError';
+  }
+}
+
+/**
+ * The server refused a 1:1 creation because the caller already created a LIVE one with the same
+ * peer (409 `DIRECT_CONVERSATION_EXISTS`, `chat-delivery-service/src/utils/direct-pair.ts`). Nothing
+ * was written. `groupId` is the live conversation: the caller opens it rather than minting a second.
+ */
+export class DirectConversationExistsError extends Error {
+  constructor(readonly groupId: string) {
+    super(`A direct conversation with this peer is already live (${groupId})`);
+    this.name = 'DirectConversationExistsError';
   }
 }
 
@@ -2572,6 +2584,17 @@ export class MlsDeliveryApi {
       console.error('[MLS] createRemoteGroup: a self 409 without its facts', body?.code);
       throw new Error('Failed to create remote group');
     }
+    // A 1:1 the caller already holds live with this peer: an ANSWER, typed at the throw and never
+    // logged as a failure (a racing second creation's expected outcome).
+    if (res.status === 409 && kind === 'conversation') {
+      const body = (await res.json().catch(() => null)) as {
+        code?: unknown;
+        groupId?: unknown;
+      } | null;
+      if (body?.code === 'DIRECT_CONVERSATION_EXISTS' && typeof body.groupId === 'string') {
+        throw new DirectConversationExistsError(body.groupId);
+      }
+    }
     if (!res.ok) {
       console.error('[MLS] createRemoteGroup failed', res.status);
       throw new Error('Failed to create remote group');
@@ -3032,8 +3055,16 @@ export class MlsDeliveryApi {
    * reported done with nothing deleted. Any non-2xx is `GroupExitRefusedError`, held by the caller;
    * a 2xx that is not the API's JSON is `NotFromApiError`, a transport failure.
    */
-  async deleteGroupOnServer(groupId: string, kind?: 'self'): Promise<void> {
-    const query = kind === 'self' ? '?kind=self' : '';
+  async deleteGroupOnServer(
+    groupId: string,
+    kind?: 'self',
+    onlyIfUnseated?: boolean
+  ): Promise<void> {
+    const params = [
+      kind === 'self' ? 'kind=self' : '',
+      onlyIfUnseated ? 'only=unseated' : '',
+    ].filter(Boolean);
+    const query = params.length > 0 ? `?${params.join('&')}` : '';
     const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}${query}`, {
       method: 'DELETE',
       headers: await this.auth(),

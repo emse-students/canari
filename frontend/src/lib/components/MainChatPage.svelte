@@ -320,11 +320,13 @@
         contactName: c.contactName ?? c.id,
         conversationType: c.conversationType,
         directPeerId: c.directPeerId,
+        nameAt: c.nameAt ?? null,
       },
       session.userId ?? ''
     );
     return {
       displayName: pres.displayName,
+      unnamedGroup: pres.unnamedGroup === true,
       contactName: c.contactName ?? pres.contactId,
       isGroup: (c.conversationType ?? 'group') === 'group',
     };
@@ -630,6 +632,12 @@
       // Absent before the session: the rail's hold menu is not offered over a preview (F1).
       onMarkCommunityRead: session.isLoggedIn
         ? (workspaceId: string) => void channels.markCommunityRead(workspaceId, channelsCtx())
+        : undefined,
+      onMarkAllDiscussionsRead: session.isLoggedIn
+        ? () => void convs.markAllDiscussionsRead(convCtx())
+        : undefined,
+      onMarkAllCommunitiesRead: session.isLoggedIn
+        ? () => void channels.markAllCommunitiesRead(channelsCtx())
         : undefined,
       onReorderChannels: (
         workspaceSlug: string,
@@ -1938,12 +1946,8 @@
           }}
           onDelete={isSelectedChannel
             ? (msgId) =>
-                void channels.deleteChannelMessage(
-                  convs.selectedContact ?? '',
-                  msgId,
-                  channelsCtx()
-                )
-            : (msgId) => void messaging.handleDeleteMessage(msgId, msgCtx())}
+                channels.deleteChannelMessage(convs.selectedContact ?? '', msgId, channelsCtx())
+            : (msgId) => messaging.handleDeleteMessage(msgId, msgCtx())}
           onDeleteReelEverywhere={isSelectedChannel
             ? undefined
             : (msgId) =>
@@ -2034,6 +2038,7 @@
         {:else if sidePanelKind === 'conversation'}
           <ChatGroupPanel
             effectiveDisplayName={activeView?.displayName ?? ''}
+            unnamedGroup={activeView?.unnamedGroup ?? false}
             contactName={activeView?.contactName ?? ''}
             groupId={activeConversation?.id ?? ''}
             inviteName={inviteLinkName(activeConversation)}
