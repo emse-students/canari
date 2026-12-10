@@ -2543,8 +2543,10 @@ the text on send): that design is untouched, this adds the formatting on top of 
   rebuilds the output from an allowlist (p, br, strong, em, del, code, pre, lists, blockquote, headings,
   table, hr, a): the DOM is walked and only those are written, each with its own INLINE style (mail
   clients drop classes and `<style>`; raw colours are allowed there and only there). `a` keeps an
-  `isSafeMailLink` address only; images, scripts and every attribute are dropped; other tags are unwrapped
-  to their text.
+  `isSafeMailLink` address only (a rejected link logs its SCHEME, never the address); an image is replaced by its
+  alt text; scripts and every attribute are dropped; other tags are unwrapped to their text. Newline-only text
+  nodes are dropped only under block parents (`ul`, `table`, `blockquote`...), so a newline between two inline
+  elements stays.
 - **Two halves, decided in ONE place (`composeSent` in `mailCompose.ts`).** text/plain is the typed
   source joined to the quote exactly as before (what Gmail's plain alternative does); the HTML half is
   the rendering. **A mail with no formatting and no typeface stays plain text, `html: null`, quote or
@@ -2554,8 +2556,12 @@ the text on send): that design is untouched, this adds the formatting on top of 
   the inline left bar of `mailSentHtml.ts`, so Gmail, Apple Mail and Outlook draw the same bar); a
   forward's goes under its header with no bar. The quote is rebuilt from its own text, escaped, never
   parsed as markdown, and never the server's HTML.
+- **No "De" row with one identity** ([decision](decisions/2026-12-10/mail-composer-has-no-de-row-with-one-identity.md)).
+  The composer shows the sender only when `senders` holds more than one address, as chips like the
+  recipients; the From header of the sent mail is unchanged.
 - **Bar.** Bold, italic, list, link, quote and code are pure text edits (`mailFormatBar.ts`) applied to the
-  selection; a preview toggle shows the exact sent rendering.
+  selection; a preview toggle shows the exact sent rendering, and a click on a link in it is cancelled (the preview
+  must never navigate the webview away from the unsent mail).
 - **Typeface.** `mailFont.ts`: Default (no `font-family`), Canari (the `--font-body` stack plus Arial;
   most mail clients do not load web fonts, and the composer says so), sans, serif, mono. No font file is
   ever embedded. The stack is ONE `font-family` on the outer wrapper of the HTML half. The choice is

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Log } from '$lib/utils/Log';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import {
   asMailFont,
@@ -49,5 +50,26 @@ describe('the typeface of a sent mail', () => {
     localStorage.setItem(ACCOUNT_KEY.mailComposeFont('u1'), 'comic-sans');
     expect(readMailFont('u1')).toBe('default');
     expect(asMailFont('comic-sans')).toBeNull();
+  });
+
+  it('a tampered value (a style break-out) falls back to the default, and says so', () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    localStorage.setItem(ACCOUNT_KEY.mailComposeFont('u1'), 'x;background:url(//e.example)');
+    const font = readMailFont('u1');
+    expect(font).toBe('default');
+    expect(mailFontStack(font)).toBeNull();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0][1])).not.toContain('e.example');
+    warn.mockRestore();
+  });
+
+  it('every choice survives a write then a read, and only default leaves no key', () => {
+    for (const font of MAIL_FONTS) {
+      writeMailFont('u1', font);
+      expect(readMailFont('u1')).toBe(font);
+      expect(localStorage.getItem(ACCOUNT_KEY.mailComposeFont('u1')) === null).toBe(
+        font === 'default'
+      );
+    }
   });
 });

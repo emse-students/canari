@@ -42,7 +42,8 @@ const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 function render(
   initial: OutgoingMessage,
   device?: { userId: string; mailbox?: string; kind?: string },
-  unreachable = false
+  unreachable = false,
+  extra: Record<string, unknown> = {}
 ) {
   const api = {
     send: vi.fn(async (_message: OutgoingMessage): Promise<SendOutcome> => ({ kind: 'sent' })),
@@ -80,6 +81,7 @@ function render(
           }
         : {}),
       from: 'ada@etu.emse.fr',
+      ...extra,
       title: 'Répondre',
       onClose,
       onSent: vi.fn(),
@@ -442,5 +444,78 @@ describe('MailCompose formatting bar and typeface (owner, 2026-12-08)', () => {
     expect(html.startsWith('<div style="font-family:Georgia')).toBe(true);
     expect(html.split('font-family').length - 1).toBe(1);
     localStorage.clear();
+  });
+
+  const preview = (target: HTMLElement) => {
+    target.querySelector<HTMLButtonElement>('[data-mail-format-bar] [aria-pressed]')!.click();
+    flushSync();
+    return target.querySelector<HTMLElement>('[data-mail-preview]')!;
+  };
+
+  it('a hostile body shows no script, image or handler in the preview, before or after toggling', () => {
+    const { target } = render(emptyMessage());
+    type(
+      target,
+      'hi <script>alert(1)</script><img src=x onerror=alert(2)> [x](javascript:alert(3)) <a href="https://ok.example" onclick="alert(4)">ok</a>'
+    );
+    for (let round = 0; round < 2; round += 1) {
+      const view = preview(target);
+      expect(view.querySelectorAll('script,img,iframe,svg').length).toBe(0);
+      expect(view.innerHTML).not.toMatch(/onerror|onclick|javascript:/i);
+      for (const a of Array.from(view.querySelectorAll('a')))
+        expect(a.getAttributeNames()).toEqual(['href']);
+      expect(view.textContent).toContain('hi');
+      preview(target);
+    }
+  });
+
+  it('a click on a link of the preview is cancelled: the webview never leaves the composer', () => {
+    const { target } = render(emptyMessage());
+    type(target, '[site](https://ok.example)');
+    const view = preview(target);
+    const link = view.querySelector('a')!;
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    const elsewhere = new MouseEvent('click', { bubbles: true, cancelable: true });
+    view.dispatchEvent(elsewhere);
+    expect(elsewhere.defaultPrevented).toBe(false);
+  });
+});
+
+describe('MailCompose De row (owner, 2026-12-10)', () => {
+  it('an account with one sending address has no De row at all', () => {
+    const none = render(emptyMessage());
+    expect(none.target.querySelector('[data-mail-from]')).toBeNull();
+    expect(none.target.textContent).not.toContain('ada@etu.emse.fr');
+    const one = render(emptyMessage(), undefined, false, {
+      senders: [{ address: 'ada@etu.emse.fr', name: 'Ada LOVELACE' }],
+    });
+    expect(one.target.querySelector('[data-mail-from]')).toBeNull();
+  });
+
+  it('two identities bring the row back as chips like the recipients, and a pick is reported', () => {
+    const onFromChange = vi.fn();
+    const { target } = render(emptyMessage(), undefined, false, {
+      senders: [
+        { address: 'ada@etu.emse.fr', name: 'Ada LOVELACE' },
+        { address: 'bde@etu.emse.fr', name: 'BDE' },
+      ],
+      onFromChange,
+    });
+    const row = target.querySelector('[data-mail-from]')!;
+    const chips = Array.from(row.querySelectorAll<HTMLButtonElement>('[data-mail-chip]'));
+    expect(chips.map((c) => c.textContent?.trim())).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Ada LOVELACE'),
+        expect.stringContaining('BDE'),
+      ])
+    );
+    expect(chips[0].getAttribute('aria-pressed')).toBe('true');
+    chips[1].click();
+    flushSync();
+    expect(onFromChange).toHaveBeenCalledWith('bde@etu.emse.fr');
+    expect(chips[1].getAttribute('aria-pressed')).toBe('true');
+    expect(chips[0].getAttribute('aria-pressed')).toBe('false');
   });
 });

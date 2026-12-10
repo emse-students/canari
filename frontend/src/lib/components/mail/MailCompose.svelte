@@ -36,6 +36,9 @@
   } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
+  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import { displayNameOf } from '$lib/mail/mailFormat';
+  import { getInitials } from '$lib/utils/avatar';
   import MailRecipientField from './MailRecipientField.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailApi } from '$lib/mail/mailApi';
@@ -61,7 +64,12 @@
   } from '$lib/mail/mailFont';
   import { applyMailFormat, type MailFormat } from '$lib/mail/mailFormatBar';
   import { renderMailMarkdown } from '$lib/mail/mailMarkdown';
-  import type { MailFont, OutgoingMessage, UploadedAttachment } from '$lib/mail/mailTypes';
+  import type {
+    MailAddress,
+    MailFont,
+    OutgoingMessage,
+    UploadedAttachment,
+  } from '$lib/mail/mailTypes';
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
@@ -96,8 +104,16 @@
     keep?: boolean;
     /** The server holds the message now (sent, owed by the outbox, or saved as a draft). */
     onSettled?: () => void;
-    /** The account's address, shown as "De". */
+    /** The account's address, the From of what is sent. It is NOT shown while it is the only one. */
     from: string;
+    /**
+     * Every identity the account can send as. With none or one (today: always), the composer has no
+     * "De" row at all (owner, 2026-12-10); with more, the row returns as chips drawn like the
+     * recipients, and a pick is reported through `onFromChange`.
+     */
+    senders?: MailAddress[];
+    /** The identity picked in the "De" chips (only reachable with more than one). */
+    onFromChange?: (address: string) => void;
     /** The composer's title ("Nouveau message", "Répondre", "Transférer"). */
     title: string;
     onClose: () => void;
@@ -114,6 +130,8 @@
     kind = 'new',
     keep = false,
     from,
+    senders = [],
+    onFromChange,
     title,
     unreachable = false,
     onClose,
@@ -172,6 +190,31 @@
   /** Showing the typed markdown as it will be sent, instead of the field. */
   let previewing = $state(false);
   const previewHtml = $derived(previewing ? renderMailMarkdown(draft.text) : '');
+
+  /**
+   * The preview draws live anchors of the typed markdown, and a click on one would navigate the
+   * webview away from the composer (and the unsent mail). Nothing in a preview is followed.
+   */
+  function blockPreviewNavigation(event: MouseEvent): void {
+    if (!(event.target as Element | null)?.closest('a')) return;
+    Log.d('MAIL-COMPOSE', 'a click on a link of the preview was not followed');
+    event.preventDefault();
+  }
+
+  /** Attaches {@link blockPreviewNavigation} to the preview (a listener, so no a11y role is faked). */
+  function followNoLink(el: HTMLElement): () => void {
+    el.addEventListener('click', blockPreviewNavigation);
+    return () => el.removeEventListener('click', blockPreviewNavigation);
+  }
+
+  /** The identity the "De" chips show as picked; the account's own address until one is chosen. */
+  // svelte-ignore state_referenced_locally
+  let chosenFrom = $state(from);
+  function chooseFrom(address: string): void {
+    Log.d('MAIL-COMPOSE', 'sending identity picked in the De chips');
+    chosenFrom = address;
+    onFromChange?.(address);
+  }
 
   /** Applies a formatting button to the selection of the body field, then restores the selection. */
   function format(kind: MailFormat): void {
@@ -421,10 +464,35 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="flex min-h-full flex-col">
-      <div class="border-cn-border flex items-center gap-1.5 border-b px-4 py-2.5 text-sm">
-        <span class="text-text-muted w-10 shrink-0 font-semibold">{m.mail_compose_from()}</span>
-        <span class="text-text-main truncate">{from}</span>
-      </div>
+      {#if senders.length > 1}
+        <div
+          class="border-cn-border flex flex-wrap items-center gap-1.5 border-b px-4 py-1.5 text-sm"
+          role="group"
+          aria-label={m.mail_compose_from()}
+          data-mail-from
+        >
+          <span class="text-text-muted w-10 shrink-0 font-semibold">{m.mail_compose_from()}</span>
+          {#each senders as sender (sender.address)}
+            <Button
+              variant="bare"
+              class="text-text-main flex items-center gap-1.5 rounded-full py-0.5 pr-2 pl-0.5 text-sm font-semibold {sender.address ===
+              chosenFrom
+                ? 'bg-cn-surface-alt'
+                : 'opacity-60'}"
+              aria-pressed={sender.address === chosenFrom}
+              data-mail-chip
+              onclick={() => chooseFrom(sender.address)}
+            >
+              <AvatarPlaceholder
+                seed={sender.address}
+                initials={getInitials(displayNameOf(sender))}
+                class="text-2xs h-6 w-6 rounded-full"
+              />
+              <span class="max-w-48 truncate" title={sender.address}>{displayNameOf(sender)}</span>
+            </Button>
+          {/each}
+        </div>
+      {/if}
       <MailRecipientField
         label={m.mail_compose_to()}
         id="mail-to"
@@ -509,6 +577,7 @@
           class="text-text-main min-h-40 w-full shrink-0 px-4 py-3 text-base break-words"
           style:font-family={mailFontStack(draft.font)}
           data-mail-preview
+          {@attach followNoLink}
         >
           <!-- eslint-disable-next-line svelte/no-at-html-tags -- the sent html itself, rebuilt from an allowlist by renderMailMarkdown, never the raw text -->
           {@html previewHtml}

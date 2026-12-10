@@ -46,7 +46,19 @@ const STYLES: Record<string, string> = {
 /** Elements written out as they are, with no inline style of their own. */
 const PLAIN = new Set(['strong', 'em', 'del', 'br', 'thead', 'tbody', 'tr']);
 /** Elements dropped WITH their content (an unwrapped `<script>` would leave its code as text). */
-const DROPPED = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'img', 'head']);
+const DROPPED = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'head']);
+/**
+ * Parents whose whitespace-only text nodes (with a newline) are marked's own layout between
+ * blocks. Anywhere else (a paragraph, an li) such a node is the space between two inline
+ * elements and is content.
+ */
+const BLOCK_PARENTS = new Set(['ul', 'ol', 'table', 'thead', 'tbody', 'tr', 'blockquote', 'body']);
+
+/** The scheme of href for the log (never the address itself), none for a relative one. */
+function schemeOf(href: string): string {
+  return /^[\s\p{Cc}]*([a-z][a-z0-9+.-]*):/iu.exec(href)?.[1].toLowerCase() ?? 'none';
+}
+
 /** Elements with no content, written self-closed. */
 const VOID = new Set(['br', 'hr']);
 
@@ -55,7 +67,9 @@ function emit(node: Node): string {
   if (node.nodeType === 3) {
     const text = node.textContent ?? '';
     // The newlines `marked` puts between blocks are layout of its own, not content.
-    return /^\s*$/.test(text) && text.includes('\n') ? '' : escapeHtml(text);
+    const parent = node.parentNode as Element | null;
+    const layout = !parent || BLOCK_PARENTS.has(parent.tagName.toLowerCase());
+    return layout && /^\s*$/.test(text) && text.includes('\n') ? '' : escapeHtml(text);
   }
   if (node.nodeType !== 1) return '';
   const el = node as Element;
@@ -64,11 +78,19 @@ function emit(node: Node): string {
     Log.d('MAIL-MARKDOWN', `dropped a <${tag}> from the sent html`);
     return '';
   }
+  if (tag === 'img') {
+    // An image is never sent; its alt text is what a reader of the markdown meant to say.
+    Log.d('MAIL-MARKDOWN', 'an image replaced by its alt text in the sent html');
+    return escapeHtml(el.getAttribute('alt') ?? '');
+  }
   const inner = Array.from(el.childNodes).map(emit).join('');
   if (tag === 'a') {
     const href = el.getAttribute('href') ?? '';
     if (!isSafeMailLink(href)) {
-      Log.d('MAIL-MARKDOWN', 'a link with an unsafe address kept as its text');
+      Log.d(
+        'MAIL-MARKDOWN',
+        `a link with an unsafe address (scheme ${schemeOf(href)}) kept as its text`
+      );
       return inner;
     }
     return `<a href="${escapeHtml(href.trim())}">${inner}</a>`;

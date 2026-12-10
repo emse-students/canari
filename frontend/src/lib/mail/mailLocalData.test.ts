@@ -47,4 +47,12 @@ describe('the D8 erasure', () => {
     eraseMailLocalData('u1');
     expect(eraseMailLocalData('u1')).toEqual([]);
   });
+
+  it("the typeface of the signed-out account goes, another account's survives", () => {
+    localStorage.setItem(ACCOUNT_KEY.mailComposeFont('u1'), 'serif');
+    localStorage.setItem(ACCOUNT_KEY.mailComposeFont('u2'), 'mono');
+    expect(eraseMailLocalData('u1')).toContain(ACCOUNT_KEY.mailComposeFont('u1'));
+    expect(localStorage.getItem(ACCOUNT_KEY.mailComposeFont('u1'))).toBeNull();
+    expect(localStorage.getItem(ACCOUNT_KEY.mailComposeFont('u2'))).toBe('mono');
+  });
 });
