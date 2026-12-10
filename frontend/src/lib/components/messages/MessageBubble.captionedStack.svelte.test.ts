@@ -23,7 +23,7 @@ import MessageBubble from './MessageBubble.svelte';
 import { serializeEnvelope, mkMediaEnvelope } from '$lib/envelope';
 import { collapseMediaBatches } from '$lib/utils/chat/mediaBatchGrouping';
 import type { MediaRef } from '$lib/media';
-import type { ChatMessage } from '$lib/stores/chatTypes';
+import type { ChatMessage } from '$lib/types';
 
 const mounted: (() => void)[] = [];
 afterEach(() => {
