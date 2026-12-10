@@ -233,7 +233,7 @@ describe('MailRow is a Discussions row', () => {
     expect(box.className).toContain('px-3');
     expect(li.querySelector('[data-mail-row-avatar] span')!.innerHTML).toBeTruthy();
     const line2 = li.querySelector('[data-mail-row-line2]')!;
-    expect(line2.className).toContain('truncate');
+    expect(line2.className).toContain('text-fade');
     expect(line2.textContent!.replace(/\s+/g, ' ').trim()).toBe('Gala · hello');
     expect(line2.firstElementChild!.className).toContain('text-text-main');
     expect(line2.lastElementChild!.className).toContain('text-text-muted');

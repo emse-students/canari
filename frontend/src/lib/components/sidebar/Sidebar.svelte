@@ -771,7 +771,7 @@
         data-community-header
         class="bg-cn-surface sticky top-0 z-10 flex items-center justify-between border-b border-white/50 px-4 py-3 dark:border-white/10"
       >
-        <h2 class="font-display text-text-main truncate text-lg font-bold">
+        <h2 class="font-display text-text-main text-fade min-w-0 text-lg font-bold">
           <EmojiText text={selectedCommunityWorkspace?.name || m.sidebar_communities_fallback()} />
         </h2>
 
@@ -1016,7 +1016,7 @@
                       <Hash size={16} />
                     {/if}
                   </span>
-                  <span class="flex-1 truncate font-medium {unjoined ? 'opacity-60' : ''}"
+                  <span class="text-fade min-w-0 flex-1 font-medium {unjoined ? 'opacity-60' : ''}"
                     ><EmojiText text={channel.name} /></span
                   >
                   <!-- The admin sees the salon EXISTS and can enter it in one click. Nothing else is

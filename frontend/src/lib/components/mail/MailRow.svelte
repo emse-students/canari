@@ -164,7 +164,7 @@
     >
       <span class="flex items-baseline gap-2">
         <span
-          class="text-text-main min-w-0 flex-1 truncate text-sm {unread
+          class="text-text-main text-fade min-w-0 flex-1 text-sm {unread
             ? 'font-bold'
             : 'font-semibold'}">{senders}</span
         >
@@ -175,7 +175,7 @@
       <!-- LINE 2, AS A DISCUSSIONS ROW'S PREVIEW: the subject (main colour) then " · " and the
            fragment (muted), ONE line with one ellipsis; the count digit stays after the subject. -->
       <span class="flex items-center gap-1.5">
-        <span class="min-w-0 flex-1 truncate text-sm" data-mail-row-line2>
+        <span class="text-fade min-w-0 flex-1 text-sm" data-mail-row-line2>
           <span class="text-text-main {unread ? 'font-bold' : 'font-normal'}">{subject}</span
           >{#if conversation.messageCount > 1}<span class="text-text-muted text-xs font-bold">
               {conversation.messageCount}</span
