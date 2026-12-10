@@ -9599,3 +9599,7 @@ only with something staged, deleted when the staging empties, cleared at sign-ou
 ### The sidebar search also offers members with no conversation (owner, 2026-12-09)
 
 While words are typed in the Discussions field, a "Personnes" section under the conversation rows lists matching members with no direct conversation (never the reader, an existing DM peer or a blocked account); a tap starts the DM through `Sidebar`'s `handleStartDirect`, the "+" panel's own path (`onAddContact`), and a refusal is a toast. The list also lost its top padding on that tab (the band under the field). Mechanism: [universal-search](../universal-search.md#people-with-no-conversation-yet-and-the-gap-under-the-field-owner-2026-12-09).
+
+Review fix, 2026-12-10: a Welcome-admitted group keys on `max(startedAt, admittedAt)`, `admittedAt`
+being persisted once by the Welcome path (`admitted_at`) and never moved by the group sweep, so the
+sweep writing an old `startedAt` cannot sink it ([decision](../../decisions/2026-12-10/a-new-group-sits-at-the-top.md)).

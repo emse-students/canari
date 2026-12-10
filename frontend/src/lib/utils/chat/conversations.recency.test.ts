@@ -147,6 +147,28 @@ describe('a conversation with no activity sorts after every one that has some (o
     expect(ids([old, { ...reloaded, hasRealMessage: false }])).toEqual(['admitted', 'old']);
   });
 
+  it('a group admitted today to an OLD empty group stays on top after the sweep writes startedAt', () => {
+    // The Welcome seeds lastMessageAt and admittedAt; the next connection's sweep then writes the
+    // server's creation time (3 weeks ago) AND a server floor in one write. The key must not sink.
+    const admitted = { ...convo('admitted', [], 7000), admittedAt: 7000 };
+    const swept = { ...admitted, startedAt: 100, serverLastMessageAt: 7000 };
+    const old = convo('old', [msg('1', 1000)]);
+    expect(conversationRecency(swept)).toBe(7000);
+    expect(ids([old, swept])).toEqual(['admitted', 'old']);
+    const reloaded = restoredConversationRow(
+      toConversationMeta('admitted', swept, 'me') as never,
+      'me'
+    ) as unknown as Conversation;
+    expect(reloaded.admittedAt).toBe(7000);
+    expect(ids([old, { ...reloaded, hasRealMessage: false }])).toEqual(['admitted', 'old']);
+  });
+
+  it('a row the server spoke of with no startedAt yet falls back to its seed, not a tier lower', () => {
+    const seeded = { ...convo('seeded', [], 7000), serverLastMessageAt: 7000 };
+    const old = convo('old', [msg('1', 1000)]);
+    expect(ids([old, { ...seeded, hasRealMessage: false }])).toEqual(['seeded', 'old']);
+  });
+
   it('a legacy stub with no server floor keeps its rank (restored as having history)', () => {
     const meta = { id: 'old', name: 'old', lifecycle: 'active', updatedAt: 500 } as never;
     const stub = restoredConversationRow(meta, 'me');

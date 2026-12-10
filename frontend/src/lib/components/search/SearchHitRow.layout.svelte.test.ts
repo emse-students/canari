@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 /**
- * A message hit's excerpt wraps onto several lines: the row must grow with it (never a fixed height,
- * which let the excerpt and the date spill over the next row) and the excerpt is clamped to ONE line (owner, 2026-12-10, like the plain conversation rows)
- * with the date on its own line under it, in the chat list's tile rows as in the compact ones.
+ * A message hit's row must grow with its content (never a fixed height, which let the excerpt and the
+ * date spill over the next row). The excerpt is clamped to ONE line (owner, 2026-12-10, like the
+ * plain conversation rows) with the date on its own line under it, in the chat list's tile rows as
+ * in the compact ones.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';

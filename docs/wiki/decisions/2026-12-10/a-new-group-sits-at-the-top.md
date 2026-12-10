@@ -12,3 +12,15 @@ Also checked, not a defect: the chat list filter matches a group by the name the
 ## System lines are never message hits (owner, 2026-12-10)
 
 The Discussions list search read "Jolan a ajoute un appareil" lines as hits: the index (`indexableText`) drops the `system` sender since #4702, the one source of message hits in the list and the universal search (there is no server message search); the index lives in memory only, so no stored copy needs a migration. The channel in-thread search (`useConversations`) now skips `isSystemRow` too. A hit's excerpt is clamped to one line with the date spaced under it (`SearchHitRow`).
+
+## Review fix: the admission instant is its own durable fact
+
+A first version keyed a Welcome-admitted row on the seed alone. The next connection's group sweep
+(`recordGroupStart`) then wrote `startedAt` (the server's creation time, weeks ago for an old empty
+group) and `serverLastMessageAt` in one write, the key switched to `startedAt` and the row sank.
+Now the Welcome path writes `admittedAt` (SQLite column `admitted_at`, added on every open like
+`has_real_message`; IndexedDB meta field; the server time of the Welcome) ONCE, and the sweep never
+touches it. The key of a message-less row is `max(startedAt, admittedAt)`. A row created here has no
+`admittedAt` and keeps the seed rule; when the server spoke but `startedAt` is not written yet, the
+seed is the fallback instead of dropping the row a tier. The in-channel search loop moved to
+`channelSearchMatches` so its system-line skip has a real test.

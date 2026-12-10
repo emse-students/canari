@@ -70,14 +70,6 @@ describe('indexableText', () => {
     expect(indexableText({ ...notice, senderId: 'SYSTEM' })).toBeNull();
   });
 
-  it('never makes a device-added line a hit, whatever the query', () => {
-    const line = {
-      ...row('g', '9', 'Jolan BOUDIN a ajouté un appareil', 1),
-      senderId: 'system',
-    };
-    expect(indexableText(line)).toBeNull();
-  });
-
   it('keeps what a reader wrote and drops what the app drew', () => {
     expect(indexableText(row('g', '1', text('Le gala'), 1))).toBe('Le gala');
     expect(indexableText({ ...row('g', '1', text('Le gala'), 1), isDeleted: true })).toBeNull();

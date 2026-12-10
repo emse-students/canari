@@ -142,7 +142,8 @@ import {
 } from '$lib/utils/chat/tabCommitDelegation';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalError';
-import { compareMessageOrder, isSystemRow } from '$lib/utils/chat/messageOrder';
+import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
+import { channelSearchMatches } from '$lib/utils/chat/channelSearchMatches';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
 import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
@@ -1565,20 +1566,10 @@ export function useConversations() {
       // Edits first, THEN the match: a search must find the words a message holds now, not the ones
       // it was first sent with.
       const decodedAll = applyChannelEdits(decodedPlain, searchEdits, ctx.log);
-      const matches: { id: string; ts: number }[] = [];
-      for (const message of decodedAll) {
-        // A notice is drawn by the app, never written by anyone: never a match (owner, 2026-12-10).
-        if (isSystemRow(message)) continue;
-        let text = message.content;
-        try {
-          text = getPreviewText(parseEnvelope(message.content));
-        } catch {
-          /* fall back to the raw content */
-        }
-        if (foldForSearch(text).includes(q)) {
-          matches.push({ id: message.id, ts: message.timestamp.getTime() });
-        }
-      }
+      // A notice is never a match: the one rule lives in `channelSearchMatches`.
+      const matches = channelSearchMatches(decodedAll, q, (content) =>
+        getPreviewText(parseEnvelope(content))
+      );
 
       // Merge the full fetched history into the conversation (union by id, keeping optimistic/pending
       // local messages) so a hit older than the loaded page is present and scrollable.
