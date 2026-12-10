@@ -143,8 +143,10 @@ export type MlsHostRefusal =
   | 'not-attached'
   /**
    * The member RAN and its result could not be posted (it does not structured-clone): it may have
-   * advanced the ratchet. Never retried blindly, unlike `failed` (the member threw: it did not
-   * complete) - a caller that retried a commit or an encrypt here would advance the state twice.
+   * advanced the ratchet. Never retried blindly - and neither is `failed`: a member that throws may
+   * still have run a side effect first, exactly as in process (`sendMessage` raises after its count is
+   * durable, a commit can be posted and then fail to merge). A caller that retried a commit or an
+   * encrypt on either would advance the state twice.
    */
   | 'ran-unanswered';
 

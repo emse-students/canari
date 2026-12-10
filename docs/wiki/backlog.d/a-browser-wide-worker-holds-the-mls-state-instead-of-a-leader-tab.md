@@ -170,3 +170,30 @@ state, and the promotion reload disappears with the promotion.
   - a gesture from either tab runs once.
 - The deploy window keeps one writer, read on dev with the web rig.
 - The tab model is gone from every engine that has `SharedWorker`.
+
+### Gates before `SHARED_WORKER_MLS_COMPILED` goes on (deep review of #4678, 2026-12-10)
+
+The switch stays off until EACH item below is closed by the named test; the boot wiring (PR 4) may not
+land without them. Two writers on one group storage is an epoch fork, so items 1 and 2 are P1 at flip time.
+
+1. `mlsHostCore.ts` `retire()` releases both locks while a member (an `addMember`, a commit) may still be
+   running, and nothing drains or destroys the hosted service - the new worker loads the stored state
+   while the old one persists: two writers. Test: "retire during an addMember waits for it, then destroys
+   the service".
+2. `runMlsCall` checks `owner` before the `await` of the service build and runs the member after it
+   without checking again: a `retire()` in that window runs the member with no lock. Count the call as in
+   flight from the phase check (or re-check before `fn.apply`). Test: "a call parked on the build is
+   refused after retire".
+3. `runMlsCall` has no catch-all and `runCall` is fired with `void`: a rejecting `service.run` leaves the
+   call unanswered. Test: "a service.run that rejects answers failed".
+4. `mlsHostConnection.ts` sets `pending` before `postMessage`; a `DataCloneError` leaves a never-sent
+   call logged as "may have run" at worker death. Test: "an unclonable argument is not pending".
+5. `MlsHostCallError.errorName` is a string: re-raise typed classes from an allowlist at the port, in one
+   place, so no caller branches on a name. Test: one per allowlisted class (`instanceof` holds).
+6. Worker stand-ins (`worker.plugins`, `workerStandIns.js`) apply to worker BUILDS only; under `vite dev`
+   the worker loads the real `stores/auth` and `$app/navigation`. Test or dev check before PR 4.
+7. No test runs `WebMlsService` in a worker scope (`localStorage`, `document` still referenced). Test: the
+   service's first `mls` call in a real worker scope.
+8. The hold's worker half (`hold-failed`) is defensive on the web (the hold is mobile-Tauri only); the
+   page guard (`mlsHostPort.ts`) is the real answer - keep it that way in the doc.
+
