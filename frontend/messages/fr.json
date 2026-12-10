@@ -4721,6 +4721,7 @@
   "directory_view_grid": "Grille",
   "directory_letters_label": "Aller à une lettre",
   "directory_letter_jump": "Lettre {letter}",
+  "directory_jump_capped": "Pas de \"{letter}\" parmi les premiers résultats : touche \"Voir plus\" pour continuer.",
   "directory_filter_promo_any": "Promo",
   "directory_filter_formation_any": "Cursus",
   "directory_filter_campus_any": "Campus",

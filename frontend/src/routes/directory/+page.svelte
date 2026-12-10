@@ -20,7 +20,7 @@
    */
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { LayoutGrid, List, Search } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -50,11 +50,14 @@
     type Post,
   } from '$lib/profile/miconnectProfile';
   import {
-    ALPHABET,
+    LETTER_TARGET_PX,
+    MAX_JUMP_PAGES,
     OTHER_LETTER,
+    arrivedInLetterOrder,
     groupByLetter,
     letterStates,
     needsMorePagesFor,
+    visibleLetters,
   } from '$lib/directory/grouping';
   import {
     readDirectoryView,
@@ -104,6 +107,12 @@
   let searched = $state(false);
   let suggestions = $state<DirectoryUserRow[]>([]);
   let seq = 0;
+  /** False once the page is torn down: a letter jump in flight stops there, never scrolling a gone page. */
+  let alive = true;
+  /** A letter jump that stopped at its page cap: its own line under the list, said not silently dropped. */
+  let jumpNote = $state('');
+  /** The window height, which sets how many letters the side bar can give a full tap target. */
+  let viewportHeight = $state(typeof window === 'undefined' ? 900 : window.innerHeight);
 
   const associationOptions = $derived<PickerOption[]>([
     { value: '', label: m.directory_filter_any() },
@@ -134,7 +143,14 @@
   const filterCount = $derived(activeFilterCount(filters));
   const groups = $derived(groupByLetter(results, (u) => u.displayName));
   const hasMore = $derived(total > results.length);
-  const states = $derived(letterStates(groups, hasMore));
+  const ordered = $derived(arrivedInLetterOrder(results, (u) => u.displayName));
+  const states = $derived(letterStates(groups, hasMore, ordered));
+  /** The bar is `100dvh - 8rem` tall (its max-height); each shown letter needs LETTER_TARGET_PX of it. */
+  const bar = $derived(visibleLetters(viewportHeight - 128));
+
+  onDestroy(() => {
+    alive = false;
+  });
 
   onMount(() => {
     void start();
@@ -210,6 +226,7 @@
     const mine = ++seq;
     error = '';
     moreError = '';
+    jumpNote = '';
     if (!hasCriteria(next)) {
       cleared = searched;
       searched = false;
@@ -282,23 +299,41 @@
   const sectionId = (letter: string) => `dir-letter-${letter === OTHER_LETTER ? 'other' : letter}`;
 
   /**
-   * Scrolls to a letter's section, first loading on while the pages are A-Z and have not reached it
-   * (a page that fails or adds nothing ends the loop, said in the log, never retried).
+   * Scrolls to a letter's section, first loading on while the pages are A-Z and have not reached it,
+   * at most {@link MAX_JUMP_PAGES} pages (then it stops and says so: an empty letter must not walk the
+   * whole directory). A page that fails or adds nothing ends the loop, said in the log, never
+   * retried. A new search or leaving the page ends the jump before it scrolls.
    */
   async function jumpTo(letter: string) {
     Log.d('directory', 'letter jump', { letter, loaded: results.length, total });
-    while (needsMorePagesFor(letter, groups, total > results.length)) {
+    const mine = seq;
+    jumpNote = '';
+    let pages = 0;
+    while (needsMorePagesFor(letter, groups, total > results.length, ordered)) {
+      if (pages >= MAX_JUMP_PAGES) {
+        Log.d('directory', 'letter jump stopped: page cap', { letter, pages });
+        jumpNote = m.directory_jump_capped({ letter });
+        break;
+      }
       const before = results.length;
+      pages += 1;
       await loadMore(JUMP_PAGE_SIZE);
+      if (!alive || mine !== seq) {
+        Log.d('directory', 'letter jump stopped: the search changed or the page left', { letter });
+        return;
+      }
       if (results.length === before) {
         Log.d('directory', 'letter jump stopped: no new page', { letter });
         break;
       }
     }
     await tick();
+    if (!alive || mine !== seq) return;
     document.getElementById(sectionId(letter))?.scrollIntoView({ block: 'start' });
   }
 </script>
+
+<svelte:window bind:innerHeight={viewportHeight} />
 
 <PageContainer>
   <PageHeader title={m.directory_heading()} subtitle={m.directory_subtitle()} />
@@ -475,22 +510,33 @@
               aria-label={m.directory_letters_label()}
               data-directory-letters
             >
-              {#each ALPHABET as letter (letter)}
+              {#each bar.letters as letter (letter)}
                 <Button
                   variant="bare"
-                  class="text-text-muted hover:text-text-main text-2xs min-h-0 flex-1 px-1.5 font-semibold disabled:opacity-30"
+                  class="text-text-muted hover:text-text-main text-2xs min-h-0 flex-none flex-col px-1.5 font-semibold disabled:opacity-30"
+                  style="height: {LETTER_TARGET_PX}px"
                   aria-label={m.directory_letter_jump({ letter })}
                   disabled={states[letter] === 'absent'}
                   data-directory-letter={letter}
                   onclick={() => void jumpTo(letter)}
                 >
                   {letter}
+                  {#if bar.step > 1}<span aria-hidden="true" data-directory-letter-dot>·</span>{/if}
                 </Button>
               {/each}
             </nav>
           </div>
         {:else}
           {@render people(results)}
+        {/if}
+        {#if jumpNote}
+          <p
+            class="text-text-muted pt-2 text-center text-xs"
+            role="status"
+            data-directory-jump-note
+          >
+            {jumpNote}
+          </p>
         {/if}
         {#if hasMore}
           <div class="flex justify-center pt-2">

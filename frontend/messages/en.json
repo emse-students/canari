@@ -4693,6 +4693,7 @@
   "directory_view_grid": "Grid",
   "directory_letters_label": "Jump to a letter",
   "directory_letter_jump": "Letter {letter}",
+  "directory_jump_capped": "No \"{letter}\" among the first results: tap \"Show more\" to keep going.",
   "directory_filter_promo_any": "Class",
   "directory_filter_formation_any": "Programme",
   "directory_filter_campus_any": "Campus",

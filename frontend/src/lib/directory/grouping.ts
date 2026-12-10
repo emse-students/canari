@@ -15,12 +15,44 @@ export const ALPHABET: readonly string[] = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''
 export const OTHER_LETTER = '#';
 
 /**
- * The section a name files under: its first letter, upper-cased and stripped of accents ("Émile" is
- * an E), or {@link OTHER_LETTER} for anything else.
+ * The letters PostgreSQL's `unaccent` folds to something other than a plain letter plus a mark
+ * (NFD cannot decompose them): the leading letter each one files under. Mirrors the server's sort
+ * key (`NAME_SORT_KEY` in `apps/core-service/src/users/userSearch.ts`, which calls `unaccent` itself);
+ * the two cannot share one table across the packages, so `grouping.test.ts` lists the cases and the
+ * server's spec pins the expression.
+ */
+const UNACCENT_FIRST_LETTER: Readonly<Record<string, string>> = {
+  Ø: 'O',
+  ø: 'O',
+  Æ: 'A',
+  æ: 'A',
+  Œ: 'O',
+  œ: 'O',
+  Ł: 'L',
+  ł: 'L',
+  ß: 'S',
+  Đ: 'D',
+  đ: 'D',
+  Ð: 'D',
+  ð: 'D',
+  Þ: 'T',
+  þ: 'T',
+  ı: 'I',
+  Ħ: 'H',
+  ħ: 'H',
+};
+
+/**
+ * The section a name files under: its first character after leading white space, folded like the
+ * server (accents stripped, "Ø" an O, "Æ" an A, "ß" an S) and upper-cased, or {@link OTHER_LETTER}
+ * for anything else (a digit, punctuation, no name).
  */
 export function letterOf(name: string | null | undefined): string {
-  const first = (name ?? '').trim().normalize('NFD').replace(/[̀-ͯ]/g, '').charAt(0).toUpperCase();
-  return first >= 'A' && first <= 'Z' && first.length === 1 ? first : OTHER_LETTER;
+  const trimmed = (name ?? '').replace(/^\s+/, '');
+  const raw = trimmed.charAt(0);
+  const folded =
+    UNACCENT_FIRST_LETTER[raw] ?? raw.normalize('NFD').replace(/[̀-ͯ]/g, '').charAt(0).toUpperCase();
+  return folded >= 'A' && folded <= 'Z' && folded.length === 1 ? folded : OTHER_LETTER;
 }
 
 /** One letter section: its letter and the people under it, in the order they were given. */
@@ -56,17 +88,42 @@ export function groupByLetter<T>(
  */
 export type LetterState = 'present' | 'unloaded' | 'absent';
 
-/** The state of every letter A-Z, given the loaded sections and whether more pages remain. */
+/**
+ * Whether the people arrived in A-Z order ({@link OTHER_LETTER} last), as `sort=name` promises. The
+ * "this letter was passed, so nobody files under it" reasoning holds only then: a first page that
+ * jumps ahead (a server that sorts otherwise) must not turn every letter before it `absent`.
+ */
+export function arrivedInLetterOrder<T>(
+  items: readonly T[],
+  nameOf: (item: T) => string | null | undefined
+): boolean {
+  const rank = (l: string) => (l === OTHER_LETTER ? ALPHABET.length : ALPHABET.indexOf(l));
+  let last = -1;
+  for (const item of items) {
+    const r = rank(letterOf(nameOf(item)));
+    if (r < last) return false;
+    last = r;
+  }
+  return true;
+}
+
+/**
+ * The state of every letter A-Z, given the loaded sections, whether more pages remain and whether
+ * the people arrived in letter order (`ordered`, {@link arrivedInLetterOrder}). Out of order, a
+ * missing letter is only ever `unloaded` while pages remain: it is never ruled out by being passed.
+ */
 export function letterStates(
   groups: readonly LetterGroup<unknown>[],
-  hasMore: boolean
+  hasMore: boolean,
+  ordered = true
 ): Record<string, LetterState> {
   const present = new Set(groups.map((g) => g.letter));
   const lastLoaded = ALPHABET.filter((l) => present.has(l)).at(-1) ?? '';
   const states: Record<string, LetterState> = {};
   for (const l of ALPHABET) {
     if (present.has(l)) states[l] = 'present';
-    else states[l] = hasMore && l > lastLoaded ? 'unloaded' : 'absent';
+    else if (!hasMore) states[l] = 'absent';
+    else states[l] = !ordered || l > lastLoaded ? 'unloaded' : 'absent';
   }
   return states;
 }
@@ -78,7 +135,29 @@ export function letterStates(
 export function needsMorePagesFor(
   letter: string,
   groups: readonly LetterGroup<unknown>[],
-  hasMore: boolean
+  hasMore: boolean,
+  ordered = true
 ): boolean {
-  return letterStates(groups, hasMore)[letter] === 'unloaded';
+  return letterStates(groups, hasMore, ordered)[letter] === 'unloaded';
 }
+
+/**
+ * The side bar's tap target, in px: a button shorter than this is hard to hit (a thumb is about
+ * 44 px wide). A bar that cannot give every letter this much shows every STEP-th letter instead.
+ */
+export const LETTER_TARGET_PX = 44;
+
+/**
+ * The letters the side bar shows for `availablePx` of height: all 26 when each can have
+ * {@link LETTER_TARGET_PX}, otherwise every second, third... letter (the smallest step that fits,
+ * as contacts apps do), the skipped ones drawn as a dot under their neighbour. `step` is the gap.
+ */
+export function visibleLetters(availablePx: number): { letters: string[]; step: number } {
+  const slots = Math.max(1, Math.floor(availablePx / LETTER_TARGET_PX));
+  let step = 1;
+  while (Math.ceil(ALPHABET.length / step) > slots && step < ALPHABET.length) step += 1;
+  return { letters: ALPHABET.filter((_, i) => i % step === 0), step };
+}
+
+/** How many pages ONE letter jump may load before it stops and says so (50 people each). */
+export const MAX_JUMP_PAGES = 6;

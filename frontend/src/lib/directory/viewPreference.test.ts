@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { accountLocalStorageKeysIn } from '../utils/accountLocalKeys';
 import { DEFAULT_DIRECTORY_VIEW, readDirectoryView, rememberDirectoryView } from './viewPreference';
 
 beforeEach(() => {
@@ -43,5 +44,15 @@ describe('the remembered directory view', () => {
     });
     expect(readDirectoryView('u1')).toBe('list');
     expect(() => rememberDirectoryView('u1', 'grid')).not.toThrow();
+  });
+});
+
+describe('signing out', () => {
+  it('erases the remembered view of that account and no other', () => {
+    rememberDirectoryView('u1', 'grid');
+    rememberDirectoryView('u2', 'grid');
+    for (const key of accountLocalStorageKeysIn(localStorage, 'u1')) localStorage.removeItem(key);
+    expect(readDirectoryView('u1')).toBe('list');
+    expect(readDirectoryView('u2')).toBe('grid');
   });
 });

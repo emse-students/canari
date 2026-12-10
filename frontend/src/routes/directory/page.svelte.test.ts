@@ -51,6 +51,8 @@ vi.mock('$lib/utils/users/displayName', () => ({
 
 import Page from './+page.svelte';
 import { m } from '$lib/paraglide/messages';
+import { LETTER_TARGET_PX, MAX_JUMP_PAGES } from '$lib/directory/grouping';
+import { campusLabel } from '$lib/profile/miconnectProfile';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { adoptTransitionAnimations } from '../../test/adoptTransitionAnimations';
 
@@ -135,7 +137,14 @@ const letterButton = (l: string) =>
 const viewButton = (v: string) =>
   document.querySelector<HTMLButtonElement>(`[data-directory-view="${v}"]`)!;
 
+/** The window height the side bar sizes itself on (happy-dom has no layout of its own). */
+function setViewportHeight(px: number) {
+  Object.defineProperty(window, 'innerHeight', { value: px, configurable: true, writable: true });
+  window.dispatchEvent(new Event('resize'));
+}
+
 beforeEach(() => {
+  setViewportHeight(2000);
   localStorage.clear();
   openDm.mockClear();
   listDirectory.mockReset().mockResolvedValue([{ id: 'a1', name: 'BDE' }]);
@@ -320,6 +329,67 @@ describe('directory page: A-Z sections', () => {
     );
     expect(sections().map((s) => s.letter)).toEqual(['A', 'B', 'M']);
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops a jump at its page cap and says so, instead of walking the whole directory', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    search.mockResolvedValueOnce({ users: [row('u0', 'Alice')], total: 5000 });
+    await submitQuery('xx');
+    search.mockClear();
+    let n = 0;
+    search.mockImplementation(async () => ({ users: [row(`p${n}`, `Bob${n++}`)], total: 5000 }));
+    letterButton('Z').click();
+    for (let i = 0; i < MAX_JUMP_PAGES + 2; i++) await settle();
+    expect(search).toHaveBeenCalledTimes(MAX_JUMP_PAGES);
+    expect(document.querySelector('[data-directory-jump-note]')?.textContent).toContain('Z');
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('abandons a jump when a filter change replaces the search under it', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    search.mockResolvedValueOnce({ users: [row('u1', 'Alice')], total: 3 });
+    await submitQuery('xx');
+    search.mockClear();
+    let release: (v: unknown) => void = () => {};
+    search.mockImplementationOnce(() => new Promise((r) => (release = r)));
+    letterButton('M').click();
+    await settle();
+    expect(search).toHaveBeenCalledTimes(1);
+    // The new search HAS an M section: only the cancelled jump could scroll to it.
+    search.mockResolvedValueOnce({ users: [row('u9', 'Max')], total: 1 });
+    await choose('campus', campusLabel('gardanne'));
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    release({ users: [row('u3', 'Marie')], total: 3 });
+    await settle();
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(sections().map((s) => s.letter)).toEqual(['M']);
+  });
+
+  it('does not rule out a letter just because the first page arrived out of order', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    search.mockResolvedValueOnce({ users: [row('u1', 'Zoe'), row('u2', 'Alice')], total: 5 });
+    await submitQuery('xx');
+    expect(letterButton('M').disabled).toBe(false);
+    expect(letterButton('B').disabled).toBe(false);
+  });
+
+  it('collapses the side bar to every other letter, each target 44px, on a short screen', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    search.mockResolvedValue({ users: [row('u1', 'Alice'), row('u2', 'Zoe')], total: 2 });
+    await submitQuery('xx');
+    expect(document.querySelectorAll('[data-directory-letter]')).toHaveLength(26);
+    setViewportHeight(128 + 13 * LETTER_TARGET_PX);
+    await settle();
+    const shown = [...document.querySelectorAll<HTMLElement>('[data-directory-letter]')];
+    expect(shown.map((b) => b.getAttribute('data-directory-letter'))).toEqual(
+      'ACEGIKMOQSUWY'.split('')
+    );
+    expect(shown.every((b) => b.style.height === `${LETTER_TARGET_PX}px`)).toBe(true);
+    expect(document.querySelectorAll('[data-directory-letter-dot]')).toHaveLength(13);
   });
 
   it('stops loading when a letter is passed without being found', async () => {

@@ -41,7 +41,7 @@ import {
   DirectoryQueryDto,
   DirectoryUserRow,
 } from './dto/user.dto';
-import { applyFuzzyNameSearch, NAME_NORM_EXPR } from './userSearch';
+import { applyFuzzyNameSearch, NAME_SORT_GROUP, NAME_SORT_KEY } from './userSearch';
 import {
   DEFAULT_PEOPLE_SOURCE,
   PEOPLE_NAME_KEY,
@@ -1070,7 +1070,10 @@ export class UsersService implements OnModuleInit {
     // the directory's letter sections read (orderBy resets whatever the fuzzy search ordered by).
     if (query.sort === 'name') {
       this.logger.debug(`[directory] A-Z order requested (name query: ${hasNameQuery})`);
-      qb.addSelect(NAME_NORM_EXPR, 'name_sort').orderBy('name_sort', 'ASC', 'NULLS LAST');
+      qb.addSelect(NAME_SORT_GROUP, 'name_group')
+        .addSelect(`${NAME_SORT_KEY} COLLATE "C"`, 'name_sort')
+        .orderBy('name_group', 'ASC')
+        .addOrderBy('name_sort', 'ASC', 'NULLS LAST');
     } else if (!hasNameQuery) {
       qb.orderBy('user.displayName', 'ASC', 'NULLS LAST');
     }
