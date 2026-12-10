@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -26,3 +28,10 @@ prove the decision; the reading is what the server still logs.
 
 **What closes it**: no line from an iOS build that carries the fix, and every other line named. A
 line from a fixed iOS build names the caller that still sends it - a new entry, not a closure.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Read-only: on dev, once the alpha carrying `recoverSessionWithoutSavedUser` has served a day, count `x-canari-refresh=absent` in core-service's log over the window; then the same on production 48 h after the stable.
+2. For each remaining line, name its caller from `client=`, `origin=` and `ua=`: an iOS build carrying the fix, an older iOS build (expected), or a platform where a cookie can exist.
+3. PASS: no line from an iOS build that carries the fix and every other line named. A line from a fixed iOS build is a new entry, not a closure.
+4. Cold-start the bench iPhone 12 signed out and read the syslog and dev log for that one launch: expect no refresh request from it.

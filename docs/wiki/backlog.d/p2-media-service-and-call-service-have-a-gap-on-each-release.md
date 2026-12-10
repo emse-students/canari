@@ -26,3 +26,9 @@ reading it on dev, on the first alpha carrying slice 5:
 
 The cleanup that follows once the stable has run on every estate is
 [its own entry](p3-media-service-drops-its-legacy-index-import-and-the-orphan-volumes.md).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Rider of the call hand-off sitting: read it from the SAME dev redeploy (see reading-owed-a-ringing-call-is-handed-to-the-next-replica).
+2. PASS: no `gap - media-service x2 "Host not found"` in the deploy report, the old media-service logs `Draining` then `Drained`, the new one logs `loaded from Postgres`, an upload in flight across the deploy completes with no `[SESSIONS]` or `[LIVE_STORE]` ERROR.
+3. The chat-reel parts across a deploy and `garage-live` healthy with `live/` absent from the main Garage may be dropped to the wiki as unread if not at hand.

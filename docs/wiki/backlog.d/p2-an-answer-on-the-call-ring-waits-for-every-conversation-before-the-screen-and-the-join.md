@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -35,3 +37,10 @@ hang-up on the connecting screen. **Rig note:** a tap on the CallKit banner's ch
 it to the full-screen ring when the phone is awake; the accept is the blue button at the bottom right
 (point 312,730), and two earlier tries of the sitting never answered for that reason (the seat read
 "Appel annulé").
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. iPhone 12 on the latest pre-release: queue a backlog of other conversations' messages (the app in the background, a web seat sending to the phone's account), the seat then calls it; answer on the CallKit ring with the APP IN THE BACKGROUND (not terminated).
+2. Read the exported log for the same timing lines as the dead-app reading: `[CallAccept] timing: call screen shown as full screen`, `[Call] timing: group ... current (epoch-reached) after N ms`, `joined the room`, `E2E proven`. PASS: the screen in about a second, the group current well before `[QUEUE] Drain complete`, no `AHEAD`, `could not be read` or `not joined` line.
+3. Hang-up on the connecting screen before the join: the seat calls, answer, hang up at once. PASS: the screen closes at once, the log reads `hangup notice of ... held until its group is proven current`, then the notice is sent and the seat's call ended.
+4. Rig note: the accept is the blue button at the bottom right of the full-screen ring, the phone awake.

@@ -26,3 +26,10 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 **What closes it**: items 1, 2 and 5 pass on the Mi 9T AND the iPhone 12. A failure names the surface that did not obey (the Android tag, the iOS userInfo `deepLink`, the plugin's `active()`).
 
 **Not built, named**: a banner whose notice is resolved ELSEWHERE (the asker withdraws the request, another device accepts it, a booking is removed) stays on this phone - it needs a content-free dismissal push (`type: notice_gone`, carrying the same deep link) from social-service; a design question, parked here with its reading.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. The Android half already passed (#4450). iOS half: iPhone 12 on the current alpha, app backgrounded, `python -m pymobiledevice3 syslog live` filtered on CanariPush.
+2. From a web seat (second test account) send a follow request to the phone's account; the banner lands in Notification Center.
+3. Open the follow-request inbox in the app. PASS: the banner is gone, syslog shows `notice banner(s) removed`, a message banner kept as control stays, the badge is unchanged.
+4. Withdraw the request afterwards. Take it in the same sitting as the community-notice entry.

@@ -26,3 +26,10 @@ and the caller's re-join: right after the deploy log shows the call-service list
 old replica's `stop requested`. Expected: the callee's `Joined` says `others=0` and it waits; the
 caller is handed off, re-joins, and the new replica logs `p2p paired` with the CALLEE as initiator
 (it arrived first); the call connects.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Web seat W1 and the Mi 9T (or W2) on dev, two test accounts. W1 places a 1:1 call and leaves it ringing.
+2. Re-run dev's deploy (or cut the next alpha) so call-service is replaced, then answer on the Mi 9T.
+3. PASS: the call connects; the retiring replica logs `p2p room(s) that never paired handed to the next replica`, `p2p hand-off`, `disposition=handed-off`, `Drained`; the new one logs `carried over from a replica that left before the room paired` then `p2p paired`; the caller's console shows `signalling WebSocket closed` then `signalling resumed on attempt 1`.
+4. Repeat answering between the take-out and the re-join. Rider for the media-service gap entry: same deploy, no `Host not found` gap lines, `Draining`/`Drained`, boot `loaded from Postgres`, an upload in flight across the deploy completes.

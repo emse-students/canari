@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -46,3 +48,9 @@ reader sees in the feed, a person never lists an association's post, and the chi
 **Read on the Mi 9T, `1.8.4-alpha.6` (2026-11-30, [sitting](../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)): the icon fix PASSES.** With the association picker open, the magnifier and the clear cross stay on the field's centre line, and typing in the association field draws no magnifier over the text. **Still owed:** the same look on the iPhone 12, the dev measurement and the PostgreSQL run.
 
 **2026-12-02: the dev measurement is taken, on production's data (read-only).** Dev holds 155 posts and production 412, so the number is small either way. Production, `BEGIN READ ONLY ... ROLLBACK`, `EXPLAIN ANALYZE` of the filter's own clauses: the association filter uses `IDX_337be192...` (bitmap index scan, 53 rows, execution 1.0 ms) and the person filter uses `IDX_c5a322ad...` (39 rows, 6 ms, most of it the subquery picking the busiest author). **Still owed:** the PostgreSQL integration run of the filter cases.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Run `institution-reach.integration.spec.ts`-style filter cases against a real PostgreSQL 18 (the CI integration job or a local container): PASS authorId and associationId cases pass, a person never lists an association's post.
+2. The dev measurement is taken (2026-12-02, indexes used); nothing more owed there.
+3. Phones already read PASS (Mi 9T, iPhone 12, icons included). If nothing changed in the search code since, delete the entry once step 1 is green.

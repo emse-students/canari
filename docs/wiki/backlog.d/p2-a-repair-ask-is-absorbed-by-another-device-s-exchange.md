@@ -1,6 +1,8 @@
-## P2 - Reading owed - A repair ask is absorbed by another device's exchange, and the walk never reaches the holder (reading of 2026-11-17; built as "the repair walks to the member that holds the messages")
+## P2 - A repair ask is absorbed by another device's exchange, and the walk never reaches the holder (reading of 2026-11-17; built as "the repair walks to the member that holds the messages")
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -26,3 +28,9 @@ predicted - or a transient one that never clears - is found by a query and not b
 episodes (opened, then closed with the count) and for every poison row dropped ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)).
 **Owed: the reading** - once the alpha serves dev, the dev chat-delivery-service log shows
 `[ROW_HEALTH]` lines with a reporter and a platform; a query over a week of production gives the rate.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Dev: with the alpha serving dev, use the Mi 9T and the web seat for a while and read the dev chat-delivery-service log (read-only) for `[ROW_HEALTH]` lines.
+2. PASS: lines are present with a reporter and a platform, the withheld-ack episodes opened then closed with a count, and any dropped poison row named with its `errorName`.
+3. Production, read-only, once the stable carries it: count `[ROW_HEALTH]` episodes over a week by platform and error name (aggregates only). PASS: the rate is readable by a query.

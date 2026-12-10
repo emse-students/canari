@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -30,3 +32,10 @@ once a day (`form_cash_pending`).
   person sees the managers' row instead. Refunding takes the refund row away.
 
 A fail is a push, a second row, or a row surviving its queue.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev with test accounts: a list requests a delegation from an association. PASS: each `MANAGE_PRODUCTS` holder of the receiver gets ONE bell row, its tap opens the delegation section, accepting then refusing (second request) removes it; the second 09:30 sweep tells nothing.
+2. A form with two cash answers waiting: PASS at 09:30 its managers see ONE row; validating both removes it; next morning with no new answer writes nothing.
+3. A paid answer over capacity: PASS the holder of both refund rights sees "remboursez ce paiement" and lands on the purchases, a `MANAGE_FORMS`-only holder sees "voyez avec la tresorerie", ONE push only; refunding removes the row.
+4. A fail is a push, a second row or a row surviving its queue. Read the bell on the Mi 9T; delete the entry on PASS.

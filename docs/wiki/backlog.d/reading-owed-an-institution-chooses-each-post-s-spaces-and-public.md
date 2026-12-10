@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -55,3 +57,10 @@ _Deferred 2026-11-18 under the owner's rule of 2026-11-18 ([owner-decisions-of-2
 **iPhone 12, 2026-11-18 (`1.7.0-alpha.12`, sitting S6, [readings](../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)): the change-and-save NOT read; it needs a hand.** The feed drew the S4 institution post with its chip "Tous - 5 espaces" and its card menu opened, but for `gamma` (a platform admin) the menu lists a pin item per space before "Modifier le post", and neither a WDA swipe inside the menu nor a WDA text tap reached it: WDA's element queries on the feed did not return within 60 s (twice, the daemon restarted once). The step needs a hand on the phone or an account without the pin items, and nothing left here is a regression since `v1.6.12` (the edit form was drawn on `alpha.7`, the save was read on the Mi after #3670), so under the rule for a human-hand step it belongs to `1.7.1`; a reading stays in the earliest version by the plan's rule (`backlog-plan`), so the deferral is the lead's to write. Left as before: the change and save of an institution post's spaces on the iPhone, and the "Entre etudiants" chip in the CanaReels viewer and on a republished card.
 
 **2026-11-22, [I1 sitting](../device-verification.md#the-iphone-12-readings-of-2026-11-22-173-alpha5-the-backup-domains-the-banners-the-reactions-the-replay-bar-the-outage-drill) (`1.7.3-alpha.5`): the iPhone's change-and-save NOT read.** `gamma` is a platform admin (pin items in the card menu) and signing another institution manager in on the iPhone would share its session with the Mi; a non-admin manager account used only by the iPhone is what the step needs.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev, give a bench institution manager account that is NOT a platform admin to the iPhone (a manager added through the institution's members panel on a web seat, removed afterwards), so the card menu has no pin items.
+2. On the iPhone 12 publish a text post for the institution with spaces and a public ticked, open the card menu, 'Modifier le post', change the spaces and save. PASS: the card chip follows the change and the save is accepted.
+3. Read the 'Entre etudiants' chip in the CanaReels viewer and on a republished card (stage an association reel and a republish on a web seat first). PASS: the chip draws in light and dark.
+4. Delete the staged dev posts and the temporary manager role afterwards.

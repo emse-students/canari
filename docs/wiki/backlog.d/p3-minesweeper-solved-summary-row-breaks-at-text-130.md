@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -14,3 +16,10 @@ structure is pinned by `MinesweeperLessonRunner.svelte.test.ts`; a happy-dom tes
 **The reading that deletes this entry**: on the first alpha carrying #4384, at text 130 % and 100 %, on
 the Mi 9T and a 360 px emulation, a solved basics lesson and a solved pattern lesson show the pill,
 title and count with no overlap and no clipped word. The iPhone needs the system Text Size set in Settings.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On the Mi 9T, install the latest alpha carrying #4384 (`adb install -r`, data kept) and set `adb shell settings put system font_scale 1.3`.
+2. Open a solved basics Minesweeper lesson and a solved pattern lesson (a solved summary row). PASS: the lesson-name pill, the title and the count show with no overlap and no clipped word.
+3. Repeat at `font_scale 1.0` and in a 360 px web emulation of dev (Chrome devtools). PASS: the same criterion.
+4. Restore `font_scale` to 1.0 afterwards. The iPhone half needs the system Text Size set in Settings and is read the same way.

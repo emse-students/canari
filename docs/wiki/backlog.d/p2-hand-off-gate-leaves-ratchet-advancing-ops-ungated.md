@@ -1,6 +1,8 @@
 ## P2 - during an MLS hand-off to background engines, ratchet-advancing ops still run: DM creation, the drain, applied/flush checkpoints
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-09: found while fixing the duplicate 1:1 ([chat-delivery](../services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)). Owner decision: the architectural gate ships in 1.10.1 after a deep review; 1.10.0 carries only the five-line `createGroup` park._
 

@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -56,3 +58,10 @@ _Moved 2026-11-18 - owner, 2026-11-18: read after the `1.7.0` stable ([owner-dec
 **iPhone 12, 2026-11-17 (`1.7.0-alpha.7`, dev threshold 3, [readings](../device-verification.md#ninth-sitting-continued-the-alpha7-code-the-institution-form-the-live-bars-trends-rotation-frame-timing)): the crossing push `PASS`.** A fresh post of `beta` with two staged synthetic keys, liked by `delta`: stamped at once, `[TREND] took off: 16 to tell of 16 eligible ... told 16: 1 push group(s)`, and the lock screen of `gamma` read "Suggestion : TWT probe 3 - campus trend staging" / "Une publication qui fait reagir votre espace" (no "Aimee par": `delta` shares no activity). The opt-in "Notifications push de suggestions" is OFF by default and had to be switched on. The post (`6a194dd8`) and its two keys are left on dev for the lead to delete; `gamma` has now spent its last weekly slot (until 2026-11-23). **Left on the iPhone: "Aimee par ...", the second crossing the same day, the fourth counted push, the Recents order.**
 
 **2026-11-17 (`1.7.0-alpha.8`): NOT READ.** Every reading left is on the iPhone's `gamma`, which spent its last weekly slot this morning (until 2026-11-23), so a crossing cannot ring it before then. Unchanged.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Check dev's `[TREND_THRESHOLD]` boot line (3 on dev) and each bench reader's remaining weekly slots (`TREND_WEEKLY_CAP` = 2 per Paris week, reset Monday).
+2. Publish a fresh post from one bench account and cross the threshold with likes from the others (the author is excluded). PASS on the iPhone 12: the push 'Suggestion : ...' once, with 'Aimee par ...' when a followed account that shares activity liked it.
+3. Cross a second post the same day for the same reader. PASS: no push. Take the fourth counted push of a day. PASS: it reaches the bell only.
+4. Read the Recents order on the iPhone. PASS: as the engagement page describes.

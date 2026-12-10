@@ -1,6 +1,8 @@
-## P2 - Reading owed - A new device's restore is paced by one member device adding it group by group
+## P2 - A new device's restore is paced by one member device adding it group by group
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

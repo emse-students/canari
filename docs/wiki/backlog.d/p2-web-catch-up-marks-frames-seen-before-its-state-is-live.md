@@ -28,3 +28,9 @@ rows are written and its session's install succeeded (`MlsDecryptSession.finish(
 verdict), and they are dropped when the install was refused ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)). **Owed: the reading** - on
 the web (dev), reload in the middle of the catch-up of a long conversation, then reload again: every message
 of it is there, and no `frame never read here` line appears.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Dev web, test account A signed in; from a second web seat B post about 300 messages into a DM with A while A's tab is closed.
+2. Open A's tab and, while the catch-up walk runs (console `[CATCHUP]` or `Rows of applied frames`), reload the page right after the first batch; reload a second time once settled.
+3. PASS: every one of the messages is in the conversation after the second reload, no `frame never read here` line, and no `[ROWS_OWED]` stuck at ERROR.

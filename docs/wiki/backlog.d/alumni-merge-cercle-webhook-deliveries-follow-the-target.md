@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -43,3 +45,9 @@ carries `[ERASURE] requested user=<dup> successor=<target>`, and the social-serv
 (social database) answers no row whose payment (the provider's metadata carries the original
 `userId`) was a merged duplicate's; a row from an ordinary erasure is
 [the other entry's](erasure-strands-owed-cercle-top-ups.md). It answered 0 rows on 2026-11-29.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On production, read-only on the social database, run the query of the entry: `SELECT status, count(*) FROM webhook_deliveries WHERE "userId" = '[deleted]' AND status <> 'delivered' GROUP BY status`. PASS: no row whose payment was a merged duplicate's (0 rows, as on 2026-11-29).
+2. On dev, if an Alumni merge can be staged with test accounts only (a duplicate with an owed top-up delivery and a target), complete it and read the core-service log for `[ERASURE] requested user=<dup> successor=<target>` and the social-service log for `[INTERNAL_DELETE] ... owed Cercle top-ups follow <target>` with `webhook_deliveries_moved` in `rows=`.
+3. If no merge can be staged on dev with test accounts, record that and keep the production count as the reading; do not stage anything on production.

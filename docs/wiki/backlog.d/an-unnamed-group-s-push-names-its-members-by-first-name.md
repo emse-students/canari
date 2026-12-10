@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -58,3 +60,10 @@ never "Group" or "Group conversation". **Still owed:** the member removed while 
 next push titled with the one left), the RENAMED group's push on both phones (not retaken: the rename
 through the web seat's panel needs a typed input event, a rig step still to write), and the Mi 9T on
 `alpha.3` (read on `alpha.1`, unchanged code).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Mi 9T (alpha with the code), unnamed group of three on dev: end the app with `am crash` (never `am kill`/`force-stop`), remove one member from the web seat, send a text from the rig seat. PASS: logcat shows `[GROUP_LABEL] ... titled by its members' first names` and the banner title names the one member left.
+2. Same on the iPhone 12: `terminate` the app, remove a member from the web seat, send a text. PASS: the banner thread line is the remaining member's first name, never "Group".
+3. Renamed group on both phones: rename it with a REAL typed input event on the web seat (type into the field, then Valider), kill the app, send a text. PASS: the banner uses the stored name.
+4. Write the sitting into device-verification and delete the entry.

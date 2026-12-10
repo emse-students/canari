@@ -1,5 +1,7 @@
 ## P3 - a replay's card length is short by about 6 s and a saved replay is indexed at about 2 s by the Gallery
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 

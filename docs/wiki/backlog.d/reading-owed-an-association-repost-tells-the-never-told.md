@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -16,3 +18,9 @@ the pre-release on dev, after migration 196 has run there: with two test account
 associations (never told the original) and one already told, announce a post, repost it as the second
 association and read that the first gets ONE "a relayé une publication" bell row and push, the second
 none, and that a second repost by a third association adds none.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Confirm migration 196 ran on dev (read-only `schema_migrations`). Two dev test accounts: X in both associations (never told the original), Y already told.
+2. Announce a post as the first association; repost it as the second. PASS: X gets ONE "a relaye une publication" bell row and push (read on the Mi 9T), Y none.
+3. A third association reposts: PASS no new row for X or Y.

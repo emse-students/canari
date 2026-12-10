@@ -260,7 +260,7 @@ Messenger. Android rides both directions since 2026-11-14 (section 6), with the 
 **What the iPhone said** (`1.8.0-alpha.6`, iPhone 12): twice the page read `keyboard open 602px` with a
 `clientHeight` of 195 and stayed blank, the native "+" stranded mid-screen, until the keyboard hid; and a
 streamed rise showed ~300 ms of the "+" mid-screen over an unpainted page
-([the entry](../backlog.d/p2-the-iphone-page-reads-a-doubled-keyboard-inset-and-stops-painting.md)).
+(the entry).
 
 **Why.** WKWebView observes `UIKeyboardWillShow`, `WillHide`, `WillChangeFrame` and `DidChangeFrame`
 itself, and on each insets and scrolls its own scroll view by the keyboard's overlap of its frame at that

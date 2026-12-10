@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -92,3 +94,10 @@ on `1.8.0-alpha.6`. Owed: gallery, biometric, CallKit (above).
 sheet as expected. **Still owed:** gallery, biometric, CallKit.
 
 **2026-11-30, `1.8.4-alpha.6` (build 100800406), iPhone 12: the Xcode 27 build ran a whole day of readings with no regression** (the glass tab bar drawn with its unread dots, camera capture, the native keyboard, a notification tap from the lock screen into the app, the sign-in sheet and its consent alert). **Still owed, unchanged:** gallery (no "Save to Photos" action was seen in a chat photo's viewer, only the download glyph), biometric (Face ID: a human face), CallKit (a ring and an answer with a call partner).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Gallery: on the iPhone 12 from TestFlight, open a received photo in the viewer and look for every save surface (share sheet, long press, Download). PASS: either a surface that saves to Photos works, or none exists, which closes the item with that finding.
+2. CallKit: a ring and an answer on the iPhone 12 with a test account calling from a rig web seat with media. PASS: the CallKit UI rings and the call connects.
+3. Biometric (Face ID) needs a human face at the phone and cannot be driven from the bench; the lead records the part as not drivable and decides.
+4. Check the latest App Store job log (gh run): PASS no `ITMS-90725` line.

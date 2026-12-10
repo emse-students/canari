@@ -1,6 +1,8 @@
 ## P2 - a comment's edit or delete tapped offline is refused; it must be an owed write on the comment's client id (2026-12-08)
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

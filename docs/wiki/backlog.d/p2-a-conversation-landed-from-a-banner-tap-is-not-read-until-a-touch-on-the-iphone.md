@@ -29,3 +29,10 @@ web seat (two banners), tap the second banner and touch nothing: within seconds 
 row of that DM, and the sender's seat reads the message as read. Then home, a third DM, tap its
 banner, touch nothing: the same. Charter: principle 2 (the essential is never lost) - a read that
 waits for a touch leaves banners and an unread count for what was seen.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. iPhone 12 on the current TestFlight build, app killed, `pymobiledevice3 syslog live` running.
+2. From a web seat send two DMs (two banners), tap the second banner from Notification Center and touch nothing else.
+3. PASS within seconds: syslog `cancelConversationNotification ... removed=1`, the other banner row gone, the sender's seat shows the message read.
+4. Home, a third DM, tap its banner, touch nothing: same.

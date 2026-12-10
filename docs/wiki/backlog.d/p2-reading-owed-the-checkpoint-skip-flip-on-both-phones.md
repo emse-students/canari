@@ -1,0 +1,17 @@
+## P2 - Reading owed - the checkpoint-skip switch: both phones read on dev, then the production flip
+
+target: 1.10.1
+
+_2026-12-10: new entry (lead, owner: a takeable reading is done, never deleted). The switch is `on` on dev and `off` on production._
+
+The server switch `platform_config.checkpoint_skip_mode` (K = 100 unsaved receive generations,
+[decision](../open-questions.md#decided-2026-11-07-lead-owners-delegation-build-with-k100-behind-checkpoint_skip_mode-off-flip-after-the-dev-readings-below),
+sitting [CKS](../device-verification.md)) stays `off` in production until the two cases the Mi 9T
+measurement did not cover pass on BOTH phones. The lead takes them on the bench; the flip is the lead's.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Precondition, asserted line by line: dev serves a build whose `GET /api/version` answers `checkpointSkip` with `"mode":"on"`; the Mi 9T and the iPhone 12 run a pre-release carrying the switch and their in-app log shows `[MLS] Checkpoint skip ON` after a relaunch (without that line the run is a control, not a reading).
+2. Kill during a drain over K = 100: from the harness web seat send about 120 NUMBERED messages (`live-1` ...) into a DM with the phone's bench account while the app is open; force-stop the app (`adb shell am force-stop` on the Mi 9T, kill on the iPhone) in the middle, relaunch. PASS: the conversation holds every number once, in order, no gap and no duplicate, no `[MLS]` decrypt ERROR; a further message sent from the phone is read by the peer.
+3. Phone away for hours: leave each phone locked with the app backgrounded for several hours while the peer sends numbered messages, then open it. PASS: same as step 2 (every number once, the peer reads the phone's next send), and no session or restore failure.
+4. Both phones, both cases. Any gap, duplicate or decrypt ERROR keeps the switch off and reopens the entry as a P1. On PASS the lead flips production at `/admin/platform` and deletes the section of open-questions and the CKS sitting.

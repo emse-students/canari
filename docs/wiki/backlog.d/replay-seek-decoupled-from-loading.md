@@ -1,6 +1,8 @@
 ## P2 - Reading owed - A replay's bar dragged twice while it loads throws the playhead back to the first target: reading owed
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -44,3 +46,10 @@ while it played: 63.6 s to 18.1 s (45 s back) and 41 s to 11.5 s (30 s back); ea
 followed the playhead. The iPhone and desktop halves of this entry (and #3963's iOS drag) stay owed, so the entry stays.
 
 **2026-11-22, desktop reading on `1.7.3-alpha.6` (dev, Chrome, a 2:33 replay in the CanaReels viewer): the backward drag PASSES (#3963).** From 67.5 s a pointer drag on "Position dans la video" to 37.5 s (30 s back) landed at 37.4 s and kept playing; from 60.1 s back to 35.1 s (25 s) landed at 35.2 s. The console shows `[VideoPlayer] seek to 57.4 s is before the buffered window - refetched` then `[LIVE_REPLAY] ... seek to 57390 ms -> segment 28` down the drag: the un-clamped path. Taken at 60-67 s into playback, with the buffer window already moving. The iPhone reading is still owed.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. iPhone 12 on the latest pre-release, dev: open a replay of at least a few minutes in the CanaReels viewer; read the slider "Position in the video" from the accessibility tree.
+2. Backward drag: play 30 s or more in, then drag back 20 s or more. PASS: the playhead lands on the target (not the buffered window's start) and playback goes on; repeat three times.
+3. Quick pair: drag forward, then back before the picture arrives, with the WDA gesture. PASS: the playhead stays at the last place dragged to.
+4. If the WDA gesture still does not move the bar, record that and decide with a desktop pointer reading (already PASS) whether the iPhone half is a WDA limit.

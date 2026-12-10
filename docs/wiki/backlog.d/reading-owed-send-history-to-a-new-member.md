@@ -28,3 +28,10 @@ _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 6. **The phone.** The same grant with the phone as the newcomer's second device: it receives the history too, its own ask answered.
 
 **2026-11-28, `1.8.3-alpha.2`, web (dev floor `1.8.3-alpha.1`):** steps 1 to 3 PASS (the default holds, the button shows for the adder only, the grant arrives with its notice). Owed: step 4 (a date), step 5 (a Remove still holds) and step 6 (the phone as the newcomer).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Check dev `/api/version` `minClientVersion` is at or above 1.8.3-alpha.1. Two web contexts on dev: W1 owner, W2 peer; a group with W1 and a third member; W1 sends five messages then adds the peer.
+2. W1 grants "7 derniers jours" (or a date after some of them): W2 receives only the messages after that date.
+3. W1 removes the peer, sends two messages, re-adds the peer and grants "Tout l'historique": the two messages sent while the peer was out never reach W2.
+4. Mi 9T signed in as the peer's second device receives the granted history. PASS: logs carry `[HISTORY_GRANT] ... asking`, `answering from`, `a granted answer: our arrival span lifted`, never `REFUSED`.

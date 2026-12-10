@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -56,3 +58,10 @@ against the Lydia sandbox; the cash notice in the bell), plus: Lydia's `request/
 order_ref (`form:<submission>:<8 hex>`) answers a created request's state and, for an unknown one,
 the same `not-found` error code the boutique reads (a request issued on dev, its answer read by
 order_ref through `payments/request-state`; and one never issued).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev with the Lydia sandbox card: answer a paid form, cancel the payment at Lydia, press "Reprendre le paiement", pay with the test card. PASS: the responses table shows `Annule` then `En attente` then `Paye` on ONE row, never two payable requests.
+2. Cash notice: on a dev cash answer set `cashReminderDueAt` in the past (read-only prod untouched), let the sweep run. PASS: ONE `form_cash_expiring` bell row on the Mi 9T, none the next sweep.
+3. Request state by order ref: through `payments/request-state`, a request issued on dev answers its state, a never-issued `form:<submission>:<8 hex>` answers the same `not-found` code the boutique reads.
+4. Delete the entry once all three read PASS.

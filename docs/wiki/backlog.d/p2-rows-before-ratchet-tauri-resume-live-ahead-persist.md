@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -26,3 +28,10 @@ in the same write), taken once the hand-off is released
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
 **Owed: the reading** - on the Mi 9T, receive a burst, background the app, resume: a
 `Resume reload SKIPPED` line is followed by a checkpoint that lands, with no `checkpoint not written`.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Mi 9T on the latest pre-release, dev test account: a web seat sends a burst of messages to it.
+2. Background the app and resume it so that the resume reload is skipped (`Resume reload SKIPPED`, the live manager ahead of `mls.bin`).
+3. Read the exported log after the resume.
+4. PASS: a `Resume reload SKIPPED` line is followed by a checkpoint that lands, with no `checkpoint not written` line, and every message of the burst is still there after a cold start.

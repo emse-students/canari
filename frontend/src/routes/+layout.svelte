@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { internalPath } from '$lib/utils/internalPath';
+  import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
   import { forgetAvatarOutage } from '$lib/utils/userAvatarCache';
   import { resolve } from '$app/paths';
   import '../app.css';
@@ -131,6 +131,7 @@
   import { m } from '$lib/paraglide/messages';
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
   import { Log } from '$lib/utils/Log';
+  import { TAB_FADE_CLASS, shouldFadeTabEntry } from '$lib/navigation/tabFade';
 
   let { children } = $props();
 
@@ -496,6 +497,8 @@
    * `$state`: nothing renders from it, it is read once by the hook it was written for and cleared
    * there, and a reactive read would tie the hook to a render it does not run inside.
    */
+  /** Set by `onNavigate`: the navigation now settling is a swipe, which slides instead of fading. */
+  let navWasSwipe = false;
   let swipeNavSlide: { direction: SwipeNavDirection; href: string } | null = null;
 
   /**
@@ -753,6 +756,7 @@
     if (navigation.shallow && navigation.type === 'goto') return;
     const slide = swipeNavSlide;
     swipeNavSlide = null;
+    navWasSwipe = slide !== null;
     // The new page opens at its top BEFORE it mounts, so a scroll the page does itself on mount wins
     // by construction. In a swipe the view transition has captured the old page before its update
     // callback below runs, so the old snapshot never shows the jump.
@@ -855,6 +859,24 @@
    * `swipeEnterClass` was written - which `onNavigate` does BEFORE the route changes, so the class
    * landed on the page being left and had to be re-added when the path caught up.
    */
+  /** The one tab fade (`tabFade.ts`): restarted on every arrival at another tab. */
+  function playTabFade(nav: { from: { url: URL } | null; to: { url: URL } | null }) {
+    const wrap = pageScrollWrap;
+    if (!wrap) return;
+    wrap.classList.remove(TAB_FADE_CLASS);
+    const swiped = navWasSwipe;
+    navWasSwipe = false;
+    const play = shouldFadeTabEntry({
+      fromPath: nav.from ? appPathFromPathname(nav.from.url.pathname) : null,
+      toPath: nav.to ? appPathFromPathname(nav.to.url.pathname) : '',
+      swiped,
+    });
+    Log.d('TabFade', 'arrival', { play, swiped });
+    if (!play) return;
+    void wrap.offsetWidth; // restart the animation when the class is re-added
+    wrap.classList.add(TAB_FADE_CLASS);
+  }
+
   afterNavigate((nav) => {
     const { shallow, type } = nav;
     // The route has settled: its bottom surface is the one drawn now (`nativeGround.ts`).
@@ -865,6 +887,7 @@
     // ignores a shallow navigation of any type itself.
     onArrivedAtEntry(nav, pageScrollWrap);
     if (shallow && type === 'goto') return;
+    playTabFade(nav);
     if (!swipeEnterClass || !pageScrollWrap) return;
     const cls = swipeEnterClass;
     const wrap = pageScrollWrap;

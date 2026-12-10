@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { MinesweeperController } from './minesweeper.controller';
 import { packMoves } from './movePacking';
 import type { MinesweeperService } from './minesweeper.service';
@@ -33,5 +33,26 @@ describe('MinesweeperController submit', () => {
       claimedDurationMs: 0,
     } as SubmitMinesweeperDto);
     expect(submit.mock.calls[0][2].moves).toBe(moves);
+  });
+
+  it('measures the legacy array at info level, and a packed log not at all', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      await controller.submit('user-1', 'c-1', {
+        moves: [{ type: 'reveal' as const, x: 1, y: 1, t: 0 }],
+        claimedDurationMs: 0,
+      } as SubmitMinesweeperDto);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('[LEGACY] submit carries the moves')
+      );
+      log.mockClear();
+      await controller.submit('user-1', 'c-1', {
+        packedMoves: packMoves([{ type: 'reveal', x: 1, y: 1, t: 0 }]),
+        claimedDurationMs: 0,
+      } as SubmitMinesweeperDto);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 });

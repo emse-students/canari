@@ -16,3 +16,10 @@ _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 4. **A DM** read on the web still clears the phone's notice as before (no change expected).
 
 **What closes it**: items 1 to 3 pass on the Mi 9T and on the iPhone 12 (item 1 on the iPhone: banner gone, or the late-landing exception named). A failure names the item.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Mi 9T on the current alpha, app in background; a web seat as the test account with the salon open and the window active; a second test account writes in the salon.
+2. PASS 1: logcat shows `type=channel_read ... readAt=<ms>`, `dumpsys notification` for the app holds no salon notice, a late one logs `already read on another device -> nothing posted`.
+3. Item 2: web on another page, a message arrives, the notice shows on the phone, open the salon on web: the notice goes with the same `readAt` line.
+4. Item 3: two messages, web reads only the first: the notice stays; reading the second removes it. A DM read on web still clears. Then iPhone 12 (syslog `type=channel_read`): banner gone; a banner landed after the frame is the named entitlement exception, not a failure.

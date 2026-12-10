@@ -1,6 +1,8 @@
 ## P2 - Read the Alumni account-created push once its blueprint is applied
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 The new-account push of [D59](../profiles-and-access.md) changes a MiConnect blueprint
 (`85-alumni-merge-push.yaml`, the enrolment login stage), which only a deploy of the MiConnect stack

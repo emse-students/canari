@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -12,7 +14,9 @@ Found by TOK-3 and reproduced by OFF-2 on `1.5.0-alpha.2` (2026-10-27): W2 is ad
 
 _2026-12-02 to 12-04: **the cause is found and fixed (#2618, 2026-10-28), and the replay is what is owed.** It was not the Welcome path: a DM header's presence effect read the `contactName` prop in its TEARDOWN, which Svelte runs against stale values, so `ChatArea`'s `currentConvo` derived kept the DM's dependencies and later messages reached the map but never the pane ([architecture](../frontend/architecture.md#a-teardown-sees-the-values-its-effect-saw-and-a-derived-read-there-keeps-them-2026-10-27); `ChatArea.leaveDirect.svelte.test.ts` is red without the fix). OFF-2 now reads PASS on dev (rig mended: standing bystanders, a verified pick, the classifier taught the benign families of a reload, a group mint and a Welcome). **Still owed, the only thing keeping this entry:** the row replayed with W2 PARKED ON ITS DM with W4, which `settle.mjs` does not do and which is the original miss's precondition._
 
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
 
-
-
-
+1. On dev with the cross-client rig: W2 is PARKED on its DM with W4 (selected, open), which `settle.mjs` does not do; W1 then adds W2 to a group and sends two messages.
+2. W2 receives the Welcome while still showing the DM; then the rig opens the group in W2's pane.
+3. Read the pane outline and the console: `[ADD_MSG] Batch into "<group>": ... selected=true` and `renderedParagraphs` for the group.
+4. PASS: both messages rendered in the pane (`renderedParagraphs` 2) within 20 s with no reload, three runs in three; replay OFF-2 and TOK-3 that way. FAIL: `renderedParagraphs: 0` after 20 s.

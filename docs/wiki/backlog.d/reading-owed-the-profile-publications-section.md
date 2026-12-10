@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -22,3 +24,10 @@ publisher in its feeds, newest first; an association's republication shows "Repu
 never lists a post written as an association nor an anonymous one; the blocked pair lists nothing of
 each other; "Voir plus" pages without a repeat; and the section says it needs a connection when the
 device is offline.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev, on the first alpha carrying `feat/profile-posts`, sign in with two test accounts of different rights (A in the association's spaces or a member, B on another campus or formation); have A block a third person or use a blocked pair.
+2. For each account open an association's page (Publications first in its hub), an institution's, and a person's profile. PASS: each lists exactly the posts that account sees of that publisher in its feeds, newest first.
+3. PASS also: an association's republication shows "Republie par"; a person's list holds no post written as an association nor an anonymous one; the blocked pair lists nothing of each other.
+4. "Voir plus" pages without a repeat; with the device offline the section says it needs a connection.

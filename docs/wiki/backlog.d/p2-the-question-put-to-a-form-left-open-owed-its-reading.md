@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -38,3 +40,10 @@ followed by 21 silent days asks once more. A fail is a second row, a push, or a 
 **Read on dev, `1.8.4-alpha.6`, web (2026-11-30, a platform-admin test account in a desktop browser): PARTIAL, the card half PASSES.** A personal form backdated by the earlier sitting carried ONE bell row ("Canari demande si ce formulaire, toujours ouvert, doit etre ferme") and the card on `/forms` offering Fermer, Garder ouvert and Fixer une date. "Garder ouvert" took the card AND the bell row away at once, and both stayed gone after a reload. **Left:** Fermer and Fixer une date answered (a second form with the card was left untouched, its date picker not opened), that no push went (a browser reads none), the second sweep asking nothing, a new answer followed by 21 silent days asking once more, an association form (`MANAGE_FORMS` holder in, creator without the flag out), and the production claim after the stable.
 
 **Second web sitting, dev `1.8.4-alpha.6` (2026-11-30): "Fixer une date" PASSES.** On an association form's card (read by a platform-admin account) "Fixer une date" offered a date field (default 21 dec. 23:59) and "Fixer la date": the card went, "Date de cloture enregistree" showed, and the form's closing date was stored. **Still left:** Fermer, the second sweep, the re-ask after a new answer and 21 silent days (these need a form backdated on the dev database and the 09:30 sweep, not taken here), a holder of `MANAGE_FORMS` who is not an administrator, and the production claim.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev, backdate an open association form with no answer to 22 days (a dev-only reversible write, ids to the allowlist), run the daily sweep (09:30 Paris) or its trigger, and read the bell of a `MANAGE_FORMS` holder who is not an administrator and of an association creator without the flag. PASS: the holder has ONE bell row, no push, the creator none.
+2. Answer with Fermer on one card: PASS when the form closes and the card and the bell row both go. Run the sweep again: PASS when nothing new is asked.
+3. Submit a new answer, backdate again to 21 silent days, sweep: PASS when it asks once more.
+4. On production after the stable, read-only: the first sweep claimed the measured forms (re-measure the day before); record the count.

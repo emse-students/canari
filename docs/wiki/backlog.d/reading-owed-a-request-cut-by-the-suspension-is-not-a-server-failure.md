@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -18,3 +20,10 @@ Built and unit-tested, never run on a device ([offline-and-weak-network](../fron
 
 
 **2026-11-30 night, `1.8.4-alpha.8` ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** PASS for the classification, with a SYNTHETIC cut. Four leaves of 10 to 30 s showed no `server unreachable` / `UNDRAINED` / `[SYNC] ... no answer`, but the OS cut no request in any of them (the link died after about 30 s), so no `[SUSPENSION]` line was produced by itself. With 8 requests held by the DevTools Fetch domain and failed (`ConnectionReset`) while the app was off screen: ONE `[SUSPENSION] a request was cut ... (edge 12)`, then `8 request(s) were cut across this suspension` at the first answer, and no `server unreachable`. The same failure injected 1 s after the return, and airplane mode on screen, kept `server unreachable`. **Not closed:** a cut the OS itself makes (a busy account, a longer leave) is still unseen, and two sites still say WARN for a cut: `[LIVE] feed card: no limits` and `[MAIL-SOCKET] ended {"kind":"failed"}`.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On the Mi 9T with a busy account, open the app, let a sweep or pending pull start, put the app in the background for 30 s or longer, return, and export the in-app log.
+2. PASS: around the `[FOREGROUND] app in the background` edge there is no `[CONNECTIVITY] server unreachable`, `[PENDING] ... UNDRAINED`, `[SYNC] ... got no answer`, `[ROSTER] ... could not be sent` or `[KP] Publication failed` caused by the pause, and ONE `[SUSPENSION] a request was cut by the app's suspension`.
+3. With the app on screen switch to airplane mode and send. PASS: `server unreachable` is said once as before.
+4. Also check the two sites still at WARN for a cut (`[LIVE] feed card: no limits`, `[MAIL-SOCKET] ended`) and note whether they appear.

@@ -111,3 +111,10 @@ If the erase line is in step 4 and `beta` stays, (2b) holds: the entry stays ope
 **Deferred past the `1.8.4` stable (2026-12-01):** steps 2 to 5 need a sign-out of the bench iPhone, which would discard its 31 MB MLS state and device slot. This is not a regression, so it does not block the stable. A reading always sits in the earliest planned version (`plan.mjs` refuses any other), so its `target:` stays `1.8.4` until that version ships. It then moves to `1.8.5` with the tier list.
 
 **2026-12-07, the reading that closes it (lead):** #4185 shipped in 1.8.3, and the alpha.9 reading of 2026-12-01 was PARTIAL (steps 2-5 deferred). On the bench iPhone 12, sign `gamma` out after DMs and let another account receive one push: the syslog shows `[CanariNSE] the donations of an account no longer signed in are erased` and the share sheet shows no leftover sender. Re-admit the iPhone afterwards (a sign-out discards its MLS state).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. iPhone 12 on the current TestFlight build, signed in as account gamma; delta sends gamma a DM while the app is killed (syslog on `CanariNSE` shows `donation ledger: owner recorded`).
+2. Sign gamma out from the dashboard, sign in as alpha, send alpha one DM so a push runs the extension.
+3. PASS: syslog shows `[CanariNSE] the donations of an account no longer signed in are erased`, and within a minute Photos > Share offers no person suggestion for gamma's senders.
+4. Re-admit the device afterwards (a sign-out discards its MLS state). Costliest reading of the list: take it last.

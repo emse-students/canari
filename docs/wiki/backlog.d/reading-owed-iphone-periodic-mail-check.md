@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -26,3 +28,10 @@ unknown ([open question](../open-questions.md#what-does-the-schools-mail-server-
 Read the bench iPhone's syslog and the device logs for `[MAIL-WATCH] check failed` and refused
 sign-ins (`background refresh: the mailbox did not open`) against the number of wakes; a rate that
 grows with the subscribers is the server throttling, and the answer is fewer wakes, never a retry.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. iPhone 12 on dev with "Notifications de nouveaux mails" on and the app suspended (home screen): send a school mail to the test mailbox. PASS: one notice for it.
+2. Read `pymobiledevice3 syslog live` for about two hours. PASS: wakes by `mail_check` push at roughly ten-minute rounds, report the share of rounds that woke the phone.
+3. Cold launch by a push: PASS the subscription survives and the page answers within the background task's budget (no timeout line). Switch the setting off: PASS `subscribed=0` server-side.
+4. Count `[MAIL-WATCH] check failed` and `the mailbox did not open` lines against the wakes. PASS: no throttling pattern; a rate growing with wakes means the school server throttles (answer: fewer wakes).

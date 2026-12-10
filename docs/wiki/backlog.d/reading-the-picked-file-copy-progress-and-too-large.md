@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -23,3 +25,10 @@ Built and unit-tested; the native half compiles and is read on the Mi 9T ([chat]
 3. A video over 200 MB (a long camera clip): it is copied (progress shown), prepared by the encoder and sent. A failing disk would be refused, said.
 4. A Google Photos cloud item: no `PickedFiles` WARN line (a provider stating no size is a debug line).
 5. A log save to Downloads: ONE `[download]` line for the provider's recorded size (debug when it matches), none from Kotlin or Rust above debug.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Mi 9T: stage a PDF of tens of MB through the composer's file picker. PASS: a "Lecture du fichier..." line with a rising percent shows until it is staged.
+2. Stage a non-video file over 200 MB (a large archive pushed with `adb push` to Downloads). PASS: the banner says it is too large with the 200 Mo limit, and the in-app log carries one `PickedFiles` line `refused: ... over 200 MB`.
+3. Stage a video over 200 MB. PASS: progress shows, the encoder prepares it and it sends. A Google Photos cloud item (if the bench has one) logs no `PickedFiles` WARN.
+4. Save a log to Downloads. PASS: one `[download]` line for the recorded size, none from Kotlin or Rust above debug.

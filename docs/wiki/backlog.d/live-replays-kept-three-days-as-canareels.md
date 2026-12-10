@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -75,3 +77,9 @@ repost, a moderation deletion without strike, no "Entre étudiants" for now): th
 [on the page](../live-replays.md#the-owners-decisions-of-2026-11-09). Two drafts were reconciled into it
 (#3234 kept, #3133 closed). WP-R1 to WP-R6 are built ([as built](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup), [client](../live-replays.md#wp-r4-and-wp-r5-as-built), [texts](../live-replays.md#wp-r6-as-built-the-texts)) and `live_replays_mode` is `on` since 2026-11-19; only the [readings owed](../live-replays.md#the-readings-owed) remain. The CanaReel rule the owner decided on the way (every
 vertical video of 90 s or less, kept one year) is built apart; a replay keeps its own 3 days.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Dev, WP-R3 readings 1-4 ([list](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)): run a short live from a seat; its segments sit on the `live_segments` volume and none under `live/` in Garage; after the end the folder is gone with `[LIVE_GC] remaining=0`; the boot line `[LIVE_STORE] drained=N` then `drained=0`; the admin storage panel's live line. PASS: all four as written.
+2. Production, read-only (reading 9): the `kind = 'replay'` posts and their `expiresAt` (3 days after the end), the `live_segments` volume size per hour of live (forecast 0.9 to 1.4 GB), the root filesystem against the 20 GB replay cap. PASS: no replay past its three days, the volume inside the forecast, the cap not near.
+3. Reading 7 (`restic ls latest` names no `live_segments` path) is refused to a deploy account: it needs the backup account. Part not driven by the lead; keep it as the one open line and the lead decides.

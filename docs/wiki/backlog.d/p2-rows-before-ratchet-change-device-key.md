@@ -26,3 +26,10 @@ so no checkpoint holding the old key lands after it
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
 **Owed: the reading** - a PIN change on the web and on the Mi 9T while a conversation is receiving, then
 a reload: every message of the burst is there, and the log shows no `interrupted at the mls step`.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Dev web W1 in a DM with a peer seat ready to send; the Mi 9T holds the same account as a second device.
+2. Have the peer send a burst of about 20 messages; while it runs change the PIN on the web (Settings > Security) and reload W1; repeat once with the PIN change done on the Mi 9T while receiving.
+3. PASS: every message of the burst is present after the reload, and there is no `interrupted at the mls step` and no `checkpoint not written` in the console or logcat after the change.
+4. Same window: look for `[ROW_HEALTH]` lines (reporter and platform) in the dev chat-delivery log.

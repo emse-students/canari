@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -33,3 +35,10 @@ real self group on a phone, and the background run at sign-in.
    loss notice and follow its link to the backup; the retention line is under it.
 4. **The delete.** "Supprimer mes notes" (the phone menu, the desktop icon) asks first; confirmed,
    the conversation leaves both phones.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev seed `users.notes` for a test account (dev only), sign in on the Mi 9T. PASS: "Mes notes" appears holding ONE message starting "Votre bloc-notes du profil, deplace dans vos notes" and the log shows `[NOTEPAD] notepad moved into "Mes notes" and deleted from the server`.
+2. Sign in on the iPhone 12 with the same account: PASS the same message, ONCE. `/profile/me/notepad` lands on the profile hub which lists no notepad.
+3. Write, add a photo and a voice note in "Mes notes" on one phone; PASS they read on the other. On a one-device account the loss notice links to the backup and the retention line is under it.
+4. "Supprimer mes notes" asks first; PASS confirmed, the conversation leaves both phones.

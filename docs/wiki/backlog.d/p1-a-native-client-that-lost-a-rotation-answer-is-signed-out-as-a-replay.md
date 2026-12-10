@@ -122,3 +122,10 @@ still owed after the stable).**
   a rotation older than the deploy minus 60 s; none with `rotatedAt IS NULL` (that arm touched
   nothing); 20 rows never rotated (no previous token) stay NULL; 4 receipts were written later by use.
   One `GROUP BY` over the receipt's origin settles it, and it matches the statement exactly.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Lead, production read-only: read the core-service log of the last 48 hours (counts only, never ids), per the private operations notes.
+2. Count `replay detected` lines with `presented=previous`, split by `protocol=clock|receipt` and `currentReceivedAgo=never`. PASS: zero `protocol=clock currentReceivedAgo=never` from a build at 1.8.7 or later (any such line reopens the entry).
+3. Count `Refresh answered from the previous token` with `rotatedAgo` over 60 s, split by `protocol=`; each is a sign-out avoided; record the number in sessions.md.
+4. Riders of the same sitting: `x-canari-refresh=absent` over 48 h named by caller (PASS: none from an iOS build carrying `recoverSessionWithoutSavedUser`); key_package rows from 1.8.7 or later live at least 42 days; `DELIVERY_ALREADY_RAN` counted with zero `arrived twice` for a Welcome.

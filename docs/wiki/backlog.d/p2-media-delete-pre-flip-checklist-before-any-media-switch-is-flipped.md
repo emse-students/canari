@@ -1,6 +1,8 @@
 ## P2 - Media deletes: the pre-flip checklist, all of it before ANY media switch is flipped
 
-target: 1.10.1
+target: 1.10.2
+
+_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
 From the deep review of #4658. Every item lands BEFORE `MEDIA_DELETE_OUTBOX_APPLY` or any sibling media switch is flipped; the flip itself lands within `1.10.x` ([the dev run](reading-owed-media-reclaim-dev-run-then-flip-the-switches.md)). Until it, vault document deletes go dark (the outbox records, nothing applies).
 

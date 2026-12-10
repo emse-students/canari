@@ -23,3 +23,10 @@ message from a destroyed WebView with a log line.
 4. Restore text size and display size to default.
 
 Closes when all of these hold; delete this entry the day they do.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Mi 9T: `adb install -r` the current dev alpha, sign in on dev and open the feed.
+2. `adb logcat -c`, then `adb shell settings put system font_scale 1.3` (then 0.85) and `adb shell wm density <value>` then `wm density reset`.
+3. PASS: after each change the app comes back signed in, no "Echec de la connexion" screen, logcat holds at most one `message from a destroyed WebView dropped` line and no `cr_AwContents` destroyed-WebView stack.
+4. Restore `font_scale 1.0` and the density.
