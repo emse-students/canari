@@ -16,6 +16,7 @@ vi.mock('$lib/minesweeper/api', async (importOriginal) => ({
 }));
 
 import MinesweeperProfile from './MinesweeperProfile.svelte';
+import source from './MinesweeperProfile.svelte?raw';
 
 const mounted: (() => void)[] = [];
 beforeEach(() => {
@@ -140,5 +141,24 @@ describe('MinesweeperProfile', () => {
     api.fetchProfile.mockResolvedValue({ ...PROFILE, tooShort: true, moveCount: 12 });
     await open();
     expect(text('profile-summary')).toContain('Trop peu de coups');
+  });
+});
+
+describe('MinesweeperProfile page style', () => {
+  it('uses the shared page column, page header and card, with no hand-built corner or full-bleed header', () => {
+    expect(source).toContain('<PageContainer');
+    expect(source).toContain('<PageHeader');
+    expect(source).toContain("import Card from '$lib/components/ui/Card.svelte'");
+    expect(source).not.toMatch(/rounded-(?:lg|xl|md|\[)/);
+    expect(source).not.toContain('border-b px-2 py-2');
+  });
+
+  it('renders the stats inside cards and the title as the one page heading', async () => {
+    api.fetchProfile.mockResolvedValue(PROFILE);
+    await open();
+    const cards = document.querySelectorAll('div.rounded-2xl.border.border-cn-border');
+    expect(cards).toHaveLength(3);
+    expect(document.querySelectorAll('h1')).toHaveLength(1);
+    expect(document.querySelector('[data-back-link]')?.getAttribute('href')).toContain('/games');
   });
 });
