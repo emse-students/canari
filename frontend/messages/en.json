@@ -7811,6 +7811,7 @@
   "mail_error_server": "The mail server returned an error.",
   "mail_error_not_sent": "The request did not go out: no connection to the mail server. You can try again safely, nothing will be done twice.",
   "mail_error_incompatible": "This version of Canari cannot talk to the school mail server. Update the app.",
+  "mail_error_cancelled": "The operation was interrupted.",
   "mail_error_wait_lost": "Watching for new mail stopped. It resumes by itself.",
   "mail_notif_public_title": "New mail",
   "mail_notif_title": "Mail from {sender}",

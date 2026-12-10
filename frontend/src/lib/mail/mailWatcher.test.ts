@@ -549,6 +549,22 @@ describe('the new-mail watcher', () => {
     await w.stop('test');
   });
 
+  it('a wait cut by someone else (closed_by_us, signal live) reopens and never ends the run', async () => {
+    const { box, zimbra, watcher, pauses, ended } = await setup();
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    // A Retry press restarted the connection under the watch: our own end kind, a live signal.
+    zimbra.streams[zimbra.streams.length - 1].finish({ kind: 'closed_by_us' });
+    await vi.waitFor(() => expect(pauses).toEqual([retryDelayMs(1)]));
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    expect(w.active).toBe(true);
+    expect(ended).toEqual([]);
+    await w.stop('test');
+    // With the signal aborted, the same end is the run's own stop.
+    expect(w.active).toBe(false);
+  });
+
   it('the delta is read over the run own connection, so a stop ends it too', async () => {
     const { box, zimbra, watcher } = await setup();
     box.items = [{ id: 10, unread: true }];

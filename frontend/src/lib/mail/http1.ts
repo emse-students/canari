@@ -43,7 +43,12 @@ export type HttpErrorKind =
    * The request was NEVER SENT: the connection was already spent when its turn came. Safe to send
    * again on a new connection.
    */
-  | 'not_sent';
+  | 'not_sent'
+  /**
+   * THIS device closed the connection under the exchange (leaving the screen, a stopped watch): a
+   * cancellation we ordered, not a failure. The request MAY have been carried out, as for `ended`.
+   */
+  | 'closed_by_us';
 
 export class HttpProtocolError extends Error {
   constructor(
@@ -163,6 +168,16 @@ class ResponseReader {
 
   constructor(private readonly stream: PlaintextStream) {}
 
+  /**
+   * The error for a stream that ended before the response was whole, typed HERE where the end is
+   * known: our own close is `closed_by_us` (a cancellation), anything else is `ended`.
+   */
+  private endedError(detail: string): HttpProtocolError {
+    const ours = this.stream.end?.kind === 'closed_by_us';
+    Log.d('MAIL-HTTP', `the stream ended ${detail} (${ours ? 'closed by us' : 'not by us'})`);
+    return new HttpProtocolError(ours ? 'closed_by_us' : 'ended', detail);
+  }
+
   /** Waits for more bytes; false when the stream ended. */
   private async more(): Promise<boolean> {
     if (this.streamEnded) return false;
@@ -187,7 +202,7 @@ class ResponseReader {
       if (this.queue.size > MAX_LINE_BYTES) {
         throw new HttpProtocolError('malformed', `a line longer than ${MAX_LINE_BYTES} bytes`);
       }
-      if (!(await this.more())) throw new HttpProtocolError('ended', 'inside a line');
+      if (!(await this.more())) throw this.endedError('inside a line');
     }
   }
 
@@ -198,7 +213,7 @@ class ResponseReader {
 
   private async exactly(n: number): Promise<Uint8Array> {
     while (this.queue.size < n) {
-      if (!(await this.more())) throw new HttpProtocolError('ended', `inside a ${n}-byte body`);
+      if (!(await this.more())) throw this.endedError(`inside a ${n}-byte body`);
     }
     return this.queue.take(n);
   }
@@ -415,7 +430,12 @@ export class Http1Connection {
     } catch (err) {
       // A connection that failed mid-exchange cannot be trusted to frame the next response.
       this.spent = true;
-      Log.w('MAIL-HTTP', `${request.method} ${request.path} failed`, err);
+      if (err instanceof HttpProtocolError && err.kind === 'closed_by_us') {
+        // We ordered this end (the screen was left, the watch stopped): not a failure to accuse.
+        Log.d('MAIL-HTTP', `${request.method} ${request.path} cancelled: closed by this device`);
+      } else {
+        Log.w('MAIL-HTTP', `${request.method} ${request.path} failed`, err);
+      }
       throw err;
     }
   }
