@@ -343,7 +343,11 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
     );
     takeLogged(
       'warn',
-      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED CLEARED Lydia's own request-refused \(webhook\); before: was marked by request-refused at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; the next request Lydia refuses reverts it; managers not told (a clear of a Lydia refusal is silent)$/
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: an unsigned BUSINESS_VALIDATED CLEARED Lydia's own request-refused \(webhook\); before: was marked by request-refused at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; the next request Lydia refuses reverts it; managers not told \(a clear of a Lydia refusal is silent\)$/
+    );
+    takeLogged(
+      'warn',
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36}: the clear of a Lydia refusal tells the managers nobody \(a notice cycle is bounded by durable state\)$/
     );
   });
 
