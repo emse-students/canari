@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -39,3 +41,10 @@ WorkManager's `runAttemptCount`. No test runs WorkManager, the shade or the JNI 
 **Read on the Mi 9T, `1.8.2-alpha.8` (2026-11-26, [sitting](../device-verification.md#the-readings-of-2026-11-26-182-alpha8-mi-9t-the-v22-store-upgraded-a-picked-file-sent-the-person-filter-tous-in-a-salon)):** across an upgrade, two cold starts and seven trips to the system pickers no "Synchronisation en attente" appeared (none of the app's notifications in `dumpsys notification`). The refused-frame sweep path is still not produced.
 
 **2026-11-30, `1.8.4-alpha.6` (Mi 9T, [sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): items 2 and 3 PASS, item 1 PASS without its refused frame.** Sent from a dev peer seat: with the app sent to the background by Home, one message posted its banner (`[PUSH_SHOW] outcome=posted`) and no "Synchronisation en attente"; tapping it opened the app, two more messages arrived over about a minute and the app stayed open for two minutes with the log reading only `CanariWorker: resetFailureFlag: flag and failure streak reset`, no `giving up` line, and no notification of the sync kind in `dumpsys notification`. The refused-frame sweep path (the DM one commit behind) is still not produced: entry stays for that one clause.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Mi 9T, a build carrying the change, `adb logcat -s CanariWorker` running, a dev peer seat sending.
+2. Produce a refused frame: make a DM one commit behind on the Mi 9T (peer commits while the phone's push cannot decrypt it) so a refused frame enqueues the pending-DB sweep.
+3. PASS: logcat holds `doWork: pending DB swept` at debug, no `giving up` line, and `dumpsys notification` for `fr.emse.canari` holds no "Synchronisation en attente", with the app open, backgrounded and opened from the message.
+4. Items 1 to 3 already passed without the refused frame (2026-11-30); if the bench cannot produce the refused frame, record that attempt with the date.

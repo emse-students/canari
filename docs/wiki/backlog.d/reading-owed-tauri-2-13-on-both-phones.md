@@ -41,3 +41,10 @@ changed three paths the app leans on, and only a phone shows them
 - Kill the app, then tap a message notification: the cold start opens that conversation.
 - Kill and reopen the app from its icon: the session holds and the app lands on its normal route,
   now served at `tauri://localhost/` (#16638).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. Mi 9T on the current alpha (logcat on `MainActivity`, `RustWebViewClient`, `WRY_MAIN_PIPE`): sign in, open a conversation, send a text and a photo.
+2. Open an overlay and press Back (it closes); Back on a root tab moves the task to the background and a warm reopen works; reload a full-page entry, trigger an auth redirect, then Back (previous page, never blank).
+3. Attach a non-empty file through the chooser (the composer holds the whole file) and a Gboard GIF. PASS: all of it, and no `[WRY_MAIN_PIPE]` error or `can't intercept service worker requests` in logcat.
+4. iPhone 12: pick 11 photos at once (11 attachments, no "No such file"); kill the app and tap a message notification (cold start opens that conversation); kill and relaunch from the icon (session holds).

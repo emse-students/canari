@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -25,3 +27,10 @@ the line, then return: the conversation is back as "Deleted conversation" with t
 Delete working. A conversation deleted before this build leaves no mark and its line still waits.
 
 **2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT taken.** It needs the app killed and airplane mode, which this lane may not do.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev, with the Mi 9T signed in on a test account and a conversation with a second test account, force-stop the app (`adb shell am force-stop fr.emse.canari`), send a message from the peer and wait for the shade banner.
+2. Switch on airplane mode over adb, type a reply in the banner's inline reply and send it (it stays unsent natively), then delete the conversation from the app before the page adopts the line (reopen the app, delete, or delete from another seat).
+3. Restore the network and return to the app. PASS: the conversation is back as "Deleted conversation" with the reply as a failed bubble and Delete working; the logcat names the adoption.
+4. Also confirm the negative: a conversation deleted before the build leaves no mark and its line still waits (record as such, not a failure).
