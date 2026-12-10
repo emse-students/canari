@@ -161,7 +161,7 @@
       } else {
         await createQuiz(associationId ? { ...body, associationId } : body);
       }
-      showToast(m.canaquiz_saved(), 'success');
+      showToast(m.canaquiz_saved(), 'info');
       await goto(resolve('/canaquiz'));
     } catch (err) {
       Log.w('CANAQUIZ', `save refused: ${String(err)}`);
