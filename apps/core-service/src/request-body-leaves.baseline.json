@@ -4,6 +4,7 @@
   "unbounded": [],
   "untyped": [
     "AccountErasureRestoreController.replay",
+    "AlumniMergeHookController.accountCreated",
     "AlumniMergeHookController.push",
     "AuthController.bindCurrentSessionDevice",
     "AuthController.oidcCallback",
