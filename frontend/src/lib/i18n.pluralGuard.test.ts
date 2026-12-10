@@ -29,6 +29,7 @@ const ALLOWED: Record<string, string> = {
   bookings_stranded_more: '"more" is invariable',
   mail_thread_count: 'the pill shows only threads of two or more messages',
   mail_to_more: 'foldRecipients only folds from three recipients, so the count is two or more',
+  mail_thread_hidden_messages: 'threadLayout folds a gap only from two hidden messages',
   post_show_comments_label: 'the button is hidden below two comments',
   post_comment_show_replies_label: 'the button is hidden below two replies',
   post_poll_max_selections_option: 'a limit option exists for two answers or more only',

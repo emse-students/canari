@@ -215,18 +215,3 @@ export function foldRecipients(
   if (names.length <= shown + 1) return { shown: [...names], others: 0 };
   return { shown: names.slice(0, shown), others: names.length - shown };
 }
-
-/**
- * Which messages of an opened conversation start OPEN (Gmail's rule): a lone message is open, and
- * in a thread the newest (the list is newest first) and every unread one are, while earlier read
- * ones fold to one line, clickable. Pure: the thread draws what this returns.
- */
-export function initiallyExpanded(
-  messages: readonly { id: string; flags: { unread: boolean } }[]
-): Set<string> {
-  const open = new Set<string>();
-  messages.forEach((msg, i) => {
-    if (i === 0 || msg.flags.unread) open.add(msg.id);
-  });
-  return open;
-}

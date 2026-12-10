@@ -42,7 +42,7 @@ export async function changeAdminFlag(opts: {
   Log.d(`admin.flag change requested target=${targetId.slice(0, 8)} grant=${grant}`);
   if (targetId === getSavedUserId()) {
     Log.d('admin.flag refused: own row');
-    showToast(m.admin_flag_self_refused(), 'warning');
+    showToast(m.admin_flag_self_refused(), 'error');
     return 'self';
   }
   const ok = await showConfirm(

@@ -158,7 +158,7 @@
     if (saving.has(key)) {
       // Only an undo reaches here (the sheet puts a busy box back itself): say why nothing happened.
       Log.d('admin.read-access.write refused, cell still saving', { key });
-      showToast(m.readaccess_busy(), 'warning');
+      showToast(m.readaccess_busy(), 'error');
       return;
     }
     saving.add(key);
@@ -214,7 +214,7 @@
     const key = commentsKey(userId);
     if (saving.has(key)) {
       Log.d('admin.read-access.comments refused, still saving', { userId });
-      showToast(m.readaccess_busy(), 'warning');
+      showToast(m.readaccess_busy(), 'error');
       return;
     }
     saving.add(key);

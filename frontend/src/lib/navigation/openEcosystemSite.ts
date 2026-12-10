@@ -67,7 +67,7 @@ const opening = new Set<string>();
  * is already the feedback.
  */
 function showOpeningFeedback(): void {
-  showToast(m.ecosystem_site_opening(), 'info', 3000);
+  showToast(m.ecosystem_site_opening(), 'info', { durationMs: 3000 });
 }
 
 /** Said once per app run: an estate without the handoff opens every site plainly by design. */

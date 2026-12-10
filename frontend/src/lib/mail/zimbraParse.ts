@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import { MailError } from './mailErrors';
 import { ROOT_FOLDER_ID } from './zimbraRequests';
 import type {
@@ -184,6 +185,39 @@ export function flattenFolders(folders: readonly MailFolder[]): MailFolder[] {
   return folders.flatMap((f) => [f, ...flattenFolders(f.children)]);
 }
 
+/**
+ * The folders whose messages never date a row: the account's OWN (Sent 5, Drafts 6) and the ones the
+ * thread view leaves out (Trash 3, Junk 4), so a row and its opened thread agree.
+ */
+const UNDATED_FOLDERS = new Set(['3', '4', '5', '6']);
+
+/** The no-hit fallback is logged once per session: a reading needs one line, not one per row. */
+let warnedNoHits = false;
+
+/**
+ * The date a row shows and sorts by: the newest RECEIVED message of the conversation (owner,
+ * 2026-12-10), so the account's own answer never bumps a thread. Read from the `m` hits Zimbra puts
+ * in a conversation result (`l` the folder, `d`, else `sf` the sort value); with none that carries a
+ * date, or when every one is excluded (a Sent list), the conversation's own `d`. A result whose hits
+ * carry no `l`, `d` or `sf` at all means the server does not give what this reads: warned once.
+ */
+function receivedDate(c: Json): number {
+  const dates: number[] = [];
+  let informative = false;
+  for (const hit of list(c.m)) {
+    const folder = str(hit.l) ?? '';
+    const d = num(hit.d) || num(hit.sf);
+    if (folder || d > 0) informative = true;
+    if (UNDATED_FOLDERS.has(folder)) continue;
+    if (d > 0) dates.push(d);
+  }
+  if (!informative && !warnedNoHits) {
+    warnedNoHits = true;
+    Log.w('MAIL', 'conversation hits carry no folder or date: rows are dated by the conversation');
+  }
+  return dates.length ? Math.max(...dates) : num(c.d);
+}
+
 function conversationOf(c: Json): ConversationSummary | null {
   const id = str(c.id);
   if (!id) return null;
@@ -191,7 +225,7 @@ function conversationOf(c: Json): ConversationSummary | null {
     id,
     subject: str(c.su) ?? '',
     fragment: str(c.fr) ?? '',
-    date: num(c.d),
+    date: receivedDate(c),
     messageCount: num(c.n),
     unreadCount: num(c.u),
     senders: addresses(c.e, 'f'),
@@ -219,9 +253,13 @@ function messageSummaryOf(m: Json): MessageSummary | null {
 export function parseConversationPage(body: Json, offset: number): Page<ConversationSummary> {
   const response = responseOf(body, 'SearchResponse');
   return {
+    // Stable, newest received first: the server's order already is, unless an own message moved a row.
     items: list(response.c)
       .map(conversationOf)
-      .filter((c): c is ConversationSummary => c !== null),
+      .filter((c): c is ConversationSummary => c !== null)
+      .map((c, index) => ({ c, index }))
+      .sort((a, b) => b.c.date - a.c.date || a.index - b.index)
+      .map((entry) => entry.c),
     offset,
     hasMore: response.more === true,
   };
