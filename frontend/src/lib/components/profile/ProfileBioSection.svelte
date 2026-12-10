@@ -123,7 +123,7 @@
         bind:value={input}
         maxlength={500}
         minHeight="100px"
-        class="focus-within:border-accent/50 focus-within:ring-accent/30 bg-cn-surface w-full min-w-0 overflow-hidden rounded-2xl border border-black/10 shadow-inner transition-all focus-within:ring-2 dark:border-white/10"
+        class=" bg-cn-surface w-full min-w-0 overflow-hidden rounded-2xl border border-black/10 shadow-inner transition-all dark:border-white/10"
         editorClass="min-h-[100px] w-full max-w-full px-4 py-3 text-sm text-text-main leading-relaxed"
         placeholder={m.profile_bio_placeholder()}
       />

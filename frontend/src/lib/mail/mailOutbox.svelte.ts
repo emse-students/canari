@@ -141,6 +141,7 @@ export type SendOutcome =
 export function mailFailureWaits(kind: MailErrorKind): boolean {
   return (
     kind === 'transport' ||
+    kind === 'cancelled' ||
     kind === 'not_sent' ||
     kind === 'relay_cap' ||
     kind === 'relay_unavailable' ||
@@ -190,7 +191,12 @@ function verdictOf(kind: MailErrorKind, entry: OutboxEntry['kind']): Verdict {
  * unreadable answer and an untyped throw prove nothing.
  */
 function provesNotRun(kind: MailErrorKind): boolean {
-  return kind !== 'transport' && kind !== 'answer_unreadable' && kind !== 'internal';
+  return (
+    kind !== 'transport' &&
+    kind !== 'cancelled' &&
+    kind !== 'answer_unreadable' &&
+    kind !== 'internal'
+  );
 }
 
 /**
@@ -712,7 +718,12 @@ export class MailOutbox {
       } catch (err) {
         const failure = classifyMailFailure(err);
         const verdict = verdictOf(failure.kind, entry.kind);
-        Log.w('MAIL-OUTBOX', `drain: an owed ${entry.kind} failed (${failure.kind}): ${verdict}`);
+        // Our own cancel is not a failure: the item stays owed and goes again.
+        const drainLine = `drain: an owed ${entry.kind} ${
+          failure.kind === 'cancelled' ? 'was cancelled by this device' : `failed (${failure.kind})`
+        }: ${verdict}`;
+        if (failure.kind === 'cancelled') Log.i('MAIL-OUTBOX', drainLine);
+        else Log.w('MAIL-OUTBOX', drainLine);
         if (verdict === 'wait') {
           this.lastWait = failure.kind;
           // An answer that proves the call did not run takes the attempt back: no false "never read".

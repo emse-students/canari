@@ -60,7 +60,9 @@ What they cannot see is declared in `knip.json`:
 
 - `kit.config.js` (read by `vite.config.js`, which names the two adapters), `src/env.ts` (the
   SvelteKit 3 env declaration, read by `$app/env`), `src/lib/mlsServicePlatform.native.ts` (swapped
-  in by `platformMlsService()` in `vite.config.js` for the native build);
+  in by `platformMlsService()` in `vite.config.js` for the native build), and
+  `src/lib/workers/standIns/auth.ts` and `openExternal.ts` (linked by `worker.plugins`,
+  `workerStandIns.js`, never imported by name);
 - `scripts/**` (run by hand or by the Makefile);
 - `ignoreUnresolved`: the generated `$lib/wasm`, `$lib/proto/canari` and `$lib/paraglide`, which are
   not in git;

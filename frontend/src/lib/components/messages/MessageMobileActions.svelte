@@ -9,6 +9,7 @@
     FaceSlightlySmilingPlus,
     Copy,
     Share2,
+    Download,
     Pin,
     PinOff,
   } from '@lucide/svelte';
@@ -62,6 +63,11 @@
      * attachment (`sharing/shareOut.ts`). Hidden when undefined - outside the phone apps.
      */
     onShare?: () => void;
+    /**
+     * Called when the user taps "Telecharger": saves the photo or video. Hidden when undefined (no
+     * decrypted media here). The thumbnail has no download button of its own since 2026-12-09.
+     */
+    onDownload?: () => void;
     /** Whether the message is pinned (toggles the pin/unpin label + icon). */
     pinned?: boolean;
     /** Called when the user taps the pin/unpin button. Hidden when undefined. */
@@ -96,6 +102,7 @@
     onForward,
     onCopy,
     onShare,
+    onDownload,
     pinned = false,
     onPin,
     onEdit,
@@ -156,6 +163,14 @@
         icon: Share2,
         tone: NEUTRAL_TONE,
         run: onShare,
+      });
+    if (onDownload)
+      list.push({
+        key: 'download',
+        label: m.common_download_label(),
+        icon: Download,
+        tone: NEUTRAL_TONE,
+        run: onDownload,
       });
     if (onPin)
       list.push({

@@ -35,6 +35,7 @@ import { ContentReport } from '../moderation/entities/content-report.entity';
 import { InternalRetentionController } from './internal-retention.controller';
 import { RetentionBootNotice } from './retention-boot-notice';
 import { UnclassifiedMediaPass } from './unclassified-media-pass.service';
+import { MediaDeleteOutbox } from './media-delete-outbox';
 import { UnclassifiedMediaPassController } from './unclassified-media-pass.controller';
 import { HttpModule } from '@nestjs/axios';
 
@@ -82,6 +83,6 @@ import { HttpModule } from '@nestjs/axios';
     InternalRetentionController,
     UnclassifiedMediaPassController,
   ],
-  providers: [RetentionBootNotice, UnclassifiedMediaPass],
+  providers: [RetentionBootNotice, UnclassifiedMediaPass, MediaDeleteOutbox],
 })
 export class InternalModule {}

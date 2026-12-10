@@ -406,7 +406,7 @@ export class MailWatcher {
     } catch (err) {
       const failure = classifyMailFailure(err);
       // Closed by its own abandon: the expected end of an abort, said once above when it closed.
-      if (signal?.aborted)
+      if (signal?.aborted || failure.kind === 'cancelled')
         Log.i('MAIL-WATCH', `check abandoned (${failure.kind}, ${failure.code})`);
       else Log.w('MAIL-WATCH', `check failed (${failure.kind}, ${failure.code})`);
       return 'failed';
@@ -580,6 +580,19 @@ export class MailWatcher {
             handle = null;
             failures = await this.lostWaitSet('lapsed on the server', healthy, failures, signal);
             readDelta = true;
+            continue;
+          }
+          if (failure.kind === 'cancelled') {
+            // The signal is live (an abort broke out above), so the cut was SOMEONE ELSE's: a Retry
+            // press restarting the connection, the iOS background cut. Not a failure and not the end
+            // of the run: the wait is opened again, with the usual bounded backoff.
+            Log.i(
+              'MAIL-WATCH',
+              `the wait was cut by this device while the watch is live (${failure.code}) - reopening`
+            );
+            failures++;
+            readDelta = true;
+            await this.deps.pause(retryDelayFor(failure.kind, failures), signal);
             continue;
           }
           if (ENDS_THE_RUN.has(failure.kind)) {

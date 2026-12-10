@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { resolve } from '$app/paths';
-  import { Ban, Gamepad2, Play, Trash2, Undo2 } from '@lucide/svelte';
+  import { Ban, ChartColumn, Gamepad2, Play, Trash2, Undo2 } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -102,6 +102,7 @@
     if (reason === 'unwitnessed') return m.minesweeper_review_unwitnessed();
     if (reason === 'low_odds') return m.minesweeper_review_low_odds();
     if (reason === 'no_travel_time') return m.minesweeper_review_no_travel_time();
+    if (reason === 'no_long_pauses') return m.minesweeper_review_no_long_pauses();
     if (reason === 'dom_tampered') return m.minesweeper_review_dom_tampered();
     return m.minesweeper_review_repeated_rejections();
   }
@@ -335,6 +336,17 @@
                   <Play size={14} strokeWidth={2.25} />
                 </Button>
                 {#if isAdmin}
+                  <Button
+                    icon
+                    size="compact"
+                    variant="ghost"
+                    aria-label={m.minesweeper_profile_open()}
+                    title={m.minesweeper_profile_open()}
+                    href={resolve('/games/profile/[id]', { id: entry.scoreId })}
+                    data-testid="games-profile-link"
+                  >
+                    <ChartColumn size={14} strokeWidth={2.25} />
+                  </Button>
                   <Button
                     icon
                     size="compact"

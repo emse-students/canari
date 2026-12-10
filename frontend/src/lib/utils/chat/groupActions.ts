@@ -292,9 +292,19 @@ export async function deleteGroupAndBroadcast(params: {
       // purge it on this frame - no device of ours holds the notice (`sendVisibleNotice`).
       await sendVisibleNotice(mlsService, groupId, 'groupDeleted', { deletedBy: userId });
     } catch (e) {
-      const line = `[DELETE] groupDeleted notice for ${groupId.slice(0, 8)}… NOT delivered - deleting without it: ${String(e).slice(0, 120)}`;
-      console.warn(line);
-      log?.(line);
+      if (classifyOutgoingSendError(e) === 'group-deleted') {
+        // A 410 is an ANSWER: the server already holds the deletion (a replayed exit, or another
+        // device, got there first), so no one is left to notify and nothing went wrong.
+        log?.(
+          `[DELETE] ${groupId.slice(0, 8)}… already deleted server-side (410 on the notice) - no notice owed`
+        );
+      } else {
+        // ONE emission: `console.warn` is what the exported log records as a W line, so a second
+        // `log?.(line)` of the same text only doubled it.
+        console.warn(
+          `[DELETE] groupDeleted notice for ${groupId.slice(0, 8)}… NOT delivered - deleting without it: ${String(e).slice(0, 120)}`
+        );
+      }
     }
   }
 

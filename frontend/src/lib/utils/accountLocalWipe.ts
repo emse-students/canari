@@ -12,6 +12,7 @@ import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { forgetPlaceSeen } from '$lib/navigation/placeSeen.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { isTauriRuntime } from '$lib/utils/openExternal';
+import { purgeMediaCachesOfAccount } from '$lib/utils/accountMediaCachePurge';
 import { otherAccountOnInstall } from '$lib/utils/installAccounts';
 import {
   ACCOUNT_KEY,
@@ -419,6 +420,12 @@ export async function wipeDeletedAccountLocalData(
   // fan-out (media-service `cancelAllOwnedBy`), so they are dropped with the rest of its data.
   await step('the upload release marks', async () => {
     dropUploadReleaseMarksOf(userId, (line) => console.log(line));
+  });
+
+  // The device-wide media caches (`accountMediaCachePurge.ts`): emptied only when no other account
+  // lives here, since their entries name contents, not owners. Before the keys go: it reads them.
+  await step('the media caches', async () => {
+    await purgeMediaCachesOfAccount(userId, tag);
   });
 
   await step('the per-account local keys', async () => {

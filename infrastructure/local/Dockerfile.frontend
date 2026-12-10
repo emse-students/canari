@@ -1425,10 +1425,10 @@ server {\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
     \n\
-    # MiConnect's push of a completed Alumni merge (D54): no session, a shared secret core-service checks\n\
-    # in constant time, rate-limited here (zone miconnect_hook). The body is a hint only - core-service\n\
-    # re-reads MiConnect before it acts.\n\
-    location = /api/hooks/miconnect/alumni-merge {\n\
+    # MiConnect's pushes: a completed Alumni merge (D54) and a NEW Alumni account (2026-12-09). No\n\
+    # session, a shared secret core-service checks in constant time, rate-limited here (zone\n\
+    # miconnect_hook). The body is a hint only - core-service re-reads MiConnect before it acts.\n\
+    location ~ "^/api/hooks/miconnect/(alumni-merge|alumni-account-created)\\z" {\n\
     limit_req zone=miconnect_hook burst=20 nodelay;\n\
     client_max_body_size 4k;\n\
     limit_req_status 429;\n\

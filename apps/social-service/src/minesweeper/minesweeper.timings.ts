@@ -63,6 +63,26 @@ export function implausiblePace(
 export const TRAVEL_MIN_MOVES = 100;
 
 /**
+ * How much of a game's thinking time shows up as long pauses (owner, 2026-12-09): the share of the gaps between moves
+ * that exceed {@link GAP_TAIL_MULTIPLE} times the median gap. A hand hesitates, reads, looks away: on 448 ranked
+ * wins of 15 players it was 0.016 to 0.177 (median 0.077), never under 0.016. A program that adds uniform or gaussian
+ * noise to a delay has NO long gap (0 on every simulated one), whatever its mean. Null under
+ * {@link TRAVEL_MIN_MOVES} moves. A measurement for the review list, never a refusal: a forger who draws his
+ * delays from a human-looking distribution passes it, and the lowest human game (0.016) is one player's.
+ */
+export const GAP_TAIL_MULTIPLE = 5;
+
+export function gapTailShare(moves: ReadonlyArray<TimedMove>): number | null {
+  if (moves.length < TRAVEL_MIN_MOVES) return null;
+  const gaps: number[] = [];
+  for (let i = 1; i < moves.length; i++) gaps.push(moves[i].t - moves[i - 1].t);
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return gaps.filter((g) => g > GAP_TAIL_MULTIPLE * median).length / gaps.length;
+}
+
+/**
  * Whether the time a player takes depends on how far the pointer had to go (owner, 2026-12-08), as the rank
  * correlation (Spearman) between the gap before each move and its distance, in cells, from the previous move.
  *
@@ -85,7 +105,7 @@ export function travelRho(moves: ReadonlyArray<TimedMove>): number | null {
 /** Ranks of `values`, ties sharing the average of the places they hold. */
 function ranks(values: readonly number[]): number[] {
   const order = values.map((v, i) => [v, i] as const).sort((a, b) => a[0] - b[0]);
-  const out = new Array<number>(values.length);
+  const out = Array.from<number>({ length: values.length });
   for (let i = 0; i < order.length;) {
     let j = i;
     while (j + 1 < order.length && order[j + 1][0] === order[i][0]) j++;

@@ -36,6 +36,7 @@ vi.mock('$lib/utils/appVersion', () => ({
 }));
 vi.mock('./connect', () => ({ mailStreamOpener: vi.fn(), platformTransport: vi.fn() }));
 const refresh = vi.hoisted(() => vi.fn(async () => {}));
+const refreshCounts = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('./mailClient.svelte', () => ({ currentMailClient: () => live.client }));
 vi.mock('./mailWatchSwitch.svelte', () => ({
   mailNotificationsWanted: () => rec.wanted,
@@ -74,6 +75,7 @@ const store = $state({
   sessionState: READY as MailSessionState,
   eligibility: 'eligible',
   refreshAfterChange: refresh,
+  refreshCountsAfterChange: refreshCounts,
 });
 const live = {
   client: { userId: 'u1', store, session: { generation: 0, state: READY } } as unknown,
@@ -100,7 +102,7 @@ describe('the live list follows the watch', () => {
     expect(rec.stopped).toBe(1);
   });
 
-  it('a change with no screen open refreshes nothing; opening the screen reads what it missed', () => {
+  it('a change with no screen open refreshes the counts (the badge) but not the list; opening the screen reads what it missed', () => {
     rec.wanted = true;
     // The mocked switch is not reactive: a fresh session object makes the controller read it again.
     store.sessionState = { ...READY };
@@ -109,8 +111,10 @@ describe('the live list follows the watch', () => {
     expect(rec.started).toBe(2);
     expect(rec.deps!.wanted()).toBe(true);
     refresh.mockClear();
+    refreshCounts.mockClear();
     rec.deps!.onChanged!();
     expect(refresh).not.toHaveBeenCalled();
+    expect(refreshCounts).toHaveBeenCalledTimes(1);
 
     // The screen opens: the rising edge reads the list again, from the event.
     const close = markMailScreenOpen();
@@ -121,5 +125,29 @@ describe('the live list follows the watch', () => {
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(rec.started).toBe(2);
     close();
+  });
+
+  it('the lock holder tells the other tabs, and a tab with the Mail screen open refreshes from it', async () => {
+    // A second tab is a second instance on the same channel name.
+    const otherTab = new BroadcastChannel('canari-mail-changed');
+    const told = new Promise<unknown>((resolve) => {
+      otherTab.onmessage = (e) => resolve(e.data);
+    });
+    // This document holds the watch (the run is not live-only): its change is announced.
+    rec.deps!.onChanged!();
+    expect(await told).toEqual({ userId: 'u1' });
+
+    // The other tab's announcement reaches this document, whose Mail screen is open: list refreshed.
+    const close = markMailScreenOpen();
+    flushSync();
+    refresh.mockClear();
+    otherTab.postMessage({ userId: 'u1' });
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    // Another account's change is not this tab's.
+    otherTab.postMessage({ userId: 'someone-else' });
+    otherTab.postMessage({ userId: 'u1' });
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    close();
+    otherTab.close();
   });
 });

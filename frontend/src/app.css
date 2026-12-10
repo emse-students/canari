@@ -1249,7 +1249,7 @@ html[data-swipe-nav]::view-transition-new(root) {
    page wrapper's box runs under the `fixed` bar, so the incoming page's snapshot - which paints its
    own background - covered the bar that `root` had drawn on the first frame, until the transition
    ended and the live DOM took over. A name of its own puts the bar in a group painted after the
-   pages (paint order), where it is on top from the first frame; the old capture is hidden and the
+   pages, kept on top by a z-index (below: paint order alone put the incoming page over it); the old capture stays under it (see below) and the
    new one does not animate, so the bar is never faded, morphed or left behind. Only while a swipe
    is under way: a bar with a permanent name would become a transition group of every navigation. */
 html[data-swipe-nav] #bottom-nav {
@@ -1257,12 +1257,39 @@ html[data-swipe-nav] #bottom-nav {
 }
 
 html[data-swipe-nav]::view-transition-group(bottom-nav),
+html[data-swipe-nav]::view-transition-old(bottom-nav),
 html[data-swipe-nav]::view-transition-new(bottom-nav) {
   animation: none;
+  mix-blend-mode: normal;
 }
 
-html[data-swipe-nav]::view-transition-old(bottom-nav) {
+/* ABOVE THE PAGES BY A Z-INDEX, NOT BY PAINT ORDER (owner, 2026-12-10, Mi 9T screen recording of
+   1.10.0-alpha.3: Discussions -> Menu, the incoming page covered the bar for ~200 ms). The groups are
+   ordered by when their name was first captured: every OLD capture in paint order, then the names that
+   exist only in the new state appended after them. `swipe-nav-in` is such a name - the wrapper wears
+   `swipe-nav-out` in the old state - so its group lands after `bottom-nav` and paints over the bar,
+   whatever the DOM order. Groups are positioned, so a z-index decides it outright. */
+html[data-swipe-nav]::view-transition-group(bottom-nav) {
+  z-index: 1;
+}
+
+/* THE BAR NEVER BLINKS (owner, 2026-12-10, 1.10.0-alpha.2: the bar blinks between two pages).
+   The old capture used to be `display: none`, which is right once the new one exists and WRONG
+   before: the update callback awaits `navigation.complete` (the destination's code and data), and
+   for that whole wait the group had only the old image - hidden - so the bar vanished, then
+   reappeared when the new capture was taken. The old capture now stays painted and the new one,
+   which is opaque like the bar, simply covers it from its first frame: one bar, always on screen,
+   no fade (`animation: none`) and no cross-blend. */
+/* ...but only when the destination draws a bar to cover it: toward a full-screen place (the camera)
+   there is no new capture, and the old one would float over the pages until the transition ends.
+   `+layout.svelte` sets `data-swipe-nav-bar` from `swipeDestinationDrawsBar`. */
+html[data-swipe-nav]:not([data-swipe-nav-bar])::view-transition-old(bottom-nav) {
   display: none;
+}
+
+html[data-swipe-nav] #bottom-nav,
+html[data-swipe-nav] #bottom-nav * {
+  transition: none;
 }
 
 html[data-swipe-nav='next']::view-transition-old(swipe-nav-out) {
@@ -1428,11 +1455,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 
 .ui-textarea::placeholder {
   color: color-mix(in srgb, var(--text-muted) 50%, transparent);
-}
-
-.ui-textarea:focus {
-  border-color: var(--cn-yellow);
-  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.15);
 }
 
 .ui-textarea:disabled {
@@ -1809,11 +1831,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   font-size: var(--text-base);
   font-weight: 700;
   text-align: right;
-}
-
-.price-input:focus {
-  outline: none;
-  border-bottom-color: var(--text-main);
 }
 
 /* The corner of a cell: makes it unavailable, or brings it back. */
@@ -2312,6 +2329,18 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   padding-bottom: 0;
 }
 
+/* WITH THE KEYBOARD UP, A PAGE RESERVES NOTHING FOR THE TAB BAR (owner, 2026-12-09, Android, Mail
+   search: a grey band, as high as the bar plus its inset, sat between the list and the keyboard).
+   The layout unmounts the bar while the keyboard is open, yet the wrapper kept
+   `pb-(--bottom-nav-reserve)`, space for a bar that is gone, on every tab page. The wrapper's own
+   `bottom` already ends it where the keyboard begins (rule "A PAGE ENDS ABOVE THE KEYBOARD" below,
+   for every page but the chat shell, /search included), so its padding is 0 here and nothing inside
+   adds the inset a second time: that would leave a keyboard-high dead band. Pinned by
+   `styles/keyboardBottomInset.test.ts`, which computes the effective bottom per case. */
+.keyboard-open .page-scroll-wrap {
+  padding-bottom: 0;
+}
+
 /* THE CAMERA IS THE WHOLE SCREEN (CanaReels, C5): the layout unmounts the bar there, so the
    reservation the wrapper keeps for it would be a dead band under the preview - and the preview is
    one viewport tall, so the wrapper must not scroll either. Same reasoning as the chat shell above. */
@@ -2443,8 +2472,10 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   }
 }
 
+/* The same reason for the scroll margin: with the keyboard up the bar is unmounted and the wrapper
+   ends at the keyboard, so nothing overlays the bottom edge that a focused field must clear. */
 html.keyboard-open .page-scroll-wrap {
-  scroll-padding-bottom: var(--bottom-nav-reserve);
+  scroll-padding-bottom: 0;
 }
 
 /* A PAGE ENDS ABOVE THE KEYBOARD (keyboard ride, 2026-11-14). In the Android app the keyboard
@@ -3768,4 +3799,23 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   .ui-control--icon.ui-control--compact {
     width: var(--control-height-compact);
   }
+}
+
+/* No focus outline on a text-entry field (owner, 2026-12-09): the caret is the signal. Buttons, links
+   and toggles keep their `focus-visible` rings. A readonly input has no caret, so it keeps the browser's own ring. */
+textarea:focus,
+input:not(
+    [readonly],
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='color'],
+    [type='file'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='image']
+  ):focus {
+  /* Transparent, not none: forced-colors mode still paints it, so keyboard focus stays visible there. */
+  outline: 2px solid transparent;
 }

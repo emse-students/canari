@@ -32,12 +32,14 @@ import { GroupMember } from '../entities/group-member.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { tombstoneGroups, tombstoneGroupsIf, totalGroupOwnedRows } from '../utils/group-purge';
+import { queueAvatarRelease, uploadedByCaller } from '../utils/group-avatar-media';
 import {
   assertCallerActsOnGroup,
   isKeyDistributionGroup,
   refuseNotAMember,
 } from '../utils/group-membership';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
+import { insertDirectGroupOnce, parseDirectKey } from '../utils/direct-pair';
 import { cutUserId } from '../utils/log-repeat';
 import { countOtherSelfHolders, deviceKnowsSelfConversation } from '../utils/self-conversation';
 import {
@@ -352,14 +354,37 @@ export class GroupsController {
       );
     } else {
       const isGroup = body.isGroup ?? true;
-      newGroup = this.groupRepo.create({
+      const row = {
         id: groupId,
         // A DM's `self::peer` key; a group stores none, a blank one included (sealed names, slice C).
         name: isGroup ? undefined : (body.name ?? undefined),
         isGroup,
         createdBy: caller,
-      });
-      await this.groupRepo.save(newGroup);
+      };
+      const pair = !isGroup && caller ? parseDirectKey(body.name) : null;
+      if (pair && pair.first === caller) {
+        // ONE LIVE 1:1 PER (CREATOR, PEER), under a lock keyed by the pair (`utils/direct-pair.ts`):
+        // the check and the insert cannot interleave with a second creation for the same person.
+        const outcome = await insertDirectGroupOnce(this.groupRepo.manager, caller!, pair, (tx) =>
+          tx.getRepository(Group).save(tx.getRepository(Group).create(row))
+        );
+        if ('existingId' in outcome) {
+          this.logger.log(
+            `[CREATE_GROUP][${traceId}] ANSWERED 409 direct caller=${cutUserId(caller!)} - a live seated 1:1 with this peer exists (${outcome.existingId}); no group row was written`
+          );
+          throw new ConflictException(
+            refusalBody(
+              RefusalCode.DIRECT_CONVERSATION_EXISTS,
+              'A live direct conversation with this person already exists.',
+              { groupId: outcome.existingId }
+            )
+          );
+        }
+        newGroup = outcome.created;
+      } else {
+        newGroup = this.groupRepo.create(row);
+        await this.groupRepo.save(newGroup);
+      }
     }
 
     // The creator made the group locally, so no Welcome is owed - but the row and the routing set
@@ -578,9 +603,63 @@ export class GroupsController {
     if (mediaId !== null && !/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId format');
     }
+    const previous = await this.groupRepo.findOne({
+      select: { id: true, imageMediaId: true },
+      where: { id: safeGroupId },
+    });
+    // A picture is only ever a picture THE CALLER uploaded (or the one this group already shows):
+    // an id is not a secret, and a group that stores someone else's image would later release it.
+    const isNewImage = mediaId !== null && mediaId !== previous?.imageMediaId;
+    if (isNewImage) {
+      if (!headerUserId || !(await uploadedByCaller(headerUserId, mediaId))) {
+        this.logger.warn(
+          `[SET_GROUP_IMAGE] group=${safeGroupId} refused: ${mediaId} was not uploaded by the caller`
+        );
+        throw new ForbiddenException('That image is not yours to use');
+      }
+    }
     await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
+    if (isNewImage) {
+      // This service holds no lock the delete queue shares, so the order is WRITE, then CITE: the
+      // second citation clears any delete reservation taken between the first question and the
+      // write, or is refused because the object is gone - and then the write is taken back, so a
+      // group never keeps naming a picture that no longer exists. A citation that cannot be made
+      // takes the write back too (the 503 the client retries).
+      let cited = false;
+      try {
+        cited = !!headerUserId && (await uploadedByCaller(headerUserId, mediaId));
+      } catch (err) {
+        await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
+        throw err;
+      }
+      if (!cited) {
+        this.logger.warn(
+          `[SET_GROUP_IMAGE] group=${safeGroupId} ${mediaId} vanished before the write was cited, the change is taken back`
+        );
+        await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
+        throw new ForbiddenException('That image is not yours to use');
+      }
+    }
+    // The replaced (or removed) avatar goes to the delete QUEUE, after the change committed. This
+    // service never deletes: the queue's drain reads every reference and decides.
+    await queueAvatarRelease(previous?.imageMediaId, mediaId);
     return { status: 'updated', imageMediaId: mediaId };
+  }
+
+  /** Takes a group picture write back, only while the row still names the id this call wrote. */
+  private async revertGroupImage(
+    groupId: string,
+    written: string,
+    previous: string | null
+  ): Promise<void> {
+    const res = await this.groupRepo.update(
+      { id: groupId, imageMediaId: written },
+      { imageMediaId: previous }
+    );
+    this.logger.warn(
+      `[SET_GROUP_IMAGE] group=${groupId} reverted ${written} -> ${previous ?? 'null'} (rows=${res?.affected ?? '?'})`
+    );
   }
 
   @UseGuards(HeaderAuthGuard)
@@ -606,7 +685,8 @@ export class GroupsController {
   async deleteGroup(
     @Param('groupId') groupId: string,
     @Headers('x-user-id') headerUserId?: string,
-    @Query('kind') statedKind?: string
+    @Query('kind') statedKind?: string,
+    @Query('only') only?: string
   ) {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
     const header = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
@@ -638,6 +718,18 @@ export class GroupsController {
       return { status: 'deleted' };
     }
 
+    // `?only=unseated` asks for the creator's shortcut ALONE: a group a seat exists in is refused here,
+    // never ended through the ordinary member path (a client repairing a stale row must not be able to
+    // delete a conversation someone holds).
+    if (only === 'unseated') {
+      throw refuseNotAMember(
+        this.logger,
+        'DELETE_GROUP',
+        safeGroupId,
+        caller ?? 'none',
+        ' - only=unseated, and the group is not an unseated creation of the caller'
+      );
+    }
     await this.assertMayEditConversation('DELETE_GROUP', safeGroupId, headerUserId);
     await this.assertSelfKindStated(safeGroupId, caller, statedKind);
     const counts = await tombstoneGroups(manager, this.redis, [safeGroupId]);

@@ -9,6 +9,7 @@ import { MinesweeperService } from './minesweeper.service';
 import {
   REPEATED_REJECTIONS,
   REVIEW_ODDS_FLOOR,
+  REVIEW_GAP_TAIL_FLOOR,
   REVIEW_TRAVEL_RHO_FLOOR,
   REVIEW_TOP_RANKS,
   reviewReasons,
@@ -24,6 +25,7 @@ const base = {
   honestOdds: 0.5 as number | null,
   domTampered: false as boolean | null,
   travelRho: 0.5 as number | null,
+  gapTail: 0.08 as number | null,
   rejections: 0,
 };
 
@@ -48,6 +50,13 @@ describe('reviewReasons', () => {
     ]);
     expect(reviewReasons({ ...base, travelRho: REVIEW_TRAVEL_RHO_FLOOR })).toEqual([]);
     expect(reviewReasons({ ...base, travelRho: null })).toEqual([]);
+  });
+  it('marks a game with no long pause, and never accuses a score that predates the mark', () => {
+    expect(reviewReasons({ ...base, gapTail: REVIEW_GAP_TAIL_FLOOR - 0.001 })).toEqual([
+      'no_long_pauses',
+    ]);
+    expect(reviewReasons({ ...base, gapTail: REVIEW_GAP_TAIL_FLOOR })).toEqual([]);
+    expect(reviewReasons({ ...base, gapTail: null })).toEqual([]);
   });
   it('names an account refused again and again', () => {
     expect(reviewReasons({ ...base, rejections: REPEATED_REJECTIONS })).toEqual([

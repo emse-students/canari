@@ -233,6 +233,11 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
     return appPageSeo(path, m.minesweeper_replay_open());
   }
 
+  // One game's rhythm profile (a global admin's page): named for what it is, never for the score id it carries.
+  if (path.startsWith('/games/profile/')) {
+    return appPageSeo(path, m.minesweeper_profile_open());
+  }
+
   // One lesson of the tutorial: named for the tutorial, never for the lesson id it carries.
   if (path.startsWith('/games/tutorial/')) {
     return appPageSeo(path, m.minesweeper_tutorial_title());

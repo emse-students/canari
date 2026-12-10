@@ -876,6 +876,18 @@ export class SelfConversationExistsError extends Error {
 }
 
 /**
+ * The server refused a 1:1 creation because the caller already created a LIVE one with the same
+ * peer (409 `DIRECT_CONVERSATION_EXISTS`, `chat-delivery-service/src/utils/direct-pair.ts`). Nothing
+ * was written. `groupId` is the live conversation: the caller opens it rather than minting a second.
+ */
+export class DirectConversationExistsError extends Error {
+  constructor(readonly groupId: string) {
+    super(`A direct conversation with this peer is already live (${groupId})`);
+    this.name = 'DirectConversationExistsError';
+  }
+}
+
+/**
  * The server answered a "Mes notes" creation with a group that is NOT a notes conversation: a
  * server older than migration 056 ignores `kind: 'self'` and writes an ordinary group, which seats
  * every device and is no "Mes notes" on any other device (legacy-compatibility.md, "Mes notes" - the
@@ -2574,6 +2586,17 @@ export class MlsDeliveryApi {
       console.error('[MLS] createRemoteGroup: a self 409 without its facts', body?.code);
       throw new Error('Failed to create remote group');
     }
+    // A 1:1 the caller already holds live with this peer: an ANSWER, typed at the throw and never
+    // logged as a failure (a racing second creation's expected outcome).
+    if (res.status === 409 && kind === 'conversation') {
+      const body = (await res.json().catch(() => null)) as {
+        code?: unknown;
+        groupId?: unknown;
+      } | null;
+      if (body?.code === 'DIRECT_CONVERSATION_EXISTS' && typeof body.groupId === 'string') {
+        throw new DirectConversationExistsError(body.groupId);
+      }
+    }
     if (!res.ok) {
       console.error('[MLS] createRemoteGroup failed', res.status);
       throw new Error('Failed to create remote group');
@@ -3034,8 +3057,16 @@ export class MlsDeliveryApi {
    * reported done with nothing deleted. Any non-2xx is `GroupExitRefusedError`, held by the caller;
    * a 2xx that is not the API's JSON is `NotFromApiError`, a transport failure.
    */
-  async deleteGroupOnServer(groupId: string, kind?: 'self'): Promise<void> {
-    const query = kind === 'self' ? '?kind=self' : '';
+  async deleteGroupOnServer(
+    groupId: string,
+    kind?: 'self',
+    onlyIfUnseated?: boolean
+  ): Promise<void> {
+    const params = [
+      kind === 'self' ? 'kind=self' : '',
+      onlyIfUnseated ? 'only=unseated' : '',
+    ].filter(Boolean);
+    const query = params.length > 0 ? `?${params.join('&')}` : '';
     const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}${query}`, {
       method: 'DELETE',
       headers: await this.auth(),
