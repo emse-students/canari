@@ -128,6 +128,10 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
       `CREATE TABLE users (id varchar(255) PRIMARY KEY, "firstName" text, "lastName" text,
          "displayName" text, admin boolean NOT NULL DEFAULT false, posts text[] NOT NULL DEFAULT '{}')`
     );
+    // The cashier list getPayoutAccount reads marks a departed member by this table.
+    await admin.query(
+      `CREATE TABLE association_members (id serial PRIMARY KEY, "associationId" uuid NOT NULL, "userId" varchar(255) NOT NULL)`
+    );
     await admin.query(
       `INSERT INTO users (id, "firstName", admin) VALUES ('global-admin', 'Admin', true),
          ('member-1', 'Ada', false), ('member-2', 'Bob', false)`
