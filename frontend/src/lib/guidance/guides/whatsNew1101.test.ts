@@ -4,7 +4,7 @@ import type { GuideLayout } from '../guideTypes';
 import type { HelpId } from '../helpIds';
 import { GUIDES } from './index';
 import { welcomeTour } from './welcomeTour';
-import { whatsNew1100 } from './whatsNew1100';
+import { whatsNew1101 } from './whatsNew1101';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {} } }));
 
@@ -23,37 +23,37 @@ function harness(seen: HelpId[] = ['welcome-tour']) {
     markSeen: (id) => seenSet.add(id),
     situation: () => 's',
   };
-  return { engine: new GuideEngine([whatsNew1100], env), seen: seenSet };
+  return { engine: new GuideEngine([whatsNew1101], env), seen: seenSet };
 }
 
 beforeEach(() => {
   mode.value = 'off';
 });
 
-describe('the 1.10.0 news', () => {
+describe('the 1.10.1 news', () => {
   it('is declared in GUIDES as the one and only news', () => {
-    expect(GUIDES.filter((g) => g.news).map((g) => g.id)).toEqual(['whats-new-1-10-0']);
+    expect(GUIDES.filter((g) => g.news).map((g) => g.id)).toEqual(['whats-new-1-10-1']);
   });
 
   it('is three one-line items, no paragraph', () => {
-    const [step] = whatsNew1100.steps;
+    const [step] = whatsNew1101.steps;
     expect(step.items).toHaveLength(3);
     expect(step.body).toBeUndefined();
   });
 
   it('is one centred step, offered on /posts and recorded once seen', () => {
-    expect(whatsNew1100.steps.map((s) => s.anchor)).toEqual([null]);
+    expect(whatsNew1101.steps.map((s) => s.anchor)).toEqual([null]);
     const v = harness();
     v.engine.consider(true, '/posts');
-    expect(v.engine.activeId).toBe('whats-new-1-10-0');
+    expect(v.engine.activeId).toBe('whats-new-1-10-1');
     v.engine.end('finished');
-    expect(v.seen.has('whats-new-1-10-0' as HelpId)).toBe(true);
+    expect(v.seen.has('whats-new-1-10-1' as HelpId)).toBe(true);
   });
 
   it('is not offered off /posts', () => {
     const v = harness();
     v.engine.consider(true, '/chat');
-    expect(v.engine.activeId).not.toBe('whats-new-1-10-0');
+    expect(v.engine.activeId).not.toBe('whats-new-1-10-1');
   });
 
   it('is recorded as seen when a new account meets the welcome tour first', () => {
@@ -70,7 +70,7 @@ describe('the 1.10.0 news', () => {
     engine.consider(true, '/posts');
     expect(engine.activeId).toBe('welcome-tour');
     engine.end('finished');
-    expect(seen.has('whats-new-1-10-0' as HelpId)).toBe(true);
+    expect(seen.has('whats-new-1-10-1' as HelpId)).toBe(true);
   });
 });
 
