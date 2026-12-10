@@ -7,8 +7,10 @@
  * of one play of one game, and would make the replay a moderator watches meaningless.
  */
 import {
+  gapShape,
   gapTailShare,
   implausiblePace,
+  medianGapMs,
   timingsFault,
   travelRho,
   TRAVEL_MIN_MOVES,
@@ -152,5 +154,45 @@ describe('gapTailShare', () => {
       ...Array.from({ length: 10 }, () => 3000),
     ];
     expect(gapTailShare(at(gaps))).toBeCloseTo(10 / 100 + 0, 1);
+  });
+});
+
+describe('medianGapMs and gapShape (owner, 2026-12-10)', () => {
+  /** A log of `TRAVEL_MIN_MOVES` moves whose gaps cycle through `gaps`. */
+  const cycling = (gaps: number[]): TimedMove[] => {
+    let t = 0;
+    return Array.from({ length: TRAVEL_MIN_MOVES }, (_, i) => ({
+      type: 'reveal' as const,
+      x: 0,
+      y: 0,
+      t: i === 0 ? 0 : (t += gaps[i % gaps.length]),
+    }));
+  };
+
+  it('reads the median and the 90th percentile at floor(p * (n - 1)), the definition the thresholds were measured with', () => {
+    // 99 gaps: 1..99 ms in some order; floor(0.5 * 98) = 49 -> 50 ms, floor(0.9 * 98) = 88 -> 89 ms.
+    let t = 0;
+    const moves: TimedMove[] = Array.from({ length: TRAVEL_MIN_MOVES }, (_, i) => ({
+      type: 'reveal' as const,
+      x: 0,
+      y: 0,
+      t: i === 0 ? 0 : (t += ((i * 37) % 99) + 1),
+    }));
+    expect(medianGapMs(moves)).toBe(50);
+    expect(gapShape(moves)).toBeCloseTo(89 / 50, 9);
+  });
+
+  it('is flat for a narrow noise and skewed for a hand', () => {
+    expect(gapShape(cycling([280, 300, 320]))!).toBeLessThan(1.1);
+    expect(
+      gapShape(cycling([200, 220, 240, 250, 260, 280, 300, 900, 1500, 3000]))!
+    ).toBeGreaterThan(2.2);
+  });
+
+  it('says nothing of a short game, nor a shape when the median gap is 0', () => {
+    expect(medianGapMs(cycling([300]).slice(0, TRAVEL_MIN_MOVES - 1))).toBeNull();
+    expect(gapShape(cycling([300]).slice(0, TRAVEL_MIN_MOVES - 1))).toBeNull();
+    expect(gapShape(cycling([0, 0, 0, 500]))).toBeNull();
+    expect(medianGapMs(cycling([0, 0, 0, 500]))).toBe(0);
   });
 });

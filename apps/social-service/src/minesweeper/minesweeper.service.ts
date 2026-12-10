@@ -21,12 +21,6 @@ import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { packMoves, unpackMoves } from './movePacking';
 import {
-  KS_MIN_MOVES,
-  KS_MIN_REFERENCE_GAPS,
-  KS_MIN_REFERENCE_PLAYERS,
-  KS_REFERENCE_GAPS_MAX,
-  KS_REFUSAL_DISTANCE,
-  KS_REFUSAL_UNDER_MS,
   PROFILE_MIN_MOVES,
   gameFeatures,
   gapsOf,
@@ -42,14 +36,19 @@ import {
 import {
   cheatVerdict,
   createCheatWatch,
+  gamePace,
+  gamePaceFault,
   leapFault,
   paceFault,
   rhythmFault,
   sustainedPaceFault,
   watchReveal,
 } from './cheat';
+import { createMoveTally, flagTapShare, tallyMove } from './minesweeper.composition';
 import {
+  gapShape,
   implausiblePace,
+  medianGapMs,
   travelRho,
   gapTailShare,
   timingsFault,
@@ -59,7 +58,6 @@ import {
 import { journalModerationAct } from '../moderation/moderation-journal';
 import {
   REJECTION_WINDOW_MS,
-  REVIEW_TOP_RANKS,
   REPEATED_REJECTIONS,
   reviewReasons,
   type ReviewReason,
@@ -396,13 +394,16 @@ export class MinesweeperService {
         ? 'impossible_sustained_pace'
         : leapFault(dto.moves)
           ? 'impossible_leaps'
-          : rhythm
-            ? `impossible_${rhythm}`
-            : null;
+          : gamePaceFault(times)
+            ? 'impossible_game_pace'
+            : rhythm
+              ? `impossible_${rhythm}`
+              : null;
+    const pace = gamePace(times);
     if (handFault) {
       await this.rejectChallenge(challenge, userId);
       this.logger.warn(
-        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs}`
+        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs} pace=${pace === null ? 'none' : pace.toFixed(2)}`
       );
       throw new BadRequestException('Solve verification failed: implausible');
     }
@@ -430,6 +431,7 @@ export class MinesweeperService {
     }
 
     const watch = createCheatWatch();
+    const tally = createMoveTally();
     const result = verifySolve(
       challenge.seed,
       moves,
@@ -439,8 +441,10 @@ export class MinesweeperService {
         mineCount: challenge.mineCount,
       },
       challenge.generatorVersion as GeneratorVersion,
-      // Each reveal is judged on the board as the player saw it: a guess that survives adds its odds.
+      // Each reveal is judged on the board as the player saw it: a guess that survives adds its odds (a chord's
+      // opened cells included), and every move is tallied for what a hand does besides opening cells.
       (board, move) => {
+        tallyMove(tally, board, move);
         if (move.type === 'reveal') watchReveal(watch, board, move.y * board.width + move.x);
       }
     );
@@ -471,10 +475,6 @@ export class MinesweeperService {
     }
 
     const durationMs = dto.claimedDurationMs;
-    if (await this.rhythmFarFromEveryoneElse(userId, dto.moves, durationMs)) {
-      await this.rejectChallenge(challenge, userId);
-      throw new BadRequestException('Solve verification failed: implausible');
-    }
     const gapMs = serverDurationMs - durationMs;
     const witnessed = witnessedStart(challenge.playedAt ?? null, now, durationMs);
     if (now.getTime() > challenge.expiresAt.getTime()) {
@@ -504,6 +504,10 @@ export class MinesweeperService {
       domTampered: dto.domTampered ?? null,
       travelRho: travelRho(dto.moves),
       gapTail: gapTailShare(dto.moves),
+      gamePace: pace,
+      medianGapMs: medianGapMs(dto.moves),
+      gapShape: gapShape(dto.moves),
+      flagTapShare: flagTapShare(tally),
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -618,55 +622,6 @@ export class MinesweeperService {
   }
 
   /**
-   * Whether the rhythm of a win is too far from every OTHER player's to be a hand (`KS_REFUSAL_DISTANCE`), for a win
-   * under four minutes or one that takes a place of the top ten, the only ones a cheater is after. The reference is
-   * the pooled gaps of the other players' stored replays, banned players left out; silent when it is too thin to
-   * mean anything. Logs the refusal with the numbers a moderator needs to weigh it.
-   */
-  private async rhythmFarFromEveryoneElse(
-    userId: string,
-    moves: ReadonlyArray<TimedMove>,
-    durationMs: number
-  ): Promise<boolean> {
-    if (moves.length < KS_MIN_MOVES) return false;
-    const inScope =
-      durationMs < KS_REFUSAL_UNDER_MS ||
-      (await this.rankForDurationMs(durationMs)) <= REVIEW_TOP_RANKS;
-    if (!inScope) return false;
-    const rows: Array<{
-      userId: string;
-      packedMoves: string | null;
-      moves: TimedMove[] | null;
-    }> = await this.scores.query(
-      `SELECT s."userId" AS "userId", r."packedMoves" AS "packedMoves", r.moves AS moves
-       FROM minesweeper_replays r JOIN minesweeper_scores s ON s.id = r."scoreId"
-       WHERE s."userId" <> $1
-         AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")`,
-      [userId]
-    );
-    const players = new Set<string>();
-    const reference: number[] = [];
-    for (const r of rows) {
-      const other = r.packedMoves ? unpackMoves(r.packedMoves) : r.moves;
-      if (!other) continue;
-      players.add(r.userId);
-      for (const g of gapsOf(other)) reference.push(g);
-    }
-    if (players.size < KS_MIN_REFERENCE_PLAYERS || reference.length < KS_MIN_REFERENCE_GAPS) {
-      this.logger.debug(
-        `minesweeper rhythm distance skipped user=${userId}: reference too thin players=${players.size} gaps=${reference.length}`
-      );
-      return false;
-    }
-    const distance = ksDistance(gapsOf(moves), thinned(reference, KS_REFERENCE_GAPS_MAX));
-    if (distance === null || distance <= KS_REFUSAL_DISTANCE) return false;
-    this.logger.warn(
-      `minesweeper reject impossible_rhythm_distance user=${userId} moves=${moves.length} duration=${durationMs} ks=${distance.toFixed(3)} reference_players=${players.size} reference_gaps=${reference.length}`
-    );
-    return true;
-  }
-
-  /**
    * Keeps the timed log of a verified win for a moderator's replay. The win is already recorded, so a
    * failure here must not turn an honest solve into an error for the player: it is logged loudly (a
    * score with no replay cannot be checked) and the submit goes on.
@@ -714,6 +669,10 @@ export class MinesweeperService {
       domTampered: boolean | null;
       travelRho: number | null;
       gapTail: number | null;
+      gamePace: number | null;
+      medianGapMs: number | null;
+      gapShape: number | null;
+      flagTapShare: number | null;
     }> = await this.scores.query(
       `
       SELECT DISTINCT ON (s."userId")
@@ -726,7 +685,11 @@ export class MinesweeperService {
         s."honestOdds" AS "honestOdds",
         s."domTampered" AS "domTampered",
         s."travelRho" AS "travelRho",
-        s."gapTail" AS "gapTail"
+        s."gapTail" AS "gapTail",
+        s."gamePace" AS "gamePace",
+        s."medianGapMs" AS "medianGapMs",
+        s."gapShape" AS "gapShape",
+        s."flagTapShare" AS "flagTapShare"
       FROM minesweeper_scores s
       WHERE NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
         AND ${sameSideAsSql(viewerId, 's."userId"')}
@@ -766,6 +729,10 @@ export class MinesweeperService {
         domTampered: r.domTampered ?? null,
         travelRho: r.travelRho ?? null,
         gapTail: r.gapTail ?? null,
+        gamePace: r.gamePace ?? null,
+        medianGapMs: r.medianGapMs ?? null,
+        gapShape: r.gapShape ?? null,
+        flagTapShare: r.flagTapShare ?? null,
         rejections: refused.get(r.userId) ?? 0,
       });
 

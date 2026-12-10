@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GAME_PACE_LIMIT,
+  GAME_PACE_MIN_MOVES,
   HONEST_ODDS_FLOOR,
   LEAP_LIMIT,
   PACE_LIMIT_MOVES,
   analyse,
   cheatVerdict,
+  chordEffect,
   createCheatWatch,
+  gamePace,
+  gamePaceFault,
   leapFault,
   paceFault,
   REGULAR_WINDOW,
@@ -62,6 +67,34 @@ describe('the sustained pace test (owner, 2026-12-09: 899 moves in 93 s)', () =>
     const watch = createCheatWatch();
     for (let i = 0; i <= SUSTAINED_LIMIT_MOVES; i++) watchMove(watch, i * 150, 0, 0);
     expect(cheatVerdict(watch)).toBe('sustained');
+  });
+});
+
+describe('the whole-game pace test (owner, 2026-12-10)', () => {
+  /** `n` move times, evenly spread, the last at `lastMs`. */
+  const spread = (n: number, lastMs: number) =>
+    Array.from({ length: n }, (_, i) => Math.round((i * lastMs) / (n - 1)));
+
+  it('refuses a game over 3.5 moves a second, and lets exactly 3.5 through', () => {
+    expect(GAME_PACE_LIMIT).toBe(3.5);
+    // 350 moves, the last at 100 s: exactly 3.5 a second.
+    expect(gamePace(spread(350, 100_000))).toBeCloseTo(3.5, 9);
+    expect(gamePaceFault(spread(350, 100_000))).toBe(false);
+    expect(gamePaceFault(spread(350, 99_990))).toBe(true);
+  });
+
+  it('has nothing to say of a game under 100 moves, whatever its pace', () => {
+    expect(gamePace(spread(GAME_PACE_MIN_MOVES - 1, 9_000))).toBeNull();
+    expect(gamePaceFault(spread(GAME_PACE_MIN_MOVES - 1, 9_000))).toBe(false);
+    expect(gamePaceFault(spread(GAME_PACE_MIN_MOVES, 9_000))).toBe(true);
+  });
+
+  it('turns the live verdict to "game_pace" on the winning move only: a stretch of fast play is no whole game', () => {
+    const watch = createCheatWatch();
+    // 4 a second for 100 s: never 12 in a second, never 150 in 30 s.
+    for (const t of spread(401, 100_000)) watchMove(watch, t, 0, 0);
+    expect(cheatVerdict(watch, true)).toBe('game_pace');
+    expect(cheatVerdict(watch)).not.toBe('game_pace');
   });
 });
 
@@ -271,7 +304,7 @@ describe('the verdict', () => {
     expect(cheatVerdict(watch)).toBeNull();
   });
 
-  it('has no opinion before the mines are placed, or of a cell that is already open', () => {
+  it('has no opinion before the mines are placed, or of an open cell whose chord opens nothing', () => {
     const watch = createCheatWatch();
     const fresh = createBoard(CHALLENGE, 'abc', 1);
     watchReveal(watch, fresh, 5);
@@ -280,4 +313,39 @@ describe('the verdict', () => {
     watchReveal(watch, board, 0);
     expect(watch.guesses).toBe(0);
   }, 60_000);
+});
+
+describe('a chord is judged like the digs it makes (owner, 2026-12-10)', () => {
+  it('names what a reveal on an open cell does, as the game does it', () => {
+    // The 1 in the corner has its flag: a chord opens its two hidden neighbours.
+    const board = boardFromLayout(['1.', 'F.']);
+    expect(chordEffect(board, 0)).toEqual({ kind: 'opens', opens: [1, 3] });
+    expect(chordEffect(board, 1)).toBeNull();
+    // A 1 whose only hidden neighbour is its mine: the chord flags it.
+    expect(chordEffect(boardFromLayout(['1#', '11']), 0)).toEqual({ kind: 'flags' });
+    // A blank, or a number that can neither open nor flag, does nothing.
+    expect(chordEffect(boardFromLayout(['0.', '..']), 0)).toEqual({ kind: 'none' });
+    expect(chordEffect(boardFromLayout(['1#', '..']), 0)).toEqual({ kind: 'none' });
+  });
+
+  it('adds the odds of every cell a chord opens that the numbers could not tell safe', () => {
+    // The flag is on the mine, but no number says so: each cell the chord opens was a one-in-three mine.
+    const board = boardFromLayout(['1.', 'F.']);
+    const watch = createCheatWatch();
+    watchReveal(watch, board, 0);
+    expect(watch.guesses).toBe(2);
+    expect(watch.logOdds).toBeCloseTo(2 * Math.log(2 / 3), 9);
+    // Enough such chords and the win is no luck.
+    for (let i = 0; i < 20; i++) watchReveal(watch, board, 0);
+    expect(cheatVerdict(watch)).toBe('odds');
+  });
+
+  it('adds nothing for a chord on a deduced flag: every cell it opens is told safe', () => {
+    // The lower 1 has only the corner left, so the corner is a mine and the upper 1 is satisfied.
+    const board = boardFromLayout(['F1.', '11.']);
+    expect(chordEffect(board, 1)).toEqual({ kind: 'opens', opens: [2, 5] });
+    const watch = createCheatWatch();
+    watchReveal(watch, board, 1);
+    expect(watch.guesses).toBe(0);
+  });
 });
