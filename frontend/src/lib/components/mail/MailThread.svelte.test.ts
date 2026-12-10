@@ -48,13 +48,17 @@ function message(id: string, to: number, cc = 0): MailMessage {
 
 async function render(messages: MailMessage[], selfAddresses: string[] = ['me@etu.emse.fr']) {
   const conversation: MailConversation = { id: 'c1', subject: 'Gala', messages };
+  let acted: ((op: string, ids: string[]) => void) | undefined;
   const client = {
     store: {
       offline: false,
       keptThread: vi.fn(async () => null),
       keepThread: vi.fn(),
       act: vi.fn(),
-      onActed: vi.fn(() => () => {}),
+      onActed: vi.fn((handler: (op: string, ids: string[]) => void) => {
+        acted = handler;
+        return () => {};
+      }),
     },
     session: { generation: 1, restartConnection: vi.fn() },
     api: { conversation: vi.fn(async () => conversation) },
@@ -83,7 +87,7 @@ async function render(messages: MailMessage[], selfAddresses: string[] = ['me@et
     expect(target.querySelector('[data-mail-message-actions]')).not.toBeNull()
   );
   flushSync();
-  return { target, onCompose };
+  return { target, onCompose, acted: (op: string, ids: string[]) => acted?.(op, ids) };
 }
 
 const labels = (root: Element) =>
@@ -190,6 +194,30 @@ describe('MailThread chronological layout', () => {
     try {
       await render([at('1', 1), at('2', 2)]);
       await vi.waitFor(() => expect(calls.at(-1)).toBe('2'));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('leaves a draft out of the thread', async () => {
+    const draft = at('9', 9, { folderId: '6' });
+    const { target } = await render([at('1', 1), at('2', 2), draft]);
+    expect(order(target)).toEqual(['folded', 'open:2']);
+  });
+
+  it('does not scroll again when an action updates the thread', async () => {
+    const calls: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      calls.push(this.getAttribute('data-mail-message-id') ?? '?');
+    };
+    try {
+      const { acted } = await render([at('1', 1), at('2', 2)]);
+      await vi.waitFor(() => expect(calls).toEqual(['2']));
+      acted('flag', ['c1']);
+      flushSync();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(calls).toEqual(['2']);
     } finally {
       Element.prototype.scrollIntoView = original;
     }

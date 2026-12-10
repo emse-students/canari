@@ -49,6 +49,11 @@ describe('threadMessages: Sent in, Trash and Junk out, oldest first', () => {
     expect(threadMessages(list).map((x) => x.id)).toEqual(['a']);
   });
 
+  it('leaves a draft out: it is not part of the conversation until it is sent', () => {
+    const list = [msg('a', 1), msg('d', 2, { folderId: '6' })];
+    expect(threadMessages(list).map((x) => x.id)).toEqual(['a']);
+  });
+
   it('keeps ONE copy of a mail in Sent and in the Inbox (cc-self), the received one', () => {
     const sent = msg('s', 100, { folderId: '5', messageIdHeader: '<same@x>' });
     const copy = msg('i', 100, { folderId: '2', messageIdHeader: '<same@x>' });

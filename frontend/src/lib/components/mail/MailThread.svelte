@@ -224,6 +224,7 @@
   const layout = $derived(threadLayout(messages, expanded, showMiddle));
   /** What each message quotes, found once per message. */
   const quotes = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- built whole inside a derived, never mutated after
     const found = new Map<string, MessageQuote>();
     for (const msg of messages) {
       if (msg.html !== null) {
@@ -251,13 +252,19 @@
     Log.d('MAIL-UI', `quoted history ${next.has(id) ? 'shown' : 'hidden'}`);
   }
 
-  /** The view opens on the last message (its top), once per drawn thread. */
+  /** The thread id the view was last scrolled for: a plain marker, so an update never re-scrolls. */
+  let scrolledFor: string | null = null;
+
+  /** The view opens on the last message (its top), ONCE per thread id: markRead or a star must not jump it back. */
   $effect(() => {
     const target = scrollTargetId(messages);
-    if (!target || !scroller) return;
+    if (!target || !scroller || scrolledFor === conversationId) return;
+    if (conversation?.id !== conversationId) return; // a stale thread kept while the next loads
     const el = scroller.querySelector(`[data-mail-message-id="${CSS.escape(target)}"]`);
+    if (!el) return;
+    scrolledFor = conversationId;
     Log.d('MAIL-UI', 'thread scrolled to the last message');
-    el?.scrollIntoView?.({ block: 'start' });
+    el.scrollIntoView?.({ block: 'start' });
   });
 
   function toggleExpanded(id: string) {

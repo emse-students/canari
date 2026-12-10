@@ -8,13 +8,16 @@
 import { Log } from '$lib/utils/Log';
 import type { MailMessage } from './mailTypes';
 
-/** Zimbra's fixed ids of Trash and Junk: their messages are not part of a thread. */
-const EXCLUDED_FOLDERS = new Set(['3', '4']);
+/**
+ * Zimbra's fixed ids of Trash, Junk and Drafts: their messages are not part of a thread (a draft is
+ * not in the conversation until it is sent).
+ */
+const EXCLUDED_FOLDERS = new Set(['3', '4', '6']);
 /** Zimbra's fixed id of Sent: where the account's own answer lives. */
 const SENT_FOLDER = '5';
 
 /**
- * The messages the thread shows, oldest first: every folder but Trash and Junk (so the account's own
+ * The messages the thread shows, oldest first: every folder but Trash, Junk and Drafts (so the account's own
  * answers in Sent are in), one copy per `Message-ID` (a mail the account sent to itself or copied
  * itself on lives in Sent AND the Inbox: the received copy is kept, it carries the unread state), and
  * the order stable for equal dates. Accepts any input order: a copy kept on the device is newest first.

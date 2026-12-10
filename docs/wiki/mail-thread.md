@@ -36,8 +36,12 @@ works as before (`replyMessage` already handles an own message).
 A search `inid:"2"` returns a conversation because of ITS messages in the Inbox (so a thread is in the
 Inbox only because of received ones), and Zimbra sorts by the newest MATCHING hit. The date the row
 shows was the conversation's own `d`; `receivedDate` (`zimbraParse.ts`) now reads the `m` hits the
-result carries and takes the newest whose folder is not Sent (5) or Drafts (6), falling back to `d`
+result carries and takes the newest whose folder is not Sent (5), Drafts (6), Trash (3) or Junk (4) (the same folders the thread leaves out, plus Sent which it keeps), falling back to `d`
 when no hit carries a date or all are the account's own (a Sent list keeps its dates). A page is then
 stably sorted on that date, so a row cannot sit above a newer one because an own message moved it;
 across pages the server's order stands. **Owed on dev:** that the hits carry `l` and a date (`d` or
 `sf`) as read from the source; the code falls back to `d`, never throws.
+
+## Drafts, scrolling and the fallback warning
+
+A draft (folder 6) is not in the conversation until it is sent, so the thread leaves it out like Trash and Junk. The view scrolls to the last message once per thread id: an action (`markRead`, star, archive) updates the thread without moving it. When a conversation result's `m` hits carry no folder and no date at all, the row falls back to the conversation's own `d` and one warning says so (`MAIL`), so a dev reading can tell whether the server gives what the dating needs.
