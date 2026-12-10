@@ -353,6 +353,17 @@ Generate strong values: `openssl rand -hex 32` (secrets), `openssl rand -base64 
 (the state of both estates), media-service uses its default, 2 GB
 ([media-service](../docs/wiki/services/media-service.md)). The three compose files forward it.
 
+**Four switches, all unset (off) on both estates until their dry-run report has been read:**
+`MEDIA_RECLAIM_APPLY` (social-service: lets the daily public-image reclaim QUEUE the unreferenced old
+images for deletion; unset it only counts), `MEDIA_DELETE_OUTBOX_APPLY` (social-service: lets the delete
+queue act; unset it only reports what it would delete), `MEDIA_CLASSIFY_APPLY` (social-service: lets the
+one-off classification pass write classes; unset, an `apply` request runs as a dry run) and
+`MEDIA_ORPHAN_RECLAIM_APPLY` (media-service: lets the orphan reconciler register and delete). Set to `1`
+to turn one on ([storage-and-retention](../docs/wiki/infrastructure/storage-and-retention.md)).
+No new secret and no migration for the delete ordering: the reservation lives in media-service's generic
+index JSON (`deleteReservation`), and the new internal route `public-asset-reservation` uses the existing
+internal secret. Deploy media-service and social-service together; every switch stays off.
+
 **Two more of the same kind, read by chat-gateway:** `WS_MAX_FRAME_BYTES` and
 `WS_MAX_FRAMES_PER_MINUTE`, the largest frame and the most frames per minute one socket may send.
 Unset (the state of both estates), the gateway uses 4096 and 240; a value under 256 or 60 is refused

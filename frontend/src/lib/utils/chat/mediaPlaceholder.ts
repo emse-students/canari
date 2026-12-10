@@ -1,6 +1,7 @@
 import { mkMediaEnvelope, serializeEnvelope } from '$lib/envelope';
 import type { MessageReference } from '$lib/types';
 import type { OutboxMediaPayload } from '$lib/db/types';
+import { isMediaBatch } from '$lib/mediaBatch';
 
 /**
  * The placeholder envelope a file's row is drawn with until its upload names the blob: the file's
@@ -35,6 +36,9 @@ export function mediaPlaceholder(
         ...(described.placeholder ? { placeholder: described.placeholder } : {}),
         ...(described.voiceNote ? { voiceNote: true } : {}),
         ...(described.durationMs ? { durationMs: described.durationMs } : {}),
+        ...(isMediaBatch(described)
+          ? { batchId: described.batchId, batchCount: described.batchCount }
+          : {}),
       },
       described.caption,
       reply

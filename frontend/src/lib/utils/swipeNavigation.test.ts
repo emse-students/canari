@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { APP_PLACES, MOBILE_NAV_PLACES } from '$lib/navigation/places';
+import { APP_PLACES, mobileNavPlaces } from '$lib/navigation/places';
 import {
   GESTURE_LOCK_PX,
   bindSwipeNavTouchListeners,
   DND_DRAGGED_ELEMENT_ID,
   standDownForDndDrag,
-  MOBILE_SWIPE_PLACES,
+  swipePlaces,
+  swipeDestinationDrawsBar,
   classifySwipeRelease,
   isSwipeNavArmed,
   isSwipeNavRoute,
@@ -18,22 +19,26 @@ import {
   transformTranslateXPx,
 } from './swipeNavigation';
 
+/** The Mail gate shut and open, the one gate the bar has. */
+const SHUT = { mail: false } as const;
+const OPEN = { mail: true } as const;
+
 describe('isSwipeNavRoute', () => {
   it('allows main mobile tab routes', () => {
-    expect(isSwipeNavRoute('/posts')).toBe(true);
-    expect(isSwipeNavRoute('/chat')).toBe(true);
-    expect(isSwipeNavRoute('/camera')).toBe(true);
+    expect(isSwipeNavRoute('/posts', SHUT)).toBe(true);
+    expect(isSwipeNavRoute('/chat', SHUT)).toBe(true);
+    expect(isSwipeNavRoute('/camera', SHUT)).toBe(true);
   });
 
   it('does not claim a post page: a detail reached by going deeper, whose origin a swipe would lose', () => {
-    expect(isSwipeNavRoute('/posts/abc')).toBe(false);
-    expect(isSwipeNavArmed('/posts/abc', true)).toBe(false);
+    expect(isSwipeNavRoute('/posts/abc', SHUT)).toBe(false);
+    expect(isSwipeNavArmed('/posts/abc', true, SHUT)).toBe(false);
   });
 
   it('blocks association and profile sub-routes', () => {
-    expect(isSwipeNavRoute('/associations/foo/edit')).toBe(false);
-    expect(isSwipeNavRoute('/profile')).toBe(false);
-    expect(isSwipeNavRoute('/forms/create')).toBe(false);
+    expect(isSwipeNavRoute('/associations/foo/edit', SHUT)).toBe(false);
+    expect(isSwipeNavRoute('/profile', SHUT)).toBe(false);
+    expect(isSwipeNavRoute('/forms/create', SHUT)).toBe(false);
   });
 });
 
@@ -42,15 +47,15 @@ describe('isSwipeNavArmed', () => {
   // its scroller the compositor for as long as it is bound - so a `true` it does not owe is a
   // scroll defect on every screen it reaches, not a spare gesture. Pinned in both directions.
   it('arms only where the route can swipe AND the viewport has a finger', () => {
-    expect(isSwipeNavArmed('/posts', true)).toBe(true);
-    expect(isSwipeNavArmed('/posts', false)).toBe(false);
+    expect(isSwipeNavArmed('/posts', true, SHUT)).toBe(true);
+    expect(isSwipeNavArmed('/posts', false, SHUT)).toBe(false);
   });
 
   it('stays disarmed on every swipe-excluded prefix, finger or not', () => {
     // The five reported ones. `/associations` is where the horizontal tab strip lives, and the
     // `touch-action` that rode along with this listener is what stopped it panning.
     for (const pathname of ['/associations', '/associations/bde', '/profile', '/forms', '/admin']) {
-      expect(isSwipeNavArmed(pathname, true)).toBe(false);
+      expect(isSwipeNavArmed(pathname, true, SHUT)).toBe(false);
     }
   });
 
@@ -58,32 +63,57 @@ describe('isSwipeNavArmed', () => {
     // The fine half (keyboard, open conversation, overlay depth) belongs to `isSwipeNavActive` and
     // is read at gesture time. If it ever leaks in here, the listener set starts following state
     // that changes under the finger, and a gesture loses its `touchend` mid-drag.
-    expect(isSwipeNavArmed('/chat', true)).toBe(true);
+    expect(isSwipeNavArmed('/chat', true, SHUT)).toBe(true);
   });
 });
 
 describe('swipeNavTargetHref', () => {
   it('returns adjacent tab href', () => {
-    expect(swipeNavTargetHref('/posts', 'next')).toBe('/communities');
-    expect(swipeNavTargetHref('/communities', 'prev')).toBe('/posts');
+    expect(swipeNavTargetHref('/posts', 'next', SHUT)).toBe('/communities');
+    expect(swipeNavTargetHref('/communities', 'prev', SHUT)).toBe('/posts');
   });
 
   it('returns null at ends', () => {
-    expect(swipeNavTargetHref('/camera', 'prev')).toBeNull();
-    expect(swipeNavTargetHref('/dashboard', 'next')).toBeNull();
+    expect(swipeNavTargetHref('/camera', 'prev', SHUT)).toBeNull();
+    expect(swipeNavTargetHref('/dashboard', 'next', SHUT)).toBeNull();
   });
 
   // C5 (user, 2026-09-29): the camera is a tab LEFT of the feed, so the swipe right from the feed is
   // its `prev` - the right-hand rubber band on `/posts` became a commit - and a swipe left from the
   // camera comes back to the feed.
   it('puts the camera left of the feed, and the feed right of the camera', () => {
-    expect(swipeNavTargetHref('/posts', 'prev')).toBe('/camera');
-    expect(swipeNavTargetHref('/camera', 'next')).toBe('/posts');
+    expect(swipeNavTargetHref('/posts', 'prev', SHUT)).toBe('/camera');
+    expect(swipeNavTargetHref('/camera', 'next', SHUT)).toBe('/posts');
   });
 
   it('reaches dashboard directly after chat (notifications moved to header)', () => {
-    expect(swipeNavTargetHref('/chat', 'next')).toBe('/dashboard');
-    expect(swipeNavTargetHref('/dashboard', 'prev')).toBe('/chat');
+    expect(swipeNavTargetHref('/chat', 'next', SHUT)).toBe('/dashboard');
+    expect(swipeNavTargetHref('/dashboard', 'prev', SHUT)).toBe('/chat');
+  });
+});
+
+describe('the swipe walks the bar (owner, 2026-12-10: it skipped the mail page)', () => {
+  it('goes chat -> mail -> dashboard and back while the Mail gate is open', () => {
+    expect(swipeNavTargetHref('/chat', 'next', OPEN)).toBe('/mail');
+    expect(swipeNavTargetHref('/mail', 'next', OPEN)).toBe('/dashboard');
+    expect(swipeNavTargetHref('/dashboard', 'prev', OPEN)).toBe('/mail');
+    expect(swipeNavTargetHref('/mail', 'prev', OPEN)).toBe('/chat');
+  });
+
+  it('skips mail as the bar does while the gate is shut, and /mail is no swipe route', () => {
+    expect(swipeNavTargetHref('/chat', 'next', SHUT)).toBe('/dashboard');
+    expect(isSwipeNavRoute('/mail', SHUT)).toBe(false);
+    expect(isSwipeNavRoute('/mail', OPEN)).toBe(true);
+    expect(isSwipeNavArmed('/mail', true, OPEN)).toBe(true);
+  });
+
+  it('is the camera then exactly the bar, for both gate states', () => {
+    for (const gates of [SHUT, OPEN]) {
+      expect(swipePlaces(gates).map((p) => p.id)).toEqual([
+        'camera',
+        ...mobileNavPlaces(gates).map((p) => p.id),
+      ]);
+    }
   });
 });
 
@@ -188,8 +218,8 @@ describe('swipeNavSlideOriginPx', () => {
 
 describe('resolveSwipeNavIndex', () => {
   it('maps nested post route to posts index, which the camera precedes', () => {
-    expect(resolveSwipeNavIndex('/camera')).toBe(0);
-    expect(resolveSwipeNavIndex('/posts/x')).toBe(1);
+    expect(resolveSwipeNavIndex('/camera', SHUT)).toBe(0);
+    expect(resolveSwipeNavIndex('/posts/x', SHUT)).toBe(1);
   });
 });
 
@@ -211,15 +241,26 @@ describe('transformTranslateXPx', () => {
   });
 });
 
-describe('MOBILE_SWIPE_PLACES', () => {
+describe('swipeDestinationDrawsBar', () => {
+  // The bar's old view-transition capture stays painted only toward a page that draws a bar: toward
+  // the camera it would float over the sliding pages.
+  it('is false toward the camera and true toward every bar tab, mail included', () => {
+    expect(swipeDestinationDrawsBar(swipeNavTargetHref('/posts', 'prev', SHUT)!)).toBe(false);
+    for (const gates of [SHUT, OPEN]) {
+      for (const p of mobileNavPlaces(gates)) {
+        expect(swipeDestinationDrawsBar(p.href), p.id).toBe(true);
+      }
+    }
+    expect(swipeDestinationDrawsBar(swipeNavTargetHref('/camera', 'next', SHUT)!)).toBe(true);
+  });
+});
+
+describe('swipePlaces', () => {
   // The camera is a SWIPE place and nothing else: a `mobileNav` camera would have drawn a fifth icon
   // in BottomNav, in the native iOS bar and - through APP_PLACES - in the desktop sidebar.
-  it('is the camera followed by exactly the bar places, and the camera is in no bar', () => {
-    expect(MOBILE_SWIPE_PLACES.map((p) => p.id)).toEqual([
-      'camera',
-      ...MOBILE_NAV_PLACES.map((p) => p.id),
-    ]);
+  it('has the camera in no bar', () => {
     expect(APP_PLACES.some((p) => p.id === 'camera' || p.href === '/camera')).toBe(false);
+    expect(swipePlaces(SHUT)[0].id).toBe('camera');
   });
 });
 

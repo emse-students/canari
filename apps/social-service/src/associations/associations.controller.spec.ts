@@ -607,7 +607,7 @@ describe('AssociationsController calendar event writes', () => {
   it('refuses a poster deletion from the same account', async () => {
     const { controller, service } = makeController(false);
     await expect(
-      controller.deleteEventImage('user1', undefined, 'asso1', 'ev1', 'Bearer t')
+      controller.deleteEventImage('user1', undefined, 'asso1', 'ev1')
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(service.clearEventImage).not.toHaveBeenCalled();
   });
@@ -625,7 +625,7 @@ describe('AssociationsController calendar event writes', () => {
   it('refuses the platform admin a poster change: a rewrite is the organiser own, typed', async () => {
     const { controller, service } = makeController(false);
     await expect(
-      controller.deleteEventImage('admin1', 'true', 'asso1', 'ev1', 'Bearer t')
+      controller.deleteEventImage('admin1', 'true', 'asso1', 'ev1')
     ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
     expect(service.clearEventImage).not.toHaveBeenCalled();
     // Read through the member's own flags: neither the admin tier nor the governing BDE is offered.

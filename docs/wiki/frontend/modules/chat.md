@@ -336,6 +336,27 @@ next pre-release - reader on `/posts` with a salon selected, owner posts: the ti
 notification is raised, no `POST /read` leaves; reader returns: count cleared, one `read` and one
 `read-mark`.
 
+### Mark all as read on the Discussions and Communities lists (owner, 2026-12-09)
+
+A quiet "Tout marquer comme lu" button (the same ghost `Button` as Mail's, top of the list, shown only
+while something is unread) on Discussions and Communautes. **No receipt, ever** (principle 1). Decision: [mark-all-read-is-one-local-action-per-list](../../decisions/2026-12-09/mark-all-read-is-one-local-action-per-list.md).
+Discussions: `markAllDiscussionsRead` (`useConversations`, pure part `utils/chat/discussionsRead.ts`)
+raises each DM/group/self thread's count-only `localReadSeed` over the unread rows it holds (an undated
+row only up to the server time seen), moves no watermark, saves the row; THIS DEVICE ONLY, other
+devices keep their badge until read there. The link and the clear share ONE predicate (a row is
+offered only if the clear would change it; rows the list hides and undated rows ahead of the server
+clock never offer it), the user id is lowercased like the rest of the read state, a failed save of one
+row is logged and the loop goes on (one toast at the end), and the other TABS of this browser drop the
+badge through the count-only form of `publishConversationRead` (no mark; that tab's zero is not
+persisted by the relay, the saved row is, and the event CARRIES the clearing tab's seed (`seed` of `conversation_read`, applied in `tabReadRelay.ts`'s no-mark branch) so the receiving tab neither recounts old + 1 on the next arrival nor saves the row without it; a newer arrival already there is recounted from the seed - and the zero SHOULD NOT be persisted: the zero is a display of a count that is
+derived from the messages and the `localReadSeed`, so a bare persisted zero without the seed is recomputed to the old count on the next load and persists nothing;
+the clearing tab already saved the row WITH the seed, and a second tab writing the same row races it (last writer wins, and could drop the seed or a message that landed meanwhile). One writer, one durable row).
+`saveClearedRows` is the per-row save loop (exported so it is tested). Communautes: `markAllCommunitiesRead`
+(`useChannelWorkspaces`) calls `markCommunityRead` for each community with a badge, so one
+`unread/clear` request per such community (below), private `clearedMarks`, synced to the other devices;
+`Promise.allSettled`, so one refused community never drops the others, and ONE toast however many refuse.
+The Communautes link sits at the top of the list whether or not a community is open.
+
 ### Mark a whole community as read (2026-10-13)
 
 **Asked by the user** (Discord's gesture): a long press on a community icon of the rail under a
@@ -936,7 +957,7 @@ in Rust), whitespace is collapsed first, and it is capped at 60 code points with
 quote is also cut by `cutReplyPreview`. Cosmetic edges (`is_invisible`): Rust strips per character,
 TS per grapheme, so a name's emoji joiners (ZWJ), Arabic/Syriac/Indic joiners (ZWNJ/ZWJ) and a
 subdivision flag's tag characters (U+E0020-U+E007F) survive in the app and not in a banner. The text-GIF preview (a pasted GIF link) keeps `[GIF]`.
-A media envelope holds ONE file (several files are several messages), so there is no `N photos` line.
+A media envelope holds ONE file (several files are several messages), so there is no `N photos` line. Several files of one send are drawn as one stack since 2026-12-09 ([media batch stack](media-batch-stack.md)); a stack member still previews as its own message.
 **A reply quote already stored as `[Média]` stays as persisted:** it is written once, into the reply,
 and is not rebuilt. Tests: `envelope.mediaPreview.test.ts`, and `push_text.rs` / `proto_fields.rs`.
 **Read on both phones (2026-11-22, `1.7.3-alpha.5`; Mi 9T 2026-11-20 in French, iPhone 12 in English):** the list row, the reply strip and the stored quote, and the native banner give the same words (`GIF`, `Video: caption`, `File: name`; a file with a caption drops its name, `Attachment: caption`).
@@ -8861,7 +8882,10 @@ choose, and the label is composed from what each device already holds.
   "Groupe".
 - **The avatar is the members' faces** (owner, 2026-12-08): an unnamed group with no image of its own
   draws TWO member faces overlapping (Messenger-like) instead of the generic icon, in the chat list
-  and in the global search rows. ONE implementation: `GroupAvatar` (`unnamed`) draws two `Avatar`s, so
+  in the global search rows, the open conversation's header (desktop and the phone pill), its side
+  panel and both share pickers (owner, 2026-12-09; the flag is `resolveConversationListPresentation`'s
+  `unnamedGroup`, carried as `ChatHeader`/`ChatGroupPanel` `unnamedGroup` and `ShareCandidate.unnamedGroup`;
+  two faces, never three, so a face is always a name of the title). ONE implementation: `GroupAvatar` (`unnamed`) draws two `Avatar`s, so
   each face keeps its initials fallback and the birthday ring (nothing around the faces clips). The two
   are the FIRST of `otherMembersSorted`, the very list the label spells (`UNNAMED_GROUP_FACES`,
   `unnamedGroupFaceIds`), so a face is always one of the names in the title. The flag travels as
@@ -9571,3 +9595,7 @@ Re-encodes of a conversation's staged photos run one at a time (`photoSyncByConv
 RUNS and encodes only the entries whose `hd` marker differs from it, so the last requested state wins whatever order the encodes
 finish in. A pick that finished after the switch moved queues a pass as well. The flag is kept only while photos are staged (set
 only with something staged, deleted when the staging empties, cleared at sign-out).
+
+### The sidebar search also offers members with no conversation (owner, 2026-12-09)
+
+While words are typed in the Discussions field, a "Personnes" section under the conversation rows lists matching members with no direct conversation (never the reader, an existing DM peer or a blocked account); a tap starts the DM through `Sidebar`'s `handleStartDirect`, the "+" panel's own path (`onAddContact`), and a refusal is a toast. The list also lost its top padding on that tab (the band under the field). Mechanism: [universal-search](../universal-search.md#people-with-no-conversation-yet-and-the-gap-under-the-field-owner-2026-12-09).

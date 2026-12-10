@@ -162,6 +162,15 @@ export interface MediaRef {
    * older client ignores it and plays the media as it is.
    */
   loudness?: MediaLoudness;
+  /**
+   * The send this media belongs to, when one gesture sent several photos or videos together
+   * (`MediaMsg.batch_id`, `batch_count`): the thread draws the members of one batch as ONE stack. Absent
+   * is a media sent alone, as is a batch of fewer than 2. An older client ignores it and shows each
+   * media as its own item ([media batch stack](docs/wiki/frontend/modules/media-batch-stack.md)).
+   */
+  batchId?: string;
+  /** How many media the send held, with {@link MediaRef.batchId}. */
+  batchCount?: number;
 }
 
 /** The intents a client can name; see {@link MediaRef.intent}. */

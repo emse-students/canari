@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { advanceBaseline, badgeFor } from './placeSeenState';
+import { advanceBaseline, aggregateBadges, badgeFor } from './placeSeenState';
 
 describe('badgeFor', () => {
   it('is nothing when nothing is unread, visited or not', () => {
@@ -57,5 +57,26 @@ describe('advanceBaseline: the transitions', () => {
     expect(advanceBaseline(5, 0, false, false)).toBe(5);
     expect(advanceBaseline(5, 0, true, false)).toBe(5);
     expect(advanceBaseline(null, 0, true, false)).toBeNull();
+  });
+});
+
+describe('aggregateBadges: one badge for the places folded behind "Plus"', () => {
+  it('is nothing when none of them has one', () => {
+    expect(aggregateBadges([])).toEqual({ kind: 'none', count: 0 });
+    expect(aggregateBadges([{ kind: 'none', count: 0 }])).toEqual({ kind: 'none', count: 0 });
+  });
+
+  it('sums the new counts and ignores seen ones while something is new', () => {
+    expect(
+      aggregateBadges([
+        { kind: 'new', count: 2 },
+        { kind: 'seen', count: 7 },
+        { kind: 'new', count: 3 },
+      ])
+    ).toEqual({ kind: 'new', count: 5 });
+  });
+
+  it('is a seen dot when only seen-but-unread items remain', () => {
+    expect(aggregateBadges([{ kind: 'seen', count: 4 }])).toEqual({ kind: 'seen', count: 4 });
   });
 });

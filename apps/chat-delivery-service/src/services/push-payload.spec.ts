@@ -436,7 +436,7 @@ describe('buildInternalApnsRequest', () => {
       });
     const aps = (r: ReturnType<typeof activity>) => r.payload.aps as Record<string, unknown>;
     const reaction = activity('p1', 'social_reaction');
-    const comment = activity('p1', 'social_comment');
+    const comment = activity('p1', 'social_comment', { commentId: 'c1' });
     // One identity for the post, whatever the kind; another post is another notification.
     expect(aps(reaction)['thread-id']).toBe('post_activity_p1');
     expect(aps(comment)['thread-id']).toBe('post_activity_p1');
@@ -444,7 +444,7 @@ describe('buildInternalApnsRequest', () => {
     expect(comment.collapseId).toBe('post_activity_p1');
     expect(activity('p2', 'social_comment').collapseId).toBe('post_activity_p2');
     // An ALERT rings as every social push does.
-    expect(aps(comment).sound).toBe('default');
+    expect(aps(comment).sound).toBe(IOS_NOTIFICATION_SOUND.comment);
     expect(aps(comment)['interruption-level']).toBeUndefined();
     // A QUIET update replaces it with no sound, filed passively, and says so to a wake too.
     const quiet = activity('p1', 'social_comment', { quiet: 'true' });
@@ -469,7 +469,7 @@ describe('buildInternalApnsRequest', () => {
     expect(activity('p'.repeat(60), 'social_comment').collapseId).toBeUndefined();
   });
 
-  it('names the palette-A trill Android files the same push under, and the default elsewhere', () => {
+  it('names the palette-A trill Android files the same push under, and no sound where Android is silent', () => {
     const sound = (data: Record<string, string>) =>
       (buildInternalApnsRequest('t', 'b', data).payload.aps as Record<string, unknown>).sound;
     // A salon message: mention when the server computed it names this recipient (canari_mentions_v3).
@@ -489,9 +489,21 @@ describe('buildInternalApnsRequest', () => {
     ).toBe(IOS_NOTIFICATION_SOUND.comment);
     // A form or a booking notice: the "confirm" sound.
     expect(sound({ type: 'form_reminder', formId: 'f1' })).toBe(IOS_NOTIFICATION_SOUND.confirm);
-    // A post, a reaction to a post, the agenda, a trend stay on the system default (silent on Android).
-    expect(sound({ type: 'social', contentKey: 'social_post', postId: 'p1' })).toBe('default');
-    expect(sound({ type: 'social', contentKey: 'social_reaction', postId: 'p1' })).toBe('default');
+    // A post, a like, a follower, the agenda, a trend are SILENT on Android (canari_social) and so
+    // here: the `sound` key is absent (never "default"), the banner still shows (owner, 2026-12-09).
+    for (const contentKey of [
+      'social_post',
+      'social_reaction',
+      'social_follow',
+      'agenda_event',
+      'live_started',
+      'minesweeper_win',
+    ]) {
+      const aps = buildInternalApnsRequest('t', 'b', { type: 'social', contentKey, postId: 'p1' })
+        .payload.aps as Record<string, unknown>;
+      expect(aps).not.toHaveProperty('sound');
+      expect(aps.alert).toBeDefined();
+    }
   });
 });
 

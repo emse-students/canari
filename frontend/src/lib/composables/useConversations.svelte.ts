@@ -28,6 +28,7 @@ import type {
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import {
   chat_group_remove_member_confirm,
+  chat_mark_all_read_failed,
   chat_system_removed_from_group,
   chat_unopenable_start_again_failed,
   common_delete_button,
@@ -143,6 +144,8 @@ import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalErr
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
+import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
+import { serverTimeSeen } from '$lib/utils/chat/serverClock';
 import { mergeMessagePage } from '$lib/utils/chat/messageMerge';
 import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { nextEchoMessages } from '$lib/utils/chat/salonEcho';
@@ -178,6 +181,8 @@ import {
   type OverlayClose,
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import { mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
+import type { FcmCacheInjection } from '$lib/utils/chat/fcmCache';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
 import { currentEntryKey, memoryFor } from '$lib/navigation/historyEntry';
@@ -496,13 +501,14 @@ export function useConversations() {
   /** The state every way out of a thread ends: the selection, the drawer, the landing, the salon. */
   function leaveThread(reason: 'back' | 'navigation' = 'back') {
     // Backing out of the thread ends any landing, or the target would be re-selected instantly.
-    // A NAVIGATION out of the thread ends it too, EXCEPT while the landing is still EN ROUTE: then
-    // the navigation is the landing's own route request (a tap on a notification while another
-    // conversation is open drains this very overlay in `beforeNavigate`), and ending the landing
+    // A NAVIGATION out of the thread ends it too, EXCEPT while the landing's OWN route request is in
+    // flight (`notifNav.routing`, set around that `goto` alone): then the navigation is that
+    // request (a tap on a notification while another conversation is open drains this very overlay
+    // in `beforeNavigate`), and ending the landing
     // there lost the tap - the page arrived on the right tab with nothing selected and nothing
     // logged (Mi 9T, 2026-12-09). Once the landing has ARRIVED, a navigation is the reader walking
     // away by hand and releases it, or a later return to the tab would re-open the target.
-    if (reason === 'back' || !notifNav.enRoute) endLandingUnlessTarget(null);
+    if (reason === 'back' || !notifNav.routing) endLandingUnlessTarget(null);
     else if (notifNav.pending) {
       Log.d(
         'conversations',
@@ -1896,7 +1902,9 @@ export function useConversations() {
    * Called by the login the moment it holds both the device key and the open store - on the vault
    * path that is BEFORE the token refresh and the revocation answer, which the user decided to
    * allow (2026-10-12) on the condition that a refused login removes everything drawn
-   * ({@link discardLandingPreview}). It reads, it never sends or writes: see `landingPreview.ts`.
+   * ({@link discardLandingPreview}). THE DRAW reads, it never sends or writes: see
+   * `landingPreview.ts`. The one write is the push cache's, and it comes AFTER the draw and only
+   * once the server has confirmed the device (`takePushCache`).
    *
    * It only ever ADDS a row the map does not hold: a warm session, or a restore that already ran,
    * owns the row and is left alone. And it marks the row as a preview only while no session owns
@@ -1918,6 +1926,16 @@ export function useConversations() {
      * read, so a withdrawal never has to wait for a read in flight: the read lands on nothing.
      */
     isCurrent?: () => boolean;
+    /**
+     * Takes the native push cache into the store, once per login (`sessionAuth`), and answers what
+     * it wrote - or `null` when the take is refused (device not confirmed, login withdrawn, signed
+     * out). Asked AFTER the draw, never before it, and only for a conversation target: it writes
+     * plaintext, which the draw never does, so it waits for the server's confirmation of the device.
+     * The tapped message the notification carried (decrypted natively, no MLS) is then merged into
+     * the drawn row. The write goes through the store's own writer and its compare-and-set
+     * (`fcmCache.ts`); the login's later merge is idempotent by message id.
+     */
+    takePushCache?: () => Promise<FcmCacheInjection | null>;
   }): Promise<void> {
     const targetId = notifNav.pending;
     if (!targetId) return;
@@ -1931,6 +1949,7 @@ export function useConversations() {
     });
     if (typeof preview === 'string') {
       input.log(`[LANDING_PREVIEW] nothing drawn for ${targetId.slice(0, 8)} (${preview})`);
+      await drawPushedMessages(input, targetId);
       return;
     }
     // The landing may have been left, or another source may have written the row, while the store
@@ -1957,10 +1976,71 @@ export function useConversations() {
       landingPreviewOwner = input.owner ?? null;
     }
     input.log(
-      `[LANDING_PREVIEW] ${targetId.slice(0, 8)} drawn from the local store ` +
+      `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${targetId.slice(0, 8)} drawn from the local store ` +
         `(${preview.messageCount} message(s); store open ${input.storeOpenMs ?? '?'} ms, ` +
         `read ${Math.round(performance.now() - readStart)} ms) ${sessionUp ? 'after' : 'before'} ` +
         'the session is up'
+    );
+    await drawPushedMessages(input, targetId);
+  }
+
+  /**
+   * Draws the messages the push cache carried for the landing target, once the take is allowed.
+   *
+   * Memory only: the take already wrote them through the store's writer, and nothing here persists.
+   * A row the target had none of (a correspondent the device has no conversation with) is built
+   * from the placeholder the take wrote, and is a preview like any other while no session owns the
+   * map. Idempotent by message id, so the login's later merge of the same take adds nothing.
+   */
+  async function drawPushedMessages(
+    input: {
+      userId: string;
+      isSessionUp: () => boolean;
+      owner?: number;
+      isCurrent?: () => boolean;
+      log: (msg: string) => void;
+      takePushCache?: () => Promise<FcmCacheInjection | null>;
+    },
+    targetId: string
+  ): Promise<void> {
+    if (isChannelConversationId(targetId) || !input.takePushCache) return;
+    const takeStart = performance.now();
+    let taken: FcmCacheInjection | null;
+    try {
+      taken = await input.takePushCache();
+    } catch (e) {
+      input.log(`[LANDING_PREVIEW] push cache not taken for the draw: ${String(e)}`);
+      return;
+    }
+    if (!taken) {
+      input.log(
+        `[LANDING_PREVIEW] push cache not taken: the device is not confirmed or the login ended`
+      );
+      return;
+    }
+    if (input.isCurrent && !input.isCurrent()) {
+      input.log(
+        `[LANDING_PREVIEW] ${targetId.slice(0, 8)} pushed message(s) not drawn: login withdrawn`
+      );
+      return;
+    }
+    if (notifNav.pending !== targetId) return;
+    const mine = taken.messages.filter((msg) => msg.conversationId === targetId);
+    if (mine.length === 0) return;
+    const hadRow = conversations.has(targetId);
+    const merged = mergeFcmMessagesIntoConversations(
+      mine,
+      conversations as Map<string, Conversation>,
+      input.userId,
+      taken.placeholders
+    );
+    if (!hadRow && conversations.has(targetId) && !input.isSessionUp()) {
+      landingPreviewKey = targetId;
+      landingPreviewOwner = input.owner ?? null;
+    }
+    input.log(
+      `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${merged} pushed message(s) drawn after the device was confirmed ` +
+        `(${Math.round(performance.now() - takeStart)} ms)`
     );
   }
 
@@ -1977,6 +2057,19 @@ export function useConversations() {
     if (landingPreviewKey !== key) return;
     selectedContact = key;
     ensureMobileConvoHistory();
+  }
+
+  /**
+   * Marks a salon row drawn from the rail (`drawSalonFromRail`) as the landing's preview while no
+   * session owns the map, so it is selected without acting ({@link previewSelect}) and removed
+   * again by the same paths as any preview ({@link discardLandingPreview}): a refused login, a
+   * landing left. No login owns it - it was drawn by the landing itself, at router-ready.
+   */
+  function adoptRailPreview(key: string, log: (msg: string) => void) {
+    if (!conversations.has(key)) return;
+    landingPreviewKey = key;
+    landingPreviewOwner = null;
+    log(`[LANDING_PREVIEW] ${key.slice(0, 8)} drawn from the rail before the session is up`);
   }
 
   /** The session is up and now owns the previewed row: it stays, and stops being a preview. */
@@ -2002,7 +2095,7 @@ export function useConversations() {
   ) {
     const key = landingPreviewKey;
     if (key === null) return;
-    if (owner !== undefined && owner !== landingPreviewOwner) {
+    if (owner !== undefined && landingPreviewOwner !== null && owner !== landingPreviewOwner) {
       log(
         `[LANDING_PREVIEW] ${key.slice(0, 8)} kept: drawn by another login than the one ending (${reason})`
       );
@@ -3695,7 +3788,35 @@ export function useConversations() {
 
   // ── Exposed API ───────────────────────────────────────────────────────────
 
+  /**
+   * "Tout marquer comme lu" on the Discussions list: every DM, group and self thread with a badge is
+   * covered LOCALLY (count-only seed) and saved. It sends NO read receipt - the reader cleared a
+   * badge, nobody learns they looked (principle 1; `read-receipt-privacy.md`). A failed save is said.
+   */
+  async function markAllDiscussionsRead(ctx: ConversationContext): Promise<void> {
+    Log.d('READ', 'mark all discussions read: requested');
+    const me = ctx.userId.toLowerCase();
+    const changed = markAllDiscussionsReadLocally(conversations, me, serverTimeSeen(me));
+    // The other tabs of this browser drop the badge too: the selection form of the tab channel (no
+    // mark), which zeroes it only when nothing newer arrived there. No receipt, no network.
+    for (const key of changed) {
+      const row = conversations.get(key);
+      publishConversationRead(
+        key,
+        row?.lastMessageAt ?? 0,
+        undefined,
+        row?.localReadSeed ?? undefined
+      );
+    }
+    await saveClearedRows(
+      changed,
+      (key) => saveConversation(key, ctx),
+      () => showToast(chat_mark_all_read_failed(), 'error')
+    );
+  }
+
   return {
+    markAllDiscussionsRead,
     /** The leader half of a follower tab's gestures - registered by the session (`tabCommitDelegation`). */
     delegatedCommitExecutors,
     /** Reactive SvelteMap of all conversations keyed by conversation name. */
@@ -3734,6 +3855,7 @@ export function useConversations() {
     },
     previewLandingTarget,
     previewSelect,
+    adoptRailPreview,
     endLandingPreview,
     discardLandingPreview,
 
