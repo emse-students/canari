@@ -14,6 +14,208 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-10
+
+### Changed - a notification tap on a killed app opens its conversation without waiting for MLS or the network
+
+The salon is selected from the device copy at router-ready, the tapped message is drawn from the push cache once the device is confirmed (never written after a wipe), and an opening ask is consumed once by a mounted page instead of replaying on tab switches ([latency](docs/wiki/frontend/notification-to-conversation-latency.md#a-killed-app-tap-selects-from-the-device-copy-and-draws-the-tapped-message-before-mls-2026-12-09-reading-owed)).
+
+### Fixed - tapping a notification while the app is in the background opens the conversation, not only the tab
+
+With another conversation open, the tap routed to the right tab and then lost its target (the thread's overlay close ended the landing). A navigation no longer ends it; only the reader's Back does ([latency](docs/wiki/frontend/notification-to-conversation-latency.md#a-tap-on-a-resumed-app-opened-the-tab-and-no-conversation-owners-log-2026-12-09)).
+
+### Changed - a tab you have looked at shows a yellow dot, red returns only for what is new
+
+On Messagerie, Communautes and Mail, unread items you have already seen keep a small yellow dot instead of the red badge; a new arrival brings the red badge back with the count of NEW items ([navigation](docs/wiki/frontend/section-navigation.md#the-seen-dot-2026-12-08)).
+
+### Changed - the admin people list is searched and paged by the server
+
+`/admin/people` reads one page at a time (search on submit, "administrators only" and the counts answered by the server, "show more" for the next page) instead of loading every account, and a person's page now lists which profile fields changed and who changed them, never the values. See [core-service](docs/wiki/services/core-service.md#the-admin-people-list-s5-2026-12-08).
+
+### Fixed - Android : les notifications jouent de nouveau les gazouillis de Canari au lieu du son par défaut
+
+Les canaux de notification stockaient leur son par un numéro de ressource qu'une version suivante a décalé ; les messages, mentions, réactions et la sonnerie d'appel jouaient donc le son par défaut. Les canaux passent en `_v3` et nomment le fichier (le mail reçoit le gazouillis des messages) ; ce que l'utilisateur avait réglé est repris ([sounds](docs/wiki/frontend/sounds.md#a-channel-sound-is-stored-by-name-never-by-numeric-id-2026-12-09)).
+
+### Fixed - a community invitation card shows its image in the native apps
+
+The thumbnail of a community invite link was a relative `/api/media/public/<id>` path, which reaches no API from the iOS and Android shells (a broken image icon); it is now built by one helper, `publicMediaSrc`, as `GroupAvatar` and the join page do. A card with no image, or whose image fails to load (logged), draws the community's initials. See [sharing](docs/wiki/frontend/sharing.md#which-canari-links-preview-as-what-they-name-2026-11-13).
+
+The sealed-mail-password test no longer fails by chance when random ciphertext happens to contain three letters of the account name.
+
+### Fixed - the home "Discussions" card shows a salon's last message instead of "Open to read the messages"
+
+The row reads the copy of the salon's last page this device keeps, with no history request and no open, and draws a stored row only while the server proves it is the salon's current last message (`lastId` of the unread counts): a deleted or edited message is never a preview (the proof is withdrawn by a live delete or edit and by a lost stream). See [the card](docs/wiki/frontend/modules/chat.md#the-home-discussions-card-lists-recent-salons-beside-the-conversations-2026-12-05).
+
+### Changed - an owner decision is its own file, no longer a numbered item
+
+Two pull requests recording a decision the same day no longer collide on the next number
+([decisions README](docs/wiki/decisions/README.md)).
+
+### Fixed - the feed has no search row, and a focused text field no longer glows
+
+The search row added to the Fil overlapped the tab pill on phones; it is removed (a magnifier opens the search, in the phone header and the desktop heading) while Discussions and Mail keep theirs. Text fields lost their yellow focus border, glow and ring everywhere: the caret is the signal. See [controls](docs/wiki/frontend/controls.md#no-focus-highlight-on-a-text-field-owner-2026-12-09).
+
+### Fixed - the phone conversation header is glass again, and the Mail tab shows the common header
+
+The floating glass header of the phone conversations is restored (the tab bar fix stays), and the Mail tab shows the Canari header again with its list title at the page-title step. See [chat](docs/wiki/frontend/modules/chat.md) and [mail client](docs/wiki/mail-client.md).
+
+Mail rows follow Discussions (photo stays on hover and selection, "+" to write on phones, the big button on desktop), the selection bar is one short row, and the phone header shows the bell, launcher and avatar on every tab. See [owner decisions](docs/wiki/decisions/2026-12-09/mail-tab-aligned-on-discussions.md).
+
+### Changed - the image scan lets the authentik glibc advisory through, and the backlog follows 1.10.0
+
+CVE-2026-136270 (glibc deb13u5 in the authentik image) is allowlisted as unreachable until authentik ships deb13u6; `1.9.1` and `1.9.2` leave the plan and `1.10.0` is held until everything in flight is ready ([decisions](docs/wiki/decisions/owner-decisions-of-2026-12-09.md)).
+
+### Changed - on iPhone, the notifications silent on Android are silent too
+
+Likes, new posts, followers, the agenda, a followed live and a Minesweeper win still show as banners but no longer play the platform sound ([sounds](docs/wiki/frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09)).
+
+### Fixed - the mail tab shows its kept folders and list at once on a reload, with a spinner instead of a sign-in look
+
+The device copy is drawn as soon as the device key is held, while the mailbox opens, marked "Actualisation..." and replaced by the server's answer; the sign-in form no longer shows during a normal resume and the mail-tls WASM is fetched earlier ([mail client](docs/wiki/mail-client.md#the-tab-opens-at-once-from-the-device-copy-2026-12-09)).
+
+### Fixed - a reply opens with an empty field, the quote sits below it, and the answer buttons are at the top
+
+The composer no longer dumps the original with raw `> ` chevrons into the field you type in: it is shown below, collapsed behind a "..." toggle, and still sent as before; the field fills the dialog. Reply, Reply all and Forward move to each message's header ([mail-client](docs/wiki/mail-client.md#the-design-pass-2026-12-08)).
+
+### Fixed - a mail row names its newest senders first and shows their faces, never your own
+
+The inbox row led with the OLDEST sender (Zimbra lists them oldest first) and drew the first one's photo, or yours. It now reads "Anne, Jacques, Arnauld" newest first, "moi" last, "+N" past three, and shows the others' faces, stacked from two ([mail client](docs/wiki/mail-client.md#a-rows-names-and-faces-owner-2026-12-09)).
+
+### Added - Mail: select every conversation of a folder or search, not only the 50 loaded
+
+After "Tout selectionner" a banner offers all the conversations of the folder; archive, trash, delete, read and move then run on all of them in batches, with progress and a confirmation naming the count for a delete ([mail-client](docs/wiki/mail-client.md#the-usual-tools-2026-12-08)).
+
+### Added - "Tout marquer comme lu" on Discussions and Communautes
+
+A discreet link at the top of each list, like Mail's, clears your own badges and sends no "Vu" to anyone ([chat](docs/wiki/frontend/modules/chat.md#mark-all-as-read-on-the-discussions-and-communities-lists-owner-2026-12-09)).
+
+### Changed - the photos and videos of one send show as one stack, and the thumbnail download button is gone
+
+Media picked together and sent in one gesture are drawn as stacked sheets with a count, a tap opening the viewer on that batch (a reaction or a deletion applies to the whole send, and the stack shows every member's reactions). Download moved to the full-screen viewer and the long-press menu. Old clients show separate items as before ([media batch stack](docs/wiki/frontend/modules/media-batch-stack.md)).
+
+### Fixed - replaced and orphaned stored images and vault documents are now deleted, and a failed delete is retried
+
+A replaced or deleted logo, event, product, partner or group image, and a deleted vault document, used to be removed by one best-effort call that was forgotten on failure. They go through a retried outbox that never deletes an object a row still cites, and other services only queue; two reconcilers (public images, storage orphans) and the outbox drain report in dry-run until their switches are set (the classification pass has its own). Writers and the drain follow one ordering protocol (a delete reservation in the media index, cleared by any new citation), so a delete never races a new reference. See [media-service](docs/wiki/services/media-service.md#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09).
+
+### Changed - deleting an account or revoking a device empties the media cache, the logo cache is capped, object backups keep about 2 months
+
+The ciphertext cache, its ledger and the association logos are emptied at account deletion and device revocation when no other account lives on the install; the logo cache keeps 200 entries; object backups drop the monthly points (14 daily, 8 weekly), and the privacy policy and the register say so ([media retention](docs/wiki/decisions/media-retention-2026-12-06.md), [backups](docs/wiki/decisions/2026-12-09/media-backups-keep-about-two-months.md), [mobile](docs/wiki/frontend/mobile.md)).
+
+### Changed - the stored move logs of ranked wins are packed
+
+The replay of a ranked win is stored in the packed form the submit now uses, and migration 204 packs every log already
+in the database (the jsonb log stays until a later migration drops it). See
+[the stored log](docs/wiki/frontend/modules/minesweeper.md).
+
+### Fixed - a ranked win could not be submitted when its move log was long
+
+A filter in front of the service refused the 20-40 KB JSON body of a ranked win with a 403, so the win never reached
+the server and the client dropped it. The log is now sent packed (about a tenth of the size) and unpacked by the server;
+older builds' plain log is still accepted. See [the log on the wire](docs/wiki/frontend/modules/minesweeper.md).
+
+### Added - a moderator sees the rhythm of a game against the player's others and everybody else's
+
+From a row of the Games ranking, a global admin opens the histogram of the gaps between the moves of a game over the same
+player's other games and the other players', with the distance to each and the rank of each feature. A lead for review, not a
+verdict. See [the profile](docs/wiki/frontend/modules/minesweeper.md).
+
+### Security - a ranked win whose rhythm is far from every other player's is refused
+
+For a win under 4 minutes or in the top 10, the server compares the gaps between its moves with everybody else's (KS
+distance) and refuses a distance above 0.5, a shape no hand in the 448 measured games came near. See
+[the evidence](docs/wiki/frontend/modules/minesweeper.md).
+
+### Security - a ranked win held at an inhuman pace is refused, and one with no long pause is marked
+
+A game with more than 150 moves in 30 seconds (5 a second held, against 3.8 for the fastest hand measured) is refused by the
+server and springs the client's trap. The review list marks a win whose gaps hold no long pause (below 1% of them over five
+times the median), which a program adding uniform or gaussian noise to a delay never makes. See
+[the evidence](docs/wiki/frontend/modules/minesweeper.md).
+
+### Fixed - a group's push banner carries its new name after a rename made while the app was closed
+
+The native push path now writes the device's sealed names copy when the message it already decrypted is a group name or rename, by the app's own newer-wins rule, under a lock shared with the app. See [sealed names](docs/wiki/protocols/sealed-names.md#the-native-copy-learns-a-name-while-the-app-is-closed-2026-12-09).
+
+### Changed - the desktop rail and the Menu
+
+The desktop rail lists Feed, Communities, Chats, Mail, Notifications, Agenda and the Menu (ex "Tableau de bord"); the Menu groups Campus life and Services as a grid of icons ([navigation](docs/wiki/frontend/section-navigation.md#the-menu-and-the-desktop-rail-owner-2026-12-09)).
+
+### Changed - a payment, a booking, a call and a group invite say "needs a connection" BEFORE the tap when offline
+
+One shared guard (`needsConnectionNow`, `Button requiresServer`, `NeedsConnectionNote`) reads the connectivity verdict and disables these controls instead of failing after the tap. See [offline](docs/wiki/offline.md). A control disabled by a wrong "unreachable" verdict can lift it: it asks one probe, and the note offers Retry.
+
+### Added - sept nouveaux gazouillis : mail, commentaire, paiement, validation, fin d'appel, erreur, livraison
+
+Chaque événement choisi par le propriétaire a son son maison, dans l'app (réglage Bruitages, jamais en arrière-plan) et, pour le mail, les commentaires et les formulaires, dans la notification système (Android : canaux `canari_comments` et `canari_forms_v2` ; iOS : fichiers du bundle). Les likes, nouveaux posts, abonnés et l'agenda restent silencieux ([sounds](docs/wiki/frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09)).
+
+### Fixed - the notifications-off card is one short line and follows the permission
+
+Settings > Notifications says "Notifications désactivées sur cet appareil." with an "Activer" button under it (no paragraph squeezed beside the button), and re-reads the permission when the app returns to the foreground, so the card goes away once it is granted from the system settings. See [durable-rules](docs/wiki/durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts).
+
+### Fixed - the agenda and your own profile open from the device when the server cannot be reached
+
+Both used to open on nothing offline. They now draw the last answer they were shown, sealed under the device key and gone at sign-out, with a "saved copy" notice; a refusal from the server is never covered. One shared primitive, `lastAnswerCache`, for the forms and the associations next ([offline](docs/wiki/offline.md#the-last-answer-cache-192)).
+
+### Fixed - a comment tapped offline, or that got no answer, is queued under its client id and sent at the reconnect, no longer handed back
+
+The text is kept on the device by the publish queue and the same id makes a repeat one comment. See [posts](docs/wiki/frontend/modules/posts.md#the-other-composers-on-the-same-queue).
+
+### Fixed - starting a conversation with someone could create two 1:1s with the same person
+
+A start for a person already being started now joins the running one, the server answers a second 1:1 creation with the live one instead of writing it, and an orphan 1:1 nobody is seated in no longer blocks a new start, and a new group is no longer created while the MLS state is handed to the background engines ([chat-delivery](docs/wiki/services/chat-delivery.md#one-live-11-per-creator-and-peer-2026-12-09)).
+
+### Fixed - a reaction or a poll vote tapped with no network is kept and sent when it is back
+
+It used to be rolled back and thrown away. It now joins the durable owed-writes base and survives a kill; a replay the server refuses is told. See [offline and weak network](docs/wiki/frontend/offline-and-weak-network.md#post-reactions-and-poll-votes-are-owed-2026-12-08).
+
+### Fixed - a push for a group whose kind the server could not read is no longer titled with the sender
+
+When the push declared no `isGroup` and carried no group name (always, since sealed names), the banner read the group as a direct message. The Android service, the iOS extension and the app now ask the device's sealed names first, and a held name makes the conversation a group; a push with neither is logged under `[GROUP_KIND]`. See [sealed names](docs/wiki/protocols/sealed-names.md).
+
+### Added - the search page shows your recent searches and type shortcuts; its scroll is fixed
+
+Before you type, the search page offers your last searches (kept on this device only) and five type chips (Tout, Personnes, Discussions, Associations, Événements); with the keyboard open the header stays pinned and the results scroll down to the keyboard ([search](docs/wiki/frontend/universal-search.md#the-page-before-anything-is-typed-owner-2026-12-09)). With the keyboard open, no page keeps a grey band where the tab bar was: content ends at the keyboard.
+
+### Changed - the association settings hub is five groups
+
+The settings of an association, a list and an institution are grouped as Identite, Personnes, Argent, Activites and Coffre, with "Archiver ou supprimer" apart; Encaissement gathers the Lydia account, the cashiers and the delegation, and old links keep working. See [section-navigation](docs/wiki/frontend/section-navigation.md#the-settings-hub-in-five-groups-owner-2026-12-09).
+
+### Fixed - the bottom bar is no longer covered by the page arriving in a swipe
+
+The incoming page's transition layer was stacked above the bar for ~200 ms; the bar's layer now sits above it by an explicit z-index ([section navigation](docs/wiki/frontend/section-navigation.md#the-swipe-walks-the-bar-and-the-bar-stays-on-screen-2026-12-10-reading-owed)).
+
+### Changed - the Discussions search finds every member, and the list no longer starts under a large empty band
+
+Typing in the Discussions search also lists members you have no conversation with yet; tapping one opens the DM, as the "+" does. The empty band under the search row is gone ([search](docs/wiki/frontend/universal-search.md#people-with-no-conversation-yet-and-the-gap-under-the-field-owner-2026-12-09)). Tapping a conversation in the results now opens it at once (it used to wait for a tab switch), and the results use the same rows as the conversation list on an opaque panel.
+
+### Fixed - the desktop rail no longer cuts off its lower buttons
+
+On a short window or at a large zoom, the places that do not fit the left rail now sit behind a "Plus" button that opens a menu in the same order ([navigation](docs/wiki/frontend/section-navigation.md#the-rail-overflows-into-a-plus-menu-2026-12-09)).
+
+### Fixed - the search page has one background, not a grey band over the app's
+
+The header and the column painted a flat grey over the app's tinted background ([search](docs/wiki/frontend/universal-search.md#where-it-sits)).
+
+### Fixed - the section swipe walks exactly the bottom bar (Mail included) and the bar no longer disappears during the slide
+
+The swipe read the four ungated places, so it jumped from Chats to the Dashboard past the Mail tab; it now walks the camera plus `mobileNavPlaces(gates)`, the bar's own list. The bar's old view-transition capture was hidden, so the bar vanished while the destination loaded ([section-navigation](docs/wiki/frontend/section-navigation.md#the-swipe-walks-the-bar-and-the-bar-stays-on-screen-2026-12-10-reading-owed)).
+
+### Changed - an unnamed group shows its members' faces in the conversation header, the group panel and the share pickers
+
+The stack of member faces already drawn in the list and the search now also leads the open conversation's header (phone pill included), its side panel and both share pickers, from the one resolved flag. See [chat](docs/wiki/frontend/modules/chat.md#an-unnamed-group-no-name-stored-the-members-first-names-drawn).
+
+### Fixed - a new school mail shows in the open inbox and on the Mail badge without a reload
+
+With the notifications on and several tabs open, only the tab holding the mail watch heard of a new mail: the notice came from it while the tab showing the Mail screen kept its old list. The holder now tells the other tabs, and the Mail badge follows a change seen from another tab of the app too ([transport](docs/wiki/mail-client-transport.md#the-live-list-owner-2026-12-08)).
+
+### Changed - the 1.10.0 what's-new replaces 1.9.2's
+
+`store/whats-new.txt` and the in-app news now describe 1.10.0: seven new sounds, renamed groups named in native notifications, offline reactions, votes, agenda and profile, admin people list, the one-line notifications card. One centred id, `whats-new-1-10-0` ([guided-help](docs/wiki/frontend/guided-help.md#whats-new-in-1100)).
+
+### Changed - the what's new after an update is three one-line items
+
+The in-app "Quoi de neuf" lists at most three short items (mark everything read, simpler mail reply, new sounds) instead of one long paragraph; a version with no real novelty shows none. The store text keeps the visible fixes. See [guided-help](docs/wiki/frontend/guided-help.md#whats-new-in-1100).
+
 ## [1.9.2] - 2026-12-09
 
 ### Fixed - the admin pages draw ONE navigation bar, not two or three
