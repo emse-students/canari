@@ -2116,6 +2116,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
  */
 export function conversationRecency(convo: RecencyFields): number {
   const server = convo.serverLastMessageAt ?? 0;
+  // A ROW HOLDING NOTICES ONLY AND A CREATION INSTANT sits at that instant, not at the server's
+  // floor: the floor counts an invitation frame, and a notice never lifts a row (2026-12-10).
+  const created = noticeOnlyCreation(convo);
+  if (created !== undefined) return created;
   for (let i = convo.messages.length - 1; i >= 0; i--) {
     if (isNoticeRow(convo.messages[i])) continue;
     const at = messageTime(convo.messages[i]);
@@ -2151,6 +2155,30 @@ export type RecencyFields = Pick<
  *   nothing: it is also the creation moment of an empty room).
  */
 export function conversationHasActivity(convo: RecencyFields): boolean {
+  return conversationHasMessageActivity(convo) || noticeOnlyCreation(convo) !== undefined;
+}
+
+/**
+ * The instant a group was CREATED here or this account was ADMITTED to it, when the row holds no real
+ * message: the one fact that makes a brand-new group sit at the top like any messenger's (owner,
+ * 2026-12-10, refining 2026-12-01), then order normally once a message lands. The seed written at
+ * the creation or the Welcome (`lastMessageAt`, which no notice ever advances) while the server states
+ * nothing about the row, else `startedAt`, the server's creation time: once the server speaks, the
+ * seed (persisted as the sort key) also carries its floor, an invitation frame, which is not a
+ * creation. A row with real messages, or none of these
+ * instants, yields `undefined`.
+ */
+function noticeOnlyCreation(convo: RecencyFields): number | undefined {
+  if (conversationHasMessageActivity(convo)) return undefined;
+  const created =
+    (convo.serverLastMessageAt ?? 0) > 0
+      ? convo.startedAt
+      : (convo.lastMessageAt ?? convo.startedAt);
+  return created !== undefined && created > 0 ? created : undefined;
+}
+
+/** Real-message activity alone (no creation instant): see {@link conversationHasActivity}. */
+function conversationHasMessageActivity(convo: RecencyFields): boolean {
   const fromMessages = conversationActivityFromMessages(convo);
   if (fromMessages !== undefined) return fromMessages;
   // A STUB. The persisted fact first (written when a real message was stored): a cold start must

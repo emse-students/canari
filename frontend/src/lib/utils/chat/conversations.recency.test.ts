@@ -105,34 +105,57 @@ describe('a call record is activity, a notice is not', () => {
 describe('a conversation with no activity sorts after every one that has some (owner, 2026-12-01)', () => {
   const ids = (list: Conversation[]) => [...list].sort(compareConversationRecency).map((x) => x.id);
 
-  it('puts a fresh conversation holding only its creation notice below an older quieter one', () => {
+  it('puts a fresh group holding only its creation notice AT THE TOP (owner, 2026-12-10)', () => {
     const fresh = convo('fresh', [notice('1', 5000)], 4000);
     const old = convo('old', [msg('1', 1000)]);
-    expect(ids([fresh, old])).toEqual(['old', 'fresh']);
+    expect(ids([old, fresh])).toEqual(['fresh', 'old']);
   });
 
-  it('puts an empty conversation, and one holding only a community invitation, last', () => {
-    const invite = (at: number): ChatMessage => ({
-      ...msg('inv', at),
-      senderId: 'system',
-      isSystem: true,
-      content: 'channel invitation',
-    });
-    const empty = convo('empty', [], 9000);
-    const inviteOnly = { ...convo('invite', [invite(9500)], 9500), serverLastMessageAt: 9500 };
+  it('lets a later message order the group normally', () => {
+    const talked = convo('talked', [notice('1', 5000), msg('2', 500)], 4000);
+    const newer = convo('newer', [msg('1', 1000)]);
+    expect(ids([talked, newer])).toEqual(['newer', 'talked']);
+  });
+
+  it('a plain notice never lifts a group: a quiet old one stays at its creation', () => {
+    const quiet = {
+      ...convo('quiet', [notice('1', 9999)]),
+      startedAt: 100,
+      serverLastMessageAt: 9999,
+    };
+    const old = convo('old', [msg('1', 1000)]);
+    expect(conversationRecency(quiet)).toBe(100);
+    expect(ids([quiet, old])).toEqual(['old', 'quiet']);
+  });
+
+  it('keeps a group with no creation instant at all below every row with activity', () => {
+    const invite: ChatMessage = { ...msg('inv', 9500), senderId: 'system', isSystem: true };
+    const inviteOnly = { ...convo('invite', [invite]), serverLastMessageAt: 9500 };
+    const bare = convo('bare', []);
     const real = convo('real', [msg('1', 10)]);
-    expect(ids([empty, inviteOnly, real])).toEqual(['real', 'invite', 'empty']);
+    expect(ids([bare, inviteOnly, real])).toEqual(['real', 'invite', 'bare']);
+  });
+
+  it('a group just ADMITTED by a Welcome (seed only, then a reload keeping it) stays on top', () => {
+    const admitted = convo('admitted', [], 7000);
+    const reloaded = restoredConversationRow(
+      toConversationMeta('admitted', admitted, 'me') as never,
+      'me'
+    ) as unknown as Conversation;
+    const old = convo('old', [msg('1', 1000)]);
+    expect(ids([old, admitted])).toEqual(['admitted', 'old']);
+    expect(ids([old, { ...reloaded, hasRealMessage: false }])).toEqual(['admitted', 'old']);
   });
 
   it('a legacy stub with no server floor keeps its rank (restored as having history)', () => {
     const meta = { id: 'old', name: 'old', lifecycle: 'active', updatedAt: 500 } as never;
     const stub = restoredConversationRow(meta, 'me');
     expect(stub.hasRealMessage).toBe(true);
-    expect(ids([convo('empty', [], 9000), stub])).toEqual(['old', 'empty']);
+    expect(ids([convo('empty', []), stub])).toEqual(['old', 'empty']);
   });
 
   it('a stub whose persisted fact is false sinks, one whose fact is true stays', () => {
-    const no = { ...convo('no', [], 9000), hasRealMessage: false };
+    const no = { ...convo('no', [], 0), hasRealMessage: false };
     const yes = { ...convo('yes', [], 10), hasRealMessage: true };
     expect(ids([no, yes])).toEqual(['yes', 'no']);
   });
@@ -152,7 +175,7 @@ describe('a conversation with no activity sorts after every one that has some (o
 
   it('keeps a conversation whose history is not restored yet above the empty ones, by the server fact', () => {
     const unrestored = { ...convo('unrestored', []), serverLastMessageAt: 50 };
-    expect(ids([convo('empty', [], 9000), unrestored])).toEqual(['unrestored', 'empty']);
+    expect(ids([convo('empty', []), unrestored])).toEqual(['unrestored', 'empty']);
   });
 });
 
