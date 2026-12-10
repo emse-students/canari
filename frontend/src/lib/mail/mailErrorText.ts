@@ -65,7 +65,9 @@ export function mailErrorRetryable(kind: MailErrorKind): boolean {
     kind === 'maintenance' ||
     kind === 'internal' ||
     kind === 'not_sent' ||
-    kind === 'wait_lost'
+    kind === 'wait_lost' ||
+    // Cancelled by this device (a screen left, a connection restarted): an owed item is resent.
+    kind === 'cancelled'
   );
 }
 

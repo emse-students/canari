@@ -246,8 +246,6 @@ const ENDS_THE_RUN: ReadonlySet<MailErrorKind> = new Set<MailErrorKind>([
   // The relay refuses the account (4005): no reopen will change it, the facts must change first.
   'relay_not_eligible',
   'incompatible',
-  // This device closed the run's own channel: the run is over by our order, not a failure to retry.
-  'cancelled',
 ]);
 
 /** What the watcher needs, injected so a test drives it with `FakeZimbra`. */
@@ -582,6 +580,19 @@ export class MailWatcher {
             handle = null;
             failures = await this.lostWaitSet('lapsed on the server', healthy, failures, signal);
             readDelta = true;
+            continue;
+          }
+          if (failure.kind === 'cancelled') {
+            // The signal is live (an abort broke out above), so the cut was SOMEONE ELSE's: a Retry
+            // press restarting the connection, the iOS background cut. Not a failure and not the end
+            // of the run: the wait is opened again, with the usual bounded backoff.
+            Log.i(
+              'MAIL-WATCH',
+              `the wait was cut by this device while the watch is live (${failure.code}) - reopening`
+            );
+            failures++;
+            readDelta = true;
+            await this.deps.pause(retryDelayFor(failure.kind, failures), signal);
             continue;
           }
           if (ENDS_THE_RUN.has(failure.kind)) {

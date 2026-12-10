@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { MailErrorKind } from './mailErrors';
-import { mailAskText, mailErrorRetryable, mailErrorText } from './mailErrorText';
+import {
+  mailAskText,
+  mailErrorRetryable,
+  mailErrorText,
+  mailSendQueuedText,
+} from './mailErrorText';
 import type { PasswordAskReason } from './mailSession';
 
 /**
@@ -22,7 +27,7 @@ const KINDS = {
   not_eligible: false,
   not_signed_in: false,
   transport: true,
-  cancelled: false,
+  cancelled: true,
   upload_expired: false,
   try_again: true,
   answer_unreadable: true,
@@ -56,6 +61,11 @@ describe('mailErrorText', () => {
     for (const [kind, retryable] of Object.entries(KINDS)) {
       expect(mailErrorRetryable(kind as MailErrorKind), kind).toBe(retryable);
     }
+  });
+
+  it('a send this device cancelled stays owed and is resent: the busy text, and a retry may succeed', () => {
+    expect(mailSendQueuedText('cancelled')).toBe(mailSendQueuedText('server'));
+    expect(mailErrorRetryable('cancelled')).toBe(true);
   });
 
   it('says why the password is asked again', () => {

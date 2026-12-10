@@ -30,7 +30,7 @@ const WARNING = /Couldn't find callback id (\d+)/;
 function callerFrames(trace: Error): string {
   const lines = String(trace.stack ?? '').split('\n');
   return lines
-    .slice(3, 7)
+    .slice(2, 6)
     .map((l) =>
       l
         .trim()

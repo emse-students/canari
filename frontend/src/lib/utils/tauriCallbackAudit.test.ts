@@ -56,7 +56,15 @@ describe('installTauriCallbackAudit', () => {
     const registry = (
       window as unknown as { __TAURI_INTERNALS__: { callbacks: Map<number, unknown> } }
     ).__TAURI_INTERNALS__.callbacks;
-    const read = vi.fn(() => ['Error', ' at a', ' at b', ' at c', ' at d'].join('\n'));
+    // The real shape of a V8 stack for an Error made inside the registry.set wrapper.
+    const read = vi.fn(() =>
+      [
+        'Error',
+        '    at Map.registry.set (https://localhost/app.js:1:1)',
+        '    at register (https://localhost/app.js:2:2)',
+        '    at invoke (https://localhost/app.js:3:3)',
+      ].join('\n')
+    );
     class Traced extends Error {
       constructor() {
         super();
@@ -69,6 +77,9 @@ describe('installTauriCallbackAudit', () => {
     expect(read).not.toHaveBeenCalled();
     console.warn(WARNING(1));
     expect(read).toHaveBeenCalled();
+    // The first frame is the wrapper itself; the evidence starts at the code that registered.
+    expect(logged[0]).toContain('at register (/app.js < at invoke (/app.js');
+    expect(logged[0]).not.toContain('registry.set');
     expect(warnLog).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
