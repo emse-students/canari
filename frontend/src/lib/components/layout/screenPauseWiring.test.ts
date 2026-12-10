@@ -37,7 +37,7 @@ describe('ChatBackgroundService - every lifecycle decision reads the screen, not
     expect(leave).toContain('runLeave(');
     expect(leave).toContain('deliverLeaving: runLeavingFlushes,');
     expect(leave).toContain('if (isMobileTauriRuntime()) await getOutbox()?.handOff();');
-    expect(leave).toContain('ownsMlsState: () => !refusesCommitsHere(),');
+    expect(leave).toContain('ownsMlsState: () => mlsGestureHost().runsHere(),');
     expect(leave).toContain('checkpoint: flushActiveMlsStateEncrypted,');
     expect(leave).toContain("release: () => invokeNative('pause_mls_foreground'),");
     expect(leave).toContain('stopHeartbeat: stopForegroundHeartbeat,');

@@ -78,9 +78,9 @@ describe('only the leader tab encrypts', () => {
     const start = outbox.indexOf('async function runFlush');
     expect(start).toBeGreaterThan(-1);
     const body = outbox.slice(start);
-    // `refusesCommitsHere`, not the election: a leader promoted in place, its reload owed, flushes
-    // nothing either (review of #3371).
-    const gateAt = body.indexOf('if (refusesCommitsHere())');
+    // The gesture host (`refusesCommitsHere` behind it), not the election: a leader promoted in
+    // place, its reload owed, flushes nothing either (review of #3371).
+    const gateAt = body.indexOf('if (!mlsGestureHost().runsHere())');
     expect(gateAt).toBeGreaterThan(-1);
     // The gate has to precede every reason a flush could be attempted, offline checks included.
     expect(gateAt).toBeLessThan(body.indexOf('connectivity.isOffline'));
