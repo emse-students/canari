@@ -433,105 +433,63 @@ describe('submitting a timed log', () => {
       );
     }, 60_000);
 
-    describe("the rhythm's distance to every other player (owner, 2026-12-09)", () => {
-      /** A log whose gaps draw from a seeded LCG (never a clock): `bursty` = 60% of 105-125 ms, the rest 0.9-1.3 s. */
-      const rhythm = (lo: number, hi: number, state: number, bursty = false): TimedMove[] => {
-        let at = 0;
-        return winningLog().map((mv, i) => {
-          state = (state * 1664525 + 1013904223) % 4294967296;
-          const draw = state / 4294967296;
-          const gap = bursty
-            ? draw < 0.6
-              ? 105 + Math.floor(draw * 20)
-              : 900 + Math.floor(draw * 400)
-            : Math.round(lo * Math.pow(hi / lo, draw));
-          at += i === 0 ? 0 : gap;
-          return { ...mv, t: at };
-        });
-      };
-      /** `players` other players, each with one stored win of human-looking gaps (200-2000 ms), 1000 moves apiece. */
-      const referenceRows = (players: number) =>
-        Array.from({ length: players }, (_, p) => {
-          const log: TimedMove[] = [];
-          let at = 0;
-          let state = 777 + p;
-          for (let i = 0; i < 1000; i++) {
-            state = (state * 1664525 + 1013904223) % 4294967296;
-            at += i === 0 ? 0 : Math.round(200 * Math.pow(10, state / 4294967296));
-            log.push({ type: 'reveal', x: 0, y: 0, t: at });
-          }
-          return { userId: `other-${p}`, packedMoves: packMoves(log), moves: null };
-        });
-      const withReference = (h: ReturnType<typeof build>, rows: unknown[]) =>
-        h.scores.query.mockImplementation(async (sql: string): Promise<unknown[]> =>
-          sql.includes('minesweeper_replays')
-            ? rows
-            : sql.includes('"displayName"')
-              ? [{ displayName: ' Ada ' }]
-              : [{ cnt: 0 }]
-        );
-      const submit = (h: ReturnType<typeof build>, moves: TimedMove[]) =>
-        h.service.submit('user-1', 'challenge-1', {
+    it('REFUSES a whole game played faster than 3.5 moves a second, though no 30 s holds 150 moves (owner, 2026-12-10)', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      // The honest win at a 260 ms mean gap: 3.86 moves a second over the game, about 115 in any 30 s.
+      const moves = honestWin(seed, 2, [x, y], 260);
+      await expect(
+        service.submit('user-1', 'challenge-1', {
           moves,
           claimedDurationMs: moves[moves.length - 1].t,
-        });
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/reject impossible_game_pace .* moves=291 .* pace=3\.86/)
+      );
+    }, 60_000);
 
-      it('REFUSES a rhythm far from every other player on a win under four minutes, stored as rejected', async () => {
-        const h = build();
-        h.challenges.findOne.mockResolvedValue(challengeRow());
-        withReference(h, referenceRows(6));
-        const warn = jest.spyOn(Logger.prototype, 'warn');
-        // Bursts of 110 ms: under every pace rule, yet a shape none of the reference players has.
-        const moves = rhythm(0, 0, 12345, true);
-        expect(moves[moves.length - 1].t).toBeLessThan(240_000);
-        await expect(submit(h, moves)).rejects.toBeInstanceOf(BadRequestException);
-        expect(h.savedChallenges[h.savedChallenges.length - 1]).toMatchObject({
-          status: 'rejected',
-        });
-        expect(warn).toHaveBeenCalledWith(
-          expect.stringContaining('reject impossible_rhythm_distance')
-        );
-      }, 60_000);
+    it('ACCEPTS a rhythm far from every other player: the distance refusal was demoted (owner, 2026-12-10)', async () => {
+      const { service, challenges, scores } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      // Bursts of 105-125 ms and pauses of 0.9-1.3 s (a seeded LCG, never a clock): refused as
+      // `impossible_rhythm_distance` from 2026-12-09 to 2026-12-10, under every pace rule.
+      let state = 12345;
+      let at = 0;
+      const moves = winningLog().map((mv, i) => {
+        state = (state * 1664525 + 1013904223) % 4294967296;
+        const draw = state / 4294967296;
+        at += i === 0 ? 0 : draw < 0.6 ? 105 + Math.floor(draw * 20) : 900 + Math.floor(draw * 400);
+        return { ...mv, t: at };
+      });
+      const result = await service.submit('user-1', 'challenge-1', {
+        moves,
+        claimedDurationMs: moves[moves.length - 1].t,
+      });
+      expect(result.accepted).toBe(true);
+      // No reference is read on a submit any more.
+      expect(
+        scores.query.mock.calls.some(([sql]) => String(sql).includes('minesweeper_replays'))
+      ).toBe(false);
+    }, 60_000);
 
-      it('accepts a rhythm that looks like the others', async () => {
-        const h = build();
-        h.challenges.findOne.mockResolvedValue(challengeRow());
-        withReference(h, referenceRows(6));
-        const moves = rhythm(200, 2000, 9);
-        const result = await submit(h, moves);
-        expect(result.accepted).toBe(true);
-      }, 60_000);
-
-      it('says nothing when the reference is too thin: fewer than five other players', async () => {
-        const h = build();
-        h.challenges.findOne.mockResolvedValue(challengeRow());
-        withReference(h, referenceRows(4));
-        const result = await submit(h, rhythm(0, 0, 12345, true));
-        expect(result.accepted).toBe(true);
-      }, 60_000);
-
-      it('leaves a slow game out of reach: over four minutes and outside the top ten', async () => {
-        const h = build();
-        // A challenge issued long ago, so a game of that length is within the server's own clock.
-        h.challenges.findOne.mockResolvedValue({
-          ...challengeRow(),
-          startedAt: new Date(Date.now() - 3_000_000),
-        });
-        // Fifty faster scores put this game past the tenth place.
-        withReference(h, referenceRows(6));
-        const moves = rhythm(0, 0, 12345, true).map((mv) => ({ ...mv, t: mv.t * 3 }));
-        expect(moves[moves.length - 1].t).toBeGreaterThan(240_000);
-        h.scores.query.mockImplementation(async (sql: string): Promise<unknown[]> =>
-          sql.includes('minesweeper_replays')
-            ? referenceRows(6)
-            : sql.includes('"displayName"')
-              ? [{ displayName: ' Ada ' }]
-              : [{ cnt: 50 }]
-        );
-        const result = await submit(h, moves);
-        expect(result.accepted).toBe(true);
-      }, 60_000);
-    });
+    it('keeps the four review numbers of the win next to its score (owner, 2026-12-10)', async () => {
+      const { service, challenges, storedScores } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const moves = winningLog();
+      await service.submit('user-1', 'challenge-1', {
+        moves,
+        claimedDurationMs: moves[moves.length - 1].t,
+      });
+      const score = storedScores.get('score-1')!;
+      expect(score.gamePace).toBeCloseTo(moves.length / (moves[moves.length - 1].t / 1000), 6);
+      expect(score.medianGapMs).toBeGreaterThan(200);
+      expect(score.gapShape).toBeGreaterThan(1);
+      // The fixture opens only what the numbers tell safe, never flags and never taps in vain: what a solver does.
+      expect(score.flagTapShare).toBe(0);
+    }, 60_000);
 
     it('REFUSES hops between distant regions faster than a hand, though the pace never tops twelve a second', async () => {
       const { service, challenges, savedChallenges } = build();

@@ -809,6 +809,13 @@ the same verdict from the same moves.
 speed of the fastest hands, so an honest game never meets it. The console loop opens everything in a few
 milliseconds.
 
+**Whole-game pace** (`gamePaceFault`, owner, 2026-12-10). A win of 100 moves or more played at more than **3.5 moves
+a second** over its whole length (moves over the time of the last one) is refused: the fastest of 448 ranked wins of 15
+players was 2.74 (99th percentile 2.60). The two windowed rules cannot see a program that stays under both for a whole
+game. The client judges it only on the move that WINS (`cheatVerdict(watch, wins)`, the modal dry-runs the reveal on a
+copy of the board): a stretch of fast play is no whole game, and one honest game of the 448 ran above 3.5 a second for a
+while after its 100th move and ended under it. Checked after the leaps, so a log that is both says `leaps`.
+
 **Leaps** (owner, 2026-12-02: *"flag des sauts tres rapides entre des regions eloignees"*). A hand does not cross the
 board in a blink: two moves less than 100 ms apart that land 15 cells or more apart are a leap, and 10 leaps in a
 game are no hand (`leapFault` on the log, the same count kept move by move on the client). A bot hopping between
@@ -851,6 +858,13 @@ position, nothing is opened, and facts feed the next one; **flags are a claim, n
 unknown cells. A cell told safe has odds 0; one the numbers leave open has the density of the numbers around it,
 taken at its lowest, so a deduction `analyse` cannot follow costs the player little and never accuses alone.
 
+**A chord is judged like the digs it makes** (owner, 2026-12-10). A reveal on an open number whose flags make its count
+opens its hidden neighbours (`chordEffect`, the game's own `chordCell` rule), and each of them goes through `oddsOf` like
+a dig, against the same floor: a chord on flags the numbers never justified is as much a guess as a dig. Before, a
+reveal on an open cell was ignored, so a bot could flag mines it read from the board and open everything by chords. With
+chords included, the worst of 448 human wins is **1e-2.08**, none under 1e-3. A verdict reached on a chord springs the trap
+on the next dig of a hidden cell (`springTrap` needs one); a win made by the chord itself is the server's to refuse.
+
 **Measured** (18 boards: six seeds, three first clicks each, generator 2): the facts-only closure SOLVES every one
 (`analyse` at 1-3 ms a position), never tells a mine safe, and an honest game played on it has **zero guesses**.
 The reading-order cheat (the console loop, slowed past the pace test) leaves 1.3e-12 of honest odds, the reverse
@@ -865,7 +879,7 @@ changes no ranking, and a player practising with the lamp opens deducible cells 
 is deliberately plain ("reveal settled"): the console is where a cheater reads. **It is a deterrent, not a lock**:
 the client's code is the cheater's to read.
 
-**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_leaps`, `impossible_regular`, `impossible_periodic`, before the replay, the cheap tests) and a
+**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_sustained_pace`, `impossible_leaps`, `impossible_game_pace`, `impossible_regular`, `impossible_periodic`, before the replay, the cheap tests; the line carries `moves=`, `claimed=` and the whole-game `pace=`) and a
 won replay whose guesses are past the floor (`verifySolve` takes an `observe` callback, told of each move on the
 board as the player saw it, before it is applied; it cannot change the replay). Both store the challenge as
 `rejected`, say `implausible` to the client and log the evidence (`reject impossible_pace`, `reject cheat_odds`,
@@ -877,7 +891,7 @@ plays honestly by this evidence and is the moderator's, watching the replay; one
 and opens only cells beside open numbers makes few guesses `analyse` can see. **Test fixtures:** a log that opens
 every safe cell in reading order IS the cheat, so specs submit an honest one (`honest-play.it-fixture.ts`).
 
-**Pinned:** `cheat.test.ts` (pace, what the numbers tell, the 18-board measurement in miniature, the verdicts),
+**Pinned:** `cheat.test.ts` (pace, whole-game pace at its boundary and on the winning move only, chords in the odds, what the numbers tell, the 18-board measurement in miniature, the verdicts),
 `trap.test.ts`, `MinesweeperModal.trap.svelte.test.ts` (a burst of safe cells is lost, the same cells 150 ms apart
 are not, an unranked game is not watched), `minesweeper.replay.spec.ts` (the refusals and the honest win).
 
@@ -983,16 +997,40 @@ gaps of a game are not independent and each player has a signature (96% of hones
 verdict: a forger who draws delays from a human distribution passes, and a very regular player can stand out. What it does
 not show yet: the order in which the cells were chosen (the nearest-first share), which needs the engine's replay.
 
-**The refusal on the rhythm's distance** (`rhythmFarFromEveryoneElse`, `KS_REFUSAL_*` in `minesweeper.profile.ts`, owner,
-2026-12-09: "bloquer avec ks pour les scores sous 4 minutes ou dans le top N"; chosen: refuse above 0.5, for a win under
-4 minutes OR taking a place of the top 10). The KS distance of the submitted gaps to the pooled gaps of every OTHER non-banned
-player's stored replays; above 0.5 the win is refused (`impossible_rhythm_distance`, challenge stored rejected, a 400 like
-the other faults). Silent without a reference (fewer than 5 other players or 5000 gaps) and under 100 moves; the reference
-is thinned to 60 000 gaps. Measured on the 448 wins: 0.32 at most for the 154 games under 4 minutes (4 players), 0.484 for
-a slow player holding about the tenth place, so **the margin is 0.016 and a slow honest player can be refused one day**:
-the refusal line carries the distance and the reference size, and the profile page shows the same number. What it catches
-that the rest does not: a narrow bounded noise at a human speed (a uniform 100 +- 30 ms is at 0.94, a gaussian 300 +- 100 at
-0.34 and a uniform 250-400 ms at 0.43 still pass); a forger drawing from a human distribution passes too.
+**The rhythm's distance was a refusal for a day** (`rhythmFarFromEveryoneElse`, owner, 2026-12-09, removed 2026-12-10). The KS
+distance of the submitted gaps to the pooled gaps of every other player's stored replays refused a win above 0.5, for a win
+under 4 minutes or a top-10 place. **Demoted after an attacker and defender review** (owner, 2026-12-10): a bot drawing its
+gaps from real human gaps scores 0.04, far under the line; the margin on a slow honest player was 0.016; and the reference is
+the stored games themselves, so a player can poison it with his own wins. What it caught, a narrow noise at a human speed,
+the median gap and the shape below catch without any reference. The distance is still computed on the profile page
+(`ksDistance`), for a person to read.
+
+**The four marks** (owner, 2026-12-10). An attacker and defender review of the review list, against the 448 ranked wins of 15 players (the definitions are the
+defender's, re-measured on this implementation at **0 of 448** for each). Four numbers are computed on every win of 100 moves
+or more (`TRAVEL_MIN_MOVES`), kept per score in nullable columns (migration 208, null = not measured, a score that predates
+them is never accused) and read by `reviewReasons` for the top ten:
+
+- **`fast_game_pace`**: moves over the time of the last one above **3.0 a second** (`gamePace`, `cheat.ts`; humans at most 2.74).
+  Above 3.5 it is a refusal (above).
+- **`fast_median_gap`**: the median gap between moves under **160 ms** (`medianGapMs`, `minesweeper.timings.ts`; humans at
+  least 179).
+- **`narrow_rhythm`**: the 90th percentile of the gaps over their median under **2.2** (`gapShape`; humans at least 2.45). A
+  hand is skewed, a few slow reads for many quick clicks; a program drawing its delays from a narrow noise is flat, and the
+  ratio is scale-free, so playing slower does not pass it. Null when the median is 0 (the median mark already says it).
+- **`no_flags_or_chords`**: explicit flags plus taps that changed nothing, over the moves, under **0.10**
+  (`flagTapShare`, `minesweeper.composition.ts`; humans at least 0.118). A tap in vain is a reveal on an open cell whose chord
+  neither opens nor flags (a blank, a number not yet satisfied). Counted in the `observe` of the server's own replay
+  (`verifySolve`), so each tap is read on the board the player saw; a solver driving the board does neither.
+
+The quantiles are read at the index `floor(p * (n - 1))` of the sorted gaps, the definition the thresholds were measured
+with (the profile page's `quantile` reads `floor(p * n)` and can differ by one gap). `no_long_pauses` and `no_travel_time`
+are unchanged. The test fixture (`honestWin`) opens only what the numbers tell safe at 400 ms and has `flagTapShare` 0: a
+solver, marked, and accepted.
+
+Pinned: `minesweeper.review.spec.ts` (each mark at its boundary, null never accuses, the admin's list),
+`minesweeper.timings.spec.ts` (the quantile definition, flat and skewed shapes), `minesweeper.composition.spec.ts` (a chord
+that opens or flags is no tap in vain), `minesweeper.replay.spec.ts` (`impossible_game_pace` stored rejected, a far rhythm
+accepted, the four numbers kept with the score).
 
 **The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
 `declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,

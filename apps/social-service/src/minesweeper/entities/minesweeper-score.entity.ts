@@ -68,4 +68,22 @@ export class MinesweeperScore {
    */
   @Column({ type: 'double precision', nullable: true })
   gapTail!: number | null;
+
+  /**
+   * The marks of 2026-12-10 (migration 208, `minesweeper.review.ts`): moves a second over the whole game, the median
+   * gap between moves (ms), the 90th percentile of the gaps over their median, and the share of the moves that were
+   * explicit flags or taps without effect. NULL for a score written before the columns or a game under 100 moves; a
+   * moderator's list never accuses it.
+   */
+  @Column({ type: 'double precision', nullable: true })
+  gamePace!: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  medianGapMs!: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  gapShape!: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  flagTapShare!: number | null;
 }
