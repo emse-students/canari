@@ -8,7 +8,7 @@ import {
 } from 'typeorm';
 
 /**
- * A quiz someone authored (migration 207, `docs/wiki/frontend/modules/canaquiz.md`). It is PERSONAL
+ * A quiz someone authored (migration 208, `docs/wiki/frontend/modules/canaquiz.md`). It is PERSONAL
  * (`associationId` null, its owner manages it) or an ASSOCIATION's (`associationId` set, the members
  * holding MANAGE_FORMS manage it): the authority of forms, reused as is.
  */

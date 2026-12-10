@@ -1,7 +1,7 @@
 # CanaQuiz module
 
 **Backlog entry (the product, the owner's decisions)**: [canaquiz](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md), [decisions of 2026-11-19](../../decisions/owner-decisions-of-2026-11-19.md).
-**Server**: `apps/social-service/src/canaquiz/` (module, controller, service, entities, `canaquiz-question.ts`), migration `207_canaquiz.sql`.
+**Server**: `apps/social-service/src/canaquiz/` (module, controller, service, entities, `canaquiz-question.ts`), migration `208_canaquiz.sql`.
 **Frontend**: `src/lib/canaquiz/` (limits, validator, draft, api, reasons), `src/lib/components/canaquiz/QuizEditor.svelte`, `src/routes/canaquiz/`.
 **Contracts read by both sides**: `libs/contracts/canaquiz-limits.json`, `libs/contracts/canaquiz-question.cases.json`.
 

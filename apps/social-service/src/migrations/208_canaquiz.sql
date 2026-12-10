@@ -1,4 +1,4 @@
--- Migration 207 : CanaQuiz slice 1 - a quiz and its questions (docs/wiki/frontend/modules/canaquiz.md,
+-- Migration 208 : CanaQuiz slice 1 - a quiz and its questions (docs/wiki/frontend/modules/canaquiz.md,
 -- docs/wiki/backlog.d/canaquiz-a-live-quiz-anyone-can-run.md).
 --
 -- `quizzes`: who authored it (`ownerId`, an opaque account id: `users` is core-service's, so no foreign

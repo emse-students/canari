@@ -316,4 +316,4 @@ replay apps/social-service/src/migrations/203_channel_unread_mentions.sql SET ti
 skip apps/social-service/src/migrations/204_minesweeper_replays_packed.sql ALTER TABLE minesweeper_replays is not schema-only
 replay apps/social-service/src/migrations/205_media_delete_outbox.sql SET timeout, CREATE TABLE
 replay apps/social-service/src/migrations/206_minesweeper_gap_tail.sql SET timeout, ADD COLUMN IF NOT EXISTS
-replay apps/social-service/src/migrations/207_canaquiz.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+replay apps/social-service/src/migrations/208_canaquiz.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX

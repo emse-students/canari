@@ -1,7 +1,7 @@
 /**
- * CANAQUIZ SLICE 1 AGAINST A REAL POSTGRESQL - migration 207 and the authoring service.
+ * CANAQUIZ SLICE 1 AGAINST A REAL POSTGRESQL - migration 208 and the authoring service.
  *
- * The unit specs prove the rules; this proves the SQL: migration 207 applied twice (idempotent) to a
+ * The unit specs prove the rules; this proves the SQL: migration 208 applied twice (idempotent) to a
  * throwaway schema, a save that writes its questions in order, the revision guard that lets exactly
  * one of two concurrent saves win, the soft delete, and the list that holds a person's own quizzes
  * and those of the associations they manage.
@@ -31,7 +31,7 @@ const question = (prompt: string) => ({
   config: { correct: true },
 });
 
-maybe('CanaQuiz authoring against PostgreSQL (migration 207)', () => {
+maybe('CanaQuiz authoring against PostgreSQL (migration 208)', () => {
   const schema = `canaquiz_it_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
   let ds: DataSource;
@@ -51,7 +51,7 @@ maybe('CanaQuiz authoring against PostgreSQL (migration 207)', () => {
       extra: { options: `-c search_path=${schema},public` },
     });
     await ds.initialize();
-    const migration = readFileSync(join(__dirname, '..', 'migrations', '207_canaquiz.sql'), 'utf8');
+    const migration = readFileSync(join(__dirname, '..', 'migrations', '208_canaquiz.sql'), 'utf8');
     await ds.query(migration);
     await ds.query(migration); // idempotent: a second run is a no-op
     const associations = {
