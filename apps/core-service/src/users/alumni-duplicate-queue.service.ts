@@ -28,8 +28,8 @@ export type FlagOutcome = 'created' | 'reopened' | 'known' | 'failed';
  *
  * WHAT IS FLAGGED: only an Alumni-created account with a candidate to attach to
  * (`AlumniMergeService.listDuplicates` `flaggable`, the lead's reading of D55, 2026-11-27). An
- * alumnus nobody on the CAS side matches is LISTED on the admin page (to attach by hand or dismiss)
- * but is never flagged, announced, pushed or counted in the badge.
+ * alumnus nobody on the CAS side matches is no duplicate (owner, 2026-12-09): neither listed on the
+ * admin page nor flagged, announced, pushed or counted in the badge.
  * "Pas un doublon" ({@link dismiss}) is the admin's TERMINAL answer for one that looks like one and
  * is not: durable (`dismissedAt`), never cleared, so no later reading and no later sign-in flags it
  * again.

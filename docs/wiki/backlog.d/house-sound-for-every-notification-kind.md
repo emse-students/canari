@@ -1,6 +1,8 @@
 ## A house sound for every notification kind, not the platform default
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 **Owner's wish (2026-12-09): every Canari notification has a house sound.** Which sound the kinds below get is PENDING the owner's choice among NEW sounds (a listening page is being prepared); until then these paths use the platform default or stay silent, and nothing here changes. Resolve all of them in one pass once he picks, through the by-name rule of [sounds](../frontend/sounds.md#a-channel-sound-is-stored-by-name-never-by-numeric-id-2026-12-09).
 

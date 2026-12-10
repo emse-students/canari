@@ -45,7 +45,7 @@ Items 4 to 6, mechanism and the owed readings: [sounds](../frontend/sounds.md#se
 8. **The fix for a notification tap that opens the tab but not the conversation (app backgrounded)
    ships in `1.10.0`, even if that delays it**; its second half, the instant open from a cold start
    with the tapped message shown at once, ships too. Entry:
-   [a notification tap with the app backgrounded](../backlog.d/p2-a-notification-tap-with-the-app-backgrounded-opens-the-tab-not-the-conversation.md).
+   a notification tap with the app backgrounded (shipped in 1.10.0, entry deleted).
 9. **The media-retention work may ship in `1.10.0` with every deletion switch off by default**; a
    switch is flipped only after a pass on dev.
 10. **The cleanup rule** (owner, 2026-12-09: *"on doit toujours nettoyer (dossier, stockage,

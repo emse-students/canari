@@ -398,7 +398,8 @@
         <div class="px-4 pb-3" data-mail-quote>
           <Button
             variant="bare"
-            class="bg-cn-surface-alt text-text-muted hover:text-text-main flex h-6 items-center justify-center rounded-full px-3"
+            class="bg-cn-surface-alt text-text-muted hover:text-text-main relative flex h-6 items-center justify-center rounded-full px-3 before:absolute before:-inset-x-2 before:-inset-y-3 before:content-['']"
+            title={quoteOpen ? m.mail_compose_quote_hide() : m.mail_compose_quote_show()}
             aria-label={quoteOpen ? m.mail_compose_quote_hide() : m.mail_compose_quote_show()}
             aria-expanded={quoteOpen}
             data-mail-quote-toggle

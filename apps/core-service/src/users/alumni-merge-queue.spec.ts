@@ -223,9 +223,9 @@ describe('AlumniMergeService and the admin queue', () => {
       return { listed: duplicates.map((d) => d.duplicate.uuid), flaggable };
     };
 
-    it('lists an Alumni account nobody matches (to attach by hand) but FLAGS only the one with a candidate - homonyms included', async () => {
+    it('does NOT list an Alumni account nobody matches: the page lists exactly what the queue holds - homonyms included', async () => {
       expect(await read([DUP, TARGET, homonym, lonely])).toEqual({
-        listed: [DUP_UUID, lonely.uuid],
+        listed: [DUP_UUID],
         flaggable: [DUP_UUID],
       });
     });

@@ -1,6 +1,8 @@
 ## Reading owed - The universal search - one bar for the whole app (owner, 2026-11-26)
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
@@ -21,3 +23,5 @@ _2026-12-08 (later): the search is now a page, `/search` ([design](../frontend/u
 _2026-12-09: the chat list's search lists members with no conversation ([design](../frontend/universal-search.md#people-with-no-conversation-yet-and-the-gap-under-the-field-owner-2026-12-09)) and the band under the field is gone; add to the reading: phone Discussions, the first row sits close under the field; type a member with no DM, tap it, the DM opens, send a first message; a blocked account is not offered._
 
 **Reading owed (2026-12-09, [the page before typing](../frontend/universal-search.md#the-page-before-anything-is-typed-owner-2026-12-09)):** on the web, the Mi 9T and the iPhone, with the keyboard open and a long result list - the header stays pinned under the status bar, the results scroll down to the keyboard; recent searches appear after a search, a cross deletes one, "Tout effacer" all, a tapped recent runs, a chip scopes the next search.
+
+_2026-12-10: read on `1.10.0-alpha.2` to `alpha.4` (Mi 9T, iPhone 12, web): the header magnifier, no search row in the feed, the Discussions search with members who have no DM and no gap under the field, the page's single background. Still owed: the sections not listed there (comments, rooms, the message jump, recent searches and chips on the iPhone, the filters)._
