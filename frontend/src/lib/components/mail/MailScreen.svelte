@@ -64,6 +64,7 @@
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
   import { markMailScreenOpen } from '$lib/mail/mailScreenOpen.svelte';
+  import { reaskUnmatchedMailSenders } from '$lib/mail/mailSenderFaces.svelte';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
   import { canEmpty, isArchiveFolder } from '$lib/mail/mailStore.svelte';
   import { emptyConfirmText } from '$lib/mail/mailEmpty';
@@ -186,7 +187,11 @@
   });
 
   // The open Mail tab: the live list follows the watch while this is mounted.
-  onMount(() => markMailScreenOpen());
+  onMount(() => {
+    // A mailbox visit re-asks the senders that showed no Canari face: a member may have joined since.
+    reaskUnmatchedMailSenders('mail screen opened');
+    return markMailScreenOpen();
+  });
 
   onMount(() => {
     void client.outbox.refresh();
