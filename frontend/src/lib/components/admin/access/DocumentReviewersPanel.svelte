@@ -61,7 +61,7 @@
   function refuseBusy(userId: string): boolean {
     if (!busy.has(userId)) return false;
     Log.d('admin.document-reviewers.write refused, still saving', { userId });
-    showToast(m.readaccess_busy(), 'warning');
+    showToast(m.readaccess_busy(), 'error');
     return true;
   }
 

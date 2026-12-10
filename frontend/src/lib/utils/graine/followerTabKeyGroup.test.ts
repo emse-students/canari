@@ -50,7 +50,7 @@ describe('enterKeyGroupOnGesture', () => {
     delegateCommitToLeader.mockResolvedValue({ status: 'refused', reason: 'leader-gone' });
     // `false`: a caller with a second entry stops here, so the member is told once.
     expect(await enterKeyGroupOnGesture(OP, async () => {})).toBe(false);
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_main_tab_gone(), 'warning');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(m.chat_error_main_tab_gone(), 'error');
   });
 
   it('a tab demoted between the role read and the commit is told to use the main tab', async () => {

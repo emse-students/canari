@@ -49,6 +49,11 @@ export interface MailComposeState {
    * message again (sent, owed anew, or saved as a draft) - never before, so a kill meanwhile keeps it.
    */
   retakenSlot?: string;
+  /**
+   * The composer owns its device copy though it opens prefilled ("Annuler" on a send: the take-back
+   * already wrote that copy, and the composer keeps it current and clears it once the server holds it).
+   */
+  keep?: boolean;
 }
 
 /**

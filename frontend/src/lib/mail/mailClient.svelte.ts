@@ -74,6 +74,7 @@ export class MailClient {
       userId: this.userId,
       deviceKey,
       api: this.api,
+      drafts: (mailbox) => this.draftStore(mailbox),
       storage,
       queueMailbox: () => {
         const state = this.session.state;

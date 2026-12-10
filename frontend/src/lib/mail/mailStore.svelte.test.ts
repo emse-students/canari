@@ -12,6 +12,7 @@ import {
   MailStore,
 } from './mailStore.svelte';
 import { mailCopyFor, mailLocalCopyKeys } from './mailLocalCopy';
+import { mailDraftStoreFor } from './mailLocalDraft';
 import { MailOutbox, mailOutboxKeys } from './mailOutbox.svelte';
 import type { MailConversation } from './mailTypes';
 import { ZimbraSoapClient } from './soapClient';
@@ -457,6 +458,7 @@ describe('MailStore - the copy kept on the device (decision 14)', () => {
       userId: 'u',
       deviceKey: () => KEY,
       api: base.api,
+      drafts: (mailbox) => mailDraftStoreFor('u', () => KEY, mailbox),
       queueMailbox: () => ready() ?? (store.deviceAccount ? ADDRESS : null),
       readyMailbox: ready,
       notReadyCause: () => 'transport',

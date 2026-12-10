@@ -21,7 +21,7 @@ export interface SaveReplayFlowDeps {
   loadList: (liveId: string) => Promise<ReplayList>;
   confirm: (megabytes: number) => Promise<boolean>;
   save: (list: ReplayList, publishedAt: string) => Promise<ReplaySaveResult>;
-  toast: (message: string, kind: 'info' | 'warning' | 'error') => void;
+  toast: (message: string, kind: 'info' | 'error') => void;
 }
 
 const defaultDeps: SaveReplayFlowDeps = {
@@ -47,7 +47,7 @@ export async function saveReplayFlow(
   } catch (e) {
     if (!isLiveRefusal(e, 'not-found')) throw e;
     console.warn(`[LIVE_REPLAY] save ${post.id}: the replay is gone`);
-    deps.toast(m.replay_save_gone(), 'warning');
+    deps.toast(m.replay_save_gone(), 'error');
     return null;
   }
   const megabytes = replaySaveMegabytes(list.segments);

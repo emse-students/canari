@@ -403,7 +403,7 @@
           ? m.asso_calendar_delete_failed()
           : (describeApiRefusal(status, m.asso_calendar_action_delete()) ??
               m.asso_calendar_delete_failed_server()),
-        'warning'
+        'error'
       );
     }
   }

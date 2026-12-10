@@ -26,7 +26,7 @@ function literalToastOffences(source: string): string[] {
 
 describe('toast localization', () => {
   it('flags an inline literal and accepts an interpolated message', () => {
-    expect(literalToastOffences(`showToast('Vote impossible', 'warning')`)).toHaveLength(1);
+    expect(literalToastOffences(`showToast('Vote impossible', 'error')`)).toHaveLength(1);
     expect(literalToastOffences('showToast(`${m.channel_poll_vote_error()} : x`)')).toHaveLength(0);
     expect(literalToastOffences('showToast(m.call_sibling_device_busy())')).toHaveLength(0);
   });

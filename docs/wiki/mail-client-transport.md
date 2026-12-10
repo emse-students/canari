@@ -2543,3 +2543,7 @@ reaches the extension after a force-quit and is not throttled as background work
 cursor and the sealed copy in the App Group container, the Zimbra delta in the extension (Swift or the
 Rust FFI the extension already links), and the subscription column reused as it is. Planned in
 [the backlog entry](backlog.d/ios-new-mail-notifications-through-the-notification-filter.md).
+
+### The undo window of a send (2026-12-10)
+
+A send from the composer is written to the outbox with a not-before time five seconds ahead and leaves at the first drain after it, under the same suid as every replay; nothing in the transport changes. A send queued just before the app is backgrounded leaves at the next drain (the page may be frozen, so the wake-up timer is only a nudge). The mechanism, the cancel rule and its tests are in [mail-client](mail-client.md#undo-send-owner-2026-12-10).
