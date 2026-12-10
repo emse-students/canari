@@ -675,6 +675,28 @@ export function productUpdateCollects(
   return null;
 }
 
+/**
+ * The fields of a product update that really differ from the stored row, by name - what the audit
+ * line of an edit says, so a save that only repeats the form's other fields is not read as a price
+ * change. Names only: a description is free text and never logged, a price shows as its cents.
+ */
+export function changedProductFields(
+  product: Record<string, unknown>,
+  dto: Record<string, unknown>
+): string[] {
+  const changed: string[] = [];
+  for (const [field, next] of Object.entries(dto)) {
+    if (next === undefined) continue;
+    if (sortedJson(next ?? null) === sortedJson(product[field] ?? null)) continue;
+    changed.push(
+      field === 'amountCents'
+        ? `amountCents(${String(product[field] ?? 'none')}->${String(next ?? 'none')})`
+        : field
+    );
+  }
+  return changed;
+}
+
 @Injectable()
 export class ProductsService {
   private readonly logger = new Logger(ProductsService.name);
@@ -1590,12 +1612,25 @@ export class ProductsService {
     associationId: string,
     productId: string,
     dto: UpdateProductDto,
-    isGlobalAdmin: boolean
+    isGlobalAdmin: boolean,
+    actorUserId?: string
   ): Promise<SafeProduct> {
     const product = await this.productRepo.findOne({
       where: { id: productId, associationId },
     });
     if (!product) throw new NotFoundException('Product not found');
+    // The audit line of an edit: who, which fields (never a description's text). A price change
+    // applies to the NEXT purchase only - a purchase and its checkout carry the amount they were
+    // issued at, so history is never rewritten.
+    this.logger.log(
+      `[AUDIT] [SHOP] product ${productId.slice(0, 8)} of association ${associationId.slice(0, 8)} edited by ` +
+        `${(actorUserId ?? 'unknown').slice(0, 8)}: ${
+          changedProductFields(
+            product as unknown as Record<string, unknown>,
+            dto as unknown as Record<string, unknown>
+          ).join(', ') || 'no field changed'
+        }`
+    );
     const owner = await this.assoRepo.findOne({
       where: { id: associationId },
       select: {
