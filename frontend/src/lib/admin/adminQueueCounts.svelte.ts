@@ -175,7 +175,7 @@ function applyAnswer(body: unknown, seq: number): void {
 }
 
 /** Most ids one seen mark carries: one leaf each, far under the edge WAF's 1000-leaf wall. */
-export const SEEN_IDS_MAX = 500;
+const SEEN_IDS_MAX = 500;
 
 /**
  * THE PAGE OF A QUEUE DREW THESE ITEMS: they are no longer news for this reader (the dot goes out
