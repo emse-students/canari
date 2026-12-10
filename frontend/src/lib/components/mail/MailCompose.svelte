@@ -497,6 +497,7 @@
         </Button>
         <Select
           class="ms-auto w-44"
+          label={m.mail_compose_font()}
           value={draft.font ?? 'default'}
           options={fontOptions}
           hint={draft.font === 'canari' ? m.mail_compose_font_hint() : undefined}
