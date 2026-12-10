@@ -4,6 +4,9 @@
  */
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureConsoleLine, discardAppLog } from './appLog';
+import { buildAppLogExport } from './appLogExport';
+import { AppLogSendError, sendAppLog } from './appLogSend';
 
 const apiFetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 vi.mock('./apiFetch', () => ({ apiFetch: (u: string, i?: RequestInit) => apiFetch(u, i) }));
@@ -18,19 +21,17 @@ vi.mock('./fileDownload', () => ({ downloadDecryptedFile: (...a: unknown[]) => d
 
 describe('sendAppLog', () => {
   beforeEach(() => {
-    vi.resetModules();
     globalThis.indexedDB = new IDBFactory();
     apiFetch.mockReset();
     download.mockReset();
   });
 
   it('posts the export text, with message contents only as a length', async () => {
-    const appLog = await import('./appLog');
-    appLog.captureConsoleLine('warn', [
-      '[SEND] handleSendChat: text="hello my secret" jean@emse.fr',
-    ]);
+    captureConsoleLine('warn', ['[SEND] handleSendChat: text="hello my secret" jean@emse.fr']);
     apiFetch.mockResolvedValue(new Response('{"id":"x"}', { status: 201 }));
-    const { sendAppLog } = await import('./appLogSend');
+    // The export of the same log, captured BEFORE the send: the send logs its own line afterwards,
+    // so a comparison made after it would differ by that line.
+    const built = await buildAppLogExport();
 
     await sendAppLog();
 
@@ -49,15 +50,13 @@ describe('sendAppLog', () => {
     expect(sent.text).toMatch(/\[\d+ chars\]/);
 
     // The same function made the file: the export of the same log is byte-identical but for the clock.
-    const { buildAppLogExport } = await import('./appLogExport');
-    const built = await buildAppLogExport();
     const strip = (t: string) =>
       t
         .split('\n')
         .filter((l) => !l.startsWith('# exported'))
         .join('\n');
     expect(strip(built.text)).toBe(strip(sent.text));
-    appLog.discardAppLog();
+    discardAppLog();
   });
 
   it.each([
@@ -67,7 +66,6 @@ describe('sendAppLog', () => {
     [403, 'refused'],
   ])('types a %i answer as %s', async (status, failure) => {
     apiFetch.mockResolvedValue(new Response('{}', { status }));
-    const { sendAppLog, AppLogSendError } = await import('./appLogSend');
     const err = await sendAppLog().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AppLogSendError);
     expect((err as InstanceType<typeof AppLogSendError>).failure).toBe(failure);
@@ -75,7 +73,6 @@ describe('sendAppLog', () => {
 
   it('types a failure to reach the server as transport', async () => {
     apiFetch.mockRejectedValue(new TypeError('Failed to fetch'));
-    const { sendAppLog } = await import('./appLogSend');
     const err = await sendAppLog().catch((e: unknown) => e);
     expect(err).toMatchObject({ failure: 'transport' });
   });
