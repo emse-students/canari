@@ -215,12 +215,51 @@
   /** The band the bar covers at the bottom of the viewport, as the plugin last measured it. */
   let insetPx = $state(0);
 
-  async function publishInsets() {
+  /**
+   * ONE measure, three consumers: the CSS reserve, `nativeTabBar.inset` (panels, toasts, sheets) and
+   * `insetPx` (the guided tour's band) all take the SAME number, so none can disagree with another.
+   * The measure is the plugin's answer, trusted as it is: a bar that measured short was read before
+   * UIKit applied the home-indicator inset, and the answer is a re-read when that inset changes
+   * (`watchSafeArea`), never a floor laid over a number nobody re-took.
+   */
+  async function publishInsets(reason: string) {
+    Log.d('NativeTabBar', `measuring the bar (${reason})`);
     const { bottom } = await getTabBarInsets();
     insetPx = bottom;
     nativeTabBar.inset = bottom;
     document.documentElement.style.setProperty('--bottom-nav-reserve', `${bottom}px`);
-    Log.d('NativeTabBar', `bottom inset ${bottom}px`);
+    Log.d('NativeTabBar', `bottom inset ${bottom}px (${reason})`);
+  }
+
+  /**
+   * RE-MEASURES WHEN THE SAFE AREA SETTLES. The plugin's measure is taken as the bar is configured and
+   * can come back before the home-indicator inset is applied (49 instead of 83, owner's screenshots,
+   * 2026-12-08), and nothing re-read it: `resize` does not fire when only the inset changes. A hidden
+   * probe whose height IS the unpinned safe-area variable (the one reader of env(), app.css) is observed instead: its box changes exactly
+   * when the inset does, so the bar is measured again on the very event that made the first read stale.
+   * Returns the release.
+   */
+  function watchSafeArea(): () => void {
+    if (typeof ResizeObserver === 'undefined') {
+      Log.w('NativeTabBar', 'no ResizeObserver: the bar is measured on resize and show only');
+      return () => {};
+    }
+    const probe = document.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText =
+      'position:fixed;left:0;bottom:0;width:1px;height:var(--safe-area-inset-bottom-unpinned,0px);' +
+      'visibility:hidden;pointer-events:none';
+    document.body.appendChild(probe);
+    const observer = new ResizeObserver(() => {
+      if (nativeTabBar.status === 'native') {
+        void publishInsets('safe area changed').catch(logFailure('insets'));
+      }
+    });
+    observer.observe(probe);
+    return () => {
+      observer.disconnect();
+      probe.remove();
+    };
   }
 
   onMount(() => {
@@ -229,9 +268,11 @@
     const onWidth = (e: MediaQueryListEvent) => (wide = e.matches);
     media.addEventListener('change', onWidth);
     const onResize = () => {
-      if (nativeTabBar.status === 'native') void publishInsets().catch(logFailure('insets'));
+      if (nativeTabBar.status === 'native')
+        void publishInsets('resize').catch(logFailure('insets'));
     };
     window.addEventListener('resize', onResize);
+    const releaseSafeArea = watchSafeArea();
 
     void (async () => {
       try {
@@ -273,7 +314,7 @@
           return;
         }
         nativeTabBar.status = 'native';
-        await publishInsets();
+        await publishInsets('configured');
       } catch (e) {
         // Destroyed meanwhile: `nativeTabBar` is MODULE state, and `failed` written now would be
         // read by the NEXT mount (the sign-in after a sign-out), which never resets it - a web bar
@@ -296,6 +337,7 @@
     return () => {
       media.removeEventListener('change', onWidth);
       window.removeEventListener('resize', onResize);
+      releaseSafeArea();
     };
   });
 
@@ -371,7 +413,7 @@
     if (nativeTabBar.status !== 'native') return;
     const show = shown;
     void invokeSequenced(show ? 'showTabBar' : 'hideTabBar')
-      .answered.then(() => publishInsets())
+      .answered.then(() => publishInsets('shown'))
       .catch(logFailure(show ? 'show' : 'hide'));
   });
 
@@ -482,7 +524,8 @@
     // badge by the effect run that the configuration's own answer triggers.
     for (const place of places) {
       if (!configuredIds.includes(place.id)) continue;
-      const value = placeBadge(place.id, place.id === activePlaceId) > 0 ? '' : undefined;
+      const value =
+        placeBadge(place.id, place.id === activePlaceId).kind === 'new' ? '' : undefined;
       if (place.id in sentBadges && sentBadges[place.id] === value) continue;
       sentBadges[place.id] = value;
       void setBadge(place.id, value).catch(logFailure('badge'));

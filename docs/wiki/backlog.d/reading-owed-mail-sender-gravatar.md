@@ -1,6 +1,10 @@
-## P3 - a mail from someone who is not on Canari shows their Gravatar: the reading
+## P3 - Reading owed - A mail from someone who is not on Canari shows their Gravatar: the reading
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built** ([mail-client D14](../mail-client.md#d14---a-non-members-gravatar-through-canaris-server-owner-2026-11-30)),
 stacked on D13 ([its reading](reading-owed-mail-sender-avatar.md)): after the Canari face and before

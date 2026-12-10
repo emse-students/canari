@@ -8,12 +8,15 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { GuideEngine, type GuideEnvironment } from './guideEngine.svelte';
-import type { GuideDefinition, GuideLayout } from './guideTypes';
+import { NEWS_MAX_ITEMS, type GuideDefinition, type GuideLayout } from './guideTypes';
 import type { HelpId } from './helpIds';
-import { GUIDES } from './guides';
+import { GUIDES, NO_NEWS_FOR } from './guides';
 import { welcomeTour } from './guides/welcomeTour';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {} } }));
+
+/** The length cap of one news item, French or English (owner, 2026-12-09: one short line). */
+const NEWS_ITEM_MAX_CHARS = 60;
 
 const PHONE: GuideLayout = { phone: true, swipe: true, nativeTabBar: false };
 const text = () => 'x';
@@ -57,16 +60,75 @@ const baseVersionId = (v: string) => v.replace(/-.*$/, '').replaceAll('.', '-');
 describe("what's new is declared for THIS version only", () => {
   it('names the base version of frontend/package.json in every declared id', () => {
     for (const g of GUIDES.filter((x) => x.news)) {
-      expect(g.id, `${g.id} is stale for app ${pkg.version}`).toBe(
+      // A version's news may be split in two ids: the general one, and `-mail` for a step that waits
+      // on a server mode (guides/whatsNew1100.ts).
+      expect(g.id.replace(/-mail$/, ''), `${g.id} is stale for app ${pkg.version}`).toBe(
         `whats-new-${baseVersionId(pkg.version)}`
       );
     }
   });
 
-  it('declares at most one, and strips a pre-release suffix', () => {
-    expect(GUIDES.filter((g) => g.news).length).toBeLessThanOrEqual(1);
+  it('declares exactly the general id, or the general id plus its -mail twin, or NO_NEWS_FOR', () => {
+    const base = `whats-new-${baseVersionId(pkg.version)}`;
+    const ids = GUIDES.filter((g) => g.news)
+      .map((g) => g.id as string)
+      .sort();
+    if (ids.length === 0) {
+      // "No news this version" is a DECLARATION naming the version, never an accident.
+      expect(NO_NEWS_FOR, `no news for ${pkg.version}: declare NO_NEWS_FOR`).toBe(
+        pkg.version.replace(/-.*$/, '')
+      );
+    } else {
+      expect(NO_NEWS_FOR).toBeNull();
+      expect([[base], [base, `${base}-mail`]]).toContainEqual(ids);
+    }
     expect(baseVersionId('1.6.4-alpha.3')).toBe('1-6-4');
     expect(baseVersionId('1.6.4')).toBe('1-6-4');
+  });
+
+  it('lists at most 3 items per news step, no paragraph', () => {
+    for (const g of GUIDES.filter((x) => x.news)) {
+      for (const s of g.steps) {
+        expect(s.body, `${g.id}/${s.id}: news is items, never a paragraph`).toBeUndefined();
+        const items = s.items ?? [];
+        expect(items.length).toBeGreaterThan(0);
+        expect(items.length).toBeLessThanOrEqual(NEWS_MAX_ITEMS);
+        for (const item of items) {
+          expect(item.text(), `${g.id}: an item needs a text`).toBeTruthy();
+        }
+      }
+    }
+  });
+
+  it('gives every step of every guide a body or news items, never nothing', () => {
+    for (const g of GUIDES) {
+      for (const s of g.steps) {
+        expect(s.body !== undefined || (s.items?.length ?? 0) > 0, `${g.id}/${s.id} is empty`).toBe(
+          true
+        );
+      }
+    }
+  });
+
+  it('keeps every news item message within the cap, in both languages, and no paragraph key', () => {
+    for (const lang of ['fr', 'en']) {
+      const msgs = JSON.parse(
+        readFileSync(resolve(here, `../../../messages/${lang}.json`), 'utf8')
+      ) as Record<string, string>;
+      const perVersion = new Map<string, number>();
+      for (const [key, value] of Object.entries(msgs)) {
+        expect(key, `${lang}: a paragraph key came back`).not.toMatch(/^guide_news_\d+_body/);
+        const item = /^guide_news_(\d+)_item_/.exec(key);
+        if (!item) continue;
+        perVersion.set(item[1], (perVersion.get(item[1]) ?? 0) + 1);
+        expect(value.length, `${lang}: ${key} is too long`).toBeLessThanOrEqual(
+          NEWS_ITEM_MAX_CHARS
+        );
+      }
+      for (const [version, count] of perVersion) {
+        expect(count, `${lang}: news ${version}`).toBeLessThanOrEqual(NEWS_MAX_ITEMS);
+      }
+    }
   });
 
   it('marks the tour as superseding the news, by derivation (no literal list)', () => {

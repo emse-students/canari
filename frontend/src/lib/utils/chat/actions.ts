@@ -58,6 +58,7 @@ import {
   classifyServerStatus,
   decideAbsentGroupFate,
   isDistributionGroupMeta,
+  REMOVED_AWAITING_DELETION,
   readStillUserMember,
   type GroupServerStatus,
 } from '$lib/utils/chat/groupLifecycle';
@@ -1313,6 +1314,7 @@ export async function discoverMissingGroups(params: {
     // error or a captive portal answers every group alike, and a line per group was that one fact
     // repeated (`getGroupServerStatus` keeps the per-group status at debug).
     const unansweredStatus: string[] = [];
+    const awaitingDeletion: string[] = [];
 
     // THE STATUS READS OF THIS SWEEP ARE ASKED TOGETHER, BEFORE THE LOOP THAT ACTS ON THEM. The loop
     // awaited one `GET /api/mls/groups/:id` per absent conversation, so a device holding N of them
@@ -1516,11 +1518,26 @@ export async function discoverMissingGroups(params: {
         }
         // ONCE PER CHANGE: a removed row awaiting its manual deletion was said again on every
         // connection (300 lines in one 1.6.8 log); the first line is the whole information.
+        if (convo.lifecycle === 'removed' && fate.reason === REMOVED_AWAITING_DELETION) {
+          awaitingDeletion.push(convo.id.slice(0, 8));
+          continue;
+        }
         if (uiKeptLatch.changed(convo.id, fate.reason)) {
           log(`[DISCOVERY] UI group "${label}" kept - ${fate.reason}`);
         }
         continue;
       }
+    }
+    // ONE LINE for every removed row, naming what to do: six lines said six times "awaiting a manual
+    // deletion" at every start and never what the person owes (owner log 1.9.0). The set is latched,
+    // so the line is said again only when it changes - a start says it once.
+    if (
+      awaitingDeletion.length > 0 &&
+      uiKeptLatch.changed('*removed-awaiting*', awaitingDeletion.join(','))
+    ) {
+      log(
+        `[DISCOVERY] ${awaitingDeletion.length} removed conversation(s) await a manual deletion (the person deletes each from the list; nothing else is pending): ${awaitingDeletion.join(', ')}`
+      );
     }
     if (unansweredStatus.length > 0) {
       log(
@@ -2389,7 +2406,7 @@ export async function handleHistoryRequest(params: {
   if (probe.kind === 'state') {
     // OUR key over THE ASKER'S window. Computing it over our own would compare two different
     // questions and never match, which is why `since` is stated by the asker and obeyed here.
-    const ourKey = await historyStateKeyFor(groupId, probe.since, deps);
+    const ourKey = await historyStateKeyFor(groupId, probe.since, deps, probe.unentitled);
     if (ourKey === null) {
       // A read that FAILED proves nothing about the group. Staying silent lets the requester ask
       // another member on its next edge.

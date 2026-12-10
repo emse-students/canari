@@ -31,7 +31,7 @@ import { digestIdentity, noteProbeReceived } from '$lib/utils/chat/historyDigest
 import { answerHistoryDigest, pullFromOverheardDigest } from '$lib/utils/chat/historyDiffAnswer';
 import { parseHistoryDigest, selectEntryIdsForPrefixes } from '$lib/utils/chat/historyManifest';
 import { mergeHistoryFloor, parseHistorySince } from '$lib/utils/chat/historyWindow';
-import { parseHistoryStateKey } from '$lib/utils/chat/historyStateKey';
+import { parseHistoryStateKey, parseUnentitledWindows } from '$lib/utils/chat/historyStateKey';
 import {
   answerAfterMailboxDrained,
   holdsUnrepairedProof,
@@ -876,12 +876,16 @@ export async function handleSystemEvent(
       log(`[HISTORY_STATE] No window stated by ${senderNorm} for ${convoKey.slice(0, 8)}…`);
       return true;
     }
+    const unentitled = parseUnentitledWindows(data?.unentitled);
     // `incomplete` is read as a strict `true`: anything else is an ordinary probe, which is what
     // every older build sends.
     noteProbeReceived(convoKey, from, {
       kind: 'state',
       key,
       since,
+      // The spans the asker was not entitled to (`historyStateKey.ts`): absent from older builds,
+      // and read as none when malformed, so the comparison then covers everything as before.
+      ...(unentitled.length > 0 ? { unentitled } : {}),
       ...(data?.incomplete === true ? { incomplete: true } : {}),
     });
     log(

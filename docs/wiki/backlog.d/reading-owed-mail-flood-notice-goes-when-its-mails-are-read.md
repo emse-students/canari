@@ -1,6 +1,10 @@
 ## Reading owed - the Android mail flood notice goes once its mails are read elsewhere (2026-12-05)
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built and JVM-tested, never seen on a device** ([the flood notice is one group on the list](../mail-client-transport.md#a-notice-goes-when-its-mail-is-read-2026-12-01)). Beyond five new mails at once the native watch posts ONE notice, "N nouveaux mails" (`canari_mail_summary`); its mails' ids are now kept on the shown list as one `flood` group, rechecked with the single notices, and the flood notice is cancelled once none of them is still unread in the inbox.
 

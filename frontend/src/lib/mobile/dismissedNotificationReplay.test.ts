@@ -124,7 +124,7 @@ describe('the native builder remembers what it has already announced', () => {
     expect(source).toContain('val replaces = standIn ?: supersedes');
     expect(source).toContain('val takesPlace = keepsPlace || standIn != null');
     expect(source).toContain(
-      'redraw = (alreadyPosted || replaces != 0L) && freshCount == 0 && !mentionTakesPlace,'
+      'redraw = (alreadyPosted || replaces != 0L || covered.drawnNoticed) && freshCount == 0 && !mentionTakesPlace,'
     );
   });
 
@@ -132,7 +132,10 @@ describe('the native builder remembers what it has already announced', () => {
     // Review of #4340 (2026-12-01): the flush draws one line for N messages, so asking for its last
     // one only let N-1 unannounced messages go silent. `AlertedMessageTest` runs `unannounced`.
     expect(source).toContain('alsoAnnounces: List<AlertedMessage.Identity> = emptyList(),');
-    expect(source).toContain('val freshCount = unannouncedOf(otherKeys).size');
+    expect(source).toContain(
+      'covered.others.map { alertedKey(notifKey, it.sender, it.sentAt, it.serverAt) }.distinct()'
+    );
+    expect(source).toContain('val freshCount = unannouncedOf(');
     expect(source).toContain('stamp to (listOfNotNull(alertedKey) + otherKeys)');
     expect(source).toContain('alsoAnnounces = alsoAnnounces,');
   });

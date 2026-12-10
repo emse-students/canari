@@ -56,6 +56,7 @@ function makeCtx(verdict: KeyPackageVerdict) {
           welcome: s.welcome,
           ratchetTree: new Uint8Array([4]),
           addedDeviceIds: [],
+          skipped: [],
           notAdmitted: [],
         };
       }

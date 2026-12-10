@@ -1,6 +1,10 @@
-## P3 - a mail from a Canari member shows their face: the reading
+## P3 - Reading owed - A mail from a Canari member shows their face: the reading
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built** ([mail-client D13](../mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)): the
 Mail tab draws the Canari profile photo of a sender whose verified school address belongs to a member

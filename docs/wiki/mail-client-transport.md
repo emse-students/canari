@@ -72,6 +72,15 @@ release profile `opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`. Abo
   RUSTSEC advisories - and the audit blocks on what we ship ([cicd](cicd.md#the-audit-blocks-on-what-we-ship-2026-11-17));
 - `aws-lc-rs` does not build for `wasm32-unknown-unknown`.
 
+**Security implication (rustls 0.23.48, 2026-12-08):** rustls deprecated
+`crypto::ring::default_provider` ("no support for post-quantum algorithms"). The replacement it
+points at is aws-lc-rs, which cannot target wasm32, and ring has no other public constructor (the
+signature-algorithm table is private, a copy would drift). So `provider()` carries one scoped
+`#[allow(deprecated)]`. The TLS 1.3 session to the school mail server therefore keeps a classical
+key exchange (X25519, P-256, P-384): a recording of the traffic is not safe against a future quantum
+attacker. Revisit when a wasm32-capable provider with ML-KEM exists (rustls-post-quantum is
+aws-lc-rs based, so not before).
+
 **Its cost: ring compiles C for wasm32**, so the build needs a clang with the WebAssembly backend.
 LLVM's clang has it (Windows and Linux runners); Apple's clang does not, so the action finds one on
 macOS (Homebrew `llvm`) and exports `CC_wasm32_unknown_unknown` / `AR_wasm32_unknown_unknown`, after
@@ -248,7 +257,9 @@ level depends on how the socket ended, as for `/api/ws`
 ([chat-gateway](services/chat-gateway.md#how-a-socket-ended-and-why-the-level-of-the-line-depends-on-it)).
 A repeated refusal is counted rather than repeated.
 
-**It is OFF unless switched on** (`MAIL_RELAY_ENABLED`, D12), and nginx carries it through a
+**`mail_mode` on while the relay is still off (the window before this ships in a stable), 2026-12-08.** `platformTransport` (`frontend/src/lib/mail/connect.ts`) picks the transport by platform alone: a Tauri app (Android, iOS, desktop) uses `tauriSocketTransport`, a direct TLS socket to the school server, and never touches the relay, so native Mail works with the relay off. The web opens `wss://.../api/mail/relay`, which answers 404 while off; `relayTransport` turns that into `MailTransportError('unreachable')`, mapped to a typed `not_sent` MailError. So the Mail tab (shown from `mail_mode`, `appVersionCheck.svelte.ts`) is present on web but cannot connect or send: a BROKEN web tab. `mail_mode` therefore must not be switched on in production before the relay is on there, unless web users may see that failing tab.
+
+**It is OFF unless switched on** (`MAIL_RELAY_ENABLED`, D12; the deploy computes `true` on both estates since the owner's 2026-12-05 decision), and nginx carries it through a
 `location = /api/mail/relay` with the same lines as `/api/ws` plus the rate above.
 
 Its tests (`apps/chat-gateway/src/mail_relay/tests.rs`, 33): the upstream parser and the switch, the
@@ -369,7 +380,7 @@ same way.
 sign-in was granted the scope, carried no address, and the upsert's returned row holds `none`; a
 refused write leaves "not known". The client keeps it in the OIDC store beside the address
 (`canari_school_mail_none`), set or removed by every MiConnect sign-in exactly as the address is,
-removed by a restore and by every sign-out (`forgetSchoolMail`); `accountHasNoSchoolMail()` reads it
+removed by every sign-out (`forgetSchoolMail`; a restore leaves it alone); `accountHasNoSchoolMail()` reads it
 for `MailContext.noSchoolAddress`. `MailSession.eligibility()` then answers `not_eligible` with no
 address held and that fact set, `unknown` with neither - so `mailTabVisible` hides the tab on the
 fact, never on a refusal learnt by trying (the relay's 4005). A device that signed in before the
@@ -383,12 +394,21 @@ OTHER claim joins the returned row whatever the write did, exactly as before the
 (lead, 2026-11-28, the review's F1-9: the sign-in answer's other fields keep their behaviour;
 `users.service.spec.ts` pins both halves). The logs
 name the class only, never the address.
-A restore (account-restore) carries no MiConnect claim: it removes the device's copy, and the class
-on the row stays as the last MiConnect sign-in left it.
+A restore (account-restore) carries no MiConnect claim and KEEPS the device's copy (address or
+"never"): erasing it would hide the tab of a member who restores on the phone they already used. The
+server stores only the class, so a restore on a NEW phone holds no address and shows the activation card.
+
+**The tab follows the adoption, not a restart (review of #4612).** The mail client reads its
+eligibility once per account, and "Activer" re-signs in with the SAME user id, so `adoptSignedInSession`
+tells it (`onSchoolMailWritten`) and the client re-reads (`rereadEligibility`): the tab appears and the
+card leaves with no timer. When that re-sign-in still brings no address and no "never", the card says
+so (`mail_activation_card_empty`) and the adoption logs a warning; a sign-in that cannot even start
+says `mail_activation_card_failed`. A remembered mailbox counts as a known address only on a school
+domain.
 
 **The device's copy.** `adoptSignedInSession` keeps the address in the OIDC store
 (`canari_school_mail`, the same store as the id_token), set or removed by every MiConnect sign-in,
-removed by a restore and by every sign-out that revokes the session. The documented accessor for
+removed by every sign-out that revokes the session (a restore keeps it). The documented accessor for
 lot 2 is `schoolMailAddress()` in `frontend/src/lib/stores/auth.ts`: it PREFILLS the mail sign-in,
 and the person still types their password.
 
@@ -968,7 +988,7 @@ and `/mail` says the mailbox is not open yet.
 `NativeTabBar`, `AppSidebar`) draw from them, so they cannot disagree. The gate is
 `mailTabVisible()` (`mail/mailClient.svelte.ts`): the switch is `on`, AND the account's eligibility
 has been READ (`MailClient.eligibilityRead`, so the tab is never drawn and then withdrawn), AND it is
-not `not_eligible` - an eligible address, or no address yet (see below); an account whose last
+`eligible` - a known school address (owner, 2026-12-08, reversing 2026-11-29: no address yet no longer shows the tab, [the card](#the-activation-card-owner-2026-12-08) offers the MiConnect sign-in); an account whose last
 MiConnect sign-in said it can never have one is `not_eligible`
 ([the three states](#eligibility)). Its badge is
 `MailStore.inboxUnread` (`placeBadge.svelte.ts`). `/mail` is not in `MOBILE_SWIPE_PLACES`, so the
@@ -982,44 +1002,57 @@ remembered password so the badge has a count.
 
 ### The sign-in screen
 
-**Two fields, nothing else to read** (owner, 2026-11-29: *"je ne veux pas autant de texte, juste deux
-champs mail et mdp (avec le mail automatiquement rempli si deja connu via MiConnect)"*).
-`MailSignIn.svelte` is a title, an ADDRESS field (`type=email`, `autocomplete=username`), a PASSWORD
-field (`autocomplete=current-password`, so a password manager fills both), "Se souvenir du mot de
+**Nothing else to read** (owner, 2026-11-29: *"je ne veux pas autant de texte"*; 2026-12-08: the address is no longer a field).
+`MailSignIn.svelte` is a title, the account's ADDRESS as fixed text, a PASSWORD
+field (`autocomplete=current-password`), "Se souvenir du mot de
 passe" (ticked by default, on every platform - D6), the button, and ONE muted line under the card,
 "Les serveurs de Canari ne peuvent lire ni tes mails ni ton mot de passe" (the relay carries TLS ciphertext it cannot read, and the password is sealed on the device only; "never goes through Canari's servers" was refused as untrue of the relay).
 
-- **The address is prefilled, and editable**: the mailbox whose password is asked again
-  (`needs_password`'s `account`), else lot 1's `schoolMailAddress()`, else empty - the member types
-  it. **No MiConnect sign-in is forced to obtain it.** The session is built with lot 2's
-  `canariMailContext(userId, deviceKey)` (`mail/mailContext.ts`).
-- **A typed address is checked before the session is asked**: `mailClassOf` (the D1 contract) - off
-  the school domains, the field says *"Utilise ton adresse de l'ecole (@etu.emse.fr, @emse.fr)"*
-  (the domains read from `MAIL_CLASS_BY_DOMAIN`), and nothing is sent. The session refuses it again
-  (`not_eligible`), and `authenticate` checks the CANONICAL address.
-- **Why a typed address is safe.** It widens nothing the relay admits: the relay admits on the
-  Canari account's stored CLASS ([eligibility](#eligibility)), and Partage still demands that
-  mailbox's own password - the same reasoning as "What the class does NOT follow": the relay lets
-  nobody read a mailbox they could not already open. The password is never logged; the logs name
-  `prefilled` or `typed`, never the address.
-- **The MiConnect sign-in is offered only after the relay refused the account** (`relay_not_eligible`,
-  4005): the class it admits on is written only by a MiConnect sign-in granted `school_mail`, so a
-  link "Se reconnecter avec MiConnect" (`startSchoolMailActivation('/mail')`) appears under the
-  error, and nowhere else. A 4005 met by the badge's warm-up (a resume from the remembered password)
-  shows the same refusal and link at once (`relayRefused`, from the store's typed `error`), not only
-  after a press, and is HIDDEN from the moment the member presses "Se connecter" (`submitted`): from
-  then on that sign-in's own outcome is what the screen says (review of #4279). Before the 1.8.4
-  stable that link still loops (the live MiConnect lacks `school_mail`, below).
+- **NO ADDRESS IS EVER TYPED (owner, 2026-12-08, reversing 2026-11-29's "prefilled, and editable")**:
+  the address is the account's own, `schoolMailAddress()` (`canariMailContext`, `mail/mailContext.ts`),
+  drawn as FIXED TEXT with a lock and "L'adresse de ton compte MiConnect"; only the password is typed
+  (the sign-in still sends that address; the logs never name it). The domain check, the typed-address
+  field and the "why a typed address is safe" argument are gone: nothing typed can reach the relay.
+  One rule on every platform, web and native.
+- **No address on the device = no form and no tab.** `MailSignIn` with `address === null` (reachable
+  only by a deep link to `/mail`) draws one line and the MiConnect sign-in. The way in is the feed's
+  card ([below](#the-activation-card-owner-2026-12-08)).
+- **The MiConnect link after a 4005 stays as the typed handling** of a class that changed
+  (`relay_not_eligible`): under the password in the sign-in, AND - since 2026-12-08 - under the
+  sentence of the LIST's error state (`MailList`, `onActivate`). **Why the owner saw the sentence with
+  no link (2026-12-08):** the link existed only inside the sign-in form; a 4005 met by the badge's
+  warm-up, or by the inbox load after a resume from a sealed password, lands in `store.error`, drawn by
+  `MailList` - a bare sentence nothing could act on. Re-signing in with MiConnect stored the class,
+  which is why it then worked. A 4005 met by the warm-up still shows the sign-in's link at once
+  (`relayRefused`) and is HIDDEN from the moment the member presses "Se connecter" (`submitted`).
 - **Nothing remembered is said before the device key is asked** (review of #4279): a renewal first
   reads whether a sealed entry EXISTS (`hasRememberedMailPassword`, no key needed), so an account with
   nothing remembered stays signed out (or is asked `not_remembered`) and never reads
   `device_locked`, a lock that would hide nothing.
-- **A typed, remembered mailbox resumes at every start** (review of #4279, P2-1): the tab's opening
-  (`openTabOf`) warms up on `unknown` too - a no-op with nothing remembered - and D1 then follows the
-  READY session (`MailStore.eligibility` reads the session's mailbox before the identity's), so the
-  badge, the new-mail watch and the notification setting see it. The sealed entry and the renewal name
-  the server's CANONICAL address, never a typed alias. **The tab is still shown with no address** (eligibility `unknown`): it is
-  how the member reaches the two fields.
+- **A remembered mailbox is a known address, and a reload never draws the form** (owner, 2026-12-08,
+  web 1.9.1: the form flashed for ~2.4 s, then the session renewed by itself). `MailSession.eligibility()`
+  answers `eligible` when a sealed password is remembered, whatever the claim; and
+  `MailSession.resumeOwed` (signed out AND a password remembered, typed, no timer) makes `MailScreen`
+  draw a neutral loading panel - or the typed error with "Réessayer" when the warm-up failed with no
+  device copy - instead of `MailSignIn`. It ends in `ready`, or in `needs_password` when the password
+  is refused (which forgets it): only then is the form drawn. Test: `MailScreen.reload.svelte.test.ts`.
+  Such a member (a remembered mailbox from before 2026-12-08) keeps the tab; a new one cannot type one.
+
+#### The activation card (owner, 2026-12-08)
+
+**The tab is shown for a KNOWN eligible address only** (`mailTabVisible`: `eligibility === 'eligible'`).
+Three states, one rule each: an address on the device = tab, locked address, password; `unknown` (an
+account signed in before the claim: no address, no "never" stored) = tab HIDDEN and
+`SchoolMailActivationCard` on the feed (`mailActivationDue`: switch on and eligibility `unknown`) -
+*"Ton mail de l'école arrive dans Canari"* / "Activer", `startSchoolMailActivation('/posts')`, after
+which the sign-in stores the address and the tab appears; `not_eligible` (`NO_SCHOOL_MAIL`: Alumni-only,
+or a claim without an address) = no tab, no card, no mention. The card is `FeedPromptCard`, the Alumni
+link card's pattern: the cross records the help `prompt-school-mail` in `help_seen` (durable, per
+account, never a timer; [register](compliance/register-of-processing.md) C25); the action records
+nothing. The client cannot tell a CAS account from another before asking, so an Alumni-only account
+signed in before the claim sees the card once: its re-sign-in stores `NO_SCHOOL_MAIL` and the card
+leaves.
+
 - **The privacy line.** The charter asks that every kept datum be declared ([principes](../principes.md),
   principle 1) - which the privacy policy and the register do, not this screen - and that things stay
   simple (principle 7). The former card ("Ce que Canari voit de tes mails - Rien...") and the
@@ -1493,7 +1526,7 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     document, or the page's facts moving), and so does a forget. With the watch held, the same hook
     redraws its notification only when the app's language changed since it was drawn (`Redraw`,
     `redrawWanted`), so an in-app language change reaches it at the next return on screen.
-  - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail_v2`
+  - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail_v3`
     (HIGH: a heads-up banner, [below](#a-new-mail-pops-up-the-heads-up-channel-owner-2026-11-30)),
     bundled under one silent group summary. They are silent while a call holds the sound.
   - **The group summary is re-posted with every notice as an identical in-place update.** On
@@ -1547,11 +1580,11 @@ so turning it on again takes a new baseline: nothing that came while it was off 
 
 **The reading.** On 1.8.4-alpha.7 (Mi 9T), the owner "did not see the notification appear": the mail
 notice and its group summary sat in the shade at `importance=3` (DEFAULT), and Android draws a
-heads-up banner only at HIGH. Canari's chat messages (`canari_messages_v2`) are HIGH, and the owner
+heads-up banner only at HIGH. Canari's chat messages (`canari_messages_v3`) are HIGH, and the owner
 expects a new school mail to pop up as they do.
 
 **The decision: HIGH, on a new channel id.** An app cannot raise a channel's importance once it
-exists, so the HIGH channel is **`canari_mail_v2`** (`MAIL_CHANNEL_ID`), and `canari_mail` is
+exists, so the HIGH channel is **`canari_mail_v3`** (`_v2` before 2026-12-09, see [sounds](frontend/sounds.md#a-channel-sound-is-stored-by-name-never-by-numeric-id-2026-12-09)) (`MAIL_CHANNEL_ID`), and `canari_mail` is
 superseded (`SUPERSEDED_MAIL_CHANNEL_IDS`), as `canari_calls` was by `canari_calls_v2`.
 
 - **The reader's choice is carried, never overridden** (`mailChannelImportance`, JVM-tested). Before
@@ -1629,7 +1662,7 @@ file and the shade in `MailShownNotices.kt`.
   - **A block while notices are shown**: Android cancels the notices of the app or the channel it
     blocks and tells nobody else. `MailNoticeBlockReceiver` (manifest, `APP_BLOCK_STATE_CHANGED` and
     `NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED`, both sent by the system to this package only) drops
-    every list under the lock on a BLOCK of the app or of `canari_mail_v2`
+    every list under the lock on a BLOCK of the app or of `canari_mail_v3`
     (`mailShownDroppedByBlock`, `MailShownTest`); an unblock or another channel drops nothing. `MailWatchBridge.post` returns whether it handed the notice to `notify`; one
     it did not (a `SecurityException`) leaves the list again.
   - **The residual: a force-stop** (Settings > Apps > Force stop) removes the app's notifications.
@@ -1900,6 +1933,36 @@ mAh read 0 and is NOT a measurement. What the readings compare is the app's acti
   no link, so it opens the app on the Mail tab's last screen. The desktop's tap payload is unmeasured
   (the same caveat as chat's, `useNotifications.svelte.ts`).
 - **The battery numbers** above.
+
+### The live list (owner, 2026-12-08)
+
+The open Mail tab refreshes itself when new mail lands, with notifications on or off. It is the SAME
+WaitSet loop as the notice (`MailWatcher`), not a second mechanism and never a timer.
+
+- Two run purposes (`WatchMode` in `mailWatch.svelte.ts`). `watch` is the notifying run: delta read, cursor
+  (`mailWatchCursor`), Web Lock per account on the web, Android claim. `live` is the same loop owned by the
+  open screen when the switch is off, or beside the Android native watcher: no delta read, no notices, no
+  cursor, no lock, no claim. `watchModeOf(facts, nativeOwns)` picks it.
+- A change the wait reports calls `onChanged` once its delta is read (always, with notifications off, since
+  `readAndNotify` returns early when `wanted()` is false). The controller refreshes the store only when the
+  Mail screen is mounted (`mailScreenOpen.svelte.ts`) and the app is on screen: `refreshAfterChange` reloads
+  the listed folder and the folder counters; a burst collapses into the run in flight plus one more.
+- A live refresh is background work, so its failure is a transport failure, not an answer: `refreshAfterChange`
+  logs it (`Log.w`) and leaves the good list in place, with no red alert under it. Any successful reload clears
+  `error` and prunes `selected` to the ids still listed (a row deleted elsewhere cannot stay selected).
+- If `readAndNotify` throws or rejects (a notify defect, a dropped call), the change is NOT lost: the loop's
+  catch sets `readDelta = true` and `changePending` stays set (it is cleared only after a delta read
+  succeeds), so the retry on the ladder reads the delta again and then tells the list, once. The cursor is
+  written BEFORE the notice, so the notice that failed is not posted twice. Only a run that ENDS (session
+  gone) drops the flag; the screen's own rising edge then reads what was missed. `mailWatcher.test.ts` proves it.
+- The screen opening is a rising edge of `liveList`: one `refreshAfterChange` reads what it missed.
+- **Two web tabs (fixed 2026-12-09).** Only the tab holding the watch lock reads the delta, so the tab showing the Mail screen without the lock ran no wait at all: the notice came from the holder and its list stayed as it was until a reload. The holder now announces each change on a `BroadcastChannel` (`canari-mail-changed`, payload `{ userId }`, a delta-reading run only), and every tab refreshes as its own change would (`listenForChangeFromOtherTabs`). Also fixed: a change with the Mail screen NOT mounted refreshed nothing, so the rail badge stayed stale until the screen opened; the counts are now read (`MailStore.refreshCountsAfterChange`), and a change seen off screen is read once at the app's return on screen. Tests: `mailWatch.liveList.svelte.test.ts`.
+- Limits: the live list of a tab without the lock rides that announcement when notifications are on. On
+  Android with the native watcher owning the watch, the open screen runs its own `live` wait beside it. The
+  relay place caps and the 4008 retry ladder apply to both runs unchanged.
+- First opening: `MailNotifPrompt.svelte` offers "Activer" (the settings toggle's own gesture,
+  `turnOnMailNotifications`) or "Plus tard" (recorded per account and device in
+  `canari_mail_notif_prompt:v1:<id>`, erased with the mailbox, D8; never re-shown, the Settings row stays).
 
 ## As built - lot 4b: the native Android watcher
 

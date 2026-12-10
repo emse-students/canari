@@ -379,6 +379,10 @@ describe('MiconnectHandoffAccess (F3-bound)', () => {
       ],
     });
     const gate = (app: string) => [{ policy: GATE }, { group: `acces-${app}` }];
+    const skyGate = (app: string) => [
+      { policy: 'miconnect-cursus-icm' },
+      { group: `acces-${app}` },
+    ];
     const person = (
       promos: number[],
       { posts = [] as string[], groups = [] as string[], alumni = null as unknown } = {}
@@ -506,7 +510,26 @@ describe('MiconnectHandoffAccess (F3-bound)', () => {
         'migallery',
       ],
       ['the policy alone', { appBindings: { migallery: [{ policy: GATE }] } }, 'migallery'],
-      ['the gate on a site that is not gated', { appBindings: { sky: gate('sky') } }, 'sky'],
+      [
+        "the Alumni gate's policy on Sky, whose gate is another policy",
+        { appBindings: { sky: gate('sky') } },
+        'sky',
+      ],
+      [
+        'the cursus-icm policy on MiGallery, whose gate is the Alumni one',
+        { appBindings: { migallery: skyGate('migallery') } },
+        'migallery',
+      ],
+      [
+        "Sky's gate with a third binding",
+        { appBindings: { sky: [...skyGate('sky'), { policy: 'a-new-policy' }] } },
+        'sky',
+      ],
+      [
+        "Sky's gate under engine mode all",
+        { engineMode: 'all', appBindings: { sky: skyGate('sky') } },
+        'sky',
+      ],
       // MinoWiki's shape (60-applications.yaml, 2026-11-27): the gate plus the wiki's roles policy.
       [
         "MinoWiki's gate with its roles policy",
@@ -543,6 +566,29 @@ describe('MiconnectHandoffAccess (F3-bound)', () => {
       expect(e.accessClass).toBe(HandoffAccessClass.policyBound);
     });
 
+    // WP5: Sky's gate bound as production will bind it (the policy and acces-sky, mode any) is
+    // recognised, so the handoff keeps minting for an ICM person and a member of acces-sky.
+    it.each<[string, string, string[], boolean]>([
+      ['an ICM cursus', 'ICM', [], true],
+      ['another formation', 'ISMIN', [], false],
+      ['another formation, in acces-sky', 'ISMIN', ['acces-sky'], true],
+      ['another formation, in acces-cercle only', 'ISMIN', ['acces-cercle'], false],
+    ])('on Sky once it is gated, %s: admitted=%s', async (_label, formation, groups, admitted) => {
+      const users = person([2024], { groups });
+      (users[0].attributes as { profile: { cursus: unknown[] } }).profile.cursus = [
+        { formation, promo: 2024 },
+      ];
+      const { access } = on(
+        { ...OPEN_WORLD, appBindings: { sky: skyGate('sky') }, users },
+        '2026-01-01'
+      );
+      const verdict = await access.assertMayEnter('user-a', 'sky').then(
+        () => 'admitted',
+        (e: unknown) => (e instanceof HandoffAccessRefused ? e.accessClass : String(e))
+      );
+      expect(verdict).toBe(admitted ? 'admitted' : HandoffAccessClass.alumniCotisantRequired);
+    });
+
     it('refuses a user answer without groups: the gate cannot be read', async () => {
       const users = person([2024]);
       users[0].groups_obj = null;
@@ -556,7 +602,11 @@ describe('MiconnectHandoffAccess (F3-bound)', () => {
         {
           ...OPEN_WORLD,
           consentFlow: linkFlow(),
-          appBindings: { migallery: gate('migallery'), cercle: gate('cercle') },
+          appBindings: {
+            migallery: gate('migallery'),
+            cercle: gate('cercle'),
+            sky: skyGate('sky'),
+          },
         },
         '2030-01-01'
       );
@@ -566,8 +616,8 @@ describe('MiconnectHandoffAccess (F3-bound)', () => {
       const migallery = lines.find((l) => l.includes('site=migallery'));
       expect(migallery).toContain('gate_bindings=2');
       expect(migallery).toContain('link_bindings=1+1');
-      expect(migallery).toContain('passes the Alumni gate');
-      expect(lines.find((l) => l.includes('site=sky'))).toContain('gate_bindings=0');
+      expect(migallery).toContain('passes the application gate');
+      expect(lines.find((l) => l.includes('site=sky'))).toContain('gate_bindings=2');
     });
   });
 

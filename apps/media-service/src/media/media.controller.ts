@@ -14,6 +14,7 @@
  *   POST /media/touch   - Refresh the retention clock for media the client had cached locally
  *   DELETE /media/:id   - Remove a blob (server-to-server only: valid JWT + X-Internal-Secret)
  *   POST /media/internal/retention-class - set an object's retention class (X-Internal-Secret)
+ *   GET  /media/internal/unclassified - one page of entries with no class (X-Internal-Secret)
  *   POST /media/internal/reel-claim - claim a CanaReel's blob for its author (X-Internal-Secret)
  *   POST /media/internal/reel-purge - end reels' blobs, per owner, with the reason (X-Internal-Secret)
  *   POST /media/internal/chat-reel-purge - a salon moderator's purge of a sent reel (X-Internal-Secret)
@@ -55,6 +56,7 @@ import {
   Res,
   Req,
   Headers,
+  Query,
   UseInterceptors,
   UploadedFile,
   NotFoundException,
@@ -668,7 +670,7 @@ export class MediaController {
    */
   @Post('internal/retention-class')
   async setRetentionClass(
-    @Body() body: { mediaIds?: unknown; retentionClass?: unknown },
+    @Body() body: { mediaIds?: unknown; retentionClass?: unknown; onlyIfUnclassified?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ changed: number }> {
     assertInternalSecret(internalSecret);
@@ -721,12 +723,56 @@ export class MediaController {
 
     const changed = await this.mediaService.setRetentionClass(
       ids.filter((id): id is string => typeof id === 'string'),
-      retentionClass
+      retentionClass,
+      body?.onlyIfUnclassified === true
     );
     if (changed > 0) {
       this.logger.log(`Retention class ${retentionClass} applied to ${changed} object(s)`);
     }
     return { changed };
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET /media/internal/unclassified - the entries that carry no retention class
+  // ---------------------------------------------------------------------------
+  /**
+   * One page of live, non-public entries with NO retention class, ordered by id (`after` is the
+   * last id of the previous page). Sole consumer: social-service's one-off classification pass,
+   * which owns the references and so decides, per id, what class the rules give. Read-only.
+   */
+  @Get('internal/unclassified')
+  async listUnclassified(
+    @Query('after') after: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Query('scope') scope: string | undefined,
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{
+    items: Array<{ mediaId: string; createdAt: number; lastAccessAt: number; size?: number }>;
+  }> {
+    assertInternalSecret(internalSecret);
+    const parsed = Number(limit ?? RETENTION_CLASS_MAX_IDS);
+    const bounded = Number.isInteger(parsed)
+      ? Math.min(Math.max(parsed, 1), RETENTION_CLASS_MAX_IDS)
+      : RETENTION_CLASS_MAX_IDS;
+    return { items: await this.mediaService.listUnclassified(after, bounded, scope === 'all') };
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET /media/internal/public-images - the live public images, for the reclaim reconciler
+  // ---------------------------------------------------------------------------
+  /** One page, ordered by id (`after` is the last id of the previous page). Read-only. */
+  @Get('internal/public-images')
+  async listPublicImages(
+    @Query('after') after: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ items: Array<{ mediaId: string; createdAt: number }> }> {
+    assertInternalSecret(internalSecret);
+    const parsed = Number(limit ?? RETENTION_CLASS_MAX_IDS);
+    const bounded = Number.isInteger(parsed)
+      ? Math.min(Math.max(parsed, 1), RETENTION_CLASS_MAX_IDS)
+      : RETENTION_CLASS_MAX_IDS;
+    return { items: await this.mediaService.listPublicImages(after, bounded) };
   }
 
   // ---------------------------------------------------------------------------
@@ -770,21 +816,115 @@ export class MediaController {
   /**
    * Deletes the named PUBLIC assets and nothing else ({@link MediaService.removePublicAssets}).
    * Sole consumer: social-service's form question images, released once no form cites them
-   * (`form-item-images.service.ts`). Secret-gated with no user JWT, because the hourly
+   * (`form-item-images.service.ts`) and the media delete outbox (`includeVault` adds the
+   * associations' vault documents to the allowlist). Secret-gated with no user JWT, because the hourly
    * reconciliation that calls it acts for nobody.
    */
   @Post('internal/public-asset-delete')
   async removePublicAssets(
-    @Body() body: { mediaIds?: unknown },
+    @Body() body: { mediaIds?: unknown; includeVault?: unknown; token?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
-  ): Promise<{ deleted: string[]; refused: string[] }> {
+  ): Promise<{ deleted: string[]; refused: string[]; reservationLost: string[] }> {
     assertInternalSecret(internalSecret);
     const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
-    const result = await this.mediaService.removePublicAssets(ids);
+    const token = this.reservationToken(body?.token, false);
+    const result = await this.mediaService.removePublicAssets(ids, {
+      includeVault: body?.includeVault === true,
+      ...(token ? { token } : {}),
+    });
     this.logger.log(
-      `Public assets deleted: ${result.deleted.length}, refused: ${result.refused.length}`
+      `Public assets deleted: ${result.deleted.length}, refused: ${result.refused.length}, reservation lost: ${result.reservationLost.length}`
     );
     return result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /media/internal/public-asset-reservation - the first half of the delete protocol
+  // ---------------------------------------------------------------------------
+  /**
+   * `action: 'reserve'` marks the named ids for the caller's `token` in the index section;
+   * `action: 'release'` drops that token's marks. A reserved id is deleted only by
+   * `public-asset-delete` carrying the same token, and a citation (`owned-public`) clears the mark
+   * ({@link MediaService.reserveAssetDeletes}). Secret-gated, acts for nobody.
+   */
+  @Post('internal/public-asset-reservation')
+  async reserveAssetDeletes(
+    @Body()
+    body: { mediaIds?: unknown; includeVault?: unknown; token?: unknown; action?: unknown },
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ reserved: string[]; gone: string[]; refused: string[]; released: number }> {
+    assertInternalSecret(internalSecret);
+    const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
+    const token = this.reservationToken(body?.token, true);
+    if (body?.action === 'release') {
+      const released = await this.mediaService.releaseAssetReservations(ids, token);
+      return { reserved: [], gone: [], refused: [], released };
+    }
+    if (body?.action !== 'reserve')
+      throw new BadRequestException('action must be reserve or release');
+    const result = await this.mediaService.reserveAssetDeletes(ids, token, {
+      includeVault: body?.includeVault === true,
+    });
+    this.logger.log(
+      `Delete reservation: reserved ${result.reserved.length}, gone ${result.gone.length}, refused ${result.refused.length}`
+    );
+    return { ...result, released: 0 };
+  }
+
+  /** A reservation token: a bounded printable string; absent only where `required` is false. */
+  private reservationToken(raw: unknown, required: boolean): string {
+    if (raw === undefined && !required) return '';
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(raw)) {
+      throw new BadRequestException('token must be 8-64 characters of [A-Za-z0-9_-]');
+    }
+    return raw;
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /media/internal/reclaim-orphans - objects the index proves nobody owns
+  // ---------------------------------------------------------------------------
+  /**
+   * Reports (default) or acts (`apply: true`) on the stored objects the index does not describe
+   * ({@link MediaService.reclaimOrphans}). Secret-gated, acts for nobody; the hourly sweep runs the
+   * same thing. `apply: true` is REFUSED while `MEDIA_ORPHAN_RECLAIM_APPLY` is off: the switch is the
+   * one place the owner's go-ahead lives, and a manual call does not get around it.
+   */
+  @Post('internal/reclaim-orphans')
+  async reclaimOrphans(
+    @Body() body: { apply?: unknown },
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ) {
+    assertInternalSecret(internalSecret);
+    const asked = body?.apply === true;
+    const allowed = process.env.MEDIA_ORPHAN_RECLAIM_APPLY === '1';
+    this.logger.log(`reclaim-orphans asked (apply: ${asked}, switch: ${allowed ? 'on' : 'off'})`);
+    if (asked && !allowed) {
+      throw new BadRequestException(
+        'apply is refused while MEDIA_ORPHAN_RECLAIM_APPLY is off; the dry-run report is available'
+      );
+    }
+    return this.mediaService.reclaimOrphans(asked);
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /media/internal/owned-public - which public images did this member upload (read-only)
+  // ---------------------------------------------------------------------------
+  /**
+   * Consumers: chat-delivery (a group picture) and social-service (the citing writers). It is the
+   * CITATION CALL of the delete protocol: an owned id's delete reservation is cleared in the same
+   * section ({@link MediaService.ownedPublicBy}); nothing else changes.
+   */
+  @Post('internal/owned-public')
+  ownedPublic(
+    @Body() body: { mediaIds?: unknown; ownerId?: unknown },
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ owned: string[]; refused: string[] }> {
+    assertInternalSecret(internalSecret);
+    const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
+    if (typeof body?.ownerId !== 'string' || body.ownerId.length === 0) {
+      throw new BadRequestException('ownerId must be a non-empty string');
+    }
+    return this.mediaService.ownedPublicBy(ids, body.ownerId);
   }
 
   // ---------------------------------------------------------------------------
@@ -1362,8 +1502,8 @@ export class MediaController {
     this.logger.debug(`[LIVE] segment ${liveId}/${name} served to the edge cache (${size} B)`);
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', size);
-    // `pipeline`, not `pipe`: the segment is an OPEN FILE since WP-R3 (`LiveSegmentStore.get`), and
-    // `pipe` leaves its source open when the edge drops the connection - one descriptor held per
+    // `pipeline`, not `pipe`: the segment is an open S3 response stream (`LiveSegmentStore.get`), and
+    // `pipe` leaves its source open when the edge drops the connection - one socket held per
     // aborted read until a garbage collection closes it. `pipeline` destroys both ends either way.
     pipeline(stream, res, (err) => {
       if (!err) return;

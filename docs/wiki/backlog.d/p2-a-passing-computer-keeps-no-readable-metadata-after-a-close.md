@@ -1,6 +1,8 @@
 ## P2 - a passing computer keeps no readable metadata after a close
 
-target: 1.9.2
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
@@ -34,5 +36,7 @@ tab would re-fetch on every reload. That cost is out of proportion to the leak.
    its rate is believed.
 
 Done when a closed passing browser's disk holds nothing readable of the account (the reading: close the
-browser, inspect IndexedDB with the profile offline). The `auth_visitor_hint` text and
-[visitor-sign-in](../visitor-sign-in.md) then say so again.
+browser, inspect IndexedDB with the profile offline). The `auth_visitor_hint` card promises ONLY the
+messages ("Vos messages sont effacés de cet ordinateur à la déconnexion"), because the conversation list
+metadata, the passing mark, the log and the HTTP cache stay until the next visit; "nothing stays" may be
+written on the card once this entry ships, and [visitor-sign-in](../visitor-sign-in.md) then says so again.

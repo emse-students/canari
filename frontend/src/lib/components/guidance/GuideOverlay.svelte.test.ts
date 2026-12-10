@@ -12,6 +12,7 @@
  * is one with no client rect, which is exactly what `display: none` gives a browser.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GUIDES } from '$lib/guidance/guides';
 
 /** Svelte itself, imported AFTER each `vi.resetModules` so the component and the test share one runtime. */
 let sv: typeof import('svelte');
@@ -51,6 +52,7 @@ vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'u1', isGlobalAdmin: (
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   isBelowMinClientVersion: () => false,
   isMaintenanceBlockingCurrentUser: () => false,
+  mailTabMode: () => 'off',
 }));
 vi.mock('$lib/stores/keyboardViewport.svelte', () => ({
   getKeyboardViewport: () => ({ isOpen: false }),
@@ -179,6 +181,21 @@ beforeAll(async () => {
   await import('./GuideOverlay.svelte');
 }, 60_000);
 
+/**
+ * The tour records itself once, then the news of the version it supersedes (`supersedesNews`, derived
+ * from GUIDES): a new account met the tour, so it must not open its next visit with the news.
+ */
+function expectTourRecorded(): void {
+  const ids = markSeen.mock.calls.map(([id]) => id);
+  expect(ids[0]).toBe('welcome-tour');
+  expect(ids.filter((id) => id === 'welcome-tour')).toHaveLength(1);
+  expect(ids.slice(1).sort()).toEqual(
+    GUIDES.filter((g) => g.news)
+      .map((g) => g.id)
+      .sort()
+  );
+}
+
 beforeEach(() => {
   seen.ids.clear();
   markSeen.mockClear();
@@ -211,7 +228,7 @@ describe('the welcome tour on a phone', () => {
     }
     expect(visited).toEqual(['welcome', 'feed', 'chats', 'camera', 'agenda', 'profile']);
     expect(bubble()).toBeNull();
-    expect(markSeen).toHaveBeenCalledExactlyOnceWith('welcome-tour');
+    expectTourRecorded();
   });
 
   it('lights the control the phone draws, and is modal', async () => {
@@ -283,7 +300,7 @@ describe('the welcome tour on a phone', () => {
     expect(stepId()).toBe('welcome');
     key('Escape');
     expect(bubble()).toBeNull();
-    expect(markSeen).toHaveBeenCalledExactlyOnceWith('welcome-tour');
+    expectTourRecorded();
   });
 
   it('leaves no step text in the accessibility tree once dismissed', async () => {
@@ -301,7 +318,7 @@ describe('the welcome tour on a phone', () => {
     click('[data-guide-next]');
     click('[data-guide-skip]');
     expect(bubble()).toBeNull();
-    expect(markSeen).toHaveBeenCalledExactlyOnceWith('welcome-tour');
+    expectTourRecorded();
   });
 
   it('is closed by Back like every overlay - the system Back and the gesture Back', async () => {
@@ -311,7 +328,7 @@ describe('the welcome tour on a phone', () => {
     flushSync();
     expect(bubble()).toBeNull();
     expect(history.historyOverlayStackDepth()).toBe(0);
-    expect(markSeen).toHaveBeenCalledExactlyOnceWith('welcome-tour');
+    expectTourRecorded();
 
     // The replay, closed by the iOS edge swipe this time.
     const { guideEngine } = await import('$lib/guidance/guidance.svelte');
@@ -342,7 +359,7 @@ describe('the welcome tour on a phone', () => {
     expect(bubble()).toBeNull();
     expect(history.historyOverlayStackDepth()).toBe(0);
     expect(depths.at(-1)).toBe(0);
-    expect(markSeen).toHaveBeenCalledExactlyOnceWith('welcome-tour');
+    expectTourRecorded();
   });
 
   it('is suspended by a call that starts under it, and comes back on the same step after', async () => {
@@ -415,7 +432,9 @@ describe('the welcome tour on a phone', () => {
   });
 
   it('does not start again once seen', async () => {
+    // An account that met the tour AND this version's news: the news alone would otherwise open.
     seen.ids.add('welcome-tour');
+    for (const g of GUIDES) if (g.news) seen.ids.add(g.id);
     await setUp();
     expect(bubble()).toBeNull();
   });
@@ -455,6 +474,6 @@ describe('the welcome tour on a desktop', () => {
       click('[data-guide-next]');
     }
     expect(visited).toEqual(['welcome', 'feed', 'chats', 'agenda', 'profile']);
-    expect(markSeen).toHaveBeenCalledExactlyOnceWith('welcome-tour');
+    expectTourRecorded();
   });
 });

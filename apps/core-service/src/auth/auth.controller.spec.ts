@@ -923,6 +923,35 @@ describe('AuthController sessions', () => {
       expect(body.id_token).toBe('h.idtoken.s');
     });
 
+    describe('which source THIS sign-in came through (claim signin_via_alumni)', () => {
+      async function signInWith(claims: object) {
+        authentikAnswers('h.idtoken.s', 'user-1', claims);
+        return callbackController().oidcCallback(
+          { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+          makeReq({ origin: 'https://canari.example' }),
+          makeRes().res
+        );
+      }
+
+      it('hands true on to the client for an Alumni sign-in', async () => {
+        expect((await signInWith({ signin_via_alumni: true })).signin_via_alumni).toBe(true);
+      });
+
+      it('hands false on for a sign-in that did not come through Alumni', async () => {
+        expect((await signInWith({ signin_via_alumni: false })).signin_via_alumni).toBe(false);
+      });
+
+      it('hands nothing on, and accuses it, when the claim is absent, null or not a boolean', async () => {
+        for (const claims of [{}, { signin_via_alumni: null }, { signin_via_alumni: 'alumni' }]) {
+          const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+          const body = await signInWith(claims);
+          expect(body).not.toHaveProperty('signin_via_alumni');
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining('[SIGNIN_SOURCE_UNKNOWN]'));
+          warn.mockRestore();
+        }
+      });
+    });
+
     describe('a passing-computer sign-in (owner decision of 2026-12-03)', () => {
       async function signIn(visitor: unknown) {
         authentikAnswers('h.idtoken.s');

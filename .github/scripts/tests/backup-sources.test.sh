@@ -4,7 +4,7 @@
 #
 # WHY. The owner decided on 2026-11-09 that live replays are NEVER in backups (D2,
 # docs/wiki/live-replays.md): a replay is promised gone three days after its live, and a nightly
-# restic snapshot kept 14 days, 8 weeks and 6 months would keep it for half a year. Garage stores an
+# restic snapshot kept 14 days and 8 weeks (6 months before 2026-12-09) would keep it for two months. Garage stores an
 # object as content-addressed blocks, so no prefix of `garage_data` can be excluded - the live
 # segments therefore live on a volume of their own, `live_segments`, written by media-service
 # (WP-R3). What keeps them out of the backup is that `backup-objects.sh` mounts volumes BY NAME. A
@@ -16,9 +16,9 @@
 #   1. backup-objects.sh mounts exactly garage_data, garage_meta and media_meta of the project.
 #   2. No script of infrastructure/backup names `live_segments` (its README.md, which says why the
 #      volume is left out, is the one file allowed to).
-#   3. The deployed compose files mount `live_segments` into media-service at the path its
-#      LIVE_SEGMENTS_DIR names, so the segments are on that volume and not in the container layer
-#      (where a recreate would lose them) nor on a backed-up volume.
+#   3. Since slice 5 of the media move the segments live in garage-live (asserted below) and the
+#      compose files carry no `live_segments` or upload-sessions volume; media-service's one volume,
+#      media_meta, is read-only and its deploy mode is `overlap`.
 #
 # Run by `make test-ci-scripts`.
 # =================================================================================================
@@ -51,6 +51,7 @@ EOF
 chmod +x "$TMP/bin/docker"
 
 echo "backup-objects.sh mounts an allowlist of volumes"
+unset RESTIC_KEEP_MONTHLY
 DOCKER_LOG="$TMP/docker.log" \
   PATH="$TMP/bin:$PATH" \
   BACKUP_SSH_HOST="" \
@@ -78,6 +79,13 @@ case " $mounted " in
   *) pass "it never mounts live_segments" ;;
 esac
 
+echo "the retention keeps NO monthly point by default (about 2 months, owner 2026-12-09)"
+monthly="$(awk 'prev == "--keep-monthly" { print } { prev = $0 }' "$TMP/docker.log" | sort -u | tr '
+' ' ')"
+if [ "$monthly" = "0 " ]; then pass "--keep-monthly defaults to 0"; else
+  fail "--keep-monthly is [$monthly], the default must be 0 (docs/wiki/decisions/2026-12-09/media-backups-keep-about-two-months.md)"
+fi
+
 echo "no backup script names the live segments volume (its README says why it is not backed up)"
 if grep -rln --exclude='*.md' 'live_segments' "$SRC" >/dev/null 2>&1; then
   fail "a backup script names live_segments: $(grep -rln --exclude='*.md' 'live_segments' "$SRC" | tr '\n' ' ')"
@@ -85,19 +93,64 @@ else
   pass "no script of infrastructure/backup names live_segments"
 fi
 
-echo "the deployed compose files put the segments on that volume"
+echo "the deployed compose files no longer carry the live_segments directory (slice 5)"
 for compose in docker-compose.prod.yml docker-compose.dev.yml local/docker-compose.yml; do
   file="$ROOT/infrastructure/$compose"
   # The media-service block: from its key to the next service key at the same indent.
   block="$(awk '/^  media-service:/ { on = 1; print; next } on && /^  [a-z]/ { on = 0 } on' "$file")"
-  dir="$(printf '%s\n' "$block" | sed -n 's/^ *LIVE_SEGMENTS_DIR: *//p' | tr -d '"')"
-  if [ -n "$dir" ] && grep -q -- "- live_segments:$dir\$" <<<"$block"; then
-    pass "$compose: media-service mounts live_segments at LIVE_SEGMENTS_DIR ($dir)"
+  if grep -q -e 'LIVE_SEGMENTS_DIR' -e 'live_segments' -e 'upload_sessions' <<<"$block" ||
+    grep -q -e '^  live_segments:' -e '^  media_upload_sessions:' "$file"; then
+    fail "$compose: media-service still names the live_segments or upload_sessions volume"
   else
-    fail "$compose: media-service must set LIVE_SEGMENTS_DIR and mount live_segments there (dir=[$dir])"
+    pass "$compose: media-service mounts neither live_segments nor upload_sessions"
   fi
-  if grep -q '^  live_segments:' "$file"; then pass "$compose: declares the live_segments volume"; else
-    fail "$compose: the live_segments volume is not declared"
+  # Its one remaining volume is the pre-Postgres JSON index, read once: READ-ONLY, which is what lets
+  # the service overlap (deploy-replace.test.sh refuses `overlap` on a writable volume).
+  if grep -q -- '- media_meta:/app/media_meta:ro$' <<<"$block"; then
+    pass "$compose: media-service mounts media_meta read-only"
+  else
+    fail "$compose: media-service must mount media_meta:/app/media_meta:ro"
+  fi
+done
+for compose in docker-compose.prod.yml docker-compose.dev.yml; do
+  block="$(awk '/^  media-service:/ { on = 1; print; next } on && /^  [a-z]/ { on = 0 } on' "$ROOT/infrastructure/$compose")"
+  if grep -q 'canari.deploy.replace: overlap$' <<<"$block"; then
+    pass "$compose: media-service is overlap"
+  else
+    fail "$compose: media-service must be replaced in overlap"
+  fi
+done
+
+echo "the live segments' own Garage node (slice 4) is never in a backup either"
+case " $mounted " in
+  *" garage_live_data "* | *" garage_live_meta "*) fail "it mounts the live node's volumes: every replay would be in the snapshots" ;;
+  *) pass "it never mounts garage_live_data or garage_live_meta" ;;
+esac
+if grep -rln --exclude='*.md' -e 'garage_live' -e 'garage-live' "$SRC" >/dev/null 2>&1; then
+  fail "a backup script names the live node: $(grep -rln --exclude='*.md' -e 'garage_live' -e 'garage-live' "$SRC" | tr '\n' ' ')"
+else
+  pass "no script of infrastructure/backup names the live node"
+fi
+for compose in docker-compose.prod.yml docker-compose.dev.yml local/docker-compose.yml; do
+  file="$ROOT/infrastructure/$compose"
+  block="$(awk '/^  garage-live:/ { on = 1; print; next } on && /^  [a-z]/ { on = 0 } on' "$file")"
+  if grep -q -- '- garage_live_data:/var/lib/garage/data' <<<"$block" &&
+    grep -q -- '- garage_live_meta:/var/lib/garage/meta' <<<"$block" &&
+    grep -q 'GARAGE_DEFAULT_BUCKET: canari-live$' <<<"$block"; then
+    pass "$compose: garage-live holds its own two volumes and the canari-live bucket"
+  else
+    fail "$compose: garage-live must mount garage_live_data and garage_live_meta and provision canari-live"
+  fi
+  if grep -q '^  garage_live_data:' "$file" && grep -q '^  garage_live_meta:' "$file"; then
+    pass "$compose: declares the live node's volumes"
+  else
+    fail "$compose: the live node's volumes are not declared"
+  fi
+  media="$(awk '/^  media-service:/ { on = 1; print; next } on && /^  [a-z]/ { on = 0 } on' "$file")"
+  if grep -q 'GARAGE_LIVE_ENDPOINT: garage-live$' <<<"$media" && grep -q 'GARAGE_LIVE_BUCKET: canari-live$' <<<"$media"; then
+    pass "$compose: media-service points its live segments at garage-live"
+  else
+    fail "$compose: media-service must set GARAGE_LIVE_ENDPOINT=garage-live and GARAGE_LIVE_BUCKET=canari-live"
   fi
 done
 

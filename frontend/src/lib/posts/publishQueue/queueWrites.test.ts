@@ -72,3 +72,23 @@ describe('queueComment', () => {
     expect(files).toEqual([picture]);
   });
 });
+
+describe('queueComment of text alone', () => {
+  it('is a comment record with no media, under the id the caller already sent it with', async () => {
+    const id = await queueComment('alice', {
+      postId: 'p1',
+      id: 'c-fixed',
+      payload: { text: 'hi', parentId: 'root' },
+    });
+    expect(id).toBe('c-fixed');
+    const { post, files } = enqueued.at(-1)!;
+    expect(post).toMatchObject({
+      kind: 'comment',
+      id: 'c-fixed',
+      postId: 'p1',
+      payload: { text: 'hi', parentId: 'root' },
+      media: [],
+    });
+    expect(files).toEqual([]);
+  });
+});

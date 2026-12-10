@@ -508,7 +508,7 @@ describe('Mention tokens in a native banner', () => {
       /if \(namesMentionAuthor && mentionsMe\) \{\s*subtitle = CanariMentionAuthorLine\(senderId, nameBook, senderName\);/
     );
     expect(objc).toMatch(/shownMentionsMe,\s*initialsName, YES, NO, names, nil\);/);
-    expect(objc).toMatch(/decrypted, NO,\s*shownName, NO, YES, nil, isGroup\);/);
+    expect(objc).toMatch(/decrypted, NO,\s*shownName, NO, YES, nil, kindIsGroup\);/);
   });
 
   it("reads a salon banner's names ONCE and says why they are missing ONCE (iOS, 2026-11-01)", () => {

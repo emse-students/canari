@@ -1,6 +1,10 @@
 ## P1 - encrypt the names of groups, communities and salons (raised 2026-10-21, tied to principle 1 of the charter on 2026-11-10)
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
@@ -96,9 +100,9 @@ acceptance of its frame, and the inviter's join push hands it to a newcomer.
      `"isGroup" = true AND name LIKE '%::%'` beside them (legacy 1:1s flagged as groups, whose key the
      UPDATE would destroy; review of slice C). About 1 day plus the
      owner's line.
-  2. **Slice E:** the sealed community state (E1 format and sealing beside the plaintext, E2 the
-     readers move to the device, E3 the server stops, E4 the held migration and the slug's index).
-     2 to 4 weeks.
+  2. **Slice E: HANDED OVER on 2026-12-07** (owner, "Les separer") to
+     [its own entry](p1-sealed-community-state-slice-e.md), `1.10.0`: `1.9.0` ships with slice D and
+     this entry's other work.
 - **Owner decisions taken (2026-11-17)**, on the page:
   - A shared invite link carries the name in its `#fragment`, never sent to a server. The in-app card
     shows it, and a link unfurler shows a generic "Invitation Canari".

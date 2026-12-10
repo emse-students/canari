@@ -244,6 +244,16 @@ if ! run_ak_shell "$worker" <"$here/test-school-mail-claim.py" 2>&1 | tee >(cat 
 fi
 echo "the school address goes to CAS-created accounts on a school domain, on Canari's providers only"
 
+# WHICH SOURCE A SIGN-IN CAME THROUGH. The Alumni flows stamp the browser session and a scope mapping
+# reads the stamp from the token's session, so a passing leave can end on the source's own logout
+# (infrastructure/authentik/test-signin-source-claim.py).
+echo "signin_via_alumni claim: stamping the session and reading it on the real endpoints"
+if ! run_ak_shell "$worker" <"$here/test-signin-source-claim.py" 2>&1 | tee >(cat >&2) | grep -x 'SIGNIN-SOURCE-OK' >/dev/null; then
+  echo "::error::the signin_via_alumni claim does not say which source a sign-in came through - read the assertion above"
+  exit 1
+fi
+echo "an Alumni sign-in says true, any other false, and the id_token carries neither"
+
 # THE EDITOR'S REACH, REPORTED as production's daily job reports it (editor-reach.sh): after the token
 # test above wrote through the flow and was refused everything else, the account holds exactly the
 # blueprint's grant and every write it authored is an expected one.
@@ -261,7 +271,7 @@ fi
 # It tests the DETECTOR, which an upgrade does not change, so it runs on a fresh instance only (the
 # CI job's fresh leg); the upgraded leg runs the cutoff's own checks below.
 if [ -z "${PREVIOUS_REF:-}" ]; then
-for plant in grant write patch token binding refresh offline; do
+for plant in grant write patch token binding refresh offline sky-enabled; do
   run_ak_shell "$worker" >/dev/null 2>&1 <<PY
 from authentik.core.models import Token, TokenIntents, User
 from authentik.events.models import Event
@@ -284,6 +294,10 @@ elif "$plant" == "refresh":
     provider = OAuth2Provider.objects.get(name="miconnect-migallery")
     provider.grant_types = [*provider.grant_types, "refresh_token"]
     provider.save()
+elif "$plant" == "sky-enabled":
+    # WP5: Sky's bindings are written disabled with its provider still granting refresh_token (no finding);
+    # enabling them without closing the refresh grant must be reported.
+    PolicyBinding.objects.filter(target__application__slug="sky").update(enabled=True)
 elif "$plant" == "offline":
     OAuth2Provider.objects.get(name="miconnect-migallery").property_mappings.add(ScopeMapping.objects.get(managed="goauthentik.io/providers/oauth2/scope-offline_access"))
 else:
@@ -298,6 +312,7 @@ PY
     token) expected='FINDING  the account holds 2 token\(s\), not exactly its own one' ;;
     binding) expected='FINDING  the write flow carries 2 policy binding\(s\), not exactly the editors. group' ;;
     refresh) expected='FINDING  provider miconnect-migallery of gated application migallery allows the refresh_token grant' ;;
+    sky-enabled) expected='FINDING  provider miconnect-sky of gated application sky allows the refresh_token grant' ;;
     offline) expected='FINDING  provider miconnect-migallery of gated application migallery carries an offline_access scope mapping' ;;
   esac
   reach_status=0
@@ -319,6 +334,7 @@ if role is not None:
 Event.objects.filter(app="test", user__username=editor.username).delete()
 Token.objects.filter(identifier="editor-reach-planted").delete()
 PolicyBinding.objects.filter(target__flow__slug="miconnect-profile-write", order=99).delete()
+PolicyBinding.objects.filter(target__application__slug="sky").update(enabled=False)
 from authentik.providers.oauth2.models import OAuth2Provider, ScopeMapping
 provider = OAuth2Provider.objects.get(name="miconnect-migallery")
 provider.grant_types = [g for g in provider.grant_types if g != "refresh_token"]
@@ -416,7 +432,8 @@ echo "terms of use: driving the stage, and asserting which providers ask for it"
 # It also runs every case of libs/contracts/alumni-access.json, the table core-service's handoff gate
 # runs too: handed in base64 ahead of the program, since the container holds no repository.
 alumni_access="$(base64 <"$here/../../libs/contracts/alumni-access.json" | tr -d '\n')"
-if ! { printf 'ALUMNI_ACCESS_B64 = "%s"\n' "$alumni_access"; cat "$here/test-consent-flow.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'CONSENT-OK' >/dev/null; then
+app_access="$(base64 <"$here/../../libs/contracts/app-access.json" | tr -d '\n')"
+if ! { printf 'ALUMNI_ACCESS_B64 = "%s"\n' "$alumni_access"; printf 'APP_ACCESS_B64 = "%s"\n' "$app_access"; cat "$here/test-consent-flow.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'CONSENT-OK' >/dev/null; then
   echo "::error::the terms-of-use stage did not behave, or a provider outside the declared set asks for it - read the assertion above"
   exit 1
 fi

@@ -510,7 +510,7 @@
           rows="3"
           maxlength="2000"
           placeholder={m.admin_platform_message_placeholder()}
-          class="border-cn-border text-text-main placeholder:text-text-muted focus:ring-accent/40 w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:ring-2 focus:outline-none"
+          class="border-cn-border text-text-main placeholder:text-text-muted w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
         ></textarea>
       </div>
 
@@ -524,7 +524,7 @@
           bind:value={minClientVersion}
           pattern="^\d+\.\d+\.\d+(-alpha\.(0|[1-9]\d*))?$"
           required
-          class="border-cn-border text-text-main focus:ring-accent/40 w-full max-w-xs rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:ring-2 focus:outline-none"
+          class="border-cn-border text-text-main w-full max-w-xs rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:outline-none"
         />
         <p class="text-text-muted text-xs">
           {m.admin_platform_min_version_hint_prefix()} <code>major.minor.patch</code>
@@ -829,7 +829,7 @@
             type="text"
             bind:value={titleFr}
             maxlength="200"
-            class="border-cn-border text-text-main focus:ring-accent/40 w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:ring-2 focus:outline-none"
+            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
           />
         </div>
         <div class="space-y-1.5">
@@ -841,7 +841,7 @@
             type="text"
             bind:value={titleEn}
             maxlength="200"
-            class="border-cn-border text-text-main focus:ring-accent/40 w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:ring-2 focus:outline-none"
+            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
           />
         </div>
         <div class="space-y-1.5">
@@ -853,7 +853,7 @@
             bind:value={bodyFr}
             rows="5"
             maxlength="4000"
-            class="border-cn-border text-text-main focus:ring-accent/40 w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:ring-2 focus:outline-none"
+            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
           ></textarea>
         </div>
         <div class="space-y-1.5">
@@ -865,7 +865,7 @@
             bind:value={bodyEn}
             rows="5"
             maxlength="4000"
-            class="border-cn-border text-text-main focus:ring-accent/40 w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:ring-2 focus:outline-none"
+            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
           ></textarea>
         </div>
       </div>
@@ -882,7 +882,7 @@
             bind:value={annMinVersion}
             pattern="^(\d+\.\d+\.\d+)?$"
             placeholder="0.15.0"
-            class="border-cn-border text-text-main focus:ring-accent/40 w-full rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:ring-2 focus:outline-none"
+            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:outline-none"
           />
         </div>
         <div class="space-y-1.5">
@@ -895,7 +895,7 @@
             bind:value={annMaxVersion}
             pattern="^(\d+\.\d+\.\d+)?$"
             placeholder="0.15.9"
-            class="border-cn-border text-text-main focus:ring-accent/40 w-full rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:ring-2 focus:outline-none"
+            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:outline-none"
           />
         </div>
       </div>

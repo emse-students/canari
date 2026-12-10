@@ -53,14 +53,14 @@ Browser / Tauri (Native App)
     |-> chat-gateway:3000      (Rust/Axum)  WebSocket, presence, Redis pub/sub
     |-> call-service:3004      (Rust/Axum)  WebRTC SFU relay
     |-> chat-delivery:3010     (NestJS)     MLS API, offline queue, push, sync
-    |-> media-service:3011     (NestJS)     Encrypted blob storage (Garage)
+    |-> media-service:3011     (NestJS)     Encrypted blob storage (Garage), live segments (garage-live)
     |-> core-service:3012      (NestJS)     OIDC auth (Authentik), users, payments (Lydia)
     |-> social-service:3014    (NestJS)     Posts, reels, lives, forms, bookings, channels, associations
     `-> frontend-ssr:3000      (SvelteKit)  Server-rendered pages (adapter-node)
 
 Service to service:  caller ──> mesh:<port> (nginx) ──> chat-delivery | core | social
 
-Infrastructure: PostgreSQL · Redis · Garage
+Infrastructure: PostgreSQL · Redis · Garage · garage-live (live segments, never backed up)
 ```
 
 > In production, TLS terminates at the edge in front of Nginx. A second, complete estate serves
@@ -176,7 +176,7 @@ French-language user documentation is in [`docs/user-guide/`](docs/user-guide/in
 | **Gateway** | Rust · Axum · Tokio · Redis pub/sub |
 | **SFU** | Rust · webrtc-rs · Axum · Cloudflare TURN |
 | **Backend services** | NestJS 12 · TypeORM · Node.js 24 |
-| **Data stores** | PostgreSQL · Redis · Garage |
+| **Data stores** | PostgreSQL · Redis · Garage · garage-live (live segments) |
 | **Auth** | Authentik (OIDC) · JWT HS256 · HttpOnly cookies |
 | **DevOps** | Docker · GitHub Actions · Nginx · Cloudflare Tunnel |
 

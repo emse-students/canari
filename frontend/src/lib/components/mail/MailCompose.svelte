@@ -3,7 +3,9 @@
    * WRITING A MAIL (mockup "Nouveau message"): a new one, a reply, a reply to all, a forward - each
    * opened from `mailCompose.ts`'s prefilled message.
    *
-   * The body is plain text (a reply's quote included, `> `), sent as text only: the composer edits
+   * The field holds ONLY what the reader writes. A reply's or a forward's quoted original sits below it,
+   * collapsed behind a "..." toggle, and is joined to the text on send and on save exactly as
+   * `mailCompose.ts` built it (`> ` lines): the wire format is unchanged. The body is plain text, sent as text only: the composer edits
    * text, so an HTML half built when it opened would no longer say what the text says. A file is
    * uploaded as it is attached (`MailApi.upload`) and sent by its upload id. "Envoyer" sends ONCE -
    * the message carries its own `suid`, so a second press or a resend cannot send it twice - and goes
@@ -16,13 +18,20 @@
    * the text, and the next open of the same composer puts it back. The copy is erased the moment the
    * server holds the message (sent, or saved as a draft).
    */
-  import { Paperclip, Send, X } from '@lucide/svelte';
+  import { Ellipsis, Paperclip, Send, X } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import MailRecipientField from './MailRecipientField.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailApi } from '$lib/mail/mailApi';
-  import { composeDirty, emptyMessage } from '$lib/mail/mailCompose';
+  import {
+    bodyWithoutQuote,
+    composeDirty,
+    emptyMessage,
+    joinQuote,
+    quoteForDisplay,
+    splitQuote,
+  } from '$lib/mail/mailCompose';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText, mailSendQueuedText } from '$lib/mail/mailErrorText';
   import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
@@ -88,7 +97,15 @@
 
   // The composer works on its own copy; `initial` is only where it starts.
   // svelte-ignore state_referenced_locally
-  let draft = $state<OutgoingMessage>({ ...initial });
+  const initialSplit = splitQuote(initial);
+  /** What the composer opened with, as the reader sees it: the quote is not in the field. */
+  // svelte-ignore state_referenced_locally
+  const base: OutgoingMessage = { ...initial, text: initialSplit.body };
+  let draft = $state<OutgoingMessage>({ ...base });
+  /** The quoted original (text, `> ` lines), shown below the field and joined to it on send. */
+  let quote = $state(initialSplit.quote);
+  let quoteOpen = $state(false);
+  let bodyEl = $state<HTMLTextAreaElement | null>(null);
   // svelte-ignore state_referenced_locally
   let showCopies = $state(initial.cc.length > 0 || initial.bcc.length > 0);
   let uploading = $state<{ name: string; size: number }[]>([]);
@@ -99,7 +116,32 @@
   let fileInput = $state<HTMLInputElement | null>(null);
 
   const recipientCount = $derived(draft.to.length + draft.cc.length + draft.bcc.length);
-  const dirty = $derived(composeDirty(draft, initial));
+  const dirty = $derived(composeDirty(draft, base));
+  const quoteView = $derived(
+    quote ? quoteForDisplay(quote, initial.origin?.kind === 'forward' ? 'forward' : 'reply') : null
+  );
+
+  /** The field grows with its text: the dialog scrolls as ONE surface, never the field alone. */
+  $effect(() => {
+    void draft.text;
+    const el = bodyEl;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    // A resize, a rotation or a font that loads re-wraps the text: measure again when the WIDTH changes.
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      Log.d('MAIL-UI', 'composer body re-measured after a width change');
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
 
   // --- The device copy of what is typed (sealed, `mailLocalDraft.ts`) ---
   /**
@@ -123,9 +165,12 @@
     void (async () => {
       if (keepable) {
         const kept = await drafts!.load(localSlot);
-        if (kept && !composeDirty(draft, initial)) {
+        if (kept && !composeDirty(draft, base)) {
           Log.d('MAIL-UI', 'composer restored from the copy kept on this device');
-          draft = { ...draft, ...kept, html: null };
+          const split = bodyWithoutQuote(kept.text, quote);
+          Log.d('MAIL-UI', `kept copy restored, quote ${split.quote ? 'kept' : 'dropped'}`);
+          quote = split.quote;
+          draft = { ...draft, ...kept, text: split.body, html: null };
           showCopies = showCopies || kept.cc.length > 0 || kept.bcc.length > 0;
           showToast(m.mail_local_draft_restored(), 'info');
         }
@@ -202,7 +247,8 @@
 
   /** The message as it is sent or saved: plain text, the HTML half dropped (see the module comment). */
   function outgoing(): OutgoingMessage {
-    return { ...$state.snapshot(draft), html: null };
+    const snapshot = $state.snapshot(draft);
+    return { ...snapshot, text: joinQuote(snapshot.text, quote), html: null };
   }
 
   async function send() {
@@ -297,92 +343,131 @@
   </header>
 
   <div class="min-h-0 flex-1 overflow-y-auto">
-    <div class="border-cn-border flex items-center gap-1.5 border-b px-4 py-2.5 text-sm">
-      <span class="text-text-muted w-10 shrink-0 font-semibold">{m.mail_compose_from()}</span>
-      <span class="text-text-main truncate">{from}</span>
-    </div>
-    <MailRecipientField
-      label={m.mail_compose_to()}
-      id="mail-to"
-      bind:recipients={draft.to}
-      {api}
-      {unreachable}
-    />
-    {#if showCopies}
-      <MailRecipientField
-        label={m.mail_compose_cc()}
-        id="mail-cc"
-        bind:recipients={draft.cc}
-        {api}
-        {unreachable}
-      />
-      <MailRecipientField
-        label={m.mail_compose_bcc()}
-        id="mail-bcc"
-        bind:recipients={draft.bcc}
-        {api}
-        {unreachable}
-      />
-    {:else}
-      <div class="border-cn-border flex justify-end border-b px-4 py-1">
-        <Button variant="link" onclick={() => (showCopies = true)}>{m.mail_compose_copies()}</Button
-        >
+    <div class="flex min-h-full flex-col">
+      <div class="border-cn-border flex items-center gap-1.5 border-b px-4 py-2.5 text-sm">
+        <span class="text-text-muted w-10 shrink-0 font-semibold">{m.mail_compose_from()}</span>
+        <span class="text-text-main truncate">{from}</span>
       </div>
-    {/if}
-    <div class="border-cn-border border-b px-4 py-1.5">
-      <Input
-        id="mail-subject"
-        bind:value={draft.subject}
-        placeholder={m.mail_compose_subject()}
-        aria-label={m.mail_compose_subject()}
-        class="[&_input]:border-transparent [&_input]:bg-transparent [&_input]:px-0"
+      <MailRecipientField
+        label={m.mail_compose_to()}
+        id="mail-to"
+        bind:recipients={draft.to}
+        {api}
+        {unreachable}
       />
-    </div>
-    <textarea
-      bind:value={draft.text}
-      aria-label={m.mail_compose_body()}
-      placeholder={m.mail_compose_body_placeholder()}
-      class="text-text-main placeholder:text-text-muted min-h-60 w-full resize-none bg-transparent px-4 py-3 text-base outline-none"
-    ></textarea>
-
-    {#if draft.attachments.length || uploading.length || draft.forwardedParts.length}
-      <ul class="flex flex-wrap gap-2 px-4 pb-3">
-        {#each draft.attachments as attachment (attachment.uploadId)}
-          <li
-            class="border-cn-border flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
+      {#if showCopies}
+        <MailRecipientField
+          label={m.mail_compose_cc()}
+          id="mail-cc"
+          bind:recipients={draft.cc}
+          {api}
+          {unreachable}
+        />
+        <MailRecipientField
+          label={m.mail_compose_bcc()}
+          id="mail-bcc"
+          bind:recipients={draft.bcc}
+          {api}
+          {unreachable}
+        />
+      {:else}
+        <div class="border-cn-border flex justify-end border-b px-4 py-1">
+          <Button variant="link" onclick={() => (showCopies = true)}
+            >{m.mail_compose_copies()}</Button
           >
-            <span class="text-text-main max-w-48 truncate font-bold">{attachment.filename}</span>
-            <span class="text-text-muted text-xs">{formatFileSize(attachment.size)}</span>
-            <Button
-              variant="ghost"
-              size="compact"
-              icon
-              aria-label={m.mail_compose_remove_attachment({ name: attachment.filename })}
-              onclick={() => removeAttachment(attachment.uploadId)}
+        </div>
+      {/if}
+      <div class="border-cn-border border-b px-4 py-1.5">
+        <Input
+          id="mail-subject"
+          bind:value={draft.subject}
+          placeholder={m.mail_compose_subject()}
+          aria-label={m.mail_compose_subject()}
+          quiet
+        />
+      </div>
+      <textarea
+        bind:this={bodyEl}
+        bind:value={draft.text}
+        aria-label={m.mail_compose_body()}
+        placeholder={m.mail_compose_body_placeholder()}
+        class="text-text-main placeholder:text-text-muted block min-h-40 w-full shrink-0 resize-none overflow-hidden bg-transparent px-4 py-3 text-base outline-none"
+      ></textarea>
+
+      {#if quoteView}
+        <div class="px-4 pb-3" data-mail-quote>
+          <Button
+            variant="bare"
+            class="bg-cn-surface-alt text-text-muted hover:text-text-main relative flex h-6 items-center justify-center rounded-full px-3 before:absolute before:-inset-x-2 before:-inset-y-3 before:content-['']"
+            title={quoteOpen ? m.mail_compose_quote_hide() : m.mail_compose_quote_show()}
+            aria-label={quoteOpen ? m.mail_compose_quote_hide() : m.mail_compose_quote_show()}
+            aria-expanded={quoteOpen}
+            data-mail-quote-toggle
+            onclick={() => {
+              quoteOpen = !quoteOpen;
+              Log.d('MAIL-UI', `quoted message ${quoteOpen ? 'shown' : 'hidden'}`);
+            }}
+          >
+            <Ellipsis size={16} aria-hidden="true" />
+          </Button>
+          {#if quoteOpen}
+            <div
+              class="border-cn-border text-text-muted mt-1 border-l-2 pl-3 text-sm"
+              data-mail-quote-body
             >
-              <X size={16} />
-            </Button>
-          </li>
-        {/each}
-        {#each uploading as pending (pending)}
-          <li
-            class="border-cn-border text-text-muted flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm"
-            role="status"
-          >
-            <span class="max-w-48 truncate font-bold">{pending.name}</span>
-            <span class="text-xs">{m.mail_compose_uploading()}</span>
-          </li>
-        {/each}
-        {#if draft.forwardedParts.length}
-          <li class="text-text-muted px-1 py-1.5 text-sm">
-            {m.mail_compose_forwarded_parts({ count: draft.forwardedParts.length })}
-          </li>
-        {/if}
-      </ul>
-    {/if}
+              <p class="break-words whitespace-pre-line">{quoteView.head}</p>
+              <p class="mt-2 break-words whitespace-pre-wrap">{quoteView.body}</p>
+            </div>
+          {/if}
+        </div>
+      {/if}
 
-    {#if failure}
-      <p class="text-red-err px-4 pb-3 text-sm" role="alert">{mailErrorText(failure)}</p>
-    {/if}
+      {#if draft.attachments.length || uploading.length || draft.forwardedParts.length}
+        <ul class="flex flex-wrap gap-2 px-4 pb-3">
+          {#each draft.attachments as attachment (attachment.uploadId)}
+            <li
+              class="border-cn-border flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
+            >
+              <span class="text-text-main max-w-48 truncate font-bold">{attachment.filename}</span>
+              <span class="text-text-muted text-xs">{formatFileSize(attachment.size)}</span>
+              <Button
+                variant="ghost"
+                size="compact"
+                icon
+                aria-label={m.mail_compose_remove_attachment({ name: attachment.filename })}
+                onclick={() => removeAttachment(attachment.uploadId)}
+              >
+                <X size={16} />
+              </Button>
+            </li>
+          {/each}
+          {#each uploading as pending (pending)}
+            <li
+              class="border-cn-border text-text-muted flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm"
+              role="status"
+            >
+              <span class="max-w-48 truncate font-bold">{pending.name}</span>
+              <span class="text-xs">{m.mail_compose_uploading()}</span>
+            </li>
+          {/each}
+          {#if draft.forwardedParts.length}
+            <li class="text-text-muted px-1 py-1.5 text-sm">
+              {m.mail_compose_forwarded_parts({ count: draft.forwardedParts.length })}
+            </li>
+          {/if}
+        </ul>
+      {/if}
+
+      {#if failure}
+        <p class="text-red-err px-4 pb-3 text-sm" role="alert">{mailErrorText(failure)}</p>
+      {/if}
+      <!-- The free height below the content: a press there puts the caret in the field. -->
+      <div
+        class="min-h-8 flex-1"
+        role="presentation"
+        aria-hidden="true"
+        onclick={() => bodyEl?.focus()}
+      ></div>
+    </div>
   </div>
 </div>

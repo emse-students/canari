@@ -451,6 +451,8 @@ community image (`channel_workspaces`) was unclassified, uploaded before `upload
   `null`, the release - a body that forgot the field silently moved a batch onto the idle clock.
 - **`remove()` keeps an existing tombstone's date and reason**, so the next loss stays readable
   after the member deletes the dead row.
+- **Unclassified entries since 2026-12-08**: see
+  [the one-off pass](#the-one-off-classification-pass-and-the-download-that-minted-entries-2026-12-08).
 - **The cost, measured**: the 225 live unclassified objects (~31.5 MB on 2026-10-01, mostly legacy
   chat media) are now kept for ever, and so is every chat upload from an installed client older than
   this change. `getStorageStats` reports them as `unclassified*`, and the vault as `association*`,
@@ -1242,8 +1244,8 @@ last one lands.
 | Upload sessions (WP-S1): the session, its received parts, the open-session caps | Postgres since slice 3 (`media_upload_sessions`, `media_upload_session_parts`; was a sidecar per session on the `media_upload_sessions` volume + process memory) | the session routes, their sweep | **yes, since slice 3** |
 | The staged bytes of those sessions | the object store since slice 3, one object per part attempt under `upload-staging/` (was a sparse file on the same volume) | `complete`, the disposal, the staging sweep | **yes, since slice 3** |
 | Legacy chunk uploads (`upload/chunk/*`): the session, its chunks | Postgres since slice 3b (`media_upload_sessions` with `part_bytes = 0`, `media_chunk_upload_parts`; was `chunks_temp/`, `chunkOwners` and the `.done` memos) | the chunk routes, the erasure | **yes, since slice 3b** |
-| Live segments | the `live_segments` volume | the live routes, social-service's live sweep | no |
-| The JSON file `media_meta/media_metadata.json` | the `media_meta` volume | a ROLLBACK to a build before slice 1, and the import at boot | written by each replica (see slice 5) |
+| Live segments | the `garage-live` node, bucket `canari-live` (slice 4); the `live_segments` volume is no longer mounted (slice 5) | the live routes, social-service's live sweep | no (D2) |
+| The JSON file `media_meta/media_metadata.json` | the `media_meta` volume, mounted read-only since slice 5 | the import at boot of a pre-Postgres file, once; never written since slice 5 | **yes** (read-only) |
 
 ### Slice 1: the index (built 2026-12-05)
 
@@ -1666,11 +1668,10 @@ tables and the new column.
 **Backup.** Staged parts are objects, so they enter the object backup (a restic copy of Garage's data
 volume) like the media they become; the old volume was deliberately left out. They are ciphertext the
 service cannot read, deleted at the session's end, and age out of the backup with its retention - no
-principle is at stake (the encrypted media itself is backed up). **Named for slice 4:** that backup
+principle is at stake (the encrypted media itself is backed up). **Named for slice 4, answered in
+[slice 4](#slice-4-the-live-segments-in-their-own-object-store-built-2026-12-07):** that backup
 copies the raw `garage_data` volume, where objects are content-addressed blocks, so it can exclude no
-key prefix; "a `live/` prefix the object backup excludes" needs a mechanism this backup does not have
-(a second Garage instance on its own volume, or keeping the live segments out of Garage), to be decided
-with slice 4.
+key prefix; the live segments therefore went to a second Garage node on its own volumes.
 
 **Not measured yet:** the concatenation against Garage itself (the specs stub the store; the
 `StorageService` calls were run once against an S3 server on 2026-12-06 - parts of 6 MiB, 1 MiB and
@@ -1760,10 +1761,109 @@ the budgets, the erasure) and `media-index.integration.spec.ts` (migration 004 t
 at once). Not proven here: Garage itself, and a deploy across an upload (the
 [reading](../backlog.d/reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md)).
 
+### Slice 4: the live segments in their own object store (built 2026-12-07)
+
+The sealed live segments (`live/<liveId>/<name>`) left the per-replica `live_segments` volume for an
+S3 bucket, so two media-service replicas see the same segments, trims and purges.
+`LiveSegmentStore` (`live-segment-store.ts`) is now an S3 client over the `minio` package; the key
+shape, the size check on `put`, the idempotent `delete` and the prefix listing the replay purge uses
+are unchanged for its callers. An S3 PUT is atomic, so the disk store's staging file is gone; S3 has no
+folders, so a live with no object left is simply not listed.
+
+**The design point, and the choice.** The decided "prefix the backup excludes" cannot be honoured: the
+backup is a restic copy of Garage's raw data volume, where objects are content-addressed blocks, so no
+prefix or bucket can be left out of it. Owner decision D2 (replays are never in a backup) therefore
+needs a node the backup does not read. The choice (reversible, so taken on the recommended side): a
+SECOND Garage node, `garage-live`, with its own volumes `garage_live_meta` and `garage_live_data`, which
+the backup allowlist (`infrastructure/backup/backup-objects.sh`) never names, bucket `canari-live`
+created by `--default-bucket`. It reuses `GARAGE_RPC_SECRET`, `GARAGE_ADMIN_TOKEN` and the S3 key of the
+media node (no new secret, no `.env` or manifest change), publishes no port, and carries the
+`pinned` deploy label like the media node (it keeps a volume). Rejected: keeping the live segments out
+of Garage (a volume again, so no `overlap`), and Postgres (bytes in `auth_db` would enter `pg_dump`).
+`backup-sources.test.sh` asserts the exclusion the way it asserts the volume's: no backup script names
+`garage_live` or `garage-live`, and the backup container never mounts those volumes. The dev reset
+script keeps `garage-live` running like `garage`.
+
+**Wiring.** `GARAGE_LIVE_ENDPOINT` (`garage-live`), `GARAGE_LIVE_PORT` (`3900`) and `GARAGE_LIVE_BUCKET`
+(`canari-live`) are literals in the three compose files; region, SSL, key and secret are the media
+node's. media-service `depends_on` the node being healthy.
+
+**The legacy volume.** At boot `importLegacyVolume()` walks `live_segments/live/<folder>/<file>`: a
+file the node already holds is not overwritten (it is newer), the others are put, verified by size and
+removed; a file the node refuses stays on disk, is logged at ERROR and is retried at the next boot;
+anything that is not a folder of files is left alone with a WARN. The summary line is
+`legacy volume moved into the live node: imported=N skipped=N alreadyMoved=N failed=N` (a file whose source
+vanished under the read was moved by another replica booting at the same time: counted, logged at debug,
+not a failure). The mount stays until slice 5 so the import has its source. **Slice 5 must revisit the
+boot's `rm -rf .staging` of that directory**: with two replicas booting, one boot must not delete what
+another is still using, and by then the directory should have no writer left at all. A rollback to a build before slice 4 loses the replays in flight (three
+days of retention at most), which is the cost of the move and acceptable for data D2 declares
+disposable.
+
+**Proof and what is not proven.** The spec runs two `LiveSegmentStore` instances over one fake node
+(two replicas) and covers the shared reads, trims and purges, a refused put, bad keys, the idempotent
+delete, the listings and the legacy import; the "already in the node" check was mutated and a test
+failed. Garage itself is not exercised: that is the reading owed on dev (see the backlog entry).
+
+### Slice 5: the flip (built 2026-12-07)
+
+media-service is `canari.deploy.replace: overlap`: the new container starts beside the old one, the
+proxies take the old one out of rotation and it drains (`drainOnSigterm`).
+
+**What `overlap` needed, beyond the label.** (1) No writable volume: `media_upload_sessions` and
+`live_segments` are no longer mounted (their top-level volumes are gone from the compose files; the
+hosts keep the orphans until an operator prunes them, which needs the user's yes), and `media_meta` is
+mounted `:ro`. `replace-modes.py` now accepts a read-only mount of any kind (two readers of one file),
+not only a read-only bind. (2) The rotation: `canari.deploy.rotation: frontend:3011,mesh:3011`, a
+`start_interval` on the healthcheck, and callers on `http://mesh:3011` (they no longer resolve
+`media-service` by Docker DNS around the rotation). The mesh got a `listen 3011` server and its
+healthcheck reads that port too. (3) Both proxies read the target through a SIDE FILE
+(`ROTATION_SIDE_SERVICES="call-service media-service"` in `rolling.sh`, a glob include `...entrie[s]`
+with the resting address as the default), the pattern call-service uses, so a rollback's older library,
+which writes no line for media-service, can never leave a variable undefined. The four frontend
+locations send to `$target_media_service`.
+
+**The JSON.** Nothing writes `media_metadata.json` any more: the snapshot, its queue, its set-asides
+and `markSnapshot` are deleted. What stays is a READ-ONLY import: production has never run slice 1, so
+the first production boot after the stable still imports the pre-Postgres file once (the `import` mark
+under the lock, merged against the base when rows exist). A file stamped ahead of Postgres, or refused,
+is logged at ERROR and left as it is (it used to be moved aside), so it logs again at every boot until
+an operator deals with it. The follow-up that deletes this code is a backlog entry (once the stable has
+run everywhere).
+
+**The legacy volumes.** The `live_segments` import into `garage-live` and the `media_upload_sessions`
+sidecar cleanup are deleted, so the boot's `rm -rf .staging` question slice 4 left open is gone with the
+directory. Replays in flight at the first release carrying this are lost (D2: disposable).
+
+**The first deploy is a stop, then a start (review of 2026-12-07).** Production ran a pre-Postgres build that
+writes `media_metadata.json` on every change, so a new replica started BESIDE it would import the file once
+and lose everything the old replica commits before it drains (later 404s, orphaned blobs, a lost erasure).
+`replace_overlap` (`infrastructure/lib/rolling.sh`) therefore asks, for a service in `HANDOVER_SERVICES`, the
+running container's own `canari.deploy.replace` label - a durable fact written by the release that made it, no
+clock: anything but `overlap` means a build that cannot share its state, and the deploy recreates the service in
+place, once (the old build has persisted every acknowledged change - each mutating request awaits its temp-then-rename write - and SIGTERM drains its in-flight requests within the default 10 s grace; the new one imports the file at boot). Every later release
+finds an `overlap` label and overlaps. Pinned by `deploy-replace.test.sh` (a stub CLI: an exclusive-labelled
+replica gets a plain `up`, an overlap-labelled one a sibling, a service outside the list always overlaps;
+mutated by emptying `HANDOVER_SERVICES`). The cost is one short gap on that first release, the one the label
+flip was meant to end, taken once.
+
+**Costs.** In-flight resumable upload sessions of the pre-Postgres build are LOST at the first release: they
+lived on the `media_upload_sessions` volume, no longer mounted, so the client's resume answers 404 and it
+re-sends from the start; so are the replays in flight (above). A rollback to a build before slice 5 reads a JSON
+file that is stale (nothing has written it since). After that first release nothing pre-Postgres runs beside
+the new build, which closes the erasure window a pre-Postgres rollback left.
+
+**Proof and what is not proven.** `media-index.spec.ts` plants a snapshot pair and asserts the file is
+never written (re-adding a write fails it); `deploy-replace.test.sh` asserts the read-only named volume,
+the side-service wiring in both nginx configs and that no frontend location keeps a fixed address. The
+integration specs, `test:boot` and `deploy-rolling.test.sh` need Docker and run in CI. The reading is on
+dev: the resolver report no longer names the gap, the old replica drains across a deploy, and an upload
+and a live segment complete across it.
+
 ### The slices after it, in order
 
 Each is its own pull request, deployable alone, and changes nothing an earlier one relies on. The
-service stays `exclusive` until slice 5.
+service stayed `exclusive` until slice 5 (built).
 
 1. **The index** - built above.
 2. **The process-local ledgers** - built above (2026-12-06): the two daily budgets' reservations and
@@ -1776,19 +1876,9 @@ service stays `exclusive` until slice 5.
    - **3b. The legacy chunk route** - built above (2026-12-07). It could not be retired, because the CURRENT
      client still calls it (`encryptAndUpload` in `frontend/src/lib/media.ts` sends every blob over the 8 MiB
      request budget through `upload/chunk/*`), so it moved onto the session store.
-4. **The live segments** - to the object store, under a `live/` prefix the object backup excludes
-   (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md) item 11). Not Postgres:
-   bytes in `auth_db` would enter `pg_dump`, and D2 says replays are NEVER backed up
-   ([live-replays](../live-replays.md)); not a volume both replicas mount. The replay purge already
-   deletes by prefix, and the backup's exclusion is asserted the way `backup-sources.test.sh` asserts the
-   volume's today.
-5. **The flip** (after 4) - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
-   longer on the table: two replicas would otherwise write the same `media_metadata.json.tmp` on a
-   shared volume; two replicas BOOTING on a pre-Postgres file import it once between them, the
-   `import` mark under the lock), drop the `media_meta`, `media_upload_sessions` and (per slice 4) `live_segments`
-   mounts that two replicas cannot share, and turn the label to `overlap` with the drain the other
-   services carry (`drainOnSigterm` is already wired). The deploy's resolver report stops naming the
-   gap; that line's absence on the first release carrying it is the reading.
+4. **The live segments** - built above (2026-12-07): to a second Garage node, `garage-live`, that the
+   backup never names.
+5. **The flip** - built above (2026-12-07): the label is `overlap`, the JSON is no longer written.
 
 ### call-service
 
@@ -1854,12 +1944,17 @@ through the variable.
 | `MEDIA_PENDING_REEL_TTL_MS`             | no       | How long an unclaimed `reel-pending` upload lives (default 24 h). Milliseconds; under 1 h (3600000) the service REFUSES TO START, and the effective value is logged at boot                                  |
 | `MEDIA_CHAT_REEL_DAILY_BYTES`           | no       | Per-member `chat-reel` upload budget per rolling 24 h (default 500 MB)                                                                                                                                       |
 | `MEDIA_MEMBER_DAILY_UPLOAD_BYTES`       | no       | Per-member bound per rolling 24 h on every class and every MEMBER upload route together (plain, legacy chunked, resumable sessions; default 2 GB). Outside it on purpose: public assets (no owner), and the server-to-server routes `internal/form-file` and `internal/live`, which have their own caps; a refusal is a 422 with `code: member-upload-over-budget` (a 422 because an app older than the code retries an attachment's 429 each minute and fails a 422 for good) and one `[MEMBER_UPLOAD_BUDGET]` WARN line Chosen from 60 days of production's index read on 2026-11-13 (853 uploads by 123 members; per member per day p50 1, p95 8, max 22 uploads, 100 MB a file at most). The refusal is a 422 carrying `code: member-upload-over-budget`, not a 429, because an app released before the code retries a 429 without end and fails a 422 for good. Read on production on 2026-11-14, three hours after the `1.6.12` deploy that carries it: no `[MEMBER_UPLOAD_BUDGET]` line, and the largest total one member had uploaded with a recorded size was 0.7 MB. A refusal writes that WARN line with the member's uploads and bytes of the day; one for an ordinary day of use means the value is too low. |
+| `MEDIA_ORPHAN_RECLAIM_APPLY`            | no       | `1` lets the orphan reconciler DELETE (see [reclaiming](#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09)); anything else is a dry-run that only logs counts. Flipped by the lead after the dev reading |
+| `MEDIA_RECLAIM_APPLY`                   | no       | Read by social-service: `1` lets its daily public-image reclaim queue deletes; anything else is a dry-run |
+| `MEDIA_CLASSIFY_APPLY`                  | no       | Read by social-service: `1` lets the classification pass write classes; anything else runs an `apply` request as a dry run |
+| `MEDIA_DELETE_OUTBOX_APPLY`             | no       | Read by social-service: `1` lets the hourly drain delete; anything else only reports |
 | `MEDIA_RETENTION_SWEEP_MS`              | no       | Retention sweep interval (default 1 h); also the upload-session sweep's                                                                                                                                      |
 | `MEDIA_UPLOAD_SESSION_DIR`              | no       | Where sessions stage (default `./upload_sessions`, NOT a volume: see the residuals of [sessions](#upload-sessions-streamed-resumable-every-body-under-8-mib-wp-s1-2026-10-10))                               |
 | `MEDIA_UPLOAD_SESSION_TTL_MS`           | no       | The resume window, from the opening (default 24 h)                                                                                                                                                           |
 | `MEDIA_UPLOAD_SESSION_MAX_OPEN`         | no       | Open sessions per member (default 4)                                                                                                                                                                         |
 | `MEDIA_UPLOAD_SESSION_MAX_STAGED_BYTES` | no       | Total declared size of open sessions (default 2 GiB)                                                                                                                                                         |
-| `LIVE_SEGMENTS_DIR`                     | no       | The live segments' own store (default `./live_segments`); both estates mount the `live_segments` volume at `/app/live_segments` - never backed up ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)) |
+| `LIVE_SEGMENTS_DIR`                     | no       | LEGACY: the directory the boot imports old live segments from (default `./live_segments`), then empties; removed with the mount in slice 5 |
+| `GARAGE_LIVE_ENDPOINT`, `GARAGE_LIVE_PORT`, `GARAGE_LIVE_BUCKET` | no | The live segments' own Garage node (defaults `localhost`, `3900`, `canari-live`); never backed up ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)) |
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` | yes | The estate's Postgres (`auth_db`), where the index lives since 2026-12-05: the same variables core-service reads, no new secret. One missing refuses the boot |
 | `TYPEORM_SYNCHRONIZE`                   | no       | `1` on the local estate and the CI boot only: the boot applies this service's own `src/migrations` files (refused next to `NODE_ENV=production`, `typeorm-synchronize.ts`); every deployed estate gets them from the deploy's migration step |
 | `LIVE_ENABLED`                          | no       | `true` opens the two live segment routes; anything else is a 404. Rendered `true` on both estates since 2026-10-30; `lives_mode` closes the routes at runtime ([lives](lives.md)) |
@@ -1887,3 +1982,114 @@ such blobs on first request. It now posts to `/api/media/upload/public` (JPEG/PN
 the ids (`channel_workspaces."imageMediaId"` and the groups' `imageMediaId`); the service promotes
 only blobs that DECODE as JPEG, PNG or WebP, under the content type the decoder reports, so a wrong
 id cannot publish ciphertext. Refused ids are returned and logged.
+
+## The one-off classification pass, and the download that minted entries (2026-12-08)
+
+**Measured on production 2026-12-08**: 436 live entries with no `retentionClass` (created 2026-05-24
+to 2026-12-03), 234 of them not read for 90 days, **none carrying a `size`**. Every upload path records
+`ownerId` and `size` through `setAccess`, so none of the 436 came from an upload. The path that
+creates an entry with neither was `recordAccess`: a served download called `setAccess` even when the
+entry was gone, re-creating it with no class, owner or size (an index loss, or an upload that never
+recorded). **That is an inference from the shape of the entries, not a measurement of the writer.**
+
+- **Source, fixed**: `recordAccess` no longer creates an entry for an object that has none. The bytes
+  are still served, and the line is an ERROR (`[INDEX] ... served from storage with NO index entry`),
+  because it means the index lost something. Pinned by `media.service.retention-class.spec.ts`.
+- **Left as is, on purpose**: an upload from an old client that sends no class is still stored
+  unclassified (kept, never swept). Defaulting it to `ephemeral` would put a feed photo on the sweep
+  before social-service's backfills claimed it (charter principle 2); every current client sends a class.
+- **The pass** (social-service, shared database): `POST /api/internal/media/classify-unclassified`,
+  `X-Internal-Secret`, body `{"apply": true}`; **dry-run is the default** and writes nothing. It pages
+  the entries from `GET /api/media/internal/unclassified`, finds what cites each id by reading every
+  text, uuid and json column of every table but `media_*` (no list of known columns: the column nobody
+  thought of is the one that loses a file; one unreadable table aborts the pass), then: cited by
+  `association_documents` -> `association`; cited by a reel post -> left to the reel claim; cited by
+  anything else -> `archive`; cited by nothing and under 7 days old -> left alone; cited by nothing ->
+  `ephemeral`. **It never deletes**: `ephemeral` joins the existing sweep and its idle window. It logs
+  per-class counts and how many `ephemeral` entries are already idle past the window (the sweep takes
+  those at its next run). Idempotent: it lists only what is still unclassified.
+- **Scope**: only the entries with no `size` are listed (the re-created population). An old client's
+  upload left unclassified on purpose has a size and is not this pass's to touch. Each write carries
+  `onlyIfUnclassified`: media-service skips an entry classified since the listing (it logs how many).
+- **Other services' columns** (audited 2026-12-08): core-service, call-service and chat-gateway hold no
+  media-id column. chat-delivery holds one, `groups.imageMediaId` (a group avatar), in a database
+  social-service cannot assume to share, so the pass asks it over `POST /api/internal/media-references`
+  (internal secret, 500 ids a call); a cited id is `archive`, never `ephemeral`. If that call fails the
+  pass refuses, like an unreadable table.
+- **Load**: each table scan runs under `SET LOCAL statement_timeout` (60 s) and logs its duration.
+  Run it off-peak (the scan reads every text column of the database).
+- **Chat attachments** are inside MLS ciphertext, so no row can cite them: they come out `ephemeral`,
+  as an upload from a current client already is.
+- **Running it** (nginx routes no `/api/internal`, so inside the social-service container):
+  `docker exec <social-service> bun -e "const r=await fetch('http://localhost:3014/api/internal/media/classify-unclassified',{method:'POST',headers:{'content-type':'application/json','x-internal-secret':process.env.INTERNAL_SECRET},body:JSON.stringify({apply:false})});console.log(await r.text())"`,
+  then the same with `apply:true` once the counts are read.
+
+## Reclaiming stored media: reliable deletes and two reconcilers (owner, 2026-12-09)
+
+Seven decisions, one file each in [decisions/2026-12-09/](../decisions/2026-12-09/) (public images, vault documents and reliable deletes, the orphan reconciler, old unclassified objects, message deletion, backup retention, device caches).
+Every destructive step has an allowlist, durable state, a dry-run, a log line and a test that a
+referenced object survives and a failed delete is retried.
+
+- **The outbox** (social-service, `media_delete_outbox`, migration 205). Code that makes a stored image
+  or vault document useless calls `queueMediaDeletes` (`src/internal/media-delete-outbox.ts`): an
+  idempotent insert, inside the caller's transaction when there is one. `MediaDeleteOutbox.drain` runs
+  hourly (:41), oldest-attempt first with a per-row backoff by attempts. It acts only when
+  `MEDIA_DELETE_OUTBOX_APPLY=1`; otherwise it reports what it would do and touches no row. Per row it
+  takes an advisory lock on the id, re-reads the references (the classification pass's scan, per-table
+  timing recorded, plus chat-delivery's group avatars) INSIDE that lock, and drops the row when the id
+  is cited again; otherwise it calls `POST /api/media/internal/public-asset-delete` and drops the row
+  only on confirmation. A table that cannot be read decides nothing (the batch is left for the next
+  run). A failure keeps the row (`attempts + 1`, `lastError`) and logs a warn. The table is named `media_*` on purpose: the
+  scanner skips those tables, so a queued id never counts as cited. Callers: logo, event, product,
+  partner and form image replace or clear, association remove, product and event delete, workspace image
+  replace and delete, vault document delete.
+- **The media-service allowlist.** `removePublicAssets` deletes only an entry with `publicAsset === true`,
+  or class `association` when the row carries `includeVault`. No entry, or anything else, is `refused`.
+- **Group avatars** (chat-delivery): chat-delivery never deletes. After the change commits it hands the
+  replaced id to social-service's queue (`POST /api/internal/media/queue-delete`, queue only,
+  `utils/group-avatar-media.ts`), and the drain decides, so the release goes through the
+  reference-checked queue. A new avatar must be an object the caller uploaded (media
+  `POST internal/owned-public`, backed by `publicUploadedBy` on the index entry, which is not an
+  owner for the daily upload budget and is stripped on erasure). A deleted group sets `imageMediaId`
+  to null, so its avatar is cited by nothing and the daily reclaim finds it.
+- **Vault documents**: a document is created only from an object the caller uploaded, checked before
+  the `association` class is applied; the delete path then releases that id through the queue.
+- **The public-image reclaim** (social-service, daily 03:27): lists `GET /api/media/internal/public-images`,
+  keeps what a row cites, skips images under 7 days, queues the rest. Dry-run unless `MEDIA_RECLAIM_APPLY=1`.
+- **The delete ordering protocol** (ordering and hardening; the media-service index section is the ONE
+  ordering point, because no database transaction can span an HTTP call). The drain, per chunk: (1) RESERVE
+  the ids with a fresh token (`POST internal/public-asset-reservation`, action `reserve`; stored as
+  `deleteReservation` on the index entry, distinct from the existing `deletePending`); an id already
+  tombstoned answers `gone` and its row is dropped. (2) RESCAN the references under the per-id advisory locks
+  in a short transaction that ends BEFORE any HTTP delete; an id cited again is released
+  (`release`) and its row dropped. (3) DELETE with the token (`internal/public-asset-delete`, outside any
+  transaction). The tokened delete refuses (`reservationLost`) when the reservation was cleared or replaced,
+  writes the tombstone (`deletePending: true`) BEFORE `storage.delete`, and a store failure stays owed to
+  `retryPendingDeletes`, never resurrected. A CITATION CLEARS THE RESERVATION: `internal/owned` and
+  `internal/owned-public` are the citation calls every writer makes, so a writer that cites after the
+  reservation always wins, and one that cites before it is seen by the rescan.
+  Writers come in two orders. **Lock-holding writers** (social-service: community image, vault document,
+  association and tier logos) take `lockMediaReferences` (one SORTED batch per transaction, enforced by a
+  guard in code, so two writers can never lock in opposite orders), then make the citation call, then write,
+  then commit. **Lock-free writers** (chat-delivery group avatar) go CITE, WRITE, CITE AGAIN, and take the
+  write back (only while the row still names the new id) if the second citation is refused. The helper
+  drops no queue row; the drain drops a row itself when its scan sees the committed citation. The
+  dry-run drain pages through the whole queue with a keyset cursor, does one scan and a forecast, and
+  reserves and drops nothing.
+- **The orphan reconciler** (media-service, end of every sweep, `POST /api/media/internal/reclaim-orphans`
+  for a manual run): objects with no index entry, or tombstoned and still present. Allowlist: UUID-shaped
+  key, older than the grace (twice the upload-session TTL, 24 h by default). Only a SETTLED `tombstone`
+  is deleted. An object with no index entry is never deleted: it is registered as a plain unclassified entry
+  (so the normal rules and the classification pass see it) with its retention clock starting at the
+  re-registration. A file signature never makes an object public: only a promotion (which refuses a
+  form file) or the classification from a row that cites it does. Each delete is re-judged in the index
+  section right before it. At most 500 a run. Dry-run unless `MEDIA_ORPHAN_RECLAIM_APPLY=1`; the manual
+  route refuses `apply:true` while the switch is off. Each run logs one report line; each delete a warn.
+- **Classification, measured first**: `POST /api/internal/media/classify-unclassified` with
+  `{"scope":"all"}` also lists entries that carry a `size` (the old and ownerless ones) and reports counts
+  per inferred class and bytes. Run it with `apply:false`, read it, then apply as a separate step.
+- **Unchanged**: a message deleted for everyone and a conversation left by all keep the 90-day idle rule.
+
+**Readings owed on dev**: one drain with a failed then a recovered delete, the dry-run reports of the
+public-image reclaim and the orphan reconciler (counts must look like garbage, not like the index), then
+the lead flips the two switches.

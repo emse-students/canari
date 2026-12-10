@@ -1,6 +1,10 @@
 ## P2 - the universal search's message index, kept SEALED between openings if the phone measures its rebuild too slow
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **The measured case.** The local message index ([design](../frontend/universal-search.md#the-local-message-index))
 is rebuilt at every opening of the search by decrypting every stored message: **6.5 s for 50,000

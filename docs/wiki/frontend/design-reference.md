@@ -100,6 +100,8 @@ translucency. The layout and the reasons are in [chat](modules/chat.md#the-conve
 | iOS 16-25 app (the deployment target is 16.0) | native CLASSIC `UITabBar`, full width, the system's default translucent material - reads as a flat dark band in dark mode | `.glass-chrome`: every iOS WebKit from 16 has `-webkit-backdrop-filter`, so the CSS glass is drawn; the `@supports not` branch never runs on an iPhone |
 | Android app, website | web `BottomNav`, opaque on purpose (no content needs blurring under it) | `.glass-chrome`, opaque under `@supports not (backdrop-filter)` (Chrome/WebView before 76) or `prefers-reduced-transparency` |
 
+**THE RESERVE IS THE MEASURE, RE-TAKEN WHEN THE SAFE AREA SETTLES (2026-12-08).** The last row of every scrolling page sat under the native bar on the iPhone (owner's screenshots, light and dark): the plugin's measure is taken as the bar is configured, and a read before UIKit applies the home-indicator inset comes short (cause inferred from the code, to be read on the phone). A floor over that number was tried and refused: it patched a stale read (a fallback), left `nativeTabBar.inset` and the guided tour's band on the raw number, and would add a gap under the iOS 26 pill if the pill is truly smaller. `NativeTabBar` now observes a hidden probe whose height is `env(safe-area-inset-bottom)` and measures the bar again when it changes; ONE number (`publishInsets`) feeds `--bottom-nav-reserve`, `nativeTabBar.inset` and the tour band. `NativeTabBar.svelte.test.ts` holds the stale-then-settled path. The conversation header is glass again in the phone apps (2026-12-09, [chat](modules/chat.md)).
+
 The bottom reservation is ONE fact per bar: the web bar's `--bottom-nav-reserve` is its own height plus the home-indicator strip, and the native bar overwrites that variable with the plugin's MEASURED inset (`getTabBarInsets`: 83 px for the classic bar on a notched iPhone, `NativeTabBar.svelte.test.ts`), so an opaque classic bar sits flush on the content exactly as the glass pill does. The two fallbacks set only `--glass-*` paint variables (`postsPanelOffset.test.ts` refuses a length there), so the opaque chrome keeps the translucent chrome's geometry. **The report of 2026-11-22** (an iPhone without Liquid Glass: a black band between the header and the tab pill, the first tab clipped to "...ations") was a build from `1.6.0`-`1.6.8` - its labels were "Associations / Suivis / Mon espace", which `1.6.9` renamed. Both symptoms were that build's on EVERY phone, glass or not: the tab row did not cancel the column's top padding (32 px under the header, 8 px since `1.6.9`, #3220, now cancelled with the token itself), and the three labels overflowed at 390 px (fitted in `1.6.9`). Measured on dev 2026-11-22 at 390x844 with the classic bar and the opaque fallback simulated: pill 8 px under the header, content running under the bar to the screen's edge, no tab row overflow at 390, 375, 360 or 320 px. No iPhone below iOS 26 is on the bench, so that measure stands as the only one ([closed readings](../device-verification.md#readings-closed-on-2026-11-23---no-hand-can-take-them)).
 
 **AND THE VIDEO PLAYER'S CONTROLS, 2026-11-09 (owner: *"du liquid glass, de belles choses"*)** - they float over moving pixels, so they qualify, with their own sibling material `.glass-video`: a DARK tint (black 28 %, both themes - a video is dark whatever the theme), a 12 px blur instead of 18 px (it sits over a decoder), a specular top rim and a sheen. White glyphs; the brand yellow only on the played part of a scrubber and the sound-on glyph. Only short-lived or small pieces wear it (a play disc, a 28 px speaker, the lightbox bar while shown), a hidden one is unmounted rather than made transparent, and it flattens under the same fallbacks plus `prefers-contrast: more`, and on Android until the Mi 9T measurement ([video-player](modules/video-player.md#the-glass)).
@@ -1585,6 +1587,16 @@ class attribute that spans lines is how the 2026-09-13 overlay sweep left two co
 
 Every value here was read off the running app, not off the Tailwind docs: `max-w-4xl` 896,
 `max-w-5xl` 1024, `max-w-[42.5rem]` 680, `max-w-2xl` 672, `max-w-md` 448.
+
+### 17.11 The shop wall is wider, and still `auto-fill` (2026-12-06, corrected 2026-12-08)
+
+A shop tile (`ProductCard`, `MembershipCard`) carries a title, a badge, five amount chips and a
+full-width button, so it has its own wall, `SHOP_CARD_GRID` in `layout/cardGrid.ts`, with a 24rem
+minimum instead of 15rem. On 2026-12-06 it was also switched to `auto-fit` so that "a lone product
+spans the full width"; that is exactly the 17.3 defect again, and the owner's reading on
+2026-12-08 was a single recharge tile stretched across a 1600px page. It is `auto-fill` again:
+empty tracks are kept and a lone tile stays 24-32rem wide. `cardGrid.test.ts` now refuses
+`auto-fit` in the shop wall as it does in `CARD_GRID`.
 
 ## 18. One association, one colour - the defect that was two right answers
 

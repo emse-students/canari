@@ -371,7 +371,11 @@ maybe('the media index on PostgreSQL', () => {
       running.erasedOwners['c'.repeat(64)] = 1;
     });
     // A rollback: the build without Postgres started from the last snapshot, which held every row.
-    await backend().markSnapshot(running.watermark);
+    await admin.query(
+      `INSERT INTO ${schema}.media_index_marks (name, seq) VALUES ('snapshot', $1::bigint)
+       ON CONFLICT (name) DO UPDATE SET seq = EXCLUDED.seq`,
+      [running.watermark]
+    );
     const file = tmpFile();
     await fs.writeJson(file, {
       items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
@@ -392,12 +396,9 @@ maybe('the media index on PostgreSQL', () => {
       [B]: { ownerId: 'bob' },
     });
 
-    // The next commit writes the snapshot back WITH postgresSeq: a second boot imports nothing.
-    await booted.section(() => {
-      booted.items[C] = { ownerId: 'carol' };
-    });
-    await booted.flushSnapshots();
-    expect((await fs.readJson(file)).postgresSeq).toBe(booted.watermark);
+    // The import mark is durable state: a second boot on the same file imports nothing, and the
+    // file is never written back (read-only since slice 5).
+    expect(await fs.readJson(file)).not.toHaveProperty('postgresSeq');
     logged.warn = [];
     await replica(file);
     expect(logged.warn.filter((w) => w.includes('imported as the truth'))).toEqual([]);
@@ -413,9 +414,8 @@ maybe('the media index on PostgreSQL', () => {
       delete first.items[A];
       first.items[B] = { ownerId: 'bob' };
     });
-    await first.flushSnapshots();
-    // A SIGKILL before the snapshot landed, or a second replica booting on the pre-Postgres file.
-    await fs.writeJson(file, unstamped);
+    await first.settle();
+    // A second replica booting on the pre-Postgres file, still on disk because nothing rewrites it.
     const second = await replica(file);
     expect(second.committedCopy().items).toEqual({ [B]: { ownerId: 'bob' } });
     const { rows } = await admin.query(
@@ -439,11 +439,8 @@ maybe('the media index on PostgreSQL', () => {
         e.includes('Postgres holds 1 row(s) committed after the last snapshot written (seq 0')
       )
     ).toBe(true);
-    expect(
-      fs
-        .readdirSync(path.dirname(file))
-        .some((n) => n.startsWith(`${path.basename(file)}.refused-${booted.watermark}-`))
-    ).toBe(true);
+    // The file is read-only here: refused means left as it is, never set aside.
+    expect(fs.readdirSync(path.dirname(file))).toEqual([path.basename(file)]);
     logged.error = [];
   });
 
@@ -491,6 +488,9 @@ maybe('the media index on PostgreSQL', () => {
       running.items[B] = { ownerId: 'bob' };
       running.erasedOwners[DIGEST] = 5;
     });
+    // What the last build to write a snapshot left: the file and its base, stamped.
+    const state = { ...running.committedCopy(), postgresSeq: running.watermark };
+    await fs.writeJson(baseFileOf(file), state);
     await running.close();
     // Committed after the snapshot, by a replica writing no file: the rollback never sees it.
     const other = await replica();
@@ -603,6 +603,10 @@ maybe('the media index on PostgreSQL', () => {
       running.items[A] = { ownerId: 'alice' };
       running.items[B] = { ownerId: 'bob' };
       running.erasedOwners[DIGEST] = 100;
+    });
+    await fs.writeJson(baseFileOf(file), {
+      ...running.committedCopy(),
+      postgresSeq: running.watermark,
     });
     await running.close();
     const base = await fs.readJson(baseFileOf(file));
@@ -799,7 +803,7 @@ maybe('the media index on PostgreSQL', () => {
     expect(await ledgerRows()).toHaveLength(1);
     handle.release();
     handle.release();
-    await one.flushSnapshots();
+    await one.settle();
     expect(await ledgerRows()).toEqual([]);
   });
 

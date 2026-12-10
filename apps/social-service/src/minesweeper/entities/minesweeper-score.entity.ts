@@ -54,4 +54,18 @@ export class MinesweeperScore {
    */
   @Column({ type: 'boolean', nullable: true })
   domTampered!: boolean | null;
+
+  /**
+   * How the time between moves follows their distance (`travelRho`, rank correlation). NULL for a score written
+   * before the column or a game too short to say; a moderator's list never accuses it.
+   */
+  @Column({ type: 'double precision', nullable: true })
+  travelRho!: number | null;
+
+  /**
+   * The share of the gaps between moves that are long pauses (`gapTailShare`). NULL for a score written before the
+   * column or a game too short to say; a moderator's list never accuses it.
+   */
+  @Column({ type: 'double precision', nullable: true })
+  gapTail!: number | null;
 }

@@ -31,6 +31,13 @@ on Android. `onAppScreenChange` subscribes to both, and every release below uses
 | "Message" trill (palette A; the "mention" one when it names the reader) | A message from someone else lands where the reader can see it (`canSeeArrival`); otherwise the OS notification sounds instead | the shared tone context ([toneOutput.ts](../../../frontend/src/lib/utils/toneOutput.ts)) | suspended when its oscillator ends |
 | "Send" trill (palette A) | The reader sends a message | same | same |
 | "Read" trill (palette A) | Messages the reader wrote are marked read | same | same |
+| "Mail" - three steps (palette A, 2026-12-09) | A new mail notice, when the mail tab is on screen (`notifyUnlessOnScreen`, [mailWatch](../../../frontend/src/lib/mail/mailWatch.svelte.ts)); otherwise the OS notice sounds | same, through `playAppSound` | same |
+| "Comment" - ti-ti-rou | A new unread comment or reply row on my post or comment (`postNotifStore.load`, via `hasNewCommentRow`); a like, a new post or a follower stay silent | same | same |
+| "Payment" - the long whistle | A Lydia payment I made is OBSERVED going unpaid to confirmed: `createPaymentReader` (the form page, which started the checkout), `pollPaymentReturn` (the success page and the guest receipt, only after an unpaid read in the same poll) and `ProductPurchaseButton.readPending`. An answer already paid on its first read (a reload of an old success page or receipt) is silent, and the shared read helpers never sound | same | same |
+| "Confirm" - pi-rou | A form or a booking is validated (`routes/forms/[id]`, `BookingSheet`) | same | same |
+| "Call end" - two descents | A call that had connected ends (`CallService`) | same, a `call`-class cue played AFTER the call gate is released | same |
+| "Error" - the question | A toast of type `error` raised while the user's own gesture is still active (`navigator.userActivation.isActive`, in `showToast`), so a background failure is never a surprise noise | same | same |
+| "Delivered" - pip-pip | An owed write kept after a failure is finally delivered (`owedWrites`), ONCE per flush sweep however many writes it delivered, only if the screen is visible | same | same |
 | Incoming-call ring (Canari's ring "C1", two canaries, 5 s loop - [below](#the-incoming-ring---c1-owners-choice-2026-11-01)) | An incoming call rings in the open app ([calls](modules/calls.md#the-incoming-ring-canaris-own-owner-2026-11-01)) | ANDROID: a native `MediaPlayer` on the RINGTONE stream (`CallRingPlayer.kt`, through `canariCall.ringStart`); elsewhere the shared tone output, the file `static/sounds/canari_ring.wav` looped by its own `AudioBufferSourceNode` ([callRing.ts](../../../frontend/src/lib/utils/callRing.ts)), as a `call` tone (exempt from the call gate) | at the answer, decline or end; on leaving the screen (Android hands the call to the native CallStyle ring; web, desktop and the iPhone's open app post ONE OS notification), restarted on return while the call still rings |
 | The caller's ringback (a canary roll and two falling whistles, 4 s loop) | The caller's invite has left and nobody answered yet (`CallService.ringingOut`) | a looping `<audio>` beside the call's voice in `CallOverlay` ([callRingback.ts](../../../frontend/src/lib/utils/callRingback.ts)), the file `static/sounds/canari_ringback.wav` | paused at the transition that ends the ring, and with the overlay |
 | Voice notes, audio attachments                        | The reader presses play                                                                                                       | an `<audio>` element, under [playbackArbiter](../../../frontend/src/lib/actions/playbackArbiter.ts) | paused by another media starting, and on leaving the screen on a native phone              |
@@ -39,8 +46,8 @@ on Android. `onAppScreenChange` subscribes to both, and every release below uses
 | None: the voice-note waveform decode                  | A voice note is drawn                                                                                                         | an `OfflineAudioContext` - renders to memory, opens no device                                       | -                                                                                          |
 | None: the reel editor's render                        | Publishing an edited video reel                                                                                               | a muted `<video>` captured into a recorder                                                          | element unloaded and both capture streams stopped when the render ends, success or failure |
 
-The OS notification sounds (channels `canari_messages_v2`, `canari_mentions_v2`,
-`canari_reactions_v2`, `canari_calls_v2`) and CallKit's ring are posted by the platform and are not
+The OS notification sounds (channels `canari_messages_v3`, `canari_mentions_v3`,
+`canari_reactions_v3`, `canari_calls_v3`, `canari_mail_v3`, `canari_comments`, `canari_forms_v2`) and CallKit's ring are posted by the platform and are not
 the app's output.
 
 **During a call every sound above but the call's own is silenced** (2026-10-31): one gate,
@@ -65,13 +72,75 @@ the listening prototype the user chose from, and live in ONE file,
   offline (seeded room reverb, 44.1 kHz mono WAV, one common gain so the loudest peaks at -3 dBFS and
   relative levels hold) into `gen/android/app/src/main/res/raw/canari_gazouillis_*.wav`; `--check`
   fails on drift (tolerating a rounding step across platforms), and `notificationSoundsDrift.test.ts` runs it in CI. Re-run it after ANY palette edit and commit the files.
-- **Channel ids moved to `_v2`.** A channel's sound is immutable once created, so
+- **Channel ids moved to `_v2`** (then `_v3`, below). A channel's sound is immutable once created, so
   `canari_messages`, `canari_mentions` and `canari_reactions` are deleted at startup
   (`CanariApplication.deleteSupersededChannels`) and the three sounding channels are re-created as
-  `canari_*_v2` with the bundled file. Users lose any per-channel setting they had on the old ids.
+  `canari_*_v2` with the bundled file.
   The group summary stays silent (`setOnlyAlertOnce` + `GROUP_ALERT_CHILDREN`). Pinned by
   `notificationChannels.test.ts` and `soundPalette.test.ts`.
-- **iOS (2026-10-17): the same three files, NOT copied.** The hand-maintained `project.pbxproj` has
+### A channel sound is stored by name, never by numeric id (2026-12-09)
+
+- **The rule.** Android stores a channel's
+  sound as a URI and never lets the app change it. The first builds wrote
+  `android.resource://<pkg>/<R.raw id>`, a number frozen on the day the channel was created.
+  Measured on the Mi 9T (1.9.2-alpha.1): the channels held `2131623936`-`2131623939` (`0x7f0e0000`+),
+  but the APK's `raw` entries had moved to `0x7f0f0000`+ (the mail notifications added a `plurals`
+  type before `raw`, 1.8.4), so `0x7f0e0000` was `plurals/mail_notif_summary_title`: every phone whose
+  channels pre-date that build played the DEFAULT sound for messages, mentions, reactions and the call
+  ring, and `canari_mail_v2` was created with no sound at all. The rule: **every channel URI is built
+  by `ChannelSound.uri` (`sound/ChannelSound.kt`) as `android.resource://<pkg>/raw/<name>`** - no build
+  renumbers a name - and `notificationChannels.test.ts` fails on any `R.raw.` or hand-written
+  `android.resource://` in the Kotlin sources (`ChannelSoundTest` holds the helper). The four channels
+  and the mail one moved to `_v3` (`canari_messages_v3`, `_mentions_`, `_reactions_`, `_calls_`,
+  `canari_mail_v3`, which now plays the message trill); the `_v2` ones are read first, then deleted
+  AFTER the new exist. What the user set is carried: importance if they changed it (`hasUserSetImportance`),
+  vibration, lock-screen, badge, and the sound ONLY when it is the user's (None, or a sound of their own);
+  our own resource URI (stale numeric) and the system default are NOT a choice (`ChannelSound.carry`),
+  so they become the house sound. **A user who picked the system default sound on an old channel therefore gets the house trill:** Android reports a channel left on the default as the `content://settings/system/` URI, the very value it substitutes when our frozen numeric id stops resolving, so the two cannot be told apart. **`res/raw/keep.xml` (`tools:keep="@raw/canari_*"`) keeps the wavs in the release APK:** the sounds are named by string only and the shrinker would otherwise drop them; `notificationChannels.test.ts` asserts the pattern covers every raw name `ChannelSound.kt` declares, and `android.yml` asserts the built APK holds at least four wavs. The "override Do Not Disturb" grant cannot be carried, so the existing
+  one-time re-grant ask covers the calls channel again. **At startup, once per process,
+  `ChannelSoundAndroid.auditOnce` reads each channel's stored sound and WARNS `[CHANNEL_SOUND]` when it
+  is a stale own id or the system default, or the raw name does not resolve** - it never re-creates
+  (a sound cannot change), it makes the next needed migration visible in a log.
+
+### Seven more gazouillis, and what stays silent (owner, 2026-12-09)
+
+The owner chose seven sounds from a listening page: mail (B "Trois pas"), comment (C "Ti-ti-rou"),
+payment (C "Le long sifflet"), confirm (C "Pi-rou"), call end (A "Deux descentes"), error (C
+"L'interrogation") and delivered (B "Pip-pip"). Their parameters are in `soundPalette.ts`
+(`GAZOUILLIS`); every in-app one plays through `playAppSound` ([appSound.ts](../../../frontend/src/lib/utils/appSound.ts)),
+the ONE place that checks the Bruitages setting (`settings.soundsEnabled`), that the app is in view
+(no sound in the background) and a 600 ms rate limit per name, then hands the score to `playTone`,
+which already honours the call gate and the Android ringer. **The 600 ms cap is a presentation cap
+only, never a dedupe**: a real duplicate is removed at its source (a payment sounds on the observed
+transition only, a flush sounds once), the cap just keeps two distinct events from stacking trills.
+The error sound has a second gate, `playErrorSoundForUserAction`, a HEURISTIC: it plays only while
+the browser's transient user activation holds (a tap or key within about five seconds). A failure
+that lands in the background within that window of an unrelated tap can still sound; an explicit
+`userInitiated` flag from every call site of `showToast` was judged too wide a change for this pass.
+
+- **OS notifications**: mail, comment and confirm also have a rendered WAV (`render.mjs`, `SHIPPED`).
+  Android: `canari_mail_v3` plays it, the comment pushes (those carrying `commentId`) go to the new
+  `canari_comments` channel and form and booking pushes to `canari_forms_v2` (the first forms channel
+  was created silent and a sound cannot be added later; it is read for its importance and deleted,
+  and its null sound is NOT carried as the user's "None"). iOS: the APNs `sound` and the local
+  twins in `canari_push.mm` name the same files, which are in both Resources phases.
+- **Kept silent, on purpose**: a followed live starting, a Minesweeper win, likes, new posts,
+  followers and the agenda. A sound there would compete for the reader's attention for no reason they
+  asked for (principle 3, your attention is not for sale), and a sound on everything makes the ones
+  that matter (a message, a payment) indistinguishable (principle 2, the essential is never lost).
+  The iPhone is silent for them too ([the owner decision](../decisions/2026-12-09/on-the-iphone-the-social-kinds-are-silent-as-on-android.md)):
+  the APNs `sound` key is omitted (`internalApnsSound` in `push-payload.ts` answers `undefined`, never
+  `"default"`) and the local twin in `canari_push.mm` posts an empty sound; the banner still shows.
+- **A mention inside a comment shares the comment sound**; no separate one was chosen.
+- **Left on the platform default**: the new-device notice of the notification extension, a security
+  alert the owner did not put on the list.
+- Pinned by `soundPalette.test.ts`, `appSound.test.ts`, `toastErrorSound.test.ts`,
+  `owedWrites.test.ts`, `postNotifStore.svelte.test.ts`, `notificationChannels.test.ts`,
+  `iosNotificationSounds.test.ts` and `push-payload.spec.ts`.
+
+### iOS channel files (2026-10-17)
+
+- **The same three files, NOT copied.** The hand-maintained `project.pbxproj` has
   a `NotificationSounds` group pointing at the Android `res/raw`, and each file is in the Resources
   phase of BOTH the app and the extension - so the drift test above covers the iPhone too. The
   banner's sound is a FILE NAME: the APNs `sound` the delivery service writes
@@ -107,7 +176,7 @@ chord. 96 BPM, 8 beats: ONE seamless loop of exactly 5.000 s.
   - five loops, 25 s, seamless and under the 30 s Apple allows a bundled sound - for CallKit's
   `ringtoneSound`, which repeats it. `soundPalette.test.ts` pins the loop's length, that Android and
   the web ship the same bytes, and that the CallKit file is whole loops of it.
-- **Android channel `canari_calls_v2`.** A channel's sound is immutable, so the Canari ring lives on a
+- **Android channel `canari_calls_v3`** (`_v2` until 2026-12-09, below). A channel's sound is immutable, so the Canari ring lives on a
   new id (`IncomingRing.CHANNEL_ID`, `call/IncomingRing.kt`); `canari_calls`, which rang the
   system's default ringtone, is deleted at startup with the palette's superseded ids. Same
   importance (HIGH), bypass-DND request, `USAGE_NOTIFICATION_RINGTONE` and vibration. The user can
@@ -346,3 +415,25 @@ destination's configuration (one explicit channel, `speakers` interpretation); t
 engine's and the encoder's, read on a phone for the channel count only. `recordingConstraints.test.ts` pins the
 pair: `incall` asks the call's own constraints, `none` asks `RECORDING_AUDIO_CONSTRAINTS`; the page never sets an OS
 audio mode (`CallSoundHoldTest.kt` holds the call's).
+
+## A catch-up is quiet per message (owner, 2026-12-07)
+
+**Report:** *"Quand je me reconnecte sur un PC depuis longtemps, je ne veux pas 14000 sons de notification sur les anciens messages."* The drain after a reconnect or a resume decrypted each queued frame and handed it to the same tone and notification decisions as a live one; the 600 ms rate limit only spread them out.
+
+**The discriminator is a fact of the source, not a clock.** `setupMessageHandler` knows the delivery route of every MLS frame (`deliveryMeta`) and already derives `isLiveDelivery` from it for reactions (a live socket frame, not ahead of the mailbox listing, not an address-only history answer). A message of a frame that is NOT live carries `AddMessageToChatOptions.catchUp = true` from there down through the bulk buffer and `batchAddMessages`. Messages with no queue route (own sends, notices, FCM previews, salon events) never carry it and behave as before.
+
+**Every consumer of the arrival that plays a sound or notifies:**
+
+| Consumer | Rule now |
+| --- | --- |
+| Single-path trill (`addMessageToChatOnce`, "Message" row above) | silent for `catchUp` |
+| Single-path OS notification (`notifyInbound`) | not asked for `catchUp` (one `[NOTIF]` line says so) |
+| Batch-path banner (`batchAddMessages`, one per flush) | stands for the live messages of the flush only; a flush of catch-up rows raises none |
+| Reaction notification (`reactionNotification.ts`) | already live-only (`InboundReaction.live`) |
+| "Read" and "Send" trills | not arrival events, unchanged |
+
+**A mention is no exception:** a catch-up row that names the reader is as silent as any other (no mention trill, no notification); the drain's end trill is the ONE signal, and it is the plain one. **A catch-up row with no drain open** (a live frame that overtook the mailbox listing is marked `catchUp` too) is heard as the live message it is: quiet applies only while a window or overlay is draining (state, no timer), and a quiet row shown one by one inside a drain feeds the same end-of-drain trill as a flushed one. The trill is spent when the last window AND overlay of the drain have closed.
+
+Native: an Android or iOS resume drain pulls rows the app had not acknowledged, which is exactly what the push announced, so the same rule removes the double there; the native push channels are untouched. Unread badges update as always.
+
+**Decision (charter principle 3, your attention is not for sale; reversible):** the end of a drain that brought messages from others yields AT MOST ONE plain trill, and only when the reader could see the arrival land (`arrival.seen`, the same predicate as the live trill); it yields nothing when the reader cannot see it, and never a notification. It is `quietSignalAfterCatchUp`, spent at the close of the last buffering window; deleting its call makes a drain fully silent. Pinned by `useMessaging.catchUpQuiet.svelte.test.ts` (a drain of N gives 0 per-message sounds or banners, a live frame after it still sounds, the drain's end gives one trill or none) and `setupMessageHandler.test.ts` (which frames are marked).

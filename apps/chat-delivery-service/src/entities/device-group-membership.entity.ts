@@ -138,6 +138,21 @@ export class DeviceGroupMembership {
   pendingSince: Date;
 
   /**
+   * Why the inviter's `addMembersBulk` SKIPPED this seat's KeyPackage, as the closed wire name the
+   * client classified from the openmls error VARIANT (`SkippedKeyPackageReason`, the allowlist in
+   * `utils/skipped-key-package-reason.ts`), or `null` when nothing was reported.
+   *
+   * `reportStrandedDeviceMemberships` named a seat with no Welcome and could not say why; the cause
+   * lived only in the inviter's console. WRITTEN ONLY by `POST mls/invitations/skipped`, and only on
+   * a `pending` row; cleared by EVERY writer that moves the seat past the Add it described (the promotion, the
+   * commit's admit and its Welcome seat, the activation, and the demotion), because a reason answers the Add
+   * that refused it and means nothing about the next. A seat that never had a report stays `null`:
+   * the report's `unreported` bucket, which is itself a measurement.
+   */
+  @Column({ type: 'varchar', length: 40, nullable: true, default: null })
+  skippedReason: string | null;
+
+  /**
    * The MLS epoch a queued Welcome admits this device at, while it is still `pending`.
    *
    * **WHY A PENDING DEVICE IS A RECIPIENT AT ALL (user, 2026-09-28).** A device added while its

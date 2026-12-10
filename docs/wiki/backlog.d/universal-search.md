@@ -1,6 +1,10 @@
-## The universal search - one bar for the whole app (owner, 2026-11-26)
+## Reading owed - The universal search - one bar for the whole app (owner, 2026-11-26)
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 *Built 2026-11-26 on `feat/universal-search` ([design](../frontend/universal-search.md), [decisions](../decisions/owner-decisions-of-2026-11-26.md), item 6).* ONE search on the home page, in place of the post search field, opened on a phone by the header's magnifier from every tab: eight sections (Personnes, Discussions, Communautés, Associations, Posts, Événements, Formulaires, Paramètres), the top 3 of each with "Tout afficher", a chip per section, and the `1.8.2` person and association filters inside Posts. Messages are searched on the device only, through an index held in memory and dropped on close and at sign-out (charter principle 1). It supersedes the 2026-11-25 entry for one global search bar, whose constraint it honours.
 
@@ -10,4 +14,14 @@ target: 1.9.0
 
 _2026-12-05: taken over from its draft by the lead (owner decision) and retargeted to `1.9.0` (the `1.8.4` tier shipped without it). Brought up to date with `main`: the held-conversation rows now follow the ONE list order (`compareConversationRecency`) and the stored presentation of `resolveStoredConversationPresentation`; a Discussions hit and a mini panel row open a conversation through the same `openHeldConversation` (the reader's gesture, then `selectionAcrossReload.requestConversationOpening`); the post search field extracted by #4171 is removed with the field it served (the universal search's own field uses the shared `Input` the same way)._
 
-_2026-12-06: post comments, booking rooms and the message jump built (draft PR on `feat/universal-search-comments-rooms-jump`); the entry stays open for the phone reading._
+_2026-12-06: post comments, booking rooms and the message jump built (merged, #4511 and #4179); the entry stays open for the phone reading._
+
+_2026-12-08: the chat list's own filter field is back ([design](../frontend/universal-search.md#the-chat-lists-own-filter-field-is-back-owner-2026-12-08)); add to the reading: type a name and a message word in the sidebar field on both phones, then clear it._
+
+_2026-12-08 (later): the search is now a page, `/search` ([design](../frontend/universal-search.md#where-it-sits)). The reading starts from the header's magnifier (on the home page only; the Fil has no search row since 2026-12-09), not from "each tab"; add: the page opens with the keyboard up and nothing above the field moves, Back returns to the feed at the same scroll position, a `/posts?q=gala` link lands on the page with the words, and Discussions (filter + "+") and Mail show the same row on both phones._
+
+_2026-12-09: the chat list's search lists members with no conversation ([design](../frontend/universal-search.md#people-with-no-conversation-yet-and-the-gap-under-the-field-owner-2026-12-09)) and the band under the field is gone; add to the reading: phone Discussions, the first row sits close under the field; type a member with no DM, tap it, the DM opens, send a first message; a blocked account is not offered._
+
+**Reading owed (2026-12-09, [the page before typing](../frontend/universal-search.md#the-page-before-anything-is-typed-owner-2026-12-09)):** on the web, the Mi 9T and the iPhone, with the keyboard open and a long result list - the header stays pinned under the status bar, the results scroll down to the keyboard; recent searches appear after a search, a cross deletes one, "Tout effacer" all, a tapped recent runs, a chip scopes the next search.
+
+_2026-12-10: read on `1.10.0-alpha.2` to `alpha.4` (Mi 9T, iPhone 12, web): the header magnifier, no search row in the feed, the Discussions search with members who have no DM and no gap under the field, the page's single background. Still owed: the sections not listed there (comments, rooms, the message jump, recent searches and chips on the iPhone, the filters)._

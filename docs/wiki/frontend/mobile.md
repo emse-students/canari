@@ -148,6 +148,14 @@ on the three named buckets by name, never lists the app data directory. Same sha
 below: a destructive control reachable from a Settings page needs an allowlist of what it may
 touch, not a denylist of what to avoid.
 
+**The media caches and the wipes (2026-12-09).** The association-logo bucket is capped at 200 entries
+(`LOGO_CACHE_MAX_ENTRIES`, oldest written first) like the media bucket's byte cap. Deleting an account
+or revoking a device empties both buckets and the ledger through `purgeMediaCachesOfAccount`, but only
+when no other account lives on the install: the entries are keyed by content and the ledger holds no
+owner, so a per-account purge is impossible and a shared one would cut another account's cache. A
+sign-out keeps them. User avatars are not in Cache Storage. The test for "alone" fails CLOSED (review of #4675): the question is asked of every per-account key family in `localStorage` (`accountIdsIn`, so an account that signed in without a recorded device id counts) and of the native install list, and an unreadable store or any doubt means "not alone, keep", logged at warn. A purge that does run also revokes the idle decrypted and raw blob URLs (`dropIdleMediaBlobUrls`; the wipe does not always reload, held URLs are revoked by their holder on release) The decision:
+[media retention](../decisions/media-retention-2026-12-06.md) (2026-12-09 device-cache item).
+
 #### There is NO multi-statement transaction here, because the connection is not yours (WP-SQLTXN-1)
 
 `tauri-plugin-sql` opens the database with sqlx's `Pool::connect`, i.e. `PoolOptions::default()` and
@@ -974,7 +982,7 @@ one" - the Rust plugin holds it for the life of the process - so the four cold-s
 (immediately, then 250/750/2000 ms) must be deduplicated. The guard was a module variable, which a
 WebView reload wipes, so a reload replayed a launch url fifteen minutes old and yanked the user into
 whatever it pointed at. `$lib/mobile/deepLinkClaims.ts` moved it to `sessionStorage`, whose lifetime
-is exactly the WebView's: **"module variable" is a LIFETIME, not a detail, and it must be chosen
+is the WebView's (on Android a recreated activity makes a NEW WebView inside the SAME process, so there the process-scoped claim below decides): **"module variable" is a LIFETIME, not a detail, and it must be chosen
 against the event the state has to survive.**
 
 **Verified on hardware 2026-08-11**, with the reproduction kept because it is what makes the pass
@@ -1447,7 +1455,7 @@ destination column is what the app opens, the coverage column is what a test or 
 | Mention, reply, comment on my post/comment | FCM + APNs | `postId` | `/posts/<id>` with comments open | `push-target.spec`, `deepLinkRoutes.test` | routes; **no comment anchor** (a long thread is not scrolled to the comment) |
 | Reaction to a post | FCM + APNs | `postId` | `/posts/<id>` | same | routes |
 | `association_post`, `followed_post`, `association_repost` | FCM + APNs | `postId` | `/posts/<id>` | same | routes |
-| `repost_proposed`, `coorganise_proposed` | FCM + APNs | none (`postId` is the RECEIVING association) | **was the feed `/posts`**; now `proposals/<associationId>` -> slug lookup -> `/associations/<slug>/edit/republications` | `push-target.spec`, `deepLinkRoutes.test` | **fixed on the branch**, never run on a phone |
+| `repost_proposed`, `coorganise_proposed` | FCM + APNs | none (`postId` is the RECEIVING association) | **was the feed `/posts`**; now `proposals/<associationId>` -> slug lookup -> `/associations/<slug>/edit/collaborations` | `push-target.spec`, `deepLinkRoutes.test` | **fixed on the branch**, never run on a phone |
 | `form_opening_soon`, `form_open` | FCM + APNs | `formId` | `/forms/<id>` | same | routes |
 | `form_paid_over_capacity` (organiser alert, 2026-10-22) | FCM + APNs | `target: 'form-responses'` + `formId` (wins over the plain `form/<id>`) -> `form-responses/<formId>` | `/forms?responses=<formId>`, that form's responses accordion opened | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test`, `page.responsesLink.svelte.test` | SWITCHED OFF until the floor covers #1911 ([forms](modules/forms.md#the-organiser-is-told-when-a-payment-lands-over-capacity-d3-built-2026-10-22-switched-off)); never run on a phone. A build older than this host's declaration drops the tap's link on Android (the app opens where it was) |
 | `booking_cancelled`, `booking_withdrawn`, `booking_added`, `booking_reminder` (WP-N, 2026-10-29) | FCM + APNs | `target: 'bookings'` (wins over `postId`, the booking) -> `bookings` | `/bookings` | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test` | SWITCHED OFF until the floor allows it ([bookings-chantier](../bookings-chantier.md#wp-n-as-built---the-bookings-notices-and-the-reminder-d53-2026-10-29)); never run on a phone. A build older than this host's declaration drops the tap's link on Android (the app opens where it was) |
@@ -1472,7 +1480,7 @@ PIN gate the iPhone opened the post after the PIN on a cold start (2026-10-05), 
 refresh then `abandon`; a form that is gone shows the forms page error state.
 
 **What the 2026-10-08 section navigation does to taps: nothing breaks.** The only association link a push can carry is the
-queue one, and `/associations/<slug>/edit/republications` is still a section key (`editSections.ts`, "old
+queue one, and `/associations/<slug>/edit/collaborations` is still a section key (`editSections.ts`, "old
 notifications link to it"); the legacy `?section=` form is redirected by `edit/[[section]]/+page.ts`. `/admin/agenda`
 exists. Nobody may reach a section they lack the right for: that is decided after the roster loads (`mayOpenEditSection`).
 
@@ -1514,6 +1522,41 @@ right answer for a given install, and **the app has to work it out at runtime**.
 
 `android.yml` must therefore keep attaching the APK to every GitHub release - it is the only
 update path sideload users have.
+
+
+#### A recreated activity replayed the consumed sign-in callback (2026-12-07)
+
+**Seen** on the Mi 9T, `1.9.0-alpha.7`: changing the system text size recreates `MainActivity`
+(`fontScale` and `density` are not in the manifest `configChanges`), and the new page showed "Echec de
+la connexion" (`auth_callback_exchange_failed`). Cause, measured over CDP: the deep-link plugin keeps
+`currentUrl` for the PROCESS, `hooks.client.ts` re-reads it (`getCurrent()`) at start, and the guard
+in `deepLinkClaims.ts` lived in `sessionStorage`, which is EMPTY in the new WebView - so the morning's
+callback URL was claimed again, `goto`'d, and its exchange failed on a spent state. Not the cause: the
+activity intent (`MAIN`), WebView state restore, history (the callback page already uses `replace`).
+
+**Fix, three parts, no timer.**
+
+- **The claim has the lifetime of what it guards.** `MainActivity` holds one `LaunchUrlClaim` in its
+  companion (process lifetime, pure Kotlin, JVM-tested) exposed as `window.canariDeepLink.claim(url)`;
+  `deepLinkClaims.ts` asks it after its WebView-local check. A bridge that throws is logged with
+  `console.error` and the local claim stands. The URL is never logged.
+- **A spent callback is typed, not guessed.** `handleOidcCallback` throws
+  `OidcSignInError('no-sign-in-pending')` when no state is saved (a different state stays the CSRF
+  error). The page, on that failure WITH a saved identity (`currentUserId()`), leaves to
+  `getOidcReturnTo` and draws nothing; with no identity it shows the new
+  `auth_oidc_no_sign_in_pending` sentence. Classified at the throw, never on message text.
+- **The bridge no longer asks a destroyed WebView.** The vendored wry (`patches/wry`) records
+  `RustWebView.destroy()` in `isDestroyed`, and `Ipc` drops, with a `Log.w`, a message arriving after
+  it, instead of calling `WebView.getUrl` (the `cr_AwContents` stack). Guard:
+  `.github/scripts/tests/wry-ipc-destroyed-webview.test.mjs`.
+
+**Why `fontScale|density` stay OUT of `configChanges`.** Declaring them would only hide the recreation
+for these two settings; any other recreation (locale, process death with
+restore) would replay the same way. And a declared change means the app must re-layout itself, which
+Compose-less WebView text scaling already does through the system. The defect was the replay, so the
+replay is fixed where it starts.
+
+**Reading owed:** [the reading](../backlog.d/reading-owed-a-recreated-activity-keeps-the-session-and-shows-no-failure.md).
 
 ### The install-source probe
 
@@ -3247,6 +3290,8 @@ The fix rests on a defect in `showConfirm` that had to be closed with it: a seco
 overwrite the pending record INCLUDING its resolver, so the first promise never settled and any
 `await` on it waited for the rest of the process. The replaced dialog now answers `false`.
 
+**Two "Plus tard" end it (owner, 2026-12-08).** The rationale used to show at EVERY start: a decline stored nothing and the ladder runs once per process. `services/promptDeclinePolicy.ts` now keeps a decline COUNT per account on the device (`ACCOUNT_KEY.promptDeclines`, erased with the account's local data); at 2 the card never auto-shows again, and "Activer" ends it at once, granted or denied. No clock, no re-ask. The way back is Settings > Notifications (`PushPermissionSetting`, shown only in the app while the OS has the permission off; after an OS refusal it opens the app's system settings, since iOS never re-prompts and Android stops after two denials). A rationale replaced by another dialog before it was seen (`'replaced'`) is not counted as a decline. The card is `ConfirmDialog` on `ModalOverlay`. **The gap under it was the plate's margin plus the home-indicator inset (decided 2026-12-08, the iOS and Material sheet pattern, reversible):** on a phone every default bottom sheet is now flush with the screen's bottom edge, full width, bottom corners square, and `max(1rem, safe-area-inset-bottom)` is INNER padding, so the content clears the indicator and no page shows beneath. The design reference is silent on sheet margins. From `sm` up the centred dialog is unchanged; `phoneFullScreen` is unchanged; panels that are not sheets (`BootGate`, the mail menus) opt out with `flushSheet={false}` (`ModalOverlay.phoneFullScreen.svelte.test.ts`).
+
 ### Push notification handling
 
 `CanariFirebaseMessagingService.kt` - the single FCM handler:
@@ -4001,7 +4046,7 @@ lands while the app is open anywhere notifies nobody, and the web and desktop ar
 Production, 2026-11-17: a reaction push left `sendPushToUser` for an Android account three seconds
 after that phone's app socket opened, and the socket closed 20 s later - the push was suppressed and
 nothing else could draw it. The rest of this paragraph's list is unchanged: in the background the
-reaction is posted on `canari_reactions_v2` (IMPORTANCE_DEFAULT: a sound and a shade entry, no
+reaction is posted on `canari_reactions_v3` (IMPORTANCE_DEFAULT: a sound and a shade entry, no
 heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
 notifications. Fixed for `1.7.1` by the frame trigger below ([below](#the-frame-trigger-of-a-reaction-2026-11-17)).
 
@@ -4457,6 +4502,25 @@ when the user opened the conversation.
   Every post of the line and every withdrawal goes through `WakeLineShade` under `HeldStore.LOCK`, so
   a failure never held cannot post between a replay reading the shade and cancelling it
   (`WakeLineShadeTest` races it on threads, and fails without the lock).
+- **The not-loaded notice is an ANNOUNCEMENT of its queue row (2026-12-07, Mi 9T, `1.9.0-alpha.7`).**
+  A wake the network refused knew nothing but `queuedMessageId`, drew the notice (id 9995) WITH sound,
+  then the app opened and its socket delivered the same message with sound again: one message
+  alerted twice. The identity both paths know is the queue row id (the page's `frameId` is the same
+  string). `showWakeUnavailableNotification` writes it to a durable set (`canari_alerted_messages`,
+  key `wakes`, cap 128) only when it alerted (a silent notice announced nothing). The page hands the
+  row id with each announced message (`<at>:<serverAt>:<sender>:<queuedId>`), and
+  `AlertedMessage.coveredByNotice` marks the ones a notice announced: a banner whose messages are all
+  covered posts the real line SILENTLY (still posted, the text must replace the notice), a catch-up
+  still alerts for the earlier messages no notice covered, and the rows are forgotten once posted.
+  No timer, nothing lost on a process kill. `AlertedMessageTest` fails without it.
+- **The app's read settles the held wake of the same row.** After the notify,
+  `HeldFrameWorker.settleWakesRead` settles every held wake whose `frameKey` is among the announced
+  row ids, so `handBack` and `takenOverByApp` no longer keep a frame the app has read. Rows the page
+  reads without drawing a banner are still settled by the replay's `gone` answer, as before.
+  **Not closed:** a held wake's own replay that draws the real message may still alert (the notice's
+  set is not read there). **iOS** has the same hole (the NSE's refused fetch alerts, the page's
+  claim is keyed conv:sender:at, which the wake does not know) and it is not a symmetric edit: left
+  unchanged, the page already sends the field and the Swift ledger ignores it.
 - **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame read without
   its ACK landing is refused for good (`CONSUMED`). A server still unreachable on the validated
   network the job waited for (WorkManager's `CONNECTED` requires a validated network) is NOT retried
@@ -4489,6 +4553,9 @@ background `fetchCommitsFromBackend` failure line now end with
 (`ConnectivityManager.getRestrictBackgroundStatus`) and the active network's `INTERNET` and
 `VALIDATED` capabilities. A validated network with no restriction leaves the resolver; `ENABLED` or no
 validated network is the OS withholding the network from a background app. Nothing else changed.
+**Settled 2026-12-07 on the Mi 9T** ([reading](../device-verification.md#the-mi-9t-readings-of-2026-12-07-190-alpha7-battery-saver-and-data-saver-hold-a-wake-and-the-next-chance-delivers-it)):
+it is the OS. Under Battery Saver the app's uid reads `effective=BATTERY_SAVER|APP_BACKGROUND` even on a
+validated Wi-Fi, so the `CONNECTED` job waits; the next push's FCM allowlist window runs it.
 
 Tests (JVM): `HeldFramesTest` (the wake cases: held as it arrived under one job with its account,
 redelivery merged, the replay's next step by cause, the takeover while a fetch runs, the wake and
@@ -4503,8 +4570,8 @@ one draw; release never undoes a recorded draw; cap), `WakeLineShadeTest` (an un
 withdrawal on real threads), `WakeAnswerTest` (every failure's cause), `NetworkDiagnosticsTest`
 (`restricted`, `recovery`); the service's shape (`pushWakeReplay.test.ts`: no dispatcher in a replay,
 the pass and the fetch off the lane, the draw recorded at the post, the recovery watch on the pass
-thread and the unmetered job, the start-up hand-back off the main thread). Owed on the Mi 9T:
-[the reading](../backlog.d/reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md).
+thread and the unmetered job, the start-up hand-back off the main thread). Read on the Mi 9T, every item PASS
+(2026-12-03 and [2026-12-07](../device-verification.md#the-mi-9t-readings-of-2026-12-07-190-alpha7-battery-saver-and-data-saver-hold-a-wake-and-the-next-chance-delivers-it)).
 
 #### One lane for everything that touches `mls.bin`
 
@@ -6561,3 +6628,45 @@ a statement was for). Two sources, two fixes, both leaving a SLOW statement (pas
   logger's fallback sink before the plugin attaches (`process_logger::QUIET_STATEMENT_TARGET`).
 
 The reading that proved the cause is in [device-verification](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions); the count of `sqlx::query` lines in a cold start's logcat on the next alpha is the check (expected 0).
+
+## An unresolvable host is not a held lock, and a 429 is not retried (1.9.1)
+
+The background Welcome answer (`processWelcomeRequestBackground`) asks the server for the Redis add-lock. `acquireAddLock` used to return `null` for a held lock, an HTTP refusal and a phone that could not resolve the name alike, and the caller logged all three `Redis lock not acquired` and retried three times. It now returns an `AddLockAnswer` (`push/AddLockAnswer.kt`, JVM-tested by `AddLockAnswerTest`), classified where it is thrown: `Acquired`, `Held` (201, not acquired), `Answered(code)`, `Unreachable` (an `IOException`, via `ServerFetch.ofThrowable`), `Unreadable`. Only `Held` is retried; the others abort at once (a timeout or reset is transient, but one attempt is kept on purpose: the foreground path takes over the Welcome, so a clock-driven retry would only add load) with the typed answer in the log. A non-201 body is never read, so the `IOException` of an error stream is not mistaken for a network failure.
+
+The `FCM token registration failed HTTP 429` x3 of the 1.6.8 logs was already closed on the TS side: a 4xx (429 included) is a `refused` answer in `FINAL_FAILURES`, sent once and never laddered (`PushNotificationService.refusal.test.ts`, now with a 429 case). `refreshTokenOnBackend` (native) sends once and does not retry.
+
+## The seven lines of the 1.9.2 log (owner's Mi 9T, 2026-12-09)
+
+Each line was either explained and made one honest line, or fixed where it starts. None was muted.
+
+- **`[MAIL-HTTP] POST /service/soap failed HttpProtocolError: HTTP ended: inside a line`** (51 W,
+  about 70 ms after `[MAIL-WATCH] stop`). The watch closes its own channel; the read in flight then
+  ends. `ResponseReader.endedError` (`mail/http1.ts`) types that end `closed_by_us` AT the throw,
+  from the stream's own `end.kind`, never from a message; `exchange` logs it at debug. `classifyMailFailure` maps it to the `cancelled` kind (never `transport`): the watch loop ends its run, `checkOnce` logs it at info, the outbox treats it as a wait, and no screen offers a retry.
+- **`[GROUP_LABEL] ... undated stored name`** repeated at every cold start. The row is erased once
+  (`eraseStaleStoredName`, `chat/conversations.ts`), from a microtask because the reader runs inside
+  a `$derived` where Svelte 5 forbids a write.
+- **`[DELETE] groupDeleted notice ... NOT delivered`**. A 410 is an answer ("already done"): one quiet
+  line, no warning; any other failure is one warning, once.
+- **`[ConversationMediaPanel.download] media not shown`** x8 for one id. One load rejects every
+  waiter with the SAME error object, so `logMediaFailure` reports an error object once.
+- **`[nativeGround] no opaque ground at the bottom edge`** (7 W at a cold start). A hit test that
+  returns nothing is no evidence about the ground. Hidden document: debug and one re-read on
+  `visibilitychange`. Visible with an empty body: a `requestAnimationFrame` re-read until the layout
+  mounts a child. Visible with a mounted layout that still hits nothing: a warning, no polling. That a
+  notification-launched start is the hidden case is UNMEASURED (inferred from the cold-start log, not
+  read from `visibilityState`). A hit element with nothing
+  opaque under it still warns.
+- **`[download] the provider took N bytes but records 0`** (E). The Downloads provider records the
+  size from a close listener on its own thread, so asked right after the close the column can still
+  be the 0 it was created with. `write_staged_document` now also answers `onDisk` (a read
+  descriptor's own size). Whole file and lagging record: one warning; short file: the error.
+  What stays unmeasured: whether the column always catches up. The save dialog is the owner's hand.
+- **`[TAURI] Couldn't find callback id`** (20, a different id each time, one page, no reload,
+  after entering /mail). NOT established from source: the mail socket's channel and the invoke
+  response callbacks both unregister themselves in the runtime (`Channel` on its end marker,
+  `invoke` on its first answer), and the warning cannot be reproduced on the bench account
+  (no mailbox). `tauriCallbackAudit.ts` stamps each registration in the runtime's exposed registry (the Error is kept unread: its stack is formatted only when the runtime warns),
+  and when the runtime warns it adds ONE info line (the runtime's own warning is the accusation) naming the id's age and the frames that registered
+  it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
+  command answered twice. The next log decides the owner; muting the line would hide it.

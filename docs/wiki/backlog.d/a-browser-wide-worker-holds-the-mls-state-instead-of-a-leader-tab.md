@@ -1,6 +1,8 @@
 ## P2 - A browser-wide worker holds the MLS state, instead of a leader tab
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
@@ -14,11 +16,11 @@ one worker per account, the owner locks kept origin-wide) and the gate of slice 
 the welcome recovered on events, the build name proved in the worker chunk) are built; the rest of
 slice 3 is five pull requests (approved plan, 2026-12-06): 1 the host interface with an in-page
 host and no behaviour change (built), 2 the worker hosts the real `WebMlsService` with the three
-page workers inline, 3 the socket and the persister move in, 4 the boot is wired (with the gate
+page workers inline (built, 2026-12-09, behind the switch; the service cannot yet RUN in a real worker, PR 3 and 4 own the rest), 3 the socket and the persister move in, 4 the boot is wired (with the gate
 review's three items), 5 the switch on for dev with the leader-tab deletion; then slices 4 and 5
 ([the slices](../frontend/mls-shared-worker.md#the-slices)). **PR 2 owes the port-side answer of
 [hand-off-hold-failure-stops-the-ratchet](hand-off-hold-failure-stops-the-ratchet.md)**: a hold the
-port rejects is a hold not taken, and the page stops its ratchet on it.
+port rejects is a hold not taken, and the page stops its ratchet on it (answered in PR 2, at the port host and again in the worker, tested).
 
 **What the spike settled** (Chrome 158, Firefox 161 and a WebKit build, measured with
 `tools/shared-worker-probe/`; sources for the rest are on the page):
@@ -168,3 +170,30 @@ state, and the promotion reload disappears with the promotion.
   - a gesture from either tab runs once.
 - The deploy window keeps one writer, read on dev with the web rig.
 - The tab model is gone from every engine that has `SharedWorker`.
+
+### Gates before `SHARED_WORKER_MLS_COMPILED` goes on (deep review of #4678, 2026-12-10)
+
+The switch stays off until EACH item below is closed by the named test; the boot wiring (PR 4) may not
+land without them. Two writers on one group storage is an epoch fork, so items 1 and 2 are P1 at flip time.
+
+1. `mlsHostCore.ts` `retire()` releases both locks while a member (an `addMember`, a commit) may still be
+   running, and nothing drains or destroys the hosted service - the new worker loads the stored state
+   while the old one persists: two writers. Test: "retire during an addMember waits for it, then destroys
+   the service".
+2. `runMlsCall` checks `owner` before the `await` of the service build and runs the member after it
+   without checking again: a `retire()` in that window runs the member with no lock. Count the call as in
+   flight from the phase check (or re-check before `fn.apply`). Test: "a call parked on the build is
+   refused after retire".
+3. `runMlsCall` has no catch-all and `runCall` is fired with `void`: a rejecting `service.run` leaves the
+   call unanswered. Test: "a service.run that rejects answers failed".
+4. `mlsHostConnection.ts` sets `pending` before `postMessage`; a `DataCloneError` leaves a never-sent
+   call logged as "may have run" at worker death. Test: "an unclonable argument is not pending".
+5. `MlsHostCallError.errorName` is a string: re-raise typed classes from an allowlist at the port, in one
+   place, so no caller branches on a name. Test: one per allowlisted class (`instanceof` holds).
+6. Worker stand-ins (`worker.plugins`, `workerStandIns.js`) apply to worker BUILDS only; under `vite dev`
+   the worker loads the real `stores/auth` and `$app/navigation`. Test or dev check before PR 4.
+7. No test runs `WebMlsService` in a worker scope (`localStorage`, `document` still referenced). Test: the
+   service's first `mls` call in a real worker scope.
+8. The hold's worker half (`hold-failed`) is defensive on the web (the hold is mobile-Tauri only); the
+   page guard (`mlsHostPort.ts`) is the real answer - keep it that way in the doc.
+

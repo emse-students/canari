@@ -23,7 +23,10 @@
   } from '@lucide/svelte';
   import type { Component } from 'svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import Avatar from '$lib/components/shared/Avatar.svelte';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
+  import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
   import { m } from '$lib/paraglide/messages';
   import type { FolderRole, MailFolder } from '$lib/mail/mailTypes';
   import { isArchiveFolder } from '$lib/mail/mailStore.svelte';
@@ -132,6 +135,15 @@
   }
 
   const accountName = $derived(account.displayName ?? account.address);
+  /**
+   * THE BLOCK SHOWS THE PERSON, NOT THE MAILBOX KIND (owner, 2026-12-08: "Pas de photo ? ... tu peux
+   * juste mettre mon nom"): the signed-in member's profile photo through the same `Avatar` the app
+   * uses elsewhere (its initials are its own fallback), and the member's Canari name as the title.
+   * Without a signed-in id (a device copy before the session is known) the mailbox's own initials
+   * stand in, and the mailbox's display name or address is the title.
+   */
+  const memberId = $derived(globalSession.userId);
+  const title = $derived(memberId ? getUserDisplayNameSync(memberId, accountName) : accountName);
 </script>
 
 {#snippet folderRowView(row: Row)}
@@ -163,13 +175,17 @@
 
 <nav aria-label={m.mail_folders_label()} class="flex flex-col gap-2" data-mail-folders>
   <div class="flex items-center gap-3 px-2 py-2">
-    <AvatarPlaceholder
-      seed={account.address}
-      initials={getInitials(accountName)}
-      class="h-10 w-10 shrink-0 rounded-full text-base"
-    />
-    <div class="flex min-w-0 flex-col">
-      <span class="text-text-main truncate text-sm font-bold">{m.mail_account_title()}</span>
+    {#if memberId}
+      <Avatar userId={memberId} size="lg" fallbackLabel={accountName} />
+    {:else}
+      <AvatarPlaceholder
+        seed={account.address}
+        initials={getInitials(accountName)}
+        class="h-10 w-10 shrink-0 rounded-full text-base"
+      />
+    {/if}
+    <div class="flex min-w-0 flex-col" data-mail-account>
+      <span class="text-text-main truncate text-sm font-bold" data-mail-account-name>{title}</span>
       <span class="text-text-muted truncate text-xs">{account.address}</span>
     </div>
   </div>

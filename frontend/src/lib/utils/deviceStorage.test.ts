@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { getDeviceStorageUsage, clearMediaCache, formatStorageBytes } from './deviceStorage';
+import { getDeviceStorageUsage, clearMediaCache } from './deviceStorage';
 import { CIPHER_CACHE_NAME, LEDGER_CACHE_NAME } from './mediaCacheLedger';
 import { CACHE_NAME as ASSOCIATION_LOGO_CACHE_NAME } from './associationLogoCache';
 
@@ -154,18 +154,6 @@ describe('deviceStorage', () => {
       expect(deleteSpy).toHaveBeenCalledWith(ASSOCIATION_LOGO_CACHE_NAME);
       expect(deleteSpy).toHaveBeenCalledWith(LEDGER_CACHE_NAME);
       expect(deleteSpy).toHaveBeenCalledTimes(3);
-    });
-  });
-
-  describe('formatStorageBytes', () => {
-    it.each([
-      [0, '0 o'],
-      [512, '512 o'],
-      [1536, '1.5 Ko'],
-      [5 * 1024 * 1024, '5.0 Mo'],
-      [2 * 1024 * 1024 * 1024, '2.0 Go'],
-    ])('formats %i bytes as %s', (bytes, expected) => {
-      expect(formatStorageBytes(bytes)).toBe(expected);
     });
   });
 });

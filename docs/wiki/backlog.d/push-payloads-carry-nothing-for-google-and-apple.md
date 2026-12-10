@@ -1,6 +1,12 @@
 ## P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
+
+_2026-12-07: **G6 and step 2 are HANDED OVER** (owner, "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md)) to [their own entry](p1-content-free-push-the-production-week-and-the-internal-pushes.md), `1.9.1`: `1.9.0` ships on 2026-12-09 without them. The 1.9.0 push work finishes with production still on `full` if the readings before `wake` are not through; G6 starts only once the switch is on `wake`._
 
 _2026-12-06: **production is on `full`, NOT `wake`, and has been since before 2026-12-05 23:00 UTC.**
 Production `/api/version` answers `push.mode: full`, and every `[PUSH_SEND]` in the chat-delivery
@@ -37,9 +43,8 @@ _2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
 Production is on `full`. The G1-G6 table below predates the revert: where it says production is on
 `wake`, read this list instead. In order, each step owed before the next:
 
-1. **Items 4 and 5 of [the wake-replay reading](reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md)
-   read for real** on the Mi 9T: item 4 with Battery Saver ON, the phone UNPLUGGED (the diagnostics
-   `net(...)` fragment), and item 5 with Data Saver ON for Canari.
+1. ~~Items 4 and 5 of the wake-replay reading~~ **PASS 2026-12-07** on `1.9.0-alpha.7`
+   ([reading](../device-verification.md#the-mi-9t-readings-of-2026-12-07-190-alpha7-battery-saver-and-data-saver-hold-a-wake-and-the-next-chance-delivers-it)).
 2. (The check on the owner's own phone is considered passed, owner 2026-12-07; the `[PUSH_WAKE] fetch` failure counts of `push_delivery_daily` over the window are still read by the lead, the query of G2.)
 3. **Then the 7-day measure: `unfetched_pct` of `message/visible` under 1 %** over 7 consecutive
    days (G6). It RESTARTS FROM ZERO: the days under `wake` before the revert count for nothing.

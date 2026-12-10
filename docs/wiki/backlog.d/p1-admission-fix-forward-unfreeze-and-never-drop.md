@@ -1,6 +1,10 @@
 ## P1 - the admission fix-forward, slices 4 and 5: the refusal belongs to the commit gate - read it disarmed, then re-arm it there behind its gate
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
+
+_2026-12-07: slice 4's production reading (c) and its dev reading are HANDED OVER (owner, "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md)) to [the production readings entry](p1-admission-fix-forward-the-production-readings.md), `1.9.1`, and slice 4's DEV reading (ADM-11/12 and the `gate-%` query) to [its own `1.9.0` entry](p1-reading-owed-the-admission-gate-on-dev.md); only the re-arm (slice 5, about a week of build) stays here, at `1.9.1`, and waits on those readings._
 
 _2026-12-05: moved to 1.9.0 when 1.9.0 was cut to a weekly size (every P1 stays in 1.9.0; owner, 2026-12-05)._
 

@@ -18,7 +18,11 @@ import {
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { ChatMessage, Conversation, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { IMlsService } from '$lib/mlsService';
-import { keepOutsideOwnWindows, readOwnWithheldWindows } from './historyEntitlement';
+import {
+  isInsideExclusion,
+  keepOutsideOwnWindows,
+  readOwnWithheldWindows,
+} from './historyEntitlement';
 import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
 import type { MlsBatchProcessResult } from '$lib/mls-client/IMlsService';
 import type { MlsDecryptSession } from '$lib/mls-client/mlsDecryptSession';
@@ -1161,6 +1165,12 @@ export async function replayConversationHistory(params: {
      * are the two readings a reader needs, and only a number tells them apart.
      */
     let evictedFramesSkipped = 0;
+    /**
+     * Frames the server queued inside the device's own withheld windows, unreadable by construction
+     * (`past-epoch-application`): not a loss, so they raise no reconciliation.
+     * Counted for the same reason as the two above.
+     */
+    let preEntitlementFramesSkipped = 0;
     const myDeviceId = mlsService.getDeviceId();
     // The store of mutations that came before their message, reached through this replay's own
     // accessors: the conversation is filed under `contactName` in memory and under `id` at rest.
@@ -1982,6 +1992,25 @@ export async function replayConversationHistory(params: {
               continue;
             }
 
+            // QUEUED INSIDE ONE OF THIS DEVICE'S OWN WITHHELD WINDOWS (before it arrived, or while it
+            // was out): the ratchet working, not a loss. Decided on the server's own intervals, never
+            // on one instant over the whole prefix: a frame from a span the device WAS entitled to
+            // still falls through to the reconciliation below. The windows are read once per walk
+            // ({@link readOwnWindows}); unreadable ones (said by the read) decide nothing here.
+            if (kind === 'past-epoch-application') {
+              const queuedAt = parseServerTimestampMs(msg.timestamp);
+              const windows = queuedAt === undefined ? null : await readOwnWindows();
+              if (
+                queuedAt !== undefined &&
+                windows !== null &&
+                isInsideExclusion(queuedAt, windows)
+              ) {
+                markSeen(rowKey);
+                preEntitlementFramesSkipped++;
+                continue;
+              }
+            }
+
             // Nothing here has read these bytes, at either moment asked. That is real loss, and a
             // reconciliation is the only thing that can recover it. A false positive costs exactly
             // one comparison, which is what makes reconciling on suspicion safe.
@@ -2095,6 +2124,12 @@ export async function replayConversationHistory(params: {
       // only after the encrypted checkpoint holding their ratchet advance.
       if (!hasMore) break;
       fetchCursor = pageLastId!;
+    }
+
+    if (preEntitlementFramesSkipped > 0) {
+      log(
+        `[History] ${preEntitlementFramesSkipped} frame(s) of ${contactName} predate this device's entitlement - skipped, not a loss`
+      );
     }
 
     // Everything the walk holds is written - the rows, then the mutations onto them.

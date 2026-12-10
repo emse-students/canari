@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { intlLocale } from '$lib/utils/intlLocale';
   import { resolve } from '$app/paths';
   import ProfileSummaryLine from '$lib/components/profile/ProfileSummaryLine.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -11,6 +10,7 @@
     isAbsentUserError,
     type UserProfile,
     getSavedUserId,
+    isGlobalAdmin,
   } from '$lib/stores/user';
   import { forgetProfileCopy, readProfileCopy, rememberProfile } from '$lib/profile/profileCopies';
   import { localCopiesOpenFor } from '$lib/localCopies/localCopyStore.svelte';
@@ -44,28 +44,19 @@
   import ProfileOverflowMenu from '$lib/components/profile/ProfileOverflowMenu.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
-    GraduationCap,
-    CalendarDays,
     LoaderCircle,
     CircleAlert,
     MessageCircle,
     UserPlus,
     UserCheck,
     UserRoundCheck,
-    Users,
   } from '@lucide/svelte';
   import { slide, fade } from 'svelte/transition';
-  import ProfileBioMarkdown from '$lib/components/profile/ProfileBioMarkdown.svelte';
-  import ProfileAssociationsSection from '$lib/components/profile/ProfileAssociationsSection.svelte';
-  import ProfileRoleHistorySection from '$lib/components/profile/ProfileRoleHistorySection.svelte';
-  import ProfileParrainageSection from '$lib/components/profile/ProfileParrainageSection.svelte';
+  import ProfileView from '$lib/components/profile/ProfileView.svelte';
   import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
-  import ProfilePostsSection from '$lib/components/profile/ProfilePostsSection.svelte';
-  import { feedPostsOfferedTo } from '$lib/posts/feedAudience';
   import type { UserMembershipRow, UserRoleHistoryRow, SkyEntourage } from '$lib/profile/api';
   import { readProfileWithExtras } from '$lib/profile/profileExtras';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
-  import { Building2 } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
   let profile = $state<UserProfile | null>(null);
@@ -258,11 +249,6 @@
     };
   });
 
-  function formatYear(year: number | null): string {
-    if (!year) return m.profile_promo_unknown();
-    return m.profile_promo_value({ year });
-  }
-
   const displayFallbackName = $derived.by(() => {
     if (profile?.displayName) return profile.displayName;
     if (profile?.id) return getUserDisplayNameSync(profile.id, m.profile_public_default_name());
@@ -430,7 +416,7 @@
           <!-- ONE accent button: "Suivre" until the reader follows, then "Message". -->
           <Button
             variant={followStatus ? 'secondary' : 'primary'}
-            class="min-h-11 flex-1 sm:flex-none"
+            class="min-h-11 min-w-fit flex-1 sm:flex-none"
             onclick={handleFollowToggle}
             disabled={followLoading || fromCopy}
             data-follow-status={followStatus ?? 'none'}
@@ -446,7 +432,7 @@
           </Button>
           <Button
             variant={followStatus ? 'primary' : 'secondary'}
-            class="min-h-11 flex-1 sm:flex-none"
+            class="min-h-11 min-w-fit flex-1 sm:flex-none"
             onclick={handleSendMessage}
           >
             <MessageCircle size={16} class="shrink-0" />
@@ -459,6 +445,20 @@
           -->
           {#if followStatus === 'accepted'}
             <AccountBell kind="user" targetId={p.id} iconOnly />
+          {/if}
+          <!--
+            "Ouvrir dans l'admin" (owner decision 6, 2026-12-06): for a platform administrator ONLY,
+            decided by the reader's own flag here - the member endpoint carries no admin field.
+          -->
+          {#if isGlobalAdmin()}
+            <Button
+              variant="ghost"
+              class="min-h-11"
+              href={resolve('/admin/people/[id]', { id: encodeURIComponent(p.id) })}
+              data-testid="profile-open-in-admin"
+            >
+              {m.admin_person_open_in_admin_label()}
+            </Button>
           {/if}
           <ProfileOverflowMenu
             {blocked}
@@ -489,108 +489,7 @@
         <FollowAlsoSuggestions exclude={profile.id} />
       {/if}
 
-      <!-- Bio section -->
-      {#if profile.bio}
-        <div
-          class="border-cn-border animate-in fade-in slide-in-from-bottom-4 rounded-2xl border bg-(--cn-surface) p-6 shadow-sm delay-75 duration-500 md:p-8"
-          style="animation-fill-mode: backwards;"
-        >
-          <h2 class="text-text-main mb-4 text-lg font-bold">
-            {m.profile_public_about_heading()}
-          </h2>
-          <ProfileBioMarkdown source={profile.bio} />
-        </div>
-      {/if}
-
-      {#if memberships.length > 0 || extrasLoading}
-        <div class="border-cn-border rounded-2xl border bg-(--cn-surface) p-6 shadow-sm md:p-8">
-          <h2 class="text-text-main mb-5 flex items-center gap-2 text-lg font-bold">
-            <Building2 size={20} />
-            {m.assoc_list_heading()}
-          </h2>
-          <ProfileAssociationsSection {memberships} loading={extrasLoading} />
-        </div>
-      {/if}
-
-      {#if roleHistory.length > 0 || extrasLoading}
-        <div class="border-cn-border rounded-2xl border bg-(--cn-surface) p-6 shadow-sm md:p-8">
-          <h2 class="text-text-main mb-5 text-lg font-bold">
-            {m.profile_public_career_heading()}
-          </h2>
-          <ProfileRoleHistorySection entries={roleHistory} />
-        </div>
-      {/if}
-
-      {#if (parrainage?.parrains.length ?? 0) > 0 || (parrainage?.fillots.length ?? 0) > 0 || extrasLoading}
-        <div class="border-cn-border rounded-2xl border bg-(--cn-surface) p-6 shadow-sm md:p-8">
-          <h2 class="text-text-main mb-5 flex items-center gap-2 text-lg font-bold">
-            <Users size={20} />
-            {m.profile_public_sponsorship_heading()}
-          </h2>
-          <ProfileParrainageSection
-            parrains={parrainage?.parrains ?? []}
-            fillots={parrainage?.fillots ?? []}
-            loading={extrasLoading}
-          />
-        </div>
-      {/if}
-
-      <!-- Information section -->
-      <div
-        class="border-cn-border animate-in fade-in slide-in-from-bottom-4 rounded-2xl border bg-(--cn-surface) p-6 shadow-sm delay-150 duration-500 md:p-8"
-        style="animation-fill-mode: backwards;"
-      >
-        <h2 class="text-text-main mb-6 text-lg font-bold">{m.profile_public_info_heading()}</h2>
-
-        <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <div
-            class="bg-cn-surface flex items-center gap-3.5 rounded-2xl border border-black/5 p-4 shadow-sm dark:border-white/5"
-          >
-            <div class="text-text-muted rounded-xl bg-black/5 p-2.5 dark:bg-black/40">
-              <GraduationCap size={20} strokeWidth={2.5} />
-            </div>
-            <div class="min-w-0">
-              <p class="text-text-muted text-2xs mb-0.5 font-bold">
-                {m.profile_promo_label()}
-              </p>
-              <p class="text-text-main truncate text-sm font-bold">
-                {profile.cursus?.length
-                  ? profile.cursus.map((e) => formatYear(e.promo)).join(' · ')
-                  : formatYear(null)}
-              </p>
-            </div>
-          </div>
-
-          <div
-            class="bg-cn-surface flex items-center gap-3.5 rounded-2xl border border-black/5 p-4 shadow-sm dark:border-white/5"
-          >
-            <div class="text-text-muted rounded-xl bg-black/5 p-2.5 dark:bg-black/40">
-              <CalendarDays size={20} strokeWidth={2.5} />
-            </div>
-            <div class="min-w-0">
-              <p class="text-text-muted text-2xs mb-0.5 font-bold">
-                {m.profile_member_since_label()}
-              </p>
-              <p class="text-text-main text-sm font-bold capitalize">
-                {new Date(profile.createdAt).toLocaleDateString(intlLocale(), {
-                  year: 'numeric',
-                  month: 'long',
-                  day: 'numeric',
-                })}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!--
-        THEIR POSTS (owner, 2026-12-05): their personal, non-anonymous posts this reader may see,
-        newest first - never one written as an association, never an anonymous one. Not offered
-        to a reader the remembered verdict places outside the feed audience (the read's 403).
-      -->
-      {#if feedPostsOfferedTo(getSavedUserId())}
-        <ProfilePostsSection publisher={{ kind: 'person', id: p.id }} />
-      {/if}
+      <ProfileView profile={p} {memberships} {roleHistory} {parrainage} {extrasLoading} />
     {/if}
   </div>
 </PageContainer>

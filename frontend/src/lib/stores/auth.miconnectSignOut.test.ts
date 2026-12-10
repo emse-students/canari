@@ -45,6 +45,8 @@ const {
   startOidcLogin,
   schoolMailAddress,
   accountHasNoSchoolMail,
+  onSchoolMailWritten,
+  schoolMailActivationEmpty,
   adoptRestoredSession,
   startSchoolMailActivation,
   clearAuth,
@@ -170,6 +172,39 @@ describe('from sign-in to sign-out', () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
+  it('keeps which source THIS sign-in came through, replaced by every sign-in, accused when absent', async () => {
+    const KEY = 'canari_oidc_signin_via_alumni';
+    const base = { access_token: 'h.e30.s', id_token: idToken(), user: { id: 'user-1' } };
+    await signIn({ ...base, signin_via_alumni: true });
+    expect(localStorage.getItem(KEY)).toBe('yes');
+    await signIn({ ...base, signin_via_alumni: false });
+    expect(localStorage.getItem(KEY)).toBe('no');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await signIn(base);
+    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no signin_via_alumni'));
+    warn.mockRestore();
+  });
+
+  it('forgets the source at sign-out and on a non-MiConnect adoption, so none outlives its sign-in', async () => {
+    const KEY = 'canari_oidc_signin_via_alumni';
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      user: { id: 'user-1' },
+      signin_via_alumni: true,
+    });
+    expect(localStorage.getItem(KEY)).toBe('yes');
+    await leaveSignedOut();
+    expect(localStorage.getItem(KEY)).toBeNull();
+
+    // A restored session is not a MiConnect sign-in: the previous source must not survive it.
+    localStorage.setItem(KEY, 'yes');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await adoptRestoredSession({ access_token: 'h.e30.s', user: { id: 'user-1' } } as never);
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
   it('keeps the school address a sign-in carried for the mail sign-in, and drops it at sign-out', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     await signIn({
@@ -250,7 +285,7 @@ describe('from sign-in to sign-out', () => {
     log.mockRestore();
   });
 
-  it('a restored session carries no MiConnect answer, so it removes "never a school address" too', async () => {
+  it('a restored session KEEPS the school address and "never one" the device holds: it never erases them', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     await signIn({
       access_token: 'h.e30.s',
@@ -260,9 +295,57 @@ describe('from sign-in to sign-out', () => {
     });
     expect(await accountHasNoSchoolMail()).toBe(true);
     await adoptRestoredSession({ access_token: 'h.e30.s', user: { id: 'user-1' } } as never);
-    expect(await accountHasNoSchoolMail()).toBe(false);
-    expect(await schoolMailAddress()).toBeNull();
+    expect(await accountHasNoSchoolMail()).toBe(true);
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      school_mail: 'jane.doe@etu.emse.fr',
+      user: { id: 'user-1' },
+    });
+    await adoptRestoredSession({ access_token: 'h.e30.s', user: { id: 'user-1' } } as never);
+    expect(await schoolMailAddress()).toBe('jane.doe@etu.emse.fr');
     log.mockRestore();
+  });
+
+  it('tells the school-mail readers when a MiConnect sign-in wrote the address, and not on a restore', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const heard = vi.fn();
+    const stop = onSchoolMailWritten(heard);
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      school_mail: 'jane.doe@etu.emse.fr',
+      user: { id: 'user-1' },
+    });
+    expect(heard).toHaveBeenCalledTimes(1);
+    await adoptRestoredSession({ access_token: 'h.e30.s', user: { id: 'user-1' } } as never);
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+    await signIn({ access_token: 'h.e30.s', id_token: idToken(), user: { id: 'user-1' } });
+    expect(heard).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+  });
+
+  it('an "Activer" that comes back with no address is flagged for the card, and warned; an address clears it', async () => {
+    invokeMock.mockResolvedValue({ outcome: 'completed' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await startSchoolMailActivation('/posts');
+    await signIn({ access_token: 'h.e30.s', id_token: idToken(), user: { id: 'user-1' } });
+    expect(await schoolMailActivationEmpty()).toBe(true);
+    expect(await schoolMailAddress()).toBeNull();
+    // A plain sign-in (no "Activer" pending) leaves the flag as it was.
+    await startSchoolMailActivation('/posts');
+    expect(await schoolMailActivationEmpty()).toBe(false);
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      school_mail: 'jane.doe@etu.emse.fr',
+      user: { id: 'user-1' },
+    });
+    expect(await schoolMailActivationEmpty()).toBe(false);
+    log.mockRestore();
+    warn.mockRestore();
   });
 
   it('asks MiConnect for the school_mail scope', async () => {
@@ -473,14 +556,21 @@ describe('a sign-in refused while the account is being erased', () => {
 describe('which sign-outs end MiConnect', () => {
   const src = (p: string) => readFileSync(resolvePath(__dirname, '..', '..', p), 'utf8');
 
-  it.each(['lib/components/navigation/Navbar.svelte', 'routes/dashboard/+page.svelte'])(
-    '%s - a sign-out somebody chose - goes through signOutByChoice',
-    (file) => {
-      const text = src(file);
-      expect(text).toContain('signOutByChoice()');
-      expect(text).not.toContain('leaveSignedOut');
-    }
-  );
+  it('the one guarded sign-out every chosen control uses goes through signOutByChoice', () => {
+    const text = src('lib/stores/guardedSignOut.svelte.ts');
+    expect(text).toContain('signOutByChoice()');
+    expect(text).not.toContain('leaveSignedOut');
+  });
+
+  it.each([
+    'lib/components/navigation/Navbar.svelte',
+    'routes/dashboard/+page.svelte',
+    'routes/settings/+page.svelte',
+  ])('%s - a sign-out somebody chose - goes through the guarded sign-out', (file) => {
+    const text = src(file);
+    expect(text).toContain('createGuardedSignOut(');
+    expect(text).not.toContain('leaveSignedOut');
+  });
 
   it.each([
     'lib/components/settings/SettingsDangerZone.svelte',

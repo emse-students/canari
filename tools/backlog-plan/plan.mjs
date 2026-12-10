@@ -14,7 +14,7 @@
  * allowed set is written. Every tier is a real version number (owner, 2026-11-13: no `later`, no
  * `x`): an entry nobody will do is deleted with its evidence, not parked in a tier with no number.
  *
- * READINGS ARE A CHECKLIST OF THE EARLIEST TIER. An entry whose title opens with `Reading owed - `
+ * READINGS ARE A CHECKLIST OF THE EARLIEST TIER. An entry whose title opens with `Reading owed - ` (after an optional `P1 - `, `P2 - ` or `P3 - `, which keeps its place in the order)
  * is owed a measurement and nothing else (on a phone, on dev or on production). The owner,
  * 2026-11-13: *"au plus tot, marre de trainer ca"* - so a reading may only target the EARLIEST tier,
  * and the page lists them under one `### Readings owed` heading, an anchor that therefore never
@@ -50,10 +50,13 @@ import { fileURLToPath } from 'node:url';
  * new one is INSERTED where its version falls (1.8.1 between 1.8.0 and 1.9.0), its opening logged in
  * roadmap.md.
  */
-export const TIERS = ['1.9.0', '1.9.1', '1.9.2', '1.10.0'];
+export const TIERS = ['1.10.1', '1.10.2'];
 
 /** The title prefix that makes an entry a reading - owed a measurement and nothing else. */
 export const READING_PREFIX = 'Reading owed - ';
+
+/** A reading title, with or without its severity: `Reading owed - X` or `P2 - Reading owed - X`. */
+export const READING_TITLE = /^(?:P[123] - )?Reading owed - /;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [
@@ -87,7 +90,7 @@ export function collect(root = ROOT) {
       problems.push(`${file}: 'target: ${target}' is not a planned version (${TIERS.join(', ')})`);
       target = null;
     }
-    const reading = title.startsWith(READING_PREFIX);
+    const reading = READING_TITLE.test(title);
     if (reading && target && target !== TIERS[0]) {
       problems.push(`${file}: a reading targets the earliest version, ${TIERS[0]}, not ${target}`);
     }
@@ -147,7 +150,7 @@ export function render(entries, stamp = '') {
     const readings = mine.filter((e) => e.reading).sort(byAge);
     if (readings.length) {
       out.push('### Readings owed', '');
-      for (const e of readings) out.push(`- [ ] [${label(e.title.slice(READING_PREFIX.length))}](backlog.d/${e.file})`);
+      for (const e of readings) out.push(`- [ ] [${label(e.title.replace(READING_TITLE, ''))}](backlog.d/${e.file})`);
       out.push('');
     }
   }

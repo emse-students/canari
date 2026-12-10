@@ -13,6 +13,7 @@
  * take: either the listener hears the event, or the event came first and the take finds the file.
  * See `docs/wiki/frontend/mobile.md` ("One notification delegate").
  */
+import { invoke } from '@tauri-apps/api/core';
 import { MOBILE_APP_PROTOCOL } from '$lib/mobile/appSiteAssociation';
 import { routerReady } from '$lib/navigation/routerReady';
 import { noteOpenRoutedNowhere } from '$lib/utils/chat/resumeOpening.svelte';
@@ -56,7 +57,6 @@ export function parseNativeNotificationTap(raw: string): string | null {
 export type TakeNotificationTap = () => Promise<string | null>;
 
 async function invokeTake(): Promise<string | null> {
-  const { invoke } = await import('@tauri-apps/api/core');
   return invoke<string | null>(TAKE_NOTIFICATION_TAP_COMMAND);
 }
 

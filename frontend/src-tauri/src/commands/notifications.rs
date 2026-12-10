@@ -54,7 +54,7 @@
 /// "not said" the push's absent `isGroup` is, so the builder falls back to the name rule.
 /// `reaction` says the frame is a REACTION to one of this account's messages (2026-11-17), not a
 /// message: `body` is then the emoji and `sender_*` the actor, and Kotlin posts the push's own
-/// reaction composition on `canari_reactions_v2` under `reaction:<groupId>` - the WebView raises it
+/// reaction composition on `canari_reactions_v3` under `reaction:<groupId>` - the WebView raises it
 /// only while the app is in front with that conversation off screen, where the push is dropped.
 /// `announced` is EVERY message the banner stands for (empty for a reaction): a catch-up flush draws
 /// the last of N, and the Kotlin builder asks its announced set for all N and records them all -
@@ -185,13 +185,25 @@ pub(crate) fn notify_native_message(
 
 /// The wire form of a banner's messages for the Kotlin builder, `<at>:<serverAt>:<sender>` joined
 /// by `;`
-/// (`AlertedMessage.parseAnnounced` reads it). One string rather than a Java list: the JNI door is a
-/// static call with flat arguments, and a sender id is a UUID, which holds neither separator.
+/// (`AlertedMessage.parseAnnounced` reads it), with `:<frameId>` after the sender (read from the last colon). One string rather
+/// than a Java list: the JNI door is a static call with flat arguments, and a sender id and a queue
+/// row id are UUIDs, which hold neither separator.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn encode_announced(messages: &[AnnouncedMessageArg]) -> String {
     messages
         .iter()
-        .map(|m| format!("{}:{}:{}", m.at, m.server_at, m.sender_id))
+        .map(|m| {
+            // FAIL CLOSED: the builder reads the queue row id as everything after the LAST colon, and
+            // `;` splits messages. A row id holding either is dropped (the message is then simply
+            // not recognised as announced by a wake notice, and alerts as before), and said.
+            let frame_id = if m.frame_id.contains(':') || m.frame_id.contains(';') {
+                log::warn!("encode_announced: a queue row id holds a wire separator, sent blank");
+                ""
+            } else {
+                m.frame_id.as_str()
+            };
+            format!("{}:{}:{}:{}", m.at, m.server_at, m.sender_id, frame_id)
+        })
         .collect::<Vec<_>>()
         .join(";")
 }
@@ -714,6 +726,11 @@ pub(crate) struct AnnouncedMessageArg {
     /// matches it against the line of a push it could not read, recorded by this instant alone.
     #[serde(default)]
     server_at: i64,
+    /// The queue row the message was decrypted from (empty when none): what a wake push's
+    /// "could not be loaded" notice recorded, so the Android builder can tell a message that notice
+    /// already announced. Not part of the iOS key.
+    #[serde(default)]
+    frame_id: String,
 }
 
 /// iOS: the page asks, BEFORE it raises the one banner covering `messages` of `conversation_id`,
@@ -1002,15 +1019,29 @@ mod announced_wire_tests {
                 sender_id: "u-1".into(),
                 at: 1_000,
                 server_at: 1_100,
+                frame_id: "q-1".into(),
             },
             AnnouncedMessageArg {
                 sender_id: "u-2".into(),
                 at: 2_000,
                 server_at: 0,
+                frame_id: String::new(),
             },
         ];
-        assert_eq!(encode_announced(&messages), "1000:1100:u-1;2000:0:u-2");
+        assert_eq!(encode_announced(&messages), "1000:1100:u-1:q-1;2000:0:u-2:");
         assert_eq!(encode_announced(&[]), "");
+    }
+
+    /// A row id holding a separator is sent blank, never half-read by the builder.
+    #[test]
+    fn a_frame_id_with_a_separator_is_sent_blank() {
+        let messages = vec![AnnouncedMessageArg {
+            sender_id: "u-1".into(),
+            at: 1_000,
+            server_at: 1_100,
+            frame_id: "q:1;2".into(),
+        }];
+        assert_eq!(encode_announced(&messages), "1000:1100:u-1:");
     }
 }
 

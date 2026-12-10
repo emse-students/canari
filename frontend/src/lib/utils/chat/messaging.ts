@@ -17,7 +17,13 @@ import {
   mkReaction,
   mkSystem,
 } from '$lib/proto/codec';
-import { serializeEnvelope, mkTextEnvelope, parseEnvelope, previewForMedia } from '$lib/envelope';
+import {
+  serializeEnvelope,
+  mkTextEnvelope,
+  mkPollEnvelope,
+  parseEnvelope,
+  previewForMedia,
+} from '$lib/envelope';
 import {
   sendEncryptedChannelMessage,
   isChannelConversationId,
@@ -60,6 +66,10 @@ import {
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { forgetOwedSalonWrite, isSalonWriteOwed, oweSalonWrite } from './salonOwed';
+import { forgetOwedWrite, oweWrite } from './owedWrites';
+import { OWED_SALON_POLL, type SalonPollPayload } from './salonPollOwed';
+import { pollDescriptor, pollPayload, type ChannelPollDraft } from './channelCrypto';
+import type { ChannelPollInput } from '$lib/services/ChannelService';
 import { livingSalonAttachmentIds } from './salonAttachmentSend';
 import {
   clearSalonLanes,
@@ -155,6 +165,12 @@ interface SalonSend {
    * take its caption but not its file.
    */
   attachment?: true;
+  /**
+   * A COMMUNITY POLL (`queueSalonPoll`): the label-free descriptor the server needs to tally it, sent
+   * beside the sealed definition. Never given back to the composer, like an attachment: a poll is a
+   * form, not a line of text.
+   */
+  poll?: ChannelPollInput;
 }
 const salonSends = new Map<string, SalonSend>();
 
@@ -263,6 +279,15 @@ function endServerHold(messageId: string): void {
   if (hold.step) clearTimeout(hold.step);
   if (hold.text) clearTextWait(messageId);
   serverHolds.delete(messageId);
+}
+
+/**
+ * Forgets what a salon send kept on the device: a text's unsent ledger entry and a poll's owed
+ * write (`salonPollOwed.ts`). One call at every place a send ends, so neither can outlive its answer.
+ */
+function clearSalonSendRecord(userId: string, messageId: string): void {
+  clearUnsentSalonText(userId, messageId);
+  forgetOwedWrite(userId, OWED_SALON_POLL, messageId);
 }
 
 /** Ledger entries this page life took back and is waiting to send again (`resumeUnsentSalonSends`). */
@@ -565,14 +590,14 @@ async function takeSalonTurn(
       send.channelId,
       send.payload,
       messageId,
-      undefined,
+      send.poll,
       send.mentionedUserIds,
       // This queue sends it again after a reload, under the same id: an adopting leader must not.
       { resentByQueue: true, ...(send.mentionsEveryone ? { mentionsEveryone: true } : {}) }
     );
     salonSends.delete(messageId);
     endServerHold(messageId);
-    clearUnsentSalonText(deps.userId, messageId);
+    clearSalonSendRecord(deps.userId, messageId);
     deps.patchSalonEcho(send.conversationKey, messageId, {
       kind: 'settled',
       serverId: row?.id ?? null,
@@ -689,7 +714,7 @@ async function takeSalonTurn(
       );
       salonSends.delete(messageId);
       endServerHold(messageId);
-      clearUnsentSalonText(deps.userId, messageId);
+      clearSalonSendRecord(deps.userId, messageId);
       deps.patchSalonEcho(send.conversationKey, messageId, { kind: 'gone' });
       return leavesTurn('deleted after it landed');
     }
@@ -793,9 +818,9 @@ export async function retrySalonSend(
 export function takeBackSalonSend(messageId: string, userId: string): string | null {
   const send = salonSends.get(messageId);
   if (!send) return null;
-  if (send.attachment) {
+  if (send.attachment || send.poll) {
     send.deps.log(
-      `[SEND] take back ${messageId.slice(0, 8)}…: an attachment cannot go back to the composer - Retry or Discard`
+      `[SEND] take back ${messageId.slice(0, 8)}…: an attachment or a poll cannot go back to the composer - Retry or Discard`
     );
     return null;
   }
@@ -816,7 +841,7 @@ export function forgetDeliveredSalonSend(messageId: string, userId: string): voi
     salonSends.get(messageId)?.deps ?? { log: appendLog },
     'its frame proved it delivered'
   );
-  if (salonSends.delete(messageId)) clearUnsentSalonText(userId, messageId);
+  if (salonSends.delete(messageId)) clearSalonSendRecord(userId, messageId);
 }
 
 /**
@@ -847,7 +872,7 @@ export function discardSalonSend(messageId: string, userId: string): void {
   salonSends.delete(messageId);
   endServerHold(messageId);
   releaseSalonTurn(messageId, send?.deps ?? { log: appendLog }, 'given up by its author');
-  clearUnsentSalonText(userId, messageId);
+  clearSalonSendRecord(userId, messageId);
 }
 
 /** A salon message the unsent ledger can send again: one written with its `sentAt`. */
@@ -923,6 +948,79 @@ async function queueSalonSend(
   recordUnsentSalonText(deps.userId, entry);
   // From here the message is in the ledger: a throw is about a message that EXISTS, typed so no
   // caller sends it again.
+  try {
+    return { echoed: true, refusal: await deliverSalonSend(messageId, send) };
+  } catch (e) {
+    throw new MessageWrittenError(messageId, e);
+  }
+}
+
+/**
+ * Draws a community poll as a PENDING row, owes it to the durable base, and delivers it through the
+ * salon send machinery (2026-12-07, slow-link chantier): the gate, the lane, the offline hold owed
+ * to the reconnect, `unconfirmed`, Retry and Discard are a text's, so a poll created with the link
+ * down is not refused but shown and sent when the link returns.
+ *
+ * The poll's message id is minted ONCE here and is the idempotence key everywhere: the in-page retry
+ * and the durable entry a restart delivers (`owedWriteHandlers.ts`) both send it, and the server
+ * answers a repeat with the row it holds. The durable entry is written BEFORE the first attempt.
+ *
+ * @returns `echoed: false` when no row could be drawn (nothing recorded, nothing sent: the caller
+ *   still holds the draft), else the refusal sentence or `null`.
+ */
+export async function queueSalonPoll(
+  draft: ChannelPollDraft,
+  conversationKey: string,
+  deps: SendMessageDeps,
+  salonName?: string
+): Promise<{ echoed: false } | { echoed: true; refusal: string | null }> {
+  const messageId = crypto.randomUUID();
+  const sentAt = Date.now();
+  const channelId = conversationKey.replace(/^channel_/, '');
+  deps.log(`[SEND] salon poll ${messageId.slice(0, 8)}... queued in ${channelId.slice(0, 8)}...`);
+  const send: SalonSend = {
+    text: '',
+    conversationKey,
+    channelId,
+    payload: pollPayload(draft, messageId, sentAt),
+    mentionedUserIds: [],
+    mentionsEveryone: false,
+    deps,
+    poll: pollDescriptor(draft),
+  };
+  const endsAtMs = draft.endsAt ? new Date(draft.endsAt).getTime() : 0;
+  joinSalonLane(conversationKey, messageId);
+  try {
+    await deps.addMessageToChat(
+      deps.userId,
+      serializeEnvelope(
+        mkPollEnvelope(
+          draft.question,
+          draft.options,
+          draft.multipleChoice,
+          Number.isFinite(endsAtMs) && endsAtMs > 0 ? new Date(endsAtMs).toISOString() : null
+        )
+      ),
+      conversationKey,
+      {
+        messageId,
+        status: 'pending',
+        timestamp: new Date(sentAt),
+        skipDbSave: true,
+        salonEcho: true,
+      }
+    );
+  } catch (error: unknown) {
+    deps.log(
+      `[SEND] salon poll echo of ${messageId.slice(0, 8)}... could not be shown: ${String(error)}`
+    );
+    releaseSalonTurn(messageId, deps, 'its row could not be drawn');
+    return { echoed: false };
+  }
+  salonSends.set(messageId, send);
+  // Before the POST leaves: a kill from here on delivers it at the next start (same client id).
+  const payload: SalonPollPayload = { channelId, salonName, draft, sentAt };
+  oweWrite(deps.userId, { kind: OWED_SALON_POLL, target: messageId, payload, clientId: messageId });
   try {
     return { echoed: true, refusal: await deliverSalonSend(messageId, send) };
   } catch (e) {

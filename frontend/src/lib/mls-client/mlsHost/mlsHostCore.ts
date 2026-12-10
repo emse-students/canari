@@ -14,8 +14,11 @@ import {
   type MlsHostChange,
   type MlsHostOp,
   type MlsHostSnapshot,
+  type MlsHostMlsCall,
+  type MlsHostOutcome,
   type TabToHost,
 } from './mlsHostProtocol';
+import type { MlsHostServiceRunner } from './mlsHostService';
 
 /** What the host needs from its scope; injected so tests run two tabs over one lock model. */
 export interface MlsHostCoreDeps {
@@ -37,6 +40,11 @@ export interface MlsHostCoreDeps {
    * or `null` when it cannot be read - evidence about the network, never about the build.
    */
   readServedBuild: () => Promise<string | null>;
+  /**
+   * Runs the `mls` op on the worker's MLS service (`mlsHostService.ts`). Absent, an `mls` call is
+   * answered `no-service`: the slice 1 and 2 worker has no client. Only an OWNER forwards to it.
+   */
+  service?: MlsHostServiceRunner;
 }
 
 /**
@@ -414,7 +422,7 @@ export class MlsHostCore {
         this.post(port, { kind: 'snapshot', snapshot: this.currentSnapshot() });
         return;
       case 'call':
-        this.runCall(port, message.id, message.op, message.basedOn);
+        void this.runCall(port, message.id, message.op, message.args, message.basedOn);
         return;
       default:
         this.deps.log(
@@ -444,7 +452,28 @@ export class MlsHostCore {
   }
 
   /** Accepts, then answers. Every branch answers: a call is never left without a result. */
-  private runCall(port: HostPort, id: number, op: MlsHostOp, basedOn: number): void {
+  private async runCall(
+    port: HostPort,
+    id: number,
+    op: MlsHostOp,
+    args: unknown,
+    basedOn: number
+  ): Promise<void> {
+    if (!this.ports.has(port)) {
+      // A port refused at hello (other account or build, alive lock refused) is no tab of this worker.
+      this.deps.log(`[MLS-HOST] call ${id} ${op} refused: its port has no welcome`);
+      this.post(port, {
+        kind: 'result',
+        id,
+        version: this.snapshot.version,
+        outcome: {
+          ok: false,
+          refusal: 'not-attached',
+          detail: 'no welcome was given to this port',
+        },
+      });
+      return;
+    }
     this.post(port, { kind: 'accepted', id });
     const version = this.snapshot.version;
     if (VIEW_BOUND_OPS.has(op) && basedOn !== version) {
@@ -477,6 +506,10 @@ export class MlsHostCore {
       });
       return;
     }
+    if (op === 'mls') {
+      await this.runMlsCall(port, id, args);
+      return;
+    }
     this.deps.log(`[MLS-HOST] ERROR call ${id}: unknown op ${String(op)}`);
     this.post(port, {
       kind: 'result',
@@ -484,5 +517,43 @@ export class MlsHostCore {
       version,
       outcome: { ok: false, refusal: 'unknown-op', detail: String(op) },
     });
+  }
+
+  /**
+   * The `mls` op: one member of the host interface run on the worker's MLS service. Refused
+   * `not-owner` unless this worker holds both locks (so a waiting worker loads and runs nothing),
+   * and `no-service` where no service was wired. The result's version is the one NOW: the member may
+   * have moved the snapshot while it ran. A result the port cannot clone is answered `ran-unanswered` (the member RAN, so it is never retried blindly).
+   */
+  private async runMlsCall(port: HostPort, id: number, args: unknown): Promise<void> {
+    const answer = (outcome: MlsHostOutcome): void => {
+      const message = { kind: 'result' as const, id, version: this.snapshot.version, outcome };
+      try {
+        this.post(port, message);
+      } catch (error) {
+        // `postMessage` threw (the value does not structured-clone): the call is still answered.
+        this.deps.log(`[MLS-HOST] ERROR call ${id} result could not be posted: ${String(error)}`);
+        this.post(port, {
+          ...message,
+          outcome: {
+            ok: false,
+            refusal: 'ran-unanswered',
+            detail: 'the member ran; its result does not cross the port',
+            errorName: (error as Error)?.name,
+          },
+        });
+      }
+    };
+    const refuse = (refusal: 'not-owner' | 'no-service' | 'unknown-op', detail: string): void => {
+      this.deps.log(`[MLS-HOST] call ${id} mls refused ${refusal}: ${detail}`);
+      answer({ ok: false, refusal, detail });
+    };
+    if (this.snapshot.phase !== 'owner') return refuse('not-owner', `phase ${this.snapshot.phase}`);
+    if (!this.deps.service) return refuse('no-service', 'this worker has no MLS service');
+    const call = args as Partial<MlsHostMlsCall> | null;
+    if (typeof call?.member !== 'string' || !Array.isArray(call.args)) {
+      return refuse('unknown-op', 'malformed mls call');
+    }
+    answer(await this.deps.service.run({ member: call.member, args: call.args }));
   }
 }

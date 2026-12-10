@@ -1,7 +1,9 @@
+import { communityHasUnread } from '$lib/utils/unreadTotal';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import { slugify } from '$lib/utils/textFold';
+import { adoptServerOrder } from '$lib/utils/chat/communityOrder';
 import { conversationBeingRead } from '$lib/utils/chat/arrivalRuntime';
 import { noteSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import {
@@ -9,6 +11,7 @@ import {
   communityUnreadUpTo,
   noteUncountedSalonArrival,
   reconcileSalonUnreadFromServer,
+  withdrawSalonLastMessageProof,
 } from '$lib/utils/chat/salonUnread';
 import { flushSalonReadMarks } from '$lib/utils/chat/salonReadMarkQueue';
 import { ChannelApiError, ChannelService } from '$lib/services/ChannelService';
@@ -365,6 +368,18 @@ export function useChannelWorkspaces() {
    * snapshot - stale data being refreshed, which the sidebar says - or nothing at all.
    */
   let workspacesConfirmed = $state(false);
+  /**
+   * Counts the rail reorders made on THIS device. A listing asked before a reorder answers with the
+   * order from before it, so it may adopt the server's order only if no reorder happened since the
+   * question went out: a counter, never a clock.
+   */
+  let railOrderEpoch = 0;
+  /**
+   * Rail reorders whose PATCH has not settled. While one is pending the server still holds the OLD
+   * order, so a listing that starts inside that window must not adopt it either; the epoch is bumped
+   * again when the PATCH settles (success or failure) so a listing begun during it stays skipped.
+   */
+  let railReordersInFlight = 0;
   /** The text last saved, so a change that does not change the snapshot writes nothing. */
   let lastSnapshotText = '';
 
@@ -440,6 +455,7 @@ export function useChannelWorkspaces() {
     // whatever order the two happen to complete in.
     const epochAtRequest = ledger.tick;
     const landingAtRequest = notifNav.landing;
+    const railOrderAtRequest = railOrderEpoch;
     const backendWorkspaces = await service.listUserWorkspaces();
     assertListingSession(session, 'the community rows');
     const validChannelConversationIds: string[] = [];
@@ -472,6 +488,24 @@ export function useChannelWorkspaces() {
       if (!workspaceId) continue;
       validWorkspaceSlugs.add(sidebarWorkspace.id);
       prepared.push({ sidebarWorkspace, workspaceId });
+    }
+
+    // THE RAIL'S ORDER IS THE ACCOUNT'S, so a reorder made on another device lands here on the next
+    // listing (app open, foreground, reconnect). A reorder made on THIS device after the question
+    // went out is newer than the answer: the answer's order is then left alone.
+    if (railOrderEpoch === railOrderAtRequest && railReordersInFlight === 0) {
+      const adopted = adoptServerOrder(
+        channelWorkspaces,
+        prepared.map((p) => p.sidebarWorkspace.id)
+      );
+      if (adopted !== channelWorkspaces) {
+        ctx.log('[WORKSPACE-LOAD] the community rail follows the order the account holds');
+        channelWorkspaces = [...adopted];
+      }
+    } else {
+      ctx.log(
+        '[WORKSPACE-LOAD] rail order kept: a reorder on this device is newer than the answer or still being written'
+      );
     }
 
     // THE SALON LISTINGS OF EVERY COMMUNITY LEAVE IN ONE REQUEST (nine communities: 27 requests
@@ -859,9 +893,19 @@ export function useChannelWorkspaces() {
       if (keepUnlisted(ctx, 'salon', id, held, epochAtRequest)) continue;
       assertListingSession(session, `pruning ${id}`);
       ctx.invalidateChannelHistoryCache?.(id);
+      // THE VIEW CLOSES WITH A REASON: a salon on screen (opened from the rail before the listing
+      // answered) that the listing does not name is no longer the viewer's to read - said, never a
+      // silent return to the list.
+      const wasOnScreen = ctx.getSelectedConversationId?.() === id;
       ctx.conversations.delete(id);
       dropChannelRow(id);
       if (selectedChannelConversationId === id) selectedChannelConversationId = '';
+      if (wasOnScreen) {
+        ctx.log(
+          `[WORKSPACE-LOAD] salon ${id.slice(0, 16)} closed on screen: the listing does not name it`
+        );
+        showToast(m.channel_closed_not_listed());
+      }
       if (!held.includes('conversation') && !held.includes('stored page')) continue;
       await ctx
         .deleteConversation?.(id)
@@ -1493,12 +1537,16 @@ export function useChannelWorkspaces() {
    * clock, so a message posted while the menu was open stays unread. A refusal is a toast and a
    * re-read of the server's counts, which puts back exactly what the server still holds.
    */
-  async function markCommunityRead(workspaceSlug: string, ctx: ChannelWorkspaceContext) {
+  async function markCommunityRead(
+    workspaceSlug: string,
+    ctx: ChannelWorkspaceContext,
+    quiet = false
+  ): Promise<boolean> {
     const workspace = channelWorkspaces.find((ws) => ws.id === workspaceSlug);
     const workspaceDbId = workspace?.workspaceDbId;
     if (!workspaceDbId) {
       ctx.log(`[CHANNEL_CLEAR] community ${workspaceSlug} has no server id yet - nothing sent`);
-      return;
+      return true;
     }
     const keys = readableSalonKeys(workspaceSlug);
     const upTo = communityUnreadUpTo(ctx.conversations, keys);
@@ -1506,7 +1554,7 @@ export function useChannelWorkspaces() {
       ctx.log(
         `[CHANNEL_CLEAR] community ${workspaceDbId.slice(0, 8)}: nothing counted, nothing sent`
       );
-      return;
+      return true;
     }
     const changed = clearSalonUnreadLocally(ctx.conversations, keys, upTo, currentUserId() ?? '');
     ctx.log(
@@ -1514,10 +1562,40 @@ export function useChannelWorkspaces() {
     );
     try {
       await service.clearWorkspaceUnread(workspaceDbId, upTo);
+      return true;
     } catch (error) {
-      ctx.log(toUiActionError(m.channel_action_community_mark_read(), error));
+      // `quiet`: the caller of a whole-list clear raises ONE toast for all the refusals.
+      ctx.log(toUiActionError(m.channel_action_community_mark_read(), error, !quiet));
       await refreshSalonUnread(ctx, 'community clear refused');
+      return false;
     }
+  }
+
+  /**
+   * "Tout marquer comme lu" on the Communautes list: {@link markCommunityRead} for every community
+   * that still has a badge - one request per such community (the server clears one community per
+   * call), never one per salon. Same privacy as the rail menu: no read mark moves, no "Lu par".
+   * Each community answers for itself (a refusal is its own toast and re-read).
+   */
+  async function markAllCommunitiesRead(ctx: ChannelWorkspaceContext) {
+    const pending = channelWorkspaces.filter((ws) =>
+      communityHasUnread(ws.channels, ctx.conversations)
+    );
+    ctx.log(`[CHANNEL_CLEAR] all communities: ${pending.length} with a badge`);
+    // One community's throw or refusal never drops the others, nothing is left unhandled for the
+    // caller, and the member gets ONE toast however many refused.
+    const results = await Promise.allSettled(
+      pending.map((ws) => markCommunityRead(ws.id, ctx, true))
+    );
+    let failed = 0;
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled' && result.value) return;
+      failed += 1;
+      if (result.status === 'rejected') {
+        ctx.log(`[CHANNEL_CLEAR] community ${pending[i].id} clear threw: ${String(result.reason)}`);
+      }
+    });
+    if (failed > 0) showToast(m.chat_mark_all_read_failed(), 'error');
   }
 
   /**
@@ -1533,6 +1611,48 @@ export function useChannelWorkspaces() {
       workspacesConfirmed = false;
     }
     workspacesOwner = owner;
+  }
+
+  /**
+   * Gives a salon the reader may open a conversation row from the rail ALONE, so a tap can select
+   * it before any network listing and before MLS is up.
+   *
+   * The rail (drawn from the device's snapshot, {@link hydrateFromSnapshot}) names the salon and its
+   * title; the conversation row is what every selection keys off, and it used to exist only once a
+   * listing had answered - so a notification tap on a salon waited for the session AND a second
+   * full listing (4 s on the Mi 9T, 2026-12-09). The row built here is the one the listing builds
+   * (`buildConversationRow`, nothing but identity); the first listing of the session keeps it when it
+   * names the salon and prunes it, with the reader told, when it does not (`pruneAfterLoad`).
+   *
+   * Never replaces a row the map holds, and draws nothing for a salon the rail does not name or the
+   * viewer may not read: those stay "unknown", and the landing's refresh answers them.
+   *
+   * @returns `held` (a row already existed), `drawn`, or `not-on-rail`.
+   */
+  function drawSalonFromRail(
+    conversations: SvelteMap<string, Conversation>,
+    channelConversationId: string,
+    log: (msg: string) => void
+  ): 'held' | 'drawn' | 'not-on-rail' {
+    if (conversations.has(channelConversationId)) return 'held';
+    for (const ws of channelWorkspaces) {
+      const channel = ws.channels.find((c) => c.id === channelConversationId);
+      if (!channel) continue;
+      if (channel.hasAccess === false) break;
+      conversations.set(
+        channelConversationId,
+        buildConversationRow({
+          id: channelConversationId,
+          lifecycle: 'active',
+          identity: { contactName: channelConversationId, displayName: channel.name },
+        })
+      );
+      log(
+        `[WORKSPACE-SNAPSHOT] salon ${channelConversationId.slice(0, 16)} given its row from the rail - selectable before any listing`
+      );
+      return 'drawn';
+    }
+    return 'not-on-rail';
   }
 
   /**
@@ -2379,8 +2499,15 @@ export function useChannelWorkspaces() {
     ctx: WorkspacePurgeContext
   ) {
     noteSalonRowRemoved(messageId);
-    const convo = ctx.conversations.get(channelConversationId);
+    let convo = ctx.conversations.get(channelConversationId);
     if (!convo) return;
+    // A DELETED MESSAGE IS NEVER A PREVIEW: the home card draws a stored row only while its id is the
+    // salon's proven last one, and the removed row is that no more.
+    if (
+      withdrawSalonLastMessageProof(ctx.conversations, channelConversationId, messageId, 'removed')
+    ) {
+      convo = ctx.conversations.get(channelConversationId) ?? convo;
+    }
     const idx = convo.messages.findIndex((msg) => msg.id === messageId);
     if (idx === -1) return;
     const messages = [...convo.messages];
@@ -2440,6 +2567,9 @@ export function useChannelWorkspaces() {
     ctx: ChannelWorkspaceContext
   ) {
     const userId = currentUserId();
+    // An edited message is no longer what a stored copy holds: the home card must not draw it. First,
+    // before the conversation is read, so the write below carries the withdrawal.
+    withdrawSalonLastMessageProof(ctx.conversations, channelConversationId, messageId, 'edited');
     const convo = ctx.conversations.get(channelConversationId);
     const target = convo?.messages.find((msg) => msg.id === messageId);
     if (
@@ -2760,6 +2890,8 @@ export function useChannelWorkspaces() {
     ctx: ChannelWorkspaceContext
   ) {
     const previous = channelWorkspaces;
+    railOrderEpoch += 1;
+    railReordersInFlight += 1;
     channelWorkspaces = newOrder;
     try {
       const orderedIds = newOrder
@@ -2769,6 +2901,9 @@ export function useChannelWorkspaces() {
     } catch (error) {
       channelWorkspaces = previous;
       ctx.log(toUiActionError(m.channel_action_community_reorder(), error));
+    } finally {
+      railReordersInFlight -= 1;
+      railOrderEpoch += 1;
     }
   }
 
@@ -3066,6 +3201,7 @@ export function useChannelWorkspaces() {
     },
     /** Draws this account's saved community list before any session or network (boot only). */
     hydrateFromSnapshot,
+    drawSalonFromRail,
     /** A sign-out: the list, its owner and every wait of the leaving account end. */
     forgetAccount,
     /** Conversation ID of the channel currently highlighted in the sidebar. */
@@ -3098,6 +3234,7 @@ export function useChannelWorkspaces() {
     refreshSalonUnreadForUncountedArrival,
     /** "Marquer tout comme lu" on a community: every salon's badge, one request, no receipt. */
     markCommunityRead,
+    markAllCommunitiesRead,
     /** Creates a new community (workspace) and logs the outcome. */
     createNewCommunity,
     /** Creates a new public channel in the given workspace and selects it. */

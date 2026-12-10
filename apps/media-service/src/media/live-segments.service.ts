@@ -73,7 +73,7 @@ export interface LiveTrimResult {
 
 /**
  * The sealed segments of lives (WP-L3, docs/wiki/services/lives.md), kept under
- * `live/<liveId>/<name>` IN THEIR OWN STORE, {@link LiveSegmentStore} (the `live_segments` volume),
+ * `live/<liveId>/<name>` IN THEIR OWN STORE, {@link LiveSegmentStore} (the `garage-live` node, bucket `canari-live`),
  * never in the backed-up object store: a live's segments become its replay, and replays are never
  * in backups (live replays WP-R3, docs/wiki/live-replays.md, D2). {@link StorageService} refuses a
  * `live/` key outright, so the split holds whoever writes.

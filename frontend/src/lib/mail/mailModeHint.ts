@@ -1,4 +1,4 @@
-import { MAIL_MODES, type MailMode } from '$lib/utils/appVersion';
+import { MAIL_MODES, type MailMode } from '$lib/mail/mailModes';
 
 /**
  * Where this device keeps the server's Mail switch as it last HEARD it from a LIVE `/api/version`

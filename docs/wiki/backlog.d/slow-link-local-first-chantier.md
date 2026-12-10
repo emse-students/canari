@@ -1,8 +1,12 @@
 ## P2 - the slow-link chantier: no screen waits for the network to draw (owner, 2026-11-10; starts right after 1.6.10)
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
+
+_2026-12-07: a community attachment over 8 MiB resumes (session recorded in its ledger entry, released on cancel: [offline-and-weak-network](../frontend/offline-and-weak-network.md#a-salon-attachment-over-one-request-body-resumes-2026-12-07)). The chat attachment's resume was already built (13.9); only a salon poll not queued while the link is down remains of that line, plus gap 6's rendition, the community-open steps and the readings._
 
 _2026-12-02: gap 3 is built (the media cache keeps the encrypted bytes of what was seen, LRU, 500 MB by default, never a sole copy: #4123), and so is the feed's form-card read (one batch, #3958). What stays open in the list below is gap 6's lower-bitrate rendition, the chat attachment's resume, the community-open steps and the readings._
 
@@ -113,7 +117,7 @@ the upload outside the send lane shipped, and the file's bytes left the outbox r
 Still real: a CHAT attachment restarts at byte 0 after a failure - only a chat reel (RC-5) and a feed
 post resume, the general writer is S2 of [media-streaming-upload](../services/media-streaming-upload.md)
 ([section 13](../frontend/offline-and-weak-network.md#13-audit-of-2026-10-10-a-13-mb-attachment-on-a-poor-link-and-what-navigation-waits-for));
-and a salon poll is not queued while the link is down.
+a salon poll created while the link is down is queued since 2026-12-07 (drawn pending, sent on the reconnect under its message id, kept across a kill: [section](../frontend/offline-and-weak-network.md#a-community-poll-created-offline-is-queued-2026-12-07); the reading on both phones is owed).
 
 **The community-open 200 ms budget** (moved here from the deleted community entry, 2026-11-20). The goal
 (user, 2026-10-14): on a slow network and a poor phone, opening a community is almost instantaneous -

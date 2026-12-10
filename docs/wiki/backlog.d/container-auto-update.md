@@ -1,6 +1,10 @@
 ## The server images keep themselves up to date: pinned digests, Dependabot, a server-only release and a weekly scan
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
@@ -30,6 +34,4 @@ Dockerfile `FROM` and compose `image:` is `tag@sha256:digest` (garage and coturn
 the images this repository builds, the fixture and the archive. **One deliberate exception stays:** the
 authentik server image in `infrastructure/authentik/compose.yml`, because the release gate
 (`ak_pin_image` / `ak_decide`) reads that line as one literal orderable version; teaching it a
-`tag@digest` line lets the exemption go, and that pull request deletes the `EXEMPT` row in `image-digest-pins.test.mjs` (nothing else would notice it outliving its reason). The CI service containers in `ci.yml` (`docker run` lines) are outside that test and outside Dependabot: they are pinned by hand to the same tag and digest as production (garage `v2.6.0`, coturn `4.7.0`). **Still owed:** the server-only release kind does not exist in
-`release_kind()`, there is no weekly scan of the deployed images in `scheduled.yml`, and no scan
-exception carries a re-check date.
+`tag@digest` line lets the exemption go, and that pull request deletes the `EXEMPT` row in `image-digest-pins.test.mjs` (nothing else would notice it outliving its reason). The CI service containers in `ci.yml` (`docker run` lines) are outside that test and outside Dependabot: they are pinned by hand to the same tag and digest as production (garage `v2.6.0`, coturn `4.7.0`). **Weekly scan of the deployed images, issue half: done 2026-12-07.** `scheduled.yml`'s `deployed-images` job scans the tree the tag `prod-released` names and files one issue per image and finding (`deployed-image-issues.sh`, [cicd](../cicd.md#the-images-production-runs-are-scanned-weekly-and-each-finding-is-one-issue-2026-12-07)). **Still owed:** the server-only release kind does not exist in `release_kind()` (the design question: a label such as `-server.N` is already a valid pre-release, so the kind needs its own tag shape and `release.yml` must skip the stores and the version bump behind a health check and rollback), and so the scan cannot yet TRIGGER it for a digest bump already merged on `main`; it only opens the issue. **The scan-exception re-check date is dropped, not owed:** the allowlist retires an entry on evidence (the rescan without it), `image-scan-allowlist.test.mjs` refuses `expired_at` deliberately, and a clock would contradict that; the owner may overrule.

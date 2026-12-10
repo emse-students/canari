@@ -9,6 +9,7 @@
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import { searchDirectory } from '$lib/profile/api';
+import { listBlockedUsers } from '$lib/users/blocks';
 import {
   listAggregatedCalendarFeed,
   listAssociationDirectory,
@@ -20,7 +21,11 @@ import { listSpaces } from '$lib/bookings/api';
 import { settingsSearchIndex } from '$lib/settings/settingsSections';
 import { globalChannels, globalConvs, globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { getSavedUserId } from '$lib/stores/user';
-import { selfConversationLabels, selfConversationTitle } from '$lib/utils/chat/conversations';
+import {
+  canRepresentThePeer,
+  selfConversationLabels,
+  selfConversationTitle,
+} from '$lib/utils/chat/conversations';
 import {
   mergeHeldConversations,
   openHeldConversation,
@@ -42,6 +47,7 @@ import {
   eventsProvider,
   formsProvider,
   peopleProvider,
+  discussionPeopleProvider,
   roomsProvider,
   settingsProvider,
 } from './providers';
@@ -68,16 +74,29 @@ export interface UniversalSearchWiring {
   close: () => void;
 }
 
+/** The Discussions provider wired to the device, and how to drop what it read. */
+export interface DiscussionsWiring {
+  provider: SearchProvider;
+  /**
+   * The people with no direct conversation yet, present only when the caller can start one
+   * (`startDirect`): the chat list's search offers them under the conversations.
+   */
+  people?: SearchProvider | null;
+  /** Drops the decrypted message index. */
+  close: () => void;
+}
+
 /**
- * Wires every section for one opening of the search. `onStoreChanged` is called when the local
- * message index holds something new - it read further, or read a store write (the Discussions
- * section runs again);
- * `onOpenEvent` opens an event's sheet over the search.
+ * THE ONE WIRING OF THE DISCUSSIONS SEARCH, shared by the universal search and the chat sidebar's
+ * filter field (owner, 2026-12-08): names and message words are matched by the same provider, on
+ * the device. `onStoreChanged` is called when the local message index holds something new.
  */
-export function wireUniversalSearch(opts: {
-  onStoreChanged: () => void;
-  onOpenEvent: (event: AssociationCalendarFeedEvent) => void;
-}): UniversalSearchWiring {
+export function wireDiscussionsSearch(
+  onStoreChanged: () => void,
+  startDirect?: (peerId: string) => void,
+  openInPlace?: (id: string, messageId?: string) => boolean
+): DiscussionsWiring {
+  console.debug('[SEARCH] wiring the discussions search');
   // THE ACCOUNT IS READ LAZILY: the search can mount before the session id is known, and the first
   // id seen afterwards is the account that opened it (a later, different one reads nothing - see
   // `messageIndex`). Capturing it once at mount left the stored rows and the index disabled for good.
@@ -116,27 +135,75 @@ export function wireUniversalSearch(opts: {
       id,
       {
         conversationIds: async () => (await conversations()).map((c) => c.meta.id),
-        readMessages: (id) => storage.getMessages(id, key),
+        readPage: (id, limit, before) => storage.getMessagesPage(id, key, limit, before),
         readMessagesByIds: async (id, ids) => [
           ...(await storage.getMessagesByIds(id, ids, key)).rows.values(),
         ],
       },
       appendLog,
-      opts.onStoreChanged
+      onStoreChanged
     );
     return index;
   };
 
   const selfLabels = (): string[] => selfConversationLabels(selfConversationTitle('', uid()));
 
+  const provider = discussionsProvider({
+    conversations,
+    index: messageIndex,
+    selfLabels,
+    // A chat page already open selects the conversation itself; only when it cannot does the ask
+    // go through the landing (`openHeldConversation`), which a page already on /chat never re-runs.
+    open: (id, messageId) => {
+      if (!openInPlace?.(id, messageId)) openHeldConversation(id, messageId);
+    },
+  });
+
+  // Warm the message index as the search opens: ONE batch of the most recent messages, so the first
+  // words typed find something already read. It reads no further until a query asks for more.
+  void messageIndex()
+    ?.advance()
+    .catch((e: unknown) => console.error(`[SEARCH] the local index did not open: ${String(e)}`));
+
+  const people = startDirect
+    ? discussionPeopleProvider({
+        searchDirectory,
+        directPeers: async () =>
+          (await conversations())
+            // THE SAME PREDICATE AS `startNewConversation`: a retired (`removed`) DM is not one.
+            .filter((c) => c.conversationType === 'direct' && canRepresentThePeer(c.meta))
+            .map((c) => c.contactId),
+        blocked: async () => (await listBlockedUsers()).map((b) => b.userId),
+        selfId: uid,
+        start: startDirect,
+      })
+    : null;
+
+  return {
+    provider,
+    people,
+    close: () => {
+      discardLocalMessageIndex('search closed');
+      index = null;
+    },
+  };
+}
+
+/**
+ * Wires every section for one opening of the search. `onStoreChanged` is called when the local
+ * message index holds something new - it read further, or read a store write (the Discussions
+ * section runs again);
+ * `onOpenEvent` opens an event's sheet over the search.
+ */
+export function wireUniversalSearch(opts: {
+  onStoreChanged: () => void;
+  onOpenEvent: (event: AssociationCalendarFeedEvent) => void;
+}): UniversalSearchWiring {
+  const discussions = wireDiscussionsSearch(opts.onStoreChanged);
+
   const providers: SearchProvider[] = [
     peopleProvider({ searchDirectory }),
-    discussionsProvider({
-      conversations,
-      index: messageIndex,
-      selfLabels,
-      open: openHeldConversation,
-    }),
+    discussions.provider,
     communitiesProvider({
       workspaces: () => globalChannels.channelWorkspaces,
       open: (channelConversationId) => {
@@ -162,17 +229,9 @@ export function wireUniversalSearch(opts: {
     settingsProvider({ index: settingsSearchIndex }),
   ];
 
-  // Warm the message index as the search opens, so it is read by the time the words are typed.
-  void messageIndex()
-    ?.refresh()
-    .catch((e: unknown) => console.error(`[SEARCH] the local index did not open: ${String(e)}`));
-
   return {
     providers,
     posts: (criteria, page) => searchPosts(criteria, page),
-    close: () => {
-      discardLocalMessageIndex('search closed');
-      index = null;
-    },
+    close: discussions.close,
   };
 }

@@ -206,6 +206,59 @@ describe('a catch-up holding a preview upgrade', () => {
   });
 });
 
+/** Makes the context's store answer `getMessagesByIds` from its rows, as the real one does. */
+function holdStoredRows(ctx: MessagingContext, rows: Map<string, StoredMessage>) {
+  (ctx.storage as unknown as { getMessagesByIds: unknown }).getMessagesByIds = vi.fn(
+    async (_c: string, ids: readonly string[]) => ({
+      rows: new Map(ids.filter((id) => rows.has(id)).map((id) => [id, rows.get(id)!])),
+      unreadable: new Set<string>(),
+    })
+  );
+}
+
+describe('a stored preview the iOS extension wrote undated', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it('is dated by the frame that upgrades it, so a read mark can cover it', async () => {
+    const messaging = useMessaging();
+    // Memory shows nothing of the row (a cold start): the store's verdict decides, not memory.
+    const { ctx, rows } = makeContext([previewStored()], []);
+    holdStoredRows(ctx, rows);
+    const serverAt = PREVIEW_AT + 5_000;
+
+    await messaging.addMessageToChat(PEER, BODY, CONVO, ctx, {
+      messageId: 'p-1',
+      frameId: 'f-1',
+      serverTimestamp: serverAt,
+    });
+
+    const storedNow = rows.get('p-1')!;
+    expect(storedNow.isFcmPreview).toBe(false);
+    // Left undated, the row is bounded out of every read mark (`serverMarkCeiling`) and its badge
+    // returns at every boot: the 1.8.7 report.
+    expect(storedNow.serverTimestamp).toBe(serverAt);
+  });
+
+  it('takes the same date through a batch (history bundle, catch-up replay)', async () => {
+    const messaging = useMessaging();
+    const { ctx, rows } = makeContext([previewStored()], []);
+    holdStoredRows(ctx, rows);
+    const serverAt = PREVIEW_AT + 7_000;
+
+    await messaging.batchAddMessages(
+      [{ senderId: PEER, content: BODY, messageId: 'p-1', serverTimestamp: serverAt }],
+      CONVO,
+      ctx,
+      'arrival'
+    );
+
+    expect(rows.get('p-1')!.serverTimestamp).toBe(serverAt);
+  });
+});
+
 describe('mergeRelayedBatch', () => {
   it('inserts what the follower lacks, upgrades a shown preview, leaves the rest, and says when nothing changed', () => {
     const body: ChatMessage = { ...previewShown(), content: BODY, isFcmPreview: false };

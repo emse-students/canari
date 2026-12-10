@@ -15,8 +15,10 @@ import {
   bindGroupTreeReader,
   ensureGroupTreeMembers,
   groupTreeMemberIds,
+  isStaleMemberName,
   noteGroupTreeChanged,
   refreshGroupTreeMembers,
+  unnamedGroupFaceIds,
   unnamedGroupLabelOf,
 } from './groupTreeMembers';
 import { m } from '$lib/paraglide/messages';
@@ -50,6 +52,32 @@ describe('groupTreeMembers', () => {
     expect(unnamedGroupLabelOf('g1', 'me')).toBe(
       m.group_default_name_two({ first: 'Alice', second: 'Bob' })
     );
+  });
+
+  it('asks for a stale stored name to be erased from its row ONCE, however often it is drawn', async () => {
+    const eraseStaleName = vi.fn();
+    bindGroupTreeReader({
+      holds: () => true,
+      read: async () => ['me:d1', 'alice:d1'],
+      eraseStaleName,
+    });
+    ensureGroupTreeMembers('g-stale');
+    await vi.waitFor(() => expect(groupTreeMemberIds('g-stale')).toEqual(['alice', 'me']));
+
+    expect(isStaleMemberName('g-stale', 'Alice')).toBe(true);
+    expect(isStaleMemberName('g-stale', 'Alice')).toBe(true);
+    // A name nobody holds is a legacy real name: kept, and never erased.
+    expect(isStaleMemberName('g-stale', 'Les ROOTz')).toBe(false);
+    await Promise.resolve();
+
+    expect(eraseStaleName).toHaveBeenCalledTimes(1);
+    expect(eraseStaleName).toHaveBeenCalledWith('g-stale', 'Alice');
+  });
+
+  it('draws the first two faces of the unnamed group in the title order, then re-reads', async () => {
+    bindHeld(async () => ['me:d1', 'bob:d2', 'alice:d1', 'chloe:d1']);
+    expect(unnamedGroupFaceIds('gf', 'me')).toEqual([]);
+    await vi.waitFor(() => expect(unnamedGroupFaceIds('gf', 'me')).toEqual(['alice', 'bob']));
   });
 
   it('follows a departure when the tree changes', async () => {

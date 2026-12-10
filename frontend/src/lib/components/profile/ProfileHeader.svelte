@@ -64,7 +64,7 @@
   {#if actions}
     <div
       data-profile-actions
-      class="flex w-full items-center justify-center gap-2 sm:w-auto sm:shrink-0 sm:justify-start"
+      class="flex w-full flex-wrap items-center justify-center gap-2 sm:w-auto sm:shrink-0 sm:justify-start"
     >
       {@render actions()}
     </div>

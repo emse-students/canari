@@ -40,7 +40,9 @@ What it proves, in order:
      so the two implementations cannot drift: the link page each person meets through the REAL
      authorization flow on that day ("today" is put in the plan as `miconnect_today`, never read
      from the wall clock), and MiGallery's, Le Cercle's and MinoWiki's answer through authentik's own policy
-     engine, and that a `mino-*` member past the window enters MinoWiki alone; Sky stays unbound;
+     engine, and that a `mino-*` member past the window enters MinoWiki alone; Sky stays unbound (its WP5 bindings written disabled);
+     WP5: every case of libs/contracts/app-access.json through `profile-valid` and `cursus-icm`
+     and through Sky's binding switched on, which is restored;
   9. the reminder links to the link flow with THIS authorization as `next`, is skippable and shows
      once per session (a new session meets it again); the blocking page shows at every
      authorization, cannot be submitted until the link exists, and goes on once it does;
@@ -55,8 +57,8 @@ What it proves, in order:
 Each IdP answer (Alumnforce, the CAS) is authentik's own SourceFlowManager.get_flow on the client's
 session (`source_answers`): only the round trip to the IdP is not driven.
 
-THE TABLE IS HANDED IN by test-blueprints.sh, which prepends `ALUMNI_ACCESS_B64 = "<base64 of the
-JSON>"` to this program (it runs on stdin inside the container, where the repository is not).
+THE TABLES ARE HANDED IN by test-blueprints.sh, which prepends `ALUMNI_ACCESS_B64 = "<base64 of the
+JSON>"` (and `APP_ACCESS_B64`, libs/contracts/app-access.json, the same way) to this program (it runs on stdin inside the container, where the repository is not).
 """
 import base64
 import copy
@@ -83,6 +85,8 @@ from authentik.flows.planner import PLAN_CONTEXT_PENDING_USER, PLAN_CONTEXT_REDI
 from authentik.policies.models import PolicyBinding
 from authentik.flows.views.executor import SESSION_KEY_GET, SESSION_KEY_PLAN
 from authentik.policies.engine import PolicyEngine
+from authentik.policies.expression.models import ExpressionPolicy
+from authentik.policies.types import PolicyRequest
 from authentik.providers.oauth2.models import OAuth2Provider, RedirectURIType
 from authentik.root.middleware import SessionMiddleware
 from authentik.sources.oauth.models import OAuthSource, UserOAuthSourceConnection
@@ -109,6 +113,8 @@ PROFILE = {"profile": {"version": 1, "campus": "saint-etienne", "cursus": [], "p
 PROMPT_KEYS =["cgu_notice", "cgu_accept", "attributes.cgu_version", "attributes.cgu_accepted_at"]
 # libs/contracts/alumni-access.json, handed in by test-blueprints.sh (see the docstring).
 ALUMNI_ACCESS = json.loads(base64.b64decode(ALUMNI_ACCESS_B64))  # noqa: F821
+# libs/contracts/app-access.json (WP5), handed in the same way by test-blueprints.sh.
+APP_ACCESS = json.loads(base64.b64decode(APP_ACCESS_B64))  # noqa: F821
 
 # "TODAY" FOR THE ALUMNI STEP, PUT WHERE THE AUTHORIZE VIEW PUTS ITS OWN CONTEXT: into the context the
 # planner receives. The step's bindings are decided when the authorization is PLANNED (45-consent.yaml),
@@ -481,7 +487,47 @@ try:
         finally:
             student.groups.clear()
             role.delete()
-    check(not PolicyBinding.objects.filter(target=Application.objects.get(slug="sky")).exists(), "Sky is not gated")
+
+    # WP5 (D15): the per-application gates. Written DISABLED in 60-applications.yaml, so nothing is
+    # gated yet: no ENABLED binding on any of the three applications. Then every case of
+    # libs/contracts/app-access.json through the two policies, and through Sky's binding once enabled.
+    for slug in ("sky", "canari", "jeu-bde"):
+        app = Application.objects.get(slug=slug)
+        check(app.policy_engine_mode == "any", f"{slug} admits on ANY binding")
+        check(not PolicyBinding.objects.filter(target=app, enabled=True).exists(), f"{slug} is not gated yet (its WP5 bindings are disabled)")
+        shape = sorted(((b.policy.name if b.policy_id else None, b.group.name if b.group_id else None, b.order, b.negate) for b in PolicyBinding.objects.filter(target=app)), key=str)
+        expected_policy = "miconnect-cursus-icm" if slug == "sky" else "miconnect-profile-valid"
+        check(shape == [(expected_policy, None, 0, False), (None, f"acces-{slug}", 1, False)], f"{slug} carries exactly its WP5 policy and acces-{slug} ({shape})")
+
+    def judged(policy_name, user):
+        return ExpressionPolicy.objects.get(name=policy_name).passes(PolicyRequest(user))
+
+    sky = Application.objects.get(slug="sky")
+    try:
+        for case in APP_ACCESS["cases"]:
+            attributes = {key: value for key, value in student.attributes.items() if key in ("cgu_version", "cgu_accepted_at")}
+            if "profile" in case:
+                attributes["profile"] = case["profile"]
+            student.attributes = attributes
+            student.save()
+            student.groups.clear()
+            for name in case["groups"]:
+                student.groups.add(Group.objects.get_or_create(name=name)[0])
+            valid = judged("miconnect-profile-valid", student)
+            check(valid.passing == case["profileValid"], f"{case['name']}: profile-valid {'admits' if case['profileValid'] else 'refuses'}")
+            if not case["profileValid"]:
+                check(any("profil" in str(text) for text in valid.messages), f"{case['name']}: profile-valid says why ({valid.messages})")
+            icm = judged("miconnect-cursus-icm", student)
+            # cursus-icm alone is the POLICY; the group is the other binding, so Sky's answer is the pair.
+            PolicyBinding.objects.filter(target=sky).update(enabled=True)
+            try:
+                verdict = admitted("sky", student, date(2030, 1, 1))
+            finally:
+                PolicyBinding.objects.filter(target=sky).update(enabled=False)
+            check(verdict.passing == case["cursusIcm"], f"{case['name']}: Sky, once gated, {'admits' if case['cursusIcm'] else 'refuses'} ({icm.passing}, {sorted(case['groups'])})")
+    finally:
+        student.groups.clear()
+        PolicyBinding.objects.filter(target=sky).update(enabled=False)
 
     # 9 - the pages themselves. The reminder carries the link to the source and lets the person go on.
     become({"promos": [2024], "posts": [], "alumni": None, "linked": False})

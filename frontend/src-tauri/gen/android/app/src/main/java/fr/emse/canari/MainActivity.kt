@@ -30,6 +30,7 @@ import androidx.webkit.WebViewFeature
 import androidx.webkit.WebViewRenderProcess
 import androidx.webkit.WebViewRenderProcessClient
 import com.google.firebase.messaging.FirebaseMessaging
+import fr.emse.canari.deeplink.LaunchUrlClaim
 import fr.emse.canari.camera.CameraKeyAction
 import fr.emse.canari.camera.angleWorthSending
 import fr.emse.canari.camera.cameraKeyAction
@@ -59,6 +60,13 @@ private var turnCapabilitiesLogged = false
 
 class MainActivity : TauriActivity() {
     companion object {
+        /**
+         * The launch links this PROCESS has acted on, behind `window.canariDeepLink`. Static on purpose:
+         * a text-size change recreates the activity and its WebView but not the process, and the
+         * deep-link plugin keeps answering `getCurrent()` with the morning's sign-in callback.
+         */
+        private val launchUrlClaim = LaunchUrlClaim()
+
         /**
          * True while the activity is in the foreground (between onResume and onPause).
          * Used by CanariFirebaseMessagingService to suppress MLS message notifications
@@ -368,6 +376,7 @@ class MainActivity : TauriActivity() {
         pushForeground(isInForeground)
         webView.addJavascriptInterface(ThemeBridge(), "canariTheme")
         webView.addJavascriptInterface(ImeBridge(), "canariIme")
+        webView.addJavascriptInterface(DeepLinkBridge(), "canariDeepLink")
         webView.addJavascriptInterface(GestureBridge(), "canariGestures")
         webView.addJavascriptInterface(BackBridge(), "canariBack")
         webView.addJavascriptInterface(AudioBridge(), "canariAudio")
@@ -526,6 +535,27 @@ class MainActivity : TauriActivity() {
                 imeAnnouncements.forgetPage()
                 announceIme(ime, null, "the page said it is ready")
             }
+        }
+    }
+
+    /**
+     * `window.canariDeepLink`: the process-scoped claim on a launch link (`deepLinkClaims.ts`).
+     * Same registration as the other bridges.
+     */
+    private inner class DeepLinkBridge {
+        /**
+         * Whether the page may act on `url`: true the first time this process sees it. The URL is
+         * compared and never logged (a sign-in callback carries a one-time code).
+         */
+        @JavascriptInterface
+        fun claim(url: String): Boolean {
+            val first = launchUrlClaim.claim(url)
+            if (first) {
+                Log.d("MainActivity", "deep-link claim: first sight, the page acts on it")
+            } else {
+                Log.d("MainActivity", "deep-link claim: already acted on in this process, refused")
+            }
+            return first
         }
     }
 

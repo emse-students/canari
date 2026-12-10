@@ -98,7 +98,7 @@ academic-year rollover grants the new year's tag, not a stale one.
 Each cotisation is sold as one or more boutique product(s) of `type: 'membership'`
 (`apps/social-service/src/associations/entities/association-product.entity.ts`). Its granted tag is
 derived by `deriveCotisationTag` at fulfillment - admins never type a `tagName` or expiry for it.
-Enabling a cotisation auto-provisions the base (single-tier) product; the Cotisations tab edits its
+Enabling a cotisation auto-provisions the base (single-tier) product; the Membership section (`membership`, the former Cotisations tab) edits its
 label/price and lets admins add further tiers (WP-COT-6).
 
 `ProductsService.create` **auto-derives** `grantedTagName`/`tagExpiresAt` server-side for any
@@ -136,7 +136,7 @@ which `deriveCotisationTag(slug, mode, now, variantKey)` suffixes onto the tag
 (`cotisant:cercle-avec-alcool`) so each tier gets its own tag namespace. `variantLevel` is a reserved
 ordinal for a future "tier >= N" inclusion check (not used yet, see WP-COT-8).
 
-Admins manage tiers from the Cotisations tab (`EditCotisationsTab.svelte`, WP-COT-6); see "The tier
+Admins manage tiers from the Membership section (`membership`) (`EditCotisationsTab.svelte`, WP-COT-6); see "The tier
 editor" below for what the screen shows and why.
 
 ### The tier editor
@@ -301,7 +301,7 @@ Lydia proves nothing. The cascade catches per child, so one failing child cannot
 behind it. Migration `057` backfills the flag for the products that predate it, inside an
 `IF NOT EXISTS (column)` guard - a CD replay must not re-mark a product an admin has since withdrawn.
 
-The per-tier **on-sale switch** in the Cotisations tab is the other half: `isActive` had no control
+The per-tier **on-sale switch** in the Membership section is the other half: `isActive` had no control
 anywhere in the UI, which is why the BDE cotisation sat unbuyable for its whole existence. The switch
 carries the reason a tier is off sale, because "inactive" alone does not say who decided it.
 
@@ -669,7 +669,7 @@ still waits for its money (`pending` within its hold, `PENDING_HOLD_CUTOFF_SQL`,
 `assertNoOpenTierFormPayment`): deleted then, the payment would deliver nothing and owe a refund. A
 form submit takes no tier lock, so an answer opened in the very instant of the delete is not seen; it
 lands `paid_not_granted` and the hourly report names it. The
-Cotisations tab words both refusals (`asso_cotisations_tier_delete_has_holders`, with the count and
+The Membership section words both refusals (`asso_cotisations_tier_delete_has_holders`, with the count and
 the right that can act - the delete needs `MANAGE_PRODUCTS`, moving holders needs `MANAGE_MEMBERS`;
 `asso_cotisations_tier_delete_checkout_open`). The holders are moved first - a manual grant of another
 tier swaps the tag out, a retag renames it for everybody (the way to drop a held base tier), a revoke
@@ -829,8 +829,8 @@ admin:
 
 | Task | Tab / page | Component | Permission |
 |---|---|---|---|
-| Enable cotisation, pick `lifetime`/`dated`, edit membership label & price, manage the roster | **Cotisations** | `edit/EditCotisationsTab.svelte` | config = `MANAGE_PRODUCTS`; roster = `MANAGE_MEMBERS` |
-| Sell/gate ordinary products (`type: 'other'`), set `membersOnly` + member price | **Paiements** (boutique) | `edit/EditBoutiqueTab.svelte` | `MANAGE_PRODUCTS` |
+| Enable cotisation, pick `lifetime`/`dated`, edit membership label & price, manage the roster | **Membership** (`membership`) | `edit/EditCotisationsTab.svelte` | config = `MANAGE_PRODUCTS`; roster = `MANAGE_MEMBERS` |
+| Sell/gate ordinary products (`type: 'other'`), set `membersOnly` + member price | **Shop** (`shop`) | `edit/EditBoutiqueTab.svelte` | `MANAGE_PRODUCTS` |
 | Create/edit `balance_topup` (Cercle) products + retry failed webhooks | **`/admin/cercle`** | `routes/admin/cercle/+page.svelte` | **global admin only** |
 | Set member pricing on a form | form create/edit | `routes/forms/create/+page.svelte` | `MANAGE_FORMS` |
 
@@ -841,11 +841,11 @@ tier rather than the tag it grants. No association admin screen shows a tag name
 the platform admin's legacy-cotisations diagnostic page still does, on purpose (it debugs keys).
 
 The **product `type` dropdown was removed** from the boutique: membership is managed in the
-Cotisations tab, `balance_topup` moved to `/admin/cercle` (with a beneficiary-association selector,
+Membership section, `balance_topup` moved to `/admin/cercle` (with a beneficiary-association selector,
 since a global admin recharges on behalf of an association), and the boutique itself only handles
 `type: 'other'`.
 
-### The Cotisations tab roster
+### The Membership section roster
 
 `EditCotisationsTab.svelte` shows the association's **active** cotisants (D9: `expiresAt IS NULL OR
 expiresAt > NOW()`), enriched with `firstName`/`lastName`/`promo` from the shared `users` table.

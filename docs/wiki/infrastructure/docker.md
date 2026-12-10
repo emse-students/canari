@@ -150,7 +150,7 @@ the media gone. Restoring those five would have resurrected them; keeping the vo
 alive. Deleting it was the only reading that honours the deletions.
 
 One copy is deliberately left standing: restic snapshots taken before 2026-08-14 still hold
-`infrastructure_minio_data`, and they age out on the repository's own 14d/8w/6m schedule. That is a
+`infrastructure_minio_data`, and they age out on the repository's own 14d/8w schedule (the 6 monthly points ended 2026-12-09). That is a
 backup under a stated policy, which is a different thing from a live volume any container could
 mount - but it does mean "deleted" is only final once those snapshots expire.
 
@@ -353,7 +353,7 @@ chat-delivery-service, Garage and Redis have health checks. Other services depen
 | `garage_data` | Garage object storage (media blobs) |
 | `media_meta` | media-service metadata sidecar |
 | `media_upload_sessions` | media-service staging of resumable upload sessions until slice 3 (2026-12-06); no longer written (the sessions are Postgres rows and their parts objects, [media-service](../services/media-service.md#slice-3-the-upload-sessions-built-2026-12-06)), emptied at boot, its mount dropped by slice 5; NOT backed up |
-| `live_segments` | media-service's store of live segments (`LIVE_SEGMENTS_DIR=/app/live_segments`), which become a live's replay; NEVER backed up, by owner decision D2 ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)), asserted by `backup-sources.test.sh` |
+| `garage_live_meta`, `garage_live_data` | the `garage-live` node (second Garage, bucket `canari-live`, no published port, `pinned`): media-service's live segments since slice 4 (2026-12-07), which become a live's replay; NEVER backed up, by owner decision D2 ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)), asserted by `backup-sources.test.sh` |
 
 ## The deploy account is root on the host, by way of the `docker` group
 

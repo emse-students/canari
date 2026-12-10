@@ -23,7 +23,11 @@ vi.mock('$lib/db', () => ({
     ],
   }),
 }));
-vi.mock('$lib/stores/user', () => ({ getSavedUserId: () => 'me' }));
+vi.mock('$lib/stores/user', () => ({ getSavedUserId: () => 'me', currentUserId: () => 'me' }));
+vi.mock('$lib/utils/userAvatarCache', () => ({
+  resolveUserAvatarDisplay: vi.fn().mockResolvedValue({ kind: 'none' }),
+  releaseUserAvatarDisplay: vi.fn(),
+}));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalSession: { userId: 'me', isLoggedIn: true },
   globalChannels: { channelWorkspaces: [] },

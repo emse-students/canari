@@ -8,7 +8,7 @@
  */
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import { isAppActive, isAppInForeground, isAppInFront } from '$lib/utils/appForeground';
-import { isSalonMuted } from '$lib/utils/chat/salonUnread';
+import { salonArrivalCounts } from '$lib/utils/chat/salonUnread';
 import type { AnnouncedMessage } from '$lib/utils/chat/announcedMessages';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { movedKeyOf, forgetConversationMoves } from '$lib/utils/chat/conversationMoves';
@@ -25,6 +25,7 @@ import {
   forgetSalonSendsOfEndedSession,
   deliverSalonAttachment,
   quoteReference,
+  queueSalonPoll,
   runInSalonTurn,
   SalonLaneHeldError,
   SalonTurnAbandonedError,
@@ -108,7 +109,13 @@ import { chat_system_message_deleted, m } from '$lib/paraglide/messages';
 import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 import { readSalonSendGate, whenSalonSendable } from '$lib/utils/graine/salonSendGate';
 import { salonGateRefusalMessage } from '$lib/utils/graine/sealUnavailableMessage';
-import { looksLikeVideo, MediaService, refusedBeforePreparation } from '$lib/media';
+import {
+  looksLikeVideo,
+  MediaService,
+  refusedBeforePreparation,
+  resumableEncodingFor,
+} from '$lib/media';
+import { releaseUploadDurably } from '$lib/utils/chat/uploadReleaseMarks';
 import { isReelMessage } from '$lib/reels/chatReel';
 import { isChatReelTake } from '$lib/reels/chatReelWriter';
 import { capturePosterOf } from '$lib/reels/capturePoster';
@@ -122,6 +129,7 @@ import {
   parseEnvelope,
   serializeEnvelope,
 } from '$lib/envelope';
+import { assignMediaBatch } from '$lib/mediaBatch';
 import {
   encodeAppMessage,
   forwardedMediaMsg,
@@ -172,6 +180,7 @@ import {
 import {
   isChannelConversationId,
   sendEncryptedChannelMessage,
+  type ChannelPollDraft,
 } from '$lib/utils/chat/channelCrypto';
 import { forgetSalonRemovals, wasSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import {
@@ -354,7 +363,7 @@ type StoredBodyVerdict =
   | { kind: 'new' }
   | { kind: 'unreadable'; id: string }
   | { kind: 'held'; id: string }
-  | { kind: 'upgrade'; row: StoredMessage; content: string };
+  | { kind: 'upgrade'; row: StoredMessage; content: string; serverTimestamp?: number };
 
 /**
  * The title a notification gives a GROUP, drawn as the list draws it: an unnamed group is titled by
@@ -362,7 +371,7 @@ type StoredBodyVerdict =
  * for anything that is not a group, which keeps its own rule (`notificationGroupName`).
  */
 function notificationGroupTitle(
-  convo: Pick<Conversation, 'id' | 'name' | 'contactName' | 'conversationType'>,
+  convo: Pick<Conversation, 'id' | 'name' | 'contactName' | 'conversationType' | 'nameAt'>,
   userId: string
 ): string | null {
   if ((convo.conversationType ?? 'group') !== 'group') return null;
@@ -372,6 +381,7 @@ function notificationGroupTitle(
       name: convo.name,
       contactName: convo.contactName,
       conversationType: convo.conversationType,
+      nameAt: convo.nameAt ?? null,
     },
     userId
   ).displayName;
@@ -647,6 +657,8 @@ export function useMessaging() {
     const staged = pendingByConversation.size;
     const replies = replyByConversation.size;
     const drafts = draftByConversation.size;
+    // A drain's owed trill belongs to the account that drained: never the next one's.
+    catchUpHeardWhereSeen = false;
     pendingByConversation.clear();
     photoHdByConversation.clear();
     photoSyncByConversation.clear();
@@ -737,6 +749,14 @@ export function useMessaging() {
   const videoPreparation = new VideoPreparationState();
   /** The video preparations queued behind each other - see `prepareChatVideo`. */
   let videoPreparationChain: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Whether a catch-up brought, since the last quiet signal, an inbound message into a place the
+   * reader could SEE it land (`arrival.seen`). A fact of the drain, set by its flushes and spent by
+   * the close of the last window: the drain's ONE audible signal (decision of 2026-12-07, charter
+   * principle 3), never one per message and never a notification.
+   */
+  let catchUpHeardWhereSeen = false;
 
   /** Depth of nested MLS queue catch-up sessions (overlay stays until zero). */
   let messageCatchupDepth = 0;
@@ -890,6 +910,8 @@ export function useMessaging() {
     messageCatchupDepth = 0;
     isMessageCatchupActive = false;
     isCatchupOverlayVisible = false;
+    // The drain it ended owes no trill any more.
+    catchUpHeardWhereSeen = false;
   }
 
   /**
@@ -1560,6 +1582,25 @@ export function useMessaging() {
     };
   }
 
+  /**
+   * The ONE signal a catch-up may give: a single plain trill when it brought messages from others
+   * into a place the reader could see land, nothing otherwise (reversible: delete the call to make a
+   * drain fully silent). Unread badges are already updated by the flush.
+   */
+  function quietSignalAfterCatchUp(ctx: MessagingContext) {
+    if (!catchUpHeardWhereSeen) return;
+    catchUpHeardWhereSeen = false;
+    console.log(
+      '[NOTIF] Catch-up ended with news the reader can see - one trill, no notification.'
+    );
+    try {
+      if (ctx.playReceiveTone) ctx.playReceiveTone(false);
+      else ctx.playNotificationTone();
+    } catch (e) {
+      console.error('[NOTIF] the end-of-catch-up trill threw:', e);
+    }
+  }
+
   /** Ends catch-up: flushes bulk buffer when used, then hides the loading overlay. */
   async function endBulkMessageIngest(ctx: MessagingContext, phase: BulkIngestPhase) {
     const { bufferUi, showOverlay } = phase;
@@ -1603,6 +1644,9 @@ export function useMessaging() {
           isCatchupOverlayVisible = false;
         }
       }
+      // THE DRAIN IS OVER when no window and no overlay depth remain: its one signal is spent now,
+      // whichever of the two ended last (state, no clock).
+      if (openBufferingWindows === 0 && messageCatchupDepth === 0) quietSignalAfterCatchUp(ctx);
     }
   }
 
@@ -1665,6 +1709,72 @@ export function useMessaging() {
         e
       );
     }
+  }
+
+  /**
+   * The level's refusal as far as the CACHE knows it, or null: for the catch-up's one trill, which
+   * must not be owed for a conversation whose level already refuses it. A salon never read yet has
+   * no level and is not refused (the live frames read it; a drain does not wait for it).
+   */
+  function cachedLevelRefusal(
+    conversationKey: string,
+    convo: Conversation,
+    mentionsMe: boolean
+  ): string | null {
+    const level =
+      categoryOfConversation(conversationKey) === 'messages'
+        ? notificationPreferences.groupLevel(convo.id)
+        : notificationPreferences.channelLevel(conversationKey);
+    return level === undefined ? null : conversationLevelRefusal(level, mentionsMe);
+  }
+
+  /**
+   * The arrival tone of an inbound message, under the conversation's own level (all / mentions /
+   * none) - the SAME decision as the banner (`conversationLevelRefusal`), which the tone used to skip:
+   * a salon at `mentions` still chimed for every message (owner, 2026-12-08), because only the
+   * banner asked the level. A salon's level is read once (shared with the banner's read); the tone
+   * of the first frame waits for it and re-enters with `salonLevelRead`. A failed read plays as
+   * `all`; the read warns once per failure episode, not once per frame.
+   */
+  function playArrivalTone(
+    ctx: MessagingContext,
+    conversationKey: string,
+    convo: Conversation,
+    mentionsMe: boolean,
+    salonLevelRead = false
+  ): void {
+    let level: ConversationNotificationLevel | undefined;
+    if (categoryOfConversation(conversationKey) === 'messages') {
+      level = notificationPreferences.groupLevel(convo.id);
+    } else {
+      level = notificationPreferences.channelLevel(conversationKey);
+      if (level === undefined && !salonLevelRead) {
+        console.log(`[NOTIF] Tone in ${conversationKey} waits for the salon's level.`);
+        void notificationPreferences.loadChannelLevel(conversationKey).then((outcome) => {
+          if (outcome === 'superseded') return;
+          try {
+            playArrivalTone(ctx, conversationKey, convo, mentionsMe, true);
+          } catch (e) {
+            console.error(`[NOTIF] the tone after the level read threw in ${conversationKey}:`, e);
+          }
+        });
+        return;
+      }
+      if (level === undefined) {
+        // The failure itself was warned ONCE per episode by `loadChannelLevel` (which now remembers it
+        // until the next counts answer), so this per-frame line is the decision, not a new alarm.
+        console.log(
+          `[NOTIF] Tone in ${conversationKey} - the salon's level is unreadable (warned once); played as "all".`
+        );
+      }
+    }
+    const refusal = level === undefined ? null : conversationLevelRefusal(level, mentionsMe);
+    if (refusal) {
+      console.log(`[NOTIF] Tone in ${conversationKey} - ${refusal}; no sound.`);
+      return;
+    }
+    if (ctx.playReceiveTone) ctx.playReceiveTone(mentionsMe);
+    else ctx.playNotificationTone();
   }
 
   function notifyInbound(
@@ -2121,11 +2231,36 @@ export function useMessaging() {
         );
         return whenSalonSendable(channelId);
       },
-      upload: async (file, transport) => {
+      upload: async (file, transport, resume) => {
+        // A FILE OVER ONE REQUEST BODY GOES THROUGH A RESUMABLE SESSION, as a DM attachment does
+        // (`MediaService.uploadQueuedAttachment`): a cut, a stall or a kill sends only the parts the
+        // server lacks, never the whole file from byte 0. The route is decided from the size alone,
+        // so a small file is not read into memory first and keeps its single POST.
+        if (resumableEncodingFor(file.size, file.type)) {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          return mediaService.uploadQueuedAttachment(
+            bytes,
+            { mimeType: file.type, fileName: file.name },
+            getToken,
+            dimensions,
+            'ephemeral',
+            resume,
+            transport
+          );
+        }
         // `getToken` is the one owner of the access token: it knows the real expiry and renews it,
         // as the DM outbox does. No copy is kept on the context.
         const authToken = await getToken();
         return mediaService.encryptAndUpload(file, authToken, dimensions, 'ephemeral', transport);
+      },
+      release: async (uploadId, why) => {
+        await releaseUploadDurably(
+          ctx.userId,
+          uploadId,
+          why,
+          (id, reason) => mediaService.releaseResumableUpload(id, getToken, reason),
+          ctx.log
+        );
       },
       showContent: (content) =>
         void applySalonEchoChange(
@@ -2181,6 +2316,24 @@ export function useMessaging() {
     // A retry may wait for its salon to load: the banner goes to the conversation still on screen.
     if (ctx.selectedNow() === key) ctx.setSendError(refusal);
     else ctx.log(`[SEND] retry refusal not shown: the conversation changed (${refusal})`);
+  }
+
+  /**
+   * Creates a community poll in the selected salon: drawn at once as a pending row and sent through
+   * the salon send machinery, so a poll made with the link down is queued, not refused
+   * (`queueSalonPoll`). Throws only when no row could be drawn - the composer keeps its draft and
+   * says so; any other refusal is the row's own failed state and its banner.
+   */
+  async function sendPoll(ctx: MessagingContext, draft: ChannelPollDraft): Promise<void> {
+    const key = ctx.selectedContact;
+    const convo = key ? ctx.conversations.get(key) : undefined;
+    if (!key || !convo) {
+      ctx.log(`[SEND] poll not queued: no open salon (${key ?? 'none'})`);
+      throw new Error('no salon open for the poll');
+    }
+    const outcome = await queueSalonPoll(draft, key, makeSendDeps(ctx, convo), convo.name);
+    if (!outcome.echoed) throw new Error('the poll row could not be drawn');
+    if (outcome.refusal && ctx.selectedNow() === key) ctx.setSendError(outcome.refusal);
   }
 
   /**
@@ -2244,6 +2397,19 @@ export function useMessaging() {
         error
       );
       clearUnsentSalonText(ctx.userId, messageId);
+      // The entry may carry the upload session a past page life opened: nothing will finish it, so
+      // it goes back to the server now (durably) instead of waiting for its 24 h sweep.
+      const orphan = attachment.media.upload?.uploadId;
+      if (orphan) {
+        ctx.log(`[MEDIA] salon attachment ${id}… releasing the upload session of its lost file`);
+        void releaseUploadDurably(
+          ctx.userId,
+          orphan,
+          'the file of a salon attachment is gone',
+          (uploadId, reason) => mediaService.releaseResumableUpload(uploadId, getToken, reason),
+          ctx.log
+        );
+      }
       showToast(m.chat_salon_attachment_lost(), 'warning');
       return true;
     }
@@ -2786,7 +2952,7 @@ export function useMessaging() {
     let settled: Settled = { message: newMsg, fields: null, consumed: [] };
     if (arriving) {
       const stored = await storedRowsFor(ctx, normalized, [newMsg.id]);
-      const verdict = storedBodyVerdict(stored, newMsg.id, content);
+      const verdict = storedBodyVerdict(stored, newMsg.id, content, newMsg.serverTimestamp);
       if (verdict.kind !== 'new') {
         await settleStoredBodies(
           [verdict],
@@ -2862,7 +3028,15 @@ export function useMessaging() {
       const mineNow = countingReadPoint(row, ctx.userId.toLowerCase());
       const shouldMarkUnread =
         !verdict.reading &&
-        !isSalonMuted(normalized) &&
+        // THE MEMBER'S LEVEL FOR THIS SALON (none counts nothing, mentions only a message naming them).
+        salonArrivalCounts(
+          normalized,
+          mentionsUser(
+            content,
+            ctx.userId,
+            everyoneMentionOf(isChannelConversationId(normalized), options.everyoneVouched === true)
+          )
+        ) &&
         isUnreadForUser(newMsg, mineNow.stamped, mineNow.server);
       const unreadCount = shouldMarkUnread
         ? (row.unreadCount ?? 0) + 1
@@ -3043,6 +3217,11 @@ export function useMessaging() {
     // a phone whose screen shows another conversation, or none, tells the reader something happened
     // and gives them nothing to look at. Where this is false the OS notification is raised instead
     // and carries its channel's own sound, so exactly one audible signal is produced either way.
+    // A CATCH-UP ROW IS QUIET ONLY WHILE A DRAIN IS OPEN TO GIVE ITS ONE SIGNAL. A frame marked
+    // `catchUp` that no window or overlay is draining (one that overtook the mailbox listing is the
+    // case) has no drain end to wait for: it is heard as the live message it is.
+    const quietCatchUp =
+      options.catchUp === true && (bulkIngestActive() || messageCatchupDepth > 0);
     afterTheRow('playing the arrival tone', newMsg.id, () => {
       if (
         !isOwn &&
@@ -3051,18 +3230,31 @@ export function useMessaging() {
         !newMsg.isDeleted &&
         // Stale by the SERVER's clock when the row has it: a message delivered late arrives now.
         !isStaleInboundMessage(messageDate(newMsg)) &&
+        // A CATCH-UP'S MESSAGE IS NOT HEARD ONE BY ONE (`AddMessageToChatOptions.catchUp`): the drain
+        // that brought it gives at most one quiet signal at its end (`quietSignalAfterCatchUp`).
+        !quietCatchUp &&
         arrival.seen
       ) {
-        if (ctx.playReceiveTone) {
-          ctx.playReceiveTone(mentionsUser(content, ctx.userId, everyone));
-        } else {
-          ctx.playNotificationTone();
-        }
+        playArrivalTone(ctx, normalized, convo, mentionsUser(content, ctx.userId, everyone));
       }
     });
 
     // ONE DECISION, ASKED BY BOTH INBOUND PATHS - see `notifyInbound`.
-    if (!newMsg.isDeleted) {
+    if (!newMsg.isDeleted && quietCatchUp && !isOwn && !isSystem) {
+      // The drain's one signal is owed (state, no clock): spent when its last window closes.
+      const refusal = cachedLevelRefusal(
+        normalized,
+        convo,
+        mentionsUser(content, ctx.userId, everyone)
+      );
+      if (arrival.seen && !refusal) catchUpHeardWhereSeen = true;
+      else if (arrival.seen) {
+        console.log(`[NOTIF] Catch-up row in ${normalized} - ${refusal}; no trill owed.`);
+      }
+      console.log(
+        `[NOTIF] Inbound ${newMsg.id.slice(0, 8)} in ${normalized} came by catch-up - no tone, no notification (unread counts as usual).`
+      );
+    } else if (!newMsg.isDeleted) {
       afterTheRow('notifying the arrival', newMsg.id, () =>
         notifyInbound(
           ctx,
@@ -3076,7 +3268,7 @@ export function useMessaging() {
           resolvedTimestamp.getTime(),
           newMsg.serverTimestamp,
           1,
-          [{ senderId, at: resolvedTimestamp.getTime() }],
+          [{ senderId, at: resolvedTimestamp.getTime(), frameId: options.frameId ?? '' }],
           options.authorProven === true,
           arrival.seen
         )
@@ -3135,13 +3327,21 @@ export function useMessaging() {
   function storedBodyVerdict(
     stored: StoredRowsById | null,
     id: string,
-    content: string
+    content: string,
+    serverTimestamp?: number
   ): StoredBodyVerdict {
     if (!stored) return { kind: 'new' };
     if (stored.unreadable.has(id)) return { kind: 'unreadable', id };
     const row = stored.rows.get(id);
     if (!row) return { kind: 'new' };
-    if (shouldUpgradeMessage(row, content)) return { kind: 'upgrade', row, content };
+    if (shouldUpgradeMessage(row, content)) {
+      return {
+        kind: 'upgrade',
+        row,
+        content,
+        ...(serverTimestamp !== undefined ? { serverTimestamp } : {}),
+      };
+    }
     return { kind: 'held', id };
   }
 
@@ -3295,6 +3495,20 @@ export function useMessaging() {
         (await pendingFor(pendingDeps(ctx), normalized, [verdict.row.id])).get(verdict.row.id) ??
         [];
       const { row, content } = verdict;
+      // THE FRAME'S SERVER TIME DATES AN UNDATED PREVIEW. The iOS notification extension writes its
+      // cache entry with no `serverTimestamp`, so the stored preview is undated; copying only the
+      // row's own left it undated for good, and an undated foreign row sorts on the AUTHOR's clock
+      // and is bounded out of every read mark (`serverMarkCeiling`): the badge of that row never
+      // cleared. The in-memory upgrade already takes the arriving frame's (`mergeMessageUpgrade`).
+      const serverTimestamp = verdict.serverTimestamp ?? row.serverTimestamp;
+      if (row.serverTimestamp === undefined) {
+        console.log(
+          `[ADD_MSG] ${row.id.slice(0, 8)} was an undated preview - ` +
+            (serverTimestamp !== undefined
+              ? 'dated by the arriving frame'
+              : 'the arriving frame carries no server time either, it stays undated')
+        );
+      }
       // What waited for the row lands WITH the body, settled against the row as it was read; the
       // write below is a compare-and-set that leaves a row no longer a preview as it is
       // (`previewUpgradeOnto`), and what arrived since is settled after it (`settlePendingFor`).
@@ -3314,7 +3528,7 @@ export function useMessaging() {
         senderId: row.senderId,
         content,
         timestamp: row.timestamp,
-        ...(row.serverTimestamp !== undefined ? { serverTimestamp: row.serverTimestamp } : {}),
+        ...(serverTimestamp !== undefined ? { serverTimestamp } : {}),
         isFcmPreview: false,
         ...(settlement?.fields ? settledStoredPatch(settlement.fields) : {}),
       });
@@ -3427,6 +3641,8 @@ export function useMessaging() {
     const authorProvenIds = new SvelteSet<string>();
     // The salon rows whose `@tous` the server vouched for - see `AddMessageToChatOptions.everyoneVouched`.
     const everyoneVouchedIds = new SvelteSet<string>();
+    // The rows a catch-up brought - see `AddMessageToChatOptions.catchUp`: counted, never announced.
+    const catchUpIds = new SvelteSet<string>();
 
     let processedCount = 0;
     for (const pm of messages) {
@@ -3441,7 +3657,7 @@ export function useMessaging() {
       const existingMsg = byId.get(id);
       if (settledIds.has(id)) continue;
       if (!existingMsg) {
-        const verdict = storedBodyVerdict(stored, id, pm.content);
+        const verdict = storedBodyVerdict(stored, id, pm.content, pm.serverTimestamp);
         if (verdict.kind !== 'new') {
           storedVerdicts.push(verdict);
           // Settled once in this batch: a second copy of the id meets the same verdict.
@@ -3565,6 +3781,7 @@ export function useMessaging() {
       brandNew.push(newMsg);
       if (pm.authorProven === true) authorProvenIds.add(id);
       if (pm.everyoneVouched === true) everyoneVouchedIds.add(id);
+      if (pm.catchUp === true) catchUpIds.add(id);
       // The index is also the dedup set: a batch carrying the same id twice must add it once.
       byId.set(id, newMsg);
 
@@ -3685,10 +3902,19 @@ export function useMessaging() {
       );
     }
     const mine = countingReadPoint(base, ctx.userId.toLowerCase());
-    // A MUTED SALON RAISES NOTHING, the server's count of it being zero by the same rule.
-    const addedUnread = isSalonMuted(normalized)
-      ? 0
-      : toAdd.filter((msg) => isUnreadForUser(msg, mine.stamped, mine.server)).length;
+    // A MUTED SALON RAISES NOTHING and one at `mentions` only what names the member, the server's
+    // count of it following the same rule (`salonArrivalCounts`).
+    const addedUnread = toAdd.filter(
+      (msg) =>
+        salonArrivalCounts(
+          normalized,
+          mentionsUser(
+            msg.content,
+            ctx.userId,
+            everyoneMentionOf(isChannelConversationId(normalized), everyoneVouchedIds.has(msg.id))
+          )
+        ) && isUnreadForUser(msg, mine.stamped, mine.server)
+    ).length;
     const nextUnreadCount = isConversationOpen ? 0 : (base.unreadCount ?? 0) + addedUnread;
 
     // AGAINST THE ROW SHOWN NOW, like `toAdd`: a live edit or reaction that landed on one of these
@@ -3730,9 +3956,40 @@ export function useMessaging() {
     // re-run of this batch would meet them there and write nothing (rows before ratchet). A failed
     // announcement costs the banner or the other tabs' copy, never the row.
     try {
+      const isInbound = (msg: ChatMessage) =>
+        !msg.isSystem && !msg.isDeleted && !isOwnMessage(msg.senderId, ctx.userId);
+      // ONLY A LIVE ARRIVAL IS ANNOUNCED (`AddMessageToChatOptions.catchUp`): the flush's banner
+      // stands for the live messages alone. A catch-up's own rows are counted unread and heard at
+      // most once, when the drain ends (`quietSignalAfterCatchUp`).
       const lastInbound = [...toAdd]
         .reverse()
-        .find((msg) => !msg.isSystem && !msg.isDeleted && !isOwnMessage(msg.senderId, ctx.userId));
+        .find((msg) => isInbound(msg) && !catchUpIds.has(msg.id));
+      const caughtUp = toAdd.filter((msg) => isInbound(msg) && catchUpIds.has(msg.id)).length;
+      if (caughtUp > 0) {
+        console.log(
+          `[NOTIF] Batch into "${normalized}" holds ${caughtUp} message(s) from a catch-up - no per-message banner or tone.`
+        );
+        // Owed only while a drain is open to spend it: with none, nothing would ever clear it.
+        if (arrival.seen && (bulkIngestActive() || messageCatchupDepth > 0)) {
+          const namesMe = toAdd.some(
+            (msg) =>
+              isInbound(msg) &&
+              catchUpIds.has(msg.id) &&
+              mentionsUser(
+                msg.content,
+                ctx.userId,
+                everyoneMentionOf(
+                  isChannelConversationId(normalized),
+                  everyoneVouchedIds.has(msg.id)
+                )
+              )
+          );
+          const refusal = cachedLevelRefusal(normalized, convo, namesMe);
+          if (refusal) {
+            console.log(`[NOTIF] Catch-up rows in ${normalized} - ${refusal}; no trill owed.`);
+          } else catchUpHeardWhereSeen = true;
+        }
+      }
       // AND IT ASKS THE APP, NOT THE DOCUMENT - THIS GUARD WAS THE ONE SITE IN THIS FILE THAT STILL
       // DID NOT (2026-09-24). `document.visibilityState` is permanently `'visible'` in a backgrounded
       // Android Tauri WebView - `hidden: false` and `hasFocus: true` too, byte for byte its
@@ -3773,9 +4030,8 @@ export function useMessaging() {
           `[NOTIF] Batch into "${normalized}" restored ${toAdd.length} message(s) from an archive - a replay is not an arrival, nothing raised.`
         );
       } else if (lastInbound) {
-        const inbound = toAdd.filter(
-          (msg) => !msg.isSystem && !msg.isDeleted && !isOwnMessage(msg.senderId, ctx.userId)
-        );
+        const inbound = toAdd.filter((msg) => isInbound(msg) && !catchUpIds.has(msg.id));
+        const frameOfRow = framesByRowOf(messages);
         notifyInbound(
           ctx,
           normalized,
@@ -3801,6 +4057,8 @@ export function useMessaging() {
             senderId: msg.senderId,
             at: msg.timestamp.getTime(),
             serverAt: msg.serverTimestamp ?? 0,
+            // The queue row this message came from: the id a wake notice announced it by.
+            frameId: frameOfRow.get(msg.id)?.[0] ?? '',
           })),
           // The banner's message is the LAST one, so its proof is the one that names the speaker.
           authorProvenIds.has(lastInbound.id),
@@ -4079,6 +4337,18 @@ export function useMessaging() {
             ? 'audio'
             : 'file';
 
+    // ONE SEND, ONE BATCH: the photos and videos picked together and sent in this gesture share an id
+    // every reader groups them by (`MediaMsg.batch_id`); two separate sends never do, whatever the gap.
+    const batches = assignMediaBatch(
+      fileEntries.map((entry) => mediaTypeFromMime(entry.file.type)),
+      () => crypto.randomUUID()
+    );
+    if (batches.some(Boolean)) {
+      ctx.log(
+        `[SEND] ${fileEntries.length} file(s) of one send: ${batches[batches.findIndex(Boolean)]?.batchCount} photos/videos stacked as one batch`
+      );
+    }
+
     if (fileEntries.length > 0) {
       // The staging was claimed at the tap, above; a failure below re-stages what is unsent.
       // EVERY FILE OF ONE TAP IS DATED BY THE TAP, one millisecond apart in staging order: the queue
@@ -4113,6 +4383,7 @@ export function useMessaging() {
             ...(entry.voiceNote ? { voiceNote: true } : {}),
             ...(entry.durationMs ? { durationMs: entry.durationMs } : {}),
             ...(entry.loudness ? { loudness: entry.loudness } : {}),
+            ...batches[index],
           };
           // The quote the placeholder row is drawn with (the real envelope is built from the same
           // reference once the upload names the blob).
@@ -5887,6 +6158,7 @@ export function useMessaging() {
     /** Main send handler: uploads pending media then sends a text message. */
     handleSendChat,
     retrySend,
+    sendPoll,
     discardSend,
     takeBackSend,
     resumeUnsentSends,

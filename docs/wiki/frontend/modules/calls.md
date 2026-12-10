@@ -45,7 +45,7 @@
 >    native handlers branch on `call_invite` BEFORE the level gate. **DECIDED 2026-10-18: a ring
 >    obeys the conversation's own CALL PERMISSION, not the level** - see
 >    [the call permission](#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18).
->    ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions))
+>    ([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner))
 > 3. **The network blocker was removed by DESIGN, not by an outbound rule (measured 2026-10-15).**
 >    The School border drops the host's outbound UDP, and the SFU's TURN client (webrtc-rs 0.17)
 >    speaks only UDP 3478 to Cloudflare TURN, so the SFU path can never connect from production
@@ -625,7 +625,7 @@ WhatsApp does. The five switches moved in ONE commit; `callsCompiled.test.ts` as
 | Switch | File | What it does when on |
 | --- | --- | --- |
 | `CALLS_NATIVE_RING_COMPILED` | `features.ts` | the fact the others mirror; the iPhone sends its PushKit token at `push/register` instead of an explicit `null` (`voipRegistrationField`) |
-| `CALLS_ENABLED` | `CanariFirebaseMessagingService.kt` | a `call_ring` FCM data push raises the CallStyle ring on the `canari_calls_v2` channel (`canari_calls` until Canari's own ring, 2026-11-01) instead of being dropped (a decrypted MLS `call_invite` never rings, switch or not) |
+| `CALLS_ENABLED` | `CanariFirebaseMessagingService.kt` | a `call_ring` FCM data push raises the CallStyle ring on the `canari_calls_v3` channel (`canari_calls` until Canari's own ring, 2026-11-01) instead of being dropped (a decrypted MLS `call_invite` never rings, switch or not) |
 | `USE_FULL_SCREEN_INTENT` | `AndroidManifest.xml` | lets that ring open `IncomingCallActivity` over the lock screen; without it Android shows a heads-up banner only |
 | `kCanariCallsEnabled` | `canari_push.mm` | installs the `PKPushRegistry` and the `CXProvider` at process start; `CanariReportIncomingCall` reports to CallKit instead of returning |
 | `voip` | `Info.plist` + `project.yml` `UIBackgroundModes` | the only way PushKit hands out a token; App Review checks it is used |
@@ -2051,7 +2051,7 @@ of its own). Written by `PATCH /api/mls/groups/:groupId/calls` `{ allowed: boole
 non-member, 400 for a non-boolean); read in the same `GET /api/mls/notification-preferences` the
 client makes at sign-in, as `groupCalls` (explicit choices only - an absent group never chose). It
 refreshes on the same three occasions as the level
-([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions)),
+([chat-delivery](../../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-and-counts-at-mentions-the-device-decides-the-banner)),
 and the server reads the column at each ring, so a stale client copy can only mis-draw the in-app
 ring of an OPEN session, never a push. **Named case: a cold start.** An invite replayed before the
 first `load()` answers (or after it failed) finds no preference, so every conversation reads as
@@ -2706,6 +2706,82 @@ is `holdVideoToVp8`, the camera refusal `refuseCameraSender`'s UI half, the micr
 their streams (the SFU drops them, `drop_publisher_tracks`; the browser fires `removetrack` and mutes
 the track, never `ended`).
 (5) Only then `groupCallVersion` 2 is declared on `initiate`/`room-token`/push registration.
+
+### The Cloudflare leg of the app (WP-GC4 client, `cloudflare` flavour, 2026-12-08)
+
+**Built as a module and its HTTP client, NOT wired into `CallService`, `groupCallVersion` still 1.**
+`services/callCloudflareLeg.ts` (`CallCloudflareLeg`) is the sibling of `CallSfuLeg` for a room whose
+token says `mode: "cloudflare"` ([the proxy](#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)); it
+shares `CallSfuLegHooks` (minus the socket), so the transform attach, the VP8 hold and the camera
+refusal stay `CallService`'s one implementation. `utils/callCloudflareApi.ts` is the HTTP side
+(`createCallCloudflareApi(roomId, roomToken)`, a refusal thrown as `ApiRefusalError`, its code from the
+body).
+
+- **Seat, push, pull.** `join()`: `session` (the seat; `others` goes to `onJoined`), one offer with the
+  send-only transceivers pushed as `<kind>-<n>` (`tracks`, `location: local`), the answer applied, then
+  a pull of what `roster` lists. `syncRoster()` pulls what is not held and reports gone the tracks of a
+  seat that left or was replaced (a new session id for the same user). It never runs on a timer: the
+  owner calls it on a join or an announcement.
+- **Attribution is a fact held before the track exists.** The leg asks for (session, track name);
+  Cloudflare's answer names each pulled track's `mid`; `ontrack` fires inside `setRemoteDescription`
+  and the transceiver's `mid` names the sender whose frames the RECEIVER transform opens. Two
+  participants push the same names (`audio-0`), so the answer's tracks are matched to the request BY
+  POSITION and the name is checked: a mismatch ends the leg (`CallCloudflareStepError`, step `pull`).
+  A pulled transceiver no request named ends it (`CallCloudflareTrackUnattributedError`). **Owed: a dev
+  reading that Cloudflare lists a pull's tracks in request order** (the check turns a wrong guess into
+  a loud failure, never a mis-keyed track).
+- **Failure ends the leg, once, through `onFailed`**: a refused seat (full room, relay unconfigured), a
+  pushed track Cloudflare refused, a `failed` connection, a refused renegotiation. A pulled track
+  Cloudflare refuses is logged at ERROR and asked for again at the owner's next `syncRoster`
+  (deliberate and bounded: no timer, the owner decides when). A departure is a SEAT replaced or
+  released (a new session id, or the seat gone from the roster), never a track retracted: the leg
+  reports gone every pulled track of a session no longer on the roster.
+- **The mute contract is the owner's to keep**: `track.enabled = false`, never `replaceTrack(null)`
+  (the seat would be pruned after 30 s, [above](#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)).
+
+Pinned by `callCloudflareLeg.test.ts` (the transform in the creating task, seat then push, the pull and
+its attribution, two participants with the same names, no double pull, a replaced device, the
+unattributed track, the position check - FAILS without it - a refused push or seat, a failed
+connection, leave) and `callCloudflareApi.test.ts`. **What still stands between this and a five-way
+call on dev** is the list in [the backlog entry](../../backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md):
+the `CallService` wiring and the announcement, `groupCallVersion` 2, the scheduled probe through the
+proxy, the bench reading.
+
+### `CallService` joins the Cloudflare relay (WP-GC4 client, 2026-12-08)
+
+**Wired for the `cloudflare` flavour, dark: `groupCallVersion` is still 1, so the server never signs
+`mode: "cloudflare"` for this build.** `adoptCallKind` reads `roomTokenMode` next to the seat cap and
+keeps it in `roomMode` (a mode on a call with no seat cap, an unreadable mode and `sfu` are each a
+typed `CallE2eSetupError`, the last carrying `RoomTokenModeUnsupportedError`: this build has no SFU
+leg yet). Both ends then enter the room through `joinRoom`: `p2p` is `connectSignalling` as before,
+`cloudflare` is `joinRelayRoom`, which owns NO socket.
+
+- **`services/callRelayRoom.ts` (`CallRelayRoom`) holds one relay room**: the `CallCloudflareLeg`, one
+  `MediaStream` per participant (the tiles, in the order they first had media), and the room's E2E
+  evidence. `CallService` holds one nullable `relay`, so the mesh code paths stay untouched.
+- **The transform scope**: `attachSenderTransform`/`attachReceiverTransform`/`transformOptions` take a
+  `CallTransformScope` (tag, epoch, receive peer), which a mesh `CallLeg` satisfies and the room
+  builds for its one connection; the receiver's scope names the sender the pull attributed.
+- **Evidence**: the relay's connection is one connection with one epoch. `noteE2eEvidence`,
+  `syncE2eProven` and `onUndecryptable` read the room when the frame's epoch is its own: proven once
+  its worker saw a frame encrypted AND one decrypted, and the key-mismatch notice is withheld when
+  another receiver decrypted.
+- **The seat count** (WP-GC6): `onJoined(others)` seats this device in `CallRoomOccupancy`; every roster
+  read states the count again (`restated`, the relay has no `Peer*` frames), so a hangup says
+  `roomEmpty` from the proxy's own count - but NOTHING calls `syncRoster` yet, so the count is the
+  join's only: a hangup after others joined wrongly says `roomEmpty` (see the backlog entry; the flip to
+  `groupCallVersion` 2 waits for the announcement). `cleanup` gives the seat back (`leave()`, not
+  awaited, its rejection logged). `leave()` closes the leg, then AWAITS a seat claim in flight and
+  releases a session id that arrives late (no timer, no wait for the proxy's 30 s prune); a join that
+  finds the leg ended keeps the id for that release and announces nothing.
+- **Failure** is `onRelayFailed`, once, through `failCall`: the proxy's refusal code is worded
+  (`GROUP_CALL_ROOM_FULL`, `GROUP_CALL_RELAY_UNAVAILABLE` in `describeCallFailure`), never its message.
+
+Pinned by `callRelayRoom.test.ts`, `callRoomOccupancy.test.ts` (`restated`), `callFailure.test.ts`,
+`callCloudflareLeg.test.ts` (the roster's seat count) and `CallService.p2p.test.ts` (the SFU and the
+mode refusals, the last FAILING without the `sfu` refusal). **Not in this step**: the announcement,
+the SFU flavour, a camera turned on mid-call and the video-quality ladder on a relay call, and
+every reading ([backlog entry](../../backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md)).
 
 ### The Cloudflare relay (WP-GC3, server half, 2026-11-16)
 
@@ -3968,7 +4044,7 @@ rendered by `tools/notification-sounds/render.mjs` for every surface:
 
 | Surface | What rings | Where |
 | --- | --- | --- |
-| Android, app closed or locked (the native ring) | the CallStyle ring on channel `canari_calls_v2`, `FLAG_INSISTENT`, so the channel's sound loops | `res/raw/canari_ring.wav` |
+| Android, app closed or locked (the native ring) | the CallStyle ring on channel `canari_calls_v3`, `FLAG_INSISTENT`, so the channel's sound loops | `res/raw/canari_ring.wav` |
 | Android, app ON SCREEN (the page's incoming screen) | `CallRingPlayer.kt`: a looping `MediaPlayer`, `USAGE_NOTIFICATION_RINGTONE`, transient audio focus; off screen it hands the call to the native ring above | the same file |
 | iPhone, CallKit (VoIP push or FCM ring) | `CXProviderConfiguration.ringtoneSound` | `gen/apple/CallSounds/canari_ring_callkit.wav` (25 s, CallKit repeats it) |
 | iPhone open app, web, desktop | the shared tone output, the file looped by its `AudioBufferSourceNode` at -9 dB (`RING_IN_APP_GAIN`) | `static/sounds/canari_ring.wav` |
@@ -4658,7 +4734,7 @@ VoIP push tokens are persisted to `voip_token.txt` and registered via `/api/mls/
 
 `CanariFirebaseMessagingService` handles `call_ring` data pushes:
 
-- Channel `canari_calls_v2` (IMPORTANCE_HIGH, `USAGE_NOTIFICATION_RINGTONE`, `setBypassDnd`), sounding Canari's ring `res/raw/canari_ring.wav` ([the incoming ring](#the-incoming-ring-canaris-own-owner-2026-11-01))
+- Channel `canari_calls_v3` (IMPORTANCE_HIGH, `USAGE_NOTIFICATION_RINGTONE`, `setBypassDnd`), sounding Canari's ring `res/raw/canari_ring.wav` ([the incoming ring](#the-incoming-ring-canaris-own-owner-2026-11-01))
 - `NotificationCompat.CallStyle.forIncomingCall` (API 31+)
 - Full-screen intent (`USE_FULL_SCREEN_INTENT`) = `IncomingCallActivity`, a screen that asks - never the answer itself
 - `FLAG_INSISTENT` looping ringtone

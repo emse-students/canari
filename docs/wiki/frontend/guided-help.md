@@ -249,7 +249,7 @@ Built 2026-11-04. All `kind: 'hint'`, once per account, listed after the tour in
 | Id | Route | Anchor(s) | Steps (fr) |
 | --- | --- | --- | --- |
 | `hint-feed-tabs` | `/posts` | `posts.tab.associations`, `.foryou`, `.all`: each tab of `FeedTabRow` | one step per tab, reusing the `posts_tabs_info_*` strings of the removed (i) button (rewritten in "vous", like every guide string); since 1.6.9 the steps are Associations, Pour toi (`posts_tabs_info_foryou_*`) and Campus (`posts_tabs_info_campus_*`) - the id is unchanged, so an account that saw the hint before 1.6.9 is not shown it again (replayable from Settings) |
-| `hint-reels` | `/posts` | `posts.reels`: the CanaReels icon (`ReelsEntryButton`), the control that OPENS the viewer | "CanaReels" - short videos, full screen, swipe for the next |
+| `hint-reels` | `/posts` | `posts.reels`: the CanaReels icon (`ReelsEntryButton`), the control that OPENS the viewer | "CanaReels" - short videos, full screen, swipe for the next; placed LEFT of the icon (below it sat on the first post) |
 | `hint-chats` | `/chat` | `chat.new`: the "+" of the list header (`SidebarHeaderControls`), which opens the new-conversation modal | "Démarrer une discussion" - the + creates a discussion (a channel in communities), touch a conversation to open it; left out (not-rendered) where the list is not drawn |
 
 **The feed tabs' (i) button is gone** (`FeedTabsInfo.svelte` and its test deleted): the explanation is
@@ -258,6 +258,8 @@ lists every hint that declares `replay` (`{ label, route }` on its `GuideDefinit
 tabs, CanaReels and chats hints. A button records the request and opens the hint's page, where it
 starts at the next quiet moment (the event and form hints are bound to a conditional or deep page and
 have no button). The welcome tour keeps its own row above.
+
+**A one-step hint is recorded the moment it is shown** (`GuideEngine.#recordOnShow`, 2026-12-08): a non-modal hint was only recorded when it ENDED, and a reload, a closed tab or a killed app never ends it, so the CanaReels hint came back on every feed load. Multi-step hints and tours keep recording at their end.
 
 **A hint left by navigation before its LAST step is put back** (offered again on a later visit),
 not recorded: nobody read it. Finished, skipped, Esc, Back and a navigation from the last step still
@@ -294,6 +296,26 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.10.0
+
+The what's-new (`guides/whatsNew1100.ts`), replacing 1.9.2's. **THE RULE (owner, 2026-12-09, [decisions](../decisions/owner-decisions-of-2026-12-09.md)): AT MOST 3 items, each ONE short line (icon + sentence, 60 characters at most in French and English), only what the member can see or do that is new - no fix, nothing technical.** A step carries `items: { icon, text }[]` (not a `body` paragraph), drawn by `GuideOverlay` as a compact list. A version with no real novelty declares `NO_NEWS_FOR = '<version>'` in `guides/index.ts` and shows nothing. `guideNews.test.ts` fails on more than 3 items, an over-long message, a paragraph key, or a stale id. 1.10.0 is ONE id, `whats-new-1-10-0`: mark everything read, simpler mail reply, new sounds. `store/whats-new.txt` may list visible fixes too and need not equal it. Pinned in `guides/whatsNew1100.test.ts`.
+The retirement rule below holds: 1.9.2's id stays on the allowlist for old clients.
+
+## What's new in 1.9.2
+
+Replaced by 1.10.0's (above); kept as the target of the 1.9.2 changelog. One centred id, `whats-new-1-9-2`: a salon at Mentions stays quiet, school-mail tools, the search page, no notification prompt after two "Plus tard".
+
+**Retirement rule:** a news id stays on the allowlist (JSON and both `HELP_IDS`) for good; once no guide declares it, it is simply never handed out again. Older clients still POST it, and an unlisted id is a 400 `HELP_ID_UNKNOWN` plus a server warning. 1.9.0's, 1.9.1's and 1.9.2's ids (the `-mail` ones included) are kept this way; `helpIds.contract.test.ts` and `help-ids.spec.ts` pin it. `guideNews.test.ts` still accepts a `-mail` twin of the version's id, for a later news that waits on a server mode (`guides/mailGate.ts` holds that predicate).
+
+Pinned in `guides/whatsNew1100.test.ts` (declared, one centred step, route, recorded as seen when the welcome tour is met first).
+
+**A NEW account meets the mail tab through the welcome tour**, not the news: the tour's `mail` step,
+after the chats step, on `nav.mail`, `when: mailTabIsOn` (an ineligible address leaves the step out).
+
+## What's new in 1.9.1
+
+Replaced by 1.9.2's (above); kept as the target of the 1.9.1 changelog. It was TWO ids (`whats-new-1-9-1-mail`, gated on the `mail.mode` server mode and on `nav.mail` being drawn, and the centred `whats-new-1-9-1`), split so that the mail step never burnt while the tab was hidden. Both ids stay on the allowlist for old clients.
+
 ## Batch 3 - associations and the campus space
 
 Built 2026-11-04 on the owner's scope of that day (all four items; item 1 reshaped by the correction below), all `kind: 'hint'`, once per
@@ -318,7 +340,7 @@ the right.** Two mechanisms, both reading what the interface already draws by:
 | `hint-asso-shop` | `/associations/<slug>` | `asso.shop` (the Shop hub row) | any signed-in visitor of an association whose shop is non-empty: the hub draws the row only then (`mayOpenPublicSection`), else the step is left out | "La boutique de l'association" - buy products and tickets, pay the cotisation that makes you a cotisant, with the tariffs and offers reserved to cotisants |
 | `hint-asso-post-as` | `/posts` | `posts.compose` (the SAME opening control as `hint-create-post`: phone "+" or desktop "Publier"; never inside the modal, decision 1) | `eligible: canPostAsAssociation` (`lib/posts/postAsAccess.svelte.ts`), which asks `listPostAsAssociations()`, the list the "Publier en tant que" picker offers | "Publier au nom d'une association" - names the picker at the top of the form |
 | `hint-asso-manage` | `/associations/<slug>` | `asso.manage` (the "Gestion de l'asso" link, which OPENS the area), `asso.agenda` (Agenda hub row) | both marked only when `canManage` (the link's own condition); the agenda row also needs `canProposeEvent`, the agenda section's edit right | "Gérer l'association", "L'agenda de l'association" (en: "The association's calendar" - the hub row is labelled Calendar in English, Agenda in French; the hint names the row's own label) |
-| `hint-asso-manage-hub` | `/associations/<slug>/edit` | `asso.edit.members`, `asso.edit.audience` (hub rows) | the hub draws a row only for a reader who holds its right (`visibleEditSections`), so the audience step (platform admin or BDE super-admin) is left out for a manager without it | "Membres et droits", "Le public de l'association" |
+| `hint-asso-manage-hub` | `/associations/<slug>/edit` | `asso.edit.members` (Membres row), `asso.edit.audience` (Profil row) | the hub draws a row only for a reader who holds its right (`visibleEditSections`), so the audience step (platform admin or BDE super-admin) is left out for a manager without it | "Membres et droits", "Le public de l'association" |
 
 **Owner correction, 2026-11-04: one does not "join" an association.** One pays a cotisation in its
 shop; only its managers edit the member list. The first draft's `hint-asso-join` (follow, members,

@@ -55,6 +55,8 @@ import {
 } from './review-cohort-community';
 import { DELIVERY_TIMEOUT_MS, deliveryUrl } from '../internal/service-urls';
 import { fetchUserDeviceCount } from '../internal/delivery.client';
+import { queueMediaDeletes } from '../internal/media-delete-outbox';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import {
   cancelDistributionDeparture,
   channelScope,
@@ -371,6 +373,43 @@ export function roleLabelOfBody(body: unknown): unknown {
   return (body as { label: unknown }).label;
 }
 
+/**
+ * The whole top-to-bottom order of one member's communities after they arranged `orderedIds`.
+ *
+ * The rail's order belongs to the ACCOUNT (it is the member's own row, `channel_members.sortOrder`),
+ * and one write must leave it total, whatever the caller sent:
+ * - an id the member is not in is ignored (stale, or never theirs), a repeated id counts once;
+ * - a community the list does not name (joined meanwhile) goes AFTER the named ones, in the order
+ *   it already held, ties broken by id;
+ * - positions are rewritten 0..n-1 for every row (dense right after a write; a later join takes max + 1, and ties break by id), so the same list sent twice is the same state.
+ */
+export function rankMemberCommunities(
+  rows: readonly { workspaceId: string; sortOrder: number }[],
+  orderedIds: readonly string[]
+): { workspaceId: string; sortOrder: number }[] {
+  const held = new Set(rows.map((r) => r.workspaceId));
+  const named: string[] = [];
+  const seen = new Set<string>();
+  for (const id of orderedIds) {
+    if (!held.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    named.push(id);
+  }
+  const rest = rows
+    .filter((r) => !seen.has(r.workspaceId))
+    .sort((a, b) => a.sortOrder - b.sortOrder || (a.workspaceId < b.workspaceId ? -1 : 1))
+    .map((r) => r.workspaceId);
+  return [...named, ...rest].map((workspaceId, sortOrder) => ({ workspaceId, sortOrder }));
+}
+
+/** Compares two communities of one member's rail: stored position, then id so it is total. */
+export function compareRailOrder(
+  a: { id: string; position: number },
+  b: { id: string; position: number }
+): number {
+  return a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 /** The community's own order: the arranged position, then age, then id so it is total. */
 export function sortChannels<T extends Pick<Channel, 'id' | 'sortOrder' | 'createdAt'>>(
   channels: T[]
@@ -415,6 +454,26 @@ export function vouchedEveryoneMention(
 /** Whether a stored row carries a vouched `@tous` (`metadata.mentionsEveryone`, see above). */
 export function rowMentionsEveryone(row: Pick<ChannelMessage, 'metadata'>): boolean {
   return (row.metadata as { mentionsEveryone?: boolean } | null)?.mentionsEveryone === true;
+}
+
+/** The most mentioned ids one send may name: a bound on a client-supplied array. */
+const MAX_NAMED_MENTIONS = 500;
+
+/**
+ * The sender's cleartext mention list, trimmed, lowercased, de-duplicated and bounded. It is NEVER
+ * stored as a list: it feeds the push filter and ONE row per member who can read the salon in
+ * `channel_unread_mentions` (migration 203), which lives until that member has read the message -
+ * who mentioned whom is not kept for the lifetime of an encrypted salon's message (principle 1).
+ */
+export function cleanMentionIds(ids: readonly unknown[] | undefined): string[] {
+  const out = new Set<string>();
+  for (const id of ids ?? []) {
+    if (typeof id !== 'string') continue;
+    const clean = id.trim().toLowerCase();
+    if (clean) out.add(clean);
+    if (out.size >= MAX_NAMED_MENTIONS) break;
+  }
+  return [...out];
 }
 
 /** How far past the server's clock a `channel_read` `readAt` may be before it is clamped. */
@@ -1333,6 +1392,63 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
+   * Deletes the mention entries of `userId` in every salon of the community they leave, through the
+   * departure's transaction `m`: nothing about who named them outlives their membership
+   * (`channel_unread_mentions`, migration 203). A private salon they lose is handled by
+   * {@link stripFromChannels}.
+   */
+  private async dropMentionsOfLeaver(
+    m: EntityManager,
+    workspaceId: string,
+    userId: string
+  ): Promise<void> {
+    const dropped: unknown[] = await m.query(
+      `DELETE FROM channel_unread_mentions n
+        USING channels ch
+        WHERE ch.id = n."channelId" AND ch."workspaceId" = $1 AND n."userId" = $2
+       RETURNING 1`,
+      [workspaceId, userId]
+    );
+    this.logger.debug(
+      `[UNREAD] mentions dropped at departure workspace=${workspaceId} user=${userId.slice(0, 8)} rows=${dropped.length}`
+    );
+  }
+
+  /**
+   * Deletes the mention entries of `userId` whose message the member's read mark or
+   * private cleared mark has passed - the moment they stop being needed (migration 203; durable
+   * state, no clock). Scoped to `channelIds` when given. BEST EFFORT and never thrown: the count
+   * itself ignores a row at or below the mark, so a failed sweep leaves a row that is already inert,
+   * and it is swept at the next advance; it is logged because a sweep that never works keeps what it
+   * should have dropped.
+   */
+  private async sweepReadMentions(userId: string, channelIds?: readonly string[]): Promise<void> {
+    try {
+      const swept: unknown[] = await this.messageRepo.query(
+        `DELETE FROM channel_unread_mentions n
+          USING channels ch, channel_members cm
+          WHERE n."userId" = $1
+            AND ($2::uuid[] IS NULL OR n."channelId" = ANY($2::uuid[]))
+            AND ch.id = n."channelId"
+            AND cm."workspaceId" = ch."workspaceId" AND cm."userId" = n."userId"
+            AND floor(extract(epoch from n."createdAt") * 1000)::bigint <= GREATEST(
+                  COALESCE((cm."readMarks" ->> ch.id::text)::bigint, 0),
+                  COALESCE((cm."clearedMarks" ->> ch.id::text)::bigint, 0)
+                )
+         RETURNING 1`,
+        [userId, channelIds ? [...channelIds] : null]
+      );
+      this.logger.debug(
+        `[UNREAD] mentions swept user=${userId.slice(0, 8)} salons=${channelIds?.length ?? 'all'} rows=${swept.length}`
+      );
+    } catch (err) {
+      this.logger.warn(
+        `[UNREAD] mention sweep failed user=${userId.slice(0, 8)}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  /**
    * Removes `userId` from each salon's `allowedUsers`, through the departure's transaction `m`.
    *
    * EACH ROW IS RE-READ `FOR UPDATE` before it is written. `channels` was read before the lock, and
@@ -1346,6 +1462,13 @@ export class ChannelService implements OnApplicationBootstrap {
     userId: string
   ): Promise<void> {
     const normalised = userId.trim().toLowerCase();
+    // The mentions of a salon the account can no longer read go with the access (migration 203).
+    if (channels.length > 0) {
+      await m.query(
+        `DELETE FROM channel_unread_mentions WHERE "userId" = $1 AND "channelId" = ANY($2::uuid[])`,
+        [userId, channels.map((c) => c.id)]
+      );
+    }
     for (const channel of channels) {
       const locked = await m.getRepository(Channel).findOne({
         where: { id: channel.id },
@@ -1448,6 +1571,7 @@ export class ChannelService implements OnApplicationBootstrap {
       }
       if (guard) await guard(m);
       await this.stripFromChannels(m, held, userId);
+      await this.dropMentionsOfLeaver(m, workspaceId, userId);
       await closeNicknameReportsOfLeaving(m, workspaceId, userId);
       await m.getRepository(ChannelMember).delete({ workspaceId, userId });
     });
@@ -1556,7 +1680,7 @@ export class ChannelService implements OnApplicationBootstrap {
 
     const workspace = await this.workspaceRepo.findOne({
       where: { id: workspaceId },
-      select: { id: true, distributionGroupId: true },
+      select: { id: true, distributionGroupId: true, imageMediaId: true },
     });
     const groupIds = [
       workspace?.distributionGroupId,
@@ -1577,6 +1701,14 @@ export class ChannelService implements OnApplicationBootstrap {
       await mgr.delete(ChannelRole, { workspaceId });
       await mgr.delete(WorkspaceInvite, { workspaceId });
       await mgr.delete(Workspace, { id: workspaceId });
+      // The community's image is owed a delete, in the same transaction (the outbox's drain checks
+      // that nothing else cites it first).
+      await queueMediaDeletes(
+        mgr,
+        this.logger,
+        [workspace?.imageMediaId],
+        'a community was deleted'
+      );
     });
 
     this.logger.log(
@@ -2389,6 +2521,7 @@ export class ChannelService implements OnApplicationBootstrap {
       workspaceId: savedWs.id,
       userId: input.createdBy,
       roleIds: [savedAdminRole.id],
+      sortOrder: await this.nextMemberSortOrder(input.createdBy, this.memberRepo),
     });
     await this.memberRepo.save(adminMember);
 
@@ -3376,22 +3509,61 @@ export class ChannelService implements OnApplicationBootstrap {
         viewerCanModerate: canModerateByWorkspace.get(w.id) ?? false,
         viewerCanManageChannels: canManageChannelsByWorkspace.get(w.id) ?? false,
       }))
-      .sort(
-        (a, b) => (sortOrderByWorkspace.get(a.id) ?? 0) - (sortOrderByWorkspace.get(b.id) ?? 0)
+      .sort((a, b) =>
+        compareRailOrder(
+          { id: a.id, position: sortOrderByWorkspace.get(a.id) ?? 0 },
+          { id: b.id, position: sortOrderByWorkspace.get(b.id) ?? 0 }
+        )
       );
   }
 
   /**
-   * Persists the calling user's personal top-to-bottom order for their communities.
-   * Ids absent from `orderedIds` keep their previous sortOrder (sort after the reordered ones).
+   * Persists the calling user's top-to-bottom order for their communities: the account's order, read
+   * back by every device (charter principle 1 - the server already knows the membership, so the
+   * order reveals nothing new). ONE idempotent whole-order write in one transaction, merged by
+   * {@link rankMemberCommunities}: unknown ids ignored, communities the list omits kept after it.
    */
   async reorderWorkspacesForUser(userId: string, orderedIds: string[]): Promise<void> {
-    this.logger.debug(`reorder ${orderedIds.length} workspaces for user=${userId}`);
-    await Promise.all(
-      orderedIds.map((workspaceId, index) =>
-        this.memberRepo.update({ userId, workspaceId }, { sortOrder: index })
-      )
-    );
+    if (!Array.isArray(orderedIds) || orderedIds.some((id) => typeof id !== 'string')) {
+      this.logger.warn(`[RAIL_ORDER] REFUSED malformed order user=${userId.slice(0, 8)}`);
+      throw new BadRequestException('orderedIds must be an array of workspace ids');
+    }
+    this.logger.debug(`reorder ${orderedIds.length} workspaces for user=${userId.slice(0, 8)}`);
+    await this.memberRepo.manager.transaction(async (m) => {
+      const repo = m.getRepository(ChannelMember);
+      // The member's rows are locked in a fixed order first, so two devices reordering at once
+      // serialise instead of deadlocking on each other's row order.
+      const rows = await repo.find({
+        where: { userId },
+        order: { workspaceId: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const ranked = rankMemberCommunities(rows, orderedIds);
+      const heldIds = new Set(rows.map((r) => r.workspaceId));
+      const ignored = orderedIds.filter((id) => !heldIds.has(id)).length;
+      if (ignored > 0) {
+        // Expected input (a stale or partial list from an older client), so not a warning.
+        this.logger.log(
+          `[RAIL_ORDER] ${ignored} id(s) ignored (not a member) user=${userId.slice(0, 8)}`
+        );
+      }
+      for (const { workspaceId, sortOrder } of ranked) {
+        await repo.update({ userId, workspaceId }, { sortOrder });
+      }
+      this.logger.log(`[RAIL_ORDER] wrote ${ranked.length} positions user=${userId.slice(0, 8)}`);
+    });
+  }
+
+  /**
+   * The rail position a community joined now takes: one past this member's last, so a join lands at
+   * the END of the account's order instead of tying with the first.
+   */
+  private async nextMemberSortOrder(
+    userId: string,
+    repo: Repository<ChannelMember>
+  ): Promise<number> {
+    const last = await repo.maximum('sortOrder', { userId });
+    return last === null || last === undefined ? 0 : last + 1;
   }
 
   /** The sortOrder a salon created now takes: one past the community's current last. */
@@ -3652,9 +3824,13 @@ export class ChannelService implements OnApplicationBootstrap {
   private async updateWorkspaceColumns(
     workspaceId: string,
     columns: Partial<Pick<Workspace, 'imageMediaId' | 'historyVisibility'>>,
-    what: string
+    what: string,
+    manager?: EntityManager
   ): Promise<void> {
-    const updated = await this.workspaceRepo.update({ id: workspaceId }, columns);
+    const updated = await (manager ? manager.getRepository(Workspace) : this.workspaceRepo).update(
+      { id: workspaceId },
+      columns
+    );
     if (updated.affected !== 1) {
       this.logger.warn(
         `[WORKSPACE] ${what} NOT set, community gone since its read workspace=${workspaceId} affected=${updated.affected ?? 'unknown'}`
@@ -3694,7 +3870,43 @@ export class ChannelService implements OnApplicationBootstrap {
         )
       );
 
-    await this.updateWorkspaceColumns(workspaceId, { imageMediaId: mediaId }, 'image');
+    // A cover image is only ever one THE ACTOR uploaded (or the one the community already shows): an
+    // id is not a secret, and replacing a community's image queues the old one for deletion. The
+    // workspace row is re-read FOR UPDATE inside the transaction (what is replaced, and whether
+    // anything changed, is decided on the row as it is NOW, not on the read above), then the id is
+    // cited under the delete drain's lock: a delete in progress on this id finishes first (the
+    // ownership check then finds the object gone) and the lock is released only once the new
+    // reference is committed, which is what the drain's last re-scan reads.
+    let replaced: string | null = null;
+    await this.workspaceRepo.manager.transaction(async (m) => {
+      const current = await m
+        .getRepository(Workspace)
+        .findOne({ where: { id: workspaceId }, lock: { mode: 'pessimistic_write' } });
+      if (!current) {
+        throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+      }
+      if (mediaId !== current.imageMediaId) {
+        await citePublicMediaInTx(
+          m,
+          this.logger,
+          [mediaId],
+          actorUserId,
+          `workspace=${workspaceId}`
+        );
+        replaced = current.imageMediaId ?? null;
+      }
+      await this.updateWorkspaceColumns(workspaceId, { imageMediaId: mediaId }, 'image', m);
+    });
+    // The replaced image is owed a delete (the id is the one THIS row stored, never a client's).
+    if (replaced) {
+      await queueMediaDeletes(
+        this.workspaceRepo.manager,
+        this.logger,
+        [replaced],
+        'a community image was replaced',
+        { swallow: true }
+      );
+    }
 
     const workspaceMemberIds = await this.getWorkspaceMemberIds(workspaceId);
     await this.redis.publishChannelEvent(
@@ -4163,6 +4375,19 @@ export class ChannelService implements OnApplicationBootstrap {
           locked.accessRevision += 1;
           await m.getRepository(Channel).save(locked);
           channel.accessRevision = locked.accessRevision;
+          // Whoever no longer reads the salon keeps no "named you" entry in it: the same departure
+          // as a removal ({@link stripFromChannels}), in THIS transaction, so the register's "loses
+          // the salon" holds. A salon going public takes sight from nobody.
+          if (isPrivate) {
+            const dropped = await m.query(
+              `DELETE FROM channel_unread_mentions
+                WHERE "channelId" = $1 AND NOT (lower("userId") = ANY($2::text[]))`,
+              [channelId, nextAllowed]
+            );
+            this.logger.debug(
+              `[CHANNEL_MENTIONS] access rewrite channel=${channelId} dropped=${Array.isArray(dropped) ? (dropped[1] ?? 0) : 0}`
+            );
+          }
           if (anyoneGains) {
             await this.floorUnreadAtGrant(
               m,
@@ -4720,6 +4945,10 @@ export class ChannelService implements OnApplicationBootstrap {
             )
           );
         }
+        row.sortOrder = await this.nextMemberSortOrder(
+          input.targetUserId,
+          m.getRepository(ChannelMember)
+        );
         await m.getRepository(ChannelMember).save(row);
       });
       this.logger.log(
@@ -5753,11 +5982,29 @@ export class ChannelService implements OnApplicationBootstrap {
       metadata: {
         ...(pollMeta ? { poll: pollMeta } : {}),
         ...(everyone === 'vouched' ? { mentionsEveryone: true } : {}),
+        // A FLAG, NEVER THE LIST: this row was written by code that records whom it names in
+        // `channel_unread_mentions`, so a row WITHOUT it predates that and is counted at `mentions`
+        // (principle 2) while one with it and no entry for the caller is not (see `listUnreadCounts`).
+        mentionsTracked: true,
       },
       pinned: autoPin,
     });
 
-    const saved = await this.saveUnderUnusedKey(msg, input, this.fanoutPayloadOf(input));
+    // WHO THIS ROW NAMES, among the members who can read the salon: the only thing the count of a
+    // salon at `mentions` needs, written in the send's transaction and deleted once read. A silent
+    // row is never counted, so it names nobody here. The roster is read INSIDE that transaction
+    // (the resolver below), with the named members' rows share-locked: a departure that committed
+    // first is seen, one that comes after waits for this insert and then deletes it.
+    const resolveNamed =
+      input.silent === true
+        ? undefined
+        : (tx: EntityManager) => this.namedReaders(tx, channel, input.senderId, input);
+    const saved = await this.saveUnderUnusedKey(
+      msg,
+      input,
+      this.fanoutPayloadOf(input),
+      resolveNamed
+    );
     // Two repeats racing: the other one wrote the row, this one is answered with it.
     if (saved.replayed) {
       this.drainFanoutInBackground(saved.row.id);
@@ -5791,6 +6038,50 @@ export class ChannelService implements OnApplicationBootstrap {
         ? { seedFrame: input.seedFrame, seedGroupId: input.seedGroupId }
         : {}),
     };
+  }
+
+  /**
+   * The members this send names AND who can read the salon, as their stored user ids, read through
+   * the SEND'S transaction `tx`: one `find` of the named members' rows (share-locked, so a departure
+   * cannot slip between this read and the insert that uses it), then `channelIsReadableBy`. A name
+   * that is no member, a member who cannot read a private salon, and the author themselves are
+   * dropped - none of them could ever be counted, so nothing is kept about them.
+   */
+  private async namedReaders(
+    tx: EntityManager,
+    channel: Channel,
+    senderId: string,
+    input: Pick<SendChannelMessageDto, 'mentionedUserIds'>
+  ): Promise<string[]> {
+    const named = new Set(cleanMentionIds(input.mentionedUserIds));
+    named.delete(senderId.trim().toLowerCase());
+    if (named.size === 0) return [];
+    // THE SALON ROW FIRST, SHARE-LOCKED: the row `updateChannelAccess` locks first, so the two meet
+    // here in the same order and cannot deadlock, and an access edit that removes a name either
+    // committed before this read (the fresh row below shows it) or waits for this send. The
+    // `channel` argument was loaded before the transaction and is never trusted for readability.
+    const fresh = await tx.getRepository(Channel).findOne({
+      where: { id: channel.id },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (!fresh) {
+      this.logger.debug(`[UNREAD] mentions skipped channel=${channel.id}: the salon is gone`);
+      return [];
+    }
+    // Then the members, in id order after the channel lock (the access edit's order).
+    const rows: { userId: string }[] = await tx.query(
+      `SELECT "userId" FROM channel_members
+        WHERE "workspaceId" = $1 AND lower("userId") = ANY($2::text[])
+        ORDER BY id FOR SHARE`,
+      [fresh.workspaceId, [...named]]
+    );
+    const readers = rows
+      .map((r) => r.userId)
+      .filter((userId) => channelIsReadableBy(fresh, userId));
+    this.logger.debug(
+      `[UNREAD] mentions resolved channel=${channel.id} named=${named.size} readers=${readers.length}`
+    );
+    return readers;
   }
 
   /**
@@ -6060,10 +6351,11 @@ export class ChannelService implements OnApplicationBootstrap {
   private async saveUnderUnusedKey(
     msg: ChannelMessage,
     input: SendChannelMessageDto,
-    fanout: ChannelFanoutPayload
+    fanout: ChannelFanoutPayload,
+    resolveNamed?: (tx: EntityManager) => Promise<string[]>
   ): Promise<{ row: ChannelMessage; replayed: boolean }> {
     try {
-      const row = await this.saveUnlessDeleted(msg, msg.clientMessageId, fanout);
+      const row = await this.saveUnlessDeleted(msg, msg.clientMessageId, fanout, resolveNamed);
       return { row, replayed: false };
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -6180,7 +6472,8 @@ export class ChannelService implements OnApplicationBootstrap {
   private saveUnlessDeleted(
     msg: ChannelMessage,
     clientMessageId: string | null,
-    fanout: ChannelFanoutPayload
+    fanout: ChannelFanoutPayload,
+    resolveNamed?: (tx: EntityManager) => Promise<string[]>
   ): Promise<ChannelMessage> {
     return this.messageRepo.manager.transaction(async (tx) => {
       if (clientMessageId) {
@@ -6203,6 +6496,20 @@ export class ChannelService implements OnApplicationBootstrap {
         `INSERT INTO channel_message_fanout ("messageId", payload) VALUES ($1, $2::jsonb)`,
         [saved.id, JSON.stringify(fanout)]
       );
+      // WHO THE ROW NAMES commits with it (migration 203): a mention that was not written is a
+      // message the count of a salon at `mentions` would hide.
+      const namedMembers = resolveNamed ? await resolveNamed(tx) : [];
+      if (namedMembers.length > 0) {
+        await tx.query(
+          `INSERT INTO channel_unread_mentions ("messageId", "userId", "channelId", "createdAt")
+           SELECT $1, u, $2, $3 FROM unnest($4::text[]) AS u
+           ON CONFLICT DO NOTHING`,
+          [saved.id, saved.channelId, saved.createdAt, [...namedMembers]]
+        );
+        this.logger.debug(
+          `[UNREAD] mentions recorded channel=${saved.channelId} message=${saved.id} members=${namedMembers.length}`
+        );
+      }
       return saved;
     });
   }
@@ -6575,6 +6882,7 @@ export class ChannelService implements OnApplicationBootstrap {
       .setParameters({ channelId, at: bounded })
       .execute();
     if (!result.affected) return null;
+    await this.sweepReadMentions(userId, [channelId]);
 
     const audience = await this.channelAudience(channel);
     await this.redis.publishChannelEvent(
@@ -6639,10 +6947,18 @@ export class ChannelService implements OnApplicationBootstrap {
    * claim the member had read what they had not.
    *
    * A MUTED SALON COUNTS NOTHING (2026-10-18). `notifLevels[channel] = 'none'` is the member's own
-   * "do not bother me with this salon", and a badge on it contradicted that. `mentions` still counts:
-   * the row is encrypted, so the server cannot tell which rows mention the caller. The muted ids are
+   * "do not bother me with this salon", and a badge on it contradicted that. The muted ids are
    * returned beside the counts so a client's LIVE tally can stay silent for them too - the server's
    * zero alone would be re-raised by the next message that arrives while the app is open.
+   *
+   * A SALON AT `mentions` COUNTS ONLY THE ROWS THAT NAME THE CALLER (2026-12-08). This used to say the
+   * server could not tell which rows mention the member, and that was wrong: the sender's cleartext
+   * `mentionedUserIds` is what the push filter reads. It is NOT kept on the message: one row per named
+   * reader goes into `channel_unread_mentions` (migration 203) and is deleted once the member's mark
+   * passes it, and a vouched `@tous` is the per-message flag `metadata.mentionsEveryone` (it names
+   * nobody). A row without `metadata.mentionsTracked` predates all this and is counted (principle 2).
+   * Those salons are returned as `mentionsOnly`, for the same reason as `muted`: the client's live
+   * tally applies the rule too.
    *
    * A MEMBERSHIP NOTICE COUNTS NOTHING because the client now sends it `silent` (the row is opaque
    * here, so the sender must say so). Notices written before that stay counted until the salon is
@@ -6657,18 +6973,29 @@ export class ChannelService implements OnApplicationBootstrap {
    * rows are opaque to the server, so it cannot tell a notice from a message; the client's own
    * recency (`isNoticeRow`) wins as soon as the salon's rows are loaded.
    *
+   * `lastId` (2026-12-08) is the ID of that same newest visible row, nothing else of it (charter,
+   * principle 1). It lets a device PROVE a stored copy of the salon's last page still holds the
+   * current last message before drawing it as a preview: a hard-deleted row is gone from the server,
+   * so the id the next answer names is another one and the copy's stale row is never shown. It is
+   * named ONLY when no silent row (an edit or a reaction: the server cannot tell them apart) is
+   * newer than that row, so an edited message is never proven current by its pre-edit copy.
+   *
    * @returns `asOf`, the server clock the counts were taken at, `counts` keyed by channel id,
    *          absent when the count is zero, `muted`, the readable salons at level `none`, and
-   *          `lastAt`, the newest visible row's time per countable salon.
+   *          `lastAt` and `lastId`, the newest visible row's time and id per countable salon.
    */
   async listUnreadCounts(userId: string): Promise<{
     asOf: number;
     counts: Record<string, number>;
     muted: string[];
+    mentionsOnly: string[];
     lastAt: Record<string, number>;
+    lastId: Record<string, string>;
   }> {
     const members = await this.memberRepo.find({ where: { userId } });
-    if (members.length === 0) return { asOf: Date.now(), counts: {}, muted: [], lastAt: {} };
+    if (members.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted: [], mentionsOnly: [], lastAt: {}, lastId: {} };
+    }
     const memberOf = new Map(members.map((m) => [m.workspaceId, m]));
     const channels = await this.channelRepo.find({
       where: { workspaceId: In([...memberOf.keys()]) },
@@ -6677,14 +7004,23 @@ export class ChannelService implements OnApplicationBootstrap {
       const member = memberOf.get(c.workspaceId);
       return !!member && this.canAccessChannel(c, member, userId);
     });
-    if (readable.length === 0) return { asOf: Date.now(), counts: {}, muted: [], lastAt: {} };
+    if (readable.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted: [], mentionsOnly: [], lastAt: {}, lastId: {} };
+    }
     const muted: string[] = [];
     const countable: string[] = [];
+    const mentionsOnly: string[] = [];
     for (const c of readable) {
-      if (memberOf.get(c.workspaceId)?.notifLevels?.[c.id] === 'none') muted.push(c.id);
-      else countable.push(c.id);
+      const level = memberOf.get(c.workspaceId)?.notifLevels?.[c.id];
+      if (level === 'none') muted.push(c.id);
+      else {
+        countable.push(c.id);
+        if (level === 'mentions') mentionsOnly.push(c.id);
+      }
     }
-    if (countable.length === 0) return { asOf: Date.now(), counts: {}, muted, lastAt: {} };
+    if (countable.length === 0) {
+      return { asOf: Date.now(), counts: {}, muted, mentionsOnly: [], lastAt: {}, lastId: {} };
+    }
 
     // asOf is taken HERE, right before the count, not at the top of the method: the client adds
     // every live message newer than it, so each millisecond between the two is a window in which a
@@ -6711,6 +7047,19 @@ export class ChannelService implements OnApplicationBootstrap {
            WHERE m."channelId" = ch.id
              AND m.silent = false
              AND m."authorId" <> $1
+             -- A salon at 'mentions' counts only the rows that name the member (a
+             -- channel_unread_mentions entry) or call everyone (vouched). A row WITHOUT the
+             -- 'mentionsTracked' flag predates the table and is counted: unknown is never hidden
+             -- (principle 2); only a row that said it names nobody else is left out.
+             AND (
+               NOT (ch.id = ANY($4::uuid[]))
+               OR NOT (m.metadata ? 'mentionsTracked')
+               OR m.metadata ->> 'mentionsEveryone' = 'true'
+               OR EXISTS (
+                 SELECT 1 FROM channel_unread_mentions n
+                  WHERE n."messageId" = m.id AND n."userId" = $1
+               )
+             )
              -- Sargable pre-filter on migration 079's index: without it every row of the salon was
              -- read to be thrown away (300 ms on 1.5M rows, 6 ms with it). A superset of the exact
              -- test below, so it never contradicts it.
@@ -6720,37 +7069,48 @@ export class ChannelService implements OnApplicationBootstrap {
              AND floor(extract(epoch from m."createdAt") * 1000) > b.since
         ) u
         WHERE cm."userId" = $1 AND u.n > 0`,
-      [userId, countable, UNREAD_TRACKED_SINCE_MS]
+      [userId, countable, UNREAD_TRACKED_SINCE_MS, mentionsOnly]
     );
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.channelId] = Number(r.n);
     // ONE index probe per salon (migration 079's (channelId, createdAt) index, newest first, LIMIT 1):
     // the newest visible row's time, whole milliseconds like the count's own comparison.
-    const lastRows: { channelId: string; at: string | number }[] = await this.messageRepo.query(
-      `SELECT ch.id AS "channelId", floor(extract(epoch from l."createdAt") * 1000)::bigint AS at
+    const lastRows: { channelId: string; at: string | number; messageId: string; tipId: string }[] =
+      await this.messageRepo.query(
+        `SELECT ch.id AS "channelId", floor(extract(epoch from l."createdAt") * 1000)::bigint AS at, l.id AS "messageId",
+               -- The newest row of ANY kind: a silent row (an edit, a reaction) is newer than the row it
+               -- names, and the server cannot tell an edit from a reaction (opaque frames).
+               (SELECT t.id FROM channel_messages t WHERE t."channelId" = ch.id
+                 ORDER BY t."createdAt" DESC, t.id DESC LIMIT 1) AS "tipId"
          FROM channel_members cm
          JOIN channels ch ON ch."workspaceId" = cm."workspaceId" AND ch.id = ANY($2::uuid[])
         CROSS JOIN LATERAL (
-          SELECT m."createdAt"
+          SELECT m."createdAt", m.id
             FROM channel_messages m
            WHERE m."channelId" = ch.id AND m.silent = false
-           ORDER BY m."createdAt" DESC
+           ORDER BY m."createdAt" DESC, m.id DESC
            LIMIT 1
         ) l
         -- The caller's own membership again, as the count does: the property "only a salon of a
         -- community the caller belongs to" must not rest on the id list alone.
         WHERE cm."userId" = $1`,
-      [userId, countable]
-    );
+        [userId, countable]
+      );
     const lastAt: Record<string, number> = {};
+    const lastId: Record<string, string> = {};
     for (const r of lastRows) {
       const at = Number(r.at);
-      if (Number.isFinite(at) && at > 0) lastAt[r.channelId] = at;
+      if (Number.isFinite(at) && at > 0) {
+        lastAt[r.channelId] = at;
+        // NAMED ONLY WHEN IT IS ALSO THE NEWEST ROW OF ANY KIND: a silent row after it may be an
+        // edit, and the device's stored copy would hold the text from before.
+        if (r.messageId && r.messageId === r.tipId) lastId[r.channelId] = r.messageId;
+      }
     }
     this.logger.debug(
-      `[UNREAD] user=${userId.slice(0, 8)} salons=${countable.length} unread=${Object.keys(counts).length} active=${Object.keys(lastAt).length} muted=${muted.length}`
+      `[UNREAD] user=${userId.slice(0, 8)} salons=${countable.length} unread=${Object.keys(counts).length} active=${Object.keys(lastAt).length} muted=${muted.length} mentionsOnly=${mentionsOnly.length}`
     );
-    return { asOf, counts, muted, lastAt };
+    return { asOf, counts, muted, mentionsOnly, lastAt, lastId };
   }
 
   /**
@@ -6839,6 +7199,7 @@ export class ChannelService implements OnApplicationBootstrap {
       `[CHANNEL_CLEAR] workspace=${workspaceId} user=${userId.slice(0, 8)} upTo=${upTo} salons=${readable.length} moved=${moved.length}`
     );
     if (moved.length === 0) return { cleared };
+    await this.sweepReadMentions(userId, moved);
 
     // THE CALLER'S OWN DEVICES ONLY: the other members learn nothing, which is the point of the
     // separate mark. One event for the whole community; each device re-reads its counts.

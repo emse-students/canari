@@ -169,6 +169,23 @@ describe('PKCE on the MiConnect sign-in', () => {
     warn.mockRestore();
   });
 
+  it('types a callback whose state is already spent, and never posts it', async () => {
+    await startOidcLogin('/chat');
+    const state = openedAuthorizeUrl().searchParams.get('state')!;
+    await callbackBody(state);
+    // The replay: the same callback again, once the first exchange spent the state.
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) => new Response('{}', { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const err = await handleOidcCallback('code', state).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OidcSignInError);
+    expect((err as OidcSignInError).failure).toBe('no-sign-in-pending');
+    expect(fetchMock).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('still posts an unchallenged code from any context, and clears a stale mark', async () => {
     env.oidcPkce = false;
     localStorage.setItem(CHALLENGED_KEY, 'S256');
@@ -334,6 +351,34 @@ describe('a passing sign-in on a browser that keeps the account', () => {
     // Nothing local changed, and the account was never marked as a passing one.
     expect(localStorage.getItem('mls_device_id_user-1')).toBe('web-durable-1');
     expect(localStorage.getItem('canari.visitor.account.user-1')).toBeNull();
+  });
+
+  it('a refresh that refuses a passing session KEEPS the sign-in source the sign-in stored', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    localStorage.setItem('mls_device_id_user-1', 'web-durable-1');
+    // What the sign-in this refresh continues kept: it came through the Alumni source.
+    localStorage.setItem('canari_oidc_signin_via_alumni', 'yes');
+    const claims = btoa(
+      JSON.stringify({ sub: 'user-1', exp: Math.floor(Date.now() / 1000) + 3600 })
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, _init?: RequestInit) =>
+        String(url).includes('/api/auth/refresh')
+          ? new Response(JSON.stringify({ access_token: `h.${claims}.s`, visitor: true }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          : new Response('', { status: 200 })
+      )
+    );
+    setToken('h.e30.s');
+
+    expect(await refresh().catch((e: unknown) => e)).toBeInstanceOf(SessionExpiredError);
+
+    // A refresh names no source: erasing the stored one would send the leave to the CAS hop.
+    expect(localStorage.getItem('canari_oidc_signin_via_alumni')).toBe('yes');
   });
 
   it.each([

@@ -1,6 +1,10 @@
 ## P3 - a chat photo or video resumes on the outbox's own resumable path, as a reel does
 
-target: 1.10.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
+
+_Opened 2026-12-06._
 
 Left over from item 2 of
 [the weak-network entry](p2-uploads-of-several-photos-are-slow-on-a-bad-network-and-stop-in-the-background.md):

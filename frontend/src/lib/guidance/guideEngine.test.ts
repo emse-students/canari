@@ -67,14 +67,18 @@ describe('planGuide', () => {
       'agenda',
       'profile',
     ]);
-    expect(skipped).toEqual([]);
+    // The mail step waits on the server mode, which is off here.
+    expect(skipped).toEqual([{ step: 'mail', reason: 'layout' }]);
   });
 
   it('drops the camera on a layout without the swipe, and points the agenda at the rail', () => {
     const rendered = new Set(['nav.posts', 'nav.chat', 'nav.calendar', 'nav.profile']);
     const { steps, skipped } = planGuide(welcomeTour, DESKTOP, (a) => rendered.has(a));
     expect(steps.map((s) => s.id)).toEqual(['welcome', 'feed', 'chats', 'agenda', 'profile']);
-    expect(skipped).toEqual([{ step: 'camera', reason: 'layout' }]);
+    expect(skipped).toEqual([
+      { step: 'mail', reason: 'layout' },
+      { step: 'camera', reason: 'layout' },
+    ]);
   });
 
   it('skips at once a step whose anchor the settled layout did not render', () => {
@@ -83,6 +87,7 @@ describe('planGuide', () => {
     expect(steps.map((s) => s.id)).toEqual(['welcome', 'feed', 'profile']);
     expect(skipped).toEqual([
       { step: 'chats', reason: 'not-rendered' },
+      { step: 'mail', reason: 'layout' },
       { step: 'camera', reason: 'layout' },
       { step: 'agenda', reason: 'not-rendered' },
     ]);
@@ -402,5 +407,41 @@ describe('a help with nothing to draw does not hide the next candidate (alpha.3 
     h.engine.consider(true, '/associations/bde-emse');
     expect(h.engine.activeId).toBe('hint-asso-manage');
     expect(h.stepId()).toBe('manage');
+  });
+});
+
+describe('a one-step hint is recorded when it is shown (CanaReels, 2026-12-08)', () => {
+  it('is seen at the first showing, so a reload that never ends the run cannot bring it back', () => {
+    const h = harness([tour([step('only', 'a')], 'hint')]);
+    h.rendered.add('a');
+    h.engine.consider(true, '/posts');
+    expect(h.stepId()).toBe('only');
+    // Nothing ended the run (no "Passer", no navigation): the page is simply reloaded here.
+    expect(h.markSeen).toHaveBeenCalledTimes(1);
+    expect(h.seen.has('welcome-tour')).toBe(true);
+    const reopened = harness([tour([step('only', 'a')], 'hint')]);
+    reopened.rendered.add('a');
+    for (const id of h.seen) reopened.seen.add(id);
+    reopened.engine.consider(true, '/posts');
+    expect(reopened.engine.view).toBeNull();
+  });
+
+  it('does not record a hint with several steps, nor a tour, before its end', () => {
+    const multi = harness([tour([step('one', 'a'), step('two', 'a')], 'hint')]);
+    multi.rendered.add('a');
+    multi.engine.consider(true, '/posts');
+    expect(multi.markSeen).not.toHaveBeenCalled();
+    const t = harness([tour([step('only', 'a')], 'tour')]);
+    t.rendered.add('a');
+    t.engine.consider(true, '/posts');
+    expect(t.markSeen).not.toHaveBeenCalled();
+  });
+
+  it('leaves a one-step hint whose anchor is absent unseen: nothing was shown, nothing is recorded', () => {
+    const h = harness([tour([step('only', 'missing')], 'hint')]);
+    h.engine.consider(true, '/posts');
+    expect(h.engine.view).toBeNull();
+    expect(h.markSeen).not.toHaveBeenCalled();
+    expect(h.seen.has('welcome-tour')).toBe(false);
   });
 });

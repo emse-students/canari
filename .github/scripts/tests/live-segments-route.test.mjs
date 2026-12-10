@@ -105,8 +105,7 @@ for (const line of [
   'proxy_set_header Range "";',
   'proxy_set_header X-User-Id "";',
   'proxy_set_header X-Internal-Token "";',
-  'set $upstream_media_live media-service:3011;',
-  'proxy_pass http://$upstream_media_live$uri;',
+  'proxy_pass http://$target_media_service$uri;',
   'add_header Cache-Control "private, max-age=120";',
   'add_header X-Canari-Cache $upstream_cache_status always;',
   'add_header Access-Control-Allow-Origin $api_error_cors_origin always;',
@@ -227,7 +226,7 @@ for (const line of [
   'proxy_set_header Cookie "";',
   'proxy_set_header Authorization "";',
   'proxy_set_header X-User-Id "";',
-  'proxy_pass http://$upstream_media_live$live_poster_path;',
+  'proxy_pass http://$target_media_service$live_poster_path;',
   'add_header Cache-Control "private, max-age=120";',
   'add_header X-Content-Type-Options "nosniff" always;',
 ]) {

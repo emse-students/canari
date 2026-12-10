@@ -43,10 +43,33 @@ function fakeContext() {
 }
 
 describe('the Gazouillis palette', () => {
-  it('has five sounds, each different from every other', () => {
-    expect(SOUND_NAMES).toHaveLength(5);
+  it('has twelve sounds, each different from every other', () => {
+    expect(SOUND_NAMES).toHaveLength(12);
     const fingerprints = SOUND_NAMES.map((n) => JSON.stringify(GAZOUILLIS[n]));
-    expect(new Set(fingerprints).size).toBe(5);
+    expect(new Set(fingerprints).size).toBe(12);
+  });
+
+  it('holds the seven event sounds the owner chose on 2026-12-09, at their offsets', () => {
+    const offsets = (name: (typeof SOUND_NAMES)[number]) => [
+      ...new Set(GAZOUILLIS[name].map((v) => v.offset)),
+    ];
+    expect(offsets('mail')).toEqual([0, 0.1, 0.2]);
+    expect(offsets('comment')).toEqual([0, 0.08, 0.17]);
+    expect(offsets('payment')).toEqual([0, 0.16]);
+    expect(offsets('confirm')).toEqual([0, 0.1]);
+    expect(offsets('callEnd')).toEqual([0, 0.14]);
+    expect(offsets('error')).toEqual([0, 0.1]);
+    expect(offsets('delivered')).toEqual([0, 0.09]);
+    // The first voice of the mail sound and of the delivered pip, as listened to.
+    expect(GAZOUILLIS.mail[0].path).toEqual([
+      [0, 1800],
+      [0.05, 1850],
+    ]);
+    expect(GAZOUILLIS.delivered[0].path).toEqual([
+      [0, 3300],
+      [0.03, 3320],
+    ]);
+    expect(GAZOUILLIS.delivered[1].peak).toBe(0.08);
   });
 
   it('keeps the prototype numbers the user chose (message first voice, reaction)', () => {
@@ -77,7 +100,7 @@ describe('the Gazouillis palette', () => {
 
 describe('the Android files rendered from the palette', () => {
   const raw = resolve(__dirname, '../../../src-tauri/gen/android/app/src/main/res/raw');
-  it.each(['message', 'mention', 'reaction'])(
+  it.each(['message', 'mention', 'reaction', 'mail', 'comment', 'confirm'])(
     'ships canari_gazouillis_%s.wav as a mono 16-bit WAV',
     (name) => {
       const file = resolve(raw, `canari_gazouillis_${name}.wav`);

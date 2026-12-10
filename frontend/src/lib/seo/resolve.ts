@@ -60,6 +60,8 @@ export const PRIVATE_PREFIXES = [
   '/mail',
   '/notifications',
   '/profile',
+  // The search page: its words come from the reader, never from a crawler.
+  '/search',
   '/settings',
   // Invite links carry a one-time token and now unfurl with the real community or group name.
   // Previewing for whoever holds the link is the point; being listed in a search index is not.
@@ -144,7 +146,8 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/admin/storage': () => adminTitle(m.admin_storage_label()),
   '/admin/usage': () => adminTitle(m.admin_usage_label()),
   '/admin/database': () => adminTitle(m.admin_database_label()),
-  '/admin/users': () => adminTitle(m.admin_admins_label()),
+  '/admin/people': () => adminTitle(m.admin_card_users_label()),
+  '/admin/users': () => adminTitle(m.admin_card_users_label()),
   '/associations/new': () => m.assoc_new_heading(),
   '/auth/callback': () => m.seo_auth_callback_title(),
   '/camera': () => m.reels_camera_title(),
@@ -165,6 +168,7 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/lists': () => m.list_heading(),
   '/lists/new': () => m.list_new_create_btn(),
   '/profile': () => m.seo_profile_title(),
+  '/search': () => m.search_label(),
   '/settings': () => m.settings_page_title(),
   '/settings/principes': () => m.settings_principles_label(),
 };
@@ -227,6 +231,11 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
   // One game's replay: a page of its own, named for what it is, never for the score id it carries.
   if (path.startsWith('/games/replay/')) {
     return appPageSeo(path, m.minesweeper_replay_open());
+  }
+
+  // One game's rhythm profile (a global admin's page): named for what it is, never for the score id it carries.
+  if (path.startsWith('/games/profile/')) {
+    return appPageSeo(path, m.minesweeper_profile_open());
   }
 
   // One lesson of the tutorial: named for the tutorial, never for the lesson id it carries.

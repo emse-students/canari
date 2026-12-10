@@ -1,6 +1,8 @@
 import type { MessageReaction } from '$lib/types';
 import type { StoredMessage } from '$lib/db';
 import { isWithinHistoryRange } from './historyWindow';
+import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
+import { withholdReason } from './historyEntitlement';
 
 /**
  * One short string standing for everything two devices must agree on about a conversation, so that
@@ -36,6 +38,63 @@ import { isWithinHistoryRange } from './historyWindow';
  *
  * @see docs/wiki/protocols/history-reconciliation.md#completeness-is-asked-from-the-requesters-side
  */
+
+/**
+ * How many unentitled windows a probe may carry. A device with more has been removed and re-added
+ * more often than any real conversation sees; it states none, and the digest path answers as before.
+ */
+export const UNENTITLED_WINDOWS_MAX = 16;
+
+/** The wire form of a window list: `[from, until|null]` pairs, as the probe carries it. */
+export function encodeUnentitledWindows(
+  windows: readonly ExclusionWindow[]
+): Array<[number, number | null]> | null {
+  if (windows.length === 0) return [];
+  if (windows.length > UNENTITLED_WINDOWS_MAX) {
+    console.warn(
+      `[HISTORY_STATE] ${windows.length} unentitled windows exceed ${UNENTITLED_WINDOWS_MAX} - none stated, the digest path answers as before`
+    );
+    return null;
+  }
+  return windows.map((w) => [w.from, w.until]);
+}
+
+/**
+ * Reads the windows a peer stated off a `history_state` frame. Anything that is not a short list of
+ * `[from, until|null]` finite pairs is read as NONE (said once), which is what every older build
+ * sends: the responder then compares over everything, exactly as before.
+ */
+export function parseUnentitledWindows(raw: unknown): ExclusionWindow[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > UNENTITLED_WINDOWS_MAX) {
+    console.warn('[HISTORY_STATE] unentitled windows malformed or too many - read as none');
+    return [];
+  }
+  const out: ExclusionWindow[] = [];
+  for (const pair of raw) {
+    if (!Array.isArray(pair) || pair.length !== 2) {
+      console.warn('[HISTORY_STATE] unentitled window malformed - the whole list read as none');
+      return [];
+    }
+    const [from, until] = pair as [unknown, unknown];
+    const ok =
+      typeof from === 'number' &&
+      Number.isFinite(from) &&
+      from >= 0 &&
+      (until === null || (typeof until === 'number' && Number.isFinite(until) && until > from));
+    if (!ok) {
+      console.warn('[HISTORY_STATE] unentitled window malformed - the whole list read as none');
+      return [];
+    }
+    out.push({ from, until: until as number | null });
+  }
+  return out;
+}
+
+/** A stable identity of a window list, for the cache: the same windows, the same string. */
+function windowsSignature(windows: readonly ExclusionWindow[]): string {
+  return windows.map((w) => `${w.from}-${w.until ?? ''}`).join(',');
+}
 
 /** Hex characters of the key, i.e. 64 bits. See {@link historyStateKey} for why that is enough. */
 const STATE_KEY_HEX_CHARS = 16;
@@ -87,7 +146,9 @@ function xorInto(acc: Uint8Array, digest: Uint8Array): void {
 }
 
 /**
- * The state key of `messages`, restricted to what falls at or after `since`.
+ * The state key of `messages`, restricted to what falls at or after `since` and outside `unentitled`,
+ * the spans the asker was not entitled to (docs/wiki/protocols/history-reconciliation.md, "The
+ * entitlement floor").
  *
  * `since` is the asker's stated window and both sides must compute over the SAME one, which is why
  * it is a parameter here rather than derived: a key computed over a boundary the peer did not name
@@ -103,7 +164,8 @@ function xorInto(acc: Uint8Array, digest: Uint8Array): void {
  */
 export async function historyStateKey(
   messages: readonly StoredMessage[],
-  since: number = 0
+  since: number = 0,
+  unentitled: readonly ExclusionWindow[] = []
 ): Promise<string> {
   const acc = new Uint8Array(STATE_KEY_HEX_CHARS / 2);
   const seen = new Set<string>();
@@ -113,6 +175,10 @@ export async function historyStateKey(
     // differ from a peer's for a reason neither device is able to see.
     if (!id || seen.has(id)) continue;
     if (!isWithinHistoryRange(Number(m.timestamp), since)) continue;
+    // A message in a span the ASKER was not entitled to is not part of what the two must agree on:
+    // the answerer withholds it by policy, so counting it makes the keys differ for ever. Both sides
+    // apply the one placement rule (`withholdReason`) over the SAME windows, the asker's.
+    if (withholdReason(m, unentitled) !== null) continue;
     seen.add(id);
     const digest = await crypto.subtle.digest(
       'SHA-256',
@@ -149,7 +215,7 @@ export function parseHistoryStateKey(raw: unknown): string | null {
 // ---------------------------------------------------------------------------
 
 /** The last key computed for a conversation, and the window it was computed over. */
-const cache = new Map<string, { since: number; key: string }>();
+const cache = new Map<string, { since: number; windows: string; key: string }>();
 
 /**
  * The state key for `groupId`, reading the store only when there is nothing usable cached.
@@ -165,15 +231,18 @@ const cache = new Map<string, { since: number; key: string }>();
 export async function cachedHistoryStateKey(
   groupId: string,
   since: number,
-  loadMessages: () => Promise<readonly StoredMessage[] | null>
+  loadMessages: () => Promise<readonly StoredMessage[] | null>,
+  unentitled: readonly ExclusionWindow[] = []
 ): Promise<string | null> {
+  // The windows are part of the identity like `since`: a key over other windows answers another question.
+  const windows = windowsSignature(unentitled);
   const hit = cache.get(groupId);
-  if (hit && hit.since === since) return hit.key;
+  if (hit && hit.since === since && hit.windows === windows) return hit.key;
 
   const messages = await loadMessages();
   if (messages === null) return null;
-  const key = await historyStateKey(messages, since);
-  cache.set(groupId, { since, key });
+  const key = await historyStateKey(messages, since, unentitled);
+  cache.set(groupId, { since, windows, key });
   return key;
 }
 

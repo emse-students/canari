@@ -120,6 +120,12 @@ describe('the ONE writer of a pending membership', () => {
     expect(redis.srem).toHaveBeenCalledWith('group:members:g1', 'u1:d1');
   });
 
+  it('clears the skipped-KeyPackage reason: it answered the Add that is over', async () => {
+    await service.deactivateDeviceMembership('u1', 'd1', 'g1', { removedFromTreeAt: null });
+
+    expect(written()).toMatchObject({ skippedReason: null });
+  });
+
   it('records the kick when a member removed the leaf', async () => {
     const at = new Date('2026-09-13T09:41:00Z');
 

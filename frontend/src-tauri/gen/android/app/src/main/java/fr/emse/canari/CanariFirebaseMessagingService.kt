@@ -41,6 +41,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
+import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.AwaitedReplies
 import fr.emse.canari.push.BackgroundJoinAnswer
@@ -479,13 +480,23 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         private val WELCOMES_ON_LANE = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
         /** High-priority channel: DMs and group messages (sound + vibration). */
-        const val CHANNEL_MESSAGES = "canari_messages_v2"
+        const val CHANNEL_MESSAGES = "canari_messages_v3"
 
-        /** Normal-priority channel: reactions/comments on posts (silent). */
+        /** Normal-priority channel: reactions and other post activity (silent). */
         const val CHANNEL_SOCIAL   = "canari_social"
 
-        /** Normal-priority channel: form reminders (silent). */
-        const val CHANNEL_FORMS    = "canari_forms"
+        /**
+         * Normal-priority channel: a comment or reply on MY post or comment, with the "comment"
+         * gazouillis (owner, 2026-12-09). Split from [CHANNEL_SOCIAL] because a channel's sound is
+         * immutable and the rest of the social traffic stays silent.
+         */
+        const val CHANNEL_COMMENTS = "canari_comments"
+
+        /**
+         * Normal-priority channel: form and booking reminders, with the "confirm" gazouillis. A new
+         * id (`_v2`) because the first channel was created silent and a sound cannot be added later.
+         */
+        const val CHANNEL_FORMS    = "canari_forms_v2"
 
         /**
          * Max-priority channel: incoming call rings (WP-XP-5, ringtone + bypass-DND request), with
@@ -495,7 +506,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         const val CHANNEL_CALLS    = fr.emse.canari.call.IncomingRing.CHANNEL_ID
 
         /** High-priority channel: messages that @-mention the user (WP-XP-5, bypass-DND request). */
-        const val CHANNEL_MENTIONS = "canari_mentions_v2"
+        const val CHANNEL_MENTIONS = "canari_mentions_v3"
 
         /**
          * Normal-priority channel: somebody reacted to a message YOU wrote (sound, no vibration,
@@ -512,7 +523,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * notified, so it must be heard, and a heads-up popping over what they are doing for an
          * emoji is not what they asked for. No vibration for the same reason.
          */
-        const val CHANNEL_REACTIONS = "canari_reactions_v2"
+        const val CHANNEL_REACTIONS = "canari_reactions_v3"
 
         const val PREFS_NAME    = "canari_prefs"
         const val KEY_FCM_TOKEN = "fcm_token"
@@ -1554,6 +1565,40 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.i(TAG, "rememberAlerted: set full - $evictedCount oldest key(s) evicted (cap $MAX_ALERTED_KEYS)")
             }
             prefs.edit().putString(ALERTED_KEY, kept.joinToString("\n")).commit()
+        }
+
+        private const val WAKE_NOTICES_KEY = "wakes"
+        // A notice is spent when its message is posted; the bound is for the ones whose message never
+        // comes (the row was deleted, or read before the app drained it).
+        private const val MAX_WAKE_NOTICES = 128
+
+        /**
+         * THE QUEUE ROWS A WAKE'S "COULD NOT BE LOADED" NOTICE ALERTED FOR ([AlertedMessage.coveredByNotice]).
+         * Durable, `commit()`ed: the case it serves is the app opened after the process died.
+         */
+        private fun Context.wakeNoticesStored(): List<String> = synchronized(ALERTED_LOCK) {
+            getSharedPreferences(ALERTED_PREFS, Context.MODE_PRIVATE)
+                .getString(WAKE_NOTICES_KEY, "")
+                .orEmpty()
+                .split('\n')
+                .filter { it.isNotEmpty() }
+        }
+
+        /** Records that a notice which ALERTED stood for [queuedId]'s message. Written after the notice is posted. */
+        private fun Context.rememberWakeNotice(queuedId: String) = synchronized(ALERTED_LOCK) {
+            val prefs = getSharedPreferences(ALERTED_PREFS, Context.MODE_PRIVATE)
+            val stored = prefs.getString(WAKE_NOTICES_KEY, "").orEmpty().split('\n')
+            val next = AlertedMessage.rememberedWake(stored, queuedId, MAX_WAKE_NOTICES)
+            val ok = prefs.edit().putString(WAKE_NOTICES_KEY, next.joinToString("\n")).commit()
+            Log.d(TAG, "[PUSH_WAKE] the notice's alert is remembered for queued=$queuedId recorded=$ok held=${next.size}")
+        }
+
+        /** Takes spent notices out of the set. */
+        private fun Context.forgetWakeNotices(queuedIds: List<String>) = synchronized(ALERTED_LOCK) {
+            if (queuedIds.isEmpty()) return@synchronized
+            val prefs = getSharedPreferences(ALERTED_PREFS, Context.MODE_PRIVATE)
+            val kept = AlertedMessage.forgottenWakes(prefs.getString(WAKE_NOTICES_KEY, "").orEmpty().split('\n'), queuedIds)
+            prefs.edit().putString(WAKE_NOTICES_KEY, kept.joinToString("\n")).commit()
         }
 
         internal fun getStableNotifId(context: Context, groupId: String): Int =
@@ -3727,6 +3772,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // and decides, under the lock ([ReadElsewhereMarks.postUnlessRead]).
                     if (READ_ELSEWHERE.covers(groupId, sentAt, serverAt)) {
                         Log.d(TAG, "notifyMessageFromWebSocket: already read on another device -> nothing built (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt serverAt=$serverAt)")
+                        // A wake notice or a held wake for these rows has nothing left to stand for.
+                        context.forgetWakeNotices(alsoAnnounces.map { it.queuedId })
+                        HeldFrameWorker.settleWakesRead(context, alsoAnnounces.map { it.queuedId })
                         return@execute
                     }
                     // ONE ANSWER PER MESSAGE, WHICHEVER TRIGGER ARRIVES FIRST. A salon frame takes the
@@ -3789,6 +3837,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                             alsoAnnounces = alsoAnnounces,
                         )
                     }
+                    // THE APP HAS READ THESE ROWS: a wake held for one of them has nothing left to replay.
+                    // Settled by the same queue id the notice is recognised by, durable, not by a clock.
+                    HeldFrameWorker.settleWakesRead(context, alsoAnnounces.map { it.queuedId })
                 } catch (e: Exception) {
                     // EVERY SWALLOWED BRANCH LOGS: this lane is the only path to a banner for a
                     // message the server will never push, so a silent throw here is a message the
@@ -4604,6 +4655,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             var endedShortcut: String? = null
             // The channel the post went out on: a banner held after an inline answer keeps ITS channel.
             var endedChannel: String? = channel
+            var noticedIdsOfPost: List<String> = emptyList()
             val (postedStamp, postedAlertedKeys) = try { synchronized(READ_ELSEWHERE.lock) {
                 val held = if (channel == CHANNEL_REACTIONS) {
                     READ_ELSEWHERE.reactionBaseOf(groupId) { shadeBannerOf(manager, notifId) }
@@ -4755,11 +4807,22 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // to alert, and every one is recorded with the post.
                 val alertedKey = if (sentAt > 0L || serverAt > 0L) alertedKey(notifKey, senderId, sentAt, serverAt) else null
                 val drawn = AlertedMessage.Identity(senderId, sentAt, serverAt)
+                // AND A WAKE'S "COULD NOT BE LOADED" NOTICE ANNOUNCED THESE TOO (2026-12-07, Mi 9T): it
+                // alerted, knowing only the queue row id ([ALERTED_PREFS]'s wake set), and the page's
+                // post of the same row carries that id. The messages a notice announced are no news:
+                // the post still goes up - the shade shows the real text, the notice being retired by
+                // the app's takeover - but it alerts nothing for them, and they are not "fresh".
+                val covered = AlertedMessage.coveredByNotice(wakeNoticesStored(), drawn, alsoAnnounces)
                 val otherKeys = alsoAnnounces
                     .filter { it.known && !AlertedMessage.same(it, drawn) }
                     .map { alertedKey(notifKey, it.sender, it.sentAt, it.serverAt) }
                     .distinct()
-                val freshCount = unannouncedOf(otherKeys).size
+                val freshCount = unannouncedOf(
+                    covered.others.map { alertedKey(notifKey, it.sender, it.sentAt, it.serverAt) }.distinct()
+                ).size
+                if (covered.noticedIds.isNotEmpty()) {
+                    Log.d(TAG, "showMessageNotification: ${covered.noticedIds.size} message(s) of this banner were announced by a wake notice drawnNoticed=${covered.drawnNoticed} fresh=$freshCount (groupId=${ConversationRef.of(groupId)})")
+                }
                 if (otherKeys.isNotEmpty()) {
                     Log.d(TAG, "showMessageNotification: the banner stands for ${otherKeys.size + 1} message(s), $freshCount earlier one(s) not announced yet (groupId=${ConversationRef.of(groupId)})")
                 }
@@ -4809,7 +4872,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // the mention's own channel is the one let through (review of #4340, 2026-12-01).
                 val mentionTakesPlace = standIn != null && channel == CHANNEL_MENTIONS && held?.channelId != CHANNEL_MENTIONS
                 val repostMode = RepostAlert.of(
-                    redraw = (alreadyPosted || replaces != 0L) && freshCount == 0 && !mentionTakesPlace,
+                    redraw = (alreadyPosted || replaces != 0L || covered.drawnNoticed) && freshCount == 0 && !mentionTakesPlace,
                     switchesChannel = switchesChannel,
                     hasExistingPost = held != null,
                 )
@@ -4969,6 +5032,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 endedChannel = postChannel
                 // [holdsDirectReply]'s answer for this post: the platform holds the banner after an inline answer.
                 if (heldByReply) endedDetail = "heldByReply=true"
+                if (covered.drawnNoticed && endedDetail == null) endedDetail = "announcedByWakeNotice=true"
+                noticedIdsOfPost = covered.noticedIds
                 stamp to (listOfNotNull(alertedKey) + otherKeys)
             } } finally {
                 // Every return sets `ended`, so null means an exception escaped the section: it is
@@ -4980,6 +5045,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // announcement that never reached the shade - the record would then suppress the retry.
             // Outside the lock: its `commit()` (durable on purpose) must not hold up a read.
             rememberAlerted(postedAlertedKeys)
+            // THE NOTICES THIS POST ANSWERED ARE SPENT: recorded as announced messages just above.
+            forgetWakeNotices(noticedIdsOfPost)
 
             // Rebuild the group summary and refresh the launcher badge count (WP-XP-2) now that this
             // conversation's notification is active. IT IS NAMED, not looked up: the post above has
@@ -5072,7 +5139,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * decrypt answer's `treeMembers` array; the names are read from `display_names.json` and
      * `conversation_nicknames.json` under [dataDir], and the group's own name first from the sealed
      * `group_names.json`, opened with [cacheKeyB64] (the install's native cache key; empty: not
-     * read). Answers `{"label": ...}` or `{"label": null, "reason": ...}` - see [groupTitle].
+     * read). [nameStatementJson] is the decrypt answer's `nameStatement` (empty: none) and [serverAtMs]
+     * the push's server time: Rust teaches the sealed copy that name FIRST, by the app's own order
+     * (`commands/group_names.rs`, `learn_group_name`), and answers `nameLesson`; [declaredKind] is the
+     * kind the push DECLARED (1 group, 0 a DM - never learned, -1 nothing). Answers
+     * `{"label": ...}` or `{"label": null, "reason": ...}` - see [groupTitle].
      */
     external fun nativeUnnamedGroupTitle(
         dataDir: String,
@@ -5080,7 +5151,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         groupId: String,
         membersJson: String,
         locale: String,
-        cacheKeyB64: String
+        cacheKeyB64: String,
+        nameStatementJson: String,
+        serverAtMs: Long,
+        declaredKind: Int
     ): String
 
     // Opens a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) against
@@ -5351,6 +5425,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // gave in [treeMembersError] when it could not read the tree.
         val treeMembersJson: String? = null,
         val treeMembersError: String? = null,
+        // The name statement the plaintext carried (`groupRenamed` or `groupNamed`), as Rust read it
+        // (`proto_fields::name_statement_of`), or null: the push teaches the names copy ([groupTitle]).
+        val nameStatementJson: String? = null,
     )
 
     override fun onNewToken(token: String) {
@@ -5580,7 +5657,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 formId.isNotEmpty()                    -> "fr.emse.canari://form/$formId"
                 else                                   -> "fr.emse.canari://posts"
             }
-            val channel = if (msgType == "form_reminder") CHANNEL_FORMS else CHANNEL_SOCIAL
+            // The sound is the CHANNEL's: a comment (the push carries its `commentId`) and a form
+            // reminder have a house sound, everything else social stays silent (owner, 2026-12-09).
+            val channel = when {
+                msgType == "form_reminder" -> CHANNEL_FORMS
+                !data["commentId"].isNullOrEmpty() -> CHANNEL_COMMENTS
+                else -> CHANNEL_SOCIAL
+            }
             // ONE LIVE NOTIFICATION PER POST (owner, 2026-11-14): the comments and reactions on MY
             // post carry the server's `collapseId`, so each one REPLACES the post's notification
             // (the stable-id mechanism of a conversation), and `quiet` - the post still has an unread
@@ -5998,6 +6081,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
         // group's sealed name, so a missing key is said once, not once per reader.
         val cacheKey = NativeCacheKey.retrieve(this)
+        // THE KIND, WHEN THE PUSH DID NOT SAY (a group row the server could not read): the device's own
+        // copy answers, since it lists groups only. A server that knows no group name sends an empty
+        // `groupName`, which on an undeclared kind read as a direct message and titled a renamed group
+        // with its sender (backlog p2). Neither declared nor held: said at WARN, the banner then
+        // keeps the sender's title because nothing says it is a group.
+        val heldName: String? = if (isGroup == null) heldGroupName(groupId, "[GROUP_KIND]", cacheKey) else null
+        val kindIsGroup: Boolean? = ConversationShape.resolveDeclared(isGroup, heldName != null)
+        if (isGroup == null && kindIsGroup == null) {
+            Log.w(TAG, "[GROUP_KIND] group=${ConversationRef.of(groupId)} the push declared no kind and the device holds no group name - titled as a direct message")
+        }
         // THE MEMBER'S LEVEL FOR THIS CONVERSATION, DECIDED ONCE, HERE. `none` never arrives as a
         // visible frame (the server sends it silent); `mentions` arrives as `notifLevel=mentions`
         // because only this device can read who the message names. Decided BEFORE the fallback
@@ -6050,7 +6143,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 if (outcome is PushDecrypt.Refused && !queuedMessageId.isNullOrEmpty()) {
                     enqueueRefusedFrameWorker()
                 }
-                buildFallbackText(appLocaleContext(this), shownName, groupName, isGroup)
+                buildFallbackText(appLocaleContext(this), shownName, groupName, kindIsGroup)
                     .also { Log.w(TAG, "Fallback notification: shown chars=${it.length} named=${shownName.isNotEmpty()} group=${ConversationRef.of(groupId)}") }
             }
 
@@ -6078,8 +6171,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // no longer means "unnamed" - the one Rust rule reads the WebView's copy, else a name the push
         // still carries (a server before slice C), else the members' first names (owner, 2026-11-17).
         // The cache row above keeps the push's name: the app resolves its own label.
-        val titleName = if (isGroup == true) {
-            groupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName
+        // A name statement in the plaintext is learned into the device's copy by the title call
+        // (2026-12-09), and the held-name shortcut would skip it, so it yields to the call whenever
+        // a statement rides this push - BUT NEVER FOR A PUSH THE SERVER DECLARED A DM (`isGroup ==
+        // false`): a DM peer holds the same MLS keys and can send a rename frame, and a DM's title
+        // is its peer's. Undeclared (null) is a server fault (the row could not be read), rare, and healed at the next
+        // WebView restatement, which drops any id it no longer lists.
+        val learnsName = isGroup != false && decrypted?.nameStatementJson?.isNotEmpty() == true
+        val titleName = if (kindIsGroup == true || learnsName) {
+            (if (learnsName) null else heldName)
+                ?: groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt, isGroup) ?: groupName
         } else {
             groupName
         }
@@ -6117,8 +6218,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // ...and takes their place: it runs behind every line that arrived meanwhile.
                     keepsPlace = replacing.isNotEmpty(),
                     namesEachSender = true,
-                    // The payload's own discriminator: an unnamed group is still a group.
-                    declaredGroup = isGroup,
+                    // The payload's own discriminator, else what the device holds: an unnamed group is still a group.
+                    declaredGroup = kindIsGroup,
                     // A generic line is not the message: no smart replies to it ([PlaceholderReplies]).
                     showsMessage = decrypted?.text != null,
                 )
@@ -6478,15 +6579,26 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         // 1. Acquire the Redis add-lock (HTTP + retries) - outside MlsStateLock
+        // The answer is typed (AddLockAnswer): only a HELD lock is worth another attempt; a name that
+        // does not resolve is no answer about the lock and the same request fails the same way.
         var hold: AddLockHold? = null
+        var lastAnswer: AddLockAnswer? = null
         for (attempt in 0..2) {
-            hold = acquireAddLock(ctx, secret, groupId)
-            if (hold != null) break
-            Log.w(TAG, "processWelcomeRequestBackground: Redis lock not acquired (attempt ${attempt + 1}/3)")
+            val answer = acquireAddLock(ctx, secret, groupId)
+            lastAnswer = answer
+            if (answer is AddLockAnswer.Acquired) {
+                hold = AddLockHold(answer.token)
+                break
+            }
+            if (!answer.retryable) {
+                Log.w(TAG, "processWelcomeRequestBackground: add-lock request not answered usefully ($answer) -> not retried") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
+                break
+            }
+            Log.w(TAG, "processWelcomeRequestBackground: Redis lock held by another holder (attempt ${attempt + 1}/3)")
             if (attempt < 2) Thread.sleep(2_000)
         }
         if (hold == null) {
-            Log.w(TAG, "processWelcomeRequestBackground: unable to acquire the lock for group=${ConversationRef.of(groupId)} -> abort")
+            Log.w(TAG, "processWelcomeRequestBackground: unable to acquire the lock for group=${ConversationRef.of(groupId)} ($lastAnswer) -> abort") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
             return
         }
         Log.d(TAG, "processWelcomeRequestBackground: Redis lock acquired for group=$groupId")
@@ -6605,8 +6717,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      */
     private class AddLockHold(val token: String?)
 
-    /** Acquires the Redis add-lock via the PushSecret endpoint. Returns the hold, or null if not acquired. */
-    private fun acquireAddLock(ctx: PushContext, secret: String, groupId: String): AddLockHold? {
+    /** Acquires the Redis add-lock via the PushSecret endpoint. The answer is classified where it is thrown ([AddLockAnswer]). */
+    private fun acquireAddLock(ctx: PushContext, secret: String, groupId: String): AddLockAnswer {
+        Log.d(TAG, "acquireAddLock: asking group=${ConversationRef.of(groupId)}")
         return try {
             val url = URL("${ctx.baseUrl}/api/mls/push/acquire-add-lock")
             val body = JSONObject().apply {
@@ -6625,18 +6738,22 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             try {
                 conn.outputStream.use { it.write(body.toByteArray()) }
                 val code = conn.responseCode
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                Log.d(TAG, "acquireAddLock: HTTP $code group=$groupId")
-                val json = if (code == 201) JSONObject(text) else null
-                if (json != null && json.optBoolean("acquired", false)) {
-                    AddLockHold(json.optString("token").takeIf { it.isNotEmpty() && it != "null" })
-                } else null
+                Log.d(TAG, "acquireAddLock: HTTP $code group=${ConversationRef.of(groupId)}")
+                // The body is read only from a 201: a 4xx/5xx has no readable inputStream, and its
+                // IOException must not be taken for a network failure.
+                if (code != 201) {
+                    AddLockAnswer.ofResponse(code, false, null)
+                } else {
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    AddLockAnswer.ofResponse(code, json.optBoolean("acquired", false), json.optString("token"))
+                }
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "acquireAddLock: exception: ${e.javaClass.simpleName}")
-            null
+            val answer = AddLockAnswer.ofThrowable(e)
+            Log.e(TAG, "acquireAddLock: exception: ${e.javaClass.simpleName} -> $answer") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
+            answer
         }
     }
 
@@ -7216,7 +7333,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         else -> "drawn as not loaded, the frame stays queued for the next open"
                     })
                 if (!outcome.held) {
-                    if (!silent) wakeLineShade(mentionsOnly).post()
+                    if (!silent) wakeLineShade(mentionsOnly, queuedMessageId).post()
                     return
                 }
                 // THE SERVER WAS NEVER REACHED: the row is intact and the same fetch on a working
@@ -7225,7 +7342,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // cannot take this one down. The line's identity is what the replay withdraws; a
                 // silent wake drew none. The account is kept with it ([HeldFrames.belongsTo]).
                 val userId = MlsContextLoader.loadUserId(this)
-                wakeLineShade(mentionsOnly).postAndHold(drawn = !silent) { lineId ->
+                wakeLineShade(mentionsOnly, queuedMessageId).postAndHold(drawn = !silent) { lineId ->
                     HeldFrameWorker.hold(this, HeldFrames.wake(data, lineId, userId))
                 }
             }
@@ -7311,7 +7428,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * back from the shade to know the line showing now is one a held wake drew. Posted only through
      * [wakeLineShade], under the store's lock.
      */
-    private fun showWakeUnavailableNotification(mentionsOnly: Boolean, lineId: Long) {
+    private fun showWakeUnavailableNotification(mentionsOnly: Boolean, lineId: Long, queuedId: String = "") {
         val res = appLocaleContext(this)
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannels(manager)
@@ -7335,8 +7452,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             .setSilent(mentionsOnly || callHoldsSound())
             .addExtras(android.os.Bundle().apply { putLong(EXTRA_WAKE_LINE_ID, lineId) })
             .build()
-        Log.d(TAG, "[PUSH_WAKE] not-loaded notification posted notifId=$notifId silent=${mentionsOnly || callHoldsSound()}")
+        val silent = mentionsOnly || callHoldsSound()
+        Log.d(TAG, "[PUSH_WAKE] not-loaded notification posted notifId=$notifId silent=$silent queued=$queuedId")
         manager.notify(notifId, notification)
+        // A NOTICE THAT ALERTED IS AN ANNOUNCEMENT OF THE MESSAGE IT STANDS FOR (2026-12-07): the later
+        // post of that row must not ring again. Recorded AFTER the post - a kill between the two costs a
+        // second alert, never a message nobody was told of. A silent notice told nobody.
+        if (!silent && queuedId.isNotEmpty()) {
+            applicationContext.rememberWakeNotice(queuedId)
+        } else {
+            Log.d(TAG, "[PUSH_WAKE] the notice announced nothing (silent=$silent queued=${queuedId.isNotEmpty()}) -> nothing remembered")
+        }
     }
 
     /**
@@ -7344,10 +7470,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * from the shade (never remembered, so a line swiped or retired by the app's takeover is seen
      * gone), and removed. Every post and withdrawal goes through it, under [HeldStore.LOCK].
      */
-    private fun wakeLineShade(mentionsOnly: Boolean): WakeLineShade = WakeLineShade(object : WakeLineShade.Shade {
+    private fun wakeLineShade(mentionsOnly: Boolean, queuedId: String = ""): WakeLineShade = WakeLineShade(object : WakeLineShade.Shade {
         private val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        override fun post(lineId: Long) = showWakeUnavailableNotification(mentionsOnly, lineId)
+        override fun post(lineId: Long) = showWakeUnavailableNotification(mentionsOnly, lineId, queuedId)
 
         override fun shownLineId(): Long? = try {
             manager.activeNotifications.firstOrNull { it.id == WAKE_UNAVAILABLE_NOTIF_ID }
@@ -8054,6 +8180,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             mentionedUserIds = NotificationLevelGate.mentionedUserIds(text),
             treeMembersJson = json.optJSONArray("treeMembers")?.toString(),
             treeMembersError = json.optString("treeMembersError").takeIf { it.isNotEmpty() },
+            nameStatementJson = json.optJSONObject("nameStatement")?.toString(),
         ))
     }
 
@@ -9894,6 +10021,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         serverName: String,
         /** The install's cache key, read once for this push by [presentFrame]. */
         cacheKey: String,
+        /** The push's server acceptance time: the date a name statement it carried takes. */
+        serverAtMs: Long,
+        /** The kind the push declared (`null`: nothing): a DM is never taught a name. */
+        declaredGroup: Boolean?,
     ): String? {
         val tree: String? = decrypted?.treeMembersJson
         val members: String = when {
@@ -9916,10 +10047,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, members, ctx.locale,
                 cacheKey,
+                decrypted?.nameStatementJson ?: "", serverAtMs,
+                when (declaredGroup) { true -> 1; false -> 0; null -> -1 },
             ))
         } catch (e: Exception) {
             Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the title answer is unreadable: ${e.javaClass.simpleName} - the generic title")
             return null
+        }
+        // The lesson is an outcome token, never a name; `learned` is the one that changes the copy.
+        answer.optString("nameLesson").takeIf { it.isNotEmpty() }?.let {
+            Log.i(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} lesson=$it") // log-safe: nameLesson is a fixed Rust token, never a name
         }
         val label = answer.optString("label").takeIf { !answer.isNull("label") && it.isNotEmpty() }
         val source = answer.optString("source")
@@ -9954,31 +10091,37 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * [groupTitle], asked with no members: only its `"source": "sealed"` answer is a name. Every
      * reason there is none is said, at the level it deserves.
      */
-    private fun heldGroupName(groupId: String): String? {
+    private fun heldGroupName(
+        groupId: String,
+        tag: String = "[JOIN_ASK]",
+        cacheKey: String = NativeCacheKey.retrieve(this),
+    ): String? {
         if (groupId.isEmpty()) {
-            Log.w(TAG, "[JOIN_ASK] the push names no group - the fixed body")
+            Log.w(TAG, "$tag the push names no group")
             return null
         }
         val ctx = MlsContextLoader.loadPushContext(this)
         if (ctx == null) {
-            Log.w(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} no push context - the fixed body")
+            Log.w(TAG, "$tag group=${ConversationRef.of(groupId)} no push context")
             return null
         }
         val answer = try {
             JSONObject(nativeUnnamedGroupTitle(
                 MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, "", ctx.locale,
-                NativeCacheKey.retrieve(this),
+                cacheKey,
+                "", 0L, -1,
             ))
         } catch (e: Exception) {
-            Log.e(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} ERROR the name answer is unreadable: ${e.javaClass.simpleName} - the fixed body")
+            Log.e(TAG, "$tag group=${ConversationRef.of(groupId)} ERROR the name answer is unreadable: ${e.javaClass.simpleName}")
             return null
         }
         val label = answer.optString("label").takeIf { !answer.isNull("label") && it.isNotEmpty() }
         if (label != null && answer.optString("source") == "sealed") {
-            Log.d(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} named by the name the device holds (chars=${label.length})")
+            Log.d(TAG, "$tag group=${ConversationRef.of(groupId)} named by the name the device holds (chars=${label.length})")
             return label
         }
-        Log.i(TAG, "[JOIN_ASK] group=${ConversationRef.of(groupId)} no name held (${answer.optString("nameReason")}) - the fixed body") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+        // The kind probe says its own, louder line when nothing is held ([GROUP_KIND] in presentFrame).
+        if (tag == "[JOIN_ASK]") Log.i(TAG, "$tag group=${ConversationRef.of(groupId)} no name held (${answer.optString("nameReason")})") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
         return null
     }
 

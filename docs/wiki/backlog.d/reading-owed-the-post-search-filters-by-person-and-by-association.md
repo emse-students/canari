@@ -1,6 +1,10 @@
 ## Reading owed - the post search filters by person and by association (owner, 2026-11-19)
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
@@ -19,7 +23,7 @@ more `AND` beside the feed's own audience clauses, so it narrows and never widen
 non-anonymous posts. It serves the product principle of 2026-11-10
 ([engagement](../engagement.md#the-product-principle-owner-2026-11-10)).
 
-**Still owed:** the query measured on the dev copy of production (the host being shared; both columns are
+**Still owed:** the query plan read on production (`EXPLAIN` without `ANALYZE`, read-only - dev holds a fictional seed since 2026-10-16; both columns are
 indexed), and an integration run of `institution-reach.integration.spec.ts`-style cases with a filter against a
 real PostgreSQL (the unit spec asserts the SQL text only).
 

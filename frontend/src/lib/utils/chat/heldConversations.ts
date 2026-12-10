@@ -36,6 +36,8 @@ export interface HeldConversation {
   displayName: string;
   /** See `ConversationListPresentation.displayNameResolved` - false means it is a placeholder. */
   displayNameResolved: boolean;
+  /** See `ConversationListPresentation.unnamedGroup`: the avatar draws member faces. */
+  unnamedGroup: boolean;
   conversationType: 'direct' | 'group' | 'self';
   isReady: boolean;
   unreadCount: number;
@@ -55,6 +57,7 @@ function heldConversationFromMeta(meta: ConversationMeta, uid: string): HeldConv
     contactId: pres.contactId,
     displayName: pres.displayName,
     displayNameResolved: pres.displayNameResolved,
+    unnamedGroup: pres.unnamedGroup === true,
     conversationType: pres.conversationType,
     isReady: meta.lifecycle === 'active',
     unreadCount: 0,
@@ -87,6 +90,7 @@ function heldConversationFromLive(
       conversationType: conv.conversationType,
       directPeerId: conv.directPeerId,
       metaName: baseline?.meta.name,
+      nameAt: conv.nameAt ?? baseline?.meta.nameAt ?? null,
       // ONLY A 1:1's PREVIOUS LABEL IS A FALLBACK. A group's baseline label may be a COMPUTED one
       // (the generic word, drawn before its tree was read): fed back in as a name it would win
       // over the members' first names for the whole session. `metaName` already carries the
@@ -107,6 +111,7 @@ function heldConversationFromLive(
     contactId: pres.contactId,
     displayName: pres.displayName,
     displayNameResolved: pres.displayNameResolved,
+    unnamedGroup: pres.unnamedGroup === true,
     conversationType: pres.conversationType,
     isReady: conv.lifecycle === 'active',
     unreadCount: conv.unreadCount ?? baseline?.unreadCount ?? 0,
@@ -173,6 +178,38 @@ export async function readStoredConversations(uid: string): Promise<HeldConversa
     .filter((meta) => !isChannelConversationId(meta.id))
     .filter((meta) => !isHiddenFromList(meta.id, meta.lifecycle))
     .map((meta) => heldConversationFromMeta(meta, uid));
+}
+
+/**
+ * Opens a conversation the chat page ALREADY holds, from the chat page's own sidebar, exactly as a
+ * tile tap does (`select` is the page's tap selection): no pending ask is written and no navigation
+ * is made. `openHeldConversation` cannot serve here: it hands the ask to the NEXT landing of the
+ * chat page, and the page already being on `/chat` there is none until the reader leaves and comes
+ * back - so the tap did nothing visible, and the ask replayed on a later navigation
+ * (`[SELECT] ... from=pending-open` after a tab switch, 2026-12-09, 1.9.2). The tap selection also
+ * drops a carried ask (`selectionAcrossReload.dropCarriedConversation`), so nothing older replays.
+ *
+ * `messageId` (a message hit) is asked for the entry this selection makes, as in `openHeldConversation`.
+ *
+ * @returns false when the page does not hold the conversation: the caller then falls back to
+ * `openHeldConversation`.
+ */
+export function openConversationInPlace(
+  id: string,
+  messageId: string | undefined,
+  page: { has: (id: string) => boolean; select: (id: string) => void }
+): boolean {
+  if (!page.has(id)) {
+    console.debug(
+      `[OPEN] ${id.slice(0, 8)}... is not held by this page: the ask goes through the landing`
+    );
+    return false;
+  }
+  console.debug(`[OPEN] ${id.slice(0, 8)}... opened in place from the search`);
+  if (messageId) requestMessageJump(id, messageId);
+  else clearMessageJump();
+  page.select(id);
+  return true;
 }
 
 /**

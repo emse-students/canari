@@ -66,6 +66,16 @@ export type MessageSendStatus = 'pending' | 'sending' | 'sent' | 'error' | 'unco
 
 /** Options accepted by all addMessageToChat call sites. Centralised here so every interface stays in sync. */
 export interface AddMessageToChatOptions {
+  /**
+   * TRUE when the MLS frame behind this message was NOT handed over live the moment it was sent: a
+   * pulled queue row, a drain after a reconnect or a resume, an address-only history answer
+   * (`!isLiveDelivery(deliveryMeta)`, born in `setupMessageHandler`, where the route is KNOWN). The
+   * message is stored, ordered and counted unread as any other, but it raises no tone and no
+   * per-message OS notification: it is not news the reader is owed one by one (the push already
+   * announced it in the background; charter principle 3, your attention is not for sale). Absent for
+   * every message that has no queue route (own sends, notices, FCM previews, salon events).
+   */
+  catchUp?: boolean;
   replyTo?: MessageReference;
   isSystem?: boolean;
   messageId?: string;
@@ -275,7 +285,7 @@ export interface Conversation {
   serverReadWatermarks?: ReadWatermarks;
   /**
    * The upgrade's one-time LOCAL read point (`ConversationMeta.localReadSeed`): read by the unread
-   * count only (`countingReadPoint`), never a mark, never sent. Written by the store migration only.
+   * count only (`countingReadPoint`), never a mark, never sent. Written by the store migration, and raised by a reading of undated foreign rows (`withUndatedRowsRead`).
    */
   localReadSeed?: number | null;
   /**
@@ -355,6 +365,13 @@ export interface Conversation {
    * floor after a reload whatever page of the history is loaded.
    */
   serverLastMessageAt?: number;
+  /**
+   * SALONS ONLY, in memory only: the id of the salon's newest visible row, as the server's
+   * unread-counts answer last said (`lastId`). It is the PROOF a stored copy's row is the salon's
+   * current last message (`storedSalonPreview.ts`): cleared the moment that row is removed live
+   * (`markChannelMessageDeleted`), so a deleted message is never a preview.
+   */
+  serverLastMessageId?: string;
   /**
    * Whether a real message was ever held, restored from `ConversationMeta.hasRealMessage`: the tier of
    * a stub whose messages are not loaded yet (`conversationHasActivity`). Absent: not stated.

@@ -21,8 +21,7 @@ async function bootstrap() {
   await app.listen(process.env.PORT ?? 3002);
   console.log(`[media-service] Listening on :${process.env.PORT ?? 3002}`);
   // A release stops this replica with SIGTERM; see the module. What it owes after its last answer is
-  // the rollback snapshot of the index's last commit (media-index.ts: the rows are already in
-  // Postgres) and its upload ledger rows, deleted by an orderly close - left to the liveness lock,
+  // its upload ledger rows, deleted by an orderly close (the index rows are already in Postgres) - left to the liveness lock,
   // they would be reclaimed by the next replica at WARN, a line every deploy would print.
   // The sweep is stopped first, so no sweep section starts on a closing pool.
   const index = app.get<MediaIndex<object>>(MEDIA_INDEX);

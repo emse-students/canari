@@ -57,6 +57,7 @@ import { deleteStalePushTokens } from './utils/push-envelope';
 import { deleteSentFrameReceiptsBefore } from './utils/sent-frame-receipt';
 import { deleteUninvitedEntriesPastRetention } from './utils/uninvited-entries';
 import { takeSafeBrowsingRefusalCount } from './utils/safe-browsing';
+import { skippedReasonBreakdown } from './utils/skipped-key-package-reason';
 import {
   REPORT_KINDS,
   settleAccusations,
@@ -819,7 +820,10 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(
         `[CRON] reportStrandedDeviceMemberships: ${freshNeverAdded.length} device(s) hold a roster seat ` +
           `with no Welcome ever queued and no kick recorded - they were registered as members and ` +
-          `never added to the MLS group, so they receive nothing and notify nothing ${knownNote}. Oldest ` +
+          `never added to the MLS group, so they receive nothing and notify nothing ${knownNote}. ` +
+          // The inviter's typed reason, so a package that expired (wait for its owner) is told apart
+          // from a bad signature (a defect) - see `skippedReasonBreakdown`.
+          `By the inviter's reason: ${skippedReasonBreakdown(freshNeverAdded)}. Oldest ` +
           `${capped(freshNeverAdded.length)}: ${oldest(freshNeverAdded, (m) => m.updatedAt)}`
       );
     }

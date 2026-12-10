@@ -87,15 +87,21 @@ export const CONSENT_FLOW_ALLOWLIST: ReadonlyMap<
 ]);
 
 /**
- * THE ALUMNI GATE (D42-D43, 60-applications.yaml), recognised on these applications only, and only
- * in its exact shape: engine mode `any`, the policy {@link ALUMNI_GATE_POLICY} and the group
- * `acces-<application>`, both not negated, and nothing else bound. Answered by alumni-access.ts.
+ * THE APPLICATION GATES (D15, D42-D43), recognised on these applications only, and only in their
+ * exact shape: engine mode `any`, the application's policy below and the group `acces-<application>`,
+ * both not negated, and nothing else bound. Answered by alumni-access.ts (`applicationGateAdmits`).
+ * MiGallery and Le Cercle: the Alumni gate. Sky (WP5): `miconnect-cursus-icm`.
  * NOT MinoWiki (gated since 2026-11-27): it carries a THIRD binding, the wiki's own roles
  * (`miconnect-mino-wiki-roles`), whose rule this side does not re-derive, and it is in no handoff
  * registry - were it ever asked, it would be refused `policy_bound`, the safe direction.
  */
-export const ALUMNI_GATED_APPLICATIONS: ReadonlySet<string> = new Set(['migallery', 'cercle']);
 export const ALUMNI_GATE_POLICY = 'miconnect-access-window-post-or-cotisant';
+export const CURSUS_ICM_POLICY = 'miconnect-cursus-icm';
+export const APPLICATION_GATE_POLICIES: ReadonlyMap<string, string> = new Map([
+  ['migallery', ALUMNI_GATE_POLICY],
+  ['cercle', ALUMNI_GATE_POLICY],
+  ['sky', CURSUS_ICM_POLICY],
+]);
 
 /** The slug of the Alumni SAML source, whose user connection the link step asks about. */
 export const ALUMNI_SOURCE_SLUG = 'alumni';
@@ -120,13 +126,13 @@ export const OPEN_FLOW_AUTHENTICATION: ReadonlySet<string> = new Set([
  */
 export interface MiconnectApplicationAccess {
   /**
-   * Enabled bindings on the application itself, EXCEPT the Alumni gate when it is bound in its
+   * Enabled bindings on the application itself, EXCEPT the application gate when it is bound in its
    * exact allowlisted shape ({@link gateBindings}).
    */
   enabledBindings: number;
   /**
-   * The Alumni gate's two bindings (policy {@link ALUMNI_GATE_POLICY} and group `acces-<app>`, mode
-   * `any`) on an application of {@link ALUMNI_GATED_APPLICATIONS}; 0 otherwise.
+   * The application gate's two bindings (its policy of {@link APPLICATION_GATE_POLICIES} and group
+   * `acces-<app>`, mode `any`); 0 otherwise.
    */
   gateBindings: number;
   /**
@@ -250,7 +256,7 @@ export class MiconnectReaderClient {
       this.flowGate(authorization),
       this.flowGate(authentication),
     ]);
-    const gate = isAlumniGate(application, app.policy_engine_mode, appBindings)
+    const gate = isApplicationGate(application, app.policy_engine_mode, appBindings)
       ? appBindings.length
       : 0;
     const flag = settings.flags?.core_default_app_access;
@@ -389,21 +395,21 @@ export class MiconnectReaderClient {
 }
 
 /**
- * Whether `bindings` on `application` are EXACTLY the Alumni gate: an application of
- * {@link ALUMNI_GATED_APPLICATIONS}, engine mode `any`, and two bindings - the policy
- * {@link ALUMNI_GATE_POLICY} and the group `acces-<application>`, neither negated. Any other shape
+ * Whether `bindings` on `application` are EXACTLY its gate: an application of
+ * {@link APPLICATION_GATE_POLICIES}, engine mode `any`, and two bindings - its policy and the group `acces-<application>`, neither negated. Any other shape
  * (a third binding, mode `all`, a negation, a user binding) is not recognised and refuses.
  */
-function isAlumniGate(
+function isApplicationGate(
   application: string,
   mode: string | undefined,
   bindings: ListedBinding[]
 ): boolean {
-  if (!ALUMNI_GATED_APPLICATIONS.has(application) || mode !== 'any' || bindings.length !== 2) {
+  const gatePolicy = APPLICATION_GATE_POLICIES.get(application);
+  if (!gatePolicy || mode !== 'any' || bindings.length !== 2) {
     return false;
   }
   const plain = bindings.filter((b) => b.negate === false && !b.user_obj);
-  const policy = plain.filter((b) => b.policy_obj?.name === ALUMNI_GATE_POLICY && !b.group_obj);
+  const policy = plain.filter((b) => b.policy_obj?.name === gatePolicy && !b.group_obj);
   const group = plain.filter((b) => b.group_obj?.name === `acces-${application}` && !b.policy_obj);
   return policy.length === 1 && group.length === 1;
 }

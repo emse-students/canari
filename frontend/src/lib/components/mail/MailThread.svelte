@@ -11,6 +11,7 @@
    */
   import { untrack } from 'svelte';
   import {
+    ChevronDown,
     Download,
     Forward,
     LoaderCircle,
@@ -32,11 +33,14 @@
   import {
     attachmentFileName,
     displayNameOf,
+    foldRecipients,
+    initiallyExpanded,
     isSelf,
     mailFullDate,
     mailListDate,
   } from '$lib/mail/mailFormat';
   import { isInlineImagePart } from '$lib/mail/mailHtml';
+  import { replyMessage } from '$lib/mail/mailCompose';
   import type { MailConversation, MailMessage, OutgoingMessage } from '$lib/mail/mailTypes';
   import type { MailUiAction } from '$lib/mail/mailView';
   import { formatFileSize } from '$lib/utils/fileSize';
@@ -80,6 +84,16 @@
   let loading = $state(false);
   let expanded = $state<ReadonlySet<string>>(new Set());
   let showOlder = $state(false);
+  /** The messages whose whole recipients line is open (folded to "à A, B et N autres" otherwise). */
+  let recipientsOpen = $state<ReadonlySet<string>>(new Set());
+
+  function toggleRecipients(id: string) {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a copy, assigned whole to the state
+    const next = new Set(recipientsOpen);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    recipientsOpen = next;
+  }
 
   /** "Réessayer": on a new connection (`MailSession.restartConnection`), then the thread again. */
   async function retry(): Promise<void> {
@@ -92,8 +106,7 @@
   /** Draws `opened`: the newest message open, the older ones folded. */
   function show(opened: MailConversation) {
     conversation = opened;
-    const newest = opened.messages[0];
-    expanded = new Set(newest ? [newest.id] : []);
+    expanded = initiallyExpanded(opened.messages);
     showOlder = false;
   }
 
@@ -161,13 +174,40 @@
   );
 
   const messages = $derived(conversation?.messages ?? []);
+
+  /**
+   * The R, A and F keys: reply, reply all or forward the NEWEST message, as the buttons in each message's
+   * header do. Resolves `false` while the thread is not drawn yet (nothing to answer: logged).
+   */
+  export function composeNewest(kind: 'reply' | 'reply_all' | 'forward'): boolean {
+    const newest = messages[0];
+    if (!newest) {
+      Log.d('MAIL-UI', `${kind} key: the thread is not drawn yet - nothing to answer`);
+      return false;
+    }
+    onCompose(kind, newest);
+    return true;
+  }
+  /**
+   * Whether "Reply all" differs from "Reply": decided by `replyMessage` itself (the ONE implementation,
+   * which drops the account and its aliases), so it never disagrees with what the button then does.
+   */
+  function offersReplyAll(message: MailMessage): boolean {
+    const account = { address: self[0] ?? '', aliases: self.slice(1) };
+    return replyMessage(message, 'reply_all', account).cc.length > 0;
+  }
   const anyUnread = $derived(messages.some((msg) => msg.flags.unread));
   const flagged = $derived(messages.some((msg) => msg.flags.flagged));
   /** Folded messages after the newest (the list is newest first): the newest and the oldest stay, the middle ones sit behind the pill. */
-  const hiddenCount = $derived(showOlder || messages.length <= 3 ? 0 : messages.length - 2);
   const visible = $derived(
-    hiddenCount === 0 ? messages : [messages[0], ...messages.slice(messages.length - 1)]
+    showOlder || messages.length <= 3
+      ? messages
+      : messages.filter(
+          (msg, i) =>
+            i === 0 || i === messages.length - 1 || msg.flags.unread || expanded.has(msg.id)
+        )
   );
+  const hiddenCount = $derived(messages.length - visible.length);
 
   function toggleExpanded(id: string) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a copy, assigned whole to the state
@@ -177,11 +217,25 @@
     expanded = next;
   }
 
-  function recipientsLine(message: MailMessage): string {
+  /** The recipients line: whole when open, else the first names and a count of the others. */
+  function recipientsLine(message: MailMessage, open: boolean): string {
     const names = [...message.to, ...message.cc].map((a) =>
       isSelf(a, self) ? m.mail_sender_me() : displayNameOf(a)
     );
-    return names.length ? m.mail_to_line({ names: names.join(', ') }) : '';
+    if (!names.length) return '';
+    if (open) {
+      const full = (list: MailMessage['to']) =>
+        list
+          .map((a) => (isSelf(a, self) ? m.mail_sender_me() : displayNameOf(a)) + ` <${a.address}>`)
+          .join(', ');
+      const lines: string[] = [m.mail_to_line({ names: full(message.to) })];
+      if (message.cc.length) lines.push(`${m.mail_compose_cc()} : ${full(message.cc)}`);
+      return lines.join('\n');
+    }
+    const folded = foldRecipients(names);
+    return folded.others > 0
+      ? m.mail_to_more({ names: folded.shown.join(', '), count: folded.others })
+      : m.mail_to_line({ names: folded.shown.join(', ') });
   }
 
   async function download(message: MailMessage, index: number) {
@@ -202,15 +256,18 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col" data-mail-thread>
-  <MailActionBar
-    mode="thread"
-    {anyUnread}
-    {canArchive}
-    {showBack}
-    {onBack}
-    onAction={(action) => onAction(action, [conversationId])}
-    onMore={() => onMore([conversationId], flagged)}
-  />
+  {#if showBack}
+    <!-- The phone keeps a top app bar (back and actions): there is no room beside the subject. -->
+    <MailActionBar
+      mode="thread"
+      {anyUnread}
+      {canArchive}
+      {showBack}
+      {onBack}
+      onAction={(action) => onAction(action, [conversationId])}
+      onMore={() => onMore([conversationId], flagged)}
+    />
+  {/if}
 
   <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
     {#if failure && !conversation}
@@ -228,7 +285,11 @@
       </div>
     {:else}
       <div class="flex items-start gap-2 py-3">
-        <h1 class="font-display text-text-main flex-1 text-2xl font-semibold break-words">
+        <h1
+          class="text-text-main flex-1 break-words {showBack
+            ? 'font-display text-2xl font-semibold'
+            : 'pt-2 text-xl font-bold'}"
+        >
           {conversation.subject || m.mail_no_subject()}
         </h1>
         <Button
@@ -240,6 +301,19 @@
         >
           <Star size={22} class={flagged ? 'text-accent-icon fill-current' : ''} />
         </Button>
+        {#if !showBack}
+          <!-- Wide: the actions sit in the subject's row, so no empty toolbar band tops the pane. -->
+          <MailActionBar
+            mode="thread"
+            inline
+            {anyUnread}
+            {canArchive}
+            showBack={false}
+            {onBack}
+            onAction={(action) => onAction(action, [conversationId])}
+            onMore={() => onMore([conversationId], flagged)}
+          />
+        {/if}
       </div>
 
       <div class="flex flex-col gap-3">
@@ -290,33 +364,76 @@
                   seed={message.id}
                   class="h-10 w-10 shrink-0 rounded-full text-sm"
                 />
-                <Button
-                  variant="bare"
-                  class="flex min-w-0 flex-1 flex-col text-left"
-                  onclick={() => toggleExpanded(message.id)}
-                  aria-expanded="true"
-                >
-                  <span class="flex items-baseline gap-2">
-                    <span class="text-text-main min-w-0 flex-1 truncate text-base font-extrabold"
-                      >{senderName}</span
+                <div class="flex min-w-0 flex-1 flex-col">
+                  <Button
+                    variant="bare"
+                    class="flex min-w-0 flex-col text-left"
+                    onclick={() => toggleExpanded(message.id)}
+                    aria-expanded="true"
+                  >
+                    <span class="flex items-baseline gap-2">
+                      <span class="text-text-main min-w-0 flex-1 truncate text-base font-extrabold"
+                        >{senderName}</span
+                      >
+                      <span class="text-text-muted shrink-0 text-xs"
+                        >{mailFullDate(message.date)}</span
+                      >
+                    </span>
+                    {#if sender}
+                      <span class="text-text-muted truncate text-xs">{sender.address}</span>
+                    {/if}
+                  </Button>
+                  {#if recipientsLine(message, false)}
+                    {@const open = recipientsOpen.has(message.id)}
+                    <Button
+                      variant="bare"
+                      class="text-text-muted flex min-w-0 items-start gap-1 text-left text-xs"
+                      onclick={() => toggleRecipients(message.id)}
+                      aria-expanded={open}
+                      data-mail-recipients-toggle
                     >
-                    <span class="text-text-muted shrink-0 text-xs"
-                      >{mailFullDate(message.date)}</span
-                    >
-                  </span>
-                  {#if sender}
-                    <span class="text-text-muted truncate text-xs">{sender.address}</span>
+                      <span class={open ? 'break-words whitespace-pre-line' : 'truncate'}
+                        >{recipientsLine(message, open)}</span
+                      >
+                      <ChevronDown
+                        size={14}
+                        class="mt-px shrink-0 {open ? 'rotate-180' : ''}"
+                        aria-hidden="true"
+                      />
+                    </Button>
                   {/if}
-                  <span class="text-text-muted truncate text-xs">{recipientsLine(message)}</span>
-                </Button>
-                <Button
-                  variant="ghost"
-                  icon
-                  aria-label={m.mail_reply()}
-                  onclick={() => onCompose('reply', message)}
-                >
-                  <Reply size={20} />
-                </Button>
+                </div>
+                <div class="flex shrink-0 items-center" data-mail-message-actions>
+                  <Button
+                    variant="ghost"
+                    icon
+                    aria-label={m.mail_reply()}
+                    title={m.mail_reply()}
+                    onclick={() => onCompose('reply', message)}
+                  >
+                    <Reply size={20} />
+                  </Button>
+                  {#if offersReplyAll(message)}
+                    <Button
+                      variant="ghost"
+                      icon
+                      aria-label={m.mail_reply_all()}
+                      title={m.mail_reply_all()}
+                      onclick={() => onCompose('reply_all', message)}
+                    >
+                      <ReplyAll size={20} />
+                    </Button>
+                  {/if}
+                  <Button
+                    variant="ghost"
+                    icon
+                    aria-label={m.mail_forward()}
+                    title={m.mail_forward()}
+                    onclick={() => onCompose('forward', message)}
+                  >
+                    <Forward size={20} />
+                  </Button>
+                </div>
               </div>
 
               {#if message.html !== null}
@@ -370,28 +487,4 @@
       </div>
     {/if}
   </div>
-
-  {#if conversation && messages.length}
-    {@const newest = messages[0]}
-    <!-- One line on a phone: "Répondre à tous" says "À tous" beside its icon below `sm`, and keeps its
-         whole name for a screen reader. -->
-    <div class="border-cn-border bg-cn-surface flex gap-2 border-t px-4 py-2" data-mail-reply-bar>
-      <Button variant="secondary" class="flex-1" onclick={() => onCompose('reply', newest)}>
-        <Reply size={18} aria-hidden="true" />{m.mail_reply()}
-      </Button>
-      <Button
-        variant="secondary"
-        class="flex-1"
-        aria-label={m.mail_reply_all()}
-        onclick={() => onCompose('reply_all', newest)}
-      >
-        <ReplyAll size={18} aria-hidden="true" /><span class="sm:hidden"
-          >{m.mail_reply_all_short()}</span
-        ><span class="hidden sm:inline">{m.mail_reply_all()}</span>
-      </Button>
-      <Button variant="secondary" class="flex-1" onclick={() => onCompose('forward', newest)}>
-        <Forward size={18} aria-hidden="true" />{m.mail_forward()}
-      </Button>
-    </div>
-  {/if}
 </div>

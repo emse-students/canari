@@ -27,13 +27,16 @@ const BATCH_SIZE = 500;
  * @param logger    The caller's logger, so the line names the service that asked.
  * @param mediaIds  Ids to classify; duplicates are collapsed.
  * @param retentionClass The class to set.
+ * @param onlyIfUnclassified The media service skips an entry that has gained a class since the caller
+ *        listed it (the one-off classification pass sets it; boot backfills do not).
  * @returns the number of entries the media service actually changed, or `null` if a batch failed.
  */
 export async function applyMediaRetentionClass(
   http: HttpService,
   logger: Logger,
   mediaIds: string[],
-  retentionClass: MediaRetentionClass
+  retentionClass: MediaRetentionClass,
+  onlyIfUnclassified = false
 ): Promise<number | null> {
   const unique = [...new Set(mediaIds)];
   let changed = 0;
@@ -44,7 +47,11 @@ export async function applyMediaRetentionClass(
       const res = await firstValueFrom(
         http.post<{ changed: number }>(
           mediaUrl('media/internal/retention-class'),
-          { mediaIds: batch, retentionClass },
+          {
+            mediaIds: batch,
+            retentionClass,
+            ...(onlyIfUnclassified ? { onlyIfUnclassified } : {}),
+          },
           { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET ?? '' } }
         )
       );

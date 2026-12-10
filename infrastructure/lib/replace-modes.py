@@ -18,8 +18,8 @@ puts every release's outage back. A service added later states its mode on the d
              one is healthy. For a service whose every piece of shared state is in Postgres or Redis,
              so that two copies running at once is the same as one.
   exclusive  stopped, then started: a gap. For a service that keeps state in its own process and
-             would lose or split it if two ran at once (media-service's metadata index; call-service's
-             rooms were one until 2026-12-02, see docs/wiki/services/call-service.md).
+             would lose or split it if two ran at once (adminer today; call-service's rooms were one
+             until 2026-12-02 and media-service's metadata index until 2026-12-07).
   pinned     brought up as it is; recreated only when its own definition changes (the datastores,
              whose image is pinned by digest, and the edge that holds the host port).
 
@@ -27,8 +27,9 @@ WHAT `overlap` REQUIRES, because each is a way two replicas cannot coexist - and
 rather than discover it on production:
   - no host port: a host port belongs to ONE container, so the second could not start;
   - no volume it could write: two writers on one store is exactly the state `exclusive` exists for.
-    A READ-ONLY bind mount is two readers of one file, and is allowed (the rotation file the
-    deploy writes for the nginx in front, below);
+    A READ-ONLY mount, bind or named volume, is two readers of one file, and is allowed (the
+    rotation file the deploy writes for the nginx in front, below; media-service's legacy index
+    volume since 2026-12-07);
   - a ROTATION, as the label `canari.deploy.rotation: <proxy service>:<port>[,<proxy>:<port>...]`:
     EVERY nginx that routes to this service by an explicit list of replicas the deploy writes, so the
     old replica can be taken OUT of each list - and proven out - before it is told to stop. A replica
@@ -77,10 +78,11 @@ def dependencies_of(service):
 
 
 def writable_volumes(service):
-    """Every mount of this service except a read-only bind (which two replicas can share)."""
+    """Every mount of this service except a read-only one, bind or named volume (two replicas
+    can share a file both only read)."""
     out = []
     for volume in service.get("volumes") or []:
-        if isinstance(volume, dict) and volume.get("type") == "bind" and volume.get("read_only"):
+        if isinstance(volume, dict) and volume.get("read_only"):
             continue
         out.append(volume)
     return out

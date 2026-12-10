@@ -33,6 +33,8 @@ sourceSets {
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/push")
         // The right-edge back-gesture exclusion arithmetic, same rule: no Android import allowed.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/gesture")
+        // Which launch link this process already acted on (recreated-activity replay), same rule.
+        kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/deeplink")
         // The ongoing-call service's transition table and output choice (WP-C-BG-A), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/call")
         // The name a shared file is stored under (share into Canari), same rule.
@@ -43,6 +45,8 @@ sourceSets {
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/camera")
         // The keyboard announcement to the page (keyboard-and-send-motion.md), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/keyboard")
+        // The notification channels' sound URIs, built by name and never by numeric id (sounds.md), same rule.
+        kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/sound")
         // The mail watch service's transition table and the new-mail notice's link allowlist (mail lot 4), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/mail")
         // The generation guard of the launcher shortcuts' late icon upgrades (sharing.md), same rule.

@@ -105,6 +105,8 @@ describe('ChannelService security hardening', () => {
       // An admission re-checks, under the removal lock, that the community still has members;
       // one member by default, so only the test about an emptied community sees zero.
       count: jest.fn(() => Promise.resolve(1)),
+      // The rail position a join takes: one past the member's last (null = first community).
+      maximum: jest.fn((): Promise<number | null> => Promise.resolve(null)),
     };
     // The Graine history floor is the one read that goes through a query builder rather than a
     // `find`. Rows are pushed in by the test that needs them, so every other test sees the honest
@@ -2872,6 +2874,45 @@ describe('ChannelService security hardening', () => {
     const result = await repos.service.getWorkspaceBySlug('team', 'u1');
 
     expect(result.channels.map((c) => c.name)).toEqual(['general']);
+  });
+
+  // THE RAIL'S ORDER BELONGS TO THE ACCOUNT: one whole-order write, read back by every device.
+  describe('the community rail order of an account', () => {
+    it('lists the communities in the order of the member, ties broken by id', async () => {
+      const { service, memberRepo, workspaceRepo, roleRepo } = makeService();
+      memberRepo.find.mockResolvedValue([
+        { workspaceId: 'wsB', userId: 'u1', roleIds: [], sortOrder: 0 },
+        { workspaceId: 'wsA', userId: 'u1', roleIds: [], sortOrder: 0 },
+        { workspaceId: 'wsC', userId: 'u1', roleIds: [], sortOrder: 1 },
+      ]);
+      workspaceRepo.find.mockResolvedValue([{ id: 'wsC' }, { id: 'wsB' }, { id: 'wsA' }]);
+      roleRepo.find.mockResolvedValue([]);
+      const result = await service.listWorkspacesForUser('u1');
+      expect(result.map((w) => w.id)).toEqual(['wsA', 'wsB', 'wsC']);
+    });
+
+    it('writes every position 0..n-1 in one transaction, omitted communities after the named', async () => {
+      const { service, memberRepo } = makeService();
+      memberRepo.find.mockResolvedValue([
+        { workspaceId: 'w1', userId: 'u1', sortOrder: 0 },
+        { workspaceId: 'w2', userId: 'u1', sortOrder: 1 },
+        { workspaceId: 'w3', userId: 'u1', sortOrder: 2 },
+      ]);
+      await service.reorderWorkspacesForUser('u1', ['w3', 'ghost', 'w3']);
+      expect(memberRepo.update.mock.calls).toEqual([
+        [{ userId: 'u1', workspaceId: 'w3' }, { sortOrder: 0 }],
+        [{ userId: 'u1', workspaceId: 'w1' }, { sortOrder: 1 }],
+        [{ userId: 'u1', workspaceId: 'w2' }, { sortOrder: 2 }],
+      ]);
+    });
+
+    it('refuses a malformed order and writes nothing', async () => {
+      const { service, memberRepo } = makeService();
+      await expect(
+        service.reorderWorkspacesForUser('u1', 'w1' as unknown as string[])
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(memberRepo.update).not.toHaveBeenCalled();
+    });
   });
 
   it('listWorkspacesForUser flags viewerCanManage from the MANAGE_WORKSPACE permission', async () => {

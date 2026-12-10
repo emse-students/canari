@@ -1,6 +1,10 @@
 ## P2 - the Android background/resume sequence hangs on a visibility edge that never fires (owed ONE device run)
 
-target: 1.9.2
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
+
+_Opened 2026-11-13._
 
 `handleVisibilityChange`, the `mls_foreground_heartbeat` interval and the resume reload must move
 TOGETHER onto the native edge, after one Mi 9T run (background past the 30 s guard, send, return, read

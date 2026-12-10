@@ -519,6 +519,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           status: 'active',
           kickedAt: null,
           admittedAtEpoch: null,
+          skippedReason: null,
         },
         { conflictPaths: ['deviceId', 'groupId'] }
       );
@@ -2871,6 +2872,11 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           accepted: true,
           newEpoch: 6,
         });
+        // The Welcome landing ends the inviter's reason on a seat that already existed.
+        expect(txMembershipRepo.update).toHaveBeenCalledWith(
+          { userId: 'user-2', deviceId: 'phone-2', groupId: 'group-1', status: 'pending' },
+          { skippedReason: null }
+        );
         // The commit carrying the Welcome is the target's admission: its floor (`commitFloorOf`),
         // on a pending seat only.
         expect(txMembershipRepo.update).toHaveBeenCalledWith(
@@ -3050,7 +3056,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       // touched. The admitting commit is the Add a kick was owed, so it ends the kick.
       expect(txMembershipRepo.update).toHaveBeenCalledWith(
         { userId: 'user-2', deviceId: 'phone-2', groupId: 'group-1', status: 'pending' },
-        { admittedAtEpoch: 6, kickedAt: null }
+        { admittedAtEpoch: 6, kickedAt: null, skippedReason: null }
       );
       // ITS ADMISSION, the floor of the commit times it is answered (`commitFloorOf`): this commit's
       // base, on a PENDING seat only - a kicked seat is pending, so a re-add moves it forward, and an

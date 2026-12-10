@@ -96,6 +96,7 @@
 - [The browser-wide MLS worker](frontend/mls-shared-worker.md) - one `SharedWorker` holds the MLS state for every tab: design, measured feasibility, slices
 - [Backup and restore](frontend/backup.md) - the `.canari` file, and why a refusal is a code rather than a sentence
 - [Auth module](frontend/modules/auth.md) - Login flow, PIN, biometrics, device registration
+- [Community rail order](frontend/community-rail-order.md) - The rail's order is the account's (2026-12-07): whole-order write, join at the end, every listing adopts it
 - [Chat module](frontend/modules/chat.md) - Conversations, groups, channels, communities
 - [Calls module](frontend/modules/calls.md) - WebRTC audio/video calls, CallKit, SFU relay
 - [Lives in production](frontend/modules/live-production.md) - the gates, the order of the switch, the read-only preflight, the viewer-cap steps from 24 to none, and the HELD privacy wording
@@ -129,11 +130,13 @@
 - [CAS callback without state](infrastructure/cas-callback-state.md) - school CAS sign-ins that return with no code: pinned cookie, setting, measurements
 - [Mino access](infrastructure/mino-access.md) - who may enter Wiki.js (the D43 gate since 2026-11-27) and its permissions, driven by Authentik groups; Archives MINO (Omeka) retired, and the removal order
 - [MiConnect profiles and access](profiles-and-access.md) - the reform decided 2026-09-29: affiliations, spaces, who reaches which app, and the production state it was measured against
+- [The MiConnect console in Canari](miconnect-console.md) - the 1.10.0 design (owner, 2026-12-08): admin-only writes through MiConnect's API for profile, groups, activation, links and merges
 - [What Canari serves without an account](anonymous-surface.md) - the owner's rule of 2026-11-02 (the public showcase is the ceiling) and every anonymous route, page head and sitemap entry with its verdict: closed, stripped or kept, and why
 - [Spaces, audiences and dependencies (proposal)](spaces-and-audiences-reform.md) - PROPOSAL 2026-11-02, for the owner to decide: audience and dependencies as two independent axes with two admin panels, a two-level dependency (an association or list under at most one BDE) and one governor per space, institution-only item narrowing, events and partnerships validated per governor slice, associations vs lists vs institutions compared, the work packages and the owner's open questions
 - [Cloudflare edge](infrastructure/cloudflare-edge.md) - the zone configured by hand with no representation in git: what lives there, how to read it, and the tunnel token rotation
 - [Upstream reachability](infrastructure/upstream-reachability.md) - the 15-minute report for a public name whose tunnel has no connector (gallery, dev, legacy, production), and the `--protocol http2` decision
 - [Databases](infrastructure/databases.md) - PostgreSQL, Redis, Garage
+- [The migration baselines](infrastructure/migration-baseline.md) - one generated schema file per service, frozen at a stable tag: how a fresh database is built, what a deploy does with it, how it is proven equal to the chain
 - [Backup system](infrastructure/backup.md) - Daily cron, offsite rsync
 - [Host OS updates](infrastructure/host-updates.md) - the four boxes' security updates, the `#clear` without which the policy is decorative, the 30-second `502` this scope does NOT incur, and the daily run that fails on a finding
 - [Dev environment](infrastructure/dev-environment.md) - `dev.canari-emse.fr`: what keeps it apart from production, the full copy and its three strips, the declared version gap, and the one kind of evidence that lifts a merge ceiling
@@ -171,6 +174,7 @@
 ### Development & operations
 
 - [Durable rules](durable-rules.md) - the constraints, grouped by area, each linked to the page carrying its reasoning
+- [Build warnings](build-warnings.md) - the build prints ZERO warnings: the dynamic-import policy, the Tauri core import style, the chunk-size limit and why lines print twice
 - [Plan](plan.md) - every open backlog entry under the version it is planned for, GENERATED in every checkout from each entry's `target:` line and never committed (generated: `bun tools/backlog-plan/plan.mjs`); the readings owed are its checklist
 - [Roadmap](roadmap.md) - how the plan is ordered, the dated commitments, and the log of every replanning and milestone
 - [Backlog](backlog.md) - the rules every entry follows, and the table of what only the user can do

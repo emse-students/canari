@@ -210,7 +210,7 @@ job is chosen by its own name. In order:
 1. Find `postgres` and `redis` by compose LABEL, and refuse unless each reports project
    `canari-dev`, a readonly constant. The script names no production project at all, so there is
    nothing to invert.
-2. Refuse a database with no schema (`require_orm_schema`), naming the schema-only restore below.
+2. Refuse a database holding tables but no schema (`require_orm_schema`); an EMPTY one is built from the baselines by step 4.
 3. Stop the application services (not the datastores, not Garage); terminate leftover backends.
 4. Apply the migrations of the checkout - `dev-deployed`, the commit dev's images were built from -
    through the deploy's own loop. Normally none; after a schema-only restore, the ones production
@@ -243,11 +243,13 @@ verification.
 
 ### A virgin dev database: the SCHEMA-ONLY restore, owner-run
 
-A reset needs a schema, and the migration set cannot build one
-([the order below](#a-virgin-dev-estate-is-seeded-not-migrated---and-this-is-the-order)). Dev's
-schema came with the old copy, so a LOST dev volume is the one case that reads production - **its
-schema and its ledger, never a row**. `require_orm_schema` names this procedure on dev. It is a
-production read the owner runs on the box, through Bash (a binary pipe does not survive PowerShell):
+**SUPERSEDED for a virgin dev database (2026-12-10): an EMPTY dev database builds its own schema from the
+baselines** ([migration-baseline](migration-baseline.md)), so a lost dev volume needs no production read:
+deploy, then run the `dev-reset` job. What remains below is kept for a dev database that holds tables but no
+schema (empty it first, or use this). The migration FILES alone still cannot build a schema
+([the order below](#a-virgin-dev-estate-is-seeded-not-migrated---and-this-is-the-order)). The restore reads
+production - **its schema and its ledger, never a row** - and is run by the owner on the box, through Bash
+(a binary pipe does not survive PowerShell):
 
 ```sh
 PROD_PG=$(docker ps --filter label=com.docker.compose.project=canari-prod \
@@ -397,7 +399,7 @@ among the producers says nothing about the consumer.
 | Stripe | no credentials, identifiers stripped | user, 2026-09-01: dev will not reach Stripe for now |
 | Lydia | the HOMOLOGATION pair, from `DEV_LYDIA_PROVIDER_TOKEN` / `DEV_LYDIA_PROVIDER_PRIVATE_TOKEN`; `LYDIA_ENV=homologation` is a literal in `docker-compose.dev.yml` and the manifest's `LYDIA_ENV` row is `skip` in dev (production renders it from its own `required` secret since 2026-10-23); the seed carries no Lydia identifier | user, 2026-10-04 - Lydia's sandbox moves no money, so a Lydia onboarding can be tried on dev. A missing `DEV_` secret is a `warn`, not a failure |
 | Push notifications | WIRED and SENDING (measured 2026-11-14) | `DEV_FIREBASE_SERVICE_ACCOUNT_JSON` set 2026-10-21, `DEV_APNS_VOIP_KEY_ID` / `_KEY_P8` / `_TEAM_ID` set 2026-10-23; dev chat-delivery logs `[PUSH_SEND] ... FCM sent batch pushed=1`, and a TestFlight pre-release receives notifications. See below |
-| Mobile builds | a pre-release (`X.Y.Z-alpha.N`) feeds the Play internal track and TestFlight, and those builds point at dev | the second package id (section 9) is still owed, so such a build REPLACES the production app on a device |
+| Mobile builds | a pre-release (`X.Y.Z-alpha.N`) feeds the Play internal track and TestFlight, and those builds point at dev | such a build REPLACES the production app on a device (the second package id of section 9 was dropped 2026-12-07) |
 | A `dev` branch | none - it existed for one day and was deleted 2026-09-03 | there is one branch. What reaches this estate is a `X.X.X-alpha.N` PRE-RELEASE published from it, and a run deploys exactly one estate - see the section on the pre-release target below |
 
 **Push on dev: what is wired, and how a reading uses it (2026-11-14).** Dev SENDS push notifications.
@@ -596,14 +598,15 @@ builds a table no delta creates.
 
 1. **Deploy.** `render-env.sh`, then `up -d`. Postgres, redis and garage come up healthy; the
    application services crash-loop on the empty database, which is expected.
-2. **`apply_migrations` REFUSES, and names the remedy.** `require_orm_schema` asks
-   `to_regclass('public.dm_group_members')` once, before touching any file, and on dev names the
-   SCHEMA-ONLY restore and the `dev-reset` job. On production the
+2. **`apply_migrations` BUILDS the schema from the baselines (since 2026-12-10), or REFUSES and names the
+   remedy.** On an EMPTY database each baseline runs in one transaction with its ledger row. For tables
+   without the schema, `require_orm_schema` asks `to_regclass('public.dm_group_members')` once, before
+   touching any file, and on dev names the empty-and-redeploy remedy and the `dev-reset` job. On production the
    same absence prints that the schema is GONE and not to deploy. This is the
    "never learn by failing what a fact could have told you" rule applied to a deploy: the
    discriminator is known before the loop, so it belongs before the loop.
-3. **The owner runs the [schema-only restore](#a-virgin-dev-database-the-schema-only-restore-owner-run).**
-   Production's schema and `schema_migrations` arrive together, no row - every delta is already
+3. **Only for a damaged database: the [schema-only restore](#a-virgin-dev-database-the-schema-only-restore-owner-run),
+   owner-run.** Production's schema and `schema_migrations` arrive together, no row - every delta is already
    recorded.
 4. **Run `scheduled.yml`'s `dev-reset` job.** It applies what production has not seen, loads the
    seed, brings the containers back and proves `/api/version`. It reads its tree at `dev-deployed`,
@@ -682,12 +685,6 @@ The tracked items live in [backlog](../backlog.md); this is the map. **Nothing h
 estate any more** - the three steps that did are numbered below, each recording HOW, because the
 how is what a rebuild would need. What remains is what the list below names.
 
-**Still owed, and NOT blocking the estate:**
-
-- a dev Android keystore, and where it is backed up; and the second package id of section 9 (a pre-release
-  currently replaces the production app on a device). Push is NOT among the owed items: dev sends it since
-  2026-10-21 (FCM) and 2026-10-23 (APNs VoIP key), measured 2026-11-14
-
 **The CD wiring is DONE** (2026-09-01), and it is section 8. `cd-dev.yml` is gone, deleted ahead of
 the unification rather than with it: its `push: branches: [dev]` trigger could never fire, but its
 `workflow_dispatch` could, and it read PRODUCTION's secrets - the same `JWT_SECRET`, the same Garage
@@ -735,8 +732,7 @@ workflow migration: **a run deploys exactly one estate, decided by the RELEASE**
 pre-release deploys dev and nothing else, a stable deploys production and nothing else, and a push
 deploys neither. The three deploy files - `build.yml`, `serve-dev.yml` and `serve-prod.yml` - are
 `workflow_call` libraries carrying no `workflow_dispatch` at all, deliberately: a dispatch is a
-second door onto one machine. Do not re-open it as a design question
-([backlog](../backlog.d/dev-canari-emse-fr-the-two-things-that-outlived-the-chantier.md)).
+second door onto one machine. Do not re-open it as a design question.
 
 **The dev OIDC client, and why it is not created here.** Authentik has one Canari application
 (provider `pk=1`, `default-provider-authorization-implicit-consent`, `sub_mode=hashed_user_id`, six
@@ -758,7 +754,9 @@ outages, is how a third one happens. One implementation, proven before it is imp
 existed. **That path is not owed any more.** Dev is open by decision (see "The campaign rig targets
 dev" above), so there is no service token to carry and nothing to arm.
 
-## 9. A pre-release cannot measure production state - the second package id (decided 2026-09-15)
+## 9. A pre-release cannot measure production state - the second package id (DROPPED 2026-12-07, owner: not useful)
+
+**Dropped 2026-12-07 (owner: "not useful"): nothing below is planned.** It stays as the record of the problem and of the options weighed on 2026-09-15; a pre-release still replaces the production app on a device, and what is measured against production state is measured on a stable.
 
 An APK embeds its frontend and its backend URL, so `-alpha.N` means two things at once: the Play
 `internal` track AND `dev.canari-emse.fr`. On 2026-09-15 this cost a measurement. `v0.18.3-alpha.1`

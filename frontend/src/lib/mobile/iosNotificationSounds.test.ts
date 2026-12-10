@@ -51,8 +51,15 @@ const NSE_RESOURCES = 'BD49C848300FABF7000960D5';
 describe('iOS notification sounds (palette A)', () => {
   const sounds = serverSounds();
 
-  it('the server names the three trills, and each is a rendered file', () => {
-    expect(Object.keys(sounds).sort()).toEqual(['mention', 'message', 'reaction']);
+  it('the server names the six house sounds, and each is a rendered file', () => {
+    expect(Object.keys(sounds).sort()).toEqual([
+      'comment',
+      'confirm',
+      'mail',
+      'mention',
+      'message',
+      'reaction',
+    ]);
     for (const file of Object.values(sounds)) {
       expect(existsSync(resolve(RAW, file)), `${file} absent de res/raw`).toBe(true);
     }
@@ -62,6 +69,11 @@ describe('iOS notification sounds (palette A)', () => {
     expect(pushMm).toContain(`kCanariSoundMessage = @"${sounds.message}"`);
     expect(pushMm).toContain(`kCanariSoundMention = @"${sounds.mention}"`);
     expect(pushMm).toContain(`kCanariSoundReaction = @"${sounds.reaction}"`);
+    expect(pushMm).toContain(`kCanariSoundComment = @"${sounds.comment}"`);
+    expect(pushMm).toContain(`kCanariSoundConfirm = @"${sounds.confirm}"`);
+    // The local twin of a comment or a form push chooses as the server does.
+    expect(pushMm).toMatch(/form_reminder"\]\) \{\s*houseSound = kCanariSoundConfirm;/);
+    expect(pushMm).toMatch(/commentId\.length > 0\) \{\s*houseSound = kCanariSoundComment;/);
     expect(nse).toContain(`mentionSoundFile = "${sounds.mention}"`);
     expect(nse).toContain(`messageSoundFile = "${sounds.message}"`);
   });
@@ -93,6 +105,38 @@ describe('iOS notification sounds (palette A)', () => {
         `${file} absent des Resources de l'extension`
       ).toBe(true);
     }
+  });
+});
+
+describe('the kinds silent on Android are silent on the iPhone (owner, 2026-12-09)', () => {
+  const fcm = read(
+    resolve(
+      REPO,
+      'frontend/src-tauri/gen/android/app/src/main/java/fr/emse/canari/CanariFirebaseMessagingService.kt'
+    )
+  );
+
+  it('Android files only a form and a comment off its silent social channel', () => {
+    // The `when` choosing the social channel: two house-sound branches, the rest on CHANNEL_SOCIAL.
+    expect(fcm).toMatch(
+      /msgType == "form_reminder" -> CHANNEL_FORMS\s+!data\["commentId"\]\.isNullOrEmpty\(\) -> CHANNEL_COMMENTS\s+else -> CHANNEL_SOCIAL/
+    );
+  });
+
+  it('the server omits the APNs sound for every other social kind, never sending "default"', () => {
+    expect(pushPayload).toMatch(
+      /if \(data\.commentId\) return IOS_NOTIFICATION_SOUND\.comment;\s+return undefined;/
+    );
+    expect(pushPayload).not.toMatch(/internalApnsSound[\s\S]{0,1500}return 'default'/);
+  });
+
+  it('the local twin posts no sound for those kinds (the empty string), as the server does', () => {
+    expect(pushMm).toMatch(/NSString \*houseSound = @"";/);
+    // The branch conditions are pinned too: a form and a comment are the only kinds given a sound.
+    expect(pushMm).toMatch(
+      /NSString \*houseSound = @"";\s+if \(\[msgType isEqualToString:@"form_reminder"\]\) \{\s+houseSound = kCanariSoundConfirm;\s+\} else if \(commentId\.length > 0\) \{\s+houseSound = kCanariSoundComment;\s+\}/
+    );
+    expect(pushMm).toMatch(/soundFile == nil\s+\? \[UNNotificationSound defaultSound\]/);
   });
 });
 

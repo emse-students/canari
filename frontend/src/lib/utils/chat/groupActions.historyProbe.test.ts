@@ -84,6 +84,70 @@ describe('sendHistoryProbe', () => {
     expect(sentEvents(mlsService)).toEqual(['history_state']);
   });
 
+  /**
+   * THE ENTITLEMENT FLOOR: the spans this device was not entitled to are stated on the state key and
+   * left out of it, so the answering peers (which withhold them) can agree and stay silent.
+   */
+  describe('the spans it was not entitled to', () => {
+    const T = Date.now() - 100_000;
+    const inside = {
+      id: 'in',
+      senderId: 'u',
+      content: 'x',
+      timestamp: T + 50,
+      serverTimestamp: T + 50,
+    } as StoredMessage;
+    const outside = {
+      id: 'out',
+      senderId: 'u',
+      content: 'x',
+      timestamp: T,
+      serverTimestamp: T,
+    } as StoredMessage;
+
+    const withWindows = () =>
+      createMlsServiceStub({
+        getGroupWithheld: vi
+          .fn()
+          .mockResolvedValue(new Map([['user-a', [{ from: T + 10, until: T + 90 }]]])),
+      });
+
+    it('states them on the frame and keys over what is outside them', async () => {
+      const stateOf = async (rows: StoredMessage[], m = withWindows()) => {
+        await sendHistoryProbe(GROUP, SELF, {
+          storage: storageHolding(rows.length, rows),
+          deviceKeyB64: 'k',
+          mlsService: m,
+          log: vi.fn(),
+        });
+        return sentBodies(m)[0];
+      };
+
+      const withIn = await stateOf([outside, inside]);
+      const without = await stateOf([outside]);
+
+      const plain = await stateOf([outside, inside], createMlsServiceStub());
+
+      expect(withIn.unentitled).toEqual([[T + 10, T + 90]]);
+      // Left out, not merely absent: the same store keyed with no window is a different key.
+      expect(plain.key).not.toBe(withIn.key);
+      // The message inside the window is not part of what this device says it holds.
+      expect(withIn.key).toBe(without.key);
+    });
+
+    it('states none when it has no window - the frame keeps its exact shape', async () => {
+      const mlsService = createMlsServiceStub();
+      await sendHistoryProbe(GROUP, SELF, {
+        storage: storageHolding(1, [outside]),
+        deviceKeyB64: 'k',
+        mlsService,
+        log: vi.fn(),
+      });
+
+      expect(sentBodies(mlsService)[0]).not.toHaveProperty('unentitled');
+    });
+  });
+
   it('reads a count it could not take as "unknown", never as "empty", and says so', async () => {
     const mlsService = createMlsServiceStub();
     const log = vi.fn();

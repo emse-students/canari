@@ -38,6 +38,7 @@ import { groupInviteIsValid, resolveGroupInvitePreview } from '../utils/group-in
 import { activeRevocationWhere } from '../utils/revocation';
 import { addInFlightOf, readPendingMembershipFacts } from '../utils/pending-membership-facts';
 import { cutDeviceId, cutUserId } from '../utils/log-repeat';
+import { isSkippedKeyPackageReason } from '../utils/skipped-key-package-reason';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { announceJoinAsk, pushJoinAsk } from '../utils/join-ask-announce';
 import { assertGroupStaysOnOneSide } from '../utils/review-cohort-groups';
@@ -661,6 +662,80 @@ export class InvitationsController {
     );
     if (!demoted) throw activationRefusalException('no_seat');
     return { status: 'pending' as const };
+  }
+
+  /** The most skipped devices one report may name: a group's Add is bounded far below this. */
+  static readonly SKIPPED_REPORT_MAX = 200;
+
+  /**
+   * An inviter reports WHY `addMembersBulk` refused some devices' KeyPackages, so the hourly
+   * `reportStrandedDeviceMemberships` can partition the seats with no Welcome by cause (a package
+   * that expired is waiting on its owner, a bad signature is a defect).
+   *
+   * The reason is the client's TYPED classification (`SkippedKeyPackageReason`), validated against a
+   * closed allowlist - an unknown value is refused 400 and logged, never stored, and never read out
+   * of a message. The caller must be an admitted member of the group (the authority that already lets
+   * it Add). Only `pending` rows are written: a seat already `active` was admitted, so a reason about
+   * it would be false. A device with no such row is counted and logged, never created.
+   * The row records no inviter, so any admitted member may label any pending seat of the group (the
+   * worst case is a mislabelled hourly breakdown; see the wiki).
+   *
+   * @returns how many seats were written and how many named devices had no pending seat.
+   */
+  @UseGuards(HeaderAuthGuard)
+  @Post('mls/invitations/skipped')
+  async reportSkippedKeyPackages(
+    @Body() body: { groupId: string; skipped: Array<{ deviceId: string; reason: string }> },
+    @Headers('x-user-id') headerUserId?: string
+  ) {
+    const safeGroupId = sanitizeQueryValue(body?.groupId, 'groupId');
+    const caller = sanitizeQueryValue(headerUserId ?? '', 'userId');
+    this.logger.log(
+      `[SKIPPED_REPORT] group=${safeGroupId} caller=${cutUserId(caller)} ` +
+        `devices=${Array.isArray(body?.skipped) ? body.skipped.length : 'invalid'}`
+    );
+    if (
+      !Array.isArray(body.skipped) ||
+      body.skipped.length === 0 ||
+      body.skipped.length > InvitationsController.SKIPPED_REPORT_MAX
+    ) {
+      this.logger.warn(`[SKIPPED_REPORT] REFUSED group=${safeGroupId} reason=bad_list_size`);
+      throw new BadRequestException(
+        `skipped must name 1 to ${InvitationsController.SKIPPED_REPORT_MAX} devices`
+      );
+    }
+    await this.assertCallerIsGroupMember(caller, safeGroupId);
+
+    const byReason = new Map<string, string[]>();
+    for (const entry of body.skipped) {
+      if (!isSkippedKeyPackageReason(entry?.reason)) {
+        this.logger.warn(
+          `[SKIPPED_REPORT] REFUSED group=${safeGroupId} reason=unknown_reason - not stored`
+        );
+        throw new BadRequestException('reason is not a known skipped-KeyPackage reason');
+      }
+      const deviceId = sanitizeIdentityValue(entry.deviceId, 'deviceId');
+      byReason.set(entry.reason, [...(byReason.get(entry.reason) ?? []), deviceId]);
+    }
+
+    let written = 0;
+    for (const [reason, deviceIds] of byReason) {
+      const res = await this.deviceGroupRepo.update(
+        { groupId: safeGroupId, deviceId: In(deviceIds), status: 'pending' },
+        { skippedReason: reason }
+      );
+      written += res.affected ?? 0;
+    }
+    const named = body.skipped.length;
+    if (written < named) {
+      // Not an error: the seat may be gone, or already active. Said, because a report that wrote
+      // fewer seats than it named is a measurement of how often the two races overlap.
+      this.logger.log(
+        `[SKIPPED_REPORT] group=${safeGroupId} named=${named} written=${written} ` +
+          `(${named - written} had no pending seat)`
+      );
+    }
+    return { written, unmatched: Math.max(0, named - written) };
   }
 
   /**

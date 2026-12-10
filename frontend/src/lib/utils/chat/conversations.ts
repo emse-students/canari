@@ -34,7 +34,7 @@ import {
   resolveUserDisplayName,
 } from '$lib/utils/users/displayName';
 import { foldForSearch } from '$lib/utils/textFold';
-import { unnamedGroupLabelOf } from './groupTreeMembers';
+import { isStaleMemberName, unnamedGroupLabelOf } from './groupTreeMembers';
 import { nameRankFields, type NameRank } from './groupName';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { mergeMessagePage } from './messageMerge';
@@ -362,6 +362,46 @@ export function findConversationKeyByGroupId(
     if (convo.id === groupId) return key;
   }
   return undefined;
+}
+
+/**
+ * Erases a stale member name from a group's stored row (`isStaleMemberName`): the name an older
+ * build wrote there before sealed names, which every cold start has since recognised, ignored and
+ * reported again. The row is repaired ONCE, and only when it still holds exactly that undated name -
+ * a name the members gave since (dated), or one written meanwhile, is never touched.
+ *
+ * @returns whether the row was changed
+ */
+export async function eraseStaleStoredName(params: {
+  conversations: Map<string, Conversation>;
+  groupId: string;
+  /** The stale text that was recognised. */
+  name: string;
+  saveConversation?: (key: string) => Promise<void>;
+}): Promise<boolean> {
+  const { conversations, groupId, name, saveConversation } = params;
+  const key = findConversationKeyByGroupId(conversations, groupId);
+  const convo = key === undefined ? undefined : conversations.get(key);
+  if (key === undefined || !convo) {
+    console.debug(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... no stored row to erase a stale name from`
+    );
+    return false;
+  }
+  if (convo.nameAt != null || convo.name.trim() !== name.trim()) {
+    console.debug(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the row no longer holds that undated name - left as it is`
+    );
+    return false;
+  }
+  conversations.set(key, { ...convo, name: '' });
+  console.debug(`[GROUP_LABEL] ${groupId.slice(0, 8)}... stale stored name erased`);
+  await saveConversation?.(key).catch((err: unknown) =>
+    console.warn(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the erased name was not saved: ${String(err)}`
+    )
+  );
+  return true;
 }
 
 /**
@@ -818,6 +858,11 @@ export interface ConversationListPresentation {
    * navigation into `/chat`. Same trap `peekUserDisplayName` documents for persisted text.
    */
   displayNameResolved: boolean;
+  /**
+   * `true` when the group has no name of its own and `displayName` is the members-first-names label:
+   * its avatar then draws member faces (`GroupAvatar`, `unnamed`) rather than the generic icon.
+   */
+  unnamedGroup?: boolean;
 }
 
 /**
@@ -836,6 +881,12 @@ export function resolveConversationListPresentation(
     metaName?: string;
     /** Previously resolved label to keep across reloads. */
     fallbackDisplayName?: string;
+    /**
+     * When a frame of the group dated its name (`Conversation.nameAt`). REQUIRED, so a caller that
+     * forgets it fails to compile (it once dropped a dated name in the header): `null` means the
+     * stored name is undated and may be a member's name an older build wrote, never shown.
+     */
+    nameAt: number | null;
   },
   userId: string
 ): ConversationListPresentation {
@@ -901,8 +952,23 @@ export function resolveConversationListPresentation(
     };
   }
 
-  for (const candidate of [input.name, input.fallbackDisplayName, metaName]) {
+  // ONLY STORED NAMES CAN BE STALE: `fallbackDisplayName` is a label already resolved by this code,
+  // not a name read off a row, so it is never filtered.
+  for (const [candidate, stored] of [
+    [input.name, true],
+    [input.fallbackDisplayName, false],
+    [metaName, true],
+  ] as const) {
     const trimmed = candidate?.trim();
+    if (
+      trimmed &&
+      stored &&
+      input.nameAt === null &&
+      !isChannelConversationId(input.id) &&
+      isStaleMemberName(input.id, trimmed)
+    ) {
+      continue;
+    }
     if (trimmed && !isRawId(trimmed) && !isCanonicalDirectKey(trimmed)) {
       return {
         conversationType: 'group',
@@ -913,6 +979,7 @@ export function resolveConversationListPresentation(
     }
   }
 
+  // `fb` is the row's STORED name (never the resolved `fallbackDisplayName`), so the stale test applies.
   const fb = input.name.trim();
   // A GROUP WITH NO NAME IS DRAWN BY ITS MEMBERS' FIRST NAMES (owner, 2026-11-17), read from this
   // device's own copy of the tree and its own name cache - nothing is stored or sent, and the label
@@ -927,8 +994,17 @@ export function resolveConversationListPresentation(
     // placeholder no longer invents it: a raw id is not a name, and saying "Groupe" is the honest
     // answer while the tree is unread or holds nobody else. Through Paraglide because it reaches a
     // reader's screen - a `.ts` util is not an exemption, it is just where nothing reminds you.
-    displayName: membersLabel ?? (fb && !isRawId(fb) ? fb : m.conversation_unnamed_group()),
+    displayName:
+      membersLabel ??
+      (fb && !isRawId(fb) && !(input.nameAt === null && isStaleMemberName(input.id, fb))
+        ? fb
+        : m.conversation_unnamed_group()),
     displayNameResolved: true,
+    // TRUE WHETHER OR NOT THE TREE IS READ YET: the flag says "this group has no name of its own",
+    // never "its label already exists" - a row built before the read (a held list, a search hit)
+    // would otherwise keep the generic icon until the next rebuild. `GroupAvatar` derives the faces
+    // reactively and draws the icon while there are none.
+    unnamedGroup: !isChannelConversationId(input.id),
   };
 }
 
@@ -1448,6 +1524,7 @@ export function resolveStoredConversationPresentation(
       conversationType: row.conversationType,
       directPeerId: row.directPeerId,
       metaName: meta.name,
+      nameAt: meta.nameAt ?? null,
     },
     userId
   );
@@ -1980,7 +2057,11 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         }
       }
       const census = { seeded: 0, withBadge: 0, total: 0, inactive: 0 };
-      for (const { count, source, inactive } of published.values()) {
+      // WHICH rows carry a badge, by the short id every other line uses: a census saying "1 with a
+      // badge" could not be matched to a conversation, so a stuck badge could not be traced.
+      const badged: string[] = [];
+      for (const [id, { count, source, inactive }] of published.entries()) {
+        if (count > 0) badged.push(id.slice(0, 8));
         if (inactive) census.inactive += 1;
         if (source === 'seed') census.seeded += 1;
         if (count > 0) {
@@ -1991,7 +2072,8 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       ctx.log(
         `[RESTORE] unread census: ${census.seeded} conversation(s) counted from the upgrade's local read seed, ` +
           `${census.withBadge} with a badge, ${census.total} unread in all, ` +
-          `${census.inactive} removed or pending (they take no mark) - the history replay of ` +
+          `${census.inactive} removed or pending (they take no mark)` +
+          `${badged.length > 0 ? `, badged: ${badged.join(' ')}` : ''} - the history replay of ` +
           `${published.size} conversation(s) took ${Math.round(historyWatch.visibleMs())} ms on screen` +
           `, ${Math.round(historyWatch.hiddenMs())} ms hidden`
       );

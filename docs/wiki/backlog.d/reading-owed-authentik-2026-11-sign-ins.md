@@ -1,6 +1,10 @@
 ## Reading owed - every sign-in path on authentik 2026.11 (dev)
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Built** (2026-12-05): MiConnect's pin moved from authentik `2026.8.6` to `2026.11.0`, the scripts and
 tests adapted, the release taught to refuse an upgrade that would find no base URL

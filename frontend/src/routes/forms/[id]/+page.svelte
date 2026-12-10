@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { playAppSound } from '$lib/utils/appSound';
+  import { navigateExternal } from '$lib/utils/openExternal';
   import { safeInternalPath } from '$lib/utils/internalPath';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
   import { resolve } from '$app/paths';
@@ -55,6 +57,7 @@
     holdEndsAt,
     holdSecondsLeft,
     seatHoldOffered,
+    seatHoldDue,
     type SeatHoldView,
   } from '$lib/forms/seatHold';
   import { showConfirm } from '$lib/stores/confirm.svelte';
@@ -65,6 +68,7 @@
     optionModifierOf,
   } from '$lib/forms/fillPricing';
   import { appliedTierLabels, isProductGrid } from '$lib/forms/productGridFill';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { formatFormOpensAt, formOpensAtIso } from '$lib/posts/postComposerDraft';
   import {
     getCalendarEventLinkedToForm,
@@ -86,6 +90,8 @@
   import { isFormBlock, questionItemsOf, questionNumbers } from '$lib/forms/formBlocks';
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
+  import { mayRunServerAction } from '$lib/utils/needsConnection';
   import ProductGridOrderBar from '$lib/components/forms/ProductGridOrderBar.svelte';
   import PaymentMethodChoice from '$lib/components/forms/PaymentMethodChoice.svelte';
   import DeclaredIdentityFields from '$lib/components/forms/DeclaredIdentityFields.svelte';
@@ -237,6 +243,14 @@
    */
   let holdEndsAtMs = $state<number | null>(null);
   let holdLapsed = $state(false);
+  /** A hold was taken on this visit and the person did not give it back (see `seatHoldDue`). */
+  let holdTaken = $state(false);
+  /**
+   * The last request for a hold was REFUSED (offline, 5xx, a closed form...): further inputs do not
+   * ask again, so typing against a failing server makes one request and one toast. Re-armed by a
+   * reconnect (`connectivity.onReconnect`) or a lapse, never by a clock.
+   */
+  let holdRefused = $state(false);
   let holdBusy = $state(false);
   /** The monotonic "now" the countdown reads, advanced once a second while a hold is live. */
   let holdNowMs = $state(0);
@@ -482,6 +496,8 @@
     formFull = false;
     holdEndsAtMs = null;
     holdLapsed = false;
+    holdTaken = false;
+    holdRefused = false;
     slices = NO_PRICING_SLICE;
     missingAnswer = null;
     hiddenItemIds = [];
@@ -753,11 +769,13 @@
     pendingCheckout = {
       submissionId,
       checkoutUrl,
-      reader: createPaymentReader(() =>
-        confirmSubmissionPayment(submissionId).then((answer) => {
-          paidOverCapacityInLine = answer.waitlisted === true;
-          return answer;
-        })
+      reader: createPaymentReader(
+        () =>
+          confirmSubmissionPayment(submissionId).then((answer) => {
+            paidOverCapacityInLine = answer.waitlisted === true;
+            return answer;
+          }),
+        checkoutUrl !== null
       ),
     };
   }
@@ -944,7 +962,6 @@
     const url = pendingCheckout?.checkoutUrl;
     Log.d('FormView', `reopen checkout: ${url ? 'yes' : 'no address kept'}`);
     if (!url) return;
-    const { navigateExternal } = await import('$lib/utils/openExternal');
     await navigateExternal(url).catch((err: unknown) =>
       console.error('[FormView] reopening the payer page failed:', err)
     );
@@ -1079,6 +1096,7 @@
       Log.d('FormView', 'submit held: a preview sends nothing');
       return;
     }
+    if (!mayRunServerAction('form submit')) return;
     if (refusedWhileUploading()) return;
     if (isNotOpenYet) {
       error = form.opensAt
@@ -1116,7 +1134,6 @@
     try {
       const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
       const res = await submitFormService(form.id, {
-        email: '',
         ...(payerEmail ? { payerEmail } : {}),
         answers: visibleAnswers(visibleItems, selections),
         ...declaredPayload(askedDeclared, declared),
@@ -1154,10 +1171,10 @@
         } else {
           console.warn('[FormView] a checkout came back without its submission id');
         }
-        const { navigateExternal } = await import('$lib/utils/openExternal');
         await navigateExternal(res.checkoutUrl);
       } else {
         submitted = true;
+        playAppSound('confirm');
         // The answer took the seat the hold kept: the server spent the hold with it.
         holdEndsAtMs = null;
         holdLapsed = false;
@@ -1187,11 +1204,26 @@
       holdNowMs = performance.now();
       holdEndsAtMs = holdEndsAt(hold.secondsLeft, holdNowMs);
       holdLapsed = false;
+      holdTaken = true;
       Log.d('FormView', `a seat is held for the caller, ${hold.secondsLeft}s left`);
     } else {
+      // The server says no hold is live: one that was drawn has lapsed (or was spent elsewhere), so
+      // the expired line shows and the next input takes the seat again.
+      if (holdEndsAtMs !== null) holdLapsed = true;
       holdEndsAtMs = null;
+      holdTaken = false;
+      Log.d('FormView', 'the server names no seat hold for the caller');
     }
   }
+
+  /** A reconnect re-arms a refused hold: the next input asks once more (see `holdRefused`). */
+  $effect(() => {
+    return connectivity.onReconnect(() => {
+      if (!holdRefused) return;
+      Log.d('FormView', 'reconnected: a refused seat hold may be asked again at the next input');
+      holdRefused = false;
+    });
+  });
 
   /** Seconds the live hold has left, 0 once it lapsed; null with no hold. */
   const holdSecondsRemaining = $derived(
@@ -1212,12 +1244,14 @@
         Log.d('FormView', 'the seat hold ran out');
         holdEndsAtMs = null;
         holdLapsed = true;
+        holdTaken = false;
+        holdRefused = false;
       }
     }, 1000);
     return () => clearInterval(tick);
   });
 
-  /** Whether the card offers "Reserver ma place" (`seatHoldOffered`: the server re-checks each rule). */
+  /** Whether a hold is available to this person now (`seatHoldOffered`: the server re-checks each rule). */
   const holdOffered = $derived(
     seatHoldOffered({
       maxSubmissions: form?.maxSubmissions,
@@ -1234,7 +1268,28 @@
     })
   );
 
-  /** "RESERVER MA PLACE": asks the server for the hold and starts its countdown. */
+  /**
+   * The person's OWN edit of an answer (a typed or chosen value, a button of a question): takes the
+   * seat hold when one is due. Only DOM events reach here - a draft restored or a prefill writes the
+   * state directly and fires none, so it never holds a seat (owner, 2026-12-07).
+   */
+  function onAnswerEdited(event: Event): void {
+    if (
+      event.type === 'click' &&
+      !(event.target instanceof Element && event.target.closest('button, [role="button"]'))
+    ) {
+      return;
+    }
+    const due = seatHoldDue({
+      offered: holdOffered,
+      busy: holdBusy,
+      taken: holdTaken || holdRefused,
+    });
+    Log.d('FormView', `answer edited (${event.type}): seat hold ${due ? 'due' : 'not due'}`);
+    if (due) void takeSeatHold();
+  }
+
+  /** Asks the server for the hold and starts its countdown; reached from the first answer input only. */
   async function takeSeatHold(): Promise<void> {
     if (!form || holdBusy) return;
     const formShown = form.id;
@@ -1250,11 +1305,14 @@
         `holding a seat refused status=${refusalStatus(e) ?? 'transport'} code=${code}`
       );
       showToast(formCodeMessage(code) ?? m.form_seat_hold_failed());
+      // Asked once: the next input does not ask again until a reconnect or a lapse.
+      holdRefused = true;
       try {
         const check = await checkSubmission(formShown);
         if (form?.id !== formShown) return;
         formFull = check.formFull;
         adoptSeatHold(check.seatHold);
+        if (check.seatHold) holdRefused = false;
       } catch (err) {
         console.warn(
           `[FormView] re-reading the form after a refused hold failed status=${refusalStatus(err) ?? 'transport'}`,
@@ -1410,7 +1468,6 @@
         paymentPending = true;
         ownStatus = null;
         watchCheckout(res.submissionId, res.checkoutUrl);
-        const { navigateExternal } = await import('$lib/utils/openExternal');
         await navigateExternal(res.checkoutUrl);
       } else {
         // The previous request was found PAID while settling it: no new one was issued.
@@ -1464,6 +1521,7 @@
   async function switchToCash(submissionId: string): Promise<void> {
     if (!form || submitting) return;
     Log.d('FormView', `switch to cash of ${submissionId}`);
+    if (!mayRunServerAction('form switch to cash')) return;
     error = '';
     submitting = true;
     const formShown = form.id;
@@ -1613,6 +1671,8 @@
       </p>
       <Button
         variant="secondary"
+        requiresServer
+        aria-describedby="form-needs-connection"
         disabled={submitting}
         loading={submitting}
         onclick={() => void switchToCash(target)}
@@ -1639,6 +1699,8 @@
   <Button
     variant="primary"
     class="shrink-0"
+    requiresServer={!preview}
+    aria-describedby="form-needs-connection"
     disabled={preview ||
       submitting ||
       isNotOpenYet ||
@@ -1985,7 +2047,7 @@
       </div>
     {/if}
 
-    <!-- ── "Reserver ma place": a seat kept for ten minutes, its countdown, and its expiry ── -->
+    <!-- ── The seat kept for ten minutes from the first answer input: its countdown, and its expiry ── -->
     {#if holdSecondsRemaining !== null}
       <div
         class="border-cn-border mb-4 flex flex-col gap-3 rounded-2xl border bg-(--cn-surface) px-5 py-4 sm:flex-row sm:items-center"
@@ -2007,31 +2069,14 @@
           {m.form_seat_hold_release_button()}
         </Button>
       </div>
-    {:else if holdOffered}
-      <div
-        class="border-cn-border mb-4 flex flex-col gap-3 rounded-2xl border bg-(--cn-surface) px-5 py-4 sm:flex-row sm:items-center"
-        data-testid="form-seat-hold-offer"
+    {:else if holdLapsed}
+      <p
+        class="border-cn-border text-amber-warn-text mb-4 rounded-2xl border bg-(--cn-surface) px-5 py-4 font-semibold"
+        role="status"
+        data-testid="form-seat-hold-expired"
       >
-        <div class="min-w-0 flex-1">
-          {#if holdLapsed}
-            <p class="text-amber-warn-text font-semibold" role="status">
-              {m.form_seat_hold_expired()}
-            </p>
-          {:else}
-            <p class="text-text-main font-semibold">{m.form_seat_hold_title()}</p>
-          {/if}
-          <p class="text-text-muted mt-0.5 text-sm">{m.form_seat_hold_note()}</p>
-        </div>
-        <Button
-          variant="primary"
-          class="shrink-0"
-          disabled={holdBusy}
-          loading={holdBusy}
-          onclick={() => void takeSeatHold()}
-        >
-          {holdLapsed ? m.form_seat_hold_again_button() : m.form_seat_hold_button()}
-        </Button>
-      </div>
+        {m.form_seat_hold_expired()}
+      </p>
     {/if}
 
     <!-- ── In line: the rank, and the way out of the list ── -->
@@ -2112,8 +2157,14 @@
       </div>
     {/if}
 
-    <!-- ── Questions ── -->
-    <div class="space-y-3 sm:space-y-4">
+    <!-- ── Questions ── (an input here is the person's own edit: it takes the seat hold) -->
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+    <div
+      class="space-y-3 sm:space-y-4"
+      oninput={onAnswerEdited}
+      onchange={onAnswerEdited}
+      onclick={onAnswerEdited}
+    >
       {#each visibleItems as item (item.id)}
         <!-- A text or image block: what the organiser says between the questions, no answer. -->
         {#if isFormBlock(item)}
@@ -2244,6 +2295,9 @@
       ? 'sticky bottom-0 z-50 md:pb-5'
       : ''}"
   >
+    {#if !preview}
+      <NeedsConnectionNote id="form-needs-connection" class="mb-2 justify-center" />
+    {/if}
     {#if preview && shownTestReport}
       <p
         class="border-cn-border/60 bg-cn-surface text-text-main mb-2 rounded-2xl border px-4 py-3 text-sm shadow-lg"

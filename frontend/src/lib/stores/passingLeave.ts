@@ -9,17 +9,25 @@
  * 1. MiConnect's end-session, with the id_token the sign-in kept as `id_token_hint` (authentik
  *    refuses a return address without it) and a `state` it appends to the return address, so the
  *    return to `/login` PROVES this leg ran;
- * 2. the school CAS's logout, which answers on its own page and offers no way back (a `service`
- *    return is not followed - read 2026-12-04), so it is the last hop.
+ * 2. the LAST hop, which answers on its own page and offers no way back (a `service` return is not
+ *    followed - read 2026-12-04), so only ONE can be sent, chosen by the source of THIS sign-in:
+ *    the school CAS's logout, or - for a sign-in that came through the Alumni SAML source -
+ *    Alumnforce's single logout ({@link ALUMNI_SLO_URL}). The source is the `signin_via_alumni`
+ *    claim MiConnect stamped on the sign-in, kept with the id_token and written into the owed marker
+ *    BEFORE the reset erases the profile ({@link owePassingLeave}). An UNKNOWN source (the claim never
+ *    arrived) is accused and ends on the CAS hop: it is the hop that has always been sent, and a
+ *    guess from the account's link or its username would be wrong for exactly the accounts it
+ *    matters for.
  *
  * A leg that never comes back ends through Canari's passing-leave FLOW instead
- * ({@link PASSING_LEAVE_FLOW_SLUG}): authentik's logout, then a redirect to the same CAS logout - both
- * providers again, with no hint and no return.
+ * ({@link PASSING_LEAVE_FLOW_SLUG}, or {@link PASSING_LEAVE_ALUMNI_FLOW_SLUG} for an Alumni sign-in):
+ * authentik's logout, then a redirect to the same last hop - both providers again, with no hint and
+ * no return.
  *
  * THE OWED LEAVE IS DURABLE STATE, NEVER PAGE MEMORY: a marker in `localStorage` written by the reset
  * BEFORE anything is erased (the factory wipe keeps it and the id_token, {@link passingLeaveEntriesToKeep}),
  * read by the next load before anything else ({@link continueOwedPassingLeave}), and removed only right
- * before the CAS navigation - the id_token with it, once MiConnect's return proved its leg. A tab closed
+ * before the last navigation - the id_token with it, once MiConnect's return proved its leg. A tab closed
  * anywhere in between leaves the marker, and the next opening of the site finishes the leave.
  *
  * SEVERAL TABS SHARE THE MARKER, NEVER THE PROOF OF A SENT LEG: which leg a tab sent is kept in that
@@ -37,7 +45,19 @@ import { suppressUnloadPrompts } from '$lib/navigation/unloadPrompt';
 /** MiConnect's id_token for the session this device signed in with (web: `localStorage`). */
 export const OIDC_ID_TOKEN_KEY = 'canari_oidc_id_token';
 
-/** `localStorage` key of the leave a passing ending owes: `{ "state": "<nonce>", "sent"?: [...] }`. */
+/**
+ * MiConnect's `signin_via_alumni` answer for the session this device signed in with, kept beside the
+ * id_token (`'yes'` / `'no'`; ABSENT is unknown - the server did not say). Read once, by
+ * {@link owePassingLeave}; removed with the id_token everywhere it is.
+ */
+export const OIDC_SIGNIN_VIA_ALUMNI_KEY = 'canari_oidc_signin_via_alumni';
+
+/** The stored text of a sign-in's source answer (see {@link OIDC_SIGNIN_VIA_ALUMNI_KEY}). */
+export function signInViaAlumniEntry(viaAlumni: boolean): string {
+  return viaAlumni ? 'yes' : 'no';
+}
+
+/** `localStorage` key of the leave a passing ending owes: `{ "state": "<nonce>", "sent"?: [...], "viaAlumni"?: bool }`. */
 export const PASSING_LEAVE_KEY = 'canari.passing.leave';
 
 /** `sessionStorage` key of the MiConnect leg THIS TAB sent (its state): the per-tab proof of sending. */
@@ -49,6 +69,19 @@ export const PASSING_LEG_KEY = 'canari.passing.leg';
  * (`test-end-session.py` pins both). The no-return path: it needs no id_token and ends both providers.
  */
 export const PASSING_LEAVE_FLOW_SLUG = 'canari-passing-leave';
+
+/**
+ * The same flow for an Alumni sign-in: authentik's logout, then {@link ALUMNI_SLO_URL} in place of the
+ * CAS logout (`40-authentication.yaml`, `test-end-session.py` pins it).
+ */
+export const PASSING_LEAVE_ALUMNI_FLOW_SLUG = 'canari-passing-leave-alumni';
+
+/**
+ * Alumnforce's single-logout endpoint, the Alumni source's own: a bare GET ends the Alumni session of
+ * this browser (read and counted passed by the owner, 2026-12-07). Its origin is the Alumni source's
+ * `sso_url` in `30-sources.yaml` (`passingLeave.test.ts` holds the two equal).
+ */
+export const ALUMNI_SLO_URL = 'https://mines-saint-etienne.org/sso/saml/sloservice';
 
 /**
  * The school CAS's logout. Its origin is the CAS source's in `infrastructure/authentik/blueprints/
@@ -83,6 +116,11 @@ interface OwedLeave {
    * sent is in that tab's `sessionStorage` ({@link PASSING_LEG_KEY}), never here.
    */
   sent?: string[];
+  /**
+   * Whether the sign-in this leave ends came through the Alumni source (`true`: the last hop is
+   * {@link ALUMNI_SLO_URL}). ABSENT is unknown, and ends on the CAS - accused when written.
+   */
+  viaAlumni?: boolean;
 }
 
 function log(msg: string): void {
@@ -98,7 +136,9 @@ function readOwed(): OwedLeave | null {
       const sent = Array.isArray(parsed.sent)
         ? parsed.sent.filter((v): v is string => typeof v === 'string' && v !== '')
         : [];
-      return sent.length ? { state: parsed.state, sent } : { state: parsed.state };
+      const viaAlumni =
+        typeof parsed.viaAlumni === 'boolean' ? { viaAlumni: parsed.viaAlumni } : {};
+      return { state: parsed.state, ...(sent.length ? { sent } : {}), ...viaAlumni };
     }
     console.error('[VISITOR_LEAVE] the owed leave is unreadable - it is retried with a new state');
     return { state: '' };
@@ -167,6 +207,26 @@ export function takeCarriedPassingNotice(): PassingNotice | null {
 }
 
 /**
+ * The source of the sign-in the leave ends, as the sign-in stored it: `true` for an Alumni sign-in,
+ * `false` for any other, `null` UNKNOWN (never stored, or unreadable) - accused, because an unknown
+ * source ends on the CAS hop and an Alumni session may then stay open.
+ */
+function readSignInViaAlumni(): boolean | null {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(OIDC_SIGNIN_VIA_ALUMNI_KEY);
+  } catch (e) {
+    console.error(`[VISITOR_LEAVE] the sign-in source could not be read: ${String(e)}`);
+  }
+  if (raw === signInViaAlumniEntry(true)) return true;
+  if (raw === signInViaAlumniEntry(false)) return false;
+  console.error(
+    `[VISITOR_LEAVE] the source of this sign-in is unknown (${raw === null ? 'never stored' : 'unreadable'}) - the leave ends on the school CAS, an Alumni session may stay open`
+  );
+  return null;
+}
+
+/**
  * Records, BEFORE the passing reset erases anything, that this browser owes the identity providers
  * a sign-out. The id_token stays where the sign-in wrote it: the wipe keeps both. A leave already
  * owed is KEPT as it is - its state may already be on its way to MiConnect.
@@ -188,7 +248,11 @@ export function owePassingLeave(): void {
       return;
     }
     const state = crypto.randomUUID();
-    localStorage.setItem(PASSING_LEAVE_KEY, JSON.stringify({ state }));
+    const viaAlumni = readSignInViaAlumni();
+    localStorage.setItem(
+      PASSING_LEAVE_KEY,
+      JSON.stringify(viaAlumni === null ? { state } : { state, viaAlumni })
+    );
     for (const fn of owedListeners) {
       try {
         fn();
@@ -241,15 +305,15 @@ export type PassingLeaveStep =
   | { kind: 'miconnect'; url: string; legState: string }
   /**
    * Canari's passing-leave flow, WITHOUT a return: no usable id_token, or this tab's leg never came
-   * back (`reason`). authentik logs out and redirects to the CAS logout - both providers, no proof.
+   * back (`reason`). authentik logs out and redirects to the last hop - both providers, no proof.
    */
   | {
       kind: 'miconnect-no-return';
       url: string;
       reason: 'no-id-token' | 'foreign-issuer' | 'never-returned';
     }
-  /** The CAS logout, once MiConnect's return proved its leg. */
-  | { kind: 'school'; url: string }
+  /** The last hop, once MiConnect's return proved its leg: the school CAS's logout, or Alumnforce's. */
+  | { kind: 'last-hop'; url: string; source: 'cas' | 'alumni' }
   /** MiConnect is not configured on this build: nothing to leave. */
   | { kind: 'none' };
 
@@ -271,6 +335,8 @@ export function planPassingLeave(input: {
   /** The state a new leg would carry: `owedState` for the first, a fresh nonce after. */
   nextLegState: string;
   idToken: string | null;
+  /** The marker's source answer: `true` Alumni, `false` any other, `null` unknown (the CAS hop). */
+  viaAlumni: boolean | null;
   authentikBase: string;
   loginUrl: string;
   arrivedAt: URL | null;
@@ -282,7 +348,9 @@ export function planPassingLeave(input: {
     (returned === input.owedState || input.sentLegs.includes(returned)) &&
     input.arrivedAt?.pathname === new URL(input.loginUrl).pathname
   ) {
-    return { kind: 'school', url: SCHOOL_CAS_LOGOUT_URL };
+    return input.viaAlumni === true
+      ? { kind: 'last-hop', url: ALUMNI_SLO_URL, source: 'alumni' }
+      : { kind: 'last-hop', url: SCHOOL_CAS_LOGOUT_URL, source: 'cas' };
   }
   const base = input.authentikBase.replace(/\/+$/, '');
   const issuer = input.idToken ? (decodeTokenClaims(input.idToken)?.iss ?? null) : null;
@@ -292,7 +360,7 @@ export function planPassingLeave(input: {
   } catch (e) {
     console.warn(`[VISITOR_LEAVE] MiConnect issuer or base URL unparsable: ${String(e)}`);
   }
-  const flow = `${base}/if/flow/${PASSING_LEAVE_FLOW_SLUG}/`;
+  const flow = passingLeaveFlowUrl(base, input.viaAlumni);
   if (input.tabLeg && input.sentLegs.includes(input.tabLeg)) {
     // THIS TAB sent a leg and came back without its state: MiConnect refused the hint or the return
     // address (a 400 page), answered nothing (a flow plan pending in its session), or was never
@@ -322,6 +390,12 @@ export function planPassingLeave(input: {
     url: `${issuer.replace(/\/+$/, '')}/end-session/?${params}`,
     legState: input.nextLegState,
   };
+}
+
+/** The no-return flow of the source this sign-in came through (see {@link PASSING_LEAVE_FLOW_SLUG}). */
+function passingLeaveFlowUrl(authentikBase: string, viaAlumni: boolean | null): string {
+  const slug = viaAlumni === true ? PASSING_LEAVE_ALUMNI_FLOW_SLUG : PASSING_LEAVE_FLOW_SLUG;
+  return `${authentikBase.replace(/\/+$/, '')}/if/flow/${slug}/`;
 }
 
 /**
@@ -388,6 +462,7 @@ export function continueOwedPassingLeave(deps: {
     tabLeg: readTabLeg(),
     nextLegState: sentLegs.length ? crypto.randomUUID() : current.state,
     idToken,
+    viaAlumni: current.viaAlumni ?? null,
     authentikBase: deps.authentikBase,
     loginUrl: deps.loginUrl,
     arrivedAt: deps.arrivedAt,
@@ -399,9 +474,11 @@ export function continueOwedPassingLeave(deps: {
       );
       endLeave();
       return false;
-    case 'school':
+    case 'last-hop':
       endLeave();
-      log('MiConnect signed out (its return carried the state) - leaving through the school CAS');
+      log(
+        `MiConnect signed out (its return carried the state) - leaving through ${step.source === 'alumni' ? 'the Alumni single logout' : 'the school CAS'}`
+      );
       sendHop(deps, step.url);
       return true;
     case 'miconnect-no-return':
@@ -422,17 +499,18 @@ export function continueOwedPassingLeave(deps: {
         sessionStorage.setItem(PASSING_LEG_KEY, step.legState);
         localStorage.setItem(
           PASSING_LEAVE_KEY,
-          JSON.stringify({ state: current.state, sent: [...sentLegs, step.legState] })
+          JSON.stringify({
+            state: current.state,
+            sent: [...sentLegs, step.legState],
+            ...(current.viaAlumni === undefined ? {} : { viaAlumni: current.viaAlumni }),
+          })
         );
       } catch (e) {
         console.error(
           `[VISITOR_LEAVE] the sent leg cannot be recorded (${String(e)}) - leaving through the passing-leave flow instead`
         );
         endLeave();
-        sendHop(
-          deps,
-          `${deps.authentikBase.replace(/\/+$/, '')}/if/flow/${PASSING_LEAVE_FLOW_SLUG}/`
-        );
+        sendHop(deps, passingLeaveFlowUrl(deps.authentikBase, current.viaAlumni ?? null));
         return true;
       }
       log(
@@ -445,12 +523,13 @@ export function continueOwedPassingLeave(deps: {
 }
 
 /**
- * Ends the owed leave: the marker, the id_token and this tab's sent leg go together. Never throws:
+ * Ends the owed leave: the marker, the id_token, the sign-in's source and this tab's sent leg go together. Never throws:
  * each removal that fails is accused.
  */
 function endLeave(): void {
   for (const [storage, key] of [
     [() => localStorage, OIDC_ID_TOKEN_KEY],
+    [() => localStorage, OIDC_SIGNIN_VIA_ALUMNI_KEY],
     [() => localStorage, PASSING_LEAVE_KEY],
     [() => sessionStorage, PASSING_LEG_KEY],
   ] as const) {

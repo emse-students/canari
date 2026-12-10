@@ -9,6 +9,7 @@
  * page now ASKS before it raises: the keys of the messages its one banner covers are claimed in the
  * App Group ledger, in one locked step, and a banner none of whose messages is new is not raised.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
 
 /**
@@ -26,6 +27,12 @@ export type AnnouncedMessage = {
    * #4340, 2026-12-01).
    */
   serverAt?: number;
+  /**
+   * The queue row the message was decrypted from (`frameId`), absent when no queued frame produced
+   * it. The Android builder matches it against the rows a wake push's "could not be loaded" notice
+   * alerted for: that notice knows nothing else of the message (2026-12-07).
+   */
+  frameId?: string;
 };
 
 /** What the ledger answered for one banner (`claim_message_announcement`). */
@@ -88,7 +95,6 @@ export async function claimMessageAnnouncement(
 ): Promise<{ claim: AnnouncementClaim } | { failure: string }> {
   if (!isIosTauriRuntime()) return { failure: 'not an iPhone' };
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const claim = await invoke<AnnouncementClaim>('claim_message_announcement', {
       conversationId,
       messages: messages

@@ -3418,7 +3418,7 @@ export class FormsService {
     const guest = origin === 'guest';
     // A guest names nobody, whatever reached this call: the row and the payment are written with
     // no account and no stored address, by construction rather than by each caller's care.
-    if (guest) input = { ...input, userId: undefined, email: undefined };
+    if (guest) input = { ...input, userId: undefined };
     const form = await this.formRepo.findOne({ where: respondentFormWhere(id) });
     // A guest reaching a form that is not public is told it does not exist, as `getPublic` does.
     if (!form || (guest && !form.isPublic)) throw new NotFoundException('Form not found');
@@ -3795,7 +3795,6 @@ export class FormsService {
             manager.create(Submission, {
               formId: id,
               userId: null,
-              email: undefined,
               ...guestIdentity,
               respondentIdentity,
               answers: storedAnswers,
@@ -3822,7 +3821,6 @@ export class FormsService {
             priceLockedItemIds,
             respondentIdentity,
             totalPaid: totalCents,
-            email: input.email,
             paymentStatus: WAITING,
             paymentMethod:
               totalCents > 0 && form.allowCashPayment && input.paymentMethod === 'cash'
@@ -3861,7 +3859,6 @@ export class FormsService {
           // The retry is a new submit: what it carries of the respondent is read again with it.
           existingPending.respondentIdentity = respondentIdentity;
           existingPending.totalPaid = totalCents;
-          existingPending.email = input.email;
           // Its old request is settled (above), so the row stops naming it: a late report about it
           // changes nothing (`cancelPendingSubmission`). The new request's ids are written once the
           // provider answers; until then the row names NO request, which is what makes a concurrent
@@ -3886,7 +3883,6 @@ export class FormsService {
           const submission = manager.create(Submission, {
             formId: id,
             userId: input.userId ?? null,
-            email: input.email,
             ...guestIdentity,
             respondentIdentity,
             answers: storedAnswers,
@@ -8307,7 +8303,7 @@ export class FormsService {
     const oldMediaId = form.imageMediaId;
     await this.formRepo.update(formId, { imageMediaId: mediaId, imageUrl });
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.associationsService.deleteMediaBestEffort(oldMediaId, authorization);
+      await this.associationsService.releaseMedia(oldMediaId, 'a form banner was replaced');
     }
     return this.formRepo.findOne({ where: { id: formId } });
   }

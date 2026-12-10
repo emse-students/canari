@@ -1,0 +1,257 @@
+<script lang="ts">
+  /**
+   * ONE PERSON, FOR A PLATFORM ADMINISTRATOR (S4, v1, owner decisions of 2026-12-06).
+   *
+   * Built on the public profile read, the server-searched admin list (asked for this one id, it
+   * carries the admin flag), the edit form's write and the profile change history (S5: which fields
+   * changed and who changed them, never the values). CHARTER PRINCIPLE 1: this page shows what a profile
+   * already shows and the one flag an administrator holds - never a message, a block, a follow, a
+   * session, an address or a sign-in time. The server guards every endpoint (global admin only);
+   * the check below is the courtesy of not drawing a page that would only answer 403.
+   */
+  import { onMount, type ComponentProps } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
+  import { page } from '$app/state';
+  import { Copy, ExternalLink, UserPen } from '@lucide/svelte';
+  import ProfileHeader from '$lib/components/profile/ProfileHeader.svelte';
+  import ProfileSummaryLine from '$lib/components/profile/ProfileSummaryLine.svelte';
+  import ProfileEditForm from '$lib/components/profile/ProfileEditForm.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Toggle from '$lib/components/ui/Toggle.svelte';
+  import { apiFetch } from '$lib/utils/apiFetch';
+  import { coreUrl } from '$lib/utils/apiUrl';
+  import { copyId } from '$lib/utils/copyId';
+  import { isGlobalAdmin, getSavedUserId } from '$lib/stores/user';
+  import {
+    changeAdminFlag,
+    fetchAdminPeople,
+    fetchPersonNames,
+    fetchProfileChanges,
+    journalPersonName,
+    type ProfileChangeRow,
+  } from '$lib/admin/adminFlag';
+  import { exactDate } from '$lib/utils/time';
+  import { Log } from '$lib/utils/Log';
+  import { m } from '$lib/paraglide/messages';
+
+  type Person = ComponentProps<typeof ProfileEditForm>['person'];
+
+  const id = $derived(page.params.id ?? '');
+  let person = $state<Person | null>(null);
+  let isAdmin = $state(false);
+  let loading = $state(true);
+  let error = $state('');
+  let saving = $state(false);
+  let editing = $state(false);
+
+  let changes = $state<ProfileChangeRow[]>([]);
+  let changesNext = $state<string | null>(null);
+  let changesError = $state(false);
+  let changesMoreBusy = $state(false);
+  let names = $state<{ id: string; displayName: string | null }[]>([]);
+  let namesFailed = $state(false);
+
+  const own = $derived(id === getSavedUserId());
+  const name = $derived(person?.displayName?.trim() || id);
+
+  async function load() {
+    Log.d(`admin.person load id=${id.slice(0, 8)}`);
+    loading = true;
+    error = '';
+    try {
+      const [profileRes, flagPage] = await Promise.all([
+        apiFetch(`${coreUrl()}/api/users/${encodeURIComponent(id)}`),
+        fetchAdminPeople({ q: id }),
+      ]);
+      if (profileRes.status === 404) {
+        Log.d('admin.person not found');
+        error = m.admin_person_not_found();
+        return;
+      }
+      if (!profileRes.ok) throw new Error(`profile=${profileRes.status}`);
+      person = (await profileRes.json()) as Person;
+      isAdmin = flagPage.rows.find((u) => u.id === id)?.admin ?? false;
+    } catch (e) {
+      Log.d('admin.person load failed', e);
+      error = m.admin_person_loading_error();
+    } finally {
+      loading = false;
+    }
+  }
+
+  /** Names for the actors of the history rows shown; a failure logs and leaves them unnamed. */
+  async function resolveNames(rows: ProfileChangeRow[]) {
+    const known = new Set(names.map((n) => n.id));
+    const missing = rows.map((r) => r.actorId).filter((a) => !known.has(a));
+    if (missing.length === 0) return;
+    const found = await fetchPersonNames(missing);
+    names = [...names, ...found.names];
+    namesFailed = found.failed;
+  }
+
+  /** The newest page of the profile history, replacing what is shown. */
+  async function loadChanges() {
+    try {
+      const page = await fetchProfileChanges(id);
+      changes = page.rows;
+      changesNext = page.next;
+      changesError = false;
+      await resolveNames(page.rows);
+    } catch (e) {
+      Log.d('admin.person changes failed', e);
+      changesError = true;
+    }
+  }
+
+  /** The next older page, appended. */
+  async function loadMoreChanges() {
+    if (!changesNext || changesMoreBusy) return;
+    changesMoreBusy = true;
+    try {
+      const page = await fetchProfileChanges(id, changesNext);
+      changes = [...changes, ...page.rows];
+      changesNext = page.next;
+      await resolveNames(page.rows);
+    } catch (e) {
+      Log.d('admin.person changes more failed', e);
+      changesError = true;
+    } finally {
+      changesMoreBusy = false;
+    }
+  }
+
+  /** The fields of a history row, as the words a person reads, in the order the server names them. */
+  function fieldsText(fields: string[]): string {
+    const label: Record<string, () => string> = {
+      firstName: m.admin_person_field_first_name,
+      lastName: m.admin_person_field_last_name,
+      campus: m.admin_person_field_campus,
+      cursus: m.admin_person_field_cursus,
+      posts: m.admin_person_field_posts,
+    };
+    return fields.map((f) => label[f]?.() ?? f).join(', ');
+  }
+
+  /** The switch was flipped to `grant`: ask, write, and put the switch back unless it was written. */
+  async function toggleAdmin(grant: boolean) {
+    saving = true;
+    try {
+      const outcome = await changeAdminFlag({ targetId: id, name, grant });
+      Log.d(`admin.person flag outcome=${outcome}`);
+      if (outcome === 'done') isAdmin = grant;
+      else isAdmin = !grant;
+    } finally {
+      saving = false;
+    }
+  }
+
+  onMount(async () => {
+    if (!isGlobalAdmin()) {
+      Log.d('admin.person refused: not a global admin');
+      goto(resolve('/'));
+      return;
+    }
+    await load();
+    if (person) await loadChanges();
+  });
+</script>
+
+<div class="space-y-6">
+  {#if loading}
+    <div class="text-text-muted text-sm">{m.common_loading_label()}</div>
+  {:else if error}
+    <div
+      class="bg-red-err/10 text-red-err border-red-err/30 rounded-xl border p-4 text-sm"
+      data-testid="admin-person-error"
+    >
+      {error}
+    </div>
+  {:else if person}
+    {@const p = person}
+    <section data-testid="admin-person-profile">
+      <ProfileHeader userId={p.id} {name}>
+        {#snippet details()}
+          <ProfileSummaryLine userId={p.id} profile={p} />
+          <Button
+            variant="ghost"
+            class="text-2xs min-h-0 gap-1 px-0 font-mono"
+            onclick={() => void copyId(p.id)}
+            title={m.admin_copy_id_label()}
+          >
+            {p.id.slice(0, 8)}…
+            <Copy size={10} />
+          </Button>
+        {/snippet}
+        {#snippet actions()}
+          <Button variant="secondary" class="min-h-11" onclick={() => (editing = true)}>
+            <UserPen size={16} class="shrink-0" />
+            <span class="whitespace-nowrap">{m.admin_person_edit_profile_label()}</span>
+          </Button>
+          <a
+            href={resolve('/profile/[id]', { id: encodeURIComponent(p.id) })}
+            class="text-accent-text inline-flex min-h-11 items-center gap-1 text-sm font-semibold hover:underline"
+          >
+            <ExternalLink size={14} class="shrink-0" />
+            {m.admin_person_open_public_label()}
+          </a>
+        {/snippet}
+      </ProfileHeader>
+    </section>
+
+    <section class="space-y-3" data-testid="admin-person-rights">
+      <h2 class="text-text-main text-sm font-bold">{m.admin_person_rights_title()}</h2>
+      <div
+        class="bg-cn-surface flex items-center justify-between gap-3 rounded-2xl border border-black/5 px-4 py-3 shadow-sm dark:border-white/10"
+      >
+        <p class="text-text-muted min-w-0 text-sm">
+          {own ? m.admin_person_rights_self_hint() : m.admin_person_rights_admin_hint()}
+        </p>
+        <Toggle
+          bind:checked={isAdmin}
+          label={m.admin_person_rights_admin_label()}
+          disabled={own}
+          busy={saving}
+          onchange={(checked) => void toggleAdmin(checked)}
+        />
+      </div>
+    </section>
+
+    <section class="space-y-2" data-testid="admin-person-changes">
+      <h2 class="text-text-main text-sm font-bold">{m.admin_person_changes_title()}</h2>
+      {#if changesError}
+        <p class="text-red-err text-sm">{m.admin_person_changes_load_error()}</p>
+      {:else if changes.length === 0}
+        <p class="text-text-muted text-sm">{m.admin_person_changes_empty()}</p>
+      {:else}
+        <ul class="space-y-1">
+          {#each changes as row (row.id)}
+            <li class="text-text-main text-sm" data-testid="admin-person-change-row">
+              {m.admin_person_changes_line({
+                actor: journalPersonName(row.actorId, names, namesFailed),
+                fields: fieldsText(row.fields),
+              })}
+              <span class="text-text-muted text-xs">· {exactDate(row.at)}</span>
+            </li>
+          {/each}
+        </ul>
+        {#if changesNext}
+          <Button variant="secondary" onclick={loadMoreChanges} loading={changesMoreBusy}>
+            {m.admin_person_changes_more()}
+          </Button>
+        {/if}
+      {/if}
+    </section>
+  {/if}
+</div>
+
+{#if editing && person}
+  <ProfileEditForm
+    {person}
+    onClose={() => (editing = false)}
+    onSaved={() => {
+      editing = false;
+      void load().then(loadChanges);
+    }}
+  />
+{/if}

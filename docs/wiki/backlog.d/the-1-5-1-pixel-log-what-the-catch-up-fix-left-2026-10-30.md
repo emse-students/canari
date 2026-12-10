@@ -1,6 +1,8 @@
 ## The 1.5.1 Pixel log - what the catch-up fix left (2026-10-30)
 
-target: 1.9.1
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 One production log of the owner's Pixel on `1.5.1` (cold start, network loss, backgrounding). Of the
 lines the catch-up fix did not cover, three are settled since (batch 17, 2026-11-12, read in the
@@ -9,8 +11,8 @@ code): `playWhileVisible play() refused AbortError` is classified by `name` and 
 accepted before the refusal (`TauriMlsService.ts`, `pausePlatformSocket`, the Mi 9T sign-out reading
 of 2026-11-08); `[QUEUE] delivery ... arrived twice` had one cause fixed (single-flight pulls,
 2026-11-04, [chat](../frontend/modules/chat.md#one-pull-at-a-time-and-the-one-asked-meanwhile-is-owed-2026-11-04))
-and its re-read is a row of the verification table. The boot restore's refusals are
-[their own entry](p2-the-boot-restore-opens-the-frame-pipeline-before-any-conversation-r.md).
+and its re-read is a row of the verification table. The boot restore's refusals are gone, read on both phones and the web,
+[the last reading](../device-verification.md#the-web-readings-of-2026-12-07-190-alpha7-the-chain-lesson-under-the-gesture-chooser-tab-4-on-one-account).
 
 **What is left: P2 - `derived_inert` after salon sends, 48 lines.** The Svelte 5 teardown race
 ([architecture](../frontend/architecture.md)) reached from the salon send path: a `$derived` read

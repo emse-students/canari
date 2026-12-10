@@ -3683,7 +3683,7 @@ export class MessagingService {
               .getRepository(DeviceGroupMembership)
               .update(
                 { userId: a.userId, deviceId: a.deviceId, groupId, status: 'pending' as const },
-                { admittedAtEpoch: baseEpoch + 1, kickedAt: null }
+                { admittedAtEpoch: baseEpoch + 1, kickedAt: null, skippedReason: null }
               );
             // ITS ADMISSION, guarded on `pending` like `admittedAtEpoch`: a kicked seat is pending, so
             // its re-add moves the floor past the commits made while it was out; an `active` seat a
@@ -3712,6 +3712,17 @@ export class MessagingService {
                 })
                 .orIgnore()
                 .execute();
+              // The Welcome is the Add the inviter's reason described, landing: a reason on a seat
+              // that already existed (the insert above ignored it) would be a stale cause.
+              await m.getRepository(DeviceGroupMembership).update(
+                {
+                  userId: target.userId,
+                  deviceId: target.deviceId,
+                  groupId,
+                  status: 'pending' as const,
+                },
+                { skippedReason: null }
+              );
               // The Welcome this commit carries admits its target with this advance, declared or not -
               // a pending seat only, as for `admits`.
               await this.recordAdmission(
@@ -6563,7 +6574,12 @@ export class MessagingService {
         .getRepository(DeviceGroupMembership)
         .createQueryBuilder()
         .update(DeviceGroupMembership)
-        .set({ status: 'active' as const, kickedAt: null, admittedAtEpoch: null })
+        .set({
+          status: 'active' as const,
+          kickedAt: null,
+          admittedAtEpoch: null,
+          skippedReason: null,
+        })
         .where('"userId" = :userId AND "deviceId" = :deviceId AND "groupId" = :groupId', {
           userId,
           deviceId,
@@ -6978,6 +6994,8 @@ export class MessagingService {
         status: 'active' as const,
         kickedAt: null,
         admittedAtEpoch: null,
+        // The Add that refused its package is answered: the reason means nothing now.
+        skippedReason: null,
       },
       { conflictPaths: ['deviceId', 'groupId'] }
     );
@@ -7107,6 +7125,8 @@ export class MessagingService {
         // A demoted device needs a NEW Welcome before it can read anything, so no earlier
         // admission may keep it a recipient (see `DeviceGroupMembership.admittedAtEpoch`).
         admittedAtEpoch: null,
+        // A skip reason answers the Add that refused the package; a demoted seat awaits another.
+        skippedReason: null,
         // A KICK ends the admission too: the leaf is out of the tree, so the device is answered no
         // commit time until the Add that answers the kick records a new one (`commitFloorOf`). A
         // demotion with no kick (the cron, a self-report) leaves the leaf - and the floor - alone.

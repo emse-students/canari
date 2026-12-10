@@ -1,6 +1,10 @@
 ## The MLS and Graine guide owes the user's read, and one MLS client in a SharedWorker is decided
 
-target: 1.9.0
+target: 1.10.1
+
+_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
 **Read by the owner, 2026-11-19** ([decisions](../decisions/owner-decisions-of-2026-11-19.md)): the frank line on what the server sees (*"qui parle à qui,
 quand, et combien"*) stays as written; no paragraph on sealed conversations (*"trop technique"*); the guide

@@ -86,7 +86,8 @@ printf 'The declared dev/prod version gap: %s\n' "$GAP"
 # -------------------------------------------------------------------------------------------------
 printf '\nevery stateful image production runs declares a gap:\n'
 
-expected=$(third_party_stateful_images "$PROD" | awk '{ print $1 }' | sort)
+# One row per IMAGE, however many services run it (garage and garage-live share one major).
+expected=$(third_party_stateful_images "$PROD" | awk '{ print $1 }' | sort -u)
 declared=$(gap_rows | sort)
 
 if [ -z "$expected" ]; then

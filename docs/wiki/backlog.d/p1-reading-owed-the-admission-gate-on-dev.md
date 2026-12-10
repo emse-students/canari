@@ -1,0 +1,17 @@
+## P1 - Reading owed - The admission commit gate's disarmed reading on dev (slice 4)
+
+target: 1.10.1
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
+
+_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
+
+Split off on 2026-12-07 (owner: "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md))
+from [slices 4 and 5](p1-admission-fix-forward-unfreeze-and-never-drop.md). The gate's reading is BUILT
+(2026-12-01, [slice 4](../protocols/admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01)).
+On dev, once a pre-release carries it: run ADM-11/12 again, then read
+
+`SELECT kind, count(*) FROM uninvited_entries WHERE kind LIKE 'gate-%' GROUP BY kind;`
+
+Zero is expected: clients at slice 3's build send no such commit. Delete this entry when read. The
+production half (14 days) is in [the production readings](p1-admission-fix-forward-the-production-readings.md).

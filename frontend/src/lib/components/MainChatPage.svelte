@@ -21,7 +21,7 @@
   import { fade } from 'svelte/transition';
   import { m } from '$lib/paraglide/messages';
   import { showToast } from '$lib/stores/toast.svelte';
-  import { flushOwedDmReadMarks, runInSalonTurn } from '$lib/utils/chat/messaging';
+  import { flushOwedDmReadMarks } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
   import { registerLeavingFlush } from '$lib/utils/backgroundFlush';
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
@@ -37,7 +37,12 @@
     windowReadVerdict,
   } from '$lib/utils/windowAttention.svelte';
   import { Log } from '$lib/utils/Log';
-  import { readMarkTarget, watermarkFor, withOwnReadAdvanced } from '$lib/utils/chat/readState';
+  import {
+    readMarkTarget,
+    watermarkFor,
+    withOwnReadAdvanced,
+    withUndatedRowsRead,
+  } from '$lib/utils/chat/readState';
   import { serverTimeSeen } from '$lib/utils/chat/serverClock';
   import { createReadMarkDebounce } from '$lib/utils/chat/readMarkDebounce';
   import { createOpenedConversationDismissal } from '$lib/utils/chat/openedConversationDismissal';
@@ -47,7 +52,6 @@
   import {
     CHANNEL_CONVERSATION_PREFIX,
     isChannelConversationId,
-    sendChannelPoll,
     type ChannelPollDraft,
   } from '$lib/utils/chat/channelCrypto';
   import { channelService } from '$lib/services/ChannelService';
@@ -316,11 +320,13 @@
         contactName: c.contactName ?? c.id,
         conversationType: c.conversationType,
         directPeerId: c.directPeerId,
+        nameAt: c.nameAt ?? null,
       },
       session.userId ?? ''
     );
     return {
       displayName: pres.displayName,
+      unnamedGroup: pres.unnamedGroup === true,
       contactName: c.contactName ?? pres.contactId,
       isGroup: (c.conversationType ?? 'group') === 'group',
     };
@@ -626,6 +632,12 @@
       // Absent before the session: the rail's hold menu is not offered over a preview (F1).
       onMarkCommunityRead: session.isLoggedIn
         ? (workspaceId: string) => void channels.markCommunityRead(workspaceId, channelsCtx())
+        : undefined,
+      onMarkAllDiscussionsRead: session.isLoggedIn
+        ? () => void convs.markAllDiscussionsRead(convCtx())
+        : undefined,
+      onMarkAllCommunitiesRead: session.isLoggedIn
+        ? () => void channels.markAllCommunitiesRead(channelsCtx())
         : undefined,
       onReorderChannels: (
         workspaceSlug: string,
@@ -935,6 +947,24 @@
         // the next run of this effect retries it. Off Android there is nothing to hand over.
         if (!queued) openedDismissal.unspend(currentSelection);
       });
+    }
+    // A ROW WITH NO SERVER TIME is bounded out of the mark above (`serverMarkCeiling`), so reading it
+    // is recorded LOCALLY instead (`withUndatedRowsRead`), BEFORE the `target <= held` return: that
+    // return is exactly the stranded case. Never for an idle window, which reads nothing.
+    if (!isSelectedChannel && verdict !== 'idle') {
+      const covered = withUndatedRowsRead(convo, meNorm, serverTimeSeen(session.userId));
+      if (covered !== convo) {
+        Log.d(
+          'READ',
+          `${currentSelection.slice(0, 12)} read: undated foreign row(s) covered locally up to ` +
+            `${covered.localReadSeed}, unread ${convo.unreadCount ?? 0} -> ${covered.unreadCount ?? 0}`
+        );
+        untrack(() => {
+          if (!convs.conversations.has(currentSelection)) return;
+          convs.conversations.set(currentSelection, covered);
+          void convs.saveConversation(currentSelection, convCtx());
+        });
+      }
     }
     if (target <= held) return;
     // NOBODY AT THE WINDOW, NO READ (owner, 2026-11-11). A window left in front stays visible and
@@ -1667,10 +1697,10 @@
 
   /** Encrypts and sends a community poll in the currently selected channel. */
   async function handleCreatePoll(draft: ChannelPollDraft) {
-    const channelId = convs.selectedContact;
-    if (!channelId) return;
-    // In the salon's lane: a poll is received after every text written before it.
-    await runInSalonTurn(channelId, 'poll', () => sendChannelPoll(channelId, draft));
+    if (!convs.selectedContact) return;
+    // Drawn as a pending row and queued like a salon text: with the link down it waits for the
+    // reconnect (same client id, so a retry never makes two polls) instead of being refused.
+    await messaging.sendPoll(msgCtx(), draft);
   }
 
   /**
@@ -1916,12 +1946,8 @@
           }}
           onDelete={isSelectedChannel
             ? (msgId) =>
-                void channels.deleteChannelMessage(
-                  convs.selectedContact ?? '',
-                  msgId,
-                  channelsCtx()
-                )
-            : (msgId) => void messaging.handleDeleteMessage(msgId, msgCtx())}
+                channels.deleteChannelMessage(convs.selectedContact ?? '', msgId, channelsCtx())
+            : (msgId) => messaging.handleDeleteMessage(msgId, msgCtx())}
           onDeleteReelEverywhere={isSelectedChannel
             ? undefined
             : (msgId) =>
@@ -2012,6 +2038,7 @@
         {:else if sidePanelKind === 'conversation'}
           <ChatGroupPanel
             effectiveDisplayName={activeView?.displayName ?? ''}
+            unnamedGroup={activeView?.unnamedGroup ?? false}
             contactName={activeView?.contactName ?? ''}
             groupId={activeConversation?.id ?? ''}
             inviteName={inviteLinkName(activeConversation)}

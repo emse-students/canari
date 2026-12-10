@@ -1,19 +1,18 @@
 /**
- * The live segments' own store (live replays WP-R3, docs/wiki/live-replays.md, D2: replays are never
- * in backups). What is load-bearing:
- *  - a segment is stored, read and deleted on the `live_segments` directory, never in the object
- *    store the backup reads - and the object store REFUSES a `live/` key, so no path can put one there;
- *  - the purge's proof (a re-listing that answers 0) and the reaper's folder listing hold on a disk,
- *    which means the folder of a purged live goes with its last segment;
+ * The live segments' own store (slice 4; live replays WP-R3, docs/wiki/live-replays.md, D2: replays are
+ * never in backups). What is load-bearing:
+ *  - a segment is stored, read and deleted in the live node (`garage-live`), never in the object store
+ *    the backup reads - and that store REFUSES a `live/` key, so no path can put one there;
+ *  - two stores over one node are two replicas: each serves, trims and purges what the other wrote;
+ *  - the purge's proof (a re-listing that answers 0) and the reaper's folder listing hold on a
+ *    delimiter listing, so a live with no object left is not listed;
  *  - the boot drain empties what an older release left in the object store, and only that prefix;
  *  - the storage panel's live line is read from this store, and a `live/` key in the bucket is an
  *    accusation (`untracked`), not a live segment.
- * The store runs on a real temporary directory; the object store is a stub.
+ * The node is a map (`FakeLiveNode`); the object store a stub.
  */
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { LiveSegmentStore } from './live-segment-store';
+import { PassThrough, Readable } from 'stream';
+import { LiveSegmentStore, type LiveObjectClient } from './live-segment-store';
 import { LiveSegmentsService } from './live-segments.service';
 import { MediaService } from './media.service';
 import type { StorageService, StoredObject } from './storage.service';
@@ -51,70 +50,145 @@ function objectStore(initial: Record<string, string> = {}) {
   return { objects, state, stub: stub as unknown as StorageService };
 }
 
-let root: string;
-const saved = process.env.LIVE_SEGMENTS_DIR;
+/**
+ * The live node as a map: what Garage answers for the calls the store makes, with the S3 error codes
+ * (`NotFound` for a HEAD, `NoSuchKey` for a GET) and a delimiter listing. Two stores over ONE node
+ * are two replicas.
+ */
+class FakeLiveNode implements LiveObjectClient {
+  readonly objects = new Map<string, Buffer>();
+  buckets = new Set<string>();
+  failPut = false;
+  async bucketExists(bucket: string) {
+    return this.buckets.has(bucket);
+  }
+  async makeBucket(bucket: string) {
+    this.buckets.add(bucket);
+  }
+  async putObject(_b: string, key: string, data: Buffer) {
+    if (this.failPut) throw new Error('garage-live unreachable');
+    this.objects.set(key, Buffer.from(data));
+  }
+  async statObject(_b: string, key: string) {
+    const o = this.objects.get(key);
+    if (!o) throw Object.assign(new Error('not found'), { code: 'NotFound' });
+    return { size: o.length };
+  }
+  async getObject(_b: string, key: string) {
+    const o = this.objects.get(key);
+    if (!o) throw Object.assign(new Error('no key'), { code: 'NoSuchKey' });
+    return Readable.from(o);
+  }
+  async removeObject(_b: string, key: string) {
+    this.objects.delete(key);
+  }
+  listObjectsV2(_b: string, prefix: string, recursive: boolean) {
+    const stream = new PassThrough({ objectMode: true });
+    const seen = new Set<string>();
+    for (const [name, data] of this.objects) {
+      if (!name.startsWith(prefix)) continue;
+      const rest = name.slice(prefix.length);
+      if (!recursive && rest.includes('/')) {
+        const folder = prefix + rest.slice(0, rest.indexOf('/') + 1);
+        if (!seen.has(folder)) {
+          seen.add(folder);
+          stream.write({ prefix: folder, size: 0 });
+        }
+      } else {
+        stream.write({ name, size: data.length, lastModified: new Date(0) });
+      }
+    }
+    stream.end();
+    return stream;
+  }
+}
+
+let node: FakeLiveNode;
+const savedKey = [process.env.GARAGE_ACCESS_KEY_ID, process.env.GARAGE_SECRET_ACCESS_KEY];
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'live-store-spec-'));
-  process.env.LIVE_SEGMENTS_DIR = root;
+  process.env.GARAGE_ACCESS_KEY_ID = 'GKtestkeytestkey';
+  process.env.GARAGE_SECRET_ACCESS_KEY = 'testsecrettestsecret';
+  node = new FakeLiveNode();
 });
 afterEach(() => {
-  fs.rmSync(root, { recursive: true, force: true });
-  if (saved === undefined) delete process.env.LIVE_SEGMENTS_DIR;
-  else process.env.LIVE_SEGMENTS_DIR = saved;
+  process.env.GARAGE_ACCESS_KEY_ID = savedKey[0];
+  process.env.GARAGE_SECRET_ACCESS_KEY = savedKey[1];
 });
 
+/** A store (one replica) over the shared fake node, booted. */
 async function store(): Promise<LiveSegmentStore> {
   const s = quiet(new LiveSegmentStore());
+  s.useClient(node);
   await s.onModuleInit();
   return s;
 }
 
-const filesUnder = (dir: string): string[] =>
-  fs.existsSync(dir)
-    ? fs
-        .readdirSync(dir, { recursive: true, withFileTypes: true })
-        .filter((e) => e.isFile())
-        .map((e) => path.relative(root, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
-    : [];
+const readAll = async (stream: Readable): Promise<string> => {
+  const chunks: Buffer[] = [];
+  for await (const c of stream) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString();
+};
 
 describe('LiveSegmentStore', () => {
-  it('stores a segment as a file under LIVE_SEGMENTS_DIR and reads it back whole', async () => {
+  it('stores a segment in the live node and reads it back whole', async () => {
     const s = await store();
     const key = `live/${LIVE}/${SEG_A}`;
     await s.put(key, Buffer.from('sealed'), 6);
-    expect(filesUnder(path.join(root, 'live'))).toEqual([key]);
+    expect([...node.objects.keys()]).toEqual([key]);
     expect(await s.size(key)).toBe(6);
-    const chunks: Buffer[] = [];
-    for await (const c of (await s.get(key))!) chunks.push(c as Buffer);
-    expect(Buffer.concat(chunks).toString()).toBe('sealed');
+    expect(await readAll((await s.get(key))!)).toBe('sealed');
     expect(await s.size(`live/${LIVE}/${SEG_B}`)).toBeNull();
     expect(await s.get(`live/${LIVE}/${SEG_B}`)).toBeNull();
   });
 
-  it('leaves nothing in staging after a store, and empties a staging a crash left behind at boot', async () => {
-    const s = await store();
-    await s.put(`live/${LIVE}/${SEG_A}`, Buffer.from('a'), 1);
-    expect(fs.readdirSync(path.join(root, '.staging'))).toEqual([]);
-    fs.writeFileSync(path.join(root, '.staging', 'half-written'), 'x');
+  it('creates the bucket at boot only when it is missing', async () => {
     await store();
-    expect(fs.readdirSync(path.join(root, '.staging'))).toEqual([]);
+    expect(node.buckets.has('canari-live')).toBe(true);
+    const made = jest.spyOn(node, 'makeBucket');
+    await store();
+    expect(made).not.toHaveBeenCalled();
   });
 
-  it('refuses a key outside live/, a key that walks out of its root, and a size that lies', async () => {
+  it('two replicas over one node see each others segments, trims and purges', async () => {
+    const one = await store();
+    const two = await store();
+    await one.put(`live/${LIVE}/${SEG_A}`, Buffer.from('a'), 1);
+    expect(await readAll((await two.get(`live/${LIVE}/${SEG_A}`))!)).toBe('a');
+    await two.delete(`live/${LIVE}/${SEG_A}`);
+    expect(await one.size(`live/${LIVE}/${SEG_A}`)).toBeNull();
+    expect(await one.listPrefixes('live/')).toEqual([]);
+  });
+
+  it('logs and rethrows a failed store, so the caller never counts it', async () => {
+    const s = new LiveSegmentStore();
+    s.useClient(node);
+    const errors: string[] = [];
+    (s as unknown as { logger: unknown }).logger = {
+      log: () => {},
+      debug: () => {},
+      warn: () => {},
+      error: (m: string) => errors.push(m),
+    };
+    node.failPut = true;
+    await expect(s.put(`live/${LIVE}/${SEG_A}`, Buffer.from('x'), 1)).rejects.toThrow(
+      /unreachable/
+    );
+    expect(errors.join('\n')).toMatch(/\[LIVE_STORE\].*not stored/);
+  });
+
+  it('refuses a key outside live/, a key that walks out, and a size that lies', async () => {
     const s = await store();
     await expect(s.put(CHAT_BLOB, Buffer.from('x'), 1)).rejects.toThrow(/live\//);
     await expect(s.put(`live/../${CHAT_BLOB}`, Buffer.from('x'), 1)).rejects.toThrow(/refused/);
-    // Not exactly live/<folder>/<name>: a key at the top of live/ would make a delete's folder
-    // removal name live/ itself, and a deeper one is no segment this store writes.
     await expect(s.put(`live/${SEG_A}`, Buffer.from('x'), 1)).rejects.toThrow(/refused/);
     await expect(s.put(`live/${LIVE}/x/${SEG_A}`, Buffer.from('x'), 1)).rejects.toThrow(/refused/);
     await expect(s.delete(`live/${SEG_A}`)).rejects.toThrow(/refused/);
     await expect(s.put(`live/${LIVE}/${SEG_A}`, Buffer.from('xy'), 1)).rejects.toThrow(/declared/);
-    expect(filesUnder(root)).toEqual([]);
+    expect(node.objects.size).toBe(0);
   });
 
-  it('deletes idempotently, and the folder of a live goes with its last segment', async () => {
+  it('deletes idempotently, and a live with no object left is no longer listed', async () => {
     const s = await store();
     await s.put(`live/${LIVE}/${SEG_A}`, Buffer.from('a'), 1);
     await s.put(`live/${LIVE}/${SEG_B}`, Buffer.from('b'), 1);
@@ -143,6 +217,7 @@ describe('LiveSegmentStore', () => {
       [`live/${LIVE}/`, `live/${OTHER}/`].sort()
     );
     await expect(s.listPrefixes('')).rejects.toThrow(/live\//);
+    await expect(s.listObjects('')).rejects.toThrow(/live\//);
   });
 });
 

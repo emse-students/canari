@@ -830,7 +830,7 @@ serving the last addresses it knew while its resolver is silent. Nothing in this
 silent Docker resolver; the daily `resolver` job of `scheduled.yml` (`resolver-report.sh`) counts the
 edge's and the frontend's `could not be resolved` lines and goes red on any that no design explains -
 a timeout or server failure, an overlap service or a take-out's container name not found - so the
-day it happens is read rather than inferred. An exclusive service's own gap (media-service, recreated in place)
+day it happens is read rather than inferred. An exclusive service's own gap (adminer, recreated in place)
 is printed with its count. And the URI, Host, keep-alive and
 WebSocket behaviour of every location is unchanged: each `proxy_pass` was already a variable
 (`set $upstream_x <service>; proxy_pass http://$upstream_x...;`, the value naming the `upstream` group),
@@ -846,8 +846,8 @@ declaration cannot hold:
 
 | Mode        | Meaning                                         | Services                                                                                            | What it requires                                             |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, call-service (2026-12-02), frontend-ssr, frontend                                      | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
-| `exclusive` | recreated in place - a short gap remains        | media-service (its upload sessions, budgets and live segments are still per replica; its index moved to Postgres on 2026-12-05, [the slices](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)), adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
+| `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, call-service (2026-12-02), media-service (2026-12-07, [slice 5](services/media-service.md#slice-5-the-flip-built-2026-12-07)), frontend-ssr, frontend                                      | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
+| `exclusive` | recreated in place - a short gap remains        | adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
 | `pinned`    | a third-party image, never changed by a release | postgres, redis, garage, `edge`, `mesh`                                                             | not an image this repository builds                          |
 
 **A PINNED DIGEST THAT MOVES IS PULLED BEFORE ANY `up`, THROUGH THE REGISTRY RETRY.** The release's
@@ -911,8 +911,10 @@ log (the redirect failed before `2>/dev/null` applied); that noise is gone too.
   its cause in the log itself.
 - A WebSocket on the retired gateway or frontend is closed, and the client reconnects - a drop, not
   an error the member sees.
-- media-service is `exclusive`: its few seconds of gap remain
-  ([backlog](backlog.md)).
+- media-service is `overlap` since 2026-12-07 (its state is in Postgres and two object stores,
+  [the slices](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)): no gap remains
+  after the first release, which is a stop-then-start because the running replica is labelled `exclusive`
+  (`HANDOVER_SERVICES` in `rolling.sh`, [why](services/media-service.md#slice-5-the-flip-built-2026-12-07)).
 - **A call from one service to another goes through the mesh** since 2026-11-07, and is covered by
   the same take-out ([below](#service-to-service-calls-go-through-the-mesh)); what it still does not
   cover is said there.
@@ -1026,8 +1028,8 @@ running proxies' logs, so the next failure names its hop. The cause itself is st
   callers not yet rolled back still call through it and can be reset as before this, and a mesh that
   restarted in that window could not load its configuration. `--remove-orphans` removes it once every
   caller is back on DNS, which bounds the window to that one deploy.
-- media-service is `exclusive`: a call to it keeps its stop-first gap, which a
-  caller's address cache lengthened to up to 30 s before the 2 s setting above.
+- media-service was `exclusive` until 2026-12-07: a call to it kept a stop-first gap, which a
+  caller's address cache lengthened to up to 30 s before the 2 s setting above. It overlaps now.
 - A public throttled route called from inside (the SSR to `/api/public/*`, no `X-Real-IP`) is keyed
   on the mesh's address instead of the SSR's - one internal caller either way.
 
@@ -2971,7 +2973,7 @@ fork's `[package]` version with crates.io:
   nothing;
 - **a fork of a PRE-release is compared with `max_version`, upstream's newest release of ANY kind**,
   in semver precedence (`alpha.2` is past `alpha.1`, `rc.10` past `rc.2`, `2.1.0` past every
-  `2.1.0-*`). `tauri-plugin-keystore` is forked from `2.1.0-alpha.1` and the crate has never had a
+  `2.1.0-*`). `tauri-plugin-keystore` is forked from `2.1.0-alpha.2` (rebased 2026-12-07: upstream's alpha.2 rewrote only the single-secret `store`/`retrieve`/`remove` API Canari deleted, so the rebase took its manifest, Gradle and docs.rs changes and kept Canari's `*_key_bytes` sources; its async `run_mobile_plugin_async` hand-off and `cfg(mobile)`-only crate were NOT taken, the fork keeping a desktop keyring path) and the crate has never had a
   stable release, so a stable-only rule would read null and watch nothing. **Lead decision,
   2026-11-11, reversible**: the next alpha is exactly what such a fork owes a look at. Pinned by the
   "a fork of a PRE-release" cases of `vendored-upstream-report.test.sh`.
@@ -3704,6 +3706,26 @@ install` with recommends. Two images stay root BY NAME in its allowlist, each wi
 the entry fails once its image gains a `USER`: the nginx frontend (port 80) and media-service
 (root-owned volumes) - [backlog](backlog.d/p3-two-service-images-still-run-as-root.md).
 
+### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
+
+The nightly scan reads `main`'s files, so a digest bump merged and not yet released makes `main` clean
+while the estate still runs the vulnerable image. `scheduled.yml`'s `deployed-images` job (Mondays,
+`0 4 * * 1`, no fifth workflow) checks out the tag `prod-released` into its own directory and runs
+`image-scan.sh` with `IMAGE_SCAN_ROOT` pointing at it: the targets come from THAT tree, the allowlist
+stays `main`'s, and **the allowlist's retirement is not judged** (it is judged on the images `main`
+ships; the released ones may still carry a package an entry covers).
+
+`image-scan.sh` also writes two files when asked (`IMAGE_SCAN_SCANNED_FILE`, every target Trivy
+ANSWERED about; `IMAGE_SCAN_FINDINGS_FILE`, one TSV line per finding outside the allowlist), and
+`deployed-image-issues.sh` turns them into issues, per image and advisory: open once, refresh the body
+(never a second issue), close when the scan no longer reports it. **An image that was not read neither
+opens nor closes anything** - an outage proves no recovery - and a refused issue list is an error, never
+"none". The run goes red only when the reporter itself is broken. `deployed-image-issues.test.sh` holds
+each transition against a `gh` stub, and the deployed mode of `image-scan.sh` against a fake `trivy`.
+The scan exception re-check DATE of the backlog entry is not built: the allowlist retires an entry on
+evidence, never on a clock, and `image-scan-allowlist.test.mjs` refuses `expired_at` on purpose; the
+entry says so. Still owed: the server-only release kind, and the trigger from a finding to it.
+
 ### A suppression is dead when the image moved, not when the feed forgot (2026-11-21)
 
 **The defect.** The retirement check called an entry dead when the scan WITHOUT the allowlist no longer
@@ -4070,6 +4092,7 @@ matches it; a commit touching none of them pays nothing.
 | a `.md`, or any deletion or rename | `wiki-links.test.mjs` (reads `git ls-files`, no disk walk) | 0.4 s |
 | a `.md` | `docs-merge-artefacts.test.mjs` | 0.3 s |
 | `docs/wiki/backlog.d/`, `backlog.md`, `tools/backlog-plan/` | `plan.mjs` re-run (the checkout's `plan.md`, gitignored, [never staged](#the-plan-page-is-generated-where-it-is-read-2026-11-21)), then `backlog-plan.test.mjs`; `backlog-fragments`, `backlog-closed` | 0.5 s, 0.1 s, 0.2 s |
+| `docs/wiki/decisions/` | `decisions-one-file-each.test.mjs` | 0.05 s |
 | `CLAUDE.md` | `claude-md-cap.test.mjs` | 0.05 s |
 | `.md`, `.sh`, `.yml`, `.ts`, `.mjs`, `.env.example` | `docs-private-guard.test.mjs` | 3.3 s |
 | a `.sh` or `.husky/` | `executable-bit`; `pipefail-early-reader`; shellcheck on the staged scripts of the set CI lints (`make lint-ci-scripts FILES=...`, `-x` follows what they source) | 0.15 s, 0.16 s, ~1 s (the whole set, 15-37 s, is the push's) |

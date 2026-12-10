@@ -2200,7 +2200,12 @@ fn classify_plaintext(plaintext: &[u8], language: PushLanguage) -> serde_json::V
         // is the difference between a diagnosis and a mystery the next time one is added.
         Some(other) => {
             log::debug!("[PushBG] key-based: nothing to render, kind={other}");
-            refused("plaintext-not-renderable")
+            let mut out = refused("plaintext-not-renderable");
+            // A SILENT NAME STATEMENT still has something to say: the names copy learns it.
+            if let Some(statement) = info.get("nameStatement") {
+                out["nameStatement"] = statement.clone();
+            }
+            out
         }
         None => refused("plaintext-not-renderable"),
     }
@@ -2275,6 +2280,38 @@ pub fn decrypt_push_message_with_commits_with_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The classified answer carries a name statement beside the verdict: a visible rename (`ok:
+    /// true`) reaches the names copy through it. A SILENT `groupNamed` carries it too, but every
+    /// native parser drops an `ok: false` answer before reading it, so NO platform learns a silent
+    /// statement today (the app's own path restates it); this pins only the Rust shape.
+    #[test]
+    fn a_name_statement_rides_the_classified_answer() {
+        fn system(event: &str, data: &str) -> Vec<u8> {
+            let mut inner = vec![0x0A, event.len() as u8];
+            inner.extend_from_slice(event.as_bytes());
+            inner.push(0x12);
+            inner.push(data.len() as u8);
+            inner.extend_from_slice(data.as_bytes());
+            let mut msg = vec![0x2A, inner.len() as u8];
+            msg.extend(inner);
+            msg
+        }
+        let silent = classify_plaintext(
+            &system("groupNamed", r#"{"name":"N"}"#),
+            PushLanguage::French,
+        );
+        assert_eq!(silent["ok"], false);
+        assert_eq!(silent["nameStatement"]["event"], "groupNamed");
+        let visible = classify_plaintext(
+            &system("groupRenamed", r#"{"newName":"N"}"#),
+            PushLanguage::French,
+        );
+        assert_eq!(visible["ok"], true);
+        assert_eq!(visible["nameStatement"]["event"], "groupRenamed");
+        let machinery = classify_plaintext(&system("edit_message", "{}"), PushLanguage::French);
+        assert!(machinery.get("nameStatement").is_none());
+    }
 
     /// A distinct device key per test so no two tests can read the same `mls.bin`.
     fn key_b64(seed: u8) -> String {
@@ -4757,6 +4794,34 @@ mod tests {
         assert_eq!(out["ok"], false, "{out}");
         assert_eq!(out["reason"], "newcomer", "{out}");
         assert_eq!(std::fs::read(dir.join("mls.bin")).unwrap(), state);
+    }
+
+    /// A WARM PROCESS IS REFUSED BEFORE THE LOCK: the flag alone says it, so no add lock and no
+    /// KeyPackage fetch are spent on a Welcome the prepare would refuse as `warm-process`, and
+    /// nothing is recorded against the bytes (a warm mark is not a verdict on them).
+    #[test]
+    fn a_warm_process_is_refused_before_the_lock_and_remembers_nothing() {
+        let _s = quiet_foreground();
+        let (alice, _bob, gid) = joined_pair("earlywarm");
+        let key = mls_core::crypto::decode_base64_to_32_bytes(&key_b64(60)).unwrap();
+        let state = alice.save_encrypted_with_key(&key).unwrap();
+        let dir = dir_holding("earlywarm", &state);
+        warm_the_process(&dir);
+        let out = welcome_request_refused_before_the_lock(
+            &dir,
+            &state,
+            &key_b64(60),
+            "earlywarm-alice",
+            "dev-a",
+            &gid,
+            "earlywarm-carol:dev-c",
+        );
+        assert_eq!(out, Some("warm-process"));
+        assert_eq!(
+            welcome_request_known_refused(&dir, &state, &gid, "earlywarm-carol:dev-c"),
+            None,
+            "a warm mark is not recorded against the bytes"
+        );
     }
 
     /// A NEW PERSON IS REFUSED BEFORE THE LOCK (slice 3 of the admission fix-forward): the tree alone

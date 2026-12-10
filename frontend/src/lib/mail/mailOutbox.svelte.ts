@@ -12,6 +12,7 @@ import {
   type OutboxSlotKind,
 } from './mailOutboxSlots';
 import type { MailActionOp, OutgoingMessage } from './mailTypes';
+import type { ActionTarget } from './zimbraRequests';
 
 /**
  * WHAT IS OWED TO THE SCHOOL MAILBOX, KEPT ON THE DEVICE UNTIL THE SERVER HAS IT (decision 14 of
@@ -102,6 +103,11 @@ export type OutboxEntry =
       ids: string[];
       folderId: string | null;
       listedRole: string | null;
+      /**
+       * What `ids` name: absent (every entry written before the undo) is conversations; `message` is
+       * an undo moving exactly the messages an earlier move took.
+       */
+      target?: ActionTarget;
       /** Why the drain leaves it to the reader; `null` while it is owed. */
       held: OutboxHold | null;
     };
@@ -135,6 +141,7 @@ export type SendOutcome =
 export function mailFailureWaits(kind: MailErrorKind): boolean {
   return (
     kind === 'transport' ||
+    kind === 'cancelled' ||
     kind === 'not_sent' ||
     kind === 'relay_cap' ||
     kind === 'relay_unavailable' ||
@@ -184,7 +191,12 @@ function verdictOf(kind: MailErrorKind, entry: OutboxEntry['kind']): Verdict {
  * unreadable answer and an untyped throw prove nothing.
  */
 function provesNotRun(kind: MailErrorKind): boolean {
-  return kind !== 'transport' && kind !== 'answer_unreadable' && kind !== 'internal';
+  return (
+    kind !== 'transport' &&
+    kind !== 'cancelled' &&
+    kind !== 'answer_unreadable' &&
+    kind !== 'internal'
+  );
 }
 
 /**
@@ -196,13 +208,14 @@ function waitIsTheItems(kind: MailErrorKind): boolean {
 }
 
 /**
- * What an entry touches, for the per-item order: a send only itself, an action its conversations.
+ * What an entry touches, for the per-item order: a send only itself, an action its conversations, or its messages (`msg:<id>`,
+ * keyed apart from the conversations).
  * Two entries that share nothing do not wait for each other.
  */
 function touched(entry: OutboxEntry): string[] {
-  return entry.kind === 'send'
-    ? [`send:${entry.message.suid}`]
-    : entry.ids.map((id) => `conv:${id}`);
+  if (entry.kind === 'send') return [`send:${entry.message.suid}`];
+  const prefix = entry.target === 'message' ? 'msg' : 'conv';
+  return entry.ids.map((id) => `${prefix}:${id}`);
 }
 
 /**
@@ -253,6 +266,7 @@ function isEntry(raw: unknown): raw is OutboxEntry {
     e.kind === 'act' &&
     typeof e.op === 'string' &&
     Array.isArray(e.ids) &&
+    (e.target === undefined || e.target === 'message' || e.target === 'conversation') &&
     (e.held === null || isHold(e.held))
   );
 }
@@ -416,7 +430,8 @@ export class MailOutbox {
     op: MailActionOp,
     ids: readonly string[],
     folderId: string | null,
-    listedRole: string | null
+    listedRole: string | null,
+    target: ActionTarget = 'conversation'
   ): Promise<string> {
     const mailbox = this.deps.queueMailbox();
     if (!mailbox || !this.deps.deviceKey()) {
@@ -429,6 +444,7 @@ export class MailOutbox {
       ids: [...ids],
       folderId,
       listedRole,
+      ...(target === 'message' ? { target } : {}),
       held: null,
     };
     const slot = this.slotFor('act', crypto.randomUUID());
@@ -694,7 +710,7 @@ export class MailOutbox {
       try {
         if (entry.kind === 'send') await this.deps.api.send(entry.message);
         else {
-          await this.deps.api.act('conversation', entry.op, entry.ids, {
+          await this.deps.api.act(entry.target ?? 'conversation', entry.op, entry.ids, {
             folderId: entry.folderId ?? undefined,
             listedRole: entry.listedRole,
           });
@@ -702,7 +718,12 @@ export class MailOutbox {
       } catch (err) {
         const failure = classifyMailFailure(err);
         const verdict = verdictOf(failure.kind, entry.kind);
-        Log.w('MAIL-OUTBOX', `drain: an owed ${entry.kind} failed (${failure.kind}): ${verdict}`);
+        // Our own cancel is not a failure: the item stays owed and goes again.
+        const drainLine = `drain: an owed ${entry.kind} ${
+          failure.kind === 'cancelled' ? 'was cancelled by this device' : `failed (${failure.kind})`
+        }: ${verdict}`;
+        if (failure.kind === 'cancelled') Log.i('MAIL-OUTBOX', drainLine);
+        else Log.w('MAIL-OUTBOX', drainLine);
         if (verdict === 'wait') {
           this.lastWait = failure.kind;
           // An answer that proves the call did not run takes the attempt back: no false "never read".

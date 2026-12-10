@@ -128,9 +128,9 @@ describe('055_key_package_notification_state.sql', () => {
   });
 });
 
-describe('063_null_the_group_names_at_rest.sql', () => {
+describe('064_null_the_group_names_at_rest.sql', () => {
   it('sets a lock_timeout before it updates dm_groups, which every send reads', () => {
-    const sql = read('063_null_the_group_names_at_rest.sql');
+    const sql = read('064_null_the_group_names_at_rest.sql');
     const timeout = sql.search(/^\s*SET\s+lock_timeout\s*=\s*'\d+s'\s*;/im);
     const lock = sql.search(/^\s*UPDATE\s+dm_groups/im);
 

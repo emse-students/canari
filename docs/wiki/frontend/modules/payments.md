@@ -516,7 +516,7 @@ configured" line instead of an onboarding flow, and `PayoutFeeHint` renders noth
 
 ## A provider-specific card waits for the provider (2026-10-07)
 
-Found on dev `v1.1.2-alpha.1`: a direct load of `/associations/<slug>/edit?section=payments` drew the
+Found on dev `v1.1.2-alpha.1`: a direct load of `/associations/<slug>/edit?section=payments` (since 2026-12-09 the loader redirects it to `shop`, and the Lydia card lives in the `collection` section, [five groups](../section-navigation.md#the-settings-hub-in-five-groups-owner-2026-12-09)) drew the
 old Stripe "Configurer les paiements" card on a Lydia platform, and its button got a 400 from
 `/api/payments/onboarding`. The edit page held its OWN `activePaymentProvider` initialised to
 `'stripe'` and fetched it only on a click of the tab, so a deep link (no click) never fetched it, and
@@ -525,7 +525,7 @@ a failed fetch fell back to `'stripe'` too. Both are the fallback `CLAUDE.md` fo
 - The page now reads the shared store (`activePaymentProvider.svelte.ts`) like every other screen,
   and starts the load on mount. `current` is `null` until known; `failed` separates "loading" from
   "the fetch failed" (`activePaymentProvider.test.ts` pins the three states).
-- Payments tab: `null` + not failed draws a loading line, `null` + failed draws a visible error with a
+- Payments card (now the `collection` section): `null` + not failed draws a loading line, `null` + failed draws a visible error with a
   retry button, and only a KNOWN provider draws its card (`lydia` or `disabled`).
 - `onlinePaymentsReady` is false while the provider is unknown.
 
@@ -1816,9 +1816,9 @@ every readiness write, cashier claim and purchase decision already takes - the a
   the retry goes to the new Business (a bridge's switch back alone is re-issued by the server,
   above). Every request issued names the Business its row names.
 
-**The platform's Lydia flux never counts a historical account's payments** - they belong to the
-association's earlier contract - and counts the enrolled Business's from its link
-([lydia-contract-flux](../../lydia-contract-flux.md#enrolled-or-historical-the-discriminator)).
+**The platform's Lydia flux counts a historical account's payments too** (Lydia's confirmation to the
+owner, 2026-12-08, superseding the 2026-11-14 exclusion) and shows how much of each association's flux
+came from one ([lydia-contract-flux](../../lydia-contract-flux.md#enrolled-or-historical-the-discriminator)).
 
 **After the switch** the historical account's tokens are KEPT, sealed, ONLY to refund the payments
 taken on it and to verify their callbacks: a refund resolves the key by the ROW's vendor token
