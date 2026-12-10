@@ -217,16 +217,33 @@ export function conformNativeFetch(native: typeof fetch): typeof fetch {
       if (raw instanceof TypeError && !abortedSignal(input, init) && isPageLeaving()) {
         return heldWhileLeaving(raw, (cut) => new TransportFailureError(cut, undefined, 'webview'));
       }
-      if (
-        raw instanceof TypeError &&
-        !(raw instanceof TransportFailureError) &&
-        !abortedSignal(input, init)
-      ) {
-        throw new TransportFailureError(raw, undefined, 'webview');
-      }
-      throw raw;
+      throw typeBareFetchRejection(raw, input, init);
     }
   }) as typeof fetch;
+}
+
+/**
+ * A bare `TypeError` rejection of a `fetch` typed as the {@link TransportFailureError} it is, where
+ * it is raised; every other rejection (an abort, a typed failure, a plugin string) is returned as it
+ * came. For a caller that holds a fetch no conforming wrapper covers (the delivery API's own, which
+ * the app's `window.fetch` override does not always reach): a raw `TypeError` there was neither
+ * marked as a suspension's cut nor read by `isTransportFailure`, so a request the OS cut was logged
+ * as the failure it was not (owner's Android log, 2026-12-09: `[ROSTER] batch ... could not be
+ * sent: TypeError: Failed to fetch` seven times, `[SYNC] E Failed to fetch user groups`).
+ */
+export function typeBareFetchRejection(
+  raw: unknown,
+  input: RequestInfo | URL,
+  init?: RequestInit
+): unknown {
+  if (
+    raw instanceof TypeError &&
+    !(raw instanceof TransportFailureError) &&
+    !abortedSignal(input, init)
+  ) {
+    return new TransportFailureError(raw, undefined, 'webview');
+  }
+  return raw;
 }
 
 /**
