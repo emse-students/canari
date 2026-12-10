@@ -2935,7 +2935,10 @@ export class MlsDeliveryApi {
     } catch (e) {
       // A transport failure is not a defect of this call: it says so in one line, by its class,
       // with the same empty page the caller already handles. Anything else is one, and keeps its stack.
-      if (isTransportFailure(e)) {
+      if (isSuspendedFailure(e)) {
+        // The app's suspension cut it (`suspensionEpoch.ts`): not the server's silence, said at info.
+        console.info(`[HISTORY] ${groupId} cut by the app's suspension - empty page: ${String(e)}`);
+      } else if (isTransportFailure(e)) {
         console.warn(`[HISTORY] no answer for group ${groupId} - empty page: ${String(e)}`);
       } else {
         console.error('Fetch History Error:', e);

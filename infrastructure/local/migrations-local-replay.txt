@@ -67,6 +67,7 @@ replay apps/chat-delivery-service/src/migrations/060_pin_reset_attempt.sql SET t
 skip apps/chat-delivery-service/src/migrations/061_mail_check_subscription.sql INSERT INTO mail_check_round is not schema-only
 replay apps/chat-delivery-service/src/migrations/062_device_routes_owed.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/chat-delivery-service/src/migrations/063_device_group_membership_skipped_reason.sql SET timeout, ADD COLUMN IF NOT EXISTS
+skip apps/chat-delivery-service/src/migrations/064_null_the_group_names_at_rest.sql DO $$ is not schema-only
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only
@@ -112,6 +113,7 @@ replay apps/core-service/src/migrations/043_admin_flag_changes.sql CREATE TABLE,
 replay apps/core-service/src/migrations/044_avatar_choices.sql transaction wrapper, SET timeout, CREATE TABLE
 replay apps/core-service/src/migrations/045_platform_config_changes.sql CREATE TABLE, CREATE INDEX
 replay apps/core-service/src/migrations/046_users_people_order_index.sql CREATE INDEX
+replay apps/core-service/src/migrations/047_app_log_submissions.sql CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/003_media_upload_sessions.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS
