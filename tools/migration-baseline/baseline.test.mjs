@@ -10,7 +10,7 @@
 // Run: cd tools/migration-baseline && bun test (the services' node_modules must be installed: the
 // entities are compiled with tsc to get decorator metadata).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check } from './cli.mjs';
 import { deadCandidates, statementKinds } from './churn.mjs';
@@ -170,7 +170,14 @@ describe('equivalence with the whole chain, and the proof the test can fail', ()
   test('MUTATION: a newer migration the fresh install forgets is reported', async () => {
     const newer = newerFiles(baselines);
     expect(newer.length).toBeGreaterThan(0);
-    const diffs = await check({ baselines, newer: newer.slice(1), reference });
+    // Forget the first newer file that CHANGES THE SCHEMA. A data-only file (a held one that nulls
+    // values at rest, say) leaves an empty database's schema identical whether it runs or not, so
+    // forgetting it is rightly no difference: the equivalence compares schema, and such a file is
+    // applied but proves nothing. Picking newer[0] blindly made this test depend on which service
+    // sorts first and on whether its newest file is DDL.
+    const forgotten = newer.find((f) => statementKinds(readFileSync(join(REPO, f), 'utf8')).ddl);
+    expect(forgotten).toBeDefined();
+    const diffs = await check({ baselines, newer: newer.filter((f) => f !== forgotten), reference });
     expect(diffs.length).toBeGreaterThan(0);
   }, 15 * MINUTES);
 
