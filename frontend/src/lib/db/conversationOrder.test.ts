@@ -64,3 +64,21 @@ describe('IndexedDbStorage.getConversations', () => {
     expect(rows.map((r) => r.id)).toEqual(['bbb', 'aaa']);
   });
 });
+
+describe('IndexedDbStorage conversation meta sanitiser - admittedAt', () => {
+  it('keeps a positive admittedAt and drops a zero, a NaN or a non-number', async () => {
+    const storage = new IndexedDbStorage(`admitted-${Math.random().toString(36).slice(2)}`);
+    await storage.init();
+    const ADMITTED_AT = 1_790_000_400_000;
+    await storage.saveConversation({ ...meta('kept', 1), admittedAt: ADMITTED_AT });
+    await storage.saveConversation({ ...meta('zero', 1), admittedAt: 0 });
+    await storage.saveConversation({ ...meta('nan', 1), admittedAt: Number.NaN });
+    await storage.saveConversation({ ...meta('none', 1) });
+
+    expect((await storage.getConversation('kept'))?.admittedAt).toBe(ADMITTED_AT);
+    expect((await storage.getConversation('zero'))?.admittedAt).toBeUndefined();
+    expect((await storage.getConversation('nan'))?.admittedAt).toBeUndefined();
+    expect((await storage.getConversation('none'))?.admittedAt).toBeUndefined();
+    await storage.close();
+  });
+});

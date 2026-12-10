@@ -2175,10 +2175,11 @@ export function conversationHasActivity(convo: RecencyFields): boolean {
  * 2026-12-10, refining 2026-12-01), then order normally once a message lands. A row with real
  * messages, or none of these instants, yields `undefined`.
  *
- * - ADMITTED (`admittedAt`, the server time of the Welcome, written once and never moved by the
- *   group sweep): the later of it and `startedAt`. The sweep that writes `startedAt` (the server's
- *   creation time, weeks ago for an old group) must not sink a row this account joined today, and
- *   a device that never saw the Welcome learns the same value from the sweep's `startedAt` alone.
+ * - ADMITTED (`admittedAt`, the server time of the Welcome; the group sweep never writes it, a
+ *   re-Welcome of a row that stayed a member keeps it, and a rejoin after a removal takes the new
+ *   one): the later of it and `startedAt`. The sweep that writes `startedAt` (the server's creation
+ *   time, weeks ago for an old group) must not sink a row this account joined today, and a device
+ *   that never saw the Welcome learns the same value from the sweep's `startedAt` alone.
  * - CREATED here (no `admittedAt`): the seed (`lastMessageAt`, which no notice ever advances) while
  *   the server states nothing about the row, else `startedAt`: once the server speaks, the persisted
  *   seed also carries its floor, an invitation frame, which is not a creation. With no `startedAt`

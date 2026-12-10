@@ -1,5 +1,6 @@
 import {
   SCHEMA_VERSION,
+  conversationAdmittedAtStatement,
   conversationAwaitingAdmissionStatement,
   conversationNameAtStatement,
   conversationKindStatement,
@@ -309,5 +310,33 @@ describe('conversationNameAtStatement (v21)', () => {
     expect(engine.prepare('SELECT kind FROM conversations').get()).toEqual({ kind: null });
     expect(conversationKindStatement(columnsOf())).toBeNull();
     expect(SCHEMA_VERSION).toBe(23);
+  });
+});
+
+describe('conversationAdmittedAtStatement (added on every open)', () => {
+  const columnsOf = (engine: any): string[] =>
+    engine
+      .prepare('PRAGMA table_info(conversations)')
+      .all()
+      .map((c: { name: string }) => c.name);
+
+  it('adds the column to an existing table, NULL on every row, then is a no-op', () => {
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const engine = new DatabaseSync(':memory:');
+    engine.exec('CREATE TABLE conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL)');
+    engine.exec("INSERT INTO conversations (id, name) VALUES ('g1', 'Group')");
+
+    const sql = conversationAdmittedAtStatement(columnsOf(engine));
+    expect(sql).not.toBeNull();
+    engine.exec(sql!);
+
+    expect(engine.prepare('SELECT admitted_at FROM conversations').get()).toEqual({
+      admitted_at: null,
+    });
+    expect(conversationAdmittedAtStatement(columnsOf(engine))).toBeNull();
+  });
+
+  it('is a no-op on a fresh database, whose CREATE TABLE already has the column', () => {
+    expect(conversationAdmittedAtStatement(['id', 'name', 'admitted_at'])).toBeNull();
   });
 });
