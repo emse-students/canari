@@ -29,6 +29,15 @@ describe('the bottom bar during a tab swipe', () => {
     );
   });
 
+  // The incoming page's group is appended after the bar's (its name is new-state only), so paint
+  // order alone put the page over the bar (Mi 9T recording, 1.10.0-alpha.3).
+  it('stacks the bar group above the page groups by an explicit z-index', () => {
+    expect(APP_CSS).toMatch(
+      /html\[data-swipe-nav\]::view-transition-group\(bottom-nav\)\s*\{\s*z-index: [1-9]/
+    );
+    expect(APP_CSS).not.toMatch(/::view-transition-group\(swipe-nav-(in|out)\)\s*\{[^}]*z-index/);
+  });
+
   // THE BLINK (owner, 2026-12-10): the old capture was display:none, so the bar was absent for the
   // whole wait on navigation.complete. It must stay painted until the new, opaque capture covers it.
   it('keeps the old capture painted: hiding it made the bar vanish while the page loaded', () => {
