@@ -22,6 +22,24 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The readings of 2026-12-10 (`1.10.1-alpha.1`, Mi 9T and iPhone 12): the photo pile, the tab fade, the search rows, the profile publications, sealed group names
+
+Taken by the lead's reading lane on the bench the day the alpha was installed (Mi 9T through `adb install -r`, WebView read over the DevTools socket; iPhone 12 through TestFlight, driven by WDA).
+
+| Reading | Where | Verdict |
+| --- | --- | --- |
+| The photo pile sheets (#4704) | Mi 9T and iPhone 12 | PASS |
+| Every main tab fades in the way Discussions does (#4703) | Mi 9T | PASS |
+| The search rows and the device notices (#4702) | Mi 9T | PASS |
+| The profile shows the three newest publications (#4697) | Mi 9T | PASS |
+| Sealed group names, slice D (#4560): create, rename and cold restart show the right name; existing named groups display correctly | Mi 9T | PASS |
+| Sealed group names, slice D (#4560): a group created on the Mi 9T appears on the same account's iPhone | iPhone 12 | BLOCKED: the new group had not appeared after about 8 minutes and a relaunch; not a confirmed defect (the sibling-add and paced-restore paths are the suspects), to retake |
+| The Android release build's Gradle cache restores from the new key with no Maven request | CI log of the alpha | PASS |
+
+**Not taken, and why.** The remaining entries of the `1.10.1` readings checklist were not taken in this pass; the ones needing the owner's school mailbox stay owed. The "Mes notes" photo cross-device reading stays open (partial only).
+
+**Dev data written.** Test-account groups named `Bench-names-*` on dev (fictional seed).
+
 ## The readings of 2026-12-10 (`1.10.0-alpha.2` to `alpha.4`, stable `1.10.0`): the Menu, the search page, one 1:1 per person, the swipe bar
 
 Taken by the lead on the bench the day each alpha was installed; the stable `1.10.0` was cut on `alpha.4`.
