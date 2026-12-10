@@ -22,6 +22,20 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The readings of 2026-12-10 (`1.10.1-alpha.2`): mark-all-read icon, text fade, toast above the nav, Minesweeper survives an install
+
+Taken by a reading agent on the Mi 9T (`versionCode 101000102`, `adb install -r`, PIN re-unlocked) and a desktop Chrome on dev.
+
+| Reading | Where | Verdict |
+| --- | --- | --- |
+| Mark-all-read is a header icon, always present (`aria-label` "Tout marquer comme lu"), enabled with unread, `disabled` after the press, header y unchanged (no layout shift) | Mi 9T and web desktop (dev) | PASS (a new message arriving at zero unread was not triggered) |
+| Long one-line text fades instead of an ellipsis: 138 `.text-fade` nodes, `text-overflow: clip`, the mask gradient only on overflowing rows, "Rechercher" fits at 1280 px so no mask | web desktop 1280 px (Chromium) and Mi 9T list | PASS on Chromium; the Firefox/Safari static-mask fallback was NOT checked (no such browser on the bench); mail rows not checked |
+| Toast pills sit above the bottom nav ("Lien copie" pill at y about 2050 px, nav top about 2140 px; "Texte copie" above the action bar) | Mi 9T | PASS |
+| Minesweeper lesson progress survives `adb install -r` (tutorial, level, flags kept) and the log holds no `[RESET]` line | Mi 9T | PASS |
+| Cold start x3 (force-stop, relaunch, unlock): no `unreadable for good`, no `secret-reuse`, no `HISTORY_RECONCILE` in 6168 logcat lines | Mi 9T | PASS as an observation; the TAB-3b row proper (kill between a send and its decrypt) was not run |
+
+**Not taken, and why.** The iPhone 12 still ran `1.10.1` build `101000101` (`alpha.1`): TestFlight had not offered `alpha.2` after a refresh, so every iPhone half is BLOCKED. Calls, the new-device alert, the media fan and folder pile, the mail swipe setting and its undo, undo-send, the mail thread view, new-group-on-top with a rejoin, and system lines in in-channel search were not taken in this pass (`newgroup.mjs` refused: the display name it was given matched no member). Observation, not a verdict: the share-sheet picker still truncates long names with an ellipsis (a different component from the one #4724 changed).
+
 ## The readings of 2026-12-10 (`1.10.0-alpha.2` to `alpha.4`, stable `1.10.0`): the Menu, the search page, one 1:1 per person, the swipe bar
 
 Taken by the lead on the bench the day each alpha was installed; the stable `1.10.0` was cut on `alpha.4`.
