@@ -296,6 +296,13 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.10.1
+
+The what's-new (`guides/whatsNew1101.ts`), replacing 1.10.0's. ONE id, `whats-new-1-10-1`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: several photos shown as a pile, the directory with contact
+cards, sending the diagnostic log from Settings. Pinned in `guides/whatsNew1101.test.ts`. 1.10.0's id stays on the
+allowlist for old clients (retirement rule below).
+
 ## What's new in 1.10.0
 
 The what's-new (`guides/whatsNew1100.ts`), replacing 1.9.2's. **THE RULE (owner, 2026-12-09, [decisions](../decisions/owner-decisions-of-2026-12-09.md)): AT MOST 3 items, each ONE short line (icon + sentence, 60 characters at most in French and English), only what the member can see or do that is new - no fix, nothing technical.** A step carries `items: { icon, text }[]` (not a `body` paragraph), drawn by `GuideOverlay` as a compact list. A version with no real novelty declares `NO_NEWS_FOR = '<version>'` in `guides/index.ts` and shows nothing. `guideNews.test.ts` fails on more than 3 items, an over-long message, a paragraph key, or a stale id. 1.10.0 is ONE id, `whats-new-1-10-0`: mark everything read, simpler mail reply, new sounds. `store/whats-new.txt` may list visible fixes too and need not equal it. Pinned in `guides/whatsNew1100.test.ts`.
