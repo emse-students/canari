@@ -1,7 +1,7 @@
 # The photos and videos of one send show as ONE stack in the thread
 
 Owner, 2026-12-09 ("feuilles superposees"). From two media sent in one gesture: the first in front,
-the next ones slightly offset and turned behind it (two sheets at most), a count pill ("4"), a tap
+the next ones slightly offset and turned behind it (up to three sheets at fixed angles 4, -6 and 9 degrees, 2026-12-10: a loose pile, corners showing on every side), a count pill ("4"), a tap
 opening the full-screen viewer on that batch and swiping between its items. Two separate sends stay
 two messages, whatever the gap: no time-based grouping.
 

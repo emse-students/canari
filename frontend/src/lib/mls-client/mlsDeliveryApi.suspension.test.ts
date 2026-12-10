@@ -134,3 +134,67 @@ describe('a key package round cut by the suspension', () => {
     }
   });
 });
+
+/**
+ * THE FETCH THE APP REALLY GIVES THE DELIVERY API REJECTS WITH A BARE `TypeError` (owner's Android log,
+ * 2026-12-09: `[ROSTER] batch of 170 group(s) could not be sent ... TypeError: Failed to fetch`, seven
+ * times, 5-6 s after `App in background`; `[SYNC] E Failed to fetch user groups`). The tests above hand
+ * it an already-typed failure, which is why they stayed green: only a typed failure can be marked.
+ */
+describe('a bare TypeError from the delivery fetch, cut by the suspension', () => {
+  /** A fetch that rejects the way the engine does, with no wrapper typing it. */
+  const bareFetchStartedOffScreen = (): typeof fetch => {
+    foregroundEdge(false);
+    return vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+  };
+
+  it('the roster batch of a pass that STARTS off screen is info, not a warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const batch = await api(bareFetchStartedOffScreen()).fetchGroupRosters(['g1']);
+    expect(batch.rosters.size).toBe(0);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('[ROSTER]'))).toBe(false);
+    expect(info.mock.calls.some((c) => String(c[0]).includes('cut by the app'))).toBe(true);
+  });
+
+  it('a history page cut off screen is an info line, not the no-answer warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const page = await api(bareFetchStartedOffScreen()).fetchHistory('g1');
+    expect(page.rows).toEqual([]);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('[HISTORY]'))).toBe(false);
+    expect(info.mock.calls.some((c) => String(c[0]).includes('[HISTORY]'))).toBe(true);
+  });
+
+  it('the user group list is typed and marked, and the sweep logs no error', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.fn();
+    const delivery = api(bareFetchStartedOffScreen());
+    await readGroupSweepSnapshot(
+      {
+        getLocalGroups: () => [],
+        getUserGroups: (userId: string) => delivery.getUserGroups(userId),
+        isDistributionGroup: () => false,
+      } as never,
+      'u1',
+      log
+    );
+    expect(error).not.toHaveBeenCalled();
+    expect(log.mock.calls.some((c) => String(c[0]).includes("cut by the app's suspension"))).toBe(
+      true
+    );
+  });
+
+  it('a bare TypeError on screen with no edge stays the server-side failure it is, but typed', async () => {
+    const f = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    const thrown = await api(f)
+      .getUserGroups('u1')
+      .catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(TransportFailureError);
+    expect(isSuspendedFailure(thrown)).toBe(false);
+  });
+});

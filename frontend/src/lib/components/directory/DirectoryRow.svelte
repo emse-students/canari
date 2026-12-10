@@ -1,55 +1,43 @@
 <script lang="ts">
   /**
-   * ONE PERSON IN THE DIRECTORY: avatar, name, a line of promo / status / campus, the bio, and the
-   * quiet "Suivre" control.
-   *
-   * The row is a STRETCHED link (the name's anchor paints an `after` layer over the row) so "Suivre"
-   * can sit on the meta line as a sibling of that anchor, above its layer (`relative z-10`): a button
-   * inside a link is invalid (owner, 2026-11-10).
+   * ONE PERSON IN THE A-Z LIST (Google Contacts shape, owner 2026-12-08): a clearly visible round
+   * photo on the left, the name, and the promo / cursus line under it. The whole row is ONE button
+   * opening the contact card; nothing else is tappable inside it, so there is no control nested in
+   * another.
    */
   import Avatar from '$lib/components/shared/Avatar.svelte';
-  import FollowChip from '$lib/components/follows/FollowChip.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { DirectoryUserRow } from '$lib/profile/api';
   import { directoryUserFacts } from '$lib/directory/userFacts';
-  import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
+  import { directoryUserName } from '$lib/directory/userName';
+  import { m } from '$lib/paraglide/messages';
 
   interface Props {
     user: DirectoryUserRow;
+    onOpen: (user: DirectoryUserRow) => void;
   }
-  let { user }: Props = $props();
+  let { user, onOpen }: Props = $props();
 
-  const name = $derived(
-    user.displayName?.trim() || getUserDisplayNameSync(user.id, user.id.slice(0, 8) + '…')
-  );
-  /** The meta line's pieces, joined by a dot in the markup: cursus entries, posts, campus. */
-  const facts = $derived(directoryUserFacts(user));
+  const name = $derived(directoryUserName(user));
+  /** The line under the name: cursus entries, posts, campus, joined by a dot. */
+  const facts = $derived(directoryUserFacts(user).join(' · '));
 </script>
 
-<li
-  class="hover:bg-cn-surface-alt relative flex min-w-0 items-center gap-3 rounded-xl px-2 py-2.5 transition-colors"
-  data-directory-row
->
-  <div class="h-12 w-12 shrink-0 rounded-full">
-    <Avatar userId={user.id} fill shape="circle" />
-  </div>
-  <div class="min-w-0 flex-1">
-    <p class="text-text-main truncate text-sm font-semibold">
-      <a
-        href="/profile/{encodeURIComponent(user.id)}"
-        class="after:absolute after:inset-0 after:content-['']">{name}</a
-      >
-    </p>
-    <p class="text-text-muted flex flex-wrap items-center gap-x-1.5 text-xs">
-      {#each facts as fact, i (i)}
-        {#if i > 0}<span aria-hidden="true">·</span>{/if}
-        <span>{fact}</span>
-      {/each}
-      <span class="relative z-10 flex items-center gap-x-1.5 empty:hidden">
-        <FollowChip kind="user" targetId={user.id} {name} dotted={facts.length > 0} />
-      </span>
-    </p>
-    {#if user.bio?.trim()}
-      <p class="text-text-muted mt-0.5 line-clamp-1 text-xs">{user.bio}</p>
-    {/if}
-  </div>
+<li data-directory-row>
+  <Button
+    variant="bare"
+    class="hover:bg-cn-surface-alt flex w-full min-w-0 items-center gap-4 rounded-xl px-3 py-2 text-left transition-colors"
+    aria-label={m.directory_contact_open({ name })}
+    onclick={() => onOpen(user)}
+  >
+    <span class="block h-14 w-14 shrink-0 rounded-full">
+      <Avatar userId={user.id} fill shape="circle" />
+    </span>
+    <span class="min-w-0 flex-1">
+      <span class="text-text-main block truncate text-base font-semibold">{name}</span>
+      {#if facts}
+        <span class="text-text-muted block truncate text-sm">{facts}</span>
+      {/if}
+    </span>
+  </Button>
 </li>

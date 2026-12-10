@@ -94,7 +94,9 @@ Works with `request_uuid` alone (measured). `vendor_token` is optional and only 
 answer; `request_id + vendor_token` and `order_ref + vendor_token` also find the request (measured
 2026-10-15); an unknown id answers error 2, "Requete introuvable".
 Answer: `{state, used_ease_of_payment[, signature]}` - **no amount, no expiry date, never `order_ref`**
-(so the answer cannot say which Canari row it is about: the caller must already know).
+(so the answer cannot say which Canari row it is about: the caller must already know). It has no `error`
+key, so `postForm` is told the answer key (`state`): a body carrying it is logged once at LOG as
+`-> state 6 (fields: ...)`, and only a body without it is dumped, redacted, as an unrecognised answer.
 
 **The `signature`** (doc, read 2026-10-27; **the composition is not measured**): MD5, built like every
 Lydia signature (pairs sorted by key, `&`, then `&` and the key), over **`amount`** and **the id the call
