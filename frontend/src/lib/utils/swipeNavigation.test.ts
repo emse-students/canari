@@ -6,6 +6,7 @@ import {
   DND_DRAGGED_ELEMENT_ID,
   standDownForDndDrag,
   swipePlaces,
+  swipeDestinationDrawsBar,
   classifySwipeRelease,
   isSwipeNavArmed,
   isSwipeNavRoute,
@@ -237,6 +238,20 @@ describe('transformTranslateXPx', () => {
     expect(transformTranslateXPx('none')).toBe(0);
     expect(transformTranslateXPx('')).toBe(0);
     expect(transformTranslateXPx('translateX(20px)')).toBe(0);
+  });
+});
+
+describe('swipeDestinationDrawsBar', () => {
+  // The bar's old view-transition capture stays painted only toward a page that draws a bar: toward
+  // the camera it would float over the sliding pages.
+  it('is false toward the camera and true toward every bar tab, mail included', () => {
+    expect(swipeDestinationDrawsBar(swipeNavTargetHref('/posts', 'prev', SHUT)!)).toBe(false);
+    for (const gates of [SHUT, OPEN]) {
+      for (const p of mobileNavPlaces(gates)) {
+        expect(swipeDestinationDrawsBar(p.href), p.id).toBe(true);
+      }
+    }
+    expect(swipeDestinationDrawsBar(swipeNavTargetHref('/camera', 'next', SHUT)!)).toBe(true);
   });
 });
 

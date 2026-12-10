@@ -1270,6 +1270,13 @@ html[data-swipe-nav]::view-transition-new(bottom-nav) {
    reappeared when the new capture was taken. The old capture now stays painted and the new one,
    which is opaque like the bar, simply covers it from its first frame: one bar, always on screen,
    no fade (`animation: none`) and no cross-blend. */
+/* ...but only when the destination draws a bar to cover it: toward a full-screen place (the camera)
+   there is no new capture, and the old one would float over the pages until the transition ends.
+   `+layout.svelte` sets `data-swipe-nav-bar` from `swipeDestinationDrawsBar`. */
+html[data-swipe-nav]:not([data-swipe-nav-bar])::view-transition-old(bottom-nav) {
+  display: none;
+}
+
 html[data-swipe-nav] #bottom-nav,
 html[data-swipe-nav] #bottom-nav * {
   transition: none;

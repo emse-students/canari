@@ -1,5 +1,6 @@
 import {
   CAMERA_PLACE,
+  isFullScreenPlace,
   mobileNavPlaces,
   type AppPlace,
   type PlaceGates,
@@ -334,6 +335,17 @@ export function swipeNavSlideOriginPx(offsetPx: number): number {
   const width = typeof window !== 'undefined' ? window.innerWidth : 0;
   const magnitude = Math.abs(offsetPx);
   return width > 0 ? Math.min(magnitude, width) : magnitude;
+}
+
+/**
+ * Whether the bottom bar is drawn on the page a swipe lands on - the one decision that says if the
+ * bar's OLD view-transition capture may stay painted. A full-screen place (the camera, whose
+ * `BottomNav` is not mounted: `+layout.svelte` `showBottomNav`) has no new capture to cover the old
+ * one, which would then float over the sliding pages until the transition ends. Same predicate as the
+ * shell's (`isFullScreenPlace`), so the two cannot disagree.
+ */
+export function swipeDestinationDrawsBar(href: string): boolean {
+  return !isFullScreenPlace(href);
 }
 
 export const swipeNavTransitionMs = 220;
