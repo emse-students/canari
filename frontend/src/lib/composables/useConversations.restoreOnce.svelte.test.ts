@@ -11,6 +11,23 @@ import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation
 
 const loadExistingConversations = vi.hoisted(() => vi.fn());
 
+// The screen the replays read: a test hides the app and fires the return edge by hand.
+const screen = vi.hoisted(() => ({
+  on: true,
+  listeners: new Set<(onScreen: boolean) => void>(),
+}));
+vi.mock('$lib/utils/appForeground', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/utils/appForeground')>();
+  return {
+    ...actual,
+    isAppOnScreen: () => screen.on,
+    onAppScreenChange: (cb: (onScreen: boolean) => void) => {
+      screen.listeners.add(cb);
+      return () => screen.listeners.delete(cb);
+    },
+  };
+});
+
 vi.mock('$lib/utils/chat/conversations', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$lib/utils/chat/conversations')>();
   return { ...actual, loadExistingConversations };
@@ -284,6 +301,8 @@ describe('loadAndRestoreConversations - one restore at a time, at most one queue
  */
 describe('archive replays a restore skipped on a link known down', () => {
   beforeEach(() => {
+    screen.on = true;
+    screen.listeners.clear();
     connectivity.reset();
     // Node's `navigator` has no `onLine`, which `reset` reads as "no network": start online.
     connectivity.isOnline = true;
@@ -417,6 +436,36 @@ describe('archive replays a restore skipped on a link known down', () => {
     expect(lines).toContain('[CATCHUP] owed archive replay of g-1 failed: Error: storage refused');
     expect(withMlsBulkIngest).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
+  });
+
+  // THE INSTANCE OF THE 2026-12-09 LOG: the link came back while the app was off screen and the
+  // replay decrypted and drew ~170 archives in the background. It waits for the return instead.
+  it('does not replay while the app is off screen, and replays once at the return', async () => {
+    restoreThatSkips();
+    const convs = useConversations();
+    const ctx = makeCtx();
+    connectivity.notifyServerUnreachable('test');
+    await convs.loadAndRestoreConversations(ctx);
+
+    screen.on = false;
+    connectivity.notifyServerReachable();
+    await settle();
+    expect(withMlsBulkIngest).not.toHaveBeenCalled();
+    expect(replayLines(ctx)).toEqual([
+      '[CATCHUP] link back off screen - 1 archive replay(s) owed to the return',
+    ]);
+
+    screen.on = true;
+    for (const cb of screen.listeners) cb(true);
+    await settle();
+    expect(withMlsBulkIngest).toHaveBeenCalledTimes(1);
+    expect(replayLines(ctx)).toHaveLength(2);
+
+    // ONCE: a second return owes nothing.
+    for (const cb of screen.listeners) cb(true);
+    await settle();
+    expect(withMlsBulkIngest).toHaveBeenCalledTimes(1);
+    screen.listeners.clear();
   });
 
   it('drops what a sign-out left owed', async () => {

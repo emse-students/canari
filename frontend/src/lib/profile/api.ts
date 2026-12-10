@@ -175,6 +175,8 @@ export async function searchDirectory(params: {
   campus?: Campus;
   post?: Post;
   associationId?: string;
+  /** `name` asks for A-Z order even with a name query (default: closest match first). */
+  sort?: 'name';
   limit?: number;
   offset?: number;
 }): Promise<DirectorySearchResult> {
@@ -185,6 +187,7 @@ export async function searchDirectory(params: {
   if (params.campus) p.set('campus', params.campus);
   if (params.post) p.set('post', params.post);
   if (params.associationId?.trim()) p.set('associationId', params.associationId.trim());
+  if (params.sort) p.set('sort', params.sort);
   if (params.limit != null) p.set('limit', String(params.limit));
   if (params.offset != null) p.set('offset', String(params.offset));
 

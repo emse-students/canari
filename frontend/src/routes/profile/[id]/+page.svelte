@@ -38,8 +38,7 @@
   import ReportReasonDialog from '$lib/components/moderation/ReportReasonDialog.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
-  import { requestDirectConversationWith } from '$lib/utils/chat/pendingChatOpening';
-  import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
+  import { openDirectMessage } from '$lib/utils/chat/openDirectMessage';
   import ProfileHeader from '$lib/components/profile/ProfileHeader.svelte';
   import ProfileOverflowMenu from '$lib/components/profile/ProfileOverflowMenu.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -256,20 +255,8 @@
   });
 
   function handleSendMessage() {
-    // A PERSON, not a conversation: the chat page finds the DM with them or creates it
-    // (`pendingChatOpening.ts`). Handed over as a conversation key, this user id opened nothing.
     if (!profile?.id) return;
-    // The ask names who made it, so an account signed in after this tap never acts on it.
-    const owner = getSavedUserId();
-    if (!owner) {
-      console.warn('[PROFILE] "Message" pressed with no signed-in account - nothing is asked');
-      return;
-    }
-    Log.d('PROFILE', '"Message": asking the chat page for the DM with this person');
-    // The reader's gesture first: anything older that could still open on its own gives way.
-    noteReaderGesture({ label: 'a DM', from: 'pending-open', releaseLanding: true });
-    requestDirectConversationWith(owner, profile.id, sessionStorage);
-    goto(resolve('/chat'));
+    openDirectMessage(profile.id);
   }
 
   /**
