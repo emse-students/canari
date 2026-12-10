@@ -14,7 +14,7 @@ import { Log } from '$lib/utils/Log';
 import { playErrorSoundForUserAction } from '$lib/utils/appSound';
 
 /** One button a notice carries - the "Undo" of a change that saved at once, the "Retry" of a failure. */
-export interface ToastAction {
+interface ToastAction {
   /** Localized button text. */
   label: string;
   /** Runs once, then the notice closes. */
