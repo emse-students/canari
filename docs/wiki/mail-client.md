@@ -231,8 +231,8 @@ initials through the ordinary avatar path (seeded by their user id, as everywher
 sender not known to be a member is seeded by the address).
 
 **The client, no clock** (`mailSenderFaces.svelte.ts`). Only a face drawn on screen asks. Every row of
-a burst asks in ONE request; an answer (a member, or none) is held for the life of the page, keyed by
-the normalised address, and forgotten when the reader changes or blocks/unblocks someone on this
+a burst asks in ONE request; a MEMBER answer is held for the life of the page, keyed by
+the normalised address; a NEGATIVE one (no member, cannot tell) is dropped when a Mail screen opens and when the app returns to the foreground (`reaskUnmatchedMailSenders`: on Android a page lives for days, and a sender who joined or whose digest the nightly sync wrote would keep initials); both are forgotten when the reader changes or blocks/unblocks someone on this
 device (every face on screen then asks again; an answer to a request sent before the forget is
 dropped). A failed request is no answer: the initials stay and the next row drawn asks again. A
 refusal about the READER - 403 (no mail class) or the daily cap - is held for the page: nothing more
