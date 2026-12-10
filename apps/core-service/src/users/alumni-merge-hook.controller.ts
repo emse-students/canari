@@ -6,6 +6,7 @@ import {
   HttpCode,
   Logger,
   Post,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
@@ -103,7 +104,7 @@ export class AlumniMergeHookController {
 
   /**
    * MiConnect's PUSH of a NEW Alumni account (owner, 2026-12-09): `{ accountUuid }` ->
-   * `{ outcome }` ('created' | 'reopened' | 'known' | 'failed' | 'skipped'). The same secret, checked
+   * `{ outcome }` ('created' | 'reopened' | 'known' | 'skipped'; 'failed' is a 503 so the sender retries). The same secret, checked
    * before the body is read. The body is a hint: {@link AlumniMergeService.flagNewAccount} re-reads
    * MiConnect and flags only an Alumni-created account with a candidate to attach to, once (the queue's
    * `announcedAt`), so a forged or replayed call can only make Canari look at the truth.
@@ -121,6 +122,16 @@ export class AlumniMergeHookController {
       throw new BadRequestException('accountUuid must be a uuid');
     }
     logger.log(`[ALUMNI_MERGE] account-created push received ${accountUuid.slice(0, 8)}`);
-    return { outcome: await this.alumniMerge.flagNewAccount(accountUuid, 'push') };
+    const outcome = await this.alumniMerge.flagNewAccount(accountUuid, 'push');
+    if (outcome === 'failed') {
+      // A 200 would be read by authentik's webhook transport as delivered and never retried, losing the
+      // notice on a transient database, MiConnect or social failure. Classified by the OUTCOME TYPE,
+      // never by a message; every other outcome is an answer (a replay is 'known', ineligible 'skipped').
+      logger.error(
+        `[ALUMNI_MERGE] account-created push ${accountUuid.slice(0, 8)}: not handled, answering 503 so the sender retries`
+      );
+      throw new ServiceUnavailableException({ outcome });
+    }
+    return { outcome };
   }
 }

@@ -141,6 +141,16 @@ describe('POST /api/hooks/miconnect/alumni-merge', () => {
       expect(await again.json()).toEqual({ outcome: 'known' });
     });
 
+    it('a failed flag answers 503 {outcome: failed}, never 200, so the sender retries; the next attempt succeeds', async () => {
+      flagNewAccount.mockResolvedValueOnce('failed').mockResolvedValueOnce('created');
+      const first = await postCreated({ [ALUMNI_MERGE_HOOK_SECRET_HEADER]: SECRET });
+      expect(first.status).toBe(503);
+      expect(await first.json()).toMatchObject({ outcome: 'failed' });
+      const retry = await postCreated({ [ALUMNI_MERGE_HOOK_SECRET_HEADER]: SECRET });
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toEqual({ outcome: 'created' });
+    });
+
     it('an account the service finds ineligible is answered "skipped", 200', async () => {
       flagNewAccount.mockResolvedValueOnce('skipped');
       const res = await postCreated({ [ALUMNI_MERGE_HOOK_SECRET_HEADER]: SECRET });

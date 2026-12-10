@@ -19,6 +19,12 @@ the transport and the shared headers mapping):**
    "Doublon Alumni a rattacher" push WITHOUT opening `/admin/alumni-duplicates`.
 3. Replay the same webhook (or sign in again): no second push, outcome `known`.
 4. An Alumni account with no matching CAS account: outcome `skipped`, no push.
-5. Open the admin page afterwards: NO `found by the page reading, not flagged at creation` warning.
+5. Open the admin page afterwards: NO `found by the page reading, not flagged at creation` warning,
+   and opening it sends NO push in any case (a page read never announces).
+6. Make Canari's hook answer 503 once (core-service down for the first delivery): authentik
+   re-delivers (read its worker log and the transport's retry count; the retry on a non-2xx is
+   remembered, not verified) and the second delivery flags and announces ONCE. If authentik does NOT
+   retry, say so here: the owed notice then waits for the next event, and the durable alternative
+   is a bounded Canari-side outbox, not a poll.
 
 Delete this entry once read.

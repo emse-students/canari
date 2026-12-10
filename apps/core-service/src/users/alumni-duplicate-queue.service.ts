@@ -15,6 +15,12 @@ export const ALUMNI_FOUND_BATCH = 200;
 /** What {@link AlumniDuplicateQueue.flag} did with a duplicate. */
 export type FlagOutcome = 'created' | 'reopened' | 'known' | 'failed';
 
+/** What a flush of the owed notices did: batches social accepted, and batches that FAILED (retryable). */
+interface AnnounceResult {
+  landed: number;
+  failed: number;
+}
+
 /**
  * THE ALUMNI DUPLICATES AS AN ADMIN QUEUE (owner, 2026-11-26): the memory of which duplicates the
  * admins were told about, and the calls that put them in the ONE admin-queue mechanism of
@@ -39,14 +45,14 @@ export type FlagOutcome = 'created' | 'reopened' | 'known' | 'failed';
  * the push covers a person who signs in through Alumni on a sibling site and never creates a Canari
  * account. Canari also flags at the sign-in that creates the duplicate's Canari account
  * (`AlumniMergeService.flagNewAccount`, its own notice), and whenever the admin page is read
- * ({@link reconcile}) - which is now only the reconciler of a lost push, and says so at warning when
+ * ({@link reconcile}) - which only FLAGS what a lost push missed, NEVER tells the admins, and says so at warning when
  * it is the one that found a duplicate. A notice is ONCE per
  * duplicate (charter principle 3, "your attention is not for sale": admins only, never a repeat) and
  * is durable: `announcedAt` is written only AFTER social accepted it, so a refused or failed call is
- * tried again at the next reading and is never lost for good - nor repeated once it landed. A reading
- * that finds several tells them in batches ({@link ALUMNI_FOUND_BATCH}), one push and ONE bell row
- * each, never one row per duplicate: a backlog found at once is a push and a badge, not a flood in
- * every admin's bell.
+ * tried again at the next EVENT (a replayed push, a sign-in) and is never lost for good - nor repeated
+ * once it landed. An event flushes the owed notices in one batch of at most {@link ALUMNI_FOUND_BATCH}:
+ * one push and ONE bell row, never one row per duplicate. A duplicate only the page reading flagged
+ * waits owed for that flush: its own account's event, if one ever comes.
  */
 @Injectable()
 export class AlumniDuplicateQueue {
@@ -101,8 +107,9 @@ export class AlumniDuplicateQueue {
    * {@link databaseNow}): `matched` are the duplicates it listed. Each is flagged ({@link flag}, no
    * notice of its own); the flags still waiting that the reading no longer lists - and no merge of
    * stands - are resolved, but ONLY those flagged BEFORE the reading began: a duplicate a sign-in
-   * flagged while the reading ran is not in what it saw, and is not for it to resolve. Then every
-   * notice still owed is told ({@link announceOwed}), or just a recount of the badges. NEVER THROWS:
+   * flagged while the reading ran is not in what it saw, and is not for it to resolve. NO notice
+   * is told here (owner, 2026-12-09: a page read never sends a push; the event path does, a later
+   * {@link flag} flushing what the reading left owed): the badges recount. NEVER THROWS:
    * the page is answered whatever this does, and each failure is logged at error.
    */
   async reconcile(matched: readonly string[], readStartedAt: Date): Promise<void> {
@@ -117,12 +124,14 @@ export class AlumniDuplicateQueue {
       if (outcome === 'created') foundByReading.push(uuid.slice(0, 8));
     }
     if (foundByReading.length > 0) {
-      // A FALLBACK IS A SIGNAL: MiConnect's account-created push (and the sign-in) flag a duplicate
+      // THE READING NEVER TELLS THE ADMINS (owner, 2026-12-09): it flags, so the page and the badge show
+      // the duplicate, and the notice stays owed (`announcedAt` null) until the EVENT path (MiConnect's
+      // push or a sign-in) flushes it. A FALLBACK IS A SIGNAL: MiConnect's account-created push (and the sign-in) flag a duplicate
       // when it appears, so one only this reading flags means a push was lost - or that no candidate
       // existed yet when the duplicate was created (the other cause, told apart by the push's own
       // log line "is not flagged: no account to attach it to").
       this.logger.warn(
-        `[ALUMNI_QUEUE] ${foundByReading.length} duplicate(s) found by the page reading, not flagged at creation by MiConnect's push or a sign-in (a push that did not land, or no candidate at creation): ${foundByReading.join(', ')}`
+        `[ALUMNI_QUEUE] ${foundByReading.length} duplicate(s) found by the page reading, not flagged at creation by MiConnect's push or a sign-in (a push that did not land, or no candidate at creation), flagged WITHOUT a notice: ${foundByReading.join(', ')}`
       );
     }
     let resolved = 0;
@@ -149,14 +158,14 @@ export class AlumniDuplicateQueue {
         `[ALUMNI_QUEUE] the flags were NOT reconciled with the page: ${String(err)}`
       );
     }
-    const told = await this.announceOwed();
-    if (told === 0 && (resolved > 0 || reopened > 0)) await this.changed();
+    // No notice from a reading: only the badges recount when the queue moved.
+    if (resolved > 0 || reopened > 0 || foundByReading.length > 0) await this.changed();
   }
 
   /**
    * `duplicateUuid` is a duplicate an admin can act on: flags it. A NEW flag is told to the admins
    * at once when `announce` (the sign-in's own notice, flushed with any notice still owed, {@link flushOwed})
-   * and is otherwise left to {@link reconcile}'s {@link announceOwed}. A flag that was resolved and is found again waits again with NO new notice
+   * and is otherwise left owed for the next event's flush (a reading never tells). A flag that was resolved and is found again waits again with NO new notice
    * (it was told once), EXCEPT one dismissed: that is terminal and never waits again. Never throws.
    */
   async flag(duplicateUuid: string, announce = true): Promise<FlagOutcome> {
@@ -170,16 +179,20 @@ export class AlumniDuplicateQueue {
       )) as unknown[];
       if (inserted.length === 1) {
         this.logger.log(`[ALUMNI_QUEUE] duplicate ${tag} flagged`);
-        if (announce) await this.flushOwed();
+        if (announce && (await this.flushOwed()).failed > 0) return 'failed';
         return 'created';
       }
       if (await this.reopen(duplicateUuid)) {
         this.logger.log(`[ALUMNI_QUEUE] duplicate ${tag} found again: waits again, no new notice`);
-        if (announce && (await this.flushOwed()) === 0) await this.changed();
+        if (announce) {
+          const { landed, failed } = await this.flushOwed();
+          if (failed > 0) return 'failed';
+          if (landed === 0) await this.changed();
+        }
         return 'reopened';
       }
       // Already known: a notice an earlier call left owed is retried by this sign-in too.
-      if (announce) await this.flushOwed();
+      if (announce && (await this.flushOwed()).failed > 0) return 'failed';
       return 'known';
     } catch (err) {
       this.logger.error(`[ALUMNI_QUEUE] duplicate ${tag} was NOT flagged: ${String(err)}`);
@@ -190,9 +203,9 @@ export class AlumniDuplicateQueue {
   /**
    * The sign-in's flush: tells the admins of the notices owed, ONE batch at most - the new flag's and
    * any that an earlier refused or failed call left, so a retry never waits for an admin to open the
-   * page. Bounded to {@link ALUMNI_FOUND_BATCH}: the rest waits for a reading.
+   * page. Bounded to {@link ALUMNI_FOUND_BATCH}: the rest waits for the next event.
    */
-  private flushOwed(): Promise<number> {
+  private flushOwed(): Promise<AnnounceResult> {
     return this.announceOwed(ALUMNI_FOUND_BATCH);
   }
 
@@ -231,10 +244,10 @@ export class AlumniDuplicateQueue {
   /**
    * Tells the admins of every flag still waiting whose notice was never confirmed (`announcedAt` is
    * null): the ones this reading just flagged AND the ones an earlier refused or failed call left.
-   * `limit` bounds how many are told (a sign-in's flush is one batch at most; a reading tells all). Answers
-   * how many batches social accepted (each signals the badges itself).
+   * `limit` bounds how many are told (a flush is one batch at most). Answers how many
+   * batches social accepted (each signals the badges itself) and how many FAILED (the caller may retry).
    */
-  private async announceOwed(limit?: number): Promise<number> {
+  private async announceOwed(limit?: number): Promise<AnnounceResult> {
     let owed: string[];
     try {
       owed = (
@@ -250,9 +263,9 @@ export class AlumniDuplicateQueue {
       ).map((r) => r.uuid);
     } catch (err) {
       this.logger.error(`[ALUMNI_QUEUE] the notices owed were NOT read: ${String(err)}`);
-      return 0;
+      return { landed: 0, failed: 1 };
     }
-    if (owed.length === 0) return 0;
+    if (owed.length === 0) return { landed: 0, failed: 0 };
     this.logger.log(`[ALUMNI_QUEUE] ${owed.length} duplicate notice(s) owed`);
     return this.announceBatches(owed);
   }
@@ -263,8 +276,9 @@ export class AlumniDuplicateQueue {
    * accepted the batch; a failing batch is logged at error and does NOT stop the others - its flags
    * keep `announcedAt` null and the next reading tells again. Answers how many batches landed.
    */
-  private async announceBatches(duplicateUuids: readonly string[]): Promise<number> {
+  private async announceBatches(duplicateUuids: readonly string[]): Promise<AnnounceResult> {
     let landed = 0;
+    let failed = 0;
     for (let at = 0; at < duplicateUuids.length; at += ALUMNI_FOUND_BATCH) {
       const batch = duplicateUuids.slice(at, at + ALUMNI_FOUND_BATCH);
       this.logger.log(`[ALUMNI_QUEUE] telling the admins of ${batch.length} new duplicate(s)`);
@@ -278,8 +292,9 @@ export class AlumniDuplicateQueue {
         noAdmin = res?.data?.noAdmin === true;
       } catch (err) {
         this.logger.error(
-          `[ALUMNI_QUEUE] ${batch.length} new duplicate(s): the announcement to the admins was NOT confirmed (social refused, failed or outran the timeout), it is tried again at the next reading: ${String(err)}`
+          `[ALUMNI_QUEUE] ${batch.length} new duplicate(s): the announcement to the admins was NOT confirmed (social refused, failed or outran the timeout), it is tried again at the next event: ${String(err)}`
         );
+        failed += 1;
         continue;
       }
       if (noAdmin) {
@@ -299,10 +314,10 @@ export class AlumniDuplicateQueue {
         );
       } catch (err) {
         this.logger.error(
-          `[ALUMNI_QUEUE] ${batch.length} duplicate(s) were announced but NOT recorded as announced - the next reading will tell them AGAIN: ${String(err)}`
+          `[ALUMNI_QUEUE] ${batch.length} duplicate(s) were announced but NOT recorded as announced - the next event will tell them AGAIN: ${String(err)}`
         );
       }
     }
-    return landed;
+    return { landed, failed };
   }
 }

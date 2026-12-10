@@ -101,7 +101,8 @@ entries:
   # `POST /api/hooks/miconnect/alumni-account-created`. Canari re-reads MiConnect and flags the account
   # only if it is a duplicate with a candidate to attach to (the same eligibility as at its own sign-in),
   # and tells the admins ONCE (`announcedAt`): a replayed push tells nobody twice. The page reading
-  # stays as the reconciler of a lost push and says so at warning.
+  # stays as the witness of a lost push: it flags without telling the admins and says so at warning.
+  # Canari answers 503 when it could not handle the push (a 200 reads as delivered), so a retry is possible.
   #
   # The Event carries only the account's uuid (`account_uuid`); nothing nominative.
   - model: authentik_policies_expression.expressionpolicy

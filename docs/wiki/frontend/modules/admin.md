@@ -197,12 +197,15 @@ for a report only, to the moderators whose scope covers it (below).
   `AlumniMergeService.flagNewAccount(uuid, 'push')` - so a person who signs in through Alumni on a
   sibling site, and never in Canari, still reaches the admins at once. The Canari sign-in that creates
   its account runs the SAME method (production only, fire-and-forget), and the admin page's reading
-  is only the reconciler of a lost push: a duplicate it alone flags is logged at warning
-  (`found by the page reading, not flagged at creation`). [decision](../../decisions/2026-12-09/an-alumni-duplicate-is-told-when-miconnect-creates-it.md). The page is read
+  is only the witness of a lost push: a duplicate it alone flags is logged at warning
+  (`found by the page reading, not flagged at creation`) and is flagged WITHOUT a notice - a page read
+  NEVER sends the push (owner, 2026-12-09); the notice stays owed (`announcedAt` null) until an event
+  (a replayed push, a sign-in) flushes it. The hook answers `503` when the flag failed (a transient
+  database, MiConnect or social failure), never `200`, so the sender retries. [decision](../../decisions/2026-12-09/an-alumni-duplicate-is-told-when-miconnect-creates-it.md). The page is read
   (`AlumniDuplicateQueue.reconcile`, which also converges the table on what the page lists: a flag no
   longer listed is resolved, but only if it is older than the reading's start - read from the
   DATABASE's clock, not the application's; one that matches again waits again with NO new notice). A
-  push that never lands leaves the duplicate to the next reading, which finds it and says so.
+  push that never lands leaves the duplicate to the next reading, which flags it and says so, without telling the admins.
   **"Pas un doublon"** (`POST /users/admin/alumni-duplicates/:uuid/dismiss`) is the admin's TERMINAL
   answer: `dismissedAt` is durable and never cleared, so no later reading or sign-in flags the account
   again, and it leaves every admin's list and count; it is refused for an account a non-cancelled merge names or that is not duplicate-shaped, and survives the erasure of either account. **It clears for every admin when one marks it for
