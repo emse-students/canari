@@ -808,7 +808,7 @@ export class UsersController {
     // What the queue holds as pending is the page's FLAGGABLE subset (`AlumniMergeService.listDuplicates`:
     // an account with a candidate to attach to, not dismissed, not in an open merge) - an account the
     // page lists with no candidate is on the page only: the queue converges on the subset (a flaggable
-    // duplicate is flagged and told once, a flag no longer flaggable is resolved if the reading began
+    // duplicate is flagged - told once, by the event path only, never by this reading - a flag no longer flaggable is resolved if the reading began
     // after it was flagged, `AlumniDuplicateQueue`). A failed reading is not "no longer listed": it
     // throws before any reconcile. Never throws after it.
     const { duplicates, flaggable } = await this.alumniMerge.listDuplicates();

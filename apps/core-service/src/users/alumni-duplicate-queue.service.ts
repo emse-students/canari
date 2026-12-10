@@ -274,7 +274,8 @@ export class AlumniDuplicateQueue {
    * The ONE notice of what a finding flagged, in batches of {@link ALUMNI_FOUND_BATCH}: each batch is
    * a push and one bell row (social-service decides). `announcedAt` is written only after social
    * accepted the batch; a failing batch is logged at error and does NOT stop the others - its flags
-   * keep `announcedAt` null and the next reading tells again. Answers how many batches landed.
+   * keep `announcedAt` null and the next event (a MiConnect push or a sign-in) tells them; a page
+   * reading never does. Answers how many batches landed.
    */
   private async announceBatches(duplicateUuids: readonly string[]): Promise<AnnounceResult> {
     let landed = 0;

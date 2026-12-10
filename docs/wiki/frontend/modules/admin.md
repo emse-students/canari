@@ -185,9 +185,10 @@ for a report only, to the moderators whose scope covers it (below).
   push and a badge, never one row per duplicate in every admin's bell. A row that exists is never
   announced again, however often the page is read or a mark is cancelled (charter principle 3, "your
   attention is not for sale"); the notice is DURABLE: `announcedAt` is written only after social
-  accepted it, so a refused or failed call (a 400, a 5xx) leaves it null and the next reading tells
-  again, batch by batch (one failing batch never drops the others), at the next reading or the next
-  sign-in (which flushes one batch at most). The push is content-free as the
+  accepted it, so a refused or failed call (a 400, a 5xx) leaves it null and the next EVENT tells
+  it, batch by batch (one failing batch never drops the others): the next MiConnect account-created
+  push or the next sign-in (each flushes one batch at most). A page reading never tells (owner,
+  2026-12-10). The push is content-free as the
   other two (`social_admin_alumni_duplicate`, "Doublon Alumni à rattacher", no name) and opens
   `/admin/alumni-duplicates`; floor `1.8.3` (`ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION`). Its text
   ("looks like an existing one") is true of EVERY flagged item, since a flag needs a candidate.
