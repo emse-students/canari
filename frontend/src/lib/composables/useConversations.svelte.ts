@@ -140,6 +140,7 @@ import {
   type DelegatedOutcome,
   type DelegatedRemovalResult,
 } from '$lib/utils/chat/tabCommitDelegation';
+import { holdOwnMembershipCommit } from '$lib/utils/chat/ownMembershipCommit';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalError';
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
@@ -3208,11 +3209,13 @@ export function useConversations() {
       // A FOLLOWER TAB HANDS THE INVITATION TO THE LEADER (`tabCommitDelegation.ts`) and reports
       // the leader's answer exactly as its own.
       if (getTabLeadership() === 'follower') {
+        // The follower's own calls wait for the leader's commit too (`ownMembershipCommit.ts`).
+        const lower = holdOwnMembershipCommit(convo.id);
         const answer = await delegateCommitToLeader({
           kind: 'invite',
           groupId: convo.id,
           memberIds: normalized,
-        });
+        }).finally(lower);
         if (answer.status === 'refused') {
           reportDelegationRefusal(answer.reason);
           return;

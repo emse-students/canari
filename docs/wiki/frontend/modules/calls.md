@@ -4848,3 +4848,23 @@ nine majors unplaced. But whoever writes rung 15 CALL to retire the refusal shou
 retiring it against a crate this service has to be rewritten onto first, and should consider whether
 the port and the call belong in the same piece of work. (The refusal itself left the ceiling on 2026-10-09, retired by `relay_path.rs`; the by-hand call stays owed.) The refusal text in
 `.github/scripts/lib/ceiling.sh` now says both.
+
+### A call is not sealed behind its own membership commit (2026-12-10)
+
+Reproduced on dev (1.10.1-alpha.2, three browser seats, 30 runs): a group call dialled after the add
+commit was published rang 14 of 14; dialled 0 ms after the add dialog returned, 8 of 16. The dialog
+closes while the invitation is still being built (device reads, KeyPackages, premise checks: seconds
+before the commit holds the MLS mutex), and `epochSendBarrier` only orders a send against a commit
+FROM that mutex. The invite was sealed at the epoch before the add, where the added seat is not a
+member, so it never received it (its Welcome arrived 0.4 s after the invite left).
+
+- **The dialog does not lie about the state.** The invitee is shown as joining (`pendingInvites`,
+  `joiningRows`) until the invitation ends; the defect was the call ignoring that state, not the panel.
+- **The fix is an ordering, not a delay.** `utils/chat/ownMembershipCommit.ts`: the invitation gesture
+  (`processBulkAddition`, and a follower tab's delegated invite) raises a per-group hold, lowered in a
+  `finally`; `CallService.startCall` awaits it BEFORE the server initiate, so the ring and the
+  invite both see the new roster and epoch. A hangup, a decline or an ordinary message never waits.
+- No key material, no commit sequencing inside `BaseMlsService` is touched.
+- **Still open:** a dialler genuinely behind the commit, a dial from another tab than the one holding
+  the invitation, and a member admitted while a call is already ringing
+  ([backlog](../../backlog.d/p2-a-member-admitted-during-a-group-call-never-learns-of-it.md)).
