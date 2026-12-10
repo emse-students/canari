@@ -102,9 +102,9 @@ describe('ProfileView', () => {
     expect(t.querySelectorAll('[data-edit-field]').length).toBe(0);
   });
 
-  it("lists the profile's own person's posts, the reader's included", async () => {
+  it("previews (three, asking four to know there is more) the profile's own person's posts, the reader's included", async () => {
     const t = await render(OWN_PROFILE_EDIT_HREFS);
-    expect(reads.page).toHaveBeenCalledWith({ kind: 'person', id: 'me' }, null);
+    expect(reads.page).toHaveBeenCalledWith({ kind: 'person', id: 'me' }, null, 4);
     expect(
       [...t.querySelectorAll('[data-stub="mount-counter"]')].map((e) => e.textContent)
     ).toEqual(['p1', 'p2']);

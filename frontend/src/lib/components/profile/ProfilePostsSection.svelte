@@ -14,6 +14,13 @@
     publications are not open to this account - no retry, which could never succeed;
   - any other answer (an expired session, a server fault): could not be loaded, retry.
   The parents do not mount it for a reader the remembered verdict already places outside.
+
+  THREE WAYS TO DRAW IT (owner, 2026-12-09: with an infinite scroll nothing below it is reachable):
+  - `previewLimit` + `allHref`: the profile's PREVIEW, the newest `previewLimit` posts and, only
+    when the server holds more (it is asked for one extra to know), a link to the dedicated page;
+  - `infinite`: the dedicated page, an IntersectionObserver sentinel asks the next page by its
+    cursor (re-armed after every step, no timer), nothing is below it;
+  - neither: the association page, one page at a time behind "Voir plus".
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
@@ -32,9 +39,15 @@
   interface Props {
     /** Whose posts: an association (institution, list) by id, or a person by id. */
     publisher: ProfilePublisher;
+    /** Preview mode: draw at most this many posts, then link to `allHref` when more exist. */
+    previewLimit?: number;
+    /** Where the full list lives (preview mode). */
+    allHref?: string;
+    /** The dedicated page: later pages are asked as the end of the list scrolls into view. */
+    infinite?: boolean;
   }
 
-  let { publisher }: Props = $props();
+  let { publisher, previewLimit, allHref, infinite = false }: Props = $props();
 
   let posts = $state<PostEntity[]>([]);
   let nextCursor = $state<string | null>(null);
@@ -42,6 +55,10 @@
   let loading = $state(true);
   /** A later page is on its way. */
   let loadingMore = $state(false);
+  /** Preview mode: the server holds posts beyond the preview, so the link to the rest is drawn. */
+  let hasMore = $state(false);
+  /** The element whose appearance on screen asks the next page (infinite mode). */
+  let sentinel = $state<HTMLElement | null>(null);
   /** Why the last read failed, or null: nothing is claimed about the publisher. */
   let readFailed = $state<'transport' | 'outside' | 'answer' | null>(null);
   const userId = $derived(currentUserId() ?? '');
@@ -58,8 +75,18 @@
     if (cursor === null) loading = true;
     else loadingMore = true;
     try {
-      const page = await listPublishedBy(publisher, cursor);
+      // One extra row in preview mode: that is how "there is more" is known without a count.
+      const page = previewLimit
+        ? await listPublishedBy(publisher, cursor, previewLimit + 1)
+        : await listPublishedBy(publisher, cursor);
       if (token !== readToken) return;
+      if (previewLimit) {
+        hasMore = page.posts.length > previewLimit;
+        posts = page.posts.slice(0, previewLimit);
+        nextCursor = null;
+        Log.d('ProfilePostsSection', `${who}: preview of ${posts.length}, more: ${hasMore}`);
+        return;
+      }
       posts = cursor === null ? page.posts : [...posts, ...page.posts];
       nextCursor = page.nextCursor;
       Log.d(
@@ -109,8 +136,28 @@
     untrack(() => {
       posts = [];
       nextCursor = null;
+      hasMore = false;
       void readPage(null);
     });
+  });
+
+  /**
+   * THE SCROLL THAT ASKS FOR MORE, RE-ARMED AFTER EVERY STEP: an observer reports transitions, and
+   * a page appended below a sentinel that never left the screen is not one. Reading `loadingMore`
+   * and `nextCursor` puts this effect on every step, so each ends with a fresh observation. It
+   * ends on `nextCursor === null` (the server's end), never on a count, and a failed read stops it
+   * until the reader presses retry.
+   */
+  $effect(() => {
+    if (!infinite || !sentinel || !nextCursor || loadingMore || readFailed) return;
+    const cursor = nextCursor;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      Log.d('ProfilePostsSection', 'the end of the list is on screen: asking the next page');
+      void readPage(cursor);
+    });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
   });
 
   /** The card was deleted by its reader (an editor of the publisher): it leaves the list. */
@@ -198,6 +245,18 @@
       >
         <Newspaper size={32} class="text-text-muted mx-auto mb-2 opacity-40" />
         <p class="text-text-muted text-sm">{m.profile_posts_empty()}</p>
+      </div>
+    {:else if previewLimit && hasMore && allHref}
+      <div class="flex justify-center">
+        <Button variant="secondary" href={allHref} data-profile-posts-all>
+          {m.profile_posts_all()}
+        </Button>
+      </div>
+    {:else if infinite && nextCursor}
+      <div bind:this={sentinel} class="flex justify-center py-4" data-profile-posts-sentinel>
+        {#if loadingMore}
+          <LoaderCircle size={20} class="text-text-muted animate-spin" />
+        {/if}
       </div>
     {:else if nextCursor}
       <div class="flex justify-center">
