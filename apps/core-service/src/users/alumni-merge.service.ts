@@ -5,7 +5,7 @@ import { AccountErasureService } from '../account-erasure/account-erasure.servic
 import { DELETED_ACCOUNT } from '../account-erasure/erasure-policy';
 import { chatDeliveryUrl, socialUrl } from '../internal/service-urls';
 import { isDevEstate } from '../platform/deploy-build';
-import { AlumniDuplicateQueue } from './alumni-duplicate-queue.service';
+import { AlumniDuplicateQueue, type FlagOutcome } from './alumni-duplicate-queue.service';
 import { MiconnectEditorClient, type MiconnectUserListing } from './miconnect-editor.client';
 import {
   AlumniMergeSiteJobsService,
@@ -365,17 +365,36 @@ export class AlumniMergeService {
    * MiConnect, so a dev sign-in must neither read it nor tell production's admins. NEVER THROWS: the
    * sign-in does not wait on it, and a failure is logged at error - the page reading finds the
    * duplicate anyway.
+   *
+   * ALSO THE ENTRY OF MICONNECT'S "ACCOUNT CREATED" PUSH (`by` = 'push',
+   * `AlumniMergeHookController.accountCreated`): an Alumni sign-in on a sibling site (Sky, MiGallery,
+   * Le Cercle) creates the MiConnect account and never a Canari one, so the sign-in never reaches
+   * this method for it. ONE path for both - same eligibility, same once-per-duplicate `announcedAt`
+   * in the queue, so a replay, or a sign-in after the push, tells nobody twice. Answers what
+   * happened ('skipped' = nothing to flag, or the dev estate).
    */
-  async flagNewAccount(miconnectUuid: string): Promise<void> {
-    if (isDevEstate()) return;
+  async flagNewAccount(
+    miconnectUuid: string,
+    by: 'sign-in' | 'push' = 'sign-in'
+  ): Promise<FlagOutcome | 'skipped'> {
     const tag = miconnectUuid.slice(0, 8);
+    this.logger.log(`[ALUMNI_MERGE] new Alumni account ${tag} checked for a duplicate by=${by}`);
+    if (isDevEstate()) {
+      this.logger.log(`[ALUMNI_MERGE] new Alumni account ${tag} not checked: the dev estate`);
+      return 'skipped';
+    }
     try {
       const account = await this.editor.userByUuid(miconnectUuid);
-      if (!account || !isAlumniCreated(account) || !isPersonAccount(account)) return;
+      if (!account || !isAlumniCreated(account) || !isPersonAccount(account)) {
+        this.logger.log(
+          `[ALUMNI_MERGE] account ${tag} is not flagged: not found, or not created by an Alumni sign-in`
+        );
+        return 'skipped';
+      }
       const refusal = duplicateShapeRefusal(account, await this.editor.sourceSlugsOf(account.pk));
       if (refusal) {
         this.logger.log(`[ALUMNI_MERGE] new Alumni account ${tag} is not flagged: ${refusal}`);
-        return;
+        return 'skipped';
       }
       const busy = await this.busyTargets();
       const { eligible } = busy.openDuplicates.has(account.uuid)
@@ -387,14 +406,15 @@ export class AlumniMergeService {
         this.logger.log(
           `[ALUMNI_MERGE] new Alumni account ${tag} is not flagged: no account to attach it to (or a merge is open)`
         );
-        return;
+        return 'skipped';
       }
       // A dismissed duplicate is never flagged again: `flag` leaves it dismissed.
-      await this.queue?.flag(account.uuid);
+      return (await this.queue?.flag(account.uuid)) ?? 'skipped';
     } catch (err) {
       this.logger.error(
-        `[ALUMNI_MERGE] the new account ${tag} was NOT checked for a duplicate: ${String(err)}`
+        `[ALUMNI_MERGE] the new account ${tag} was NOT checked for a duplicate (by=${by}): ${String(err)}`
       );
+      return 'failed';
     }
   }
 

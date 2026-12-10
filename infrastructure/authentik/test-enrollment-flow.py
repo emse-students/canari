@@ -491,6 +491,10 @@ try:
     check([b.policy.name for b in rule.bindings.all()] == ["miconnect-alumni-merge-is-the-event"], "the push rule is bound to its one policy")
     transport = NotificationTransport.objects.get(name=PUSH)
     check(transport.mode == "webhook" and transport.send_once and transport.webhook_url.endswith("/api/hooks/miconnect/alumni-merge") and transport.webhook_mapping_body and transport.webhook_mapping_headers, f"the push transport is a send-once webhook to Canari's hook ({transport.mode}, {transport.webhook_url})")
+    created_rule = NotificationRule.objects.get(name="miconnect-alumni-account-created-push")
+    check(created_rule.destination_event_user and [b.policy.name for b in created_rule.bindings.all()] == ["miconnect-alumni-account-created-is-the-event"], "the account-created push rule sends to the event's user and passes its one action only")
+    created_transport = NotificationTransport.objects.get(name="miconnect-alumni-account-created-push")
+    check(created_transport.mode == "webhook" and created_transport.send_once and created_transport.webhook_url.endswith("/api/hooks/miconnect/alumni-account-created") and created_transport.webhook_mapping_headers_id == transport.webhook_mapping_headers_id, "the account-created transport is a send-once webhook to Canari's hook, with the merge push's headers (one secret)")
     stub = PushStub()
     secret = os.environ["MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET"]
     pushed = []
