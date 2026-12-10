@@ -2258,8 +2258,15 @@ async function upsertConversation(
     // 0 is no seed either: a row with no message, seed or start is persisted as recency 0 and read
     // back as `lastMessageAt: 0`.
     const lastMessageAt = existing.lastMessageAt || seed;
-    // WRITE-ONCE like the seed: a re-Welcome never moves the admission instant of a row that has one.
-    const admittedAt = existing.admittedAt ?? seed;
+    // `admittedAt` is write-once for a row that stayed a member (a repair re-Welcome never moves it),
+    // but a rejoin after a removal is a NEW admission: a row that was not `active` (removed or
+    // kicked, i.e. `deletedRemotely`, or still pending) takes the seed so it rises again. The
+    // decision reads durable lifecycle state, never a clock.
+    const rejoin = existing.lifecycle !== 'active';
+    const admittedAt = rejoin ? (seed ?? existing.admittedAt) : (existing.admittedAt ?? seed);
+    deps.log(
+      `[WELCOME] group ${joinedGroupId.slice(0, 8)}... admittedAt ${rejoin ? 'rejoin takes the seed' : 'kept write-once'}`
+    );
     const updated = {
       ...existing,
       id: joinedGroupId,
