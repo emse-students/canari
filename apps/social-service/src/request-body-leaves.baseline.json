@@ -118,6 +118,7 @@
     "RefundsController.refund",
     "RefundsController.resolve",
     "SuggestionsController.dismiss",
-    "UnclassifiedMediaPassController.classify"
+    "UnclassifiedMediaPassController.classify",
+    "UnclassifiedMediaPassController.queueDelete"
   ]
 }

@@ -1,6 +1,6 @@
 ## P2 - burn down the request bodies the WAF guard records as debts
 
-target: 1.10.0
+target: 1.10.1
 
 `request-body-leaves.spec.ts` (every NestJS app) fails above 1000 JSON leaves per body DTO and records,
 in `request-body-leaves.baseline.json`, what already existed the day it landed: `SetPosterEntriesDto` (1500 leaves, shaped by #4674), `CreateSpaceDto`
