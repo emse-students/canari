@@ -26,6 +26,7 @@ const ERROR_TEXT: Readonly<Record<MailErrorKind, () => string>> = {
   not_eligible: m.mail_error_not_eligible,
   not_signed_in: m.mail_error_not_signed_in,
   transport: m.mail_error_transport,
+  cancelled: m.mail_error_cancelled,
   upload_expired: m.mail_error_upload_expired,
   try_again: m.mail_error_try_again,
   answer_unreadable: m.mail_error_answer_unreadable,

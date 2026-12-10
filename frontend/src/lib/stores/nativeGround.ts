@@ -53,6 +53,9 @@ function readBottomGround(): BottomRead {
   };
 }
 
+/** Sources waiting for the next frame because the visible document has no layout yet. */
+const frameWaiters = new Set<GroundSource>();
+
 /** Sources waiting for the document to become visible, so a hidden cold start reads once it paints. */
 const waitingForPaint = new Set<GroundSource>();
 
@@ -76,16 +79,31 @@ export function syncNativeGround(source: GroundSource): void {
   if (!bridge) return;
   const { hit, ground } = readBottomGround();
   if (!hit) {
-    // Not painted yet (a notification-launched cold start, a hidden document): no evidence about the
-    // ground, so say so quietly and read again when the document becomes visible, never on a timer.
+    // No evidence about the ground. Hidden document (a notification-launched cold start): read again
+    // once it is visible. Visible but nothing laid out yet: read again on the next frame, until the
+    // layout has put a child in the body; a hit never coming after that is a defect and says so.
     Log.d(
       'nativeGround',
-      `nothing hit-testable at the bottom edge (${source}) - read again once visible`
+      `nothing hit-testable at the bottom edge (${source}) - read again when painted`
     );
-    if (document.visibilityState !== 'visible' && waitingForPaint.size === 0) {
-      document.addEventListener('visibilitychange', onVisible);
+    if (document.visibilityState !== 'visible') {
+      if (waitingForPaint.size === 0) document.addEventListener('visibilitychange', onVisible);
+      waitingForPaint.add(source);
+      return;
     }
-    if (document.visibilityState !== 'visible') waitingForPaint.add(source);
+    if (document.body.childElementCount === 0) {
+      if (frameWaiters.has(source)) return;
+      frameWaiters.add(source);
+      requestAnimationFrame(() => {
+        frameWaiters.delete(source);
+        syncNativeGround(source);
+      });
+      return;
+    }
+    Log.w(
+      'nativeGround',
+      `nothing hit-testable at the bottom edge (${source}) although the layout is mounted - the native ground is kept`
+    );
     return;
   }
   if (!ground) {
@@ -137,5 +155,6 @@ export function syncNativeGroundAfterTransitions(source: GroundSource): void {
 export function forgetPostedGroundForTest(): void {
   posted = null;
   waitingForPaint.clear();
+  frameWaiters.clear();
   document.removeEventListener('visibilitychange', onVisible);
 }

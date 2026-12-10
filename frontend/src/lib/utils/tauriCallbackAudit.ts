@@ -20,14 +20,15 @@ const REMEMBERED = 256;
 
 interface Registration {
   at: number;
-  frames: string;
+  /** The captured Error, UNREAD: the engine formats `.stack` only on first access, so a registration costs no string. */
+  trace: Error;
 }
 
 const WARNING = /Couldn't find callback id (\d+)/;
 
 /** The text after the stack's own frames, cut to what names the caller without carrying a URL. */
-function callerFrames(): string {
-  const lines = String(new Error().stack ?? '').split('\n');
+function callerFrames(trace: Error): string {
+  const lines = String(trace.stack ?? '').split('\n');
   return lines
     .slice(3, 7)
     .map((l) =>
@@ -54,7 +55,7 @@ export function installTauriCallbackAudit(now: () => number = Date.now): void {
   const known = new Map<string, Registration>();
   const set = registry.set.bind(registry);
   registry.set = ((id: number, callback: unknown) => {
-    known.set(String(id), { at: now(), frames: callerFrames() });
+    known.set(String(id), { at: now(), trace: new Error() });
     if (known.size > REMEMBERED) known.delete(known.keys().next().value as string);
     return set(id, callback);
   }) as typeof registry.set;
@@ -64,10 +65,12 @@ export function installTauriCallbackAudit(now: () => number = Date.now): void {
     const id = typeof args[0] === 'string' ? WARNING.exec(args[0])?.[1] : undefined;
     if (!id) return;
     const registration = known.get(id);
-    Log.w(
+    // The runtime's own warning above IS the accusation; this line is its evidence, so it is not a
+    // second warning for the same stray.
+    Log.i(
       'TAURI',
       registration
-        ? `callback ${id} was registered ${now() - registration.at} ms ago by ${registration.frames}`
+        ? `callback ${id} was registered ${now() - registration.at} ms ago by ${callerFrames(registration.trace)}`
         : `callback ${id} was registered before this page began to remember (or never by it)`
     );
   };

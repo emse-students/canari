@@ -14,7 +14,7 @@ describe('installTauriCallbackAudit', () => {
     forgetTauriCallbackAuditForTest();
     clock = 1000;
     logged = [];
-    vi.spyOn(Log, 'w').mockImplementation((_tag: string, message?: unknown) => {
+    vi.spyOn(Log, 'i').mockImplementation((_tag: string, message?: unknown) => {
       logged.push(String(message));
     });
     console.warn = vi.fn();
@@ -48,6 +48,29 @@ describe('installTauriCallbackAudit', () => {
     console.warn('something else');
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain('callback 7 was registered before');
+  });
+
+  it('does not read a stack at registration, only when the runtime warns, and adds no second warning', () => {
+    const warnLog = vi.spyOn(Log, 'w');
+    installTauriCallbackAudit(() => clock);
+    const registry = (
+      window as unknown as { __TAURI_INTERNALS__: { callbacks: Map<number, unknown> } }
+    ).__TAURI_INTERNALS__.callbacks;
+    const read = vi.fn(() => ['Error', ' at a', ' at b', ' at c', ' at d'].join('\n'));
+    class Traced extends Error {
+      constructor() {
+        super();
+        // The engine defines `stack` on the instance itself, so the counting getter goes there.
+        Object.defineProperty(this, 'stack', { get: read });
+      }
+    }
+    vi.stubGlobal('Error', Traced);
+    registry.set(1, () => {});
+    expect(read).not.toHaveBeenCalled();
+    console.warn(WARNING(1));
+    expect(read).toHaveBeenCalled();
+    expect(warnLog).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it('is a no-op without the runtime registry', () => {

@@ -141,6 +141,7 @@ export type SendOutcome =
 export function mailFailureWaits(kind: MailErrorKind): boolean {
   return (
     kind === 'transport' ||
+    kind === 'cancelled' ||
     kind === 'not_sent' ||
     kind === 'relay_cap' ||
     kind === 'relay_unavailable' ||
@@ -190,7 +191,12 @@ function verdictOf(kind: MailErrorKind, entry: OutboxEntry['kind']): Verdict {
  * unreadable answer and an untyped throw prove nothing.
  */
 function provesNotRun(kind: MailErrorKind): boolean {
-  return kind !== 'transport' && kind !== 'answer_unreadable' && kind !== 'internal';
+  return (
+    kind !== 'transport' &&
+    kind !== 'cancelled' &&
+    kind !== 'answer_unreadable' &&
+    kind !== 'internal'
+  );
 }
 
 /**

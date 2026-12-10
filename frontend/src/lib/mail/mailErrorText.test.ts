@@ -22,6 +22,7 @@ const KINDS = {
   not_eligible: false,
   not_signed_in: false,
   transport: true,
+  cancelled: false,
   upload_expired: false,
   try_again: true,
   answer_unreadable: true,

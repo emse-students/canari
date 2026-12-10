@@ -6642,7 +6642,7 @@ Each line was either explained and made one honest line, or fixed where it start
 - **`[MAIL-HTTP] POST /service/soap failed HttpProtocolError: HTTP ended: inside a line`** (51 W,
   about 70 ms after `[MAIL-WATCH] stop`). The watch closes its own channel; the read in flight then
   ends. `ResponseReader.endedError` (`mail/http1.ts`) types that end `closed_by_us` AT the throw,
-  from the stream's own `end.kind`, never from a message; `exchange` logs it at debug.
+  from the stream's own `end.kind`, never from a message; `exchange` logs it at debug. `classifyMailFailure` maps it to the `cancelled` kind (never `transport`): the watch loop ends its run, `checkOnce` logs it at info, the outbox treats it as a wait, and no screen offers a retry.
 - **`[GROUP_LABEL] ... undated stored name`** repeated at every cold start. The row is erased once
   (`eraseStaleStoredName`, `chat/conversations.ts`), from a microtask because the reader runs inside
   a `$derived` where Svelte 5 forbids a write.
@@ -6651,8 +6651,11 @@ Each line was either explained and made one honest line, or fixed where it start
 - **`[ConversationMediaPanel.download] media not shown`** x8 for one id. One load rejects every
   waiter with the SAME error object, so `logMediaFailure` reports an error object once.
 - **`[nativeGround] no opaque ground at the bottom edge`** (7 W at a cold start). A hit test that
-  returns nothing (not laid out, hidden: a notification-launched start) is no evidence about the
-  ground. It is a debug line and one re-read on `visibilitychange`; a hit element with nothing
+  returns nothing is no evidence about the ground. Hidden document: debug and one re-read on
+  `visibilitychange`. Visible with an empty body: a `requestAnimationFrame` re-read until the layout
+  mounts a child. Visible with a mounted layout that still hits nothing: a warning, no polling. That a
+  notification-launched start is the hidden case is UNMEASURED (inferred from the cold-start log, not
+  read from `visibilityState`). A hit element with nothing
   opaque under it still warns.
 - **`[download] the provider took N bytes but records 0`** (E). The Downloads provider records the
   size from a close listener on its own thread, so asked right after the close the column can still
@@ -6663,7 +6666,7 @@ Each line was either explained and made one honest line, or fixed where it start
   after entering /mail). NOT established from source: the mail socket's channel and the invoke
   response callbacks both unregister themselves in the runtime (`Channel` on its end marker,
   `invoke` on its first answer), and the warning cannot be reproduced on the bench account
-  (no mailbox). `tauriCallbackAudit.ts` stamps each registration in the runtime's exposed registry,
-  and when the runtime warns it adds ONE line naming the id's age and the frames that registered
+  (no mailbox). `tauriCallbackAudit.ts` stamps each registration in the runtime's exposed registry (the Error is kept unread: its stack is formatted only when the runtime warns),
+  and when the runtime warns it adds ONE info line (the runtime's own warning is the accusation) naming the id's age and the frames that registered
   it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
   command answered twice. The next log decides the owner; muting the line would hide it.

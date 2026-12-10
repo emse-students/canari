@@ -152,4 +152,37 @@ describe('a bottom edge nothing is painted at yet', () => {
     syncNativeGround('navigation');
     expect(warn).toHaveBeenCalledTimes(1);
   });
+
+  it('reads again on the next frame while the visible document has no layout, then posts', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    visibility('visible');
+    document.body.innerHTML = '';
+    const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(null);
+    syncNativeGround('boot-gate');
+    syncNativeGround('boot-gate');
+    expect(frames).toHaveLength(1);
+    frames.shift()!(0);
+    expect(frames).toHaveLength(1);
+    const el = document.createElement('div');
+    el.style.backgroundColor = WHITE;
+    document.body.appendChild(el);
+    hit.mockReturnValue(el);
+    frames.shift()!(0);
+    expect(setGround.mock.calls).toEqual([['#ffffff']]);
+    expect(frames).toHaveLength(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('accuses a mounted layout that still hits nothing, and does not poll', () => {
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    visibility('visible');
+    document.body.innerHTML = '<div></div>';
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(null);
+    syncNativeGround('navigation');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(raf).not.toHaveBeenCalled();
+  });
 });

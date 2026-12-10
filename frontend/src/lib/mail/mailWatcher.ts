@@ -246,6 +246,8 @@ const ENDS_THE_RUN: ReadonlySet<MailErrorKind> = new Set<MailErrorKind>([
   // The relay refuses the account (4005): no reopen will change it, the facts must change first.
   'relay_not_eligible',
   'incompatible',
+  // This device closed the run's own channel: the run is over by our order, not a failure to retry.
+  'cancelled',
 ]);
 
 /** What the watcher needs, injected so a test drives it with `FakeZimbra`. */
@@ -406,7 +408,7 @@ export class MailWatcher {
     } catch (err) {
       const failure = classifyMailFailure(err);
       // Closed by its own abandon: the expected end of an abort, said once above when it closed.
-      if (signal?.aborted)
+      if (signal?.aborted || failure.kind === 'cancelled')
         Log.i('MAIL-WATCH', `check abandoned (${failure.kind}, ${failure.code})`);
       else Log.w('MAIL-WATCH', `check failed (${failure.kind}, ${failure.code})`);
       return 'failed';
