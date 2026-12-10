@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { setLocale } from '$lib/paraglide/runtime';
 import {
   composeDirty,
+  composeSent,
   emptyMessage,
   escapeHtml,
   formatAddress,
@@ -315,6 +316,101 @@ describe('the quote apart from the field', () => {
     expect(quoteForDisplay('H1\nH2\n\n> raw', 'forward')).toEqual({
       head: 'H1\nH2',
       body: '> raw',
+    });
+  });
+});
+
+describe('composeSent: the html half exists only when something asks for it', () => {
+  const QUOTE = 'Le 9 décembre, BDE a écrit :\n> Le gala est samedi.\n>> avant';
+
+  it('plain text with no typeface stays text only, quote or not', () => {
+    expect(composeSent('Merci', '', undefined, 'default')).toEqual({ text: 'Merci', html: null });
+    expect(composeSent('Merci', QUOTE, 'reply', undefined)).toEqual({
+      text: `Merci\n\n${QUOTE}`,
+      html: null,
+    });
+  });
+
+  it('markdown keeps its source as the text half and renders the html half', () => {
+    const sent = composeSent('so **yes**', '', undefined, 'default');
+    expect(sent.text).toBe('so **yes**');
+    expect(sent.html).toContain('<strong>yes</strong>');
+  });
+
+  it('a reply quote is a Gmail block with the left bar, escaped, chevrons removed', () => {
+    const sent = composeSent('**ok** <b>x</b>', `${QUOTE} <i>`, 'reply', 'default');
+    expect(sent.html).toContain('<div class="gmail_quote">');
+    expect(sent.html).toContain('<blockquote class="gmail_quote" style="margin:0 0 0 .8ex;');
+    expect(sent.html).toContain('Le 9 décembre, BDE a écrit :');
+    expect(sent.html).toContain('Le gala est samedi.');
+    expect(sent.html).toContain('&lt;i&gt;');
+    expect(sent.html).not.toContain('<i>');
+    expect(sent.html).not.toContain('&lt;b&gt;x&lt;/b&gt;</strong>');
+    expect(sent.text).toBe(`**ok** <b>x</b>\n\n${QUOTE} <i>`);
+  });
+
+  it('a forward quote has its header and body, and no bar', () => {
+    const sent = composeSent(
+      '**fyi**',
+      '---- Transféré ----\nDe : a\n\nCorps',
+      'forward',
+      'default'
+    );
+    expect(sent.html).toContain('Corps');
+    expect(sent.html).toContain('De : a');
+    expect(sent.html).not.toContain('<blockquote');
+  });
+
+  it('a typeface alone builds the html half, on the outer wrapper only', () => {
+    const sent = composeSent('plain', QUOTE, 'reply', 'mono');
+    expect(sent.html!.startsWith('<div style="font-family:')).toBe(true);
+    expect(sent.html!.split('font-family').length - 1).toBe(1);
+  });
+
+  describe('hostile input', () => {
+    const NL = String.fromCharCode(10);
+    const HOSTILE = '<script>alert("x")</script> \' & "q" <img src=x onerror=y>';
+
+    it.each(['reply', 'forward'] as const)('a hostile %s quote is text, never markup', (kind) => {
+      const quote =
+        kind === 'reply'
+          ? ['From: <b>' + HOSTILE, ...HOSTILE.split(' ').map((w) => '> ' + w)].join(NL)
+          : ['From: ' + HOSTILE, 'Subject: ' + HOSTILE, 'Date: ' + HOSTILE, '', HOSTILE].join(NL);
+      const sent = composeSent('**ok**', quote, kind, 'default');
+      const doc = new DOMParser().parseFromString(sent.html!, 'text/html');
+      expect(doc.body.querySelectorAll('script,img,svg,iframe,style').length).toBe(0);
+      for (const el of Array.from(doc.body.querySelectorAll('*')))
+        expect(el.getAttributeNames().filter((n) => n.startsWith('on'))).toEqual([]);
+      expect(sent.html).toContain('&lt;script&gt;');
+      expect(doc.body.textContent).toContain('alert("x")');
+      expect(sent.html).not.toMatch(/<script|<img|onerror=y>/);
+    });
+
+    it('hostile header lines of a reply (sender, subject, date) are escaped one by one', () => {
+      const view = ['De : <i>Mallory</i> &amp; "co"', 'Objet : <svg onload=x>', "Date : '1'"].join(
+        NL
+      );
+      const sent = composeSent('**ok**', view + NL + '> body', 'reply', 'default');
+      expect(sent.html).toContain('&lt;i&gt;Mallory&lt;/i&gt; &amp;amp; &quot;co&quot;');
+      expect(sent.html).toContain('&lt;svg onload=x&gt;');
+      expect(sent.html).toContain('&#39;1&#39;');
+      expect(sent.html).not.toMatch(/<i>|<svg/);
+    });
+
+    it('markdown typed in a quote stays literal, and the text half keeps its chevrons', () => {
+      const quote = 'Le 9, BDE a écrit :' + NL + '> **bold** # h';
+      const sent = composeSent('**ok**', quote, 'reply', 'default');
+      const quoted = sent.html!.slice(sent.html!.indexOf('<blockquote'));
+      expect(quoted).toContain('**bold** # h');
+      expect(quoted).not.toMatch(/<strong>|<h1/);
+      expect(sent.text).toContain(NL + '> **bold** # h');
+    });
+
+    it('an empty body with a typeface and a quote still sends the quote, in an empty line', () => {
+      const sent = composeSent('  ', 'Le 9, BDE a écrit :' + NL + '> hi', 'reply', 'serif');
+      expect(sent.html).toContain('<div><br></div>');
+      expect(sent.html).toContain('hi');
+      expect(sent.html!.startsWith('<div style="font-family:Georgia')).toBe(true);
     });
   });
 });

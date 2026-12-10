@@ -293,6 +293,11 @@ export const ACCOUNT_KEY = {
    */
   mailNotifPrompt: (userId: string) => `canari_mail_notif_prompt:v1:${userId}`,
   /**
+   * `mail/mailFont.ts`: the typeface this account picked in the mail composer, on THIS device
+   * (absent = the client's default). Erased with the mail data (D8).
+   */
+  mailComposeFont: (userId: string) => `canari_mail_compose_font:v1:${userId}`,
+  /**
    * `mail/mailGravatarSwitch.svelte.ts`: `'0'` when this account turned OFF the Gravatar of non-member
    * mail senders on THIS device (on by default, so absent = on). DELIBERATELY KEPT by the D8 erasure of
    * a closed mailbox and by a sign-out (review of #4323): it names one account and reveals nothing to
@@ -459,6 +464,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailWatchCursor(userId),
     ACCOUNT_KEY.mailNotifications(userId),
     ACCOUNT_KEY.mailNotifPrompt(userId),
+    ACCOUNT_KEY.mailComposeFont(userId),
     ACCOUNT_KEY.mailGravatar(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),

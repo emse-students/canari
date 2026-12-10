@@ -5,8 +5,10 @@
    *
    * The field holds ONLY what the reader writes. A reply's or a forward's quoted original sits below it,
    * collapsed behind a "..." toggle, and is joined to the text on send and on save exactly as
-   * `mailCompose.ts` built it (`> ` lines): the wire format is unchanged. The body is plain text, sent as text only: the composer edits
-   * text, so an HTML half built when it opened would no longer say what the text says. A file is
+   * `mailCompose.ts` built it (`> ` lines): the text half is unchanged. The body is MARKDOWN (`mailMarkdown.ts`): the text half is the
+   * source as typed, and an HTML half (rendered, with the quote in Gmail's block and the chosen typeface,
+   * `composeSent`) is added ONLY when the reader formatted or picked a font - else the mail is plain text
+   * only, as before. An HTML half built when the composer opened would no longer say what the text says. A file is
    * uploaded as it is attached (`MailApi.upload`) and sent by its upload id. "Envoyer" sends ONCE -
    * the message carries its own `suid`, so a second press or a resend cannot send it twice - and goes
    * through the outbox (`mailOutbox.svelte.ts`): with the password remembered, a send the network
@@ -18,28 +20,60 @@
    * the text, and the next open of the same composer puts it back. The copy is erased the moment the
    * server holds the message (sent, or saved as a draft).
    */
-  import { Ellipsis, Paperclip, Send, X } from '@lucide/svelte';
+  import {
+    Bold,
+    Code,
+    Ellipsis,
+    Eye,
+    Italic,
+    Link as LinkIcon,
+    List,
+    Paperclip,
+    Pencil,
+    Quote,
+    Send,
+    X,
+  } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
+  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import { displayNameOf } from '$lib/mail/mailFormat';
+  import { getInitials } from '$lib/utils/avatar';
   import MailRecipientField from './MailRecipientField.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailApi } from '$lib/mail/mailApi';
   import {
     bodyWithoutQuote,
     composeDirty,
+    composeSent,
     emptyMessage,
-    joinQuote,
     quoteForDisplay,
     splitQuote,
   } from '$lib/mail/mailCompose';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText, mailSendQueuedText } from '$lib/mail/mailErrorText';
   import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
-  import type { OutgoingMessage, UploadedAttachment } from '$lib/mail/mailTypes';
+  import Select from '$lib/components/ui/Select.svelte';
+  import { currentMailClient } from '$lib/mail/mailClient.svelte';
+  import {
+    asMailFont,
+    MAIL_FONTS,
+    mailFontStack,
+    readMailFont,
+    writeMailFont,
+  } from '$lib/mail/mailFont';
+  import { applyMailFormat, type MailFormat } from '$lib/mail/mailFormatBar';
+  import { renderMailMarkdown } from '$lib/mail/mailMarkdown';
+  import type {
+    MailAddress,
+    MailFont,
+    OutgoingMessage,
+    UploadedAttachment,
+  } from '$lib/mail/mailTypes';
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     localDraftOf,
     mailDraftSlot,
@@ -70,8 +104,16 @@
     keep?: boolean;
     /** The server holds the message now (sent, owed by the outbox, or saved as a draft). */
     onSettled?: () => void;
-    /** The account's address, shown as "De". */
+    /** The account's address, the From of what is sent. It is NOT shown while it is the only one. */
     from: string;
+    /**
+     * Every identity the account can send as. With none or one (today: always), the composer has no
+     * "De" row at all (owner, 2026-12-10); with more, the row returns as chips drawn like the
+     * recipients, and a pick is reported through `onFromChange`.
+     */
+    senders?: MailAddress[];
+    /** The identity picked in the "De" chips (only reachable with more than one). */
+    onFromChange?: (address: string) => void;
     /** The composer's title ("Nouveau message", "Répondre", "Transférer"). */
     title: string;
     onClose: () => void;
@@ -88,6 +130,8 @@
     kind = 'new',
     keep = false,
     from,
+    senders = [],
+    onFromChange,
     title,
     unreachable = false,
     onClose,
@@ -101,7 +145,12 @@
   /** What the composer opened with, as the reader sees it: the quote is not in the field. */
   // svelte-ignore state_referenced_locally
   const base: OutgoingMessage = { ...initial, text: initialSplit.body };
-  let draft = $state<OutgoingMessage>({ ...base });
+  /** The mailbox's account: where the typeface choice is kept (none while no client is open). */
+  const accountId = currentMailClient()?.userId ?? null;
+  let draft = $state<OutgoingMessage>({
+    ...base,
+    font: accountId ? readMailFont(accountId) : 'default',
+  });
   /** The quoted original (text, `> ` lines), shown below the field and joined to it on send. */
   let quote = $state(initialSplit.quote);
   let quoteOpen = $state(false);
@@ -120,6 +169,73 @@
   const quoteView = $derived(
     quote ? quoteForDisplay(quote, initial.origin?.kind === 'forward' ? 'forward' : 'reply') : null
   );
+
+  /** The formatting bar's buttons, in order (`mailFormatBar.ts` makes each edit). */
+  const FORMAT_BUTTONS: { kind: MailFormat; icon: typeof Bold; label: () => string }[] = [
+    { kind: 'bold', icon: Bold, label: () => m.mail_compose_format_bold() },
+    { kind: 'italic', icon: Italic, label: () => m.mail_compose_format_italic() },
+    { kind: 'list', icon: List, label: () => m.mail_compose_format_list() },
+    { kind: 'link', icon: LinkIcon, label: () => m.mail_compose_format_link() },
+    { kind: 'quote', icon: Quote, label: () => m.mail_compose_format_quote() },
+    { kind: 'code', icon: Code, label: () => m.mail_compose_format_code() },
+  ];
+  const FONT_LABELS: Record<MailFont, () => string> = {
+    default: () => m.mail_compose_font_default(),
+    canari: () => m.mail_compose_font_canari(),
+    sans: () => m.mail_compose_font_sans(),
+    serif: () => m.mail_compose_font_serif(),
+    mono: () => m.mail_compose_font_mono(),
+  };
+  const fontOptions = $derived(MAIL_FONTS.map((value) => ({ value, label: FONT_LABELS[value]() })));
+  /** Showing the typed markdown as it will be sent, instead of the field. */
+  let previewing = $state(false);
+  const previewHtml = $derived(previewing ? renderMailMarkdown(draft.text) : '');
+
+  /**
+   * The preview draws live anchors of the typed markdown, and a click on one would navigate the
+   * webview away from the composer (and the unsent mail). Nothing in a preview is followed.
+   */
+  function blockPreviewNavigation(event: MouseEvent): void {
+    if (!(event.target as Element | null)?.closest('a')) return;
+    Log.d('MAIL-COMPOSE', 'a click on a link of the preview was not followed');
+    event.preventDefault();
+  }
+
+  /** Attaches {@link blockPreviewNavigation} to the preview (a listener, so no a11y role is faked). */
+  function followNoLink(el: HTMLElement): () => void {
+    el.addEventListener('click', blockPreviewNavigation);
+    return () => el.removeEventListener('click', blockPreviewNavigation);
+  }
+
+  /** The identity the "De" chips show as picked; the account's own address until one is chosen. */
+  // svelte-ignore state_referenced_locally
+  let chosenFrom = $state(from);
+  function chooseFrom(address: string): void {
+    Log.d('MAIL-COMPOSE', 'sending identity picked in the De chips');
+    chosenFrom = address;
+    onFromChange?.(address);
+  }
+
+  /** Applies a formatting button to the selection of the body field, then restores the selection. */
+  function format(kind: MailFormat): void {
+    const field = bodyEl;
+    if (!field) return;
+    Log.d('MAIL-UI', `composer format applied: ${kind}`);
+    const edit = applyMailFormat(draft.text, field.selectionStart, field.selectionEnd, kind);
+    draft.text = edit.text;
+    void tick().then(() => {
+      field.focus();
+      field.setSelectionRange(edit.start, edit.end);
+    });
+  }
+
+  /** Chooses the typeface of this message and keeps the choice for the account on this device. */
+  function chooseFont(value: string): void {
+    const font = asMailFont(value) ?? 'default';
+    Log.d('MAIL-UI', `composer typeface chosen: ${font}`);
+    draft.font = font;
+    if (accountId) writeMailFont(accountId, font);
+  }
 
   /** The field grows with its text: the dialog scrolls as ONE surface, never the field alone. */
   $effect(() => {
@@ -245,10 +361,14 @@
     draft.attachments = draft.attachments.filter((a) => a.uploadId !== uploadId);
   }
 
-  /** The message as it is sent or saved: plain text, the HTML half dropped (see the module comment). */
+  /**
+   * The message as it is sent or saved: the text joined to the quote, plus an HTML half ONLY when the
+   * reader formatted or chose a typeface (`composeSent`); otherwise plain text, `html: null`.
+   */
   function outgoing(): OutgoingMessage {
-    const snapshot = $state.snapshot(draft);
-    return { ...snapshot, text: joinQuote(snapshot.text, quote), html: null };
+    const { font, ...snapshot } = $state.snapshot(draft);
+    const kindOfQuote = initial.origin?.kind === 'forward' ? 'forward' : 'reply';
+    return { ...snapshot, ...composeSent(snapshot.text, quote, kindOfQuote, font) };
   }
 
   async function send() {
@@ -344,10 +464,35 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="flex min-h-full flex-col">
-      <div class="border-cn-border flex items-center gap-1.5 border-b px-4 py-2.5 text-sm">
-        <span class="text-text-muted w-10 shrink-0 font-semibold">{m.mail_compose_from()}</span>
-        <span class="text-text-main truncate">{from}</span>
-      </div>
+      {#if senders.length > 1}
+        <div
+          class="border-cn-border flex flex-wrap items-center gap-1.5 border-b px-4 py-1.5 text-sm"
+          role="group"
+          aria-label={m.mail_compose_from()}
+          data-mail-from
+        >
+          <span class="text-text-muted w-10 shrink-0 font-semibold">{m.mail_compose_from()}</span>
+          {#each senders as sender (sender.address)}
+            <Button
+              variant="bare"
+              class="text-text-main flex items-center gap-1.5 rounded-full py-0.5 pr-2 pl-0.5 text-sm font-semibold {sender.address ===
+              chosenFrom
+                ? 'bg-cn-surface-alt'
+                : 'opacity-60'}"
+              aria-pressed={sender.address === chosenFrom}
+              data-mail-chip
+              onclick={() => chooseFrom(sender.address)}
+            >
+              <AvatarPlaceholder
+                seed={sender.address}
+                initials={getInitials(displayNameOf(sender))}
+                class="text-2xs h-6 w-6 rounded-full"
+              />
+              <span class="max-w-48 truncate" title={sender.address}>{displayNameOf(sender)}</span>
+            </Button>
+          {/each}
+        </div>
+      {/if}
       <MailRecipientField
         label={m.mail_compose_to()}
         id="mail-to"
@@ -386,13 +531,67 @@
           quiet
         />
       </div>
-      <textarea
-        bind:this={bodyEl}
-        bind:value={draft.text}
-        aria-label={m.mail_compose_body()}
-        placeholder={m.mail_compose_body_placeholder()}
-        class="text-text-main placeholder:text-text-muted block min-h-40 w-full shrink-0 resize-none overflow-hidden bg-transparent px-4 py-3 text-base outline-none"
-      ></textarea>
+      <div
+        class="border-cn-border flex flex-wrap items-center gap-1 border-b px-3 py-1"
+        role="toolbar"
+        aria-label={m.mail_compose_format_bar()}
+        data-mail-format-bar
+      >
+        {#each FORMAT_BUTTONS as button (button.kind)}
+          {@const Icon = button.icon}
+          <Button
+            variant="ghost"
+            size="compact"
+            icon
+            aria-label={button.label()}
+            disabled={previewing}
+            onclick={() => format(button.kind)}
+          >
+            <Icon size={18} aria-hidden="true" />
+          </Button>
+        {/each}
+        <Button
+          variant="ghost"
+          size="compact"
+          icon
+          aria-label={previewing ? m.mail_compose_preview_hide() : m.mail_compose_preview_show()}
+          aria-pressed={previewing}
+          onclick={() => (previewing = !previewing)}
+        >
+          {#if previewing}<Pencil size={18} aria-hidden="true" />{:else}<Eye
+              size={18}
+              aria-hidden="true"
+            />{/if}
+        </Button>
+        <Select
+          class="ms-auto w-44"
+          label={m.mail_compose_font()}
+          value={draft.font ?? 'default'}
+          options={fontOptions}
+          hint={draft.font === 'canari' ? m.mail_compose_font_hint() : undefined}
+          onValueChange={chooseFont}
+        />
+      </div>
+      {#if previewing}
+        <div
+          class="text-text-main min-h-40 w-full shrink-0 px-4 py-3 text-base break-words"
+          style:font-family={mailFontStack(draft.font)}
+          data-mail-preview
+          {@attach followNoLink}
+        >
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -- the sent html itself, rebuilt from an allowlist by renderMailMarkdown, never the raw text -->
+          {@html previewHtml}
+        </div>
+      {:else}
+        <textarea
+          bind:this={bodyEl}
+          bind:value={draft.text}
+          aria-label={m.mail_compose_body()}
+          placeholder={m.mail_compose_body_placeholder()}
+          data-mail-body
+          class="text-text-main placeholder:text-text-muted block min-h-40 w-full shrink-0 resize-none overflow-hidden bg-transparent px-4 py-3 text-base outline-none"
+        ></textarea>
+      {/if}
 
       {#if quoteView}
         <div class="px-4 pb-3" data-mail-quote>

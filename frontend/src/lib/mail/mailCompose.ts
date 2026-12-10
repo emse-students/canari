@@ -1,6 +1,12 @@
 import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/paraglide/runtime';
+import { Log } from '$lib/utils/Log';
 import type { MailAccount, MailAddress, MailMessage, OutgoingMessage } from './mailTypes';
+import { mailFontStack } from './mailFont';
+import { hasMailFormatting, renderMailMarkdown } from './mailMarkdown';
+import { BAR_STYLE, escapeHtml } from './mailSentHtml';
+
+export { escapeHtml };
 
 /**
  * REPLY, REPLY-ALL AND FORWARD, PREFILLED (docs/wiki/mail-client-transport.md#as-built---lot-2).
@@ -60,16 +66,6 @@ export function composeDirty(draft: OutgoingMessage, initial: OutgoingMessage): 
 /** `Name <address>`, or the address alone. */
 export function formatAddress(address: MailAddress): string {
   return address.name ? `${address.name} <${address.address}>` : address.address;
-}
-
-/** Text made safe to place in HTML. */
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 /** Plain text as HTML: escaped, line breaks kept. */
@@ -342,4 +338,49 @@ export function quoteForDisplay(
       .map((l) => l.replace(/^> ?/, ''))
       .join('\n'),
   };
+}
+
+/**
+ * The text and HTML halves of what the composer sends: the reader's `body`, then the quoted
+ * original (`quote`, as `replyMessage` and `forwardMessage` built it) when there is one.
+ *
+ * The body is MARKDOWN (the app's dialect, `mailMarkdown.ts`). The text half is the source exactly as
+ * typed, as Gmail's plain alternative is; the HTML half is its rendering, with the quote below it:
+ * a reply's in Gmail's block (`div.gmail_quote`, a `blockquote.gmail_quote` with the left bar, so
+ * Gmail, Apple Mail and Outlook all draw the bar), a forward's under its header with no bar. The quote is rebuilt
+ * from its own text, escaped, never parsed as markdown. The chosen typeface (`font`) is one
+ * `font-family` on the OUTER wrapper only, so the quote and every element inherit it.
+ *
+ * A mail with no formatting and no typeface is plain text, `html: null`, exactly as before: the
+ * HTML half exists only when the reader asked for something it can say. Pure.
+ */
+export function composeSent(
+  body: string,
+  quote: string,
+  kind: 'reply' | 'forward' | undefined,
+  font: OutgoingMessage['font']
+): Pick<OutgoingMessage, 'text' | 'html'> {
+  const text = joinQuote(body, quote);
+  const typed = body.replace(/\s+$/, '');
+  const stack = mailFontStack(font);
+  const formatted = hasMailFormatting(typed);
+  if (!formatted && !stack) return { text, html: null };
+  Log.d(
+    'MAIL-COMPOSE',
+    `building the html half (quote ${quote ? (kind ?? 'reply') : 'none'}, markdown ${formatted}, font ${font ?? 'default'})`
+  );
+  const typedHtml = !typed
+    ? '<div><br></div>'
+    : `<div dir="auto">${formatted ? renderMailMarkdown(typed) : textToHtml(typed)}</div>`;
+  let quoteHtml = '';
+  if (quote) {
+    const view = quoteForDisplay(quote, kind);
+    const head = `<div dir="auto" class="gmail_attr">${view.head.split('\n').map(escapeHtml).join('<br>')}<br></div>`;
+    quoteHtml =
+      kind === 'forward'
+        ? `<div class="gmail_quote">${head}<br><div>${textToHtml(view.body)}</div></div>`
+        : `<div class="gmail_quote">${head}<blockquote class="gmail_quote" style="${BAR_STYLE}">${textToHtml(view.body)}</blockquote></div>`;
+  }
+  const inner = `${typedHtml}${quoteHtml}`;
+  return { text, html: stack ? `<div style="font-family:${stack}">${inner}</div>` : inner };
 }
