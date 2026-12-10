@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -15,3 +17,9 @@ sibling-site opener goes through the system browser on the native shells.
 
 **The reading that deletes this entry**: on the iPhone, "View the form" in the manager AND "Voir le formulaire" in the form editor open the fill page and Back returns
 to where the reader was; then the form-answer draft reading that was blocked by it.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On the iPhone 12 (dev build), as a test account holding a form, open the form manager and tap "View the form". PASS: the fill page opens in place in the app.
+2. Press Back. PASS: the reader returns to where they were (the manager).
+3. Repeat with "Voir le formulaire" in the form editor, then take the form-answer draft reading that this blocked (type an answer, reload, the draft is restored).

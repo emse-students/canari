@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -61,3 +63,10 @@ _2026-11-19, sitting [S10](../device-verification.md#the-phone-readings-of-2026-
 
 
 _2026-12-03, `1.8.5-alpha.6` on the iPhone 12 ([sitting](../device-verification.md#the-iphone-readings-of-2026-12-03-185-alpha3-after-a-night-then-testflight-185-alpha6-the-overnight-send-the-video-metadata-the-admin-dot-a-push)): the account holds the global role (Administration, "8 pending", agenda 2 and reports 6) and the dashboard tab drew no dot once the queues had been seen, with the counts kept on the rows. The relight on a new report while the app is open was not taken._
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. Seat a bench phone (Mi 9T) on a dev account granted the global admin role for the sitting (revoked after, reversible, dev only); the iPhone 12 likewise on the account that already holds it. Re-read steps 1 and 2 above with a web seat filing the correction.
+2. Step 4 and 5: grant a test account MODERATE in one dev BDE only (no global role) on the Mi 9T; a second account reports a post in that BDE's space. PASS: the moderation badge rises with no reload, a report outside its spaces moves nothing, no push, no corrections badge.
+3. Relight on the iPhone 12 (app open on the dashboard): a web seat files a report; PASS: the dot relights within a few seconds and the counts stay on the rows.
+4. Revoke the grants, write the sitting into device-verification, delete the entry.

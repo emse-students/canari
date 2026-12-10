@@ -102,12 +102,24 @@ describe('ProfileView', () => {
     expect(t.querySelectorAll('[data-edit-field]').length).toBe(0);
   });
 
-  it("lists the profile's own person's posts, the reader's included", async () => {
+  it("previews (three, asking four to know there is more) the profile's own person's posts, the reader's included", async () => {
     const t = await render(OWN_PROFILE_EDIT_HREFS);
-    expect(reads.page).toHaveBeenCalledWith({ kind: 'person', id: 'me' }, null);
+    expect(reads.page).toHaveBeenCalledWith({ kind: 'person', id: 'me' }, null, 4);
     expect(
       [...t.querySelectorAll('[data-stub="mount-counter"]')].map((e) => e.textContent)
     ).toEqual(['p1', 'p2']);
+  });
+
+  it('hands the section its preview limit and the link to the full list (real section, no mock)', async () => {
+    reads.page.mockResolvedValue({
+      posts: [1, 2, 3, 4].map((n) => ({ id: `p${n}` })),
+      nextCursor: 'c',
+    });
+    const t = await render(undefined);
+    expect(reads.page).toHaveBeenCalledWith({ kind: 'person', id: 'me' }, null, 4);
+    expect(t.querySelectorAll('[data-stub="mount-counter"]')).toHaveLength(3);
+    const link = t.querySelector('[data-profile-posts-all]') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('/profile/me/posts');
   });
 });
 

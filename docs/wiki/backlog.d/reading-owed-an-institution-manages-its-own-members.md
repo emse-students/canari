@@ -2,6 +2,8 @@
 
 target: 1.10.1
 
+_2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -27,3 +29,10 @@ sentence. On production, read-only and in aggregate, count the institution rows 
 `POST_AS_ASSO` (1) and `MODERATE` (128) on the day the stable ships and a week later: a rise in the
 first is the institutions' managers using the right; any row in the second must be one the platform
 admin seated. Nothing owed to the owner.
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+
+1. On dev (web), the platform-admin seat gives one test-institution member `Gerer les membres`; as that member add a colleague as `Publie en son nom`, change rights, remove them. PASS: no box for `Moderer`, no Danger (archive) section.
+2. The admin gives the colleague `Moderer`: PASS the manager's roster draws no remove button for that colleague.
+3. The manager tries to leave as last manager: PASS refused with the "hand the right on first" sentence.
+4. Production, read-only aggregate: count institution rows holding `POST_AS_ASSO` (1 at writing) and `MODERATE` (128); re-read a week after the stable. PASS: any MODERATE row is one the platform admin seated.
