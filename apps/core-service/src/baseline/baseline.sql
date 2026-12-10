@@ -1,5 +1,6 @@
 -- canari:baseline core-service
 -- canari:cut v1.9.2
+-- canari:cut-commit 995757af6ed3f9156b309603af6c7fb390d3588a
 -- canari:replaces apps/core-service/src/migrations/001_user_notes.sql
 -- canari:replaces apps/core-service/src/migrations/002_user_notes_encrypted.sql
 -- canari:replaces apps/core-service/src/migrations/003_auth_sessions.sql

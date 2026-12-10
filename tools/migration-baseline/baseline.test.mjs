@@ -16,7 +16,7 @@ import { check } from './cli.mjs';
 import { deadCandidates, statementKinds } from './churn.mjs';
 import {
   EMPTY_DATABASE_NOOPS, REPO, SERVICES, buildCutReference, buildHeadReference, canonArrayCasts, cleanBuilds, compileService,
-  cutOf, filesAtTag, generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump,
+  cutOf, filesAtTag, tagCommit, verifyCutCommit, generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump,
   readBaselines, replacedFiles, seedBlocks, splitStatements
 } from './lib.mjs';
 
@@ -93,6 +93,7 @@ describe('the committed baselines are well formed', () => {
     for (const [service, sql] of Object.entries(baselines)) {
       expect(sql.split(NL, 1)[0]).toBe(`-- canari:baseline ${service}`);
       expect(sql).toMatch(/^-- canari:cut v\d+\.\d+\.\d+$/m);
+      expect(sql).toMatch(/^-- canari:cut-commit [0-9a-f]{40}$/m);
       expect(sql).toContain('GENERATED');
       expect(sql.includes('\r')).toBe(false);
     }
@@ -188,7 +189,7 @@ describe('the baselines are frozen at their cut', () => {
     ORM_SERVICES.forEach((s) => compileService(s, { rebuild: true, tag: cut }));
     const reference = await buildCutReference({ tag: cut });
     try {
-      const regenerated = await generateBaselines({ reference, replaces, cut });
+      const regenerated = await generateBaselines({ reference, replaces, cut, cutCommit: tagCommit(cut) });
       for (const service of SERVICES) expect(regenerated[service]).toBe(baselines[service]);
       // MUTATION: one flipped byte in a committed baseline is a difference
       const tampered = baselines['core-service'].replace('CREATE TABLE', 'CREATE  TABLE');
@@ -198,6 +199,20 @@ describe('the baselines are frozen at their cut', () => {
       cleanBuilds();
     }
   }, 15 * MINUTES);
+
+  test('the cut tag still points at the commit the baselines were built from', () => {
+    // This repo moves a stable tag onto the shipped alpha's commit: the name alone pins nothing.
+    expect(verifyCutCommit(baselines)).toBe(tagCommit(cutOf(baselines)));
+  });
+
+  test('a moved tag is refused by name (mutation: the recorded commit is not the tag has)', () => {
+    const moved = Object.fromEntries(
+      Object.entries(baselines).map(([k, sql]) => [k, sql.replace(/^-- canari:cut-commit [0-9a-f]{40}$/m, '-- canari:cut-commit ' + '0'.repeat(40))])
+    );
+    expect(() => verifyCutCommit(moved)).toThrow(/the tag moved/);
+    const bare = Object.fromEntries(Object.entries(baselines).map(([k, sql]) => [k, sql.replace(/^-- canari:cut-commit .*$/m, '')]));
+    expect(() => verifyCutCommit(bare)).toThrow(/record no single canari:cut-commit/);
+  });
 
   test('the cut entities are not HEAD entities: the social baseline holds no column a post-cut migration adds', () => {
     // 204 and 206 add these after the cut; a baseline built from HEAD's entities would already hold them.

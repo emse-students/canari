@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  REPO, SERVICES, baselinePath, buildCutReference, buildFromBaseline, buildHeadReference, cleanBuilds, compileService, cutOf,
+  REPO, SERVICES, baselinePath, buildCutReference, buildFromBaseline, buildHeadReference, cleanBuilds, compileService, cutOf, tagCommit, verifyCutCommit,
   dumpSchema, filesAtTag, generateBaselines, newerFiles, normaliseDump, readBaselines, ORM_SERVICES
 } from './lib.mjs';
 
@@ -24,13 +24,15 @@ const log = (m) => console.error(`[migration-baseline] ${m}`);
 export async function generate({ cutTag } = {}) {
   const existing = readBaselines();
   const cut = cutTag ?? cutOf(existing);
+  if (!cutTag) verifyCutCommit(existing); // regenerating the SAME cut: the tag must still be where it was
+  const cutCommit = tagCommit(cut);
   const replaces = filesAtTag(cut);
   if (replaces.length === 0) throw new Error(`the cut ${cut} holds no migration file`);
   log(`cut ${cut}: ${replaces.length} migration files`);
   ORM_SERVICES.forEach((s) => compileService(s, { rebuild: true, tag: cut }));
   const reference = await buildCutReference({ tag: cut, log });
   try {
-    const out = await generateBaselines({ reference, replaces, cut });
+    const out = await generateBaselines({ reference, replaces, cut, cutCommit });
     for (const service of SERVICES) {
       const p = join(REPO, baselinePath(service));
       mkdirSync(dirname(p), { recursive: true });
@@ -49,6 +51,7 @@ export async function generate({ cutTag } = {}) {
  */
 export async function check({ baselines = readBaselines(), newer, reference } = {}) {
   const own = !reference;
+  verifyCutCommit(baselines);
   if (own) ORM_SERVICES.forEach((s) => compileService(s, { rebuild: true }));
   const ref = reference ?? (await buildHeadReference({ baselines, log }));
   const fresh = await buildFromBaseline({ baselines, newer: newer ?? newerFiles(baselines), log });

@@ -132,6 +132,16 @@ bun churn.mjs                   # the report below, as JSON
 
 A new migration is NEVER folded into a baseline by hand: it is a new file, and a later cut regenerates.
 
+The cut is frozen by name AND by commit: every baseline carries `-- canari:cut-commit <sha>` (the commit
+`v1.9.2` pointed at), and `generate`, `check` and the frozen test refuse when the tag now points elsewhere
+(this repo moves a stable tag onto the shipped alpha commit, so a name alone can drift). Moving it back
+fixes that; re-cutting on purpose is `generate --cut-tag <tag>`.
+
+When HEAD's toolchain (`tsc`, `typeorm`) can no longer compile the cut's entities, the frozen byte-equality
+test fails loudly, and that is the signal, not a flake: either regenerate once with the old toolchain
+pinned, or re-cut on purpose at a newer stable tag (`generate --cut-tag <tag>`) and review the whole diff
+of every baseline. Never edit a `baseline.sql` by hand to make the test pass.
+
 ## What the baseline collapses (`bun churn.mjs`, 307 files)
 
 Each file was replayed on the entity-built base and the catalog (tables, columns, indexes, constraints,

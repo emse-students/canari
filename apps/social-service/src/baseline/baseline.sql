@@ -1,5 +1,6 @@
 -- canari:baseline social-service
 -- canari:cut v1.9.2
+-- canari:cut-commit 995757af6ed3f9156b309603af6c7fb390d3588a
 -- canari:replaces apps/social-service/src/migrations/001_permissions_bitmask.sql
 -- canari:replaces apps/social-service/src/migrations/002_form_closed_at.sql
 -- canari:replaces apps/social-service/src/migrations/003_channels_missing_columns.sql

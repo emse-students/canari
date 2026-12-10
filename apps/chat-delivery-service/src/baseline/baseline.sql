@@ -1,5 +1,6 @@
 -- canari:baseline chat-delivery-service
 -- canari:cut v1.9.2
+-- canari:cut-commit 995757af6ed3f9156b309603af6c7fb390d3588a
 -- canari:replaces apps/chat-delivery-service/src/migrations/001_device_group_status_enum.sql
 -- canari:replaces apps/chat-delivery-service/src/migrations/002_drop_group_member_left_at.sql
 -- canari:replaces apps/chat-delivery-service/src/migrations/003_group_invites.sql

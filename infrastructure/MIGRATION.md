@@ -466,7 +466,10 @@ On a **fresh** host the schema comes from the baselines (`apps/*/src/baseline/ba
 database applies them, then the newer migrations. The old files alone are a patch set on a schema TypeORM
 created long ago (migration 001 opens with `ALTER TABLE users`) and cannot build one. An EMPTY production
 database is refused (`BASELINE_FRESH_IN_PRODUCTION`) unless `CANARI_ALLOW_FRESH_BASELINE=1`; a restore
-(step 6) brings its own ledger and the baselines are then only recorded.
+(step 6) brings its own ledger and the baselines are then only recorded. **The host-bootstrap order is the
+restore FIRST**, then the first deploy. `CANARI_ALLOW_FRESH_BASELINE=1` is never set before a restore: a
+restore over a baseline-built database collides (tables exist, and the seeded `spaces` and
+`mail_check_round` rows would be inserted twice). Set it only for a deliberately new, empty estate.
 
 ## 6. Data restore
 

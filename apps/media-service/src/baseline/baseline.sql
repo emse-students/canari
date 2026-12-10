@@ -1,5 +1,6 @@
 -- canari:baseline media-service
 -- canari:cut v1.9.2
+-- canari:cut-commit 995757af6ed3f9156b309603af6c7fb390d3588a
 -- canari:replaces apps/media-service/src/migrations/001_media_index.sql
 -- canari:replaces apps/media-service/src/migrations/002_media_upload_ledger.sql
 -- canari:replaces apps/media-service/src/migrations/003_media_upload_sessions.sql
