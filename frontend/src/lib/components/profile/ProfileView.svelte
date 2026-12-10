@@ -192,6 +192,6 @@
   <ProfilePostsSection
     publisher={{ kind: 'person', id: profile.id }}
     previewLimit={PROFILE_POSTS_PREVIEW}
-    allHref={resolve(`/profile/${encodeURIComponent(profile.id)}/posts`)}
+    allHref={resolve('/profile/[id]/posts', { id: encodeURIComponent(profile.id) })}
   />
 {/if}

@@ -1156,6 +1156,7 @@ three (`PROFILE_POSTS_PREVIEW`; the read asks for four, which is how "there is m
 and a "Voir toutes les publications" button to `/profile/<id>/posts` (own profile included), which draws the
 same section with `infinite`: an IntersectionObserver sentinel asks the next page by its cursor, ten at a time,
 re-armed after every step. An association's page keeps ten at a time behind "Voir plus".
+Decision: [a profile previews its publications](../../decisions/2026-12-09/a-profile-previews-its-publications.md).
 
 **The server is `GET /api/posts/published-by?associationId=|authorId=&cursor=&limit=`**
 (`PostsService.listPublishedBy`, behind `NginxAuthGuard` and the feed's own `FeedAudienceGuard`;
