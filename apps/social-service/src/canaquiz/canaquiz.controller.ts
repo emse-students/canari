@@ -56,8 +56,13 @@ export class CanaquizController {
 
   /** Replaces a quiz's metadata and questions (the revision it was opened on must be current). */
   @Put('quizzes/:id')
-  update(@Headers('x-user-id') userId: string, @Param('id') id: string, @Body() dto: SaveQuizDto) {
-    return this.service.update(id, userId, dto);
+  update(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') globalAdmin: string | undefined,
+    @Param('id') id: string,
+    @Body() dto: SaveQuizDto
+  ) {
+    return this.service.update(id, userId, dto, globalAdmin === 'true');
   }
 
   /** Retires a quiz. */

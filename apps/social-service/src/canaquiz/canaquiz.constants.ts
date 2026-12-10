@@ -23,7 +23,7 @@ export const CANAQUIZ_DEFAULT_TIME_LIMIT_SEC = 20;
 /** What a scored question may be worth, chosen by its creator. */
 export const CANAQUIZ_POINTS_STEPS: readonly number[] = [0, 1000, 2000];
 
-/** The kinds slice 1 holds. Widening this list widens the `CHK_canaquiz_questions_kind` CHECK too. */
+/** The kinds slice 1 holds. The column is a plain varchar: this list and the server validator are the only gate. */
 export const CANAQUIZ_SCORED_KINDS = ['multiple_choice', 'true_false', 'typed_answer'] as const;
 export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'slide'] as const;
 export const CANAQUIZ_KINDS = [...CANAQUIZ_SCORED_KINDS, ...CANAQUIZ_UNSCORED_KINDS] as const;

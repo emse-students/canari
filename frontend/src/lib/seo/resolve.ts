@@ -242,6 +242,11 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
     return appPageSeo(path, m.minesweeper_profile_open());
   }
 
+  // One quiz's editor: named for what it is, never for the quiz id it carries.
+  if (/^\/canaquiz\/[^/]+\/edit$/.test(path)) {
+    return appPageSeo(path, m.canaquiz_editor_edit_title());
+  }
+
   // One lesson of the tutorial: named for the tutorial, never for the lesson id it carries.
   if (path.startsWith('/games/tutorial/')) {
     return appPageSeo(path, m.minesweeper_tutorial_title());

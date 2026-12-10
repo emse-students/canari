@@ -19,7 +19,8 @@ The forms authority, reused with no new permission flag (`managesForm` and `rewr
 - an association quiz is created and rewritten by members holding MANAGE_FORMS;
 - a platform admin or a parent BDE never rewrites a quiz they do not hold (`withoutGoverningBde`);
 - the list is my personal quizzes plus those of the associations where I hold MANAGE_FORMS;
-- a stranger reading a quiz gets 404, not 403.
+- a stranger reading or rewriting a quiz gets 404, not 403 (no probing of ids); only one who manages it without the right to rewrite (a platform admin, a parent BDE) gets the typed 403 `CANAQUIZ_REWRITE_OWNER_ONLY`;
+- a global admin may delete any personal quiz (and any association quiz), as for forms.
 
 Refusals are typed (`{code, reason, index?, message}`); clients word them through Paraglide and the server never branches on a message. An edit carries the `revision` it was opened on: the guard is written in the UPDATE (`WHERE id AND revision AND deletedAt IS NULL`), and zero rows is a 409 `CANAQUIZ_REVISION_CONFLICT`. A delete is a soft delete (`deletedAt`).
 

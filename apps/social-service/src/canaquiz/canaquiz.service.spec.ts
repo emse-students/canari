@@ -96,9 +96,17 @@ describe('CanaquizService authority (the forms authority, reused)', () => {
 
   it('lets only the personal owner rewrite, and never a regulator', async () => {
     const { service } = build();
+    // A stranger probing an id learns nothing: 404, never the typed 403.
+    await expect(
+      service.update('q1', 'stranger', { title: 'T', questions: [], revision: 1 })
+    ).rejects.toBeInstanceOf(NotFoundException);
+    // A platform admin manages the quiz (may delete it) but never rewrites it: the typed 403.
     expect(
-      (await codeOf(service.update('q1', 'stranger', { title: 'T', questions: [], revision: 1 })))
-        ?.code
+      (
+        await codeOf(
+          service.update('q1', 'admin', { title: 'T', questions: [], revision: 1 }, true)
+        )
+      )?.code
     ).toBe(CANAQUIZ_REWRITE_OWNER_ONLY);
     await expect(
       service.update('q1', 'owner', { title: 'T', questions: [], revision: 1 })
@@ -150,6 +158,15 @@ describe('CanaquizService authority (the forms authority, reused)', () => {
     const { service, mayAct } = build({
       quiz: { id: 'q1', ownerId: 'owner', associationId: ASSO, revision: 1 },
       mayAct: false,
+    });
+    // A member without the flag manages nothing: 404, not 403.
+    await expect(
+      service.update('q1', 'owner', { title: 'T', questions: [], revision: 1 })
+    ).rejects.toBeInstanceOf(NotFoundException);
+    // A parent BDE holds the flag over the governing chain, but not as the organiser's own member.
+    mayAct.mockImplementation(async (...a: unknown[]) => {
+      const opts = a[3] as { withoutGoverningBde?: boolean } | undefined;
+      return !opts?.withoutGoverningBde;
     });
     await expect(
       service.update('q1', 'owner', { title: 'T', questions: [], revision: 1 })

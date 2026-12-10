@@ -140,10 +140,15 @@ export class CanaquizService {
   }
 
   /** Replaces a quiz's metadata and questions, when the caller rewrites it and the revision is current. */
-  async update(quizId: string, userId: string, dto: SaveQuizDto): Promise<QuizView> {
+  async update(
+    quizId: string,
+    userId: string,
+    dto: SaveQuizDto,
+    isGlobalAdmin = false
+  ): Promise<QuizView> {
     this.logger.debug(`[CANAQUIZ] update ${quizId.slice(0, 8)} by user=${userId.slice(0, 8)}`);
     const quiz = await this.findLive(quizId);
-    await this.assertRewriter(quiz, userId);
+    await this.assertRewriter(quiz, userId, isGlobalAdmin);
     if (typeof dto.revision !== 'number' || !Number.isInteger(dto.revision)) {
       this.logger.log(`[CANAQUIZ] update of ${quizId.slice(0, 8)} refused: no revision named`);
       throw questionRefusal('config_invalid');
@@ -243,11 +248,21 @@ export class CanaquizService {
     return quiz;
   }
 
-  /** Rewriting is the organiser's own members' or the personal owner's, never a regulator's. */
-  private async assertRewriter(quiz: Quiz, userId: string): Promise<void> {
+  /**
+   * Rewriting is the organiser's own members' or the personal owner's, never a regulator's. A caller
+   * who does not even manage the quiz gets 404 (no probing of ids); only one who manages it without
+   * the right to rewrite (a platform admin, a parent BDE) gets the typed 403.
+   */
+  private async assertRewriter(quiz: Quiz, userId: string, isGlobalAdmin: boolean): Promise<void> {
     if (await rewritesForm(quiz, { userId }, this.mayActFor)) return;
+    if (!(await managesForm(quiz, { userId, isGlobalAdmin }, this.mayActFor))) {
+      this.logger.log(
+        `[CANAQUIZ] rewrite of ${quiz.id.slice(0, 8)} refused: user=${userId.slice(0, 8)} does not manage it, answered 404`
+      );
+      throw new NotFoundException('Quiz not found');
+    }
     this.logger.log(
-      `[CANAQUIZ] rewrite of ${quiz.id.slice(0, 8)} refused: user=${userId.slice(0, 8)} is not its organiser's own member`
+      `[CANAQUIZ] rewrite of ${quiz.id.slice(0, 8)} refused: user=${userId.slice(0, 8)} regulates it but is not its organiser's own member`
     );
     throw new ForbiddenException({
       code: CANAQUIZ_REWRITE_OWNER_ONLY,
