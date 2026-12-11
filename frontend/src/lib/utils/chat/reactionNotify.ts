@@ -11,6 +11,7 @@
  */
 
 import { apiFetch } from '$lib/utils/apiFetch';
+import { deliveryUrl } from '$lib/utils/apiUrl';
 
 /**
  * Notifies the author of a message that the current user reacted to it.
@@ -47,7 +48,9 @@ export async function notifyReaction(params: {
   // apiFetch attaches the Bearer token (in memory, never in a cookie) and replays once on 401
   // after refresh. A raw fetch went out without Authorization -> nginx auth_request failed -> 401.
   try {
-    const resp = await apiFetch('/api/mls/notify-reaction', {
+    // The base is `deliveryUrl()`: a relative path resolved against the app's own asset server on
+    // Android and iOS and never reached the API (`apiFetch` now refuses a relative url).
+    const resp = await apiFetch(`${deliveryUrl()}/api/mls/notify-reaction`, {
       method: 'POST',
       body: JSON.stringify(params),
     });
