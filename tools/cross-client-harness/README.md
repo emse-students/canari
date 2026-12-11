@@ -70,6 +70,73 @@ forward left over from an earlier session stays listed and points at nothing, or
 socket - the phone then reads as "not debuggable" while it is in the foreground. `phone.mjs`
 derives it from the running pid every time and refuses to report success until CDP has answered.
 
+## Emulator seats (E1, E2)
+
+Two Android emulators on the bench PC take the readings that are about what the SCREEN shows, so a
+second and a third reader can work while the Mi 9T is busy (owner, 2026-12-11). They are `E1`
+(`emulator-5554`, devtools port `9340`, account `owner`) and `E2` (`emulator-5556`, port `9342`,
+account `peer`): the same pair as W1/W2, on dev only. Their serials are fixed by `-port` at boot, so
+`EMULATOR_SEATS` in `phone-platform.mjs` carries them in the open (no `SERIAL_OF` entry); the ports,
+origin and account keys sit in `names.mjs` beside A1's (`names.example.mjs` has the lines).
+Everything that takes `--device` takes `E1`, `E2` or the serial itself: `bun pin.mjs --device
+emulator-5554`, `bun login.mjs --device E1`, `bun shot.mjs --webview --device E2`.
+
+**The setup.** The Android Studio SDK (`emulator`, `platform-tools`, `cmdline-tools`), Windows
+Hypervisor Platform (`emulator -accel-check` prints `WHPX ... is installed and usable`), and one
+system image, `system-images;android-35;google_apis_playstore;x86_64` (API 35 with Play services; the
+app is targetSdk 36, minSdk 28). Two AVDs, `canari-ui-1` and `canari-ui-2`, Pixel class at 1080x2400,
+420 dpi, 3 GB. Machine paths stay out of this file: they are in the private notes.
+
+**Start** (with `ANDROID_SDK_ROOT` set; `-port` is what makes the serial, give both):
+
+```sh
+emulator -avd canari-ui-1 -port 5554 -no-snapshot-save -no-boot-anim -no-audio -gpu swiftshader_indirect -no-window &
+emulator -avd canari-ui-2 -port 5556 -no-snapshot-save -no-boot-anim -no-audio -gpu swiftshader_indirect -no-window &
+adb -s emulator-5554 wait-for-device   # then poll `getprop sys.boot_completed` until it prints 1
+adb -s emulator-5554 shell settings put system screen_off_timeout 2147483647
+adb -s emulator-5554 shell svc power stayon true
+adb -s emulator-5554 shell pm grant fr.emse.canari android.permission.POST_NOTIFICATIONS   # else a dialog covers the first screen
+```
+
+Drop `-no-window` to watch one. `-no-snapshot-save` means every start is a cold boot, while the app's
+data (login, device identity, PIN) lives on the AVD's disk and survives it: after a restart the app
+is back on its PIN gate, so run `pin.mjs --device E1` again. **Stop** with `adb -s emulator-5554 emu
+kill`. **Reset** by starting with `-wipe-data` once: it costs the device identity, like losing a
+Chrome profile, and `login.mjs` then mints a new one.
+
+**The APK must be the dev DEBUG build, like A1's** (`bun a1apk.mjs --build-only --ref <tag>`, then
+`adb -s emulator-5554 install -r <apk>`): a release APK has no WebView devtools socket, so
+`forwardDevtools` finds nothing and `ensure` reports `CDP never answered`. The debug build is a universal APK
+with an x86_64 library, so the image runs it natively.
+A release APK installed first must be uninstalled before (signature). `a1apk.mjs`'s own install step
+is A1's: for a seat use the `adb install` line.
+
+**Four seat-only traps, met on 2026-12-11.**
+
+- *Language.* The app picks its language from `localStorage`, then the WebView's `navigator.language`
+  (en-US on the image), then French, and the harness selectors are French. Once per AVD, through the
+  devtools forward: `localStorage.setItem('PARAGLIDE_LOCALE','fr'); location.reload()`. Android's
+  `set-app-locales` does not reach it.
+- *Chrome first run.* The IdP opens in a Chrome Custom Tab, and a fresh Chrome shows "Welcome to
+  Chrome" over it: tap "Use without an account" once per AVD (`adb shell input tap 540 2093`).
+- *The IdP tab socket.* The emulator's Chrome publishes `chrome_devtools_remote`, not
+  `webview_devtools_remote_<pid>`; `forwardIdpBrowser` falls back to it (and logs that it did).
+- *The first call after a cold launch* can fail with `mCurrentFocus=null`: run it again.
+
+**OPEN, not solved: sign-in does not complete on a seat.** `login.mjs --device E1` fills the dev form
+and submits, then ends `the exchange finished and was REFUSED`: the Chrome of the API 35 image hands
+the callback back as `fr.emse.canari:///callback?...` (empty host), so `appLinkRouter.ts` takes it
+for "unknown deep-link host" and the code is never exchanged. Until that is settled (a Chrome that
+keeps `scheme://host`, or the router reading the path form), a seat reads only what needs no session:
+the login screen, legal pages, the render and the devtools forward.
+
+
+**What they may read (UI-only, owner decision):** layout, navigation, copy, theming, forms and the
+page-level behaviour of anything the WebView draws, against dev. **What they may NOT stand for:** push
+and FCM, calls, camera and microphone, battery and doze, OEM behaviour (HyperOS, One UI), biometrics
+and the keystore-backed unlock, the keyboard and IME geometry of a real phone, and any performance
+number. A reading that touches one of these stays on the Mi 9T. Never sign in a real account.
+
 ## The target: the local estate or dev, and production is refused
 
 **An estate is `local` or `dev`, and there is no third value** (R1 of the 1.4.1 campaign,
