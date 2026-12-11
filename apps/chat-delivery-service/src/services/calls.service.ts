@@ -286,10 +286,15 @@ function callRingHoldsKey(roomId: string): string {
   return `call:room:${roomId}:holds`;
 }
 
-/** Opens the window if absent AND takes a hold on it, in one atomic step. */
+/**
+ * Opens the window if absent, takes a hold on it, and writes the group's live key AFTER the window
+ * (whoever finds the key finds the window), all in one atomic step: no failure can leave a hold
+ * without its key, or the reverse.
+ */
 const HOLD_RING_WINDOW_SCRIPT = `redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX')
 redis.call('incr', KEYS[2])
 redis.call('pexpire', KEYS[2], ARGV[2])
+redis.call('set', KEYS[3], ARGV[3], 'PX', ARGV[2])
 return 1`;
 
 /** Releases a hold; the last one deletes the window, and the live key only while it is still ours. */
@@ -877,11 +882,13 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       // (and leaves the window) or ran first (and this opens a fresh one). Never neither.
       await this.redis.eval(
         HOLD_RING_WINDOW_SCRIPT,
-        2,
+        3,
         callAnswerByKey(roomId),
         callRingHoldsKey(roomId),
+        callGroupLiveKey(groupId),
         deadline,
-        remainingMs
+        remainingMs,
+        roomId
       );
     } else {
       const opened = await this.redis.set(
@@ -895,7 +902,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`[ring] call=${roomId} rung again - the first window stands`);
       }
     }
-    if (binding.maxSeats !== undefined) {
+    if (!hold && binding.maxSeats !== undefined) {
       // A GROUP room is findable from its conversation while its window lasts: a member admitted
       // meanwhile is rung through it (`onMembersAdmitted`). Written AFTER the window, so whoever
       // finds the key finds the window too. Written for the group calls only.
