@@ -25,8 +25,8 @@
  *
  * Usage: bun .github/scripts/tests/backlog-plan.test.mjs [repo root]
  */
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { collect, owedAgainst, PAGE, READING_CEILING, READING_TITLE, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
@@ -79,6 +79,26 @@ try {
   } else ok('a `P2 - Reading owed - x` entry lands under Readings owed with its P2 kept');
 } finally {
   rmSync(scratch, { recursive: true, force: true });
+}
+
+console.log('\n--owed fails closed on a fragment it cannot read');
+// A reading whose `target:` line is malformed has target=null: it must not slip past the stable gate.
+const gate = mkdtempSync(join(tmpdir(), 'backlog-owed-'));
+try {
+  mkdirSync(join(gate, 'docs', 'wiki', 'backlog.d'), { recursive: true });
+  mkdirSync(join(gate, 'tools', 'backlog-plan'), { recursive: true });
+  copyFileSync(join(ROOT, 'tools', 'backlog-plan', 'plan.mjs'), join(gate, 'tools', 'backlog-plan', 'plan.mjs'));
+  writeFileSync(join(gate, 'docs', 'wiki', 'backlog.d', 'broken-reading.md'), '## Reading owed - broken\n\ntarget 1.10.1\n');
+  const run = () => spawnSync(process.execPath, [join(gate, 'tools', 'backlog-plan', 'plan.mjs'), '--owed', TIERS[0]], { encoding: 'utf8' });
+  const r = run();
+  if (r.status === 1 && r.stderr.includes('broken-reading.md')) ok('a reading with a malformed target line fails --owed, naming the fragment');
+  else no('a reading with a malformed target line did not fail --owed', [`status ${r.status}`, r.stderr, r.stdout]);
+  rmSync(join(gate, 'docs', 'wiki', 'backlog.d', 'broken-reading.md'));
+  const clean = run();
+  if (clean.status === 0) ok('an empty backlog passes --owed');
+  else no('an empty backlog failed --owed', [clean.stderr]);
+} finally {
+  rmSync(gate, { recursive: true, force: true });
 }
 
 console.log('\nevery reading carries its triage, the count has a ceiling, a stable is gated on its readings');

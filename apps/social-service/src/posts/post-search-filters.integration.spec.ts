@@ -80,7 +80,8 @@ maybe('the post search filters against PostgreSQL (authorId, associationId)', ()
   async function search(
     word: string,
     filters: PostSearchFilters,
-    reader = 'rd'
+    reader = 'rd',
+    expectStatement = true
   ): Promise<string[]> {
     const stop = new Error('stopped after the statement under test');
     let captured: { id: string }[] | null = null;
@@ -109,8 +110,14 @@ maybe('the post search filters against PostgreSQL (authorId, associationId)', ()
         if (e !== stop) throw e;
         return null;
       });
-    // No statement captured and no stop: the search answered `[]` before querying (no criteria).
+    // The shipped statement is recognised by its `WHERE TRUE` marker. If it is reworded the marker
+    // stops matching and nothing is captured: that must fail loudly, never read as an empty result.
+    // Only a search with no criteria (blank filter alone) legitimately runs no statement.
     if (captured === null) {
+      if (expectStatement)
+        throw new Error(
+          'the search statement was not captured: was it reworded (marker WHERE TRUE)?'
+        );
       if (answer?.length)
         throw new Error(`no statement ran, yet the search returned ${answer.length}`);
       return [];
@@ -285,6 +292,6 @@ maybe('the post search filters against PostgreSQL (authorId, associationId)', ()
   it('an unknown person or association, and a blank filter alone, find nothing', async () => {
     expect(await search('', { authorId: 'nobody' })).toEqual([]);
     expect(await search('', { associationId: '00000000-0000-4000-8000-0000000f00ff' })).toEqual([]);
-    expect(await search('', { authorId: '   ', associationId: ' ' })).toEqual([]);
+    expect(await search('', { authorId: '   ', associationId: ' ' }, 'rd', false)).toEqual([]);
   });
 });
