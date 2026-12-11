@@ -22,7 +22,6 @@ checkable half is recorded, the entry stays). No FAIL: no defect was found.
 | p3-reading-a-reload-hands-the-lead-to-its-new-page | NOT TAKEN | Takeable on one web seat. |
 | p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance | NOT TAKEN | Takeable with W1 and W2; its precondition (the two ghost "Canari Test Alpha" DM tiles on W2) is not clear and the rig refuses to delete them (not in the campaign ledger). |
 | p3-reading-unvouched-salon-everyone-plain | NOT TAKEN | Needs a member and a moderator in one community; the owner alone is not enough. |
-| p2-rows-before-ratchet-change-device-key | NOT TAKEABLE | Needs the Mi 9T on the same account. |
 | p2-the-group-panel-lists-22-roster-seats-that-hold-no-device | NOT TAKEABLE | Needs the Mi 9T and a dev write on a device row. |
 | p2-a-passing-computer-sign-in-ends-its-device | NOT TAKEN | One account plus a dev write on `expiresAt` (allowlist); not reached. |
 | reading-owed-a-passing-computer-sign-in-leaves-nothing | NOT TAKEN | Needs 2 accounts, one in the Mi's groups; not reached. |

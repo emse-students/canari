@@ -679,8 +679,7 @@ not read (no storage, a discarded log, a failed read). A non-zero `G` is also ON
 gap, keyed durably by the record's key (`canari_applog_gaps_said`), so an export never repeats it. A
 seam that loses lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
 
-Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Reading owed:
-[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
+Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Closed 2026-12-11 (a many-trips soak test, mutation-proved).
 
 ### The push service's lines in the in-app log (2026-11-04)
 

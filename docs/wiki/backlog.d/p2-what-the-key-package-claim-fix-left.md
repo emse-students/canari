@@ -16,7 +16,7 @@ shared in flight; #3799 made the pending sweep claim last (after the leaf check 
   carries the list peek** (read-only, `docker logs` of chat-delivery-service). Installed clients
   below it keep claiming on their roster reads until they update, so the rate falls as they do; a
   rate that stays high with the population upgraded names an adder, and the line names the device.
-- **Still refilled only at connection** - [backlog](p2-a-device-s-one-time-keypackage-pool-is-topped-up-only-when-it-connects.md).
+- **Refilled on the low signal** (closed 2026-12-11, `WebMlsService.keyPackageRound.test.ts`).
   A new device admitted to more than 50 groups in one sitting empties its pool by design, and the
   rest of its Welcomes share the static row's init key.
 - **The `[KP] one-time pool EMPTY` WARN fires once per serve**: 176 lines for one device on one
