@@ -154,6 +154,7 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/auth/callback': () => m.seo_auth_callback_title(),
   '/camera': () => m.reels_camera_title(),
   '/canaquiz': () => m.canaquiz_title(),
+  '/canaquiz/character': () => m.canaquiz_char_title(),
   '/canaquiz/new': () => m.canaquiz_editor_new_title(),
   '/login': () => m.seo_login_title(),
   '/directory': () => m.directory_heading(),

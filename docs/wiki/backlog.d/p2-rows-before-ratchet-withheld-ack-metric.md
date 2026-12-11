@@ -41,3 +41,5 @@ episodes (opened, then closed with the count) and for every poison row dropped (
 1. Dev: with the alpha serving dev, use the Mi 9T and the web seat for a while and read the dev chat-delivery-service log (read-only) for `[ROW_HEALTH]` lines.
 2. PASS: lines are present with a reporter and a platform, the withheld-ack episodes opened then closed with a count, and any dropped poison row named with its `errorName`.
 3. Production, read-only, once the stable carries it: count `[ROW_HEALTH]` episodes over a week by platform and error name (aggregates only). PASS: the rate is readable by a query.
+
+_2026-12-11: production read ([readings](../device-readings-1-10-1-prod.md)): the route is mapped, 0 `[ROW_HEALTH]` lines in ~22 h and none on dev yet; open until an episode exists to read._
