@@ -1,0 +1,18 @@
+{
+  "description": "The catalogue SIZES of a CanaQuiz character and the typed refusal of its route (docs/wiki/frontend/modules/canaquiz.md, \"Characters\"). A character is seven indices, one per slot, each in [0, size). core-service validates a stored spec against these sizes (apps/core-service/src/users/canaquiz-character.ts) and the picker validates the same way before it sends one (frontend/src/lib/canaquiz/character.ts); each side's spec asserts its constants equal this file, and canaquiz-character.cases.json holds the specs both validators must judge the same way. Growing a list is a new entry of the drawing AND a bigger size here AND a name in both message files; shrinking one would strand stored characters, so a removed option is kept as a drawn alias instead.",
+  "sizes": {
+    "skin": 8,
+    "hair": 7,
+    "hairColor": 8,
+    "hat": 13,
+    "outfit": 10,
+    "outfitColor": 6,
+    "accessory": 9
+  },
+  "fields": ["skin", "hair", "hairColor", "hat", "outfit", "outfitColor", "accessory"],
+  "moods": ["happy", "joy", "think", "worried"],
+  "codes": {
+    "invalid": "CANAQUIZ_CHARACTER_INVALID"
+  },
+  "reasons": ["not_an_object", "unknown_field", "missing_field", "not_integer", "out_of_range"]
+}
