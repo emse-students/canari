@@ -44,3 +44,32 @@ describe('processAppLinks waits for the router before it navigates', () => {
     expect(goto).toHaveBeenCalledWith('/notifications');
   });
 });
+
+/**
+ * ANDROID 15'S STOCK CHROME HANDS THE OIDC CALLBACK OVER AS `scheme:///callback?...` (empty host, the
+ * name in the path, measured on an emulator): both spellings must reach the one callback branch,
+ * which still hands code AND state to the exchange, and an unknown name still goes where an unknown
+ * host goes.
+ */
+describe('processAppLinks reads an empty-host link like the host form', () => {
+  beforeEach(() => {
+    goto.mockClear();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it.each([`${MOBILE_APP_PROTOCOL}//callback`, `${MOBILE_APP_PROTOCOL}///callback`])(
+    'the callback %s reaches /auth/callback with code and state',
+    async (base) => {
+      processAppLinks([`${base}?code=abc&state=xyz`], Promise.resolve());
+      await vi.waitFor(() => expect(goto).toHaveBeenCalledTimes(1));
+      expect(goto).toHaveBeenCalledWith('/auth/callback?code=abc&state=xyz');
+    }
+  );
+
+  it('an empty host with an unknown name opens the notifications, as an unknown host does', async () => {
+    processAppLinks([`${MOBILE_APP_PROTOCOL}///nowhere-we-know`], Promise.resolve());
+    await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/notifications'));
+  });
+});
