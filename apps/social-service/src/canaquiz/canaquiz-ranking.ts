@@ -1,0 +1,101 @@
+import { CANAQUIZ_TOP_SIZE } from './canaquiz-game.constants';
+
+/** What the ranking reads of a player. */
+export interface RankablePlayer {
+  id: string;
+  name: string;
+  points: number;
+  streak: number;
+  joinedAt: Date;
+}
+
+/** Someone a gap is measured to: the player ahead, or the one the leader leads. */
+export interface GapTo {
+  playerId: string;
+  name: string;
+  /** Always >= 0: the points that separate the two. */
+  points: number;
+}
+
+/** One player's own line of the ranking: rank only (never a total, never "last"), points, streak, gap. */
+export interface PlayerStanding {
+  rank: number;
+  points: number;
+  streak: number;
+  /** The player just above, and the points to catch them; null for a leader. */
+  gapUp: GapTo | null;
+  /** For a leader only: the lead over the second; null otherwise or when alone. Never a gap DOWN. */
+  leadOver: GapTo | null;
+}
+
+export interface RankedPlayer {
+  rank: number;
+  playerId: string;
+  name: string;
+  points: number;
+  streak: number;
+}
+
+/** Most points first; equal points share a rank (1, 1, 3) and keep the order of joining. */
+export function rankPlayers(players: readonly RankablePlayer[]): RankedPlayer[] {
+  const sorted = [...players].sort(
+    (a, b) =>
+      b.points - a.points || a.joinedAt.getTime() - b.joinedAt.getTime() || a.id.localeCompare(b.id)
+  );
+  let rank = 0;
+  return sorted.map((p, i) => {
+    if (i === 0 || p.points !== sorted[i - 1].points) rank = i + 1;
+    return { rank, playerId: p.id, name: p.name, points: p.points, streak: p.streak };
+  });
+}
+
+/**
+ * The head of the ranking, for the screen: at most `size` entries (default the top 5), and when the
+ * game has `size` players or fewer, one entry fewer than the players, so the LAST player is never
+ * listed (charter: nobody is shown last). With 2 players only the leader shows.
+ */
+export function topOf(ranked: readonly RankedPlayer[], size = CANAQUIZ_TOP_SIZE): RankedPlayer[] {
+  const shown = ranked.length <= size ? Math.max(ranked.length - 1, 0) : size;
+  return ranked.slice(0, shown);
+}
+
+/**
+ * One player's standing. THE GAP IS ALWAYS TOWARD THE ONE AHEAD, or the lead over the second for the
+ * leader: the charter forbids designating anyone as last, so nothing is computed downward from a
+ * player and no total is exposed (the client decides what to draw from the rank alone).
+ */
+export function standingOf(
+  ranked: readonly RankedPlayer[],
+  playerId: string
+): PlayerStanding | null {
+  const index = ranked.findIndex((p) => p.playerId === playerId);
+  if (index < 0) return null;
+  const me = ranked[index];
+  const toGap = (p: RankedPlayer, points: number): GapTo => ({
+    playerId: p.playerId,
+    name: p.name,
+    points,
+  });
+  if (me.rank > 1) {
+    // The nearest player strictly ahead: the last of those above me whose points are higher.
+    const ahead = ranked
+      .slice(0, index)
+      .reverse()
+      .find((p) => p.points > me.points);
+    return {
+      rank: me.rank,
+      points: me.points,
+      streak: me.streak,
+      gapUp: ahead ? toGap(ahead, ahead.points - me.points) : null,
+      leadOver: null,
+    };
+  }
+  const other = ranked.find((p) => p.playerId !== playerId);
+  return {
+    rank: me.rank,
+    points: me.points,
+    streak: me.streak,
+    gapUp: null,
+    leadOver: other ? toGap(other, me.points - other.points) : null,
+  };
+}

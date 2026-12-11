@@ -1450,7 +1450,7 @@ destination column is what the app opens, the coverage column is what a test or 
 | Notification | Channel | Destination field | App opens | Pinned by | Verdict |
 |---|---|---|---|---|---|
 | DM / group message | FCM + APNs (NSE) | `groupId` | `/chat`, conversation selected through `notifNav` (survives PIN, login, cold start) | NOTIF-7/7b `pending`; `notificationRouting` tests | routes; **no scroll to the message** (opens at the unread marker, by design) |
-| Message reaction | FCM + APNs | `groupId` | same conversation | NOTIF-15 | routes |
+| Message reaction | FCM + APNs | `groupId` | same conversation | NOTIF-15 ([read 2026-12-11](../device-verification.md#reaction-notification-reading-2026-12-11)) | routes |
 | Salon (community) message | FCM + APNs (NSE writes `chat/channel_<id>`) | `channelId` | `/communities`, channel selected, community derived by the sidebar | **NOTIF-7c / 7d `pending`** | routes by code; phone layout never read |
 | Mention, reply, comment on my post/comment | FCM + APNs | `postId` | `/posts/<id>` with comments open | `push-target.spec`, `deepLinkRoutes.test` | routes; **no comment anchor** (a long thread is not scrolled to the comment) |
 | Reaction to a post | FCM + APNs | `postId` | `/posts/<id>` | same | routes |
@@ -2397,7 +2397,7 @@ halves agreeing field by field (`systemComponentsPatch.test.ts`); the Swift comp
   the content size, never during the user's own drag.
 - **The pill's title on two lines, its avatar without its disc, the dot clipped.** The configuration
   drew 17 pt and wrapped: the title now takes the web title's computed size (`[data-glass-title]`,
-  the patch's `titleSize`), bold, one line, truncated at the tail. `Avatar` puts the initials in a
+  the patch's `titleSize`), bold, one line, clipped and faded at its end (no ellipsis, 2026-12-11). `Avatar` puts the initials in a
   transparent `span` inside the disc, so the rasteriser now paints the first painted background up to
   the avatar node. And the bitmap is already round, so it is no longer sent `circular`: the plugin's
   second circular clip cut the presence dot, which sits past the inscribed circle.
@@ -4027,6 +4027,51 @@ by design** (server-authoritative send, not the MLS outbox) - acknowledging or a
 the shade is a feature, not a repair ([backlog](../backlog.md)). The web has no service worker, so no
 web push actions exist.
 
+### How a reaction notifies its author - the one account
+
+**This is the ONE statement of the current truth** (read on the Mi 9T on 2026-12-11, 1:1 and group, 3 runs
+per state: [the reading](../device-verification.md#reaction-notification-reading-2026-12-11)); every
+other page links here. A reaction reaches its author by TWO independent triggers, deduplicated by
+identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never an in-app line:
+
+| Author's app | 1:1 and group (same rule) | Which trigger |
+|---|---|---|
+| Background, process alive | notification, `canari_reactions_v3`, title = the reactor, body "a réagi X à votre message" | the push (`type=social`, `reaction=true`) |
+| Killed (swiped away, evicted, OS-killed; FCM revives the process) | the same notification | the push |
+| Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
+| Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
+| Foreground, THAT conversation open | **nothing, by design** | the bubble on screen carries the reaction; both triggers stand down |
+| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/p3-a-conversation-created-offline-and-the-reaction-notice-are-not-owed.md) (`notifyReaction` is fire-and-forget) |
+
+A reaction by the author on their own message notifies nobody (the server drops it, MUT-13). A removal
+notifies nobody (a second tap on the same emoji toggles it off). On the web and desktop there is no
+push: only the frame trigger exists there.
+
+**The server half.** The reacting client sends the MLS control frame (silent) AND, when the target's
+author is not itself, `POST /api/mls/notify-reaction` (`notifyReaction`,
+`frontend/src/lib/utils/chat/reactionNotify.ts`, from `addReaction` in `utils/chat/messaging.ts`; a salon
+goes through `notifyReactionAuthor` in `useChannelWorkspaces.svelte.ts`). `notifyReaction` in
+`apps/chat-delivery-service/src/controllers/messaging.controller.ts` checks that the caller is a member
+(`assertCallerReactsIn`), drops an actor-is-author call, refuses a private conversation whose notification
+level is not `all` (a reaction is never a mention; a salon's level is not applied), and calls
+`sendPushToUser` with `type=social`, `reaction=true`, `groupId`, `messageId`, `emoji`, `senderId` (the
+actor), `deepLink` and the French legacy body. The push is content-free as to the message: an id, an
+emoji and the actor, never its text ([content-free-push](../protocols/content-free-push.md)). With
+`push_mode=wake` a `type=wake` message precedes it. Category `reactions` (`push-category.ts`).
+
+**The client half.** Android: `CanariFirebaseMessagingService.onMessageReceived` posts on
+`canari_reactions_v3` (one notification id and one key `reaction:<groupId>` per conversation: 1015 and 1016 on the bench) unless
+`ForegroundGuard.actsInForeground` holds, which logs `[PUSH_SHOW] outcome=suppressed-foreground-guard`.
+iOS: the NSE and `willPresent`, collapse id `reactionCollapseId`. Every client: `notifyInboundReaction`
+(`useMessaging`) asks the pure decision in `utils/chat/reactionNotification.ts`, which draws it when
+the conversation is off screen and the frame is LIVE (the app's foreground state is not a term).
+
+**Measured on Android only.** The iPhone was last read on `1.7.0-alpha.10` ([2026-11-18](../device-verification.md#the-phone-readings-of-2026-11-18-170-alpha10-the-iphone-broadcasting-and-reactions-in-a-group-a-salon-and-a-locked-iphone)); the code path is the same server push plus `reactionCollapseId`.
+
+**Decided 2026-11-14 vs shipped.** The privacy order said "DM reactions travel as an MLS frame, never as
+a plaintext push side channel" ([decisions](../decisions/owner-decisions-of-2026-11-14.md)); what ships
+is the frame PLUS the content-free-of-text push above. Nothing in that push is the message text.
+
 **Reaction notifications are at parity across the two platforms, and this is the list - do not
 re-derive it.** Both take the MESSAGE path rather than the social one, both use the stable
 per-conversation id and thread so a reaction replaces itself instead of stacking, both suppress
@@ -4036,19 +4081,14 @@ reaction), and both compose the sentence in the app's own Français/English rath
 readers. The push carries an id, an emoji and who reacted - never the message text, since the
 recipient is its author and already holds it.
 
-**THE FOREGROUND SUPPRESSION IS COARSER THAN ITS REASON, AND THAT IS A DEFECT (measured 2026-11-17).**
-The guard says the bubble on screen already carries the reaction, which is true only while THAT
-conversation is open; `MainActivity.isInForeground` (and iOS `willPresent`) is true on the feed and in
-any other conversation too. A message has a second trigger for exactly that case - the WebSocket frame,
-decided by `canSeeArrival` ([nativeNotification.ts](../../../frontend/src/lib/utils/nativeNotification.ts)) -
-and a reaction has none: its MLS frame is silent and `notifyInbound` never sees it. So a reaction that
-lands while the app is open anywhere notifies nobody, and the web and desktop are never told at all.
-Production, 2026-11-17: a reaction push left `sendPushToUser` for an Android account three seconds
-after that phone's app socket opened, and the socket closed 20 s later - the push was suppressed and
-nothing else could draw it. The rest of this paragraph's list is unchanged: in the background the
-reaction is posted on `canari_reactions_v3` (IMPORTANCE_DEFAULT: a sound and a shade entry, no
-heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
-notifications. Fixed for `1.7.1` by the frame trigger below ([below](#the-frame-trigger-of-a-reaction-2026-11-17)).
+**The foreground guard once covered every screen (measured 2026-11-17, fixed for `1.7.1`).** The guard
+says the bubble on screen already carries the reaction, which is true only while THAT conversation is
+open, yet `MainActivity.isInForeground` (and iOS `willPresent`) is true on the feed and in any other
+conversation too, and a reaction had no second trigger: a reaction that landed while the app was open
+anywhere notified nobody. The frame trigger below is that second trigger; the guard is unchanged. In the
+background the reaction is posted on `canari_reactions_v3` (IMPORTANCE_DEFAULT: a sound and a shade
+entry, no heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
+notifications.
 
 #### The frame trigger of a reaction (2026-11-17)
 
