@@ -67,7 +67,8 @@ the listening prototype the user chose from, and live in ONE file,
   on purpose: the output suspends on the last oscillator's `ended`, which would cut a tail) at the
   prototype's 0.6 master gain. The vibrato oscillators are returned too, so none outlives the
   suspend. A mention shares the message rate limit (600 ms). **There is no in-app reaction tone**:
-  reactions to one's own message arrive by push only, so that sound exists as the Android channel.
+  a reaction to one's own message is drawn as a system notification by the push or by the frame trigger,
+  so that sound exists as the Android channel ([how a reaction notifies its author](mobile.md#how-a-reaction-notifies-its-author---the-one-account)).
 - **Android**: `bun tools/notification-sounds/render.mjs` renders message, mention and reaction
   offline (seeded room reverb, 44.1 kHz mono WAV, one common gain so the loudest peaks at -3 dBFS and
   relative levels hold) into `gen/android/app/src/main/res/raw/canari_gazouillis_*.wav`; `--check`
