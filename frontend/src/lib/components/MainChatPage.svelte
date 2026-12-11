@@ -1905,6 +1905,7 @@
           onClosePoll={isSelectedChannel ? handleClosePoll : undefined}
           onOpenMedia={() => convs.toggleSidePanel('media')}
           onSearchAll={searchConversation}
+          onMessageStored={(id, messageId) => convs.isMessageStored(id, messageId, convCtx())}
           onInviteMembers={(ids) => void convs.inviteMembersToCurrentGroup(ids, convCtx())}
           onBack={convs.goBackToMenu}
           onOpenConversations={convs.openConversationDrawer}

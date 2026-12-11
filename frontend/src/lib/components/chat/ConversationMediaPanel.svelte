@@ -188,7 +188,7 @@
                 variant="bare"
                 data-open-media
                 onclick={() => (lightboxIndex = content.media.indexOf(item))}
-                class="absolute top-1 right-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white"
+                class="absolute top-1 right-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white before:absolute before:-inset-2 before:content-['']"
                 aria-label={m.chat_open_media_label()}
               >
                 <Maximize2 size={14} />
