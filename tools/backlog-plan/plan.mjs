@@ -61,11 +61,13 @@ export const READING_TITLE = /^(?:P[123] - )?Reading owed - /;
 
 /**
  * The buckets a reading may sit in, after the triage of 2026-12-11 (docs/wiki/readings-campaign-1-10-1.md):
- * C web or dev, D the Mi 9T, E the iPhone 12, F the owner school mailbox, G a read-only production
- * measurement, H a build mislabelled as a reading. A (stale) and B (the owner own hand) are never
- * kept: the entry is deleted, so neither is allowed here.
+ * C web or dev, D the Mi 9T, E the iPhone 12, G a read-only production measurement, H a build
+ * mislabelled as a reading, I the Android emulator (UI-only readings, owner 2026-12-11), T closed by
+ * an automated test that provokes a rare event (owner 2026-12-11). A (stale), B (the owner own hand)
+ * and F (the school mailbox, closed as passed 2026-12-11) are never kept: the entry is deleted, so
+ * none is allowed here.
  */
-export const READING_BUCKETS = 'CDEFGH';
+export const READING_BUCKETS = 'CDEGHIT';
 
 /** When a reading can be taken: on the build already installed, or only on the next alpha. */
 export const READING_WHEN = ['now', 'next-alpha'];
@@ -75,7 +77,7 @@ export const READING_WHEN = ['now', 'next-alpha'];
  * request, in plain sight of the reviewer, instead of the count growing in silence (it went from 86
  * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken.
  */
-export const READING_CEILING = 100;
+export const READING_CEILING = 92;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [
@@ -107,7 +109,7 @@ export function readTriage(lines) {
 export function triageProblems(t) {
   const out = [];
   if (t.bucket.length !== 1 || !READING_BUCKETS.includes(t.bucket)) {
-    out.push(`a reading needs 'reading-bucket: <${READING_BUCKETS.split('').join('|')}>' (A and B are closed, not kept)`);
+    out.push(`a reading needs 'reading-bucket: <${READING_BUCKETS.split('').join('|')}>' (A, B and F are closed, not kept)`);
   }
   if (!READING_WHEN.includes(t.when)) out.push(`a reading needs 'reading-when: <${READING_WHEN.join('|')}>'`);
   if (t.procedure.length < 40) out.push("a reading needs a 'reading-procedure:' line saying what to do and what PASS looks like");
