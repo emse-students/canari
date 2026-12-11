@@ -3,7 +3,8 @@
 **Backlog entry (the product, the owner's decisions)**: [canaquiz](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md), [decisions of 2026-11-19](../../decisions/owner-decisions-of-2026-11-19.md).
 **Server**: `apps/social-service/src/canaquiz/` (module, controller, service, entities, `canaquiz-question.ts`), migration `208_canaquiz.sql`.
 **Frontend**: `src/lib/canaquiz/` (limits, validator, draft, api, reasons), `src/lib/components/canaquiz/QuizEditor.svelte`, `src/routes/canaquiz/`.
-**Contracts read by both sides**: `libs/contracts/canaquiz-limits.json`, `libs/contracts/canaquiz-question.cases.json`.
+**Characters** (account-bound avatar, 2026-12-11): core-service `apps/core-service/src/users/canaquiz-character*.ts`, migration `048_canaquiz_characters.sql`; frontend `src/lib/canaquiz/character*.ts`, `CanaCharacter.svelte`, `CanaCharacterPicker.svelte`, `src/routes/canaquiz/character/`.
+**Contracts read by both sides**: `libs/contracts/canaquiz-limits.json`, `libs/contracts/canaquiz-question.cases.json`, `libs/contracts/canaquiz-character.json`, `libs/contracts/canaquiz-character.cases.json`.
 
 CanaQuiz is a live quiz of our own design: a host runs it, players answer from their phones. It follows the charter ([principes](../../../principes.md)): no team, no re-engagement push (principle 3), nobody shown last.
 
@@ -39,6 +40,18 @@ The server holds the question and its timer. Its clock times every answer, from 
 - MANAGE_FORMS is reused, no new permission flag.
 - The switch is a deploy env var, not a core `platform_config` switch: the routes do not exist while it is off.
 - The shared contract JSON, not two hand-copied lists.
+
+## Characters
+
+Owner, 2026-12-10: a player picks a character, drawn in the style of Le Pic (flat polygons, a lit half and a shaded half, whimsical), and it is **bound to the account**, so it is the same on every device and survives a reinstall. Charter: principle 1 (it is the member's own choice, kept for them, never read for anything else), principle 3 (nothing is sold or pushed by it), principle 7 (simplicity: seven small integers).
+
+- **What is stored.** The spec is seven catalogue indices: `skin`, `hair`, `hairColor`, `hat`, `outfit`, `outfitColor`, `accessory`. Never a picture, never a colour value. Sizes (8, 7, 8, 13, 10, 6, 9) live in `libs/contracts/canaquiz-character.json`; an index is an identity, so an option is only ever APPENDED (grow the size, add the art and both message files, never reorder).
+- **Where.** core-service, which owns the account and the profile boundary: table `canaquiz_characters` (`"userId"` primary key, `"spec"` JSONB constrained to an object, `"updatedAt"`), migration 048, additive, no foreign key, deleted by `CORE_ERASURE_STATEMENTS` with the account. Modelled on `avatar_choices`.
+- **Routes** (nginx guard): `GET /users/me/canaquiz-character` (the caller's own, `{ character: null }` when none chosen), `PUT /users/me/canaquiz-character` (replace), `GET /users/canaquiz-characters?ids=` (batch, at most 100 ids, malformed ids dropped). A character is readable by whoever `UsersService.profilesOpenTo` lets read the owner's display name: the same boundary, nothing wider. There is no write-by-id route.
+- **One validator, two implementations.** `validateCharacter` exists in core-service and in `src/lib/canaquiz/character.ts`; each reads the sizes from the contract (asserted equal in both specs) and runs `canaquiz-character.cases.json`. A refusal is typed: HTTP 400 `{code: "CANAQUIZ_CHARACTER_INVALID", reason, field, message}`, the reason one of `not_an_object`, `unknown_field`, `missing_field`, `not_integer`, `out_of_range`. A stored spec that no longer validates (a catalogue that shrank) reads as none, with a warning. The PUT body is typed `unknown` and checked by hand (the refusal is typed, and `unknown_field` is reachable, which the global whitelist would hide), hence its line in `request-body-leaves.baseline.json` `untyped`: seven integers, bounded by the validator.
+- **Art.** `characterArt.ts` ports the validated mock-up (rounded skull, hats raised by 9 units). Every colour is a fixed `--color-cq-*` token in `app.css` next to `--color-pic-*`, no hex in the component; skins, hair and outfit colours are the same in both themes. Only outfit 3 takes the outfit colour, as in the mock-up. The propeller hat spins through `.cq-prop`, switched off under `prefers-reduced-motion`. `CanaCharacter` is aria-hidden by default and takes a Paraglide label when it stands alone. The four moods (happy, joy, think, worried) are for the game screens; the picker shows joy after "Au hasard".
+- **Picker.** `/canaquiz/character`, reached by "Mon personnage" on the quiz list: a preview, one row per slot with previous and next, "Au hasard", save. It is behind the same availability check as the rest of the page; the cosmetic routes themselves are not gated (the data is harmless and ungated reads keep the character stable if the switch flips).
+- **Not yet.** Players' characters are not drawn in a live game: that waits for slices 2 and 3, where a player list exists.
 
 ## Slices
 
