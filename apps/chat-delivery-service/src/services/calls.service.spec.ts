@@ -2699,7 +2699,7 @@ describe('CallsService', () => {
         groupCallsMode = 'mesh';
         pushTokenRepo.find.mockResolvedValue([]);
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
-        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         let retry: Promise<unknown> | undefined;
         // Ring A reads the roster (its window is already held); B attaches to the same room THERE,
         // then A is refused and releases. B must still find the window and the live key.
@@ -2723,7 +2723,7 @@ describe('CallsService', () => {
       it('a window released by the last holder is opened afresh by a ring that comes after', async () => {
         groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
-        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         const early = service as unknown as {
           openGroupRingEarly: (c: string, g: string, r: string) => Promise<boolean>;
           closeGroupRing: (g: string, r: string) => Promise<void>;
