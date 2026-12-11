@@ -3614,3 +3614,11 @@ which is `md:w-80` = 320 px wide at every window width (1280 and 1920 alike), so
 phone). The field's type is `text-base` (16 px, the field's own, not the sidebar's 15 px body), left
 as it is: the text was the problem, not the size. Shorten the text before shrinking the type; if a size must drop,
 use a `--text-*` step. `textFade.test.ts` holds the utility, its users and the placeholder lengths.
+
+**The last two ellipses (2026-12-11).** The revealed author line (`RevealedAuthorLine.svelte`) uses
+`.text-fade`. The iOS conversation pill's title is drawn by the native button: `titleLineBreakMode`
+is `.byClipping` and `CanariButton.layoutSubviews` (system-components patch, `ButtonComponent.swift`)
+puts a `CAGradientLayer` mask on the title's label, over its last `2em`, only when the measured text
+is wider than the label, mirrored for right-to-left. Every layout pass decides it from the measure,
+so no timer. NOT YET READ ON A DEVICE: the label is found by walking the subviews, which the
+configuration API does not expose. The "Ajouter un commentaire..." placeholder is not a name and stays.

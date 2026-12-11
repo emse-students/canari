@@ -108,7 +108,7 @@ enum ButtonComponent: ComponentBuilder {
         CGFloat(props?.imageSide ?? 20)
     }
 
-    /// CANARI PATCH: a title at the web's size, bold, on ONE line truncated at its tail. The
+    /// CANARI PATCH: a title at the web's size, bold, on ONE line, clipped (it fades in `CanariButton.layoutSubviews`). The
     /// configuration's own font is 17 pt and its title wraps, so the conversation pill broke
     /// "Canari Test Beta" onto two lines in a 178 pt button whose web twin draws 14 pt bold on one
     /// (iPhone 12, 2026-10-01). Unset `titleSize` leaves the configuration's font alone.
@@ -116,7 +116,7 @@ enum ButtonComponent: ComponentBuilder {
     static func applyTitleSize(_ config: inout UIButton.Configuration, _ props: ComponentPropsArgs?) {
         guard let size = props?.titleSize else { return }
         let font = UIFont.systemFont(ofSize: CGFloat(size), weight: .bold)
-        config.titleLineBreakMode = .byTruncatingTail
+        config.titleLineBreakMode = .byClipping  // never an ellipsis (owner, 2026-12-10)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = font
@@ -173,6 +173,62 @@ final class CanariButton: UIButton {
     private weak var webView: WKWebView?
     /// The `didBecomeActive` observation that releases a hold the system tore down (see `install`).
     private var activeObserver: NSObjectProtocol?
+
+    /// True once a `titleSize` was given: only that title (the conversation pill's) fades.
+    private var fadesTitle = false
+    /// Whether the title is faded now, so a layout pass logs only when that CHANGES (not every pass).
+    private var titleFaded = false
+
+    /// CANARI PATCH: THE TITLE FADES AT ITS TRAILING EDGE WHEN IT DOES NOT FIT, NEVER AN ELLIPSIS
+    /// (owner, 2026-12-10: the native twin of the web's `.text-fade`). Layout-driven, no timer: it
+    /// runs on every layout pass, so a new title or width is measured in the same pass that draws it.
+    /// The mask is on the title's UILabel only, so the avatar and the glass stay whole. NOT VERIFIED ON
+    /// DEVICE OR COMPILED when written: the label is found by walking the subviews, because
+    /// UIButton.Configuration exposes no handle on it.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard fadesTitle, let label = titleLabelView(in: self) else { return }
+        // The label is laid out by the button's internal content view, which runs AFTER this pass:
+        // force it now, so the width read below is the final one on every pass (first draw, rotation).
+        label.superview?.layoutIfNeeded()
+        label.layoutIfNeeded()
+        let width = label.bounds.width
+        let textSize = label.attributedText?.size().width ?? label.intrinsicContentSize.width
+        let isOverflowing = width > 0 && textSize > width + 0.5
+        if isOverflowing != titleFaded {
+            titleFaded = isOverflowing
+            PendiNav.log.debug(
+                "[CanariButton] title fade: isOverflowing=\(isOverflowing) textSize=\(textSize) width=\(width)")
+        }
+        guard isOverflowing else {
+            label.layer.mask = nil
+            return
+        }
+        // No implicit 0.25 s animation of the standalone mask layer's frame, colours and locations.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let fade = (label.layer.mask as? CAGradientLayer) ?? CAGradientLayer()
+        // The last 2 em of the label, like the web: opaque, then transparent at the end of the line.
+        let start = max(0, 1 - (2 * label.font.pointSize) / width)
+        fade.frame = label.bounds
+        fade.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
+        fade.locations = [NSNumber(value: Double(start)), 1]
+        // A right-to-left label ends on its left: mirror the gradient, like `:dir(rtl)` on the web.
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        fade.startPoint = CGPoint(x: rtl ? 1 : 0, y: 0.5)
+        fade.endPoint = CGPoint(x: rtl ? 0 : 1, y: 0.5)
+        label.layer.mask = fade
+    }
+
+    /// The first UILabel under `view` that carries text: the button's title.
+    private func titleLabelView(in view: UIView) -> UILabel? {
+        for sub in view.subviews {
+            if let label = sub as? UILabel, label.text?.isEmpty == false { return label }
+            if let found = titleLabelView(in: sub) { return found }
+        }
+        return nil
+    }
 
     /// Wires the `menu` event and applies the patched props, at creation.
     func install(
@@ -270,6 +326,10 @@ final class CanariButton: UIButton {
     /// into a plain one that reports `click` - and a menu cleared while it was up gives the page
     /// its touch back, since UIKit promises no `willEnd` for a menu taken away.
     func apply(_ props: ComponentPropsArgs?) {
+        if props?.titleSize != nil {
+            fadesTitle = true
+            setNeedsLayout()
+        }
         if let label = props?.accessibilityLabel { accessibilityLabel = label }
         if let items = props?.menu {
             menu = items.isEmpty
