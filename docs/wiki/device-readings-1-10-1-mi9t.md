@@ -1,7 +1,9 @@
-# Mi 9T readings for 1.10.1 (batch 1, 2026-12-11)
+# Mi 9T readings for 1.10.1 (2026-12-11)
 
-Build `1.10.1-alpha.3` on the bench Mi 9T, dev estate, one test account. Procedure and rules:
+Build `1.10.1-alpha.3` on the bench Mi 9T, dev estate, test accounts only. Procedure and rules:
 [readings campaign](readings-campaign-1-10-1.md). A verdict here counts for the Mi 9T half only.
+
+## Batch 1
 
 | Reading | Verdict | Evidence |
 | --- | --- | --- |
@@ -11,6 +13,17 @@ Build `1.10.1-alpha.3` on the bench Mi 9T, dev estate, one test account. Procedu
 Not taken in this sitting, still open, no verdict: admin queue badges, republish as association, jump
 outline, reply photo, form clear answer, post-from-conversation back, Minesweeper hint, Minesweeper
 tutorial path, Mes notes, post audio, reel overlay, birthdays, system actor picture, shade reply.
+
+## Bucket D sitting
+
+| Entry | Verdict | Evidence |
+| --- | --- | --- |
+| A recreated activity keeps the session | FAIL (log criteria) | Session kept, same pid. 4-5 `Ipc` dropped-message lines and 3-4 `cr_AwContents` destroyed-WebView stacks per recreation. Now a defect, see [the entry](backlog.d/reading-owed-a-recreated-activity-keeps-the-session-and-shows-no-failure.md). |
+| A pushed message is not announced again at a cold start | PARTIAL, still owed | Replay path: `replay UPGRADED lineWithdrawn=true`, one real-text line left, one `[PUSH_SHOW] outcome=posted`. App opened offline: `takenOverByApp`, notice retired. Steps 6-7 (two pushes, banner count) not run. |
+| New-device alert posted once | SKIPPED | `reading-when: next-alpha`. |
+| The other 49 entries | NOT TAKEN in this session | Time ran out before the rig could cover them; they stay owed, unchanged, for the lead to re-dispatch (groups: push/notification, calls, media, UI-only). |
+
+Phone restored afterwards: airplane mode off, font_scale 1.0, density reset.
 
 ## Observations to triage (not part of any entry)
 
