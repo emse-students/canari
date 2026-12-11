@@ -1,4 +1,4 @@
-## P2 - Reading owed - a group call dialled by the adding client during its own add rings the added member
+## P2 - Reading owed - a group call dialled by a phone that is behind an add rings the added member
 
 target: 1.10.1
 
@@ -29,12 +29,13 @@ invite at the old epoch. That is a real ordering gap, shown by a test, and it is
 **It does not fix the reproduced 8/16**: those were peer dials, the member-admitted-during-a-call case
 ([p2-a-member-admitted-during-a-group-call-never-learns-of-it](p2-a-member-admitted-during-a-group-call-never-learns-of-it.md)).
 
-### The reading that closes the built part
+### The reading of the built part: PASSED on 1.10.1-alpha.3 (2026-12-11)
 
-On the next alpha (three browser seats, one sandbox group): the ADDING client dials 0 ms after its
-add dialog closes, 16 runs, expect 16 of 16 rings. A miss: read `srvlog.mjs --since 10m --raw` for
-`SEALED_BEFORE_ADMISSION` naming the third seat, and the dialler's `[MEMBERSHIP_HOLD]` lines. **A PEER
-dial is case B and is NOT expected to pass until that entry ships.**
+Three browser seats on dev, one sandbox group: the creator removes the third seat, re-adds it, and
+dials "Appel audio" in the same tick the add dialog closes (0 ms). **16 of 16 rang** on the third
+seat, each about 1.0 s after the dial. The dialler needs a fake microphone (`launch.mjs start w2
+--fake-media`): without it the dial fails client side with "L'appel n'a pas pu demarrer" and nothing
+reaches the server, which reads as a miss and is not one. A PEER dial is case B and was not run.
 
 ### Still open
 
