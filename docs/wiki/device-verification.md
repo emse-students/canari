@@ -22,6 +22,28 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The readings of 2026-12-11 (`1.10.1-alpha.3`): share-sheet names, the fade sweep, in-group search, a re-added member rings, the media fan and pile
+
+Taken by a reading agent on the Mi 9T (`versionCode 101000103`, installed in place, data kept), the iPhone 12 (`101000103`, updated from TestFlight, which now offers `alpha.3`) and three dev web seats (Alpha, Beta, Gamma in a sandbox group from the campaign ledger).
+
+| Reading | Where | Verdict |
+| --- | --- | --- |
+| Share-sheet names fade (#4733): every pick label carries `.text-fade`, computed `text-overflow: clip` (12 rows sampled); the screenshot shows "Canari Test Bet", "SBXNGA-mxhz", "Bench-names-[" faded | Mi 9T | PASS (the alpha.2 observation of an ellipsis there is closed) |
+| Fade sweep (#4736), six screens with long names: Discussions list, conversation glass header, group panel title, `/search` (10 fade nodes, 0 ellipsis), `/communities` (2, 0), `/calendar` (1, 0); `/notifications` and `/dashboard` hold no long name | Mi 9T | PASS on those six, with two misses (next two rows) |
+| Fade sweep miss, web and Mi 9T: the revealed author link under a post (`RevealedAuthorLine`) is still `truncate`, computed `text-overflow: ellipsis`; no cut-off seen (short bench names) | Mi 9T, web | OBSERVATION, entry filed ([backlog](backlog.d/p3-two-names-still-end-with-an-ellipsis-after-the-fade-sweep.md)) |
+| Fade sweep miss, iOS: the native glass header pill shows `Bench-names-...` for `Bench-names-D2` (the web header on the Mi 9T fades) | iPhone 12 | FAIL for the rule "never an ellipsis", same entry |
+| In-group search no longer counts membership lines (#4737): in a group holding five "a ajoute ... au groupe" / "a ajoute un appareil" lines and one real message, "ajoute" gives 1/1 (alpha.2: 1/2), "retire" 0/0 (alpha.2: 1/1), "a ajoute", "appareil", "groupe" 0/0, the real marker 1/1 | web (dev) | PASS (not run on a phone) |
+| A member re-added while a call rings, the ADDING client dials 0 ms after its add dialog closes: the third seat is removed, re-added, and the group call dialled in the same tick, 16 times | web x3 (dev) | **PASS 16 of 16**, each ring about 1.0 s after the dial. The dialler needs `launch.mjs start w2 --fake-media`: without it the dial fails client side ("L'appel n'a pas pu demarrer"), nothing reaches the server, and the run reads as a miss. The PEER dial (case B, #4738) was not run |
+| Cold start x3 on the Mi 9T, plus the three relaunches of the kill runs: 0 `state_unsafe_mutation`, 0 `unreadable for good`, 0 `secret-reuse`, 0 `HISTORY_RECONCILE`, 0 `Uncaught`, 0 `FATAL`; the only E/W lines are platform noise (ashmem, SELinux cgroup, a WebView code-cache file lookup on one cold start) | Mi 9T | PASS |
+| Cold start x3 on the iPhone 12 after the update: each ends on the feed with the native tab bar | iPhone 12 | PASS (no syslog was read, so `state_unsafe_mutation` is not checked there) |
+| Media fan, no caption: four photos sent together render as a fan of four cards, the first photo in front, the front card rotated 14 degrees (computed matrix), the others fanned behind | Mi 9T and iPhone 12 (screenshots) | PASS for the layout. Not taken: the 1.7x opening on hover or press and the tap into the viewer |
+| Folder pile under a caption: four photos with one caption show two straight, narrower tabs above the front photo, the count badge "4" and the caption kept | Mi 9T and iPhone 12 (screenshots) | PASS |
+| TAB-3b row proper (`archive/tab3b.mjs`) | web (dev) | BLOCKED-ON-RIG: the runner refuses, two DM tiles are named "Canari Test Alpha" on the Beta and Gamma seats (one is a deleted-conversation ghost), so `openConversation` is ambiguous. Clearing the ghost is a destructive gesture outside the ledger |
+| Kill between a send and its decrypt, a variant: a web seat sends a marker into the sandbox group and the Mi 9T app is force-stopped in the same command, relaunched, and the group opened; six runs | Mi 9T | PASS: every marker arrived exactly once, and no relaunch logged `secret-reuse`, `unreadable for good`, `HISTORY_RECONCILE` or `state_unsafe_mutation`. It kills right after the send, not at a measured moment between the delivery and the decrypt, so it does not replace the row proper |
+| Mail: the configurable row swipes (each undoable), undo-send, the thread view | - | BLOCKED: need the owner's school mailbox (the school-mail exception); the bench accounts have no mail |
+
+**Not taken, and why.** The mail readings above stay with the owner's mailbox. The TAB-3b row proper waits for the duplicate DM fixture to be cleared. Not run: the PEER dial during an add (case B), a backgrounded phone as the dialler, the 1.7x opening and viewer tap of the fan, and the in-group search on a phone. The iPhone has no web DevTools here, so its fade and fan were read from screenshots only.
+
 ## The readings of 2026-12-10 (`1.10.1-alpha.2`): mark-all-read icon, text fade, toast above the nav, Minesweeper survives an install
 
 Taken by a reading agent on the Mi 9T (`versionCode 101000102`, `adb install -r`, PIN re-unlocked) and a desktop Chrome on dev.
