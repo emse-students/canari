@@ -1,3 +1,4 @@
+import type { DeviceClass, DominantPointer } from './playContext';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
@@ -51,7 +52,11 @@ export type ReviewReason =
   | 'repeated_rejections'
   | 'dom_tampered'
   | 'no_travel_time'
-  | 'no_long_pauses';
+  | 'no_long_pauses'
+  | 'fast_game_pace'
+  | 'fast_median_gap'
+  | 'narrow_rhythm'
+  | 'no_flags_or_chords';
 
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */
@@ -166,6 +171,17 @@ export async function startMinesweeperChallenge(): Promise<MinesweeperChallengeR
 }
 
 /**
+ * What goes with a win besides its log, each field absent from a build that did not measure it: whether something
+ * drew on the board (`domAudit.ts`), and what the game was played with (`playContext.ts`). Context for a moderator,
+ * never a reason the server refuses.
+ */
+export interface SubmitContext {
+  domTampered?: boolean;
+  pointerType?: DominantPointer;
+  deviceClass?: DeviceClass;
+}
+
+/**
  * Submits a timed move log for server-side replay verification. The last move's `t` is the game
  * length (`claimedDurationMs`): the server refuses a log that does not end where the game did.
  */
@@ -173,8 +189,9 @@ export async function submitMinesweeperChallenge(
   challengeId: string,
   moves: TimedMove[],
   claimedDurationMs: number,
-  domTampered?: boolean
+  context: SubmitContext = {}
 ): Promise<MinesweeperSubmitResponse> {
+  const { domTampered, pointerType, deviceClass } = context;
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
     body: JSON.stringify({
@@ -182,6 +199,8 @@ export async function submitMinesweeperChallenge(
       packedMoves: packMoves(moves),
       claimedDurationMs,
       ...(domTampered === undefined ? {} : { domTampered }),
+      ...(pointerType === undefined ? {} : { pointerType }),
+      ...(deviceClass === undefined ? {} : { deviceClass }),
     }),
   });
   if (!res.ok) {
@@ -363,6 +382,11 @@ export interface MinesweeperProfile {
   ks: { vsOwn: number | null; vsOthers: number | null };
   witnessed: boolean | null;
   honestOdds: number | null;
+  /** What the game was played with (`playContext.ts`); null for a build that did not say. Context, never a mark. */
+  pointerType: DominantPointer | null;
+  deviceClass: DeviceClass | null;
+  /** The account's wins over the ranked challenges it started (a win not yet sent counts as not won). */
+  account: { started: number; won: number; winRate: number | null };
 }
 
 /** The rhythm of one game against the others (global admin only; 404 when no replay was kept). */

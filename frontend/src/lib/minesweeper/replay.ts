@@ -36,8 +36,11 @@ export interface Replay {
   movesAt(ms: number): number;
 }
 
-/** A copy of a board whose mines are already placed: the rng is only used by generation. */
-function cloneBoard(board: MinesweeperBoard): MinesweeperBoard {
+/**
+ * A copy of a board whose mines are already placed: the rng is only used by generation. Also what the game's trap
+ * dry-runs a reveal on, to know whether it wins (`MinesweeperModal`).
+ */
+export function cloneBoard(board: MinesweeperBoard): MinesweeperBoard {
   return { ...board, cells: board.cells.map((cell) => ({ ...cell })), rng: null };
 }
 

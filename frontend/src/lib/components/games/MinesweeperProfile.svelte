@@ -4,6 +4,7 @@
   import { resolve } from '$app/paths';
   import { fetchMinesweeperProfile, formatDurationMs } from '$lib/minesweeper/api';
   import type { MinesweeperProfile, MinesweeperProfileMetric } from '$lib/minesweeper/api';
+  import type { DeviceClass, DominantPointer } from '$lib/minesweeper/playContext';
   import { m } from '$lib/paraglide/messages';
   import { refusalStatus } from '$lib/utils/apiRefusal';
   import { Log } from '$lib/utils/Log';
@@ -92,6 +93,25 @@
     return names[key];
   };
 
+  /** The pointer a game was played with, as a moderator reads it. */
+  const pointerLabel = (p: DominantPointer) =>
+    ({
+      mouse: m.minesweeper_profile_pointer_mouse(),
+      touch: m.minesweeper_profile_pointer_touch(),
+      pen: m.minesweeper_profile_pointer_pen(),
+      mixed: m.minesweeper_profile_pointer_mixed(),
+    })[p];
+
+  /** The kind of device a game was played on, as a moderator reads it. */
+  const deviceLabel = (d: DeviceClass) =>
+    ({
+      'android-app': m.minesweeper_profile_device_android_app(),
+      'ios-app': m.minesweeper_profile_device_ios_app(),
+      'desktop-app': m.minesweeper_profile_device_desktop_app(),
+      'web-mobile': m.minesweeper_profile_device_web_mobile(),
+      'web-desktop': m.minesweeper_profile_device_web_desktop(),
+    })[d];
+
   onMount(() => {
     let cancelled = false;
     void (async () => {
@@ -154,6 +174,37 @@
           <span class="text-red-err font-semibold">{m.minesweeper_profile_too_short()}</span>
         {/if}
       </p>
+
+      <section class="space-y-1" data-testid="profile-context">
+        <h2 class="text-text-main text-sm font-semibold">
+          {m.minesweeper_profile_context_title()}
+        </h2>
+        <ul class="text-text-main text-sm">
+          <li>
+            {m.minesweeper_profile_context_pointer({
+              pointer: data.pointerType
+                ? pointerLabel(data.pointerType)
+                : m.minesweeper_profile_unknown(),
+            })}
+          </li>
+          <li>
+            {m.minesweeper_profile_context_device({
+              device: data.deviceClass
+                ? deviceLabel(data.deviceClass)
+                : m.minesweeper_profile_unknown(),
+            })}
+          </li>
+          <li data-testid="profile-win-rate">
+            {m.minesweeper_profile_context_win_rate({
+              won: String(data.account.won),
+              started: String(data.account.started),
+              rate:
+                data.account.winRate === null ? '-' : `${Math.round(data.account.winRate * 100)} %`,
+            })}
+          </li>
+        </ul>
+        <p class="text-text-muted text-xs">{m.minesweeper_profile_context_note()}</p>
+      </section>
 
       <figure>
         <svg
