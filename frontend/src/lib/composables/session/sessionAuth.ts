@@ -3056,6 +3056,17 @@ export async function loginImpl(
       cb.onPinResetElsewhere?.();
     });
 
+    // A group call rings in a group this device was just admitted to: its MLS invite predates this
+    // device's leaf, so the server says so (ids only) and the ring is raised from that.
+    mlsService.onCallRing((ring) => {
+      cb.log(
+        `[Call] server ring call=${ring.callId} group=${ring.groupId.slice(0, 8)}... - admitted while it rings`
+      );
+      void ctx
+        .getCallService()
+        ?.ringFromServer(ring, ctx.getUserId(), ctx.ensureMls().getDeviceId());
+    });
+
     // A claim left this device's one-time pool low: the round a connection runs, now (2026-12-03).
     mlsService.onKeyPackagesLow((usable) => {
       void topUpKeyPackagesOnLowSignal(mlsService, ctx.getDeviceKey(), usable, cb.log);
