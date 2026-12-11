@@ -792,3 +792,51 @@ describe('a loss at a record seam is reported, not inferred', () => {
     expect(discarded.overlapLines).toBeNull();
   });
 });
+
+describe('a session of many Home trips loses and doubles no line (provoking test, 2026-12-11)', () => {
+  /**
+   * Stands in for the device reading "use the app a few minutes with several Home trips, export the
+   * log, read its header": 36 trips, a third of them cut by the suspension while the write is in
+   * flight, every other of those with the abort delivered on RESUME. Driven by the trip number, never
+   * by a clock or a random source, so a failure replays.
+   */
+  it('stores every line once, in order, and the seam counts the export header prints read 0 and 0', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    const written: string[] = [];
+    const say = (text: string) => {
+      written.push(text);
+      appLog.captureConsoleLine('log', [text]);
+    };
+
+    for (let trip = 0; trip < 36; trip++) {
+      say(`[TRIP] ${trip} on screen a`);
+      say(`[TRIP] ${trip} on screen b`);
+      await appLog.flushAppLog();
+      if (trip % 3 === 0) {
+        // The suspension aborts the write that the leave-screen flush starts.
+        const lateAbort = trip % 6 === 0;
+        vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+          if (lateAbort) screen.change(true);
+          throw new DOMException('Transaction aborted', 'AbortError');
+        });
+      }
+      say(`[TRIP] ${trip} App in background`);
+      screen.change(false);
+      await appLog.flushAppLog();
+      say(`[TRIP] ${trip} while away`);
+      screen.change(true);
+      await appLog.flushAppLog();
+    }
+    await appLog.flushAppLog();
+
+    const snapshot = await appLog.readAppLog();
+    expect(snapshot.persistence).toBe('ok');
+    expect(snapshot.droppedLines).toBe(0);
+    expect(snapshot.text.split('\n').map((l) => l.replace(/^.* L /, ''))).toEqual(written);
+    expect(snapshot.gapLines).toBe(0);
+    expect(snapshot.overlapLines).toBe(0);
+    expect(error).not.toHaveBeenCalled();
+  }, 60_000);
+});

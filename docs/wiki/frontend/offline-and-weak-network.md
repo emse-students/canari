@@ -1508,7 +1508,7 @@ On a Tauri phone two HTTP stacks reach the same server: the WebView's own (Chrom
 
 **What it deliberately does not do.** `isOffline` is still ONE flag: a feed read the WebView could serve stays refused while a plugin verdict stands, exactly as it was refused before. Splitting the flag per consumer (the outbox depends on the plugin's stack, a feed read on the WebView's) is the larger model the 2026-11-25 entry weighed; this change takes the part that ends the flap (a verdict is lifted only by the stack that earned it) without touching every `isOffline` reader. A failure that carries no stack (an XHR upload, `trackedFetch` over a non-routed `fetch`) behaves as before.
 
-Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Reading owed on the Mi 9T: [reading entry](../backlog.d/reading-owed-a-plugin-verdict-is-lifted-by-the-plugin-alone.md).
+Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Closed 2026-12-11 by these tests (mutation-proved): [reading entry](../backlog.d/reading-owed-a-plugin-verdict-is-lifted-by-the-plugin-alone.md).
 
 ## The pause follows the screen, not the visibility API (1.8.4-alpha.1, 2026-11-29)
 
@@ -1755,8 +1755,8 @@ verdict however many are cut; no edge keeps the verdict; a request started on sc
 it; a straggler is covered before the first answer and not after; started off screen; the first request
 of a page born off screen; deadlines marked and uncounted; the one line, the late cut, the sum),
 `mlsDeliveryApi.suspension.test.ts` (the user group list, the sweep line, the roster batch and the
-pending pull driven with a fetch that rejects across a background edge). Reading owed on the Mi 9T:
-[reading entry](../backlog.d/reading-owed-a-request-cut-by-the-suspension-is-not-a-server-failure.md).
+pending pull driven with a fetch that rejects across a background edge). Closed 2026-12-11, mutation-proved:
+these suspension test files.
 
 ## The durable owed writes (owner, 2026-11-30)
 

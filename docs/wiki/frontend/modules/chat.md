@@ -2967,7 +2967,7 @@ phones sending throughout (no "Echec", no "Non confirme", each message once on t
 
 ### A salon is received in the order it was written: one lane per salon (2026-11-22)
 
-**The defect** ([backlog](../../backlog.d/p3-salon-texts-held-by-a-502-are-posted-out-of-order.md)).
+**The defect** ([backlog](#a-salon-is-received-in-the-order-it-was-written-one-lane-per-salon-2026-11-22)).
 Read twice on the iPhone 12 (S5 on `1.7.0-alpha.12`, then `1.7.3-alpha.5`): dev's social-service
 stopped about 80 s while `T1`..`T8` were written in one salon, and the server stored
 `T1 T6 T7 T8 T2 T3 T4 T5` - live, and again after a terminate and relaunch, since that IS the
@@ -5393,8 +5393,8 @@ names a defect upstream, where it is said, rather than an ordinary path.
 [mls-desync-prevention section 11](../../protocols/mls-desync-prevention.md#11-client---a-key-group-frame-is-kept-until-its-handler-succeeds-2026-11-25)), the Tauri resume's
 live-ahead persist and `changeDeviceKey` (closed 2026-12-02, [the re-seal and the resume
 write](#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02); their phone readings are owed
-in [the tauri resume entry](../../backlog.d/p2-rows-before-ratchet-tauri-resume-live-ahead-persist.md)
-and [the device-key entry](../../backlog.d/p2-rows-before-ratchet-change-device-key.md)) and the history
+in the tauri resume tests
+and the device-key tests) and the history
 catch-up decrypt sessions (closed 2026-12-06, [the walk decrypting in
 place](#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06)).
 
