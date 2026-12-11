@@ -18,14 +18,14 @@ checkable half is recorded, the entry stays). No FAIL: no defect was found.
 | a-salon-message-is-drawn-before-its-key-arrives-reading | PASS | 3 of 3 runs on dev (W1 sends, W2 joined by invite link, CPU throttled 40x): the message is drawn in 18.0 s, 9.5 s and 9.9 s; the console shows "waits ... until key group ... drains", then the seed endorsement verified and the salon re-read once; no "unreadable and is not rendered", no "could not be opened here". Entry deleted. |
 | p2-web-catch-up-marks-frames-seen-before-its-state-is-live | PASS | W5 tab closed, W1 sent 300 numbered markers (59.6 s), W5 reloaded right after the first catch-up batch and once more when settled: all 300 distinct markers present in the DM pane, no duplicate, none missing. The console lines were not captured by the final read, so the absence of "frame never read here" is not asserted. Entry deleted. |
 | reading-owed-send-history-to-a-new-member | NOT TAKEN | Steps 1-5 takeable with W1, W2 and a third account; step 6 needs the Mi 9T. |
-| reading-owed-the-mls-snapshot-guard-compares-versions-only-within-one-document | NOT TAKEN | Takeable on one web seat. |
-| p3-reading-a-reload-hands-the-lead-to-its-new-page | NOT TAKEN | Takeable on one web seat. |
+| reading-owed-the-mls-snapshot-guard-compares-versions-only-within-one-document | TAKEN (deleted) | see [web-b2](device-readings-1-10-1-web-b2.md). |
+| p3-reading-a-reload-hands-the-lead-to-its-new-page | TAKEN (deleted) | see [web-b2](device-readings-1-10-1-web-b2.md). |
 | p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance | NOT TAKEN | Takeable with W1 and W2; its precondition (the two ghost "Canari Test Alpha" DM tiles on W2) is not clear and the rig refuses to delete them (not in the campaign ledger). |
 | p3-reading-unvouched-salon-everyone-plain | NOT TAKEN | Needs a member and a moderator in one community; the owner alone is not enough. |
 | p2-rows-before-ratchet-change-device-key | NOT TAKEABLE | Needs the Mi 9T on the same account. |
 | p2-the-group-panel-lists-22-roster-seats-that-hold-no-device | NOT TAKEABLE | Needs the Mi 9T and a dev write on a device row. |
-| p2-a-passing-computer-sign-in-ends-its-device | NOT TAKEN | One account plus a dev write on `expiresAt` (allowlist); not reached. |
-| reading-owed-a-passing-computer-sign-in-leaves-nothing | NOT TAKEN | Needs 2 accounts, one in the Mi's groups; not reached. |
+| p2-a-passing-computer-sign-in-ends-its-device | TAKEN (deleted) | see [web-b2](device-readings-1-10-1-web-b2.md). |
+| reading-owed-a-passing-computer-sign-in-leaves-nothing | TAKEN (deleted) | see [web-b2](device-readings-1-10-1-web-b2.md). |
 | p1-the-alumni-leave-needs-the-sign-in-source | NOT TAKEABLE | Needs a CAS test account the file does not hold. |
 | a-moderator-erases-a-bio-reading | NOT TAKEABLE | Needs the W5 BDE moderator seat and 2 throwaway accounts. |
 | p2-reading-owed-a-person-is-told-of-an-erased-bio | NOT TAKEABLE | Needs a BDE-moderator seat. |
