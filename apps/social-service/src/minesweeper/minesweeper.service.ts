@@ -36,12 +36,16 @@ import {
 import {
   cheatVerdict,
   createCheatWatch,
+  doubleTapShare,
   gamePace,
   gamePaceFault,
+  gapStatsFault,
+  gapStatsOf,
   leapFault,
   paceFault,
   rhythmFault,
   sustainedPaceFault,
+  travelSlope,
   watchReveal,
 } from './cheat';
 import { createMoveTally, flagTapShare, tallyMove } from './minesweeper.composition';
@@ -388,6 +392,10 @@ export class MinesweeperService {
     // whatever the board says.
     const rhythm = rhythmFault(dto.moves);
     const times = dto.moves.map((m) => m.t);
+    // Read from a copy the server built, an array by construction: the loop over it is bounded by what
+    // `map` produced, never by a `length` the request could name (CodeQL js/loop-bound-injection).
+    const pairs = gapStatsOf(dto.moves.map((m) => ({ x: m.x, y: m.y, t: m.t })));
+    const pairFault = gapStatsFault(pairs);
     const handFault = paceFault(times)
       ? 'impossible_pace'
       : sustainedPaceFault(times)
@@ -398,12 +406,17 @@ export class MinesweeperService {
             ? 'impossible_game_pace'
             : rhythm
               ? `impossible_${rhythm}`
-              : null;
+              : pairFault
+                ? `impossible_${pairFault}`
+                : null;
     const pace = gamePace(times);
     if (handFault) {
       await this.rejectChallenge(challenge, userId);
+      // The numbers a reader needs to judge a refusal, the thin-margin slope above all (owner, 2026-12-11).
+      const share = doubleTapShare(pairs);
+      const line = travelSlope(pairs);
       this.logger.warn(
-        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs} pace=${pace === null ? 'none' : pace.toFixed(2)}`
+        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs} pace=${pace === null ? 'none' : pace.toFixed(2)} double_taps=${pairs.doubleTaps}/${pairs.gaps} share=${share === null ? 'none' : share.toFixed(4)} slope=${line === null ? 'none' : line.slope.toFixed(1)} intercept=${line === null ? 'none' : line.intercept.toFixed(1)}`
       );
       throw new BadRequestException('Solve verification failed: implausible');
     }

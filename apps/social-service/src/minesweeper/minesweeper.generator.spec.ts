@@ -94,7 +94,7 @@ describe('the replay honours the challenge version', () => {
       width: CHALLENGE.width,
       height: CHALLENGE.height,
       mineCount: CHALLENGE.mineCount,
-      startedAt: new Date(Date.now() - 120_000),
+      startedAt: new Date(Date.now() - 3_600_000),
       expiresAt: new Date(Date.now() + 3_600_000),
       status: 'open',
       generatorVersion,
