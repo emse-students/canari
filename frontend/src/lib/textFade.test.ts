@@ -38,3 +38,19 @@ describe('search placeholders fit a 360 px phone', () => {
     expect(bag.mail_search_placeholder.length).toBeLessThanOrEqual(20);
   });
 });
+
+describe('the last two names that ended in an ellipsis', () => {
+  it('the revealed author line fades its name and keeps no truncate', () => {
+    const src = read('./components/posts/RevealedAuthorLine.svelte');
+    expect(src).toContain('text-fade');
+    expect(src).not.toMatch(/\btruncate\b[^\n]*['"]/);
+  });
+
+  it('the native header title is clipped and faded, never truncated with an ellipsis', () => {
+    const dir = '../../src-tauri/patches/tauri-plugin-system-components/ios/Sources/Components/';
+    const swift = read(`${dir}ButtonComponent.swift`);
+    expect(swift).toContain('.byClipping');
+    expect(swift).not.toContain('byTruncatingTail');
+    expect(swift).toContain('CAGradientLayer');
+  });
+});

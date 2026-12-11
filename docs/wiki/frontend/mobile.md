@@ -2397,7 +2397,7 @@ halves agreeing field by field (`systemComponentsPatch.test.ts`); the Swift comp
   the content size, never during the user's own drag.
 - **The pill's title on two lines, its avatar without its disc, the dot clipped.** The configuration
   drew 17 pt and wrapped: the title now takes the web title's computed size (`[data-glass-title]`,
-  the patch's `titleSize`), bold, one line, truncated at the tail. `Avatar` puts the initials in a
+  the patch's `titleSize`), bold, one line, clipped and faded at its end (no ellipsis, 2026-12-11). `Avatar` puts the initials in a
   transparent `span` inside the disc, so the rasteriser now paints the first painted background up to
   the avatar node. And the bitmap is already round, so it is no longer sent `circular`: the plugin's
   second circular clip cut the presence dot, which sits past the inscribed circle.
