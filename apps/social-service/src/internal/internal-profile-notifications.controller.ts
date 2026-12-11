@@ -7,6 +7,7 @@ import {
   Logger,
   Post,
 } from '@nestjs/common';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { PostNotificationsService } from '../posts/post-notifications.service';
 import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { assertInternalSecret } from './internal-secret.util';
@@ -18,6 +19,24 @@ type ProfileCorrectionOutcome = (typeof PROFILE_CORRECTION_OUTCOMES)[number];
 
 /** The notification type an alumnus gets when an admin's merge of their old account completes. */
 export const ALUMNI_MERGE_DONE_TYPE = 'alumni_merge_done';
+
+/**
+ * The body core-service posts when a merge closes: two identifiers, each bounded (an account id and
+ * a merge row id are a UUID or a short slug, never more than 64 characters).
+ */
+export class AlumniMergeDoneBody {
+  /** The Canari account of the merge target: who is told. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  recipientId!: string;
+
+  /** The closed merge row; the notification's `postId`, which opens `/profile`. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  mergeId!: string;
+}
 
 /** The longest refusal note a notification row carries. */
 const NOTE_MAX = 500;
@@ -119,7 +138,7 @@ export class InternalProfileNotificationsController {
   @HttpCode(200)
   async alumniMergeDone(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: { recipientId?: string; mergeId?: string }
+    @Body() body: AlumniMergeDoneBody
   ): Promise<{ ok: true }> {
     assertInternalSecret(secret);
     if (!body?.recipientId || !body.mergeId) {
