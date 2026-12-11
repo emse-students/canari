@@ -43,6 +43,18 @@ import type {
  * a key group refused the person. `welcome` is then ABSENT: the commit merged, the Welcome
  * the merge owed is already discharged, and nothing is to be sent to that device (DEV-3, 2026-10-25).
  */
+/**
+ * A group call ringing in a group this device was just admitted to, as the server tells it
+ * ({@link IMlsService.onCallRing}): ids and flags only, never MLS content or a key.
+ */
+export type ServerCallRing = {
+  groupId: string;
+  callId: string;
+  callerId: string;
+  hasVideo: boolean;
+  /** How long the ring still lasts, in ms (the server's answer window left to run). */
+  ringTimeoutMs: number;
+};
 /** One Welcome the server stored for one device ({@link IMlsService.onWelcomeDelivered}). */
 export type DeliveredWelcome = {
   groupId: string;
@@ -2444,6 +2456,13 @@ export interface IMlsService {
    * a PIN-derived key re-seals its history under the new PIN while it holds the old key in memory.
    */
   onPinResetElsewhere(callback: () => void): void;
+
+  /**
+   * Register a callback invoked when the server tells this device that a GROUP call rings in a
+   * group it was just admitted to (`call_ring`): the call's MLS invite predates this device's leaf
+   * and cannot be read, so the ring comes from server-held call state - ids and flags, never a key.
+   */
+  onCallRing(callback: (ring: ServerCallRing) => void): void;
 
   /**
    * Register a callback invoked when the server tells this device, while it is connected, that a
