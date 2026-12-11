@@ -22,6 +22,46 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## Reaction notification reading (2026-12-11)
+
+Read on the Mi 9T (`1.10.1-alpha.3`) against dev.
+
+**Question** (a user's): does an author really get a notification when someone reacts to their message?
+**Answer: yes in the background and killed, on a 1:1 and a group alike; no while that conversation is open
+on screen (by design), and no for a force-stopped app (an Android rule).** The mechanism, code path and
+files are the ONE account in [mobile](frontend/mobile.md#how-a-reaction-notifies-its-author---the-one-account).
+
+Setup: the Mi 9T (`fr.emse.canari`, `1.10.1` build `101000103`, signed in as the test account "alpha") owns
+the reacted messages; a web seat on dev ("beta", cross-client harness) clicks the emoji on the bubble.
+Notifications read with `dumpsys notification --noredact`, the push path with `logcat -s CanariFCM`.
+Every positive record was on channel `canari_reactions_v3`, title = the reactor's name, text "a réagi X à
+votre message", about 4 s after the click; the log shows `type=wake` then `type=social` with
+`reaction=true`.
+
+| State of the Mi | 1:1 (3 runs) | Group (runs) | Evidence |
+|---|---|---|---|
+| Background, process alive | notification, 3/3 | notification, 3/3 | `[PUSH_SHOW] outcome=posted conv=g:... channel=canari_reactions_v3` |
+| Foreground, that conversation open | none, 3/3 | none, 1/1 | `[PUSH_SHOW] outcome=suppressed-foreground-guard`, 0 records: the bubble carries it |
+| Foreground, another screen | notification, 3/3 | notification, 1/1 | push suppressed, frame trigger: `reaction queued groupId=...`, then the record |
+| Killed, process dead (`am kill` after eviction, FCM revives it) | notification, 3/3 | notification, 1/1 | `PUSH_SHOW outcome=posted` in a fresh pid |
+| Force-stopped (`am force-stop`) | **nothing, 3/3** | **nothing, 1/1** | no process, no `CanariFCM` line, 0 records: Android delivers no FCM to a force-stopped app |
+
+Not a defect: the last row is the OS rule, and the foreground-open row is the decision recorded in the
+mechanism page. One run of the foreground series was discarded: the emoji was already on the message, so
+the click removed it (a removal notifies nobody).
+
+**Code and measurement agree; no new defect.** The one gap that stays is the reactor's own offline case,
+already filed: [the p3 entry](backlog.d/p3-a-conversation-created-offline-and-the-reaction-notice-are-not-owed.md)
+(`notifyReaction` is fire-and-forget, so the push of a reaction made offline is dropped).
+
+Left on dev: markers `RNz6ccv-*` and their reactions in the alpha/beta DM and the "SBXNGA" group, all test
+accounts. NOT read here: iOS (last read on `1.7.0-alpha.10`, [2026-11-18](#the-phone-readings-of-2026-11-18-170-alpha10-the-iphone-broadcasting-and-reactions-in-a-group-a-salon-and-a-locked-iphone)), a salon, a reaction while the author is offline.
+**Wiki pages corrected by this reading**: [mobile](frontend/mobile.md) (the foreground-suppression defect was
+written in the present tense, though fixed in `1.7.1`; now the one account), [sounds](frontend/sounds.md) ("arrive by push
+only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), the
+[2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
+[device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
+
 ## The readings of 2026-12-11 (`1.10.1-alpha.3`): share-sheet names, the fade sweep, in-group search, a re-added member rings, the media fan and pile
 
 Taken by a reading agent on the Mi 9T (`versionCode 101000103`, installed in place, data kept), the iPhone 12 (`101000103`, updated from TestFlight, which now offers `alpha.3`) and three dev web seats (Alpha, Beta, Gamma in a sandbox group from the campaign ledger).
