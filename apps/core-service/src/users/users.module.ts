@@ -6,6 +6,9 @@ import { AvatarService } from './avatar.service';
 import { AvatarChoiceStore } from './avatar-choice.store';
 import { AvatarChoiceController } from './avatar-choice.controller';
 import { AvatarChoice } from './entities/avatar-choice.entity';
+import { CanaquizCharacterRow } from './entities/canaquiz-character.entity';
+import { CanaquizCharacterStore } from './canaquiz-character.store';
+import { CanaquizCharacterController } from './canaquiz-character.controller';
 import { UsersController } from './users.controller';
 import { User } from './entities/user.entity';
 import { UserBlock } from './entities/user-block.entity';
@@ -39,6 +42,7 @@ import { PlatformModule } from '../platform/platform.module';
       AdminFlagChange,
       ProfileCorrectionRequest,
       AvatarChoice,
+      CanaquizCharacterRow,
     ]),
     AccountErasureModule,
     SessionsModule,
@@ -48,6 +52,7 @@ import { PlatformModule } from '../platform/platform.module';
     UsersService,
     AvatarService,
     AvatarChoiceStore,
+    CanaquizCharacterStore,
     UserBlocksService,
     MiconnectEditorClient,
     ReaderFeedPagesClient,
@@ -64,6 +69,7 @@ import { PlatformModule } from '../platform/platform.module';
   ],
   controllers: [
     AvatarChoiceController,
+    CanaquizCharacterController,
     UsersController,
     AlumniMergeHookController,
     BioErasureController,
