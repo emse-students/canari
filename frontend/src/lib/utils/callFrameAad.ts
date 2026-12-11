@@ -34,6 +34,40 @@ export function frameAad(kind: CallMediaKind, clearHeader: Uint8Array): Uint8Arr
   return aad;
 }
 
+/** Bytes of a frame's IV that carry the KEY ID in a group call; the other 10 stay random. */
+export const CALL_KEY_ID_BYTES = 2;
+
+/** The largest key id: 16 bits, the width {@link CALL_KEY_ID_BYTES} gives it. */
+export const CALL_KEY_ID_MAX = 0xffff;
+
+/**
+ * The key id of the call key derived at MLS epoch `epoch`: its low 16 bits. Every participant at
+ * that epoch computes the same id, so a frame names its key by a fact all ends already hold and no
+ * extra message is needed. The worker holds at most two keys per sender, so two epochs 65 536 apart
+ * (never held together) are the only way for ids to meet, and a rollover onto the id already current
+ * is refused loudly by the worker.
+ */
+export function callKeyId(epoch: number): number {
+  return Number(BigInt.asUintN(16, BigInt(epoch)));
+}
+
+/**
+ * Writes `keyId` into the first {@link CALL_KEY_ID_BYTES} bytes of a freshly drawn `iv` (big endian),
+ * leaving the other 10 random. WHY THE IV: it is the one per-frame field that is already authenticated
+ * (AES-GCM fails on any other IV), so a flipped id cannot select another key and open a frame, and
+ * the frame keeps its length and layout - a client that does not read the id opens the frame
+ * exactly as before when the keys agree. The nonce space stays 80 random bits per key and per sender.
+ */
+export function writeKeyId(iv: Uint8Array, keyId: number): void {
+  iv[0] = (keyId >> 8) & 0xff;
+  iv[1] = keyId & 0xff;
+}
+
+/** The key id a frame's IV names ({@link writeKeyId}). */
+export function readKeyId(iv: Uint8Array): number {
+  return (iv[0] << 8) | iv[1];
+}
+
 /** Narrows a track's `kind` to a call media kind, or `null` for anything else. */
 export function callMediaKind(kind: unknown): CallMediaKind | null {
   return kind === 'audio' || kind === 'video' ? kind : null;

@@ -617,6 +617,7 @@
   "call_group_already_over": "This group call has already ended.",
   "call_group_client_too_old": "Update the app to join this group call.",
   "call_setup_failed": "The call could not start. Try again in a moment.",
+  "call_group_send_held": "Your microphone and camera are paused in this call: the group changed and the call's encryption could not follow yet. It resumes by itself, or hang up and call again.",
   "call_e2e_key_mismatch": "The call's sound or video cannot be decrypted: your device and the other person's are out of sync. Hang up, make sure both of you have the latest version of the app, open the conversation, then call again.",
   "call_label": "Call",
   "call_audio_only_label": "Audio call",

@@ -174,6 +174,10 @@ const workerAnswers = {
   groupKeys: null as { send: ArrayBuffer; peers: string[] } | null,
   /** The participants keyed later, one `addReceiveKey` each, in order. */
   added: [] as string[],
+  /** The wire fields of every key command, in order: the call key id and the rollover's id (WP-GC2 epoch keys). */
+  commands: [] as { type: string; keyId?: number; rollId?: number; peer?: string }[],
+  /** How the worker answers a `rollGroupKeys`: with `keysRolled`, or refusing with `keyError`. */
+  rollAnswer: 'ok' as 'ok' | 'refuse',
 };
 
 /** The E2E worker: answers `setKeys` with `keyReady` and `report` with counters, as the real one does. */
@@ -196,7 +200,30 @@ vi.mock('../workers/encryption.worker?worker', () => ({
       send?: ArrayBuffer;
       receive?: ArrayBuffer | { peer: string; key: ArrayBuffer }[];
       peer?: string;
+      keyId?: number;
+      rollId?: number;
     }) {
+      if (['setGroupKeys', 'addReceiveKey', 'rollGroupKeys', 'holdSend'].includes(msg.type)) {
+        workerAnswers.commands.push({
+          type: msg.type,
+          keyId: msg.keyId,
+          rollId: msg.rollId,
+          peer: msg.peer,
+        });
+      }
+      if (msg.type === 'rollGroupKeys' || msg.type === 'holdSend') {
+        const type =
+          msg.type === 'holdSend'
+            ? 'sendHeld'
+            : workerAnswers.rollAnswer === 'ok'
+              ? 'keysRolled'
+              : 'keyError';
+        void flushMacrotask().then(() => {
+          const e = { data: { type, rollId: msg.rollId, detail: 'refused' } } as MessageEvent;
+          for (const l of this.listeners.slice()) l(e);
+        });
+        return;
+      }
       if (msg.type === 'report') {
         const frames = workerAnswers.report;
         if (!frames) return;
@@ -651,6 +678,11 @@ const fakeMls = {
   exportSecret: vi.fn(async (_g: string, _l: string, context: Uint8Array) =>
     new Uint8Array(32).fill(context[context.length - 1])
   ),
+  // The same key, with the epoch the export ran at (the call key id derives from it).
+  exportSecretAtEpoch: vi.fn(async (_g: string, _l: string, context: Uint8Array) => ({
+    secret: new Uint8Array(32).fill(context[context.length - 1]),
+    epoch: callGroup.local,
+  })),
   // Accepted, with the server's receive time a real send answers - the call record's order key.
   sendMessage: vi.fn(async () => {
     order.push('mls');
@@ -700,6 +732,8 @@ beforeEach(() => {
   server.answeredOnRingStatus = 200;
   workerAnswers.groupKeys = null;
   workerAnswers.added = [];
+  workerAnswers.commands = [];
+  workerAnswers.rollAnswer = 'ok';
   FakeTransform.made = [];
   workerAnswers.report = { sender: 250, receiver: 251 };
   workerAnswers.terminated = 0;
@@ -6175,7 +6209,7 @@ describe('a group call, client side (WP-GC2)', () => {
       .mock.calls.find(([url]) => String(url).includes('/api/calls/initiate'));
     expect(JSON.parse(String((initiate![1] as RequestInit).body))).toMatchObject({
       groupId: 'group-1',
-      groupCallVersion: 1,
+      groupCallVersion: 2,
     });
   });
 
@@ -6429,6 +6463,260 @@ describe('a group call, client side (WP-GC2)', () => {
     expect(FakeTransform.made.find((o) => o.side === 'receiver')?.peer).toBe('dave');
   });
 
+  describe('the call key follows the group epoch (wiring)', () => {
+    /** The commands of one type, in the order the service posted them. */
+    const posted = (type: string) => workerAnswers.commands.filter((c) => c.type === type);
+    const logLines = async () => {
+      const { appendLog } = await import('$lib/utils/sessionLog');
+      return vi.mocked(appendLog).mock.calls.map(([l]) => String(l));
+    };
+    const started: CallService[] = [];
+    const newService = () => {
+      const service = new CallService(fakeMls);
+      started.push(service);
+      return service;
+    };
+    beforeEach(() => {
+      callGroup = { local: 0, server: 1, frame: Promise.withResolvers<void>() };
+    });
+    // Ends each call, which ends its watch: a watch left running would roll on the next test's moves.
+    afterEach(() => {
+      for (const service of started.splice(0)) service.endCall();
+    });
+
+    it('keys the worker with the key id of the epoch, and a late participant with the same id', async () => {
+      applyCallGroupFrame(0x10009);
+      const service = newService();
+      const ws = await groupCaller(service);
+      expect(posted('setGroupKeys')).toEqual([expect.objectContaining({ keyId: 9 })]);
+      ws.deliver({ type: 'PeerReady', initiator: true, peer: 'dave:seat-d' });
+      await settle();
+      await settle();
+      expect(posted('addReceiveKey')).toEqual([
+        expect.objectContaining({ peer: 'dave', keyId: 9 }),
+      ]);
+    });
+
+    it('an epoch move rolls the keys: one rollGroupKeys with the new key id and a roll id', async () => {
+      const service = newService();
+      await groupCaller(service);
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      applyCallGroupFrame(5);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toEqual([
+        expect.objectContaining({ keyId: 5, rollId: expect.any(Number) }),
+      ]);
+      expect(posted('holdSend')).toHaveLength(0);
+    });
+
+    it('a lagging epoch cache never rolls keys the worker already holds, nor holds sending', async () => {
+      const service = newService();
+      await groupCaller(service);
+      // The cache (`getEpoch`, a JS mirror on Tauri) reads another epoch than the group is at:
+      // the export reports the epoch the held keys already are at.
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      try {
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+      } finally {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      expect(posted('holdSend')).toHaveLength(0);
+    });
+
+    it('a lagging cache costs ONE export per wake, never one per member, and is said once per reading', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      try {
+        const before = exports.mock.calls.length;
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+        // The probe is this device's own key alone: the keyed call has other members.
+        expect(exports.mock.calls.length - before).toBe(1);
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+        expect(exports.mock.calls.length - before).toBe(2);
+      } finally {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      const said = (await logLines()).filter((l) => l.includes('the epoch cache reads 7'));
+      expect(said).toHaveLength(1);
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+    });
+
+    it('a worker keyed again while sending is withdrawn gets holdSend IMMEDIATELY behind setGroupKeys', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const internals = service as unknown as {
+        sendHeld: boolean;
+        workerKeyReady: Promise<void> | null;
+        ensureWorkerKeyReady: () => Promise<void>;
+      };
+      internals.sendHeld = true;
+      internals.workerKeyReady = null;
+      const from = workerAnswers.commands.length;
+      const ready = internals.ensureWorkerKeyReady();
+      // BEFORE the worker has answered `keyReady`: both commands are already posted, in this order.
+      // (A hold posted from the `keyReady` handler leaves a window where frames are sealed under the
+      // old keys; it would not be in the list yet here.)
+      const types = workerAnswers.commands.slice(from).map((c) => c.type);
+      expect(types).toEqual(['setGroupKeys', 'holdSend']);
+      await ready;
+    });
+
+    describe('what the epoch cache is accused of, when one export proves the keys current', () => {
+      const wake = async (reading: number) => {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => reading);
+        try {
+          applyCallGroupFrame(0x10009);
+          await settle();
+          await settle();
+        } finally {
+          vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+        }
+      };
+      const warned = async () =>
+        (await logLines()).filter((l) => l.includes('WARN the epoch cache reads'));
+
+      it('a reading ABOVE the proven epoch is a defect: WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        await wake(0x10010);
+        expect(await warned()).toEqual([expect.stringContaining('reads 65552')]);
+      });
+
+      it('a group the cache has no entry for (reads 0) is a defect: WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        await wake(0);
+        expect(await warned()).toEqual([expect.stringContaining('reads 0')]);
+      });
+
+      it('a reading below the held epoch is a refresh in flight: debug, never WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+        try {
+          await wake(4);
+          expect(debug).toHaveBeenCalledWith(expect.stringContaining('the epoch cache reads 4'));
+        } finally {
+          debug.mockRestore();
+        }
+        expect(await warned()).toEqual([]);
+        // Said in the exported call log too, at a debug prefix.
+        expect(await logLines()).toEqual(
+          expect.arrayContaining([expect.stringContaining('[Call] debug: the epoch cache reads 4')])
+        );
+        expect(posted('rollGroupKeys')).toHaveLength(0);
+      });
+    });
+
+    it('a hold set by a failed probe is retried by the next wake even once the cache reads the held epoch', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      // A wake while the cache lags; the probe export throws once, so sending is withdrawn.
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      exports.mockRejectedValueOnce(new Error('export unavailable'));
+      try {
+        applyCallGroupFrame(callGroup.local);
+        await settle();
+        await settle();
+      } finally {
+        // The cache catches up: it now reads the held epoch.
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      expect(posted('holdSend')).toHaveLength(1);
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      expect(await logLines()).toContain(
+        '[Call] the call keys follow the group again - sending resumes'
+      );
+    });
+
+    it('three wakes refused for the same reason say ERROR once, and the count when a roll lands', async () => {
+      const service = newService();
+      await groupCaller(service);
+      workerAnswers.rollAnswer = 'refuse';
+      for (const epoch of [5, 6, 7]) {
+        applyCallGroupFrame(epoch);
+        await settle();
+        await settle();
+      }
+      // The worker refused three times, with one detail each time.
+      expect(posted('rollGroupKeys')).toHaveLength(3);
+      const errors = () =>
+        logLines().then((ls) =>
+          ls.filter((l) => l.includes('ERROR the call keys could not follow'))
+        );
+      expect(await errors()).toHaveLength(1);
+      expect(posted('holdSend')).toHaveLength(3);
+      workerAnswers.rollAnswer = 'ok';
+      applyCallGroupFrame(8);
+      await settle();
+      await settle();
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('refused 2 more time(s) for the same reason'),
+        ])
+      );
+    });
+
+    it('a refused roll withdraws the send key, and the next wake retries', async () => {
+      const service = newService();
+      await groupCaller(service);
+      workerAnswers.rollAnswer = 'refuse';
+      applyCallGroupFrame(5);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      expect(posted('holdSend')).toHaveLength(1);
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('ERROR the call keys could not follow')])
+      );
+      // The watch lives: the next wake derives again, and a worker that takes it resumes sending.
+      workerAnswers.rollAnswer = 'ok';
+      applyCallGroupFrame(6);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys').map((c) => c.keyId)).toEqual([5, 6]);
+      expect(await logLines()).toContain(
+        '[Call] the call keys follow the group again - sending resumes'
+      );
+    });
+
+    it('a leg whose key was exported at another epoch waits for the roll instead of handing a key of the wrong generation', async () => {
+      const service = newService();
+      const ws = await groupCaller(service);
+      // The group moved: the export for the late participant reports epoch 5, the keys are at 0.
+      callGroup.local = 5;
+      ws.deliver({ type: 'PeerReady', initiator: true, peer: 'dave:seat-d' });
+      await settle();
+      await settle();
+      // No frame was applied, so no roll ran: the leg waits and nothing was handed to the worker.
+      expect(posted('addReceiveKey')).toHaveLength(0);
+      // The commit's frame lands: the roll carries dave's key, and the leg resumes.
+      applyCallGroupFrame(5);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      // ... and the leg is keyed under the new generation once the roll lands (the wait resolved).
+      expect(posted('addReceiveKey')).toEqual([
+        expect.objectContaining({ peer: 'dave', keyId: 5 }),
+      ]);
+    });
+  });
+
   it('a 1:1 call keeps its wire: no `to` on any frame, one `call` kind invite', async () => {
     const service = new CallService(fakeMls);
     vi.mocked(fakeMls.sendMessage).mockClear();
@@ -6528,7 +6816,7 @@ describe('a group call, client side (WP-GC2)', () => {
       .mocked(apiFetch)
       .mock.calls.map(([url]) => String(url))
       .find((url) => url.includes('/api/calls/room-token'));
-    expect(new URL(token!).searchParams.get('groupCallVersion')).toBe('1');
+    expect(new URL(token!).searchParams.get('groupCallVersion')).toBe('2');
     // The callee's own answered notice travels as the group call's kind.
     expect(sentGroupFrames().some((m) => m?.groupCall?.answered)).toBe(true);
   });

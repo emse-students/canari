@@ -1893,6 +1893,17 @@ export class WebMlsService extends BaseMlsService {
     return this.client.export_secret(groupId, label, context, keyLen);
   }
 
+  /** WASM client wrapper - `export_secret_at_epoch`: the secret and the epoch it ran at, atomically. */
+  async exportSecretAtEpoch(
+    groupId: string,
+    label: string,
+    context: Uint8Array,
+    keyLen: number
+  ): Promise<{ secret: Uint8Array; epoch: number }> {
+    if (!this.client) throw new Error('WC not initialized');
+    return this.client.export_secret_at_epoch(groupId, label, context, keyLen);
+  }
+
   /** WASM client wrapper - publishes this device's static fallback KeyPackage to the delivery service, including device name/OS metadata. */
   async publishKeyPackage(keyPackage: DatedKeyPackage): Promise<void> {
     const base64 = toBase64(keyPackage.bytes);

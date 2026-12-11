@@ -12,12 +12,14 @@
  */
 
 /**
- * The version of the group-call protocol this build speaks (WP-GC2): 1 = the peer-to-peer mesh. Sent
+ * The version of the group-call protocol this build speaks (WP-GC2): 2 = the peer-to-peer mesh whose
+ * media key follows the group's epoch (1, the first mesh, sealed under a random IV and cannot share a
+ * call with 2; the SFU leg is 3). Sent
  * on `initiate`, `room-token` and every push registration (`groupCallVersion`), so the server rings
  * for a group call, and hands a group call's token to, only a build that can carry one
  * (chat-delivery `GROUP_CALL_MESH_VERSION`).
  */
-export const GROUP_CALL_VERSION = 1;
+export const GROUP_CALL_VERSION = 2;
 
 /** Thrown when a room token is not a JWT whose payload is JSON: the server's answer is unreadable. */
 export class RoomTokenUnreadableError extends Error {

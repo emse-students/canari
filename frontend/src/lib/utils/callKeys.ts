@@ -23,11 +23,20 @@
  * docs/wiki/frontend/modules/calls.md). The two labels never meet: no context of one is a context
  * of the other, and the label is part of the export.
  *
+ * THE KEY FOLLOWS THE GROUP'S EPOCH (the call key rollover). The exporter secret changes with every
+ * MLS epoch, so a call that outlives a commit - an add, a remove, an update - re-derives every key
+ * at the new epoch with the SAME label and context (`deriveGroupCallKeysAt`), and each frame names
+ * the key it is sealed under by the low 16 bits of that epoch (`callKeyId`, in the frame's IV). A
+ * member admitted at E+1 derives the E+1 keys after its Welcome and opens the media sent under them;
+ * a member removed at E+1 never learns them, and nothing is sealed under the keys it holds.
+ *
  * WHAT A GROUP KEY DOES NOT PROVE. Every member of the conversation can export every member's key -
  * the exporter secret is shared by the group - so a frame that opens under Bob's key was sealed by a
  * member, not necessarily by Bob. The same holds for the 1:1 roles; the call's E2E claim is "no
  * one outside the conversation", never "this exact member".
  */
+
+import { callKeyId } from './callFrameAad';
 
 /** The MLS exporter label of call media keys; `v2` is the per-direction derivation. */
 export const CALL_MEDIA_EXPORT_LABEL = 'mls-webrtc-media-v2';
@@ -51,6 +60,17 @@ export type ExportSecret = (
   context: Uint8Array,
   length: number
 ) => Promise<Uint8Array>;
+
+/**
+ * `IMlsService.exportSecretAtEpoch`, narrowed: the secret AND the epoch it was exported at, read
+ * from one group state. A call key's id comes from THIS epoch and from no separate read.
+ */
+export type ExportSecretAtEpoch = (
+  groupId: string,
+  label: string,
+  context: Uint8Array,
+  length: number
+) => Promise<{ secret: Uint8Array; epoch: number }>;
 
 /** The exporter context of the key `sender` encrypts with in the call `callId`: `<callId>|<role>`. */
 export function directionContext(callId: string, sender: CallRole): Uint8Array {
@@ -101,6 +121,49 @@ export function deriveSenderKey(
   );
 }
 
+/**
+ * Runs `derive` over an exporter that reports the epoch of every export, and returns its result
+ * with the ONE epoch they all ran at. Each export names its own epoch (atomically with the bytes), so
+ * nothing is read beside it; when the exports disagree a commit landed between them, the result is
+ * discarded (`zero`) and derived again. Epochs only advance, so a retry follows an OBSERVED commit,
+ * never a delay.
+ */
+async function atOneEpoch<T>(
+  exportAt: ExportSecretAtEpoch,
+  derive: (exportSecret: ExportSecret) => Promise<T>,
+  zero: (value: T) => void
+): Promise<{ value: T; epoch: number }> {
+  for (;;) {
+    const epochs = new Set<number>();
+    const value = await derive(async (g, label, context, length) => {
+      const out = await exportAt(g, label, context, length);
+      epochs.add(out.epoch);
+      return out.secret;
+    });
+    if (epochs.size === 1) return { value, epoch: [...epochs][0] };
+    zero(value);
+  }
+}
+
+/**
+ * `deriveSenderKey` with the epoch the export ran at: for a participant keyed after the call's keys
+ * were derived, whose key must belong to the SAME epoch as the keys the worker holds (the caller
+ * compares `epoch`, and derives again after a rollover).
+ */
+export async function deriveSenderKeyAt(
+  exportAt: ExportSecretAtEpoch,
+  groupId: string,
+  callId: string,
+  senderUserId: string
+): Promise<{ key: Uint8Array; epoch: number }> {
+  const { value, epoch } = await atOneEpoch(
+    exportAt,
+    (exp) => deriveSenderKey(exp, groupId, callId, senderUserId),
+    (key) => key.fill(0)
+  );
+  return { key: value, epoch };
+}
+
 /** A group call's keys on one device: its own send key and one receive key per other participant. */
 export interface GroupCallKeys {
   send: Uint8Array;
@@ -130,6 +193,66 @@ export async function deriveGroupCallKeys(
     receive.set(peer, await deriveSenderKey(exportSecret, groupId, callId, peer));
   }
   return { send, receive };
+}
+
+/** A group call's keys as of ONE MLS epoch, and the id every frame sealed under them carries. */
+export interface EpochGroupCallKeys extends GroupCallKeys {
+  /** The MLS epoch every key here was exported at. */
+  epoch: number;
+  /** `callKeyId(epoch)`: what a frame names its key by. */
+  keyId: number;
+}
+
+/**
+ * `deriveGroupCallKeys` at the epoch every export reports (`atOneEpoch`): the keys of one set are of
+ * one epoch, and `keyId` is derived from the epoch the exporter itself returned, never from a
+ * separate `getEpoch` (a JS cache on native, ordered against nothing).
+ */
+export async function deriveGroupCallKeysAt(
+  exportAt: ExportSecretAtEpoch,
+  groupId: string,
+  callId: string,
+  selfUserId: string,
+  peerUserIds: Iterable<string>
+): Promise<EpochGroupCallKeys> {
+  const peers = [...peerUserIds];
+  const { value, epoch } = await atOneEpoch(
+    exportAt,
+    (exp) => deriveGroupCallKeys(exp, groupId, callId, selfUserId, peers),
+    (keys) => {
+      keys.send.fill(0);
+      for (const k of keys.receive.values()) k.fill(0);
+    }
+  );
+  return { ...value, epoch, keyId: callKeyId(epoch) };
+}
+
+/**
+ * `deriveGroupCallKeysAt` over a roster proved to belong to the epoch the keys were exported at.
+ * The roster (`readPeers`, the tree's members) and the export are two reads, and a commit can land
+ * between them: keys of epoch E+1 over the members of E would leave a member the commit ADDED
+ * without a key, and the watch (the held epoch now equals the group's) would never derive again.
+ * So the roster is read before AND after the derivation, and the keys are kept only when both reads
+ * name the same members; otherwise they are zeroed and derived again. A retry follows an OBSERVED
+ * change of the roster, never a delay.
+ */
+export async function deriveGroupCallKeysForRoster(
+  readPeers: () => Promise<string[]>,
+  exportAt: ExportSecretAtEpoch,
+  groupId: string,
+  callId: string,
+  selfUserId: string
+): Promise<EpochGroupCallKeys> {
+  const norm = (peers: string[]) =>
+    [...new Set(peers.map((p) => p.toLowerCase()))].sort().join('\n');
+  for (;;) {
+    const before = await readPeers();
+    const keys = await deriveGroupCallKeysAt(exportAt, groupId, callId, selfUserId, before);
+    const after = await readPeers();
+    if (norm(before) === norm(after)) return keys;
+    keys.send.fill(0);
+    for (const k of keys.receive.values()) k.fill(0);
+  }
 }
 
 /**

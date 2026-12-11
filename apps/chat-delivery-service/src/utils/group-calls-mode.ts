@@ -30,11 +30,19 @@ export const MESH_SEATS_VIDEO = 3;
 
 /**
  * The group-call version of a binary that speaks the MESH: one connection and one per-sender key
- * per other participant, signalling addressed by peer. A device declares what it speaks on every
- * push registration (`push_token."groupCallVersion"`, migration 050) and on every group call's
- * initiate and room-token request; 0 - an absent field - is a build that predates group calls.
+ * per other participant, signalling addressed by peer, and - from 2 - a media key that FOLLOWS THE
+ * GROUP'S EPOCH, its id in the first two bytes of every frame's IV (calls.md, "The call key follows
+ * the group's epoch"). A device declares what it speaks on every push registration
+ * (`push_token."groupCallVersion"`, migration 050) and on every group call's initiate and
+ * room-token request; 0 - an absent field - is a build that predates group calls.
+ *
+ * VERSION 1 IS RETIRED, NOT KEPT: a v1 build seals every frame under a fully random IV, so a v2
+ * build reads its first two bytes as a key id and refuses every frame, and the reverse. The two
+ * cannot share a call, so the server refuses a v1 build a group call's ring and token (the
+ * mechanism of `assertSpeaksTheMesh` and the ring fan-out), which is what keeps a mixed call from
+ * connecting in one-way silence.
  */
-export const GROUP_CALL_MESH_VERSION = 1;
+export const GROUP_CALL_MESH_VERSION = 2;
 
 /**
  * The group-call version of a binary that ALSO speaks the SFU leg, in BOTH its flavours - `sfu`
@@ -45,7 +53,7 @@ export const GROUP_CALL_MESH_VERSION = 1;
  * only builds that declared it are rung for, or given a token to, a relayed call - a mesh-only build
  * joins `p2p` and would be refused `mode-mismatch` (review of #3497).
  */
-export const GROUP_CALL_SFU_VERSION = 2;
+export const GROUP_CALL_SFU_VERSION = 3;
 
 /**
  * The group-call version a request or a registration declared: a non-negative integer, capped at
