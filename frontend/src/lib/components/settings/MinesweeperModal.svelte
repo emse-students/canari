@@ -55,6 +55,12 @@
   import MinesweeperModeModal from '../games/MinesweeperModeModal.svelte';
   import MinerLamp from '../games/MinerLamp.svelte';
   import { cloneBoard, type TimedMove } from '$lib/minesweeper/replay';
+  import {
+    createPointerTally,
+    deviceClass,
+    dominantPointer,
+    notePress,
+  } from '$lib/minesweeper/playContext';
   import MinesweeperCell from './MinesweeperCell.svelte';
   import {
     HAPTIC_FLAG,
@@ -219,6 +225,8 @@
   let cheatWatch = createCheatWatch();
   /** The last trusted input and the digs made with none behind them (`trust.ts`): a script's digs have no hand. */
   let inputWitness = createInputWitness();
+  /** The trusted presses of this game per pointer kind (`playContext.ts`), sent with a ranked win as context. */
+  let pointerTally = createPointerTally();
   /** The grid of cells, audited for anything the game did not draw (`domAudit.ts`). */
   let gridEl: HTMLElement | null = $state(null);
   /** Something other than the game drew on the board during this game: evidence for a moderator, never a verdict. */
@@ -358,6 +366,7 @@
     moves = [];
     cheatWatch = createCheatWatch();
     inputWitness = createInputWitness();
+    pointerTally = createPointerTally();
     domTampered = false;
     rankedDigs = 0;
     submitMessage = null;
@@ -555,6 +564,8 @@
       moves,
       claimedDurationMs,
       domTampered,
+      pointerType: dominantPointer(pointerTally) ?? undefined,
+      deviceClass: deviceClass(),
     });
     submitPending = true;
     winRank = null;
@@ -593,7 +604,10 @@
       const trusted = isTrustedEvent(e);
       noteInput(inputWitness, trusted, performance.now());
       const shape = pointerShape(e);
-      if (shape) noteShape(inputWitness, trusted, shape);
+      if (shape) {
+        noteShape(inputWitness, trusted, shape);
+        notePress(pointerTally, trusted, shape.type, shape.pointerType);
+      }
     };
     for (const type of INPUT_EVENTS)
       window.addEventListener(type, seeInput, { capture: true, passive: true });
