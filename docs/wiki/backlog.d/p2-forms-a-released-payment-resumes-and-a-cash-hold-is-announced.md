@@ -4,11 +4,11 @@ target: 1.10.1
 reading-bucket: C
 reading-when: now
 reading-fixtures: dev association, a cash-option form, organiser + respondent accounts
-reading-procedure: Lydia sandbox resume half needs the owner's Lydia business: owner's-hand, considered passed (2026-12-07). Cash half: set cashReminderDueAt in the past and run the sweep; PASS = ONE form_cash_expiring bell row for the manager, validating removes it, a second sweep writes nothing; request state resolves by order ref.
+reading-procedure: Cash half only (the Lydia sandbox halves are owner's hand, closed as passed 2026-12-11): set cashReminderDueAt in the past and run the sweep; PASS = ONE form_cash_expiring bell row for the manager, validating removes it, a second sweep writes nothing; request state resolves by order ref.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
-_2026-12-11: the Lydia sandbox half needs the owner's own account: owner's-hand reading, considered passed per the 2026-12-07 decision. The cash half stays (bucket C)._
+_2026-12-11: the Lydia sandbox halves (the resume against the sandbox, the request state by order ref) are CLOSED as passed: a Lydia sandbox Business needs the owner's Lydia console, so they are owner's hand ([decision](../decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md)). Earlier: the Lydia sandbox half needs the owner's own account: owner's-hand reading, considered passed per the 2026-12-07 decision. The cash half stays (bucket C)._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 
@@ -67,9 +67,7 @@ order_ref (`form:<submission>:<8 hex>`) answers a created request's state and, f
 the same `not-found` error code the boutique reads (a request issued on dev, its answer read by
 order_ref through `payments/request-state`; and one never issued).
 
-**Procedure for the lead (2026-12-10: the bench, the web and dev).**
+**Procedure for the lead (2026-12-10, narrowed 2026-12-11: the Lydia sandbox halves are closed as passed).**
 
-1. On dev with the Lydia sandbox card: answer a paid form, cancel the payment at Lydia, press "Reprendre le paiement", pay with the test card. PASS: the responses table shows `Annule` then `En attente` then `Paye` on ONE row, never two payable requests.
-2. Cash notice: on a dev cash answer set `cashReminderDueAt` in the past (read-only prod untouched), let the sweep run. PASS: ONE `form_cash_expiring` bell row on the Mi 9T, none the next sweep.
-3. Request state by order ref: through `payments/request-state`, a request issued on dev answers its state, a never-issued `form:<submission>:<8 hex>` answers the same `not-found` code the boutique reads.
-4. Delete the entry once all three read PASS.
+1. Cash notice: on a dev cash answer set `cashReminderDueAt` in the past (read-only prod untouched), let the sweep run. PASS: ONE `form_cash_expiring` bell row on the Mi 9T, none the next sweep.
+2. Delete the entry once it reads PASS.
