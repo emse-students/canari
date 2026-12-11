@@ -1,4 +1,14 @@
-import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
+
+import { Quiz } from './quiz.entity';
 import type { ValidQuestion } from '../canaquiz-question';
 import type { CanaquizGameMode, CanaquizGameStatus } from '../canaquiz-game.constants';
 
@@ -18,6 +28,11 @@ export class QuizGame {
   @Column({ type: 'uuid' })
   @Index('quiz_games_quiz')
   quizId: string;
+
+  /** The RESTRICT the migration declares (a quiz is soft-deleted, so a played game keeps its quiz). */
+  @ManyToOne(() => Quiz, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'quizId', foreignKeyConstraintName: 'quiz_games_quizId_fkey' })
+  quiz?: Quiz;
 
   @Column({ type: 'varchar', length: 255 })
   hostId: string;
