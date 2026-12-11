@@ -52,5 +52,9 @@ describe('the last two names that ended in an ellipsis', () => {
     expect(swift).toContain('.byClipping');
     expect(swift).not.toContain('byTruncatingTail');
     expect(swift).toContain('CAGradientLayer');
+    expect(swift).toContain('layer.mask =');
+    expect(swift).toContain('fadesTitle');
+    expect(swift).toContain('setDisableActions(true)');
+    expect(swift).toContain('label.superview?.layoutIfNeeded()');
   });
 });

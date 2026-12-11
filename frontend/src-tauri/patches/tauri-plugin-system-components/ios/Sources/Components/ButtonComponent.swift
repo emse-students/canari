@@ -188,6 +188,10 @@ final class CanariButton: UIButton {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard fadesTitle, let label = titleLabelView(in: self) else { return }
+        // The label is laid out by the button's internal content view, which runs AFTER this pass:
+        // force it now, so the width read below is the final one on every pass (first draw, rotation).
+        label.superview?.layoutIfNeeded()
+        label.layoutIfNeeded()
         let width = label.bounds.width
         let textSize = label.attributedText?.size().width ?? label.intrinsicContentSize.width
         let isOverflowing = width > 0 && textSize > width + 0.5
@@ -200,6 +204,10 @@ final class CanariButton: UIButton {
             label.layer.mask = nil
             return
         }
+        // No implicit 0.25 s animation of the standalone mask layer's frame, colours and locations.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let fade = (label.layer.mask as? CAGradientLayer) ?? CAGradientLayer()
         // The last 2 em of the label, like the web: opaque, then transparent at the end of the line.
         let start = max(0, 1 - (2 * label.font.pointSize) / width)
@@ -221,7 +229,6 @@ final class CanariButton: UIButton {
         }
         return nil
     }
-
 
     /// Wires the `menu` event and applies the patched props, at creation.
     func install(
