@@ -73,7 +73,7 @@ export const GAME_PACE_MIN_MOVES = 100;
  * (95th percentile 0.2%, median 0), the cheated wins that prompted it 3.1% to 10.7% (pairs 14-50 ms apart, almost all
  * on adjacent cells).
  */
-export const DOUBLE_TAP_GAP_MS = 50;
+const DOUBLE_TAP_GAP_MS = 50;
 export const DOUBLE_TAP_LIMIT = 0.02;
 
 /**
@@ -171,12 +171,12 @@ export interface GapStats {
 }
 
 /** No gap seen yet. */
-export function createGapStats(): GapStats {
+function createGapStats(): GapStats {
   return { gaps: 0, doubleTaps: 0, sd: 0, sg: 0, sdd: 0, sdg: 0 };
 }
 
 /** Adds the gap between two consecutive moves. */
-export function pushPair(stats: GapStats, last: PlacedMove, next: PlacedMove): void {
+function pushPair(stats: GapStats, last: PlacedMove, next: PlacedMove): void {
   const g = next.t - last.t;
   const d = Math.hypot(next.x - last.x, next.y - last.y);
   stats.gaps++;

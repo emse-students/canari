@@ -392,7 +392,9 @@ export class MinesweeperService {
     // whatever the board says.
     const rhythm = rhythmFault(dto.moves);
     const times = dto.moves.map((m) => m.t);
-    const pairs = gapStatsOf(dto.moves);
+    // Read from a copy the server built, an array by construction: the loop over it is bounded by what
+    // `map` produced, never by a `length` the request could name (CodeQL js/loop-bound-injection).
+    const pairs = gapStatsOf(dto.moves.map((m) => ({ x: m.x, y: m.y, t: m.t })));
     const pairFault = gapStatsFault(pairs);
     const handFault = paceFault(times)
       ? 'impossible_pace'
