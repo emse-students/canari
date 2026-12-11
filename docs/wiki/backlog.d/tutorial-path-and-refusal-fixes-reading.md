@@ -1,15 +1,16 @@
 ## P3 - Reading owed - Read the 1.8.4-alpha.1 UI fixes on the iPhone 12 and the Mi 9T
 
 target: 1.10.1
-reading-bucket: E
-reading-also: D
+reading-bucket: D
 reading-when: now
-reading-fixtures: iPhone 12 and Mi 9T accounts, a HEIC and a GIF pushed to the phone
-reading-procedure: iPhone: Games > Learn opens at its top ("Games" back link visible) and stays so after a scroll and back; solve a lesson; PASS = "Retour au parcours" pinned and clears the tab bar at scroll 0 and at the end. Mi 9T: pick a HEIC in a surface that refuses it ("image_not_cleanable"), then a valid GIF; PASS = the notice disappears (if the picker is not drivable, record it).
+reading-fixtures: Mi 9T account, a HEIC and a GIF pushed to the phone
+reading-procedure: Mi 9T: pick a HEIC in a surface that refuses it ("image_not_cleanable"), then a valid GIF; PASS = the notice disappears (if the picker is not drivable, record it). The iPhone half passed 2026-12-11.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+
+_2026-12-11, iPhone 12 `1.10.1-alpha.3` on dev ([verdicts](../device-readings-1-10-1-iphone.md)): both iPhone bullets PASS (Games > Learn opens at its top with the "Games" back link visible and again after leaving and re-entering; a solved lesson shows "Back to the path" pinned above the tab bar). Left: the Mi 9T HEIC then GIF bullet only._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

@@ -1,14 +1,6 @@
-## P3 - Reading owed - the iOS app's "View the form" opens the form in place
+## P3 - The form fill page opened from the manager or the editor has a Back arrow that lands on the feed, not where the reader was
 
-target: 1.10.1
-reading-bucket: E
-reading-when: now
-reading-fixtures: iPhone 12 with a dev account that owns a form
-reading-procedure: Tap "View the form" in the manager, then in the editor; PASS = the fill page opens in place in the app and Back returns to the manager.
-
-_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
-
-_2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
+target: 1.10.2
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
@@ -21,11 +13,8 @@ opens a tab on the web; the form editor's "Voir le formulaire" does the same on 
 `window.open` sites were audited: the calendar button is already guarded by `isTauriRuntime`, and the
 sibling-site opener goes through the system browser on the native shells.
 
-**The reading that deletes this entry**: on the iPhone, "View the form" in the manager AND "Voir le formulaire" in the form editor open the fill page and Back returns
-to where the reader was; then the form-answer draft reading that was blocked by it.
+**Read on the iPhone 12 (1.10.1-alpha.3, dev, 2026-12-11, [verdicts](../device-readings-1-10-1-iphone.md)): the fill page opens in place (PASS), the Back arrow does not return to the manager (FAIL).**
+From Menu > Forms > "My forms", "View the form" opened the fill page in the app; Back landed on the Feed.
+Cause: `leaveForm` in `frontend/src/routes/forms/[id]/+page.svelte` goes to `?redirect=` and defaults to `/posts`, and neither `formViewHref` (`frontend/src/lib/forms/publish.ts`) nor `openFormView` adds one, so the docstring's "the Back arrow returns to the manager" is not true.
 
-**Procedure for the lead (2026-12-10: the bench, the web and dev).**
-
-1. On the iPhone 12 (dev build), as a test account holding a form, open the form manager and tap "View the form". PASS: the fill page opens in place in the app.
-2. Press Back. PASS: the reader returns to where they were (the manager).
-3. Repeat with "Voir le formulaire" in the form editor, then take the form-answer draft reading that this blocked (type an answer, reload, the draft is restored).
+**To build:** `openFormView` and the editor's "Voir le formulaire" pass the page they were opened from (`/forms` or the editor path) as `?redirect=` on the native shell, with a test that the href carries it; then re-read on the iPhone (manager and editor).
