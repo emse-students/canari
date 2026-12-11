@@ -552,13 +552,6 @@ const BENIGN = [
 // a widening - `[0-9a-f]{64}|system` cannot match an arbitrary path segment.
 const BENIGN_HTTP = [
   { path: /\/api\/users\/(?:[0-9a-f]{64}|system)\/avatar$/, status: [404] },
-  // A BRAND-NEW DEVICE HAS NO LOCAL "notepad moved" MARK, SO IT ASKS THE OLD NOTES ENDPOINT ONCE, and
-  // the server answers 410 NOTEPAD_MOVED: the designed ANSWER "none held here", read by
-  // `readNotepadForMove` (docs/wiki/legacy-compatibility.md). The browser still files the status
-  // as a console error. Found on HEAL-NEW-0, 2026-12-10, where it was the only thing besides the
-  // history-ask lines that turned the row FAIL; the same 410 sat in the 2026-12-05 PASS-DIRTY row.
-  // Status 410 only: a 5xx or a 401 on the same path still reads as an error.
-  { path: /\/api\/users\/me\/notes$/, status: [410] },
 ];
 
 /** True when this exact (path, status) pair is one of the understood failures. */
