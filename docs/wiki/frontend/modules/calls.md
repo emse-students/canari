@@ -4944,7 +4944,8 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   **A hold is retried by the next wake even when the cache reads the held epoch** (`watchCallKeyEpoch`
   rolls when `sendHeld || epochNow !== heldEpoch`): a probe that failed during a lagging-cache wake
   would otherwise leave sending held for the rest of the call. One attempt per wake, so a refusal
-  that repeats (a digest refusal) logs ERROR once per wake and never spins.
+  that repeats (a digest refusal) never spins, and is said at ERROR ONCE per distinct cause (like the
+  toast), with the count of later refusals said when a roll lands or the call ends.
   A quiet group has no further event to retry on, so after a failed roll nothing re-arms until
   the group's next frame, drain or catch-up: it FAILS CLOSED (muted, with the toast), never open.
   A tap-to-retry on the toast is not built (the toast carries no action).

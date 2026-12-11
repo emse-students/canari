@@ -6644,6 +6644,34 @@ describe('a group call, client side (WP-GC2)', () => {
       );
     });
 
+    it('three wakes refused for the same reason say ERROR once, and the count when a roll lands', async () => {
+      const service = newService();
+      await groupCaller(service);
+      workerAnswers.rollAnswer = 'refuse';
+      for (const epoch of [5, 6, 7]) {
+        applyCallGroupFrame(epoch);
+        await settle();
+        await settle();
+      }
+      // The worker refused three times, with one detail each time.
+      expect(posted('rollGroupKeys')).toHaveLength(3);
+      const errors = () =>
+        logLines().then((ls) =>
+          ls.filter((l) => l.includes('ERROR the call keys could not follow'))
+        );
+      expect(await errors()).toHaveLength(1);
+      expect(posted('holdSend')).toHaveLength(3);
+      workerAnswers.rollAnswer = 'ok';
+      applyCallGroupFrame(8);
+      await settle();
+      await settle();
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('refused 2 more time(s) for the same reason'),
+        ])
+      );
+    });
+
     it('a refused roll withdraws the send key, and the next wake retries', async () => {
       const service = newService();
       await groupCaller(service);

@@ -612,6 +612,14 @@ export class CallService {
    * once per wake. Reset by `cleanup`.
    */
   private laggingEpochReading: number | null = null;
+  /**
+   * The cause of the hold already said at ERROR (`holdSending`) and how many wakes since were
+   * refused for the same reason: a refusal that repeats (a digest mismatch is deterministic) is said
+   * once per distinct cause, like the toast, never once per group frame. Reset by a roll that lands
+   * and by `cleanup`, which say the count.
+   */
+  private holdCause: string | null = null;
+  private holdRepeats = 0;
   /** Settled by the next rollover (or by the call's end): what a late participant's key waits on. */
   private rollWaits = new Set<{ resolve: () => void; reject: (e: unknown) => void }>();
   /** Settles the receive-key waits of late participants (`ensureReceiveKey`); `cleanup` calls each. */
@@ -2356,6 +2364,7 @@ export class CallService {
     this.keyEpochWatch = null;
     this.sendHeld = false;
     this.laggingEpochReading = null;
+    this.flushHoldRepeats();
     for (const w of this.rollWaits) w.reject(new CallSetupAbandonedError('a key rollover'));
     this.rollWaits.clear();
     for (const abandon of this.receiveKeyWaits) abandon();
@@ -4905,14 +4914,32 @@ export class CallService {
    */
   private holdSending(signal: AbortSignal, cause: unknown): void {
     if (signal.aborted) return;
-    appendLog(
-      `[Call] ERROR the call keys could not follow the group's epoch (${String(cause)}) - sending is withdrawn until a rollover succeeds (held epoch ${this.groupKeys?.epoch ?? '?'})`
-    );
+    const why = String(cause);
+    if (why === this.holdCause) {
+      this.holdRepeats++;
+    } else {
+      this.flushHoldRepeats();
+      this.holdCause = why;
+      appendLog(
+        `[Call] ERROR the call keys could not follow the group's epoch (${why}) - sending is withdrawn until a rollover succeeds (held epoch ${this.groupKeys?.epoch ?? '?'})`
+      );
+    }
     this.encryptionWorker?.postMessage({ type: 'holdSend' });
     if (!this.sendHeld) showToast(m.call_group_send_held(), 'error');
     this.sendHeld = true;
     for (const w of this.rollWaits) w.reject(cause);
     this.rollWaits.clear();
+  }
+
+  /** Says how many wakes were refused again for the cause already said, then forgets the cause. */
+  private flushHoldRepeats(): void {
+    if (this.holdRepeats > 0) {
+      appendLog(
+        `[Call] the call keys were refused ${this.holdRepeats} more time(s) for the same reason (${this.holdCause ?? '?'})`
+      );
+    }
+    this.holdCause = null;
+    this.holdRepeats = 0;
   }
 
   /**
@@ -5036,6 +5063,7 @@ export class CallService {
     for (const k of base.receive.values()) k.fill(0);
     if (this.sendHeld) {
       this.sendHeld = false;
+      this.flushHoldRepeats();
       appendLog('[Call] the call keys follow the group again - sending resumes');
     }
     void keyFingerprint(keys.send).then(
