@@ -199,6 +199,17 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // owner becomes `[deleted]` and the row stays.
   'quizzes.ownerId': { action: 'anonymise' },
   'quiz_questions.config': NO_ACCOUNT('the prompt, choices and answers of a quiz question'),
+  // A played game (migration 211). The player rows of an erased account GO (their answers cascade, so
+  // the pseudonym, the typed answers and the points leave with them); the host of a game becomes
+  // `[deleted]` and the game stays until its 30-day sweep.
+  'quiz_players.userId': { action: 'delete' },
+  'quiz_answers.answer': NO_ACCOUNT(
+    'a choice, a value or a typed text of a player, deleted with the player'
+  ),
+  'quiz_games.hostId': { action: 'anonymise' },
+  'quiz_games.questions': NO_ACCOUNT(
+    'the snapshot of a quiz questions: prompts and choices, no account'
+  ),
   // A consumed code must stay consumed: NULL would hand it to the next student. The replacement is
   // unique PER ROW because `(cardId, claimedByUserId)` is a partial unique index.
   'partnership_codes.claimedByUserId': { action: 'anonymise' },
@@ -849,6 +860,8 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   },
   { label: 'forms', sql: `UPDATE forms SET "ownerId" = $2 WHERE "ownerId" = $1` },
   { label: 'quizzes', sql: `UPDATE quizzes SET "ownerId" = $2 WHERE "ownerId" = $1` },
+  { label: 'quiz_players', sql: `DELETE FROM quiz_players WHERE "userId" = $1` },
+  { label: 'quiz_games', sql: `UPDATE quiz_games SET "hostId" = $2 WHERE "hostId" = $1` },
   {
     label: 'form_item_images',
     sql: `UPDATE form_item_images SET "uploaderId" = $2 WHERE "uploaderId" = $1`,

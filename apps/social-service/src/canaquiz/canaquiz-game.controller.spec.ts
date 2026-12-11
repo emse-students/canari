@@ -1,0 +1,29 @@
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
+import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
+import { CanaquizGameController } from './canaquiz-game.controller';
+
+describe('CanaquizGameController', () => {
+  it('asks the deploy lock BEFORE the auth guard, like the authoring controller', () => {
+    const guards = Reflect.getMetadata(GUARDS_METADATA, CanaquizGameController) as unknown[];
+    expect(guards).toEqual([CanaquizEnabledGuard, NginxAuthGuard]);
+  });
+
+  it('hands the caller and the body to the service as they come', async () => {
+    const service = {
+      createGame: jest.fn().mockResolvedValue({}),
+      join: jest.fn().mockResolvedValue({}),
+      next: jest.fn().mockResolvedValue({}),
+      answer: jest.fn().mockResolvedValue({}),
+    };
+    const controller = new CanaquizGameController(service as never);
+    await controller.create('u1', 'quiz', { mode: 'phones' });
+    await controller.join('u2', { code: '123456', pseudonym: 'Zo' });
+    await controller.next('u1', 'game', { from: 'reveal' });
+    await controller.answer('u2', 'game', { questionIndex: 0, answer: { value: true } });
+    expect(service.createGame).toHaveBeenCalledWith('u1', 'quiz', 'phones');
+    expect(service.join).toHaveBeenCalledWith('u2', '123456', 'Zo');
+    expect(service.next).toHaveBeenCalledWith('game', 'u1', 'reveal');
+    expect(service.answer).toHaveBeenCalledWith('game', 'u2', 0, { value: true });
+  });
+});

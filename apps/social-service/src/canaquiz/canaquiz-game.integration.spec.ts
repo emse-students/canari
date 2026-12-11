@@ -1,0 +1,461 @@
+/**
+ * CANAQUIZ SLICE 2 AGAINST A REAL POSTGRESQL - migration 211 and the live game.
+ *
+ * A full two-player game on a FAKE CLOCK (the service reads time only through `CanaquizClock`, so no
+ * spec asserts a wall clock): lobby, a timed true/false, a poll, a multiple choice, a slide and a typed
+ * answer, with the scoring, the idempotent answers, the streaks, the gaps of the ranking and the
+ * authority all checked on the rows the SQL really writes.
+ *
+ * GATED ON `SOCIAL_IT_DATABASE_URL`, like the other integration files:
+ *
+ *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- canaquiz-game.integration
+ */
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { Client } from 'pg';
+import { DataSource } from 'typeorm';
+import { CanaquizClock, CanaquizEvents, type CanaquizGameEvent } from './canaquiz-events';
+import { CanaquizGameService } from './canaquiz-game.service';
+import { CanaquizService } from './canaquiz.service';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { QuizAnswer } from './entities/quiz-answer.entity';
+import { QuizGame } from './entities/quiz-game.entity';
+import { QuizPlayer } from './entities/quiz-player.entity';
+import { QuizQuestion } from './entities/quiz-question.entity';
+import { Quiz } from './entities/quiz.entity';
+
+const URL = process.env.SOCIAL_IT_DATABASE_URL;
+const maybe = URL ? describe : describe.skip;
+
+/** A clock a test moves by hand. */
+class FakeClock extends CanaquizClock {
+  constructor(public t = Date.UTC(2026, 0, 1, 12, 0, 0)) {
+    super();
+  }
+  now(): number {
+    return this.t;
+  }
+  advance(ms: number): void {
+    this.t += ms;
+  }
+}
+
+class RecordingEvents extends CanaquizEvents {
+  seen: CanaquizGameEvent[] = [];
+  publish(event: CanaquizGameEvent): void {
+    this.seen.push(event);
+  }
+}
+
+const q = (
+  kind: string,
+  config: Record<string, unknown>,
+  points: number,
+  timeLimitSec: number | null
+) => ({
+  kind,
+  prompt: `${kind}?`,
+  points,
+  timeLimitSec,
+  config,
+});
+
+const QUESTIONS = [
+  q('true_false', { correct: true }, 1000, 20),
+  q('poll', { multi: false, answers: [{ text: 'x' }, { text: 'y' }] }, 0, null),
+  q(
+    'multiple_choice',
+    { multi: false, answers: [{ text: 'a', correct: true }, { text: 'b' }] },
+    2000,
+    10
+  ),
+  q('slide', { body: 'hi' }, 0, null),
+  q('typed_answer', { accepted: ['Paris'] }, 1000, 10),
+];
+
+maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
+  const schema = `canaquiz_game_it_${Math.random().toString(36).slice(2, 10)}`;
+  let admin: Client;
+  let ds: DataSource;
+  let clock: FakeClock;
+  let events: RecordingEvents;
+  let authoring: CanaquizService;
+  let games: CanaquizGameService;
+
+  beforeAll(async () => {
+    admin = new Client({ connectionString: URL });
+    await admin.connect();
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    ds = new DataSource({
+      type: 'postgres',
+      url: URL,
+      entities: [Quiz, QuizQuestion, QuizGame, QuizPlayer, QuizAnswer],
+      synchronize: false,
+      extra: { options: `-c search_path=${schema},public` },
+    });
+    await ds.initialize();
+    for (const file of ['208_canaquiz.sql', '211_canaquiz_games.sql']) {
+      const sql = readFileSync(join(__dirname, '..', 'migrations', file), 'utf8');
+      await ds.query(sql);
+      await ds.query(sql); // idempotent
+    }
+  });
+
+  afterAll(async () => {
+    await ds?.destroy();
+    await admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin?.end();
+  });
+
+  beforeEach(async () => {
+    await ds.query('DELETE FROM quiz_games');
+    await ds.query('DELETE FROM quizzes');
+    clock = new FakeClock();
+    events = new RecordingEvents();
+    const associations = {
+      mayAct: async () => false,
+      associationsWhereUserHasFlag: async () => [],
+    };
+    authoring = new CanaquizService(
+      ds.getRepository(Quiz),
+      ds.getRepository(QuizQuestion),
+      ds,
+      associations as never
+    );
+    games = new CanaquizGameService(
+      ds.getRepository(Quiz),
+      ds.getRepository(QuizQuestion),
+      ds.getRepository(QuizGame),
+      ds,
+      associations as never,
+      clock,
+      events
+    );
+  });
+
+  async function newGame(questions = QUESTIONS) {
+    const quiz = await authoring.create('host', { title: 'Culture', questions });
+    const game = await games.createGame('host', quiz.id);
+    const alice = await games.join('alice', game.code, 'Alice');
+    const bob = await games.join('bob', game.code, 'Bob');
+    return { quiz, game, alice, bob };
+  }
+
+  /** The host's click: "next" from the state the host's screen shows. */
+  const step = async (gameId: string) =>
+    games.next(gameId, 'host', (await games.stateFor(gameId, 'host')).status);
+
+  const rows = (gameId: string, index: number) =>
+    ds.getRepository(QuizAnswer).find({ where: { gameId, questionIndex: index } });
+
+  it('walks a two-player game: scoring on the server clock, idempotent answers, streaks, gaps', async () => {
+    const { game, alice } = await newGame();
+    expect(game.code).toMatch(/^\d{6}$/);
+    const id = game.gameId;
+
+    // Authority: a stranger runs nothing and sees nothing, and learns nothing from the answer (404).
+    await expect(
+      games.createGame('stranger', (await ds.getRepository(Quiz).find())[0].id)
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(games.start(id, 'alice')).rejects.toMatchObject({ status: 404 });
+    await expect(games.stateFor(id, 'stranger')).rejects.toMatchObject({ status: 404 });
+    // Rejoining keeps the player.
+    expect((await games.join('alice', game.code, 'Other')).playerId).toBe(alice.playerId);
+
+    // Q0 true/false, 20 s.
+    let s = await games.start(id, 'host');
+    expect(s.status).toBe('question');
+    expect(s.question).toEqual(expect.objectContaining({ kind: 'true_false', timeLimitSec: 20 }));
+    expect(s.question).not.toHaveProperty('correct');
+    await expect(games.start(id, 'host')).rejects.toMatchObject({ status: 409 });
+
+    clock.advance(2000);
+    await games.answer(id, 'alice', 0, { value: true });
+    clock.advance(3000);
+    await games.answer(id, 'bob', 0, { value: false });
+    clock.advance(1000);
+    // Idempotent: a second answer, even a different one, changes nothing.
+    const again = await games.answer(id, 'alice', 0, { value: false });
+    expect(again.duplicate).toBe(true);
+    const doubled = await Promise.all([
+      games.answer(id, 'bob', 0, { value: true }),
+      games.answer(id, 'bob', 0, { value: true }),
+    ]);
+    expect(doubled.every((d) => d.duplicate)).toBe(true);
+    const q0 = await rows(id, 0);
+    expect(q0).toHaveLength(2);
+    expect(q0.find((a) => a.playerId === alice.playerId)).toMatchObject({
+      points: 950,
+      correct: true,
+      elapsedMs: 2000,
+    });
+
+    // The timer is the server's: past 20 s the question closes on the next read, nobody's phone decides.
+    clock.advance(20_000);
+    s = await games.stateFor(id, 'alice');
+    expect(s.status).toBe('reveal');
+    expect(s.reveal).toMatchObject({ counts: [1, 1], correct: true, answered: 2, correctCount: 1 });
+    expect(s.me?.result).toEqual({ correct: true, gained: 950, streak: 1 });
+    expect((await games.stateFor(id, 'bob')).me?.result).toEqual({
+      correct: false,
+      gained: 0,
+      streak: 0,
+    });
+    await expect(games.answer(id, 'bob', 0, { value: true })).rejects.toMatchObject({
+      status: 409,
+    });
+
+    // A late click on "next" naming a stale state is refused: no reveal is skipped.
+    await expect(games.next(id, 'host', 'question')).rejects.toMatchObject({ status: 409 });
+    s = await games.next(id, 'host', 'reveal');
+    expect(s.status).toBe('ranking');
+    const lead = (await games.stateFor(id, 'alice')).ranking?.me;
+    expect(lead).toMatchObject({ rank: 1, points: 950, streak: 1, gapUp: null });
+    expect(lead?.leadOver).toMatchObject({ name: 'Bob', points: 950 });
+    const follower = (await games.stateFor(id, 'bob')).ranking?.me;
+    expect(follower).toMatchObject({ rank: 2, points: 0, leadOver: null });
+    expect(follower?.gapUp).toMatchObject({ name: 'Alice', points: 950 });
+
+    // Q1 poll: no points, no ranking, and it breaks no streak (bob does not even answer).
+    s = await step(id);
+    expect(s.question?.kind).toBe('poll');
+    await games.answer(id, 'alice', 1, { choices: [1] });
+    s = await step(id); // closes early
+    expect(s.reveal).toMatchObject({ counts: [0, 1], correct: null });
+    s = await step(id); // a poll skips the ranking
+    expect(s.question?.kind).toBe('multiple_choice');
+    expect((await games.stateFor(id, 'alice')).me?.answered).toBe(false);
+
+    // Q2 multiple choice, 2000 points, 10 s: alice instantly, bob at half the time.
+    await games.answer(id, 'alice', 2, { choices: [0] });
+    clock.advance(5000);
+    await games.answer(id, 'bob', 2, { choices: [0] });
+    s = await step(id);
+    expect(s.status).toBe('reveal');
+    expect(s.answeredCount).toBeUndefined(); // only an OPEN question counts answers
+    expect((await games.stateFor(id, 'alice')).me?.result).toEqual({
+      correct: true,
+      gained: 2000,
+      streak: 2,
+    });
+    expect((await games.stateFor(id, 'bob')).me?.result).toEqual({
+      correct: true,
+      gained: 1500,
+      streak: 1,
+    });
+    s = await step(id);
+    // Two players: the screen lists only the leader, the last player is never listed (charter).
+    expect(s.ranking?.top.map((p) => [p.name, p.points, p.rank])).toEqual([['Alice', 2950, 1]]);
+    // A player never learns the head count (rank == count would say "last"); the host does.
+    expect(s.playerCount).toBe(2);
+    expect((await games.stateFor(id, 'alice')).playerCount).toBeNull();
+    expect((await games.stateFor(id, 'bob')).playerCount).toBeNull();
+
+    // Q3 slide: no timer, no answer, and next goes straight to Q4.
+    s = await step(id);
+    expect(s.question).toMatchObject({ kind: 'slide', body: 'hi' });
+    expect(s.closesAt).toBeNull();
+    await expect(games.answer(id, 'alice', 3, { choices: [0] })).rejects.toMatchObject({
+      status: 409,
+    });
+    s = await step(id);
+    expect(s.question?.kind).toBe('typed_answer');
+    expect(s.question).not.toHaveProperty('accepted');
+
+    // Q4 typed: bob answers; alice answers only after the time is over and gets nothing.
+    clock.advance(1000);
+    await games.answer(id, 'bob', 4, { text: ' paris! ' });
+    clock.advance(10_000);
+    await expect(games.answer(id, 'alice', 4, { text: 'paris' })).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(await rows(id, 4)).toHaveLength(1);
+    s = await games.stateFor(id, 'host');
+    expect(s.status).toBe('reveal');
+    // The streaks survived the poll and the slide: alice's resets on the missing answer, bob's grows.
+    expect((await games.stateFor(id, 'alice')).me?.result).toEqual({
+      correct: false,
+      gained: 0,
+      streak: 0,
+    });
+    expect((await games.stateFor(id, 'bob')).me?.result).toEqual({
+      correct: true,
+      gained: 950,
+      streak: 2,
+    });
+
+    s = await step(id);
+    const bobStanding = (await games.stateFor(id, 'bob')).ranking?.me;
+    expect(bobStanding).toMatchObject({ rank: 2, points: 2450, streak: 2 });
+    expect(bobStanding?.gapUp).toMatchObject({ name: 'Alice', points: 500 });
+
+    s = await step(id); // past the last question
+    expect(s.status).toBe('finished');
+    expect(s.ranking?.top[0].name).toBe('Alice');
+    await expect(step(id)).rejects.toMatchObject({ status: 409 });
+
+    expect(events.seen.map((e) => e.type)).toEqual(
+      expect.arrayContaining([
+        'player.joined',
+        'question.opened',
+        'question.revealed',
+        'ranking.published',
+        'game.finished',
+      ])
+    );
+    const finished = events.seen.find((e) => e.type === 'game.finished');
+    expect(finished && 'podium' in finished ? finished.podium : []).toBeDefined();
+  });
+
+  it('refuses a malformed answer without recording it, and an answer from a non-player', async () => {
+    const { game } = await newGame();
+    await games.start(game.gameId, 'host');
+    await expect(games.answer(game.gameId, 'alice', 0, { value: 'yes' })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(games.answer(game.gameId, 'stranger', 0, { value: true })).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(games.answer(game.gameId, 'alice', 1, { value: true })).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(await rows(game.gameId, 0)).toHaveLength(0);
+  });
+
+  it('answers a malformed SECOND answer as a duplicate, the first one standing', async () => {
+    const { game, alice } = await newGame();
+    await games.start(game.gameId, 'host');
+    await games.answer(game.gameId, 'alice', 0, { value: true });
+    const again = await games.answer(game.gameId, 'alice', 0, { value: 'garbage' });
+    expect(again).toEqual({ accepted: true, duplicate: true });
+    const stored = await rows(game.gameId, 0);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ playerId: alice.playerId, correct: true });
+  });
+
+  it('joins the LIVE game when a finished one holds the same code', async () => {
+    const { game: first } = await newGame();
+    await games.end(first.gameId, 'host');
+    const quiz = (await ds.getRepository(Quiz).find())[0];
+    const second = await games.createGame('host', quiz.id);
+    // The code is unique among live games only, so the finished game may hold the same one.
+    await ds.query('UPDATE quiz_games SET code = $1 WHERE id = $2', [first.code, second.gameId]);
+    const joined = await games.join('carol', first.code, 'Carol');
+    expect(joined.gameId).toBe(second.gameId);
+  });
+
+  it('never exposes the head count to a player once the lobby is over, nor lists the last player', async () => {
+    const { game } = await newGame();
+    await games.join('carol', game.code, 'Carol');
+    expect((await games.stateFor(game.gameId, 'alice')).playerCount).toBe(3); // lobby
+    await games.start(game.gameId, 'host');
+    await games.answer(game.gameId, 'alice', 0, { value: true });
+    await games.answer(game.gameId, 'bob', 0, { value: true });
+    await step(game.gameId); // reveal
+    const ranking = await step(game.gameId);
+    expect(ranking.status).toBe('ranking');
+    expect(ranking.playerCount).toBe(3); // the host's screen
+    expect(ranking.ranking?.top).toHaveLength(2); // 3 players: the last is never listed
+    const carol = await games.stateFor(game.gameId, 'carol');
+    expect(carol.playerCount).toBeNull();
+    expect(carol.ranking?.top.map((p) => p.name)).not.toContain('Carol');
+    const end = await games.end(game.gameId, 'host');
+    expect(end.ranking?.top).toHaveLength(2);
+    const finished = events.seen.find((e) => e.type === 'game.finished');
+    expect(finished && 'podium' in finished ? finished.podium : []).toHaveLength(2);
+  });
+
+  it('lets a late player join a game already running, scoring from the current question', async () => {
+    const { game } = await newGame();
+    await games.start(game.gameId, 'host');
+    const late = await games.join('dave', game.code, 'Dave');
+    expect(late.gameId).toBe(game.gameId);
+    const answered = await games.answer(game.gameId, 'dave', 0, { value: true });
+    expect(answered.duplicate).toBe(false);
+  });
+
+  it('limits a member who keeps guessing wrong codes, on the clock, never for good joins', async () => {
+    const { game } = await newGame();
+    for (let i = 0; i < 10; i++) {
+      await expect(games.join('guesser', '000000')).rejects.toMatchObject({ status: 404 });
+    }
+    await expect(games.join('guesser', game.code)).rejects.toMatchObject({
+      status: 429,
+      response: { code: 'CANAQUIZ_JOIN_LIMITED' },
+    });
+    takeLogged('warn', /^\[CANAQUIZ\] join limited: user=guesser guessed too often$/);
+    // Someone else is untouched, and the window slides.
+    await expect(games.join('other', game.code)).resolves.toBeDefined();
+    clock.advance(61_000);
+    await expect(games.join('guesser', game.code)).resolves.toBeDefined();
+    // Good joins (and rejoins) never count.
+    for (let i = 0; i < 15; i++) await games.join('alice', game.code);
+    await expect(games.join('alice', game.code)).resolves.toBeDefined();
+  });
+
+  it('forgets members who guessed wrong and never came back, so the brake map stays bounded', async () => {
+    await newGame();
+    for (const who of ['g1', 'g2', 'g3']) {
+      await expect(games.join(who, '000000')).rejects.toMatchObject({ status: 404 });
+    }
+    expect(games.failedJoinMembers()).toBe(3);
+    clock.advance(61_000);
+    // None of the three returns: the next failure of someone else sweeps them all.
+    await expect(games.join('g4', '000000')).rejects.toMatchObject({ status: 404 });
+    expect(games.failedJoinMembers()).toBe(1);
+  });
+
+  it('bumps the game updatedAt when a lazy timeout closes the question', async () => {
+    const { game } = await newGame();
+    await games.start(game.gameId, 'host');
+    const read = async (): Promise<number> =>
+      new Date(
+        (await ds.query('SELECT "updatedAt" FROM quiz_games WHERE id = $1', [game.gameId]))[0]
+          .updatedAt
+      ).getTime();
+    const before = await read();
+    clock.advance(21_000);
+    await games.settle(game.gameId);
+    expect((await games.stateFor(game.gameId, 'host')).status).toBe('reveal');
+    expect(await read()).toBe(clock.t);
+    expect(await read()).toBeGreaterThan(before);
+  });
+
+  it('ends a game early, counting the open scored question first', async () => {
+    const { game } = await newGame();
+    await games.start(game.gameId, 'host');
+    await games.answer(game.gameId, 'alice', 0, { value: true });
+    const s = await games.end(game.gameId, 'host');
+    expect(s.status).toBe('finished');
+    expect(s.ranking?.top[0]).toMatchObject({ name: 'Alice', points: 1000 });
+  });
+
+  it('frees the code of a finished game and of a forgotten one', async () => {
+    const { game } = await newGame();
+    clock.advance(13 * 60 * 60 * 1000);
+    await authoring.create('host', { title: 'Next', questions: QUESTIONS });
+    const quiz = (await ds.getRepository(Quiz).find({ where: { title: 'Next' } }))[0];
+    await games.createGame('host', quiz.id);
+    const old = await ds.getRepository(QuizGame).findOneOrFail({ where: { id: game.gameId } });
+    expect(old.status).toBe('finished');
+    await expect(games.join('alice', game.code)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('cascades a game away with its players and answers (what the 30-day sweep will rely on)', async () => {
+    const { game } = await newGame();
+    await games.start(game.gameId, 'host');
+    await games.answer(game.gameId, 'alice', 0, { value: true });
+    await ds.query('DELETE FROM quiz_games WHERE id = $1', [game.gameId]);
+    expect(
+      await ds.query('SELECT 1 FROM quiz_players WHERE "gameId" = $1', [game.gameId])
+    ).toHaveLength(0);
+    expect(
+      await ds.query('SELECT 1 FROM quiz_answers WHERE "gameId" = $1', [game.gameId])
+    ).toHaveLength(0);
+  });
+
+  it('refuses an empty quiz', async () => {
+    const quiz = await authoring.create('host', { title: 'Empty', questions: [] });
+    await expect(games.createGame('host', quiz.id)).rejects.toMatchObject({ status: 409 });
+  });
+});
