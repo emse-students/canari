@@ -4,7 +4,9 @@ target: 1.10.1
 reading-bucket: D
 reading-when: now
 reading-fixtures: Mi 9T bench account, a dev admin-queue or Lydia producer, read-only dev DB
-reading-procedure: (a) a system-actor bell row shows the Canari mark, not "CA", on the Mi 9T; (b) the Android shade push of a system-actor notice shows the mark as large icon, while an association with no logo and an anonymous post push show NO mark; (c) on dev the count of post_notifications of type profile_correction_% with an empty actorId is 0.
+reading-procedure: (b) only: the Android shade push of a system-actor notice shows the mark as large icon, while an association with no logo and an anonymous post push show NO mark. It needs a push that carries the system icon (a form opening reminder or a waitlist promotion from an association with no logo; `form_stale_open` has NO push, it is bell only; admin-queue pushes are content-free by design, `largeIcon=false` is correct) and the two negatives, read in the log line `showSimpleNotification: ... largeIcon=`.
+
+_2026-12-11: (a) PASS on the Mi 9T (bell rows draw the Canari mark, never "CA") and (c) PASS on dev (0 rows); see [the Mi 9T sitting](../device-readings-1-10-1-mi9t-b2.md). Only (b) remains._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
