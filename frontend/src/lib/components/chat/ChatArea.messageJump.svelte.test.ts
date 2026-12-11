@@ -88,12 +88,13 @@ function setup(
         message('m2', 2, 'hello again'),
         message('m3', 3, 'x'),
       ];
-      // One older row per page; the target lands on the last page asked for.
-      const older = Array.from({ length: pagesRead }, (_, i) =>
-        message(i === opts.deepPages! - 1 ? 'deep' : `p${i}`, 0, 'older')
-      );
-      convs.conversations.set('alice', { ...base, messages: [...older, ...rows] } as never);
-      return pagesRead < opts.deepPages;
+      // Earlier pages bring nothing the reader asked for; the target lands on the last page.
+      if (pagesRead < opts.deepPages) return true;
+      convs.conversations.set('alice', {
+        ...base,
+        messages: [message('deep', 0, 'older'), ...rows],
+      } as never);
+      return false;
     }
     convs.conversations.set('alice', {
       ...base,
