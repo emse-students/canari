@@ -113,8 +113,9 @@ describe('CallsService', () => {
     /** The window's hold and release scripts, emulated step by step (each is atomic in Redis). */
     eval: jest.fn((script: string, _n: number, ...args: Array<string | number>) => {
       if (script.includes("'incr'")) {
-        const [answerBy, holds, deadline] = args as string[];
+        const [answerBy, holds, live, deadline, , roomId] = args as string[];
         if (!redisStore.has(answerBy)) redisStore.set(answerBy, deadline);
+        redisStore.set(live, roomId);
         redisStore.set(holds, String(Number(redisStore.get(holds) ?? 0) + 1));
         return Promise.resolve(1);
       }
@@ -2701,21 +2702,24 @@ describe('CallsService', () => {
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         let retry: Promise<unknown> | undefined;
-        // Ring A reads the roster (its window is already held); B attaches to the same room THERE,
-        // then A is refused and releases. B must still find the window and the live key.
-        groupMemberRepo.find.mockImplementationOnce(() => {
+        const holdsKey = `call:room:${roomId}:holds`;
+        // Ring A reads the roster (its window is already held); B starts THERE, and A is not
+        // refused until B's hold is in (holds == 2), so A's release is forced to come SECOND.
+        jest.spyOn(service as never, 'otherMemberIds').mockImplementationOnce((async () => {
           retry = service.ringGroup('caller', 'group-1', roomId, false);
-          return Promise.resolve(members('caller', 'b', 'd'));
-        });
-        jest.spyOn(service as never, 'refuseAcrossReviewCohort').mockImplementationOnce(() => {
-          throw new ForbiddenException('cohort');
-        });
+          for (let i = 0; redisStore.get(holdsKey) !== '2'; i++) {
+            if (i > 1000) throw new Error('B never took its hold');
+            await new Promise((r) => setImmediate(r));
+          }
+          throw new ForbiddenException('refused after B attached');
+        }) as never);
 
         await expect(service.ringGroup('caller', 'group-1', roomId, false)).rejects.toBeInstanceOf(
           ForbiddenException
         );
         await retry;
 
+        expect(redisStore.get(holdsKey)).toBe('1');
         expect(redisStore.has(`call:room:${roomId}:answer_by`)).toBe(true);
         expect(redisStore.get('call:group:group-1:live')).toBe(roomId);
       });
