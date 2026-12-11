@@ -892,7 +892,7 @@ not repeated here.
 - **NOTIF-4** - `PASS-DIRTY` - on `1f396ac7`, taken by a runner changed since, so a re-run is owed. a `PASS-DIRTY` on `1f396ac7` stands in the ledger, taken by a runner changed since
 - **NOTIF-6** - `pending` - reported not working from a real phone 2026-08-20, on an APK predating the current bundle
 - **NOTIF-7d** - `pending` - the case most likely to lose a pending deep link
-- **NOTIF-15** - `pending` - MUT-13 asserts the in-app half and defers the push half here
+- **NOTIF-15** - `pending` - MUT-13 asserts the in-app half and defers the push half here (read on the Mi 9T on 2026-12-11: [the reading](device-verification.md#reaction-notification-reading-2026-12-11))
 - **HEAL-W1** - `pending` - a `healed` verdict after applying ZERO commits is a regression
 - **HEAL-W2** - `FAIL` of 2026-08-11, **which must NOT be read as current**: it predates the `build` field, so no artefact can be named for it, and it recorded `recovered: false` with `unknownGroupFired: 0` and `recoveryLines: 0` - the drain ran 8/8 and nothing asked for the missing group. The rung's FIRST question, not its verdict
 - **HEAL-REVOKE-1** - `pending` - the user found one that kept everything, P1 in [backlog](backlog.md)
