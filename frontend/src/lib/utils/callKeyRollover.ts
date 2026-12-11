@@ -22,6 +22,13 @@ export interface CallKeyEpochWatch {
   epochNow: () => number;
   /** The epoch the call's keys are held at (`EpochGroupCallKeys.epoch`). */
   heldEpoch: () => number;
+  /**
+   * Sending is withdrawn after a failed roll (`CallService.sendHeld`): the next wake rolls even when
+   * the epoch reads equal to the held one (a lagging cache that caught up since), because that
+   * same-epoch roll is what restores sending. ONE attempt per wake - the loop then waits for the
+   * next event - so a refusal that repeats cannot spin.
+   */
+  sendHeld: () => boolean;
   /** `IMlsService.whenGroupFrameApplied` bound to the call's group. */
   whenFrameApplied: (signal: AbortSignal) => Promise<void>;
   /** Derives the keys at the current epoch and hands them to the worker (`CallService.rollGroupKeys`). */
@@ -50,7 +57,7 @@ export async function watchCallKeyEpoch(watch: CallKeyEpochWatch): Promise<void>
     // Settled by the loop's own turn below; an abort during a roll must not leave it unhandled.
     applied.catch(() => undefined);
     try {
-      if (watch.epochNow() !== watch.heldEpoch()) await watch.roll();
+      if (watch.sendHeld() || watch.epochNow() !== watch.heldEpoch()) await watch.roll();
     } catch (e) {
       if (watch.signal.aborted) return;
       watch.onRollFailed(e);

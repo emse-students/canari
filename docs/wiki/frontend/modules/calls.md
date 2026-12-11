@@ -4941,6 +4941,10 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   receive key touched, no `previous` faked, no peer reported as never switched). `holdSend` keeps the
   send DIGEST, and a same-id restore carrying another key is refused (`keyError`, ERROR in the page). A worker re-keyed while held gets `holdSend` queued right behind
   `setGroupKeys`, before any frame can be sealed.
+  **A hold is retried by the next wake even when the cache reads the held epoch** (`watchCallKeyEpoch`
+  rolls when `sendHeld || epochNow !== heldEpoch`): a probe that failed during a lagging-cache wake
+  would otherwise leave sending held for the rest of the call. One attempt per wake, so a refusal
+  that repeats (a digest refusal) logs ERROR once per wake and never spins.
   A quiet group has no further event to retry on, so after a failed roll nothing re-arms until
   the group's next frame, drain or catch-up: it FAILS CLOSED (muted, with the toast), never open.
   A tap-to-retry on the toast is not built (the toast carries no action).

@@ -11,6 +11,7 @@ function harness(startEpoch: number) {
   const loop = watchCallKeyEpoch({
     epochNow: () => epoch,
     heldEpoch: () => held,
+    sendHeld: () => false,
     whenFrameApplied: (signal) =>
       new Promise<void>((resolve, reject) => {
         wake = resolve;
@@ -62,6 +63,7 @@ describe('watchCallKeyEpoch', () => {
     const loop = watchCallKeyEpoch({
       epochNow: () => epoch,
       heldEpoch: () => held,
+      sendHeld: () => false,
       whenFrameApplied: (signal) =>
         new Promise<void>((_, reject) =>
           signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
@@ -93,6 +95,7 @@ describe('watchCallKeyEpoch', () => {
     const loop = watchCallKeyEpoch({
       epochNow: () => epoch,
       heldEpoch: () => held,
+      sendHeld: () => false,
       whenFrameApplied: (signal) =>
         new Promise<void>((resolve, reject) => {
           wake = resolve;
@@ -122,12 +125,50 @@ describe('watchCallKeyEpoch', () => {
     await loop;
   });
 
+  it('retries a withdrawn send on the next wake even when the epoch reads equal, once per wake', async () => {
+    let wake: (() => void) | null = null;
+    const abort = new AbortController();
+    let rolls = 0;
+    let held = true;
+    const loop = watchCallKeyEpoch({
+      epochNow: () => 5,
+      heldEpoch: () => 5,
+      sendHeld: () => held,
+      whenFrameApplied: (signal) =>
+        new Promise<void>((resolve, reject) => {
+          wake = resolve;
+          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        }),
+      roll: async () => {
+        rolls++;
+        throw new Error('refused again');
+      },
+      onRollFailed: () => undefined,
+      signal: abort.signal,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    // Armed on entry: the first round already tried once, and a repeating refusal does not spin.
+    expect(rolls).toBe(1);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(rolls).toBe(1);
+    wake!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rolls).toBe(2);
+    held = false;
+    wake!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rolls).toBe(2);
+    abort.abort();
+    await loop;
+  });
+
   it('rejects when the wake source itself fails: no later roll can come', async () => {
     const abort = new AbortController();
     await expect(
       watchCallKeyEpoch({
         epochNow: () => 1,
         heldEpoch: () => 1,
+        sendHeld: () => false,
         whenFrameApplied: () => Promise.reject(new Error('session ended')),
         roll: async () => undefined,
         onRollFailed: () => undefined,

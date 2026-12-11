@@ -4873,6 +4873,7 @@ export class CallService {
     void watchCallKeyEpoch({
       epochNow: () => mls.getEpoch(groupId),
       heldEpoch: () => keysOf()?.epoch ?? Number.NaN,
+      sendHeld: () => this.sendHeld,
       whenFrameApplied: (signal) =>
         whenGroupMayHaveMoved(
           {
@@ -4956,7 +4957,11 @@ export class CallService {
         const defect = reading === 0 || reading > probe.epoch;
         const line = `the epoch cache reads ${reading} but one export proves the call keys are current at epoch ${probe.epoch} - nothing to roll`;
         if (defect) appendLog(`[Call] WARN ${line}`);
-        else console.debug(`[Call] ${line} (a refresh in flight)`);
+        else {
+          // Not an accusation, but in the exported call log too: console.debug never reaches it.
+          console.debug(`[Call] ${line} (a refresh in flight)`);
+          appendLog(`[Call] debug: ${line} (a refresh in flight)`);
+        }
       }
       return;
     }

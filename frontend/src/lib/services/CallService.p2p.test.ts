@@ -6610,8 +6610,38 @@ describe('a group call, client side (WP-GC2)', () => {
           debug.mockRestore();
         }
         expect(await warned()).toEqual([]);
+        // Said in the exported call log too, at a debug prefix.
+        expect(await logLines()).toEqual(
+          expect.arrayContaining([expect.stringContaining('[Call] debug: the epoch cache reads 4')])
+        );
         expect(posted('rollGroupKeys')).toHaveLength(0);
       });
+    });
+
+    it('a hold set by a failed probe is retried by the next wake even once the cache reads the held epoch', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      // A wake while the cache lags; the probe export throws once, so sending is withdrawn.
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      exports.mockRejectedValueOnce(new Error('export unavailable'));
+      try {
+        applyCallGroupFrame(callGroup.local);
+        await settle();
+        await settle();
+      } finally {
+        // The cache catches up: it now reads the held epoch.
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      expect(posted('holdSend')).toHaveLength(1);
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      expect(await logLines()).toContain(
+        '[Call] the call keys follow the group again - sending resumes'
+      );
     });
 
     it('a refused roll withdraws the send key, and the next wake retries', async () => {
