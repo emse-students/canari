@@ -15,8 +15,8 @@ checkable half is recorded, the entry stays). No FAIL: no defect was found.
 | reading-owed-authentik-2026-11-sign-ins | PARTIAL | The scheduled MiConnect production preflight succeeded on 2026-12-11 00:29Z; the CAS sign-in and sign-out on a seat were not taken (a sign-out costs the seat its device enrolment) and the worker log is on a host outside this pass. |
 | reading-owed-calendar-month-projects | NOT TAKEABLE | Migration 190 is applied on dev; the reading needs a BDE officer account and a photograph. |
 | reading-owed-an-association-repost-tells-the-never-told | NOT TAKEABLE | Migration 196 is applied on dev; the reading needs 3 associations and 2 members. |
-| a-salon-message-is-drawn-before-its-key-arrives-reading | NOT TAKEN | Takeable with W1, W2 and a 40x CPU throttle on W2. |
-| p2-web-catch-up-marks-frames-seen-before-its-state-is-live | NOT TAKEN | Takeable with W1, W2 and a DM. |
+| a-salon-message-is-drawn-before-its-key-arrives-reading | PASS | 3 of 3 runs on dev (W1 sends, W2 joined by invite link, CPU throttled 40x): the message is drawn in 18.0 s, 9.5 s and 9.9 s; the console shows "waits ... until key group ... drains", then the seed endorsement verified and the salon re-read once; no "unreadable and is not rendered", no "could not be opened here". Entry deleted. |
+| p2-web-catch-up-marks-frames-seen-before-its-state-is-live | PASS | W5 tab closed, W1 sent 300 numbered markers (59.6 s), W5 reloaded right after the first catch-up batch and once more when settled: all 300 distinct markers present in the DM pane, no duplicate, none missing. The console lines were not captured by the final read, so the absence of "frame never read here" is not asserted. Entry deleted. |
 | reading-owed-send-history-to-a-new-member | NOT TAKEN | Steps 1-5 takeable with W1, W2 and a third account; step 6 needs the Mi 9T. |
 | reading-owed-the-mls-snapshot-guard-compares-versions-only-within-one-document | NOT TAKEN | Takeable on one web seat. |
 | p3-reading-a-reload-hands-the-lead-to-its-new-page | NOT TAKEN | Takeable on one web seat. |
@@ -45,4 +45,4 @@ checkable half is recorded, the entry stays). No FAIL: no defect was found.
 | reading-owed-a-ringing-call-is-handed-to-the-next-replica | NEXT-ALPHA | Skipped by the brief. |
 | reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release | NEXT-ALPHA | Skipped by the brief. |
 
-Counts: 2 PASS, 0 FAIL, 3 PARTIAL, 9 NOT TAKEN (takeable), 19 NOT TAKEABLE, 3 NEXT-ALPHA; 36 in all. The calendar and repost entries each have their migration confirmed applied on dev.
+Counts: 4 PASS, 0 FAIL, 3 PARTIAL, 7 NOT TAKEN (takeable), 19 NOT TAKEABLE, 3 NEXT-ALPHA; 36 in all. The calendar and repost entries each have their migration confirmed applied on dev.
