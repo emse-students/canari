@@ -28,9 +28,26 @@ export function processAppLinks(urls: string[], ready: Promise<void> = routerRea
   void ready.then(() => routeAppLinks(urls));
 }
 
+/**
+ * ONE SPELLING OF OUR SCHEME'S LINKS: `fr.emse.canari:///name/...` (empty host, the name in the
+ * path) becomes `fr.emse.canari://name/...`. Android 15's stock Chrome hands the OIDC callback over
+ * in the first form, so the host test below read "" and the sign-in code was never exchanged. It is
+ * an expected engine variant, not a failure, hence the debug line. Every host table below (and
+ * `chatTargetOfLink`, which reads `u.href`) then sees the one form. Exported for the test.
+ */
+export function normalizeAppLink(url: string): string {
+  const empty = `${MOBILE_APP_PROTOCOL}///`;
+  if (!url.startsWith(empty) || url.length === empty.length || url[empty.length] === '/') {
+    return url;
+  }
+  console.debug('[hooks] empty-host app link normalised, the name was in the path');
+  return `${MOBILE_APP_PROTOCOL}//${url.slice(empty.length)}`;
+}
+
 /** Routes each link once the router is ready; see {@link processAppLinks}. */
-function routeAppLinks(urls: string[]): void {
-  for (const url of urls) {
+function routeAppLinks(rawUrls: string[]): void {
+  for (const rawUrl of rawUrls) {
+    const url = normalizeAppLink(rawUrl);
     console.log('[hooks] Processing URL:', describeDeepLink(url));
 
     try {
