@@ -1032,6 +1032,21 @@ Pinned: `minesweeper.review.spec.ts` (each mark at its boundary, null never accu
 that opens or flags is no tap in vain), `minesweeper.replay.spec.ts` (`impossible_game_pace` stored rejected, a far rhythm
 accepted, the four numbers kept with the score).
 
+**What a win was played with** (`playContext.ts`, migration 210, owner, 2026-12-10). With a ranked win the client sends
+the pointer of the game's TRUSTED presses (`pointerType`: `mouse`, `touch` or `pen` when one kind made at least 90% of
+them, `mixed` otherwise, absent when there was no trusted press) and a coarse device class (`deviceClass`: `android-app`,
+`ios-app`, `desktop-app` from the native shell's platform, else `web-mobile` or `web-desktop` by the primary pointer,
+`isCoarsePointerDevice`). Both are validated enums in the DTO, kept in nullable score columns (null = the build did not
+say), carried in the durable pending submit, named on the `score ok` line, and shown to a global admin on the profile
+page. **Context that excuses, never evidence that accuses**: nothing refuses or marks a win by them, because both are the
+client's word and a patched client says what it likes; what they are for is reading a fast rhythm on a phone played with a
+thumb differently from the same rhythm with a mouse. The same page shows the account's **wins over its ranked challenges
+started** (`startedChallenges`, the definition `stats` uses: `played`, `submitted`, `rejected`, the legacy `expired`, and an
+`open` row issued before `STATS_STARTED_CUTOFF`), computed when read and stored nowhere. A challenge started and never
+submitted counts as not won; **a win still waiting on its device to be sent** (offline, `pendingSubmits.ts`) is a `played`
+challenge with no score, so it counts as not won until it lands. No mark is made of it. The register (C28) and the privacy
+policy say both.
+
 **The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
 `declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,
 20 KB for a typical game and 40 KB for a long one, and a filter in front of the service answered 403 to those

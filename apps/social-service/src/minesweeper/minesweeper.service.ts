@@ -508,6 +508,8 @@ export class MinesweeperService {
       medianGapMs: medianGapMs(dto.moves),
       gapShape: gapShape(dto.moves),
       flagTapShare: flagTapShare(tally),
+      pointerType: dto.pointerType ?? null,
+      deviceClass: dto.deviceClass ?? null,
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -527,7 +529,7 @@ export class MinesweeperService {
     }
     await this.keepReplay(score.id, dto.moves);
     this.logger.log(
-      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed}`
+      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed} pointer=${dto.pointerType ?? 'none'} device=${dto.deviceClass ?? 'none'}`
     );
 
     const personalBestMs = previousBest
@@ -832,6 +834,21 @@ export class MinesweeperService {
   }
 
   /**
+   * The ranked challenges of an account that were STARTED, as `stats` counts them: `played`, `submitted`, `rejected`,
+   * the legacy `expired`, and an `open` row issued before `STATS_STARTED_CUTOFF` - never an unplayed spare.
+   */
+  private async startedChallenges(userId: string): Promise<number> {
+    const rows = (await this.challenges.query(
+      `SELECT COUNT(*)::int AS played FROM minesweeper_challenges
+       WHERE "userId" = $1
+         AND (status IN ('played', 'submitted', 'rejected', 'expired')
+              OR (status = 'open' AND "startedAt" < $2))`,
+      [userId, STATS_STARTED_CUTOFF]
+    )) as Array<{ played: number | string }>;
+    return Number(rows[0]?.played ?? 0);
+  }
+
+  /**
    * The caller's own ranked record. Only RANKED games are known to the server: a casual game never
    * opens a challenge, so "played" is the challenges ACTUALLY STARTED (`played`, `submitted`,
    * `rejected`, the legacy `expired`, and the `open` rows issued before `STATS_STARTED_CUTOFF`, which
@@ -839,14 +856,8 @@ export class MinesweeperService {
    * game that was lost, abandoned or rejected.
    */
   async stats(userId: string) {
-    const [challengeRows, aggregateRows, recent, standing] = await Promise.all([
-      this.challenges.query(
-        `SELECT COUNT(*)::int AS played FROM minesweeper_challenges
-         WHERE "userId" = $1
-           AND (status IN ('played', 'submitted', 'rejected', 'expired')
-                OR (status = 'open' AND "startedAt" < $2))`,
-        [userId, STATS_STARTED_CUTOFF]
-      ) as Promise<Array<{ played: number | string }>>,
+    const [startedCount, aggregateRows, recent, standing] = await Promise.all([
+      this.startedChallenges(userId),
       this.scores.query(
         `
         SELECT COUNT(*)::int AS won,
@@ -882,7 +893,7 @@ export class MinesweeperService {
 
     const won = Number(aggregateRows[0]?.won ?? 0);
     // A score always has its challenge, but never trust that for a ratio: won cannot exceed played.
-    const played = Math.max(Number(challengeRows[0]?.played ?? 0), won);
+    const played = Math.max(startedCount, won);
     const aggregate = aggregateRows[0];
     return {
       played,
@@ -1050,6 +1061,12 @@ export class MinesweeperService {
       `SELECT "displayName" FROM users WHERE id = $1`,
       [score.userId]
     );
+    const [startedCount, wins] = await Promise.all([
+      this.startedChallenges(score.userId),
+      this.scores.count({ where: { userId: score.userId } }),
+    ]);
+    // A score always has its challenge, but never trust that for a ratio: won cannot exceed started.
+    const started = Math.max(startedCount, wins);
     this.logger.log(
       `minesweeper profile read score=${scoreId} user=${score.userId} by=${adminId} own_games=${own.games} other_games=${others.games}`
     );
@@ -1074,6 +1091,12 @@ export class MinesweeperService {
       },
       witnessed: score.witnessed,
       honestOdds: score.honestOdds,
+      // What the game was played with, and how often the account wins what it starts: CONTEXT for the reader
+      // (owner, 2026-12-10), never a mark. A challenge started and not yet submitted (a win still waiting on its
+      // device to be sent) counts as not won until it lands.
+      pointerType: score.pointerType ?? null,
+      deviceClass: score.deviceClass ?? null,
+      account: { started, won: wins, winRate: started > 0 ? wins / started : null },
     };
   }
 

@@ -34,7 +34,8 @@ const programLog = (n = 120) =>
   }));
 
 function build(
-  rows: Array<{ scoreId: string; userId: string; packedMoves: string | null; moves: unknown }>
+  rows: Array<{ scoreId: string; userId: string; packedMoves: string | null; moves: unknown }>,
+  started = 4
 ) {
   const query = jest.fn(async (sql: string) =>
     sql.includes('FROM minesweeper_replays')
@@ -53,13 +54,23 @@ function build(
             gapTail: 0.08,
             witnessed: true,
             honestOdds: 0.5,
+            pointerType: r.scoreId === 's-me' ? 'touch' : null,
+            deviceClass: r.scoreId === 's-me' ? 'android-app' : null,
           }
         : null;
     }),
+    // The account's wins: its rows.
+    count: jest.fn(
+      async ({ where }: { where: { userId: string } }) =>
+        rows.filter((x) => x.userId === where.userId).length
+    ),
     query,
   };
+  const challenges = {
+    query: jest.fn(async (sql: string) => (sql.includes('COUNT(*)') ? [{ played: started }] : [])),
+  };
   const service = new MinesweeperService(
-    {} as Repository<MinesweeperChallenge>,
+    challenges as unknown as Repository<MinesweeperChallenge>,
     scores as unknown as Repository<MinesweeperScore>,
     {} as Repository<MinesweeperBan>,
     {} as Repository<MinesweeperReplay>
@@ -127,5 +138,29 @@ describe('MinesweeperService.profile', () => {
     await expect(build(noReplay).profile('s-x', 'admin-1')).rejects.toBeInstanceOf(
       NotFoundException
     );
+  });
+
+  it('shows what the game was played with, and null for a build that did not say (owner, 2026-12-10)', async () => {
+    const me = await build(rows).profile('s-me', 'admin-1');
+    expect(me.pointerType).toBe('touch');
+    expect(me.deviceClass).toBe('android-app');
+    const other = await build(rows).profile('s-a', 'admin-1');
+    expect(other.pointerType).toBeNull();
+    expect(other.deviceClass).toBeNull();
+  });
+
+  it('shows the account wins over the ranked challenges it started', async () => {
+    // u1 has two wins of four started challenges.
+    expect((await build(rows, 4).profile('s-me', 'admin-1')).account).toEqual({
+      started: 4,
+      won: 2,
+      winRate: 0.5,
+    });
+    // Never more wins than starts, whatever the table holds.
+    expect((await build(rows, 1).profile('s-me', 'admin-1')).account).toEqual({
+      started: 2,
+      won: 2,
+      winRate: 1,
+    });
   });
 });
