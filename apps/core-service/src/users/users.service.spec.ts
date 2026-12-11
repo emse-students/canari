@@ -141,6 +141,15 @@ describe('UsersService notepad', () => {
     });
   });
 
+  it('answers whether a notepad is held without refusing when none is', async () => {
+    const none = makeService({ notesCiphertext: '', notes: null });
+    await expect(none.service.notepadHeld('u1')).resolves.toEqual({ held: false });
+    const cipher = makeService({ notesCiphertext: 'AAAA' });
+    await expect(cipher.service.notepadHeld('u1')).resolves.toEqual({ held: true });
+    const legacy = makeService({ notes: 'written before encryption' });
+    await expect(legacy.service.notepadHeld('u1')).resolves.toEqual({ held: true });
+  });
+
   it('drops the plaintext when a ciphertext is saved over a held notepad', async () => {
     const { service, stored, query, save } = makeService({ notes: 'my bank pin', admin: false });
     await service.setNotes('u1', 'BBBB');
