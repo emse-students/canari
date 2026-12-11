@@ -33,9 +33,9 @@ export function processAppLinks(urls: string[], ready: Promise<void> = routerRea
  * path) becomes `fr.emse.canari://name/...`. Android 15's stock Chrome hands the OIDC callback over
  * in the first form, so the host test below read "" and the sign-in code was never exchanged. It is
  * an expected engine variant, not a failure, hence the debug line. Every host table below (and
- * `chatTargetOfLink`, which reads `u.href`) then sees the one form. Exported for the test.
+ * `chatTargetOfLink`, which reads `u.href`) then sees the one form.
  */
-export function normalizeAppLink(url: string): string {
+function normalizeAppLink(url: string): string {
   const empty = `${MOBILE_APP_PROTOCOL}///`;
   if (!url.startsWith(empty) || url.length === empty.length || url[empty.length] === '/') {
     return url;
