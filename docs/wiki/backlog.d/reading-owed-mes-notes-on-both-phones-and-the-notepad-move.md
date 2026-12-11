@@ -5,7 +5,9 @@ reading-bucket: D
 reading-also: E
 reading-when: now
 reading-fixtures: 2 bench accounts, one with a seeded users.notes (dev DB write), Mi 9T + iPhone 12
-reading-procedure: (1) Seed users.notes on dev, sign in on the Mi 9T; PASS = "Mes notes" holds ONE message "Votre bloc-notes du profil, deplace dans vos notes" and the log has "[NOTEPAD] notepad moved into "Mes notes" and deleted from the server". (2) iPhone: same message ONCE, /profile/me/notepad lands on the hub. (3) text, photo, voice note read on the other phone; loss notice on a one-device account. (4) "Supprimer mes notes" asks first, then the conversation leaves both phones.
+reading-procedure: Mi 9T half PASS 2026-12-11 (steps 1 and 4, text note of step 3). Still owed: (2) iPhone: same message ONCE, /profile/me/notepad lands on the hub. (3) photo and voice note read on the other phone, loss notice on a one-device account, text note on the iPhone. (4) on the iPhone "Supprimer mes notes" asks first, then the conversation leaves both phones.
+
+_2026-12-11: Mi 9T half PASS, see [the Mi 9T sitting](../device-readings-1-10-1-mi9t-b2.md)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

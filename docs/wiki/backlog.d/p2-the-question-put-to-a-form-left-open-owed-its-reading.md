@@ -4,7 +4,7 @@ target: 1.10.1
 reading-bucket: C
 reading-also: G
 reading-when: now
-reading-fixtures: dev association form, a non-admin MANAGE_FORMS seat, a creator-without-flag seat, dev DB backdating (allowlist)
+reading-fixtures: dev fixture map (dev-environment.md): Club d'Echecs Fictif with Canari Test Beta (MANAGE_FORMS only, W2) and Canari Test Zeta (creator without the flag, W9); dev DB backdating (allowlist)
 reading-procedure: Backdate a form with no answer to 22 days and run the 09:30 sweep or trigger; PASS = the MANAGE_FORMS holder has ONE row, no push, the creator none; Close on a card closes the form and removes card and row, a second sweep asks nothing; a new answer then 21 silent days asks once more. Read the production claim count read-only.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
