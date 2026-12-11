@@ -44,5 +44,7 @@ checkable half is recorded, the entry stays). No FAIL: no defect was found.
 | p2-media-service-and-call-service-have-a-gap-on-each-release | NEXT-ALPHA | Skipped by the brief; readable on the alpha.4 cut. |
 | reading-owed-a-ringing-call-is-handed-to-the-next-replica | NEXT-ALPHA | Skipped by the brief. |
 | reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release | NEXT-ALPHA | Skipped by the brief. |
+| p2-a-repeated-send-republishes-the-rows-its-first-copy-is-still-delivering | PARTIAL | Dev logs (24 h): 0 DELIVERY_ALREADY_RAN, 0 DUPLICATE, 0 "arrived twice". Two runs with the Welcome answer lost (fault fired): no re-send followed, no "arrived twice" on W1, W2, W5 (enrolled before the stable). The re-send path was not reached; the production count stays with the prod agent. Entry kept. |
+| live-replays-kept-three-days-as-canareels | PASS | 81 s live from W1 (fake media) on dev: replay post kind replay, expiresAt = endedAt + 3 days to the millisecond (2026-12-14 14:14:40.036), shown in the CanaReels viewer, end text "Sa rediffusion sera visible 3 jours". Production first-week bytes stay with the prod agent. Reading lines removed; the entry stays because device-verification.md links it. |
 
-Counts: 4 PASS, 0 FAIL, 3 PARTIAL, 7 NOT TAKEN (takeable), 19 NOT TAKEABLE, 3 NEXT-ALPHA; 36 in all. The calendar and repost entries each have their migration confirmed applied on dev.
+Counts: 5 PASS, 0 FAIL, 4 PARTIAL, 7 NOT TAKEN (takeable but not reached), 19 NOT TAKEABLE, 3 NEXT-ALPHA; 38 in all (36 of bucket C plus the two entries handed over by the prod agent). The calendar and repost entries each have their migration confirmed applied on dev.

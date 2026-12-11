@@ -6,6 +6,8 @@ reading-when: now
 reading-fixtures: read-only chat-delivery log
 reading-procedure: Count DELIVERY_ALREADY_RAN over the retained window; PASS = non-zero and no "[QUEUE] ... arrived twice - THE SERVER PUBLISHED THE SAME ROW TWICE" for a Welcome on a device enrolled after the stable. If the count is 0, enrol a fresh web seat on dev, re-send a Welcome and read the same two lines there.
 
+_2026-12-11, dev, taken as far as a web seat can ([readings](../device-readings-1-10-1-web.md)): **PARTIAL.** Step 1 (dev): `chat-delivery-service` and `chat-gateway` logs over the retained 24 h hold 0 lines of `DELIVERY_ALREADY_RAN`, `[WELCOME] DUPLICATE` or `arrived twice`. Step 3: with `lose-answer once` armed on `POST /api/mls/welcome` (the answer to the real 201 was lost, the rule fired), a web seat created a group twice (once with a reload of the sender after the loss); each time the client sent no second copy within 40 s, the server logged one `QUEUED ... DONE` per recipient device and no `DUPLICATE`, and the three seats' consoles carried no `arrived twice` line. So the no-double-publish half holds on those seats, and the re-send path itself was not reached; it needs the production count (read-only, the prod agent's) or an overlapping re-send a seat cannot force. Recipient seats were enrolled before the stable, not after.
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
