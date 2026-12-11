@@ -1,6 +1,12 @@
 ## Reading owed - the MLS snapshot guard compares versions only within one document (a second tab's write is no longer dropped or won by counter)
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: a web bench account (harness launch.mjs)
+reading-procedure: TAB-4 half passed 2026-12-07. Left: a rotation. On a web seat on dev clear the account's local MLS state while the server copy remains so the saved state will not open, then log in; PASS = no "REFUSED as stale" line and the account opens usable; sign out and in again and a message sent reads after a reload. If the bench cannot produce it, record the attempt with date and build.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

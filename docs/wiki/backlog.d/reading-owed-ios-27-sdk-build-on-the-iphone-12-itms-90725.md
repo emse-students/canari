@@ -1,6 +1,14 @@
 ## Reading owed - the iOS 27 SDK build (#3813, `xcode-27`) read on the iPhone 12, and an upload without ITMS-90725
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12 account with a received photo; web seat --fake-media calling it
+reading-procedure: (1) open a received photo and try every save surface; PASS = a surface saves to Photos or none exists (closes gallery). (2) web seat calls the iPhone; PASS = CallKit rings and the call connects. (3) `gh run` log of the latest App Store job has no ITMS-90725. The Face ID part needs a human face: owner's-hand, considered passed.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: the Face ID part needs the owner's face: owner's-hand reading, considered passed per the 2026-12-07 decision._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,13 @@
 ## P2 - Reading owed - A member sends their history to a new group member (owner, 2026-11-25)
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D
+reading-when: now
+reading-fixtures: 3 dev accounts via the harness; Mi 9T on the peer's account for step 6
+reading-procedure: Check dev minClientVersion >= 1.8.3-alpha.1. W1 sends 5 messages, adds the peer, grants "7 derniers jours"; PASS = only later messages arrive. Remove the peer, send 2, re-add, grant "Tout l'historique"; PASS = the 2 sent while out never reach W2. Step 6: Mi 9T as the peer's second device; PASS = logs carry [HISTORY_GRANT] asking, answering from, "a granted answer: our arrival span lifted", never REFUSED.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

@@ -1,6 +1,13 @@
 ## Reading owed - chat photos leave at 1600 px, the HD switch keeps the large format, and a picture is always re-encoded
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: a large JPEG, a real HEIC, a way to put a big file in the iPhone camera roll
+reading-procedure: Mi 9T HD ON with a big JPEG pushed by adb and picked; PASS = about 2560 px ("photo sync ... hd=true"), switch off about 1600 px, and a REAL HEIC is refused with its notice. iPhone: a library photo larger than 1600 px; PASS = about 1600 off, about 2560 on, WebP leaves as PNG or JPEG. If the bench cannot put a big file in the camera roll, record it.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,13 @@
 ## Reading owed - an animated WebP and an APNG leave without their metadata, still animated
 
 target: 1.10.1
+reading-bucket: D
+reading-also: C
+reading-when: now
+reading-fixtures: exiftool, an animated WebP and an APNG with EXIF/XMP/GPS added, a still PNG and WebP, a web receiver
+reading-procedure: `adb push` the files to the Mi 9T, send each from the picker to a dev account with a web seat open, download what the receiver gets; PASS = exiftool shows no EXIF, XMP, GPS or text chunk, the animated files keep their frame count and size, the stills arrive re-encoded and not refused, no "refused" line in the media log.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

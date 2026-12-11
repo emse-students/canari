@@ -1,6 +1,13 @@
 ## P2 - Reading owed - The group panel lists 22 roster seats that hold no device (18 are departed people, 4 are a join that never completed; counted on production 2026-11-14)
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D
+reading-when: now
+reading-fixtures: a dev group with a member whose device row is removed (dev-only reversible write, allowlist), web seat + Mi 9T
+reading-procedure: PASS = that member is dimmed with the no-active-device label (data-member-no-device), still listed, the remove control kept at full contrast; a fresh Add awaiting its Welcome reads as being added and is NOT dimmed; an unrelated group dims nobody.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

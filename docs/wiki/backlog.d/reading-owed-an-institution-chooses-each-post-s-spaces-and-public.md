@@ -1,6 +1,13 @@
 ## Reading owed - An institution chooses each post's spaces and public: the iPhone's change-and-save and the "Entre etudiants" chip in the viewer, owed on the phones (a reading deferred to 1.7.1)
 
 target: 1.10.1
+reading-bucket: E
+reading-also: C
+reading-when: now
+reading-fixtures: a NON-platform-admin institution-manager dev account used only by the iPhone, a web seat for staging
+reading-procedure: Publish a text post to some spaces and Students, open the card menu, edit the post, change the spaces, save; PASS = the save is accepted and the card chip follows. Also the among-students chip in the CanaReels viewer and on a republished card (stage an association reel and a republish from the web). Remove the temporary role and delete staged posts afterwards.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

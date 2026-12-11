@@ -1,6 +1,13 @@
 ## Reading owed - media load priority: scroll back through a conversation with several videos on a phone
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: bench account, peer web seat, clips (one over 6 MB)
+reading-procedure: Send 3-4 clips from a web seat, force-stop and relaunch the Mi 9T, follow logcat for [request-gate], scroll up; PASS = photos on screen draw before any clip, never more than one clip body downloading, a clip over 6 MB shows size and a play button and loads only on tap, a cached clip loads by itself, a far scroll logs "abandoned by its last holder".
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

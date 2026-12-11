@@ -1,6 +1,12 @@
 ## Reading owed - a live salon message whose seed is still in its key group's queue is drawn on arrival, never refused
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: 2 web seats sharing a dev community, CDP CPU throttle 40x on W2
+reading-procedure: W1 makes a fresh salon, W2 throttled, W1 sends 1 message (x3, delete the salons after); PASS = W2 console shows "has no seed yet - read again after key group ... drains" then the bubble drawn, and none of "unreadable and is not rendered - no seed", "[UNREAD] ... could not be opened here", "arrived with this device's own backlog".
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,13 @@
 ## Reading owed - Campus trends and the daily cap, WP-8, WP-10 and the quieter batch: the iPhone's last rows, owed on the phone (a reading moved to 1.7.1)
 
 target: 1.10.1
+reading-bucket: E
+reading-also: C
+reading-when: now
+reading-fixtures: beta, alpha, delta (likers), gamma on the iPhone; dev [TREND_THRESHOLD] 3 verified in the boot line; gamma's weekly slots (TREND_WEEKLY_CAP 2, resets Monday)
+reading-procedure: (a) a fresh kind=post under 24 h, crossed by 3 non-author likes with a liker gamma follows; PASS = push "Suggestion : ..." once with a liked-by line. (b) a second crossing the same day; PASS = no push to gamma. (c) the fourth counted push of a day reaches the bell only. (d) recents order as engagement.md describes.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

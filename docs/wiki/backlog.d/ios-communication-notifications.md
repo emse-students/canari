@@ -1,6 +1,12 @@
 ## P2 - Reading owed - iPhone message banners as communication notifications: one iPhone reading owed, the sign-out row (2026-11-21)
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12, 2 test accounts, pymobiledevice3 syslog
+reading-procedure: Sign out the test account, send a DM and a group message from a second account so a push is still delivered; PASS = plain banner and syslog reason=no-account-context, no WARN on every push. Lock after a restart before first unlock and send once; PASS = skipped once with the same reason, not a WARN.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

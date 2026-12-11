@@ -1,6 +1,13 @@
 ## P2 - Reading owed - "Mes notes" on both phones, and a profile notepad arriving in it (2026-11-26)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: 2 bench accounts, one with a seeded users.notes (dev DB write), Mi 9T + iPhone 12
+reading-procedure: (1) Seed users.notes on dev, sign in on the Mi 9T; PASS = "Mes notes" holds ONE message "Votre bloc-notes du profil, deplace dans vos notes" and the log has "[NOTEPAD] notepad moved into "Mes notes" and deleted from the server". (2) iPhone: same message ONCE, /profile/me/notepad lands on the hub. (3) text, photo, voice note read on the other phone; loss notice on a one-device account. (4) "Supprimer mes notes" asks first, then the conversation leaves both phones.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

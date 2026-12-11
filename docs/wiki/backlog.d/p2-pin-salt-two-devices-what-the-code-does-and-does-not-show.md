@@ -1,6 +1,12 @@
 ## Reading owed - PIN reset attempt fence: a reset whose answer was lost, settled on a phone (2026-11-20)
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T + one dev test account, read-only dev delivery log
+reading-procedure: Start forgot-PIN and cut the network during the pin-reset POST, restore it and sign in; PASS = the dev delivery log carries the "[PIN_RESET] fence of an attempt" line naming the attempt, the client log shows the settle before the salt read, and the new PIN works or the old one is kept with no half state and no lock-out.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

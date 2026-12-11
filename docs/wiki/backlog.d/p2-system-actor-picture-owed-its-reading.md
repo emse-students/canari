@@ -1,6 +1,12 @@
 ## P2 - Reading owed - The system actor's picture (Canari mark, never "CA"): built, owed its reading
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T bench account, a dev admin-queue or Lydia producer, read-only dev DB
+reading-procedure: (a) a system-actor bell row shows the Canari mark, not "CA", on the Mi 9T; (b) the Android shade push of a system-actor notice shows the mark as large icon, while an association with no logo and an anonymous post push show NO mark; (c) on dev the count of post_notifications of type profile_correction_% with an empty actorId is 0.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

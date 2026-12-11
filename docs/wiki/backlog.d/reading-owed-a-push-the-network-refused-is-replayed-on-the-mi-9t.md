@@ -1,6 +1,12 @@
 ## Reading owed - P2 - a DM push whose catch-up could not reach the server becomes its real text once the network is back, on the Mi 9T
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T, 4+ dev DM conversations, a web seat that commits
+reading-procedure: Step 4: on the generic new-message line the actions are Reply and Mark as read with NO smart-reply chips (read with `dumpsys notification --noredact` filtered to fr.emse.canari). Step 5: cut the network, 4+ DMs each push while their state is behind, queue a reply from the shade, restore; PASS = logcat "CanariOutboxRetry doWork: outbox drained - success" without waiting for the replays and every generic line becomes its real text at its place.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

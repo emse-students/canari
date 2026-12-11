@@ -1,6 +1,13 @@
 ## Reading owed - rows before ratchet: a device-key change re-seals the state without the holds (review of #3851, 2026-11-19)
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D
+reading-when: now
+reading-fixtures: dev test account with a web seat + the Mi 9T on the same account, a peer seat
+reading-procedure: The peer sends a burst of ~20 messages while the PIN is changed on the web (Settings > Security), then W1 reloads; repeat with the PIN change on the Mi 9T. PASS = every burst message present after the reload, no "interrupted at the mls step" and no "checkpoint not written" in console or logcat; look for [ROW_HEALTH] in the dev chat-delivery log.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

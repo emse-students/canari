@@ -1,6 +1,13 @@
 ## P2 - Reading owed - After a 30-55 s ring, does the caller still send ICE candidates? Read on the bench phones, fixed if not
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: web seat `launch.mjs start w2 --fake-media --launch`, Mi 9T, iPhone 12
+reading-procedure: Each phone as callee then caller toward the seat: ring 30 s then answer, repeat at 55 s, export both logs; PASS = on both ends [CALL_REPORT] phase=end has cands_out with at least one h and one s or r, callee cands_in equals caller cands_out, call connects. FAIL = cands_out h0/s0/r0 with network up (then a fix is owed).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

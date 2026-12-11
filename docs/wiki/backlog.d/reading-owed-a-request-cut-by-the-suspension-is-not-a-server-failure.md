@@ -1,6 +1,12 @@
 ## Reading owed - a request cut by the suspension is not a server failure
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T on a busy account
+reading-procedure: Natural cut: let a sweep or pending pull start, background 30 s or more, return, export the log; PASS = none of "[CONNECTIVITY] server unreachable", "[PENDING] ... UNDRAINED", "[SYNC] ... got no answer", "[ROSTER] ... could not be sent", "[KP] Publication failed" from the pause, and ONE "[SUSPENSION] a request was cut by the app's suspension"; airplane mode with the app on screen still says "server unreachable" once. If the OS cuts no request in many leaves, the synthetic reading stands (record the attempts).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,12 @@
 ## Reading owed - media-service and call-service no longer have a gap on each release (built 2026-12-07)
 
 target: 1.10.1
+reading-bucket: C
+reading-when: next-alpha
+reading-fixtures: a dev redeploy (the alpha.4 cut), a seat uploading across it, `gh run` deploy log
+reading-procedure: From the alpha.4 dev deploy log: media-service and call-service print "overlap", no "gap - media-service x2 Host not found", old replicas log Draining then Drained, new ones "loaded from Postgres" with no write to media_metadata.json; an in-flight upload completes with no [SESSIONS] or [LIVE_STORE] ERROR. (The alpha.3 deploy job already printed "overlap".) Take it with the ringing-call and 8 MiB entries.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

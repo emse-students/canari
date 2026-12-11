@@ -1,6 +1,13 @@
 ## Reading owed - a phone with notifications switched off states it, and the daily count shows it
 
 target: 1.10.1
+reading-bucket: D
+reading-also: G
+reading-when: now
+reading-fixtures: Mi 9T, srvlog.mjs for the dev daily line
+reading-procedure: Row 3: leave the Mi 9T with notification permission OFF across one daily cycle, keep its push row; next day read dev's [PUSH_COVERAGE] line (~11:28 UTC); PASS = the phone is counted under [PUSH_PERMISSION_OFF] and the WARN names no web- device. Alternative: production's own daily line, read-only. Restore the permission afterwards.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

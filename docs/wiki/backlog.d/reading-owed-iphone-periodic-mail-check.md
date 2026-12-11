@@ -1,6 +1,12 @@
 ## Reading owed - the iPhone is woken every ten minutes to check the school mailbox (iOS path A, lot 4c)
 
 target: 1.10.1
+reading-bucket: F
+reading-when: now
+reading-fixtures: owner's school mailbox, iPhone 12 on dev
+reading-procedure: MAIL-N 3.4b: "Notifications de nouveaux mails" on, app suspended, send a school mail; PASS = one notice, ~2 h of syslog shows mail_check wakes about every 10 min, the subscription survives a cold launch by a push, subscribed=0 after the switch is off, no throttling pattern in "[MAIL-WATCH] check failed". Bench accounts have no mailbox (blocked).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

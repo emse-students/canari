@@ -1,6 +1,13 @@
 ## Reading owed - Read on both phones: a push raised while the app is dead titles an unnamed group by its members' first names (owner, 2026-11-17)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: unnamed group of 3 on dev (bench account + 2 seats), a web seat that types real input, pymobiledevice3 syslog
+reading-procedure: Dead-app push: Mi 9T `am crash` (not force-stop), remove a member from the web, send a text; PASS = logcat [GROUP_LABEL] titled by first names and the banner names the one member left. iPhone: terminate, same. Renamed group (typed input then Valider), kill, send; PASS = banner uses the stored name.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

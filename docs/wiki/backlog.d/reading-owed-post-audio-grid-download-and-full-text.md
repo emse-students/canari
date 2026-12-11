@@ -1,6 +1,13 @@
 ## P3 - Reading owed - A post's audio, the grid viewer's Download and the post page's full text, on both phones
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: a dev post with an audio file and a post with 5 pictures
+reading-procedure: Audio on both phones: voice-note strip with speed control and no native controls; plays, pauses, speed changes, another media pauses it. Grid viewer Download from a cell and from the "+N" cell; PASS = the save dialog proposes THAT file and after a swipe the new file's name, never the previous one. The Mi 9T save dialog can kill the app: reopen and continue.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

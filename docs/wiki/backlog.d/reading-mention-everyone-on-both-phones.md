@@ -1,6 +1,13 @@
 ## Reading owed - "@tous" reaches every member at "Mentions" and nobody at "Aucune", on both phones (2026-11-26)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T and iPhone 12 accounts, a dev community where the phone account is admin, a moderator seat and a plain-member seat
+reading-procedure: Items 2-3 in a salon the account administers; PASS = a moderator's picked @tous rings the phone as a mention, the composer offers the row and the bubble draws a chip; a plain member is not offered the row and a hand-typed @tous rings nobody. Also the none case with the app force-stopped on the Mi 9T, and the French banner of a received picked mention on the iPhone.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

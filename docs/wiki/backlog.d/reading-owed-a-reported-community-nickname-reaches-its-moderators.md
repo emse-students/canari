@@ -1,6 +1,13 @@
 ## P2 - Reading owed - The reported nicknames of a community, from a moderator's phone and from the admin queue
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D,E
+reading-when: now
+reading-fixtures: 3 accounts + a second moderator M2 (made for the reading, restored after)
+reading-procedure: A nickname set by moderator M1 is reported by a member; as M2 open the nickname editor; PASS = the reported-nicknames section shows the reported text with clear and dismiss controls and the member sees no section. Repeat on the Mi 9T; PASS = same section, no horizontal overflow. Clear then dismiss; the admin queue follows.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

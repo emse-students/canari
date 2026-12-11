@@ -1,6 +1,13 @@
 ## P2 - Reading owed - the checkpoint-skip switch: both phones read on dev, then the production flip
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T + iPhone 12 accounts, one web peer seat, dev switch on
+reading-procedure: Precondition: dev /api/version shows checkpointSkip on and the log shows "[MLS] Checkpoint skip ON" after a relaunch. A web seat sends ~120 numbered messages into the phone's DM, force-stop the app mid-drain; PASS = every number present once, in order, no [MLS] decrypt ERROR, a send from the phone reaches the peer. Then leave the phone locked and backgrounded for hours while the peer sends numbered messages; PASS is the same. Any gap, duplicate or ERROR keeps the switch off and reopens a P1. On PASS the lead flips production.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: new entry (lead, owner: a takeable reading is done, never deleted). The switch is `on` on dev and `off` on production._
 

@@ -1,6 +1,13 @@
 ## P2 - Reading owed - A call that never paired, and a ring for a call already hung up (2026-10-20)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T, iPhone 12, dev call-service docker log
+reading-procedure: Make the Mi 9T chat socket a zombie (airplane ~60 s, screen on, restore until "4 pings without server response - closing zombie connection"), call the iPhone within 60 s and answer, x3; PASS = 0 stalls in 3. LATE-RING: Mi 9T offline, iPhone calls and hangs up after 3 s, restore; PASS = no stale full-screen ring and a new outgoing call is not refused busy. Export both logs and service lines before naming a cause; if not reproduced write "not reproduced".
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

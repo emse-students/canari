@@ -1,6 +1,12 @@
 ## Reading owed - Product grids: the shared size columns, built - what is still owed is a reading on dev
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: a dev form editor account
+reading-procedure: A form editor with two priced grids gets one SHARED COLUMN SET; PASS (a) = the editor offers to attach the other grids and editing a size in one is followed by the others; the published form as a reader draws the same sizes in every grid. Part (b), a 1.7.x app, may be dropped: record that no older APK is on the bench.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

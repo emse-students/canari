@@ -1,6 +1,13 @@
 ## P3 - Reading owed - Read the jump outline on the web and both phones: it follows the bubble
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: DM on dev with a sender seat, a poll in it, both phones
+reading-procedure: Mi 9T: poll, first and middle group bubble, a peer's text, a captioned photo that arrived live. iPhone: dark theme, peer bubble (single/first/middle/last), photo alone, poll, live-arrived captioned photo. PASS = the outline hugs the bubble's rounded corners and never boxes the "vous a repondu" header or the quote chip.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

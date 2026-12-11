@@ -1,6 +1,14 @@
 ## Reading owed - Live replays - a finished live is kept three days and shown as a CanaReel (owner, 2026-11-07; designed and decided 2026-11-09; built, on since 2026-11-19, the readings owed)
 
 target: 1.10.1
+reading-bucket: G
+reading-when: now
+reading-fixtures: read-only production
+reading-procedure: Readings 1-4 (live_segments volume) are STALE, superseded by the media move slices 4/5 (#4572), readings 7-8 are owner's hand, passed (2026-12-07 decision). Left: reading 9, production read-only: kind='replay' posts and their expiresAt (3 days after the end) and the first-week bytes. PASS = expiry is end + 3 days and the bytes are recorded.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: WP-R3 readings 1-4 are superseded by the media-move slices 4 and 5 (#4572, the garage-live node is gone with slice 5); readings 7-8 (restic listing, dev .env cap) need the owner's hand and are owner's-hand readings, considered passed per the 2026-12-07 decision. Only reading 9 stays (bucket G)._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

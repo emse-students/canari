@@ -1,6 +1,12 @@
 ## P3 - Reading owed - The tab leader and its socket stay through a cancelled unload, and a reload hands the lead to its new page
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: dev web seat, Chrome (Firefox if installed)
+reading-procedure: Left: (2) click a mailto: link, close the mail client, send a message; (a) Firefox; (b) a prompt from the real unsaved-changes guard (the map editor). PASS = the message goes out at once, the log has no "[TAB] Page left while leading", the new page logs "[TAB] Leadership acquired", no "Promoted to leader" followed by a reload. If mailto cannot be driven headless or Firefox is absent, record it.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

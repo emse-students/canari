@@ -1,6 +1,14 @@
 ## P2 - Reading owed - A released form payment resumes on the same answer, and a cash hold is announced before it expires (owner, 2026-11-21)
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: dev association, a cash-option form, organiser + respondent accounts
+reading-procedure: Lydia sandbox resume half needs the owner's Lydia business: owner's-hand, considered passed (2026-12-07). Cash half: set cashReminderDueAt in the past and run the sweep; PASS = ONE form_cash_expiring bell row for the manager, validating removes it, a second sweep writes nothing; request state resolves by order ref.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: the Lydia sandbox half needs the owner's own account: owner's-hand reading, considered passed per the 2026-12-07 decision. The cash half stays (bucket C)._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 
