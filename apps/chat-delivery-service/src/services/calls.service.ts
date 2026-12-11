@@ -277,6 +277,28 @@ function callToldKey(roomId: string): string {
   return `call:room:${roomId}:told`;
 }
 
+/**
+ * How many early rings of a GROUP room hold its answer window open. A refused ring releases its
+ * hold and only the LAST release closes the window, so a refusal can never take down a window a
+ * concurrent retry of the same room is relying on.
+ */
+function callRingHoldsKey(roomId: string): string {
+  return `call:room:${roomId}:holds`;
+}
+
+/** Opens the window if absent AND takes a hold on it, in one atomic step. */
+const HOLD_RING_WINDOW_SCRIPT = `redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX')
+redis.call('incr', KEYS[2])
+redis.call('pexpire', KEYS[2], ARGV[2])
+return 1`;
+
+/** Releases a hold; the last one deletes the window, and the live key only while it is still ours. */
+const RELEASE_RING_WINDOW_SCRIPT = `local n = redis.call('decr', KEYS[2])
+if n > 0 then return n end
+redis.call('del', KEYS[1], KEYS[2])
+if redis.call('get', KEYS[3]) == ARGV[1] then redis.call('del', KEYS[3]) end
+return 0`;
+
 function callAnswerByKey(roomId: string): string {
   return `call:room:${roomId}:answer_by`;
 }
@@ -827,8 +849,9 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
   private async openRingWindow(
     callerId: string,
     groupId: string,
-    roomId: string
-  ): Promise<boolean> {
+    roomId: string,
+    hold = false
+  ): Promise<void> {
     const binding = await this.readRoomBinding(roomId);
     if (!binding) {
       this.logger.warn(`[ring] REFUSED call=${roomId} caller=${callerId}: no such room`);
@@ -848,15 +871,29 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       );
       throw new GoneException('This call is over');
     }
-    const opened = await this.redis.set(
-      callAnswerByKey(roomId),
-      String(Date.now() + CALL_RING_TIMEOUT_SEC * 1000),
-      'PX',
-      remainingMs,
-      'NX'
-    );
-    if (opened !== 'OK') {
-      this.logger.warn(`[ring] call=${roomId} rung again - the first window stands`);
+    const deadline = String(Date.now() + CALL_RING_TIMEOUT_SEC * 1000);
+    if (hold) {
+      // The window and the hold on it are ONE step: a concurrent release either sees the hold
+      // (and leaves the window) or ran first (and this opens a fresh one). Never neither.
+      await this.redis.eval(
+        HOLD_RING_WINDOW_SCRIPT,
+        2,
+        callAnswerByKey(roomId),
+        callRingHoldsKey(roomId),
+        deadline,
+        remainingMs
+      );
+    } else {
+      const opened = await this.redis.set(
+        callAnswerByKey(roomId),
+        deadline,
+        'PX',
+        remainingMs,
+        'NX'
+      );
+      if (opened !== 'OK') {
+        this.logger.warn(`[ring] call=${roomId} rung again - the first window stands`);
+      }
     }
     if (binding.maxSeats !== undefined) {
       // A GROUP room is findable from its conversation while its window lasts: a member admitted
@@ -864,7 +901,6 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       // finds the key finds the window too. Written for the group calls only.
       await this.redis.set(callGroupLiveKey(groupId), roomId, 'PX', remainingMs);
     }
-    return opened === 'OK';
   }
 
   /**
@@ -874,34 +910,36 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
    * Only the room's own caller opens it; a 1:1 room and a room that is not this caller's are left
    * to the later `openRingWindow`, which refuses the latter.
    *
-   * @returns true when the window was opened here (a refusal after it must {@link closeGroupRing}).
+   * @returns true when this ring holds the window (a refusal after it must {@link closeGroupRing}).
    */
   private async openGroupRingEarly(
     callerId: string,
     groupId: string,
     roomId: string
-  ): Promise<'opened' | 'standing' | 'none'> {
+  ): Promise<boolean> {
     const binding = await this.readRoomBinding(roomId);
-    if (!binding || binding.groupId !== groupId || binding.callerId !== callerId) return 'none';
-    if (binding.maxSeats === undefined) return 'none';
-    this.logger.debug(`[ring] call=${roomId} group=${groupId} opens its window before the roster`);
-    return (await this.openRingWindow(callerId, groupId, roomId)) ? 'opened' : 'standing';
+    if (!binding || binding.groupId !== groupId || binding.callerId !== callerId) return false;
+    if (binding.maxSeats === undefined) return false;
+    this.logger.debug(`[ring] call=${roomId} group=${groupId} holds its window before the roster`);
+    await this.openRingWindow(callerId, groupId, roomId, true);
+    return true;
   }
 
   /**
-   * Undoes an `opened` {@link openGroupRingEarly} for a ring refused afterwards, so a refused call leaves no
-   * answer window and no live key for an admission to ring. Best-effort and logged.
+   * Releases the hold of a ring refused after {@link openGroupRingEarly}: the last hold out closes
+   * the window and the live key, so a refused call leaves nothing for an admission to ring, while a
+   * window another ring of the room still holds stays. Best-effort and logged.
    */
   private async closeGroupRing(groupId: string, roomId: string): Promise<void> {
     try {
       this.logger.warn(
-        `[ring] call=${roomId} group=${groupId} refused after its window opened - closed`
+        `[ring] call=${roomId} group=${groupId} refused after its window was held - releasing`
       );
-      await this.redis.del(callAnswerByKey(roomId));
-      // Compare-and-delete, atomic: a later group call may have taken the key over meanwhile.
       await this.redis.eval(
-        `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`,
-        1,
+        RELEASE_RING_WINDOW_SCRIPT,
+        3,
+        callAnswerByKey(roomId),
+        callRingHoldsKey(roomId),
         callGroupLiveKey(groupId),
         roomId
       );
@@ -1257,13 +1295,13 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     await this.assertMembership(callerId, groupId, 'ring');
     // A GROUP room opens its window and becomes findable BEFORE the roster is read, so no admission
     // falls between the read and the window; a refusal after that closes it again.
-    const early = await this.openGroupRingEarly(callerId, groupId, callId);
+    const held = await this.openGroupRingEarly(callerId, groupId, callId);
     try {
-      return await this.planRing(callerId, groupId, callId, hasVideo, early !== 'none');
+      return await this.planRing(callerId, groupId, callId, hasVideo, held);
     } catch (e) {
-      // Only a window THIS ring wrote is closed: a retry refused here must not take down the
-      // window (and the live key) of the first ring of the same room, which is still ringing.
-      if (early === 'opened') await this.closeGroupRing(groupId, callId);
+      // Only this ring's own hold is released: a retry refused here leaves the window (and the
+      // live key) standing while the first ring of the same room still holds it.
+      if (held) await this.closeGroupRing(groupId, callId);
       throw e;
     }
   }

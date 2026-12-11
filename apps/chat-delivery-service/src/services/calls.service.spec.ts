@@ -110,11 +110,22 @@ describe('CallsService', () => {
     pttl: jest.fn((key: string) =>
       Promise.resolve(redisStore.has(key) ? (60 + 4 * 60 * 60) * 1000 : -2)
     ),
-    /** The compare-and-delete the live key's release runs. */
-    eval: jest.fn((_script: string, _n: number, key: string, expected: string) => {
-      if (redisStore.get(key) !== expected) return Promise.resolve(0);
-      redisStore.delete(key);
-      return Promise.resolve(1);
+    /** The window's hold and release scripts, emulated step by step (each is atomic in Redis). */
+    eval: jest.fn((script: string, _n: number, ...args: Array<string | number>) => {
+      if (script.includes("'incr'")) {
+        const [answerBy, holds, deadline] = args as string[];
+        if (!redisStore.has(answerBy)) redisStore.set(answerBy, deadline);
+        redisStore.set(holds, String(Number(redisStore.get(holds) ?? 0) + 1));
+        return Promise.resolve(1);
+      }
+      const [answerBy, holds, live, roomId] = args as string[];
+      const left = Number(redisStore.get(holds) ?? 0) - 1;
+      redisStore.set(holds, String(left));
+      if (left > 0) return Promise.resolve(left);
+      redisStore.delete(answerBy);
+      redisStore.delete(holds);
+      if (redisStore.get(live) === roomId) redisStore.delete(live);
+      return Promise.resolve(0);
     }),
     del: jest.fn((key: string) => {
       redisStore.delete(key);
@@ -2670,6 +2681,49 @@ describe('CallsService', () => {
         );
 
         expect(redisStore.get(`call:room:${roomId}:answer_by`)).toBe(window);
+        expect(redisStore.get('call:group:group-1:live')).toBe(roomId);
+      });
+
+      it('a ring refused while a concurrent retry attaches never leaves that retry without a window', async () => {
+        groupCallsMode = 'mesh';
+        pushTokenRepo.find.mockResolvedValue([]);
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        let retry: Promise<unknown> | undefined;
+        // Ring A reads the roster (its window is already held); B attaches to the same room THERE,
+        // then A is refused and releases. B must still find the window and the live key.
+        groupMemberRepo.find.mockImplementationOnce(() => {
+          retry = service.ringGroup('caller', 'group-1', roomId, false);
+          return Promise.resolve(members('caller', 'b', 'd'));
+        });
+        jest.spyOn(service as never, 'refuseAcrossReviewCohort').mockImplementationOnce(() => {
+          throw new ForbiddenException('cohort');
+        });
+
+        await expect(service.ringGroup('caller', 'group-1', roomId, false)).rejects.toBeInstanceOf(
+          ForbiddenException
+        );
+        await retry;
+
+        expect(redisStore.has(`call:room:${roomId}:answer_by`)).toBe(true);
+        expect(redisStore.get('call:group:group-1:live')).toBe(roomId);
+      });
+
+      it('a window released by the last holder is opened afresh by a ring that comes after', async () => {
+        groupCallsMode = 'mesh';
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const early = service as unknown as {
+          openGroupRingEarly: (c: string, g: string, r: string) => Promise<boolean>;
+          closeGroupRing: (g: string, r: string) => Promise<void>;
+        };
+        await early.openGroupRingEarly('caller', 'group-1', roomId);
+        await early.closeGroupRing('group-1', roomId);
+        expect(redisStore.has(`call:room:${roomId}:answer_by`)).toBe(false);
+
+        await early.openGroupRingEarly('caller', 'group-1', roomId);
+
+        expect(redisStore.has(`call:room:${roomId}:answer_by`)).toBe(true);
         expect(redisStore.get('call:group:group-1:live')).toBe(roomId);
       });
 

@@ -3105,7 +3105,9 @@ can never read it. A web seat rings ONLY from that invite (it has no push), so C
 
 1. `CallsService.prepareRing` opens a GROUP room's answer window and then writes
    `call:group:<groupId>:live` = the room id (a seat cap in its binding), living as long as the
-   binding, BEFORE it reads the roster (a ring refused after that closes both again): an add
+   binding, BEFORE it reads the roster. Each such ring takes a HOLD on the window (a counter written with it, in
+   one atomic script); a ring refused afterwards releases its own hold, and only the last release
+   closes the window and the live key, so a refusal never strips a concurrent retry of its window: an add
    committing after the write finds the key, one committing before it is in the roster read, so no
    admission falls between the two. A second group call in the same conversation takes the key
    over. The `told` and `rung` ledgers get their expiry in the same transaction as the write, and a
