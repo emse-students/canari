@@ -323,6 +323,29 @@ why a defect its own comment describes word for word could ship to the other one
 
 `platform_config.payment_provider` is `lydia` on dev since 2026-10-21, set in the dev database so the Lydia sandbox end-to-end could run, and `echecs-fictif` is linked to a validated sandbox Business (the fictional seed ships no link). A reset of the dev data puts the provider back to `disabled` and drops the link: payments then answer "not ready" and boutique products are created withheld, which is the designed behaviour, not a regression. See [lydia-api](../lydia-api.md) and [payments](../frontend/modules/payments.md).
 
+## 3b. The reading fixtures on dev (2026-12-11)
+
+The 1.10.1 readings need accounts in given roles. Everything below is a fictional-seed account or a
+reversible `association_members` row on dev; no id lives in this repository (the ids are on the
+private allowlist next to the harness state). A dev reset to the seed drops the four written rows,
+which are re-created by the INSERTs below.
+
+| Fixture | Status | Account or seat | Readings it serves |
+| --- | --- | --- | --- |
+| Non-admin institution manager | WRITTEN | Canari Test Delta, role "ZZ bench institution manager", POST_AS_ASSO only, in "Institution Banc Evenements"; the admin step grants MANAGE_MEMBERS | institution chooses each post's spaces (iPhone), institution manages its own members |
+| Second institution member | WRITTEN | Canari Test Zeta, plain "Membre", same institution | institution manages its own members |
+| BDE moderator, non-admin | EXISTS | Canari Test Delta, "ZZ bench moderator" (MODERATE) in BDE Fictif, seat W5 | bio-erase readings, report notice reaches a moderator, community nickname readings |
+| Association manager | EXISTS | Canari Test Beta, President of Club photo (W2); Canari Test Delta, Secretaire of Club d'Echecs Fictif and President of Club randonnee (W5) | forms, payments and product-grid readings |
+| MANAGE_FORMS-only holder | WRITTEN | Canari Test Beta, perm 17 in Club d'Echecs Fictif | form left open, forms test send |
+| Creator without the forms flag | WRITTEN | Canari Test Zeta, perm 3 in Club d'Echecs Fictif | form left open |
+| Cash-option form with a seat cap | MADE BY THE PROCEDURE | an organiser creates it in the app on Club d'Echecs Fictif (Delta) | payment-queue notices, cash half of "Payer en direct" |
+| Lydia sandbox Business | CANNOT | the Club d'Echecs Fictif link is stale (no key, no enrolled Business); a validated sandbox Business needs the owner's Lydia console | the Lydia halves only: owner-hand, considered passed (owner, 2026-12-07) |
+| Salon 502 backoff | NO FIXTURE | `fault.mjs status-unsent 502` on a web seat, or stop and start the dev social-service (private notes) | salon texts held by a 502 |
+| Fake-media seat for calls | NO FIXTURE | `launch.mjs start w2 --fake-media --launch` (W3 and W5 also work) | call ring candidates, answer on the ring |
+| A replay of a few minutes | MADE BY THE PROCEDURE | a broadcast from a fake-media seat with the replay kept; none exists today | replay seek |
+
+Undo for each WRITTEN row: delete that `association_members` row (the role and account are above).
+
 ## 4. The version gap, and the one kind of evidence that lifts a ceiling
 
 Dev is the environment where a major version is allowed to run ahead of production, and
