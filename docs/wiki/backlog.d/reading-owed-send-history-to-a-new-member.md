@@ -1,11 +1,13 @@
-## P2 - Reading owed - A member sends their history to a new group member (owner, 2026-11-25)
+## P2 - Reading owed - a granted history reaches the Mi 9T, and a dated grant cuts at its date (owner, 2026-11-25)
 
 target: 1.10.1
 reading-bucket: C
 reading-also: D
 reading-when: now
-reading-fixtures: 3 dev accounts via the harness; Mi 9T on the peer's account for step 6
-reading-procedure: Check dev minClientVersion >= 1.8.3-alpha.1. W1 sends 5 messages, adds the peer, grants "7 derniers jours"; PASS = only later messages arrive. Remove the peer, send 2, re-add, grant "Tout l'historique"; PASS = the 2 sent while out never reach W2. Step 6: Mi 9T as the peer's second device; PASS = logs carry [HISTORY_GRANT] asking, answering from, "a granted answer: our arrival span lifted", never REFUSED.
+reading-fixtures: Mi 9T on the peer account as a second device; a dev group holding messages older than the chosen date
+reading-procedure: Step 4: in a dev group holding messages from before a chosen day, grant "Depuis une date" (day granularity) with that day; PASS = only messages from that day on arrive. Step 6: Mi 9T as the peer second device; PASS = logs carry [HISTORY_GRANT] asking, answering from, "a granted answer: our arrival span lifted", never REFUSED.
+
+_2026-12-11: web steps 1, 2, 3 and 5 PASS on dev `1.10.1-alpha.4` ([verdicts](../device-readings-1-10-1-web-b3.md)); narrowed to step 4 (a date, needs messages older than the chosen day) and step 6 (the Mi 9T)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -36,9 +38,7 @@ _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
 **2026-11-28, `1.8.3-alpha.2`, web (dev floor `1.8.3-alpha.1`):** steps 1 to 3 PASS (the default holds, the button shows for the adder only, the grant arrives with its notice). Owed: step 4 (a date), step 5 (a Remove still holds) and step 6 (the phone as the newcomer).
 
-**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+**Procedure for the lead (2026-12-11: what is left after the web pass).**
 
-1. Check dev `/api/version` `minClientVersion` is at or above 1.8.3-alpha.1. Two web contexts on dev: W1 owner, W2 peer; a group with W1 and a third member; W1 sends five messages then adds the peer.
-2. W1 grants "7 derniers jours" (or a date after some of them): W2 receives only the messages after that date.
-3. W1 removes the peer, sends two messages, re-adds the peer and grants "Tout l'historique": the two messages sent while the peer was out never reach W2.
-4. Mi 9T signed in as the peer's second device receives the granted history. PASS: logs carry `[HISTORY_GRANT] ... asking`, `answering from`, `a granted answer: our arrival span lifted`, never `REFUSED`.
+1. A dev group holding messages from before a chosen day: W1 grants "Depuis une date" with that day to a newly added member. PASS: only the messages from that day on arrive (the dialog is day-granular, so fresh messages cannot discriminate).
+2. Mi 9T signed in as the peer second device receives the granted history. PASS: logs carry `[HISTORY_GRANT] ... asking`, `answering from`, `a granted answer: our arrival span lifted`, never `REFUSED`.

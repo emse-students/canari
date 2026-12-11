@@ -77,7 +77,7 @@ export const READING_WHEN = ['now', 'next-alpha'];
  * request, in plain sight of the reviewer, instead of the count growing in silence (it went from 86
  * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken.
  */
-export const READING_CEILING = 91;
+export const READING_CEILING = 82;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [
@@ -240,9 +240,12 @@ if (import.meta.main) {
   if (owedAt > 0) {
     // The stable gate: a stable of this version is refused while a reading still targets it.
     const version = process.argv[owedAt + 1] ?? '';
+    // A fragment whose target line is malformed has target=null and would pass unseen: it is
+    // a refusal too, naming the fragment, because the gate cannot tell what it owes.
+    for (const p of problems) console.error(`FAIL ${version} cannot be decided, ${p}`);
     const owed = owedAgainst(entries, version);
     for (const e of owed) console.error(`FAIL ${version} still owes a reading: ${e.file}`);
-    if (owed.length) process.exit(1);
+    if (owed.length || problems.length) process.exit(1);
     console.log(`ok   no reading is owed against ${version}`);
     process.exit(0);
   }

@@ -658,3 +658,7 @@ both platforms and deletes the full builders, `push_mode` and the legacy-sentenc
 
 Android beyond FCM (UnifiedPush with a self-hosted distributor) stays out of this design: it is an
 install on the shared host, so the host owner's written agreement comes first (backlog entry).
+
+## A reaction push from a native app used to go to the app itself (fixed 2026-12-11)
+
+`notifyReaction` called `apiFetch('/api/mls/notify-reaction')` with a relative url. On the web that is same-origin and worked; on Android (`http://tauri.localhost`) and iOS (`tauri://localhost`) it resolved against the local asset server, which answers 200 (SPA fallback) in a few ms, so the client logged a success while no request reached nginx or the controller. Every reaction push in production therefore came from a web reactor. The call now uses `deliveryUrl()`, and `apiFetch` throws `RelativeApiUrlError` (and logs an error naming the url) for any url without a scheme, so the class cannot recur silently. Test: `apiFetch.test.ts` and `chat/reactionNotify.test.ts`.
