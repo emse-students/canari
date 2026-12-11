@@ -613,6 +613,17 @@ export class UsersController {
   }
 
   /**
+   * Whether the caller still holds a notepad to move: `{ held }`, always 200. The client asks this
+   * before `me/notes`, so a device whose account has no notepad is answered, not refused
+   * (`users/notepad.ts`).
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('me/notepad-held')
+  async getMyNotepadHeld(@Headers('x-user-id') userId: string) {
+    return this.usersService.notepadHeld(userId);
+  }
+
+  /**
    * Stores the caller's notepad ciphertext and drops any legacy plaintext.
    *
    * A missing `ciphertext` is refused rather than treated as an empty notepad:

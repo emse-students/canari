@@ -496,12 +496,12 @@
           data-reel-author
         >
           <span class="shrink-0" aria-hidden="true"><PostAuthorAvatar {post} size="sm" /></span>
-          <span class="truncate text-sm font-bold" aria-hidden="true">{authorName}</span>
+          <span class="text-fade text-sm font-bold" aria-hidden="true">{authorName}</span>
         </a>
       {:else}
         <span class="flex min-w-0 items-center gap-2" data-reel-author>
           <span class="shrink-0"><PostAuthorAvatar {post} size="sm" /></span>
-          <span class="truncate text-sm font-bold">{authorName}</span>
+          <span class="text-fade text-sm font-bold">{authorName}</span>
         </span>
       {/if}
       <!-- The same date (`publishedAt`, never the row's `createdAt`), from the same helper, as the post
@@ -524,7 +524,7 @@
         {#if republished}
           <span class="shrink-0 opacity-70" aria-hidden="true">&middot;</span>
           <Repeat2 size={12} strokeWidth={2.5} class="shrink-0 opacity-70" aria-hidden="true" />
-          <span class="min-w-0 flex-1 basis-0 truncate opacity-70" data-reel-republished-by
+          <span class="text-fade min-w-0 flex-1 basis-0 opacity-70" data-reel-republished-by
             ><EmojiText text={republished} /></span
           >
         {/if}

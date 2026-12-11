@@ -1196,6 +1196,7 @@ const HTTP_CASES = [
   ['a 200 whose body load was cancelled', `${SITE}/api/users/aaaa/avatar`, 200, 'net::ERR_ABORTED', false],
   ['a 200 that simply completed', `${SITE}/api/presence`, 200, null, false],
   ['a 502 on that same endpoint', `${SITE}/api/users/aaaa/avatar`, 502, null, true],
+  ['a 410 on the old notes endpoint is dirt again (the client asks notepad-held first)', `${SITE}/api/users/me/notes`, 410, null, true],
   ['a request that never got a status', `${SITE}/api/mls/send`, null, 'net::ERR_CONNECTION_REFUSED', true],
 ];
 for (const [what, url, status, failed, shouldBreak] of HTTP_CASES) {

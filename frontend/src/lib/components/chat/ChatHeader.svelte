@@ -378,7 +378,7 @@
             {/if}
           </span>
         {/if}
-        <span data-glass-title class="text-text-main min-w-0 truncate text-sm font-bold">
+        <span data-glass-title class="text-text-main text-fade min-w-0 text-sm font-bold">
           <EmojiText text={effectiveDisplayName} />
         </span>
       </button>
@@ -451,7 +451,7 @@
   <!-- Info (name, status) -->
   <div class="flex min-w-0 flex-1 flex-col justify-center">
     <h2
-      class="font-display text-text-main mb-0.5 truncate text-base leading-tight font-bold md:text-base"
+      class="font-display text-text-main text-fade mb-0.5 text-base leading-tight font-bold md:text-base"
     >
       {#if peerLinked}
         <ProfileLink userId={contactName} class="hover:underline">

@@ -34,9 +34,9 @@
       <Avatar userId={user.id} fill shape="circle" />
     </span>
     <span class="min-w-0 flex-1">
-      <span class="text-text-main block truncate text-base font-semibold">{name}</span>
+      <span class="text-text-main text-fade block text-base font-semibold">{name}</span>
       {#if facts}
-        <span class="text-text-muted block truncate text-sm">{facts}</span>
+        <span class="text-text-muted text-fade block text-sm">{facts}</span>
       {/if}
     </span>
   </Button>

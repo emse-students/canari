@@ -130,6 +130,15 @@ describe('PostShareSheet', () => {
     expect(cellNames()).toEqual(['Envoyer à New', 'Envoyer à Old']);
   });
 
+  it('fades a long conversation name on one line instead of cutting it with an ellipsis', () => {
+    open();
+    const name = [...document.querySelectorAll('button[aria-label^="Envoyer"] span')].find(
+      (s) => s.textContent?.trim() === 'New'
+    );
+    expect(name?.className).toContain('text-fade');
+    expect(name?.className).not.toMatch(/truncate|line-clamp/);
+  });
+
   it('sends the post into the tapped conversation and closes', () => {
     const onClose = open();
     button('New').click();

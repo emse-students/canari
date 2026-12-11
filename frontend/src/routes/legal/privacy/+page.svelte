@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="09/12/2026"
+  updated="10/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -754,9 +754,17 @@
           autres victoires. Les classements, général et par promo, montrent à chaque membre connecté
           le nom, le meilleur temps et le rang de chaque joueur classé ; le classement par promo
           montre aussi la promo (l'année d'entrée de votre cursus ; un compte sans cursus n'y figure
-          pas). Votre profil affiche votre rang (badge « Démineur »). La modération peut retirer un
-          score ou exclure un joueur du classement ; l'exclusion garde son motif, l'administrateur
-          qui l'a prononcée et sa date. Tout est supprimé avec votre compte.
+          pas). Votre profil affiche votre rang (badge « Démineur »). Pour la lutte contre la
+          triche, une victoire classée garde aussi des mesures calculées à partir de ses coups
+          (rythme, vitesse, part de drapeaux), si le plateau a été modifié par autre chose que le
+          jeu, et avec quoi la partie a été jouée : le type de pointeur (souris, doigt, stylet ou
+          plusieurs) et une classe d'appareil (application Android, iOS ou de bureau, navigateur sur
+          téléphone ou sur ordinateur), jamais un identifiant ni un modèle d'appareil. Seuls les
+          administrateurs de la plateforme les lisent, avec la part de vos parties classées
+          commencées que vous avez gagnées, calculée à la lecture ; le pointeur et l'appareil ne
+          servent jamais à refuser ni à signaler une victoire. La modération peut retirer un score
+          ou exclure un joueur du classement ; l'exclusion garde son motif, l'administrateur qui l'a
+          prononcée et sa date. Tout est supprimé avec votre compte.
         </dd>
       </div>
       <div>

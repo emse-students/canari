@@ -363,7 +363,7 @@
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <X size={16} strokeWidth={2.5} />
-            <span class="truncate">{m.post_request_withdraw_action({ name: pending.name })}</span>
+            <span class="text-fade">{m.post_request_withdraw_action({ name: pending.name })}</span>
           </button>
         {/each}
 
@@ -375,7 +375,7 @@
             class="{ROW} text-text-main hover:bg-accent/10 hover:text-accent-text"
           >
             <Undo2 size={16} strokeWidth={2.5} />
-            <span class="truncate">{m.post_unrepublish_action({ name: republisher.name })}</span>
+            <span class="text-fade">{m.post_unrepublish_action({ name: republisher.name })}</span>
           </button>
         {/each}
 

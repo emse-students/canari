@@ -179,7 +179,7 @@
   -->
   <div class="text-text-muted mb-1 flex max-w-full items-center gap-1 px-3 text-xs">
     <CornerUpLeft size={13} class="shrink-0" aria-hidden="true" />
-    <span class="truncate"><EmojiText text={caption} /></span>
+    <span class="text-fade"><EmojiText text={caption} /></span>
   </div>
 
   <!--
@@ -214,11 +214,11 @@
           height={quotedMedia.ref.height}
         />
         {#if mediaCaption}
-          <span class="min-w-0 truncate"><EmojiText text={mediaCaption} /></span>
+          <span class="text-fade min-w-0"><EmojiText text={mediaCaption} /></span>
         {/if}
       </span>
     {:else}
-      <span class="block truncate"><EmojiText text={previewText} /></span>
+      <span class="text-fade block"><EmojiText text={previewText} /></span>
     {/if}
   </button>
 </div>

@@ -23,7 +23,7 @@ Now the Welcome path writes `admittedAt` (SQLite column `admitted_at`, added on 
 touches it. The key of a message-less row is `max(startedAt, admittedAt)`. A row created here has no
 `admittedAt` and keeps the seed rule; when the server spoke but `startedAt` is not written yet, the
 seed is the fallback instead of dropping the row a tier. The in-channel search loop moved to
-`channelSearchMatches` so its system-line skip has a real test.
+`threadSearch.ts` so its system-line skip has a real test; the rule covers groups too ([chat](../../frontend/modules/chat.md#in-thread-search-never-returns-a-system-line-2026-12-10)).
 
 ## A rejoin rises again; a downgrade loses the field
 
