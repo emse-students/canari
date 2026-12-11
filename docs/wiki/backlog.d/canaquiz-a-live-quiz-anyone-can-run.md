@@ -6,7 +6,7 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only). 2026-12-10: sliced; slice 1 is built behind its switch ([module page](../frontend/modules/canaquiz.md))._
 
-Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). Slices 1 (authoring) and 2 (the live game, server) are built; the rest is not.
+Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). Slices 1 (authoring) and 2 (the live game, server) are built, and so are the account-bound characters (2026-12-11, [characters](../frontend/modules/canaquiz.md#characters)); the rest is not. Still owed from the characters: drawing them in a live game (slice 3) and a look at the art on a phone.
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
 score on correctness and speed, and a ranking shows between the questions. **It is our own
 design**: no other product's name, branding, layout or look is reused.

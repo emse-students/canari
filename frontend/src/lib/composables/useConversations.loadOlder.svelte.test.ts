@@ -76,3 +76,22 @@ it('pages below the last stored page, not below a row injected far older than it
   expect(held.has('injected')).toBe(true);
   await storage.close();
 });
+
+describe('isMessageStored', () => {
+  it('says null for a channel, and true or false from the store otherwise', async () => {
+    const storage = new IndexedDbStorage(`is-stored-${Date.now()}`);
+    await storage.init();
+    await storage.saveMessages([stored('present', T0)], KEY);
+    const convs = useConversations();
+    const ctx = { storage, userId: 'me', deviceKeyB64: KEY, log: vi.fn() } as never;
+    expect(await convs.isMessageStored(GROUP_ID, 'present', ctx)).toBe(true);
+    expect(await convs.isMessageStored(GROUP_ID, 'absent', ctx)).toBe(false);
+    expect(await convs.isMessageStored('channel_abc', 'present', ctx)).toBeNull();
+    expect(
+      await convs.isMessageStored(GROUP_ID, 'present', {
+        ...(ctx as object),
+        storage: null,
+      } as never)
+    ).toBeNull();
+  });
+});

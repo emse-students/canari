@@ -110,6 +110,7 @@
   import { getPollMeta } from '$lib/stores/pollStore.svelte';
   import { pollDeadlineClock } from '$lib/posts/pollDeadline.svelte';
   import { Log } from '$lib/utils/Log';
+  import { showToast } from '$lib/stores/toast.svelte';
   import { afterNavigate, beforeNavigate } from '$app/navigation';
   import {
     dropAnchorsExcept,
@@ -184,6 +185,12 @@
      * (e.g. community channels, whose messages are not persisted locally).
      */
     onSearchAll?: (conversationId: string, query: string) => Promise<string[] | null>;
+    /**
+     * One O(1) store read: is this message still in the conversation's local store? `null` when the
+     * store cannot say (a channel keeps nothing locally). Asked BEFORE any paging by a jump from
+     * outside the thread, so a deleted message is told at once instead of after the whole history.
+     */
+    onMessageStored?: (conversationId: string, messageId: string) => Promise<boolean | null>;
     /** Callback to toggle a message's pinned state. */
     onTogglePin?: (messageId: string) => void;
     /**
@@ -365,6 +372,7 @@
     onClosePoll,
     onOpenMedia,
     onSearchAll,
+    onMessageStored,
     onTogglePin,
     onReelPurged,
     onInviteMembers,
@@ -1553,13 +1561,14 @@
     isNearBottom = true;
   }
 
-  async function navigateToMessage(messageId: string) {
+  /** Scrolls to a HELD message and outlines it; false when the message is not in the list. */
+  async function navigateToMessage(messageId: string): Promise<boolean> {
     const targetIndex = messageGroups.findIndex(
       (group) => isMessageGroupRow(group) && group.message.id === messageId
     );
     if (targetIndex === -1) {
       onNavigateToMessage?.(messageId);
-      return;
+      return false;
     }
 
     if (targetIndex < renderWindow.start || targetIndex >= renderWindow.end) {
@@ -1583,7 +1592,9 @@
       setTimeout(() => {
         outlined.classList.remove('chat-message-jump-highlight');
       }, 1800);
+      return true;
     }
+    return false;
   }
 
   /** The text the user reads for a stored content: what a search matches against. */
@@ -1658,19 +1669,29 @@
     }
   }
 
+  /** The newest jump from outside the thread: an older one still paging stops at its next page. */
+  let outsideJumpSeq = 0;
+  /** The jump in flight, by message: a second tap on the same item joins it instead of paging again. */
+  let outsideJump: { messageId: string; conversationId: string; run: Promise<boolean> } | null =
+    null;
+
   /**
-   * Scrolls to a message, first paging older history into memory if it isn't loaded yet
-   * (bounded). Lets a full-history search result that lives far up the timeline be reached.
+   * Scrolls to a message, first paging older history into memory if it isn't loaded yet. The loop
+   * ends by a proof, never a page count: the caller knows the message is stored, so the pages reach
+   * it, and `hasMore` false (the store is exhausted) ends it anyway. `isCurrent` lets a newer jump
+   * retire this one.
    */
-  async function navigateToMessageEnsureLoaded(messageId: string) {
+  async function navigateToMessageEnsureLoaded(
+    messageId: string,
+    isCurrent: () => boolean = () => true
+  ): Promise<boolean> {
     // The loop awaits network pages: the reader may open another conversation meanwhile, and the
     // pages (and the scroll) must not keep running against the one that replaced it.
     const startedIn = conversation?.id;
     let attempts = 0;
     while (
       onLoadOlderMessages &&
-      !(chatView?.conversation.messages.some((m) => m.id === messageId) ?? false) &&
-      attempts < 120
+      !(chatView?.conversation.messages.some((m) => m.id === messageId) ?? false)
     ) {
       const hasMore = await onLoadOlderMessages();
       attempts++;
@@ -1680,12 +1701,97 @@
           'chat.jumpToMessage',
           `stopped paging: the open conversation changed (${attempts} page(s))`
         );
-        return;
+        return false;
+      }
+      if (!isCurrent()) {
+        Log.d('chat.jumpToMessage', `stopped paging: a newer jump replaced this one (${attempts})`);
+        return false;
       }
       if (!hasMore) break;
     }
-    if (conversation?.id !== startedIn) return;
-    await navigateToMessage(messageId);
+    if (conversation?.id !== startedIn || !isCurrent()) return false;
+    return navigateToMessage(messageId);
+  }
+
+  /**
+   * THE ONE ENTRY FOR "TAKE ME TO THAT MESSAGE" FROM OUTSIDE THE THREAD (the attachments tab): the
+   * same paging-then-scroll-then-outline path a search hit takes, never a second one.
+   *
+   * 1. ONE STORE READ FIRST (`onMessageStored`): a message the store no longer holds (deleted) is told
+   *    to the reader at once - toast plus a warning line - with no paging at all.
+   * 2. A stored one is reached by the thread's contiguous older-history paging, which stops by proof
+   *    (the message is held, or the store is exhausted), not by a page count: a conversation of any
+   *    size reaches it. The memory cost is the distance to the message, what scrolling up to it would
+   *    cost; a window around it with a newer-side gap is a separate chantier (backlog entry).
+   * 3. ONE JUMP IN FLIGHT: a second tap on the same message joins the first, a tap on another
+   *    message retires the first at its next page. No parallel loops.
+   *
+   * Resolves true when the row was reached.
+   */
+  export function jumpToMessage(messageId: string): Promise<boolean> {
+    const convId = conversation?.id;
+    if (
+      outsideJump &&
+      outsideJump.messageId === messageId &&
+      outsideJump.conversationId === convId
+    ) {
+      Log.d('chat.jumpToMessage', `${messageId.slice(0, 8)} joins the jump already running`);
+      return outsideJump.run;
+    }
+    const seq = ++outsideJumpSeq;
+    Log.d('chat.jumpToMessage', `asked from outside the thread: ${messageId.slice(0, 8)}`);
+    const run = runOutsideJump(messageId, convId, seq).finally(() => {
+      if (outsideJump?.run === run) outsideJump = null;
+    });
+    outsideJump = { messageId, conversationId: convId ?? '', run };
+    return run;
+  }
+
+  async function runOutsideJump(
+    messageId: string,
+    convId: string | undefined,
+    seq: number
+  ): Promise<boolean> {
+    const held = () => chatView?.conversation.messages.some((msg) => msg.id === messageId) ?? false;
+    // true / false from the store's own read; null when it could not say (a channel keeps nothing
+    // locally, the lookup threw, or no lookup was wired).
+    let stored: boolean | null = null;
+    if (!held() && convId && onMessageStored) {
+      try {
+        stored = await onMessageStored(convId, messageId);
+      } catch (e: unknown) {
+        console.warn(
+          `[ChatArea] store lookup of ${messageId.slice(0, 8)} FAILED - paging as if it were stored: ${String(e).slice(0, 200)}`
+        );
+      }
+      if (conversation?.id !== convId || seq !== outsideJumpSeq) return false;
+      if (stored === false) {
+        Log.w(
+          'chat.jumpToMessage',
+          `${messageId.slice(0, 8)} is not in the local store: it was deleted or never stored here`
+        );
+        showToast(m.chat_attachment_message_gone());
+        return false;
+      }
+    }
+    const reached = await navigateToMessageEnsureLoaded(messageId, () => seq === outsideJumpSeq);
+    // A reader who left meanwhile, or a newer jump, is owed no toast about this one.
+    if (reached || conversation?.id !== convId || seq !== outsideJumpSeq) return reached;
+    if (held()) {
+      Log.w(
+        'chat.jumpToMessage',
+        `${messageId.slice(0, 8)} is held but its row was not found in the list: no scroll was made`
+      );
+    } else {
+      Log.w(
+        'chat.jumpToMessage',
+        stored === true
+          ? `${messageId.slice(0, 8)} is not reachable though the store holds it: history exhausted without it`
+          : `${messageId.slice(0, 8)} is not in the loaded history (the store could not vouch for it: channel, failed lookup or none): treated as gone`
+      );
+      showToast(m.chat_attachment_message_gone());
+    }
+    return false;
   }
 
   /**

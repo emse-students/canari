@@ -75,7 +75,7 @@ export const READING_WHEN = ['now', 'next-alpha'];
  * request, in plain sight of the reviewer, instead of the count growing in silence (it went from 86
  * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken.
  */
-export const READING_CEILING = 113;
+export const READING_CEILING = 109;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [
