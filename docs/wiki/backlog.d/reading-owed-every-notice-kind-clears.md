@@ -8,6 +8,8 @@ reading-procedure: App backgrounded, a web seat sends a follow request; the bann
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
+_2026-12-11, iPhone 12 `1.10.1-alpha.3` on dev ([verdicts](../device-readings-1-10-1-iphone.md)): the COMMENT notice kind PASSES (the banner is removed when the notifications list is opened, syslog "1 notice banner(s) removed - their notice was seen", a message banner kept as the control stayed). The FOLLOW REQUEST kind could not be taken: a follow request is told once per pair and the bench pair had already been told, so a re-ask pushes nothing. Still owed: the follow request (needs a pair never asked before) and the booking notice._
+
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
@@ -39,3 +41,5 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 2. From a web seat (second test account) send a follow request to the phone's account; the banner lands in Notification Center.
 3. Open the follow-request inbox in the app. PASS: the banner is gone, syslog shows `notice banner(s) removed`, a message banner kept as control stays, the badge is unchanged.
 4. Withdraw the request afterwards. Take it in the same sitting as the community-notice entry.
+
+_2026-12-11: NOT taken on the iPhone 12 (1.10.1-alpha.3): every pair of (web seat, bench account) had already been told its follow request, so withdrawing and sending it again produced no banner (the notice is told once per pair, nothing in the syslog, the shade held only message banners). Needs a requester that never followed the phone's account, ie a fresh test account; the iPhone half stays owed ([readings](../device-readings-1-10-1-iphone-b2.md))._
