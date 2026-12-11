@@ -12,6 +12,7 @@ import {
   CHARACTER_MOODS,
   CHARACTER_SIZES,
   CHARACTER_SLOTS,
+  characterPageState,
   DEFAULT_CHARACTER,
   randomCharacter,
   stepCharacter,
@@ -95,5 +96,19 @@ describe('drawing a character', () => {
   it('draws the default for a spec it cannot draw instead of throwing', () => {
     const stale = { ...DEFAULT_CHARACTER, hat: 99 };
     expect(characterSvg(stale, 'happy')).toBe(characterSvg(DEFAULT_CHARACTER, 'happy'));
+  });
+});
+
+describe('characterPageState', () => {
+  it('maps the probe answer to open or unavailable', async () => {
+    expect(await characterPageState(async () => true)).toBe('open');
+    expect(await characterPageState(async () => false)).toBe('unavailable');
+  });
+
+  it('is failed, never open, when the probe cannot answer', async () => {
+    const down = async () => {
+      throw new Error('503');
+    };
+    expect(await characterPageState(down)).toBe('failed');
   });
 });

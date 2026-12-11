@@ -8413,5 +8413,7 @@
   "canaquiz_char_saved": "Personnage enregistré.",
   "canaquiz_char_save_error": "Impossible d'enregistrer ton personnage pour le moment.",
   "canaquiz_char_load_error": "Impossible de charger ton personnage pour le moment.",
+  "canaquiz_char_availability_error": "Impossible de savoir si CanaQuiz est ouvert pour le moment.",
+  "canaquiz_char_retry": "Réessayer",
   "canaquiz_char_invalid": "Ce personnage n'existe pas dans le catalogue de cette version."
 }

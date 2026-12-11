@@ -43,14 +43,6 @@ export interface CharacterRefusal {
   field: string | null;
 }
 
-/** The caller's own refusal, thrown at the boundary and mapped to a typed 400 by the controller. */
-export class CanaquizCharacterInvalidError extends Error {
-  constructor(readonly refusal: CharacterRefusal) {
-    super(`canaquiz character refused: ${refusal.reason} (${refusal.field ?? 'whole body'})`);
-    this.name = 'CanaquizCharacterInvalidError';
-  }
-}
-
 /**
  * Judges a body against the catalogue sizes. Returns the character, or the first refusal: a body that
  * is not a plain object, then a field the catalogue does not have, then each slot in

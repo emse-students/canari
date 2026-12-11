@@ -2,7 +2,9 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BadRequestException, Logger } from '@nestjs/common';
+import { BadRequestException, Logger, UnauthorizedException } from '@nestjs/common';
+import type { ExecutionContext } from '@nestjs/common';
+import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import {
   CANAQUIZ_CHARACTER_INVALID,
   CHARACTER_FIELDS,
@@ -125,6 +127,22 @@ describe('CanaquizCharacterController', () => {
     expect(users.profilesOpenTo).toHaveBeenCalledWith(ME, [ME]);
     const many = Array.from({ length: 101 }, (_, i) => `u${i}`).join(',');
     await expect(ctl.many(many, ME)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('sits behind the nginx guard, which refuses a request without x-user-id', () => {
+    const guards: unknown[] = Reflect.getMetadata('__guards__', CanaquizCharacterController);
+    expect(guards).toContain(NginxAuthGuard);
+    const before = process.env.INTERNAL_SHARED_SECRET;
+    process.env.INTERNAL_SHARED_SECRET = 'test-secret';
+    try {
+      const noHeader = {
+        switchToHttp: () => ({ getRequest: () => ({ headers: {} }) }),
+      } as unknown as ExecutionContext;
+      expect(() => new NginxAuthGuard().canActivate(noHeader)).toThrow(UnauthorizedException);
+    } finally {
+      if (before === undefined) delete process.env.INTERNAL_SHARED_SECRET;
+      else process.env.INTERNAL_SHARED_SECRET = before;
+    }
   });
 
   it('declares no route that takes an id to write', () => {

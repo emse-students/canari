@@ -1,4 +1,5 @@
 import { m } from '$lib/paraglide/messages';
+import { Log } from '$lib/utils/Log';
 
 /**
  * A CanaQuiz character: seven indices into the drawing's catalogue (`characterArt.ts`), the same ones
@@ -222,3 +223,24 @@ export const CHARACTER_SLOTS: readonly CharacterSlot[] = [
   { field: 'outfitColor', label: m.canaquiz_char_slot_outfitcolor, names: OUTFITCOLOR_NAMES },
   { field: 'accessory', label: m.canaquiz_char_slot_acc, names: ACC_NAMES },
 ];
+
+/** What the character page draws: the picker, the "not open" card, or an error with a retry. */
+export type CharacterPageState = 'open' | 'unavailable' | 'failed';
+
+/**
+ * Reads the availability probe into the page state. A probe that throws is `failed`, never `open`:
+ * an unknown answer is not a yes (a fallback is a signal, not a path), so the page offers a retry.
+ */
+export async function characterPageState(
+  probe: () => Promise<boolean>
+): Promise<CharacterPageState> {
+  Log.d('CANAQUIZ', 'reading the availability for the character page');
+  try {
+    if (await probe()) return 'open';
+    Log.d('CANAQUIZ', 'feature switched off on this estate, picker not drawn');
+    return 'unavailable';
+  } catch (err) {
+    Log.w('CANAQUIZ', `availability unknown, picker not drawn: ${String(err)}`);
+    return 'failed';
+  }
+}
