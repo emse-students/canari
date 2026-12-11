@@ -1549,6 +1549,11 @@ activity intent (`MAIN`), WebView state restore, history (the callback page alre
   `RustWebView.destroy()` in `isDestroyed`, and `Ipc` drops, with a `Log.w`, a message arriving after
   it, instead of calling `WebView.getUrl` (the `cr_AwContents` stack). Guard:
   `.github/scripts/tests/wry-ipc-destroyed-webview.test.mjs`.
+- **The history report stops at the destroyed WebView's client (2026-12-11).** The Mi 9T still logged
+  3-4 `cr_AwContents` stacks per recreation, from `RustWebViewClient.doUpdateVisitedHistory` ->
+  `TauriActivity.onWebViewHistoryChanged` -> `AppPlugin.updateCallback` (`canGoBack` on the dead view).
+  The client now returns early on `isDestroyed`, and both drops go through `RustWebView.logDroppedOnce`
+  (one line per destroyed WebView, a compare-and-set, no timer). Same guard test.
 
 **Why `fontScale|density` stay OUT of `configChanges`.** Declaring them would only hide the recreation
 for these two settings; any other recreation (locale, process death with

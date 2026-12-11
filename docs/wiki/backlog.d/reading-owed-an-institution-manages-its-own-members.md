@@ -4,7 +4,7 @@ target: 1.10.1
 reading-bucket: C
 reading-also: G
 reading-when: now
-reading-fixtures: test institution with 2 members, platform-admin seat, read-only production SQL
+reading-fixtures: dev fixture map (dev-environment.md): "Institution Banc Evenements" with Canari Test Delta (manager, W5) and Canari Test Zeta (colleague, W9); platform-admin seat W1 or W4; read-only production SQL
 reading-procedure: The admin gives a member the manage-members right; as that member add a colleague as publishing in its name, change rights, remove them; PASS = no Moderate box and no Danger section. The admin gives the colleague Moderate; PASS = no remove button for them. As last manager try to leave; PASS = refused with the hand-the-right-on-first sentence. Production read-only count of institution rows holding POST_AS_ASSO (1 at writing) and MODERATE (128) now and a week later; PASS = any MODERATE row is one the platform admin seated.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
