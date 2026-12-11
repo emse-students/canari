@@ -1630,7 +1630,7 @@ landing on two unrelated commits with nothing comparing them; and each chain res
 itself. All three are the same defect - a decision taken more than once, and a precondition
 asserted nowhere.
 
-#### The eight gates, and the one that makes a lag impossible
+#### The nine gates, and the one that makes a lag impossible
 
 `.github/scripts/release-preflight.sh` runs before the bump, so a refusal refuses the deployment,
 both store uploads and the version bump itself:
@@ -1645,6 +1645,21 @@ both store uploads and the version bump itself:
 | 6   | Does it ship a held migration the owner has not approved? | the deploy would refuse it after the bump and the store builds ([held](#a-migration-the-owner-must-approve-is-held-2026-11-01)) |
 | 7   | Does an advisory touch what it ships? (stable only)  | an advisory published after the commit's CI is exactly what production would receive ([2026-11-17](#the-audit-blocks-on-what-we-ship-2026-11-17)) |
 | 8   | Did production MiConnect's last preflight pass, on THIS stable's authentik pin? (stable only) | `serve-prod.yml` would otherwise refuse AFTER both store uploads, a stable half-shipped ([MiConnect](#the-release-deploys-miconnects-version-and-the-host-is-asked-what-it-runs-2026-11-13)) |
+| 9   | Does a `Reading owed - ` backlog entry still target this version? (stable only) | a stable ships its alpha as it stands, so an open reading would ship unread; the owner's rule is zero readings owed ([gate 9](#gate-9-a-stable-is-refused-while-a-reading-is-owed-2026-12-11)) |
+
+##### Gate 9: a stable is refused while a reading is owed (2026-12-11)
+
+Owner, 2026-12-11: zero readings owed, and a stable that cannot ship while some are. The readings
+are the backlog entries titled `Reading owed - ` ([readings campaign](readings-campaign-1-10-1.md)),
+each targeting a version. A stable ships the latest alpha's tree as it stands, so gate 9 runs
+`bun tools/backlog-plan/plan.mjs --owed X.Y.Z` in that tree (gate 4 asserted it is the alpha's
+commit) and refuses naming every entry that still targets `X.Y.Z`. Stable only: a pre-release is where
+the readings are taken. No bypass input. The fix is to take the reading and delete the entry, or to
+re-target it, in a pull request, then cut a NEW pre-release: a fix on `main` reaches the stable only
+through the alpha. An exit 1 that names no entry (bun could not load the script, which also exits 1)
+is refused as undecidable, a fail-open the self-test caught while it was being written. The loop is
+`owed_readings_gate` in `lib/release-preconditions.sh`, tested in `release-preflight.test.sh` against
+the real `plan.mjs` on a scratch tree.
 
 **Gate 4 is why this file exists** (user, 2026-09-03: _"Je ne veux pas un detecteur de retard, je ne
 veux pas que ca soit possible"_). It compares the released commit against the `dev-deployed` marker
@@ -2229,7 +2244,7 @@ gh release create vX.Y.Z --target <latest alpha's commit> --generate-notes
   |
   '- Release (release.yml), ONE run
        |
-       |- preflight   eight gates; a refusal ends it here, having moved nothing
+       |- preflight   nine gates; a refusal ends it here, having moved nothing
        |- bump        writes the version into 18 files, commits, pushes to release/vX.Y.Z, outputs the SHA
        |- land        (parallel, blocks nothing) carries the version / the changelog onto main
        |
