@@ -33,3 +33,8 @@ export const CANAQUIZ_ANSWER_INVALID = 'CANAQUIZ_ANSWER_INVALID';
 export const CANAQUIZ_CODE_UNKNOWN = 'CANAQUIZ_CODE_UNKNOWN';
 export const CANAQUIZ_NOT_A_PLAYER = 'CANAQUIZ_NOT_A_PLAYER';
 export const CANAQUIZ_EMPTY_QUIZ = 'CANAQUIZ_EMPTY_QUIZ';
+
+/** Failed joins one member may make inside the window before the next attempt is refused (429). */
+export const CANAQUIZ_JOIN_FAILURES_MAX = 10;
+export const CANAQUIZ_JOIN_FAILURES_WINDOW_MS = 60 * 1000;
+export const CANAQUIZ_JOIN_LIMITED = 'CANAQUIZ_JOIN_LIMITED';

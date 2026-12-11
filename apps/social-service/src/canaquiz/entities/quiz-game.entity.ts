@@ -6,7 +6,7 @@ import type { CanaquizGameMode, CanaquizGameStatus } from '../canaquiz-game.cons
 export type GameQuestion = Omit<ValidQuestion, 'timeLimitSec'> & { timeLimitSec: number | null };
 
 /**
- * One run of a quiz (migration 210). The state machine and the server-held timer live here; the
+ * One run of a quiz (migration 211). The state machine and the server-held timer live here; the
  * questions are a snapshot, so editing the quiz never changes a game in progress.
  */
 @Entity('quiz_games')

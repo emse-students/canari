@@ -199,7 +199,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // owner becomes `[deleted]` and the row stays.
   'quizzes.ownerId': { action: 'anonymise' },
   'quiz_questions.config': NO_ACCOUNT('the prompt, choices and answers of a quiz question'),
-  // A played game (migration 210). The player rows of an erased account GO (their answers cascade, so
+  // A played game (migration 211). The player rows of an erased account GO (their answers cascade, so
   // the pseudonym, the typed answers and the points leave with them); the host of a game becomes
   // `[deleted]` and the game stays until its 30-day sweep.
   'quiz_players.userId': { action: 'delete' },

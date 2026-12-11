@@ -29,7 +29,7 @@ export class AnswerDto {
 
 /** Body of `POST /canaquiz/games/:id/next`. */
 export class NextDto {
-  /** The state the host's screen showed when it clicked (optional guard against a late click). */
-  @IsOptional()
-  from?: string;
+  /** The state the host's screen showed when it clicked: required, the guard against a late click. */
+  @IsDefined()
+  from: string;
 }

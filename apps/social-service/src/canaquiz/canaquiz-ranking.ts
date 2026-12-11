@@ -49,9 +49,14 @@ export function rankPlayers(players: readonly RankablePlayer[]): RankedPlayer[] 
   });
 }
 
-/** The head of the ranking, for the screen. */
-export function topOf(ranked: readonly RankedPlayer[]): RankedPlayer[] {
-  return ranked.slice(0, CANAQUIZ_TOP_SIZE);
+/**
+ * The head of the ranking, for the screen: at most `size` entries (default the top 5), and when the
+ * game has `size` players or fewer, one entry fewer than the players, so the LAST player is never
+ * listed (charter: nobody is shown last). With 2 players only the leader shows.
+ */
+export function topOf(ranked: readonly RankedPlayer[], size = CANAQUIZ_TOP_SIZE): RankedPlayer[] {
+  const shown = ranked.length <= size ? Math.max(ranked.length - 1, 0) : size;
+  return ranked.slice(0, shown);
 }
 
 /**

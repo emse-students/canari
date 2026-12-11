@@ -1,7 +1,7 @@
 # CanaQuiz module
 
 **Backlog entry (the product, the owner's decisions)**: [canaquiz](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md), [decisions of 2026-11-19](../../decisions/owner-decisions-of-2026-11-19.md).
-**Server**: `apps/social-service/src/canaquiz/` (module, controllers, services, entities, `canaquiz-question.ts`, the game files of slice 2), migrations `208_canaquiz.sql` and `210_canaquiz_games.sql`.
+**Server**: `apps/social-service/src/canaquiz/` (module, controllers, services, entities, `canaquiz-question.ts`, the game files of slice 2), migrations `208_canaquiz.sql` and `211_canaquiz_games.sql`.
 **Frontend**: `src/lib/canaquiz/` (limits, validator, draft, api, reasons), `src/lib/components/canaquiz/QuizEditor.svelte`, `src/routes/canaquiz/`.
 **Contracts read by both sides**: `libs/contracts/canaquiz-limits.json`, `libs/contracts/canaquiz-question.cases.json`.
 
@@ -38,7 +38,7 @@ The server holds the question and its timer. Its clock times every answer, from 
 
 ## The live game (slice 2, built)
 
-Server only: `canaquiz-game.service.ts` (state machine, timer, answers), `canaquiz-game.controller.ts`, the pure `canaquiz-scoring.ts` (`scoreAnswer`, `judgeAnswer`) and `canaquiz-ranking.ts` (`rankPlayers`, `standingOf`), `canaquiz-events.ts` (the clock and the event port), migration `210_canaquiz_games.sql`. The decisions behind the look and the client are in [canaquiz-live-game-decisions](../../decisions/2026-12-10/canaquiz-live-game-decisions.md).
+Server only: `canaquiz-game.service.ts` (state machine, timer, answers), `canaquiz-game.controller.ts`, the pure `canaquiz-scoring.ts` (`scoreAnswer`, `judgeAnswer`) and `canaquiz-ranking.ts` (`rankPlayers`, `standingOf`), `canaquiz-events.ts` (the clock and the event port), migration `211_canaquiz_games.sql`. The decisions behind the look and the client are in [canaquiz-live-game-decisions](../../decisions/2026-12-10/canaquiz-live-game-decisions.md).
 
 **Tables.**
 
@@ -56,7 +56,7 @@ reveal of a poll --next--> question | finished (a poll has no ranking)
 any live state --end--> finished (an open scored question is closed and counted first)
 ```
 
-A slide has no timer and no answer. After the last question `next` finishes the game. A host action may carry `from` (the state its screen showed): if the server moved on meanwhile, the click is refused with 409 `CANAQUIZ_BAD_STATE`, so a timer firing between the click and the server never skips a reveal nobody looked at. Typed refusals: `CANAQUIZ_BAD_STATE`, `CANAQUIZ_QUESTION_CLOSED`, `CANAQUIZ_ANSWER_INVALID`, `CANAQUIZ_CODE_UNKNOWN`, `CANAQUIZ_NOT_A_PLAYER`, `CANAQUIZ_EMPTY_QUIZ`.
+A slide has no timer and no answer. After the last question `next` finishes the game. `next` MUST carry `from` (the state the host's screen showed): if the server moved on meanwhile, the click is refused with 409 `CANAQUIZ_BAD_STATE`, so a timer firing between the click and the server never skips a reveal nobody looked at. Typed refusals: `CANAQUIZ_BAD_STATE`, `CANAQUIZ_QUESTION_CLOSED`, `CANAQUIZ_ANSWER_INVALID`, `CANAQUIZ_CODE_UNKNOWN`, `CANAQUIZ_NOT_A_PLAYER`, `CANAQUIZ_EMPTY_QUIZ`, `CANAQUIZ_JOIN_LIMITED` (429).
 
 **The timer is the server's, and lazy.** `settle(gameId)` closes the open question when `clock.now() > questionClosesAt`; every read and every answer calls it first, and a slice-3 gateway timer will call it too (it is idempotent, under the game's row lock). The clock is injected (`CanaquizClock`): no code path reads a phone's time, and the specs drive a fake clock.
 
@@ -64,13 +64,13 @@ A slide has no timer and no answer. After the last question `next` finishes the 
 
 **Idempotence.** `INSERT ... ON CONFLICT DO NOTHING` on `(game, question, player)`: a second answer, even a different one, or a concurrent double send, changes nothing and returns `duplicate: true`. A close and an answer are serialised by the game's row lock (a close takes it for update, an answer for share).
 
-**Authority.** Creating a game and every host action need the organiser's own members, or the personal owner (`rewritesForm`: a regulator does not run a quiz it does not hold); anyone else gets 404, as in slice 1. Reading a game's state needs to be its host or one of its players, else 404. Every route is 404 unless `CANAQUIZ_ENABLED` is exactly `true`. The join code is drawn with a CSPRNG (never sequential) and a collision retries; a game untouched for 12 hours is closed when the next one is created, so abandoned codes are freed. Guessing a code is bounded by the edge rate limit, not by this service.
+**Authority.** Creating a game and every host action need the organiser's own members, or the personal owner (`rewritesForm`: a regulator does not run a quiz it does not hold); anyone else gets 404, as in slice 1. Reading a game's state needs to be its host or one of its players, else 404. Every route is 404 unless `CANAQUIZ_ENABLED` is exactly `true`. The join code is drawn with a CSPRNG (never sequential) and a collision retries; a game untouched for 12 hours is closed when the next one is created, so abandoned codes are freed. Guessing a code is bounded per member: 10 failed joins inside a sliding minute (on the injected clock, held in the process) and the next attempt is a typed 429 `CANAQUIZ_JOIN_LIMITED` until the window slides; good joins and rejoins never count. **Slice 3 owes** the guest equivalent (per IP or per guest token) and a host-controlled lobby close. **Joining mid-game stays allowed**: a late player scores from the question open at that moment and has no answer to the earlier ones. A join looks only at games that are not finished, so a finished game holding the same code never shadows a live one.
 
-**Ranking, gaps and streaks (slice 2).** After each scored question the ranking payload is the top 5 (`rank`, name, points, streak) plus, for the caller, `{rank, points, streak, gapUp, leadOver}`:
+**Ranking, gaps and streaks (slice 2).** After each scored question the ranking payload is the top 5 (`rank`, name, points, streak; **min(5, players - 1) entries when the game has 5 players or fewer, so the last player is never listed, and with 2 players only the leader**, the same rule shortens the podium to min(3, players - 1)) plus, for the caller, `{rank, points, streak, gapUp, leadOver}`:
 
 - `gapUp`: the player just above (nearest strictly ahead) and the points to catch them ("a 120 points de Clara"); null for a leader.
 - `leadOver`: for a leader only, the lead over the second ("120 points d'avance sur Hugo"; 0 when tied, null when alone).
-- Equal points share a rank (1, 1, 3). **Nobody is ever designated last**: no total, no "last", never a gap DOWN; the last player gets a `gapUp` like anyone else, and the client decides what to draw from the rank alone ([charter](../../../principes.md), principle 6).
+- Equal points share a rank (1, 1, 3). **Nobody is ever designated last**: no total, no "last", never a gap DOWN; **`playerCount` is sent only in the lobby and to the host** (a player outside the lobby gets null, since `rank == playerCount` would say "last"); the last player gets a `gapUp` like anyone else, and the client decides what to draw from the rank alone ([charter](../../../principes.md), principle 6).
 - **Streak**: consecutive correct answers on SCORED questions, held per player in `quiz_players.streak`, moved when a scored question closes (a correct answer adds one; a wrong or MISSING answer resets it); a poll or a slide never touches it. It rides the reveal payload (`me.result.streak`, and every player's in the `question.revealed` event) and the ranking payload.
 
 **Events for the gateway.** Each transition commits first and then publishes through the `CanaquizEvents` port: `player.joined`, `question.opened`, `question.revealed` (per-player gained, correct, streak), `ranking.published`, `game.finished`. Slice 2 binds a logging implementation; slice 3 binds the Redis fan-out. A failing subscriber is logged and never undoes a transition.

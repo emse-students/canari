@@ -10,4 +10,10 @@ The live game is built now (slices 2 and 3 of the [backlog entry](../../backlog.
 6. **Three display modes**: projector only, projector + phones (the question on both), phones only.
 7. **A podium with confetti** closes the game.
 
+**Lead decisions of the slice 2 review (2026-12-11, reversible):**
+
+- **Nobody is shown last, even by arithmetic.** The head count reaches players only in the lobby (the host always has it), and the screen's top list is min(5, players - 1) entries when the game has 5 players or fewer (the podium min(3, players - 1)): the last player is never listed; with 2 players the screen shows only the leader. Principle 6 (kindness).
+- **Joining mid-game stays allowed**: the late player scores from the current question. Guessing codes is braked per member (10 failures a minute, typed 429); the guest equivalent and a host-controlled lobby close are owed by slice 3.
+- **`quiz_games.quizId` is ON DELETE RESTRICT on purpose**: quizzes are soft-deleted, so a played game keeps its quiz.
+
 Not CanaQuiz: the group-call key rollover also ships in `1.10.2` (owner); it belongs to the calls decisions, not to this page.

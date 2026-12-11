@@ -1,13 +1,15 @@
 import { randomInt } from 'node:crypto';
 import {
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, type EntityManager, IsNull, Repository } from 'typeorm';
+import { DataSource, type EntityManager, IsNull, Not, Repository } from 'typeorm';
 import { AssociationsService } from '../associations/associations.service';
 import { rewritesForm, type MayAct } from '../forms/form-ownership';
 import {
@@ -20,6 +22,9 @@ import {
   CANAQUIZ_DEFAULT_PSEUDONYM,
   CANAQUIZ_EMPTY_QUIZ,
   CANAQUIZ_GAME_MODES,
+  CANAQUIZ_JOIN_FAILURES_MAX,
+  CANAQUIZ_JOIN_FAILURES_WINDOW_MS,
+  CANAQUIZ_JOIN_LIMITED,
   CANAQUIZ_MAX_PSEUDONYM_LENGTH,
   CANAQUIZ_NOT_A_PLAYER,
   CANAQUIZ_QUESTION_CLOSED,
@@ -65,7 +70,8 @@ export interface GameState {
   reveal: RevealView | null;
   /** In `ranking` and `finished`: the head for the screen, and the caller's own standing. */
   ranking: { top: RankedPlayer[]; me: PlayerStanding | null } | null;
-  playerCount: number;
+  /** Lobby, or the host: never a player's, who could read "last" from rank == playerCount. */
+  playerCount: number | null;
   /** Host only: how many answered the open question. */
   answeredCount?: number;
   me: {
@@ -93,6 +99,8 @@ function refusal(code: string, message: string): ConflictException {
 @Injectable()
 export class CanaquizGameService {
   private readonly logger = new Logger(CanaquizGameService.name);
+  /** Failed join times per member, for the sliding-window brake (see checkJoinAllowance). */
+  private readonly failedJoins = new Map<string, number[]>();
 
   constructor(
     @InjectRepository(Quiz) private readonly quizRepo: Repository<Quiz>,
@@ -221,9 +229,15 @@ export class CanaquizGameService {
     pseudonym?: string
   ): Promise<{ gameId: string; playerId: string }> {
     this.logger.debug(`[CANAQUIZ] join by user=${userId.slice(0, 8)}`);
-    const game = await this.gameRepo.findOne({ where: { code: String(code ?? '') } });
-    if (!game || game.status === 'finished') {
+    this.checkJoinAllowance(userId);
+    // A finished game may still hold the same code as a live one (the code is unique among live games
+    // only): only a live game can be joined, so a finished one never shadows it.
+    const game = await this.gameRepo.findOne({
+      where: { code: String(code ?? ''), status: Not('finished') },
+    });
+    if (!game) {
       this.logger.log(`[CANAQUIZ] join refused: no live game for that code`);
+      this.recordFailedJoin(userId);
       throw new NotFoundException({
         code: CANAQUIZ_CODE_UNKNOWN,
         message: 'No game has this code.',
@@ -257,6 +271,32 @@ export class CanaquizGameService {
     return { gameId: game.id, playerId: player.id };
   }
 
+  /**
+   * Per-member brake on guessing a 6-digit code: CANAQUIZ_JOIN_FAILURES_MAX failed joins inside the
+   * window and the next attempt is a typed 429 until the oldest failure leaves it. Held in this
+   * process (a sliding window on the injected clock); slice 3 owes the guest equivalent (per IP or
+   * guest token) and a host-controlled lobby close.
+   */
+  private checkJoinAllowance(userId: string): void {
+    const cutoff = this.clock.now() - CANAQUIZ_JOIN_FAILURES_WINDOW_MS;
+    const recent = (this.failedJoins.get(userId) ?? []).filter((at) => at > cutoff);
+    if (recent.length === 0) this.failedJoins.delete(userId);
+    else this.failedJoins.set(userId, recent);
+    if (recent.length >= CANAQUIZ_JOIN_FAILURES_MAX) {
+      this.logger.warn(`[CANAQUIZ] join limited: user=${userId.slice(0, 8)} guessed too often`);
+      throw new HttpException(
+        { code: CANAQUIZ_JOIN_LIMITED, message: 'Too many wrong codes, wait a moment.' },
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+  }
+
+  private recordFailedJoin(userId: string): void {
+    const list = this.failedJoins.get(userId) ?? [];
+    list.push(this.clock.now());
+    this.failedJoins.set(userId, list);
+  }
+
   /** Host: lobby to the first question. */
   async start(gameId: string, userId: string): Promise<GameState> {
     return this.transition(gameId, userId, 'start', async (m, game, events) => {
@@ -266,11 +306,11 @@ export class CanaquizGameService {
   }
 
   /** Host: advance (close the open question early, reveal to ranking, ranking to the next question). */
-  async next(gameId: string, userId: string, from?: string): Promise<GameState> {
+  async next(gameId: string, userId: string, from: string): Promise<GameState> {
     return this.transition(gameId, userId, 'next', async (m, game, events) => {
-      // The host names the state it saw: a timer that closed the question between the click and the
-      // server must not make the click skip a reveal nobody looked at.
-      if (from !== undefined && from !== game.status) throw this.badState(game, 'next');
+      // The host names the state it saw (REQUIRED): a timer that closed the question between the click
+      // and the server must not make the click skip a reveal nobody looked at.
+      if (from !== game.status) throw this.badState(game, 'next');
       const q = game.questions[game.currentIndex];
       switch (game.status) {
         case 'question':
@@ -346,6 +386,16 @@ export class CanaquizGameService {
         );
         throw refusal(CANAQUIZ_QUESTION_CLOSED, 'This question is no longer open.');
       }
+      // A second answer, even a malformed one, is a duplicate: the first one stands.
+      const already = await m
+        .getRepository(QuizAnswer)
+        .exists({ where: { gameId, questionIndex: game.currentIndex, playerId: player.id } });
+      if (already) {
+        this.logger.debug(
+          `[CANAQUIZ] duplicate answer ignored (game ${gameId.slice(0, 8)}, question ${game.currentIndex})`
+        );
+        return { accepted: true as const, duplicate: true };
+      }
       const judged = judgeAnswer(q, raw);
       if (!judged) {
         this.logger.log(`[CANAQUIZ] answer refused: shape does not fit a ${q.kind}`);
@@ -420,6 +470,7 @@ export class CanaquizGameService {
         `[CANAQUIZ] question ${game.currentIndex} of game ${gameId.slice(0, 8)} timed out, closing`
       );
       await this.closeQuestion(m, game, events);
+      game.updatedAt = this.now();
       await m.getRepository(QuizGame).save(game);
     });
     this.publish(events);
@@ -574,7 +625,7 @@ export class CanaquizGameService {
     game.finishedAt = this.now();
     game.questionClosesAt = null;
     this.logger.log(`[CANAQUIZ] game ${game.id.slice(0, 8)} finished`);
-    events.push({ type: 'game.finished', gameId: game.id, podium: (ranked ?? []).slice(0, 3) });
+    events.push({ type: 'game.finished', gameId: game.id, podium: topOf(ranked ?? [], 3) });
   }
 
   private async rankedOf(m: EntityManager, gameId: string): Promise<RankedPlayer[]> {
@@ -642,7 +693,7 @@ export class CanaquizGameService {
       ranking: showRanking
         ? { top: topOf(ranked), me: player ? standingOf(ranked, player.id) : null }
         : null,
-      playerCount: ranked.length,
+      playerCount: isHost || game.status === 'lobby' ? ranked.length : null,
       ...(answeredCount === undefined ? {} : { answeredCount }),
       me: player ? { playerId: player.id, answered, result } : null,
     };

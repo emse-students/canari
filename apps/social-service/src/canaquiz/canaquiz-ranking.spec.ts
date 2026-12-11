@@ -76,3 +76,32 @@ describe('standingOf: the gap is always toward the player ahead', () => {
     expect(standingOf(ranked, 'nobody')).toBeNull();
   });
 });
+
+describe('topOf never lists the last player', () => {
+  const players = (n: number) =>
+    rankPlayers(
+      Array.from({ length: n }, (_, i) => ({
+        id: `p${i}`,
+        name: `P${i}`,
+        points: 100 - i,
+        streak: 0,
+        joinedAt: new Date(i),
+      }))
+    );
+
+  it.each([
+    [1, 0],
+    [2, 1],
+    [3, 2],
+    [5, 4],
+    [6, 5],
+    [40, 5],
+  ])('with %i players the screen lists %i', (count, listed) => {
+    expect(topOf(players(count))).toHaveLength(listed);
+  });
+
+  it('honours a smaller size (the podium)', () => {
+    expect(topOf(players(3), 3)).toHaveLength(2);
+    expect(topOf(players(9), 3)).toHaveLength(3);
+  });
+});

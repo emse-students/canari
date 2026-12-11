@@ -1,4 +1,4 @@
--- Migration 210 : CanaQuiz slice 2 - the live game (docs/wiki/frontend/modules/canaquiz.md,
+-- Migration 211 : CanaQuiz slice 2 - the live game (docs/wiki/frontend/modules/canaquiz.md,
 -- docs/wiki/backlog.d/canaquiz-a-live-quiz-anyone-can-run.md).
 --
 -- `quiz_games`: one run of a quiz. `questions` is a SNAPSHOT of the quiz taken at creation (time limits
@@ -26,7 +26,7 @@ BEGIN;
 
 CREATE TABLE IF NOT EXISTS quiz_games (
   "id" uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
-  "quizId" uuid NOT NULL REFERENCES quizzes ("id"),
+  "quizId" uuid NOT NULL REFERENCES quizzes ("id") ON DELETE RESTRICT, -- RESTRICT is intended: a quiz is soft-deleted (deletedAt), never hard-deleted, so a played game keeps its quiz
   "hostId" varchar(255) NOT NULL,
   "code" varchar(6) NOT NULL,
   "mode" varchar(20) NOT NULL DEFAULT 'projector_phones',
