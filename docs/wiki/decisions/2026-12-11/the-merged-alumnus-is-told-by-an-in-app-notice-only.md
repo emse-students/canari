@@ -17,6 +17,17 @@ of the profile correction answers (`profile_correction_applied`), same table, sa
 actor, so no new channel exists to maintain. The MiConnect side shows no page at that moment: the merge
 runs at the duplicate's next Alumni sign-in, inside the flow.
 
-**What it does not do.** It is not sent when the target has no Canari account (nobody to tell, logged),
+**What it does not do.** It is not sent when the target has no Canari account or was erased (nobody to tell, logged),
 nor twice (only the call that closes the row sends it), nor does its failure undo the merge (logged at
 error). Mechanism: [miconnect-sign-in-paths](../../infrastructure/miconnect-sign-in-paths.md#telling-the-merged-alumnus-2026-12-11).
+
+**Not sent when the target was erased meanwhile** (read from the closing UPDATE, as the site jobs are):
+nobody is left to tell, and it is logged with the reason.
+
+**A crash between the commit and the POST loses the notice, and that is accepted.** The notice is sent
+best effort, once, right after the transaction that closes the row, with no retry and no outbox: the
+closing UPDATE is the only thing that makes the call "the closer", so a retry would need a second
+durable flag for a courtesy message. What is lost is a sentence, never data: the merge, the erasure of
+the duplicate and the site jobs are already committed and are the part that is replayed by their own
+paths. The alumnus still finds the merged data on the account they signed in with. If this ever
+proves to hurt, the fix is a nullable `notifiedAt` on the row written by the notifier, not a timer.

@@ -1194,7 +1194,7 @@ export class AlumniMergeService {
         this.logger.log(`[ALUMNI_MERGE] ${tag}: no Canari account to erase`);
       }
     }
-    const { closed, jobs } = await this.dataSource.transaction(async (manager) => {
+    const { closed, jobs, targetErased } = await this.dataSource.transaction(async (manager) => {
       // The target is read from THIS update, never from `row`: the target's erasure locks the row
       // first (`alumni_merges_lock`), so a close that waited on it reads the blanked target here.
       const [updated] = (await manager.query(
@@ -1209,7 +1209,8 @@ export class AlumniMergeService {
       const closing = (updated ?? [])[0];
       // The admins' queue item goes with the closed row, atomically (see DROP_DUPLICATE_FLAG_SQL).
       if (closing) await manager.query(DROP_DUPLICATE_FLAG_SQL, [closing.duplicateUuid]);
-      if (!merged || !closing) return { closed: Boolean(closing), jobs: false };
+      if (!merged || !closing)
+        return { closed: Boolean(closing), jobs: false, targetErased: false };
       const targetErased = closing.targetUuid === DELETED_ACCOUNT;
       const subjects = this.subjectsOf(
         { ...row, targetSubject: closing.targetSubject },
@@ -1223,7 +1224,7 @@ export class AlumniMergeService {
           `[ALUMNI_MERGE] completed ${tag} merge=${row.id}: no subject on the row nor in the push - ` +
             'an invariant broke (the mark captures both, the push names both); no site job written'
         );
-        return { closed: true, jobs: false };
+        return { closed: true, jobs: false, targetErased };
       }
       if (targetErased) {
         // The target's erasure committed after this merge was read: no transfer onto an erased
@@ -1239,7 +1240,7 @@ export class AlumniMergeService {
         subjects.duplicate,
         targetErased ? null : subjects.target
       );
-      return { closed: true, jobs: true };
+      return { closed: true, jobs: true, targetErased };
     });
     if (!closed) {
       this.logger.log(`[ALUMNI_MERGE] ${tag}: already closed by another path`);
@@ -1247,7 +1248,14 @@ export class AlumniMergeService {
     }
     // The closed row leaves the admins' count (every OPEN merge counts, 2026-12-09): they recount.
     await this.queue?.changed();
-    if (merged) await this.notifyMergeDone(row.id, targetCanariId, tag);
+    if (merged && targetErased) {
+      // Nobody to tell: the target's own erasure committed first and its account is anonymised.
+      this.logger.log(
+        `[ALUMNI_MERGE] ${tag} merge=${row.id}: the target was erased meanwhile, no done notice sent`
+      );
+    } else if (merged) {
+      await this.notifyMergeDone(row.id, targetCanariId, tag);
+    }
     if (merged && by === 'reconciler') {
       const since = row.markedAt ?? row.requestedAt;
       const ageMinutes = Math.round((Date.now() - new Date(since).getTime()) / 60_000);

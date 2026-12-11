@@ -801,6 +801,24 @@ describe('AlumniMergeService', () => {
       expect(log.error).not.toHaveBeenCalledWith(expect.stringContaining('differs'));
     });
 
+    it('tells nobody when the target was erased meanwhile (and says why)', async () => {
+      const { service, rows, erasure } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup', [TARGET_UUID]: 'canari-target' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      erasure.requestErasure.mockImplementation(async () => {
+        rows[0].targetUuid = DELETED_ACCOUNT;
+        rows[0].targetSubject = null;
+      });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0', {
+        duplicateSubject: 'sub-duplicate',
+        targetSubject: 'sub-target',
+      });
+      expect((axios as unknown as { post: jest.Mock }).post).not.toHaveBeenCalled();
+      expect(log.log).toHaveBeenCalledWith(expect.stringContaining('no done notice sent'));
+    });
+
     it('refuses a duplicate that still exists: nothing written, at error', async () => {
       const { service, rows, erasure, siteJobs } = make({
         accounts: world(),
