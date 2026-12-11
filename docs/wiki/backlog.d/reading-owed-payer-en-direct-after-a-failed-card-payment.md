@@ -3,7 +3,7 @@
 target: 1.10.1
 reading-bucket: C
 reading-when: now
-reading-fixtures: dev form with a cash option and a seat cap (API fixture), Lydia sandbox, organiser + respondent
+reading-fixtures: dev fixture map (dev-environment.md): the cash half takes a dev form with a cash option and a seat cap on Club d'Echecs Fictif (Delta organiser); the Lydia sandbox half is the owner's Lydia account, so it is owner-hand and considered passed
 reading-procedure: Start a card payment and cancel or fail it; PASS = the answer offers "Payer en direct", pressing it puts the SAME answer in cash-pending with no re-fill and the seat held, the organiser validates it, a second press or tab changes nothing, ONE cash switch in the logs. If the Lydia sandbox cannot fail a payment on dev, record it and fall back to the Mi 9T or a test seam (then H).
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
