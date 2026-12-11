@@ -71,6 +71,8 @@ waits for `alpha.4` (a dev deploy to cross, or a build to stage an update); some
 carry a wait (24 h, 12 h, a night). A column "also" names the second bench of a reading that spans
 two. Never take a reading destructively: dev-only reversible writes go on the allowlist, the bench
 phones are never uninstalled from.
+**The dev fixtures (2026-12-11):** the accounts and seats the rows below name as "Fixtures" (institution manager, BDE moderator, forms-only holder, creator without the flag, fake-media seat, 502 fault) are mapped on [dev-environment](infrastructure/dev-environment.md#3b-the-reading-fixtures-on-dev-2026-12-11); the Lydia sandbox halves stay owner-hand.
+
 
 ## The readings, by bucket
 

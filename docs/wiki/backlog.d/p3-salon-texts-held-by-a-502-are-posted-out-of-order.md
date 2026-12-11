@@ -3,7 +3,7 @@
 target: 1.10.1
 reading-bucket: E
 reading-when: now
-reading-fixtures: iPhone 12 with a dev account in a community salon, a second seat, dev service stop/restart (private notes)
+reading-fixtures: dev fixture map (dev-environment.md): iPhone 12 with a dev account in a community salon, a second seat, and `fault.mjs status-unsent 502` on a web seat or a dev social-service stop (private notes)
 reading-procedure: Write T1, stop dev social-service ~80 s, write T2..T6, restart it, write T7 and T8; PASS = T1..T8 appear once each in written order with no failure marker, also on a second device. Record the build number.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
