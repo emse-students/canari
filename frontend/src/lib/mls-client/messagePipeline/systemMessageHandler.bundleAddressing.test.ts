@@ -431,6 +431,31 @@ describe('history_bundle - an addressed answer is the answer to OUR ask or nothi
     error.mockRestore();
   });
 
+  /** A late third answer to an ask both allowed answerers finished is said at debug, never error. */
+  it('a late third answer to a closed ask is ignored at debug, not refused at error', async () => {
+    await ask('req-00000001', { kind: 'digest', since: 0, askedAt: ASKED_AT });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const frame = { messages: [BUNDLE_MSG], to: TO_ME, requestId: 'req-00000001', last: true };
+    const mk = (device: string) =>
+      makeCtx({ deliveryMeta: { ...ADDRESSED.deliveryMeta, senderDeviceId: device } });
+    const third = mk('responder-3');
+
+    await handleSystemEvent('history_bundle', await answer(frame), makeCtx(ADDRESSED) as any);
+    await handleSystemEvent(
+      'history_bundle',
+      await answer(frame, 'responder-2'),
+      mk('responder-2') as any
+    );
+    await handleSystemEvent('history_bundle', await answer(frame, 'responder-3'), third as any);
+
+    expect(third.batchAddMessages).not.toHaveBeenCalled();
+    expect(refusedLines(error)).toHaveLength(0);
+    expect(debug.mock.calls.join(' ')).toContain('already finished');
+    error.mockRestore();
+    debug.mockRestore();
+  });
+
   /**
    * Re-review of #2270: the answerer an ask is closed for must be the device MLS verified. The live
    * and pull paths check the envelope's device against the credential only when the envelope names

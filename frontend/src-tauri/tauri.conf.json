@@ -260,7 +260,7 @@
       "minimumSystemVersion": "16.0"
     },
     "android": {
-      "versionCode": 101000102
+      "versionCode": 101000103
     }
   }
 }
