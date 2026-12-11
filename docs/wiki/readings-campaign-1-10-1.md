@@ -44,12 +44,14 @@ mechanisms let the readings survive, and the guard below answers each:
   the constant in the same pull request, in plain sight of the reviewer; lower it as readings are
   taken;
 - **the stable gate**: `bun tools/backlog-plan/plan.mjs --owed <version>` exits 1 while any reading
-  targets that version. It is NOT yet one of the release preflight's gates (the docs promise
-  "eight gates, no bypass", and a ninth is its own reviewed change): until it is wired, the lead runs
-  it before cutting a stable.
+  targets that version. It IS gate 9 of the release preflight (2026-12-11, [cicd](cicd.md#gate-9-a-stable-is-refused-while-a-reading-is-owed-2026-12-11)):
+  a stable is refused while a reading targets its version.
 
-## The two closed entries
+## The closed entries
 
+- `reading-owed-the-post-search-filters-by-person-and-by-association` (**H**, deleted 2026-12-11): the
+  PostgreSQL spec was built, `apps/social-service/src/posts/post-search-filters.integration.spec.ts`
+  (authorId, associationId, both, with words, narrowing, a block); the phone and web readings had passed.
 - `p2-a-release-build-must-not-depend-on-a-third-party-rate-limit` (**A**, deleted): settled by the
   `1.10.1-alpha.3` release run's Android job, which restored the Gradle cache from an exact key and
   made no request to the public Maven mirror.
@@ -206,7 +208,6 @@ observation is a bonus, not a debt. Its PASS line names the test file.
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
-| [the post search filters by person and by association (owner, 2026-11-19)](backlog.d/reading-owed-the-post-search-filters-by-person-and-by-association.md) | build | now - n.a. | PostgreSQL integration harness | Every phone and web reading already passed and the EXPLAIN was taken 2026-12-02. What is left is a TEST to BUILD: apps/social-service/src/posts/post-search-filters.integration.spec.ts against PostgreSQL covering authorId alone, associationId alone, both, and that a person never lists an association's post (style of published-by.integration.spec.ts). PASS = the CI integration job is green; then delete the entry. |
 
 ## Closing a reading
 
