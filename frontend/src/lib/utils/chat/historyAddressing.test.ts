@@ -1,5 +1,6 @@
 import {
   MAX_ANSWERERS_PER_ASK,
+  MAX_CLOSED_ASKS_PER_GROUP,
   MAX_OPEN_ASKS_PER_GROUP,
   openHistoryAskCount,
   boundAddressedMessages,
@@ -54,9 +55,29 @@ describe('historyAddressing - the open asks', () => {
     expect(takeAddressedAsk(GROUP, 'req-a', 'bob:p1', true).taken).toBeDefined();
     expect(takeAddressedAsk(GROUP, 'req-a', 'carol:p2', true).taken).toBeDefined();
     // ...and once both answerers are done the ask is gone for everybody.
-    expect(takeAddressedAsk(GROUP, 'req-a', 'dave:p3', false).refused).toBe('no-open-ask');
+    expect(takeAddressedAsk(GROUP, 'req-a', 'dave:p3', false).refused).toBe('ask-already-closed');
     noteHistoryAsk(GROUP, 'req-b', { kind: 'digest', since: 0, askedAt: ASKED_AT }, askSecret());
     expect(openHistoryAskCount(GROUP)).toBe(1);
+  });
+
+  it('a late third answer to a closed ask is classified closed, a never-made id still refuses', () => {
+    noteHistoryAsk(GROUP, 'req-a', { kind: 'digest', since: 0, askedAt: ASKED_AT }, askSecret());
+    expect(takeAddressedAsk(GROUP, 'req-a', 'bob:p1', true).taken).toBeDefined();
+    expect(takeAddressedAsk(GROUP, 'req-a', 'carol:p2', true).taken).toBeDefined();
+    expect(takeAddressedAsk(GROUP, 'req-a', 'bob:p3', true).refused).toBe('ask-already-closed');
+    expect(takeAddressedAsk(GROUP, 'req-never', 'bob:p3', true).refused).toBe('no-open-ask');
+    expect(takeAddressedAsk('other-group', 'req-a', 'bob:p3', true).refused).toBe('no-open-ask');
+  });
+
+  it('remembers only the newest closed ask ids - an id pushed out is an accusation again', () => {
+    for (let i = 0; i <= MAX_CLOSED_ASKS_PER_GROUP; i++) {
+      const id = `req-${i}`;
+      noteHistoryAsk(GROUP, id, { kind: 'digest', since: 0, askedAt: ASKED_AT }, askSecret());
+      takeAddressedAsk(GROUP, id, 'bob:p1', true);
+      takeAddressedAsk(GROUP, id, 'carol:p2', true);
+    }
+    expect(takeAddressedAsk(GROUP, 'req-0', 'bob:p3', true).refused).toBe('no-open-ask');
+    expect(takeAddressedAsk(GROUP, 'req-1', 'bob:p3', true).refused).toBe('ask-already-closed');
   });
 
   it('a second answerer is accepted after the first one closed the ask, the first is not', () => {
@@ -69,9 +90,9 @@ describe('historyAddressing - the open asks', () => {
     expect(takeAddressedAsk(GROUP, 'req-a', 'carol:carol-laptop', true).taken?.ask.kind).toBe(
       'digest'
     );
-    expect(takeAddressedAsk(GROUP, 'req-a', ANSWERER, false).refused).toBe('no-open-ask');
+    expect(takeAddressedAsk(GROUP, 'req-a', ANSWERER, false).refused).toBe('ask-already-closed');
     expect(takeAddressedAsk(GROUP, 'req-a', 'carol:carol-laptop', false).refused).toBe(
-      'no-open-ask'
+      'ask-already-closed'
     );
   });
 
