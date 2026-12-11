@@ -54,7 +54,7 @@ function setup(
     neverLoads?: boolean;
     /** The target appears only after this many pages (a conversation of any size). */
     deepPages?: number;
-    stored?: boolean | null;
+    stored?: boolean | null | 'throws';
   } = {}
 ) {
   let pagesRead = 0;
@@ -121,7 +121,12 @@ function setup(
       onSend: () => {},
       onInviteMembers: () => {},
       ...(opts.stored !== undefined
-        ? { onMessageStored: vi.fn(async () => opts.stored as boolean | null) }
+        ? {
+            onMessageStored: vi.fn(async () => {
+              if (opts.stored === 'throws') throw new Error('store down');
+              return opts.stored as boolean | null;
+            }),
+          }
         : {}),
       ...(opts.older || opts.switchAway || opts.neverLoads || opts.deepPages !== undefined
         ? { onLoadOlderMessages }
@@ -261,6 +266,43 @@ describe('jumpToMessage, the attachments tab entry', () => {
       const [a, b] = await Promise.all([s.app.jumpToMessage('deep'), s.app.jumpToMessage('deep')]);
       expect([a, b]).toEqual([true, true]);
       expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(5);
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('a tap on another message retires the running jump with no toast', async () => {
+    const s = setup({ deepPages: 5, stored: true });
+    try {
+      const first = s.app.jumpToMessage('deep');
+      const second = s.app.jumpToMessage('m1');
+      expect(await first).toBe(false);
+      expect(await second).toBe(true);
+      expect(s.onLoadOlderMessages).not.toHaveBeenCalled();
+      expect(toasts.showToast).not.toHaveBeenCalled();
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('a lookup that throws still pages, and warns', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const s = setup({ deepPages: 3, stored: 'throws' });
+    try {
+      expect(await s.app.jumpToMessage('deep')).toBe(true);
+      expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('store lookup'));
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('a store that cannot say (null) still pages', async () => {
+    const s = setup({ deepPages: 3, stored: null });
+    try {
+      expect(await s.app.jumpToMessage('deep')).toBe(true);
+      expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(3);
+      expect(toasts.showToast).not.toHaveBeenCalled();
     } finally {
       s.dispose();
     }

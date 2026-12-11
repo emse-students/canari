@@ -1753,8 +1753,10 @@
     seq: number
   ): Promise<boolean> {
     const held = () => chatView?.conversation.messages.some((msg) => msg.id === messageId) ?? false;
+    // true / false from the store's own read; null when it could not say (a channel keeps nothing
+    // locally, the lookup threw, or no lookup was wired).
+    let stored: boolean | null = null;
     if (!held() && convId && onMessageStored) {
-      let stored: boolean | null = null;
       try {
         stored = await onMessageStored(convId, messageId);
       } catch (e: unknown) {
@@ -1783,7 +1785,9 @@
     } else {
       Log.w(
         'chat.jumpToMessage',
-        `${messageId.slice(0, 8)} is not reachable though the store holds it: history exhausted without it`
+        stored === true
+          ? `${messageId.slice(0, 8)} is not reachable though the store holds it: history exhausted without it`
+          : `${messageId.slice(0, 8)} is not in the loaded history (the store could not vouch for it: channel, failed lookup or none): treated as gone`
       );
       showToast(m.chat_attachment_message_gone());
     }
