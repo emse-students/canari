@@ -4931,10 +4931,13 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   **Whether the group moved is decided by the EXPORT's epoch, never `getEpoch`** (a JS cache on Tauri
   that can lag or read empty): ONE export (this device's own key, not one per member) proves the
   epoch first, and keys at the epoch the worker already holds mean nothing is derived further or
-  posted (no roll, no hold), said once per distinct `getEpoch` reading at WARN - never a memo of the
-  cache's answer, which could hide a real move. Unless sending is withdrawn: then that same-epoch
+  posted (no roll, no hold). Said once per distinct `getEpoch` reading, and at WARN only for a real
+  defect (no entry, i.e. 0, or a reading ABOVE the proven epoch); a reading below the held epoch is
+  an ordinary refresh in flight, debug only. Never a memo of the cache's answer, which could hide a
+  real move. Unless sending is withdrawn: then that same-epoch
   set IS the roll that restores it, and the worker reinstalls ONLY the send key (same id: no
-  receive key touched, no `previous` faked, no peer reported as never switched). A worker re-keyed while held gets `holdSend` queued right behind
+  receive key touched, no `previous` faked, no peer reported as never switched). `holdSend` keeps the
+  send DIGEST, and a same-id restore carrying another key is refused (`keyError`, ERROR in the page). A worker re-keyed while held gets `holdSend` queued right behind
   `setGroupKeys`, before any frame can be sealed.
   A quiet group has no further event to retry on, so after a failed roll nothing re-arms until
   the group's next frame, drain or catch-up: it FAILS CLOSED (muted, with the toast), never open.

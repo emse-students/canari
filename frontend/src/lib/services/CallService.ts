@@ -4949,9 +4949,14 @@ export class CallService {
       const reading = this.mlsService.getEpoch(groupId);
       if (reading !== this.laggingEpochReading) {
         this.laggingEpochReading = reading;
-        appendLog(
-          `[Call] WARN the epoch cache reads ${reading} but one export proves the call keys are current at epoch ${probe.epoch} - nothing to roll`
-        );
+        // Only a cache that CANNOT be explained accuses: no entry (`getEpoch` answers 0 for a group
+        // it holds none for) or a reading ABOVE the epoch the export proves. A reading between 1 and
+        // the held epoch is an ordinary refresh still in flight, which a healthy call meets once per
+        // epoch: debug only.
+        const defect = reading === 0 || reading > probe.epoch;
+        const line = `the epoch cache reads ${reading} but one export proves the call keys are current at epoch ${probe.epoch} - nothing to roll`;
+        if (defect) appendLog(`[Call] WARN ${line}`);
+        else console.debug(`[Call] ${line} (a refresh in flight)`);
       }
       return;
     }

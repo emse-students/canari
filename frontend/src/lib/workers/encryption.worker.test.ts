@@ -1422,6 +1422,37 @@ describe('encryption.worker - the call key rollover on an epoch move', () => {
     );
   });
 
+  it('refuses a same-id restore whose send key is not the one withdrawn, at error, and stays held', async () => {
+    await keyAtEpoch7();
+    await rollToEpoch8([['rbob', B8]]);
+    await post({ type: 'holdSend' });
+    posted.length = 0;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await post({
+        type: 'rollGroupKeys',
+        keyId: 8,
+        send: gen(31).slice().buffer,
+        receive: peers([['rbob', B8]]),
+      });
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('another send key'));
+    } finally {
+      error.mockRestore();
+    }
+    expect(posted).toContainEqual(
+      expect.objectContaining({
+        type: 'keyError',
+        detail: expect.stringContaining('another send key than the one withdrawn'),
+      })
+    );
+    expect(posted.some((m) => m.type === 'keysRolled')).toBe(false);
+    // Still held: nothing is sealed.
+    expect(await through('sender', undefined, [opus()])).toEqual([]);
+    // The right key restores it.
+    await rollToEpoch8([['rbob', B8]]);
+    expect(await through('sender', undefined, [opus()])).toHaveLength(1);
+  });
+
   it('a second roll before a peer ever switched logs the never-switched peer, apart from stragglers', async () => {
     await keyAtEpoch7();
     await rollToEpoch8([['rbob', B8]]);

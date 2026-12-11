@@ -6562,9 +6562,56 @@ describe('a group call, client side (WP-GC2)', () => {
       internals.sendHeld = true;
       internals.workerKeyReady = null;
       const from = workerAnswers.commands.length;
-      await internals.ensureWorkerKeyReady();
+      const ready = internals.ensureWorkerKeyReady();
+      // BEFORE the worker has answered `keyReady`: both commands are already posted, in this order.
+      // (A hold posted from the `keyReady` handler leaves a window where frames are sealed under the
+      // old keys; it would not be in the list yet here.)
       const types = workerAnswers.commands.slice(from).map((c) => c.type);
-      expect(types.slice(0, 2)).toEqual(['setGroupKeys', 'holdSend']);
+      expect(types).toEqual(['setGroupKeys', 'holdSend']);
+      await ready;
+    });
+
+    describe('what the epoch cache is accused of, when one export proves the keys current', () => {
+      const wake = async (reading: number) => {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => reading);
+        try {
+          applyCallGroupFrame(0x10009);
+          await settle();
+          await settle();
+        } finally {
+          vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+        }
+      };
+      const warned = async () =>
+        (await logLines()).filter((l) => l.includes('WARN the epoch cache reads'));
+
+      it('a reading ABOVE the proven epoch is a defect: WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        await wake(0x10010);
+        expect(await warned()).toEqual([expect.stringContaining('reads 65552')]);
+      });
+
+      it('a group the cache has no entry for (reads 0) is a defect: WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        await wake(0);
+        expect(await warned()).toEqual([expect.stringContaining('reads 0')]);
+      });
+
+      it('a reading below the held epoch is a refresh in flight: debug, never WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+        try {
+          await wake(4);
+          expect(debug).toHaveBeenCalledWith(expect.stringContaining('the epoch cache reads 4'));
+        } finally {
+          debug.mockRestore();
+        }
+        expect(await warned()).toEqual([]);
+        expect(posted('rollGroupKeys')).toHaveLength(0);
+      });
     });
 
     it('a refused roll withdraws the send key, and the next wake retries', async () => {

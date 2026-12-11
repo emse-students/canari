@@ -435,6 +435,14 @@ async function rollKeys(
   const set = await prepareKeySet(send, receive, keyId, extra);
   if (!set) return;
   if (keyId === sendKeyId) {
+    // The id says the epoch did not move, so the key must be the one withdrawn: a different key
+    // under the same id is a derivation that disagrees with itself, never installed.
+    if (sendDigest !== null && set.send.digest !== sendDigest) {
+      const detail = `a restore under the held key id ${keyId} carries another send key than the one withdrawn`;
+      console.error(`[CallWorker] ${detail}`);
+      refuse(detail);
+      return;
+    }
     // A RESTORE, not a rollover: no epoch moved, only the send key was withdrawn (`holdSend`). The
     // receive keys are the same generation as the ones held, so they stay untouched - copying
     // `current` into `previous` would fake a switch, and a peer still at the old epoch would be
@@ -496,8 +504,8 @@ async function rollKeys(
  * id is kept, so a later `rollGroupKeys` (the retry of the next wake) installs the new generation.
  */
 function holdSend(rollId: number | undefined): void {
+  // The key goes, its digest stays: a same-id restore must put back THE key withdrawn (`rollKeys`).
   sendKey = null;
-  sendDigest = null;
   self.postMessage({
     type: 'sendHeld',
     keyId: sendKeyId,
