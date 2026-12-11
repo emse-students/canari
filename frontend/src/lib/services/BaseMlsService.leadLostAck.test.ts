@@ -269,6 +269,34 @@ describe('a drain ack and the checkpoint that covers it', () => {
     );
   });
 
+  it('ROWS BEFORE RATCHET: the wired reporter posts the episode to mls/row-health with this device platform (provoking test, 2026-12-11)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // The reporter the CONSTRUCTOR wired, not a stub: a withheld-ack episode is provoked with a row
+    // that stays unstored, then released, and the requests the delivery client would send are read.
+    const deliveryPost = vi.fn().mockResolvedValue({ recorded: true });
+    Object.assign(svc, { delivery: { ackMessages, deliveryPost } });
+    inner(svc).inboundApplied = 3;
+    const left = { now: ['a', 'b'] };
+    svc.addBulkIngestObserver(rowObserver(left));
+    const ack = (id: string, applied: number) =>
+      inner(svc).announceAck([id], {
+        applied: new Map([[id, applied]]),
+        structural: new Set(),
+        covered: () => Promise.reject(new Error('unused')),
+        rowsStored: () => Promise.resolve(),
+      });
+
+    await ack('a', 1);
+    await ack('b', 2);
+    left.now = [];
+    await ack('a', 1);
+
+    expect(deliveryPost.mock.calls).toEqual([
+      ['row-health', { kind: 'acks-withheld', phase: 'opened', count: 1, platform: 'web' }],
+      ['row-health', { kind: 'acks-withheld', phase: 'closed', count: 2, platform: 'web' }],
+    ]);
+  });
+
   it('ROWS BEFORE RATCHET: an application frame a LANDED checkpoint holds is acknowledged whatever is left unstored', async () => {
     inner(svc).inboundApplied = 1;
     inner(svc).durableApplied = 1;
