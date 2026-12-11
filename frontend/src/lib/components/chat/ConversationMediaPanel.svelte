@@ -1,7 +1,15 @@
 <script lang="ts">
   import { intlLocale } from '$lib/utils/intlLocale';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
-  import { Image as ImageIcon, Link as LinkIcon, FileText, Download } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import {
+    Image as ImageIcon,
+    Link as LinkIcon,
+    FileText,
+    Download,
+    Maximize2,
+    ExternalLink,
+  } from '@lucide/svelte';
   import { MediaService } from '$lib/media';
   import { logMediaFailure, mediaFailureCause } from '$lib/utils/mediaErrors';
   import { mediaFailureLabel } from '$lib/utils/mediaFailureLabel';
@@ -23,9 +31,21 @@
     loadSharedContent: (conversationId: string) => Promise<SharedContent>;
     /** The conversation's nickname scope ("Modifier les pseudos"): a sender is named in it. */
     nicknameScope?: string | null;
+    /**
+     * Takes the reader to the message that carried an item: the tab's PRIMARY tap. The host closes
+     * the panel and runs the thread's own jump, which pages older history in when the message is
+     * far back. Opening the file or link itself stays one tap away, as a secondary control.
+     */
+    onOpenMessage: (messageId: string) => void;
   }
 
-  let { conversationId, loadSharedContent, nicknameScope = null }: Props = $props();
+  let { conversationId, loadSharedContent, nicknameScope = null, onOpenMessage }: Props = $props();
+
+  /** The primary tap of every item: logged here, the jump itself is the host's. */
+  function showMessage(messageId: string, kind: Tab) {
+    console.log(`[MEDIA_PANEL] ${kind} item tapped: showing message ${messageId.slice(0, 8)}...`);
+    onOpenMessage(messageId);
+  }
 
   type Tab = 'media' | 'links' | 'files';
   let activeTab = $state<Tab>('media');
@@ -158,10 +178,22 @@
       {:else}
         <div class="grid grid-cols-3 gap-1.5">
           {#each content.media.slice(0, mediaWindow) as item (item.messageId + item.media.mediaId)}
-            <SharedMediaThumb
-              media={item.media}
-              onClick={() => (lightboxIndex = content.media.indexOf(item))}
-            />
+            <div class="relative">
+              <SharedMediaThumb
+                media={item.media}
+                label={m.chat_show_message_label()}
+                onClick={() => showMessage(item.messageId, 'media')}
+              />
+              <Button
+                variant="bare"
+                data-open-media
+                onclick={() => (lightboxIndex = content.media.indexOf(item))}
+                class="absolute top-1 right-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white before:absolute before:-inset-2 before:content-['']"
+                aria-label={m.chat_open_media_label()}
+              >
+                <Maximize2 size={14} />
+              </Button>
+            </div>
           {/each}
         </div>
         {#if content.media.length > mediaWindow}
@@ -180,19 +212,34 @@
       {:else}
         <div class="flex flex-col gap-1">
           {#each content.links as link (link.messageId + link.url)}
-            <button
-              type="button"
-              onclick={() => openLink(link.url)}
-              class="flex flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+            <div
+              class="flex items-center gap-1 rounded-xl transition-colors hover:bg-black/5 dark:hover:bg-white/10"
             >
-              <span class="text-accent-text text-fade w-full text-sm font-semibold"
-                >{hostOf(link.url)}</span
+              <Button
+                variant="bare"
+                data-show-message
+                onclick={() => showMessage(link.messageId, 'links')}
+                aria-label={m.chat_show_message_label()}
+                class="flex min-w-0 flex-1 flex-col items-start gap-0.5 px-3 py-2 text-left"
               >
-              <span class="text-text-muted text-fade w-full text-xs">{link.url}</span>
-              <span class="text-text-muted/80 text-2xs"
-                >{senderName(link.senderId)} · {dateFmt.format(link.timestamp)}</span
+                <span class="text-accent-text text-fade w-full text-sm font-semibold"
+                  >{hostOf(link.url)}</span
+                >
+                <span class="text-text-muted text-fade w-full text-xs">{link.url}</span>
+                <span class="text-text-muted/80 text-2xs"
+                  >{senderName(link.senderId)} · {dateFmt.format(link.timestamp)}</span
+                >
+              </Button>
+              <Button
+                variant="bare"
+                data-open-link
+                onclick={() => openLink(link.url)}
+                aria-label={m.chat_open_link_label()}
+                class="text-text-muted shrink-0 p-3"
               >
-            </button>
+                <ExternalLink size={16} />
+              </Button>
+            </div>
           {/each}
         </div>
       {/if}
@@ -201,28 +248,42 @@
     {:else}
       <div class="flex flex-col gap-1">
         {#each content.files as file (file.messageId + file.media.mediaId)}
-          <button
-            type="button"
-            onclick={() => downloadFile(file.media)}
-            class="flex items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+          <div
+            class="flex items-center gap-1 rounded-xl transition-colors hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <span
-              class="bg-accent/15 text-cn-ink flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+            <Button
+              variant="bare"
+              data-show-message
+              onclick={() => showMessage(file.messageId, 'files')}
+              aria-label={m.chat_show_message_label()}
+              class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left"
             >
-              <FileText size={18} />
-            </span>
-            <span class="min-w-0 flex-1">
-              <span class="text-text-main text-fade block text-sm font-medium"
-                >{file.media.fileName ?? m.chat_file_label()}</span
+              <span
+                class="bg-accent/15 text-cn-ink flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
               >
-              <span class="text-text-muted block text-xs"
-                >{formatFileSize(file.media.size)} · {senderName(file.senderId)} · {dateFmt.format(
-                  file.timestamp
-                )}</span
-              >
-            </span>
-            <Download size={16} class="text-text-muted shrink-0" />
-          </button>
+                <FileText size={18} />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="text-text-main text-fade block text-sm font-medium"
+                  >{file.media.fileName ?? m.chat_file_label()}</span
+                >
+                <span class="text-text-muted block text-xs"
+                  >{formatFileSize(file.media.size)} · {senderName(file.senderId)} · {dateFmt.format(
+                    file.timestamp
+                  )}</span
+                >
+              </span>
+            </Button>
+            <Button
+              variant="bare"
+              data-download-file
+              onclick={() => downloadFile(file.media)}
+              aria-label={m.msg_download_file_label()}
+              class="text-text-muted shrink-0 p-3"
+            >
+              <Download size={16} />
+            </Button>
+          </div>
         {/each}
       </div>
     {/if}
