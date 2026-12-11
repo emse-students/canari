@@ -1,6 +1,12 @@
 ## P2 - Reading owed - A Welcome sent again is published once
 
 target: 1.10.1
+reading-bucket: G
+reading-when: now
+reading-fixtures: read-only chat-delivery log
+reading-procedure: Count DELIVERY_ALREADY_RAN over the retained window; PASS = non-zero and no "[QUEUE] ... arrived twice - THE SERVER PUBLISHED THE SAME ROW TWICE" for a Welcome on a device enrolled after the stable. If the count is 0, enrol a fresh web seat on dev, re-send a Welcome and read the same two lines there.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

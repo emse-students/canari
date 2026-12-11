@@ -1,6 +1,12 @@
 ## P2 - Reading owed - a group call dialled by a phone that is behind an add rings the added member
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T with a dev test account in a sandbox group, web seats
+reading-procedure: The adding client's own dial already PASSED 16 of 16 on alpha.3. Residual: put the Mi 9T in the background across a web-side re-add of a member, foreground it and dial a group call at once; PASS = the added member rings. If the log shows SEALED_BEFORE_ADMISSION the fix is a build (apply pending commits before sealing a call signal), kept in this entry.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 Seen on the 1.10.1-alpha.2 readings (dev, 2026-12-10, a sandbox group): a re-added member did not
 ring on the first group call dialled right after the re-add. Reproduced with three browser seats

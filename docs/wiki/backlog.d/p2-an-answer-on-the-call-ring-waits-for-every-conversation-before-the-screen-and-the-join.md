@@ -1,6 +1,13 @@
 ## P2 - Reading owed - An answer on the call ring waited for every conversation's catch-up before the screen and the join (2026-11-28)
 
 target: 1.10.1
+reading-bucket: E
+reading-also: D
+reading-when: now
+reading-fixtures: iPhone 12 (+ Mi 9T for the hang-up), seat W2 --fake-media
+reading-procedure: iPhone app in the BACKGROUND with a backlog queued, seat calls, answer on the CallKit ring; PASS = "[CallAccept] timing: call screen shown as full screen" in about 1 s and "[Call] timing: group ... current (epoch-reached)" before "[QUEUE] Drain complete". Hang up on the connecting screen before the join (both phones); PASS = screen closes at once, "hangup notice of ... held until its group is proven current", then the seat's call ends.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

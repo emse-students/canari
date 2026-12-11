@@ -1,6 +1,12 @@
 ## Reading owed - the post search filters by person and by association (owner, 2026-11-19)
 
 target: 1.10.1
+reading-bucket: H
+reading-when: now
+reading-fixtures: PostgreSQL integration harness
+reading-procedure: Every phone and web reading already passed and the EXPLAIN was taken 2026-12-02. What is left is a TEST to BUILD: apps/social-service/src/posts/post-search-filters.integration.spec.ts against PostgreSQL covering authorId alone, associationId alone, both, and that a person never lists an association's post (style of published-by.integration.spec.ts). PASS = the CI integration job is green; then delete the entry.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

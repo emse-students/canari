@@ -1,6 +1,12 @@
 ## Reading owed - P2 - "Synchronisation en attente" is no longer raised with the app open, on the Mi 9T
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T bench account + dev peer seats
+reading-procedure: Refused-frame path: make a DM one commit behind (the peer commits while the phone's push cannot decrypt); PASS = logcat CanariWorker "doWork: pending DB swept" at debug, no "giving up", and `dumpsys notification fr.emse.canari` has no "Synchronisation en attente" with the app open, backgrounded and opened from the message. If the bench cannot produce the refused frame, record the attempt with date.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

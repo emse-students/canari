@@ -1,6 +1,13 @@
 ## Reading owed - signing out logs no push deregistration 401
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: 3 test sessions (Mi 9T, iPhone 12, web seat), read-only dev DB
+reading-procedure: Sign in on all three, wait over 15 min, sign out on each; PASS = "[Push] FCM token deregistration refused" in none of the three logs and each device's push_token row gone on dev within the outbox drain interval.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

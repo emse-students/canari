@@ -1,6 +1,12 @@
 ## P3 - Reading owed - Perf: iOS opening a salon loads the history page 4 times within 50 ms (S17, 2026-11-20)
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12 with a dev account holding a community salon and a DM
+reading-procedure: Open ONE salon from a cold list and read the app log; PASS = one "history load ... starts" line (a second only after "declared stale" naming its declarer). Repeat for ONE discussion open; PASS = one replay, other openers log "[HISTORY] <id> load joins the one in flight". Four starts with no declaration between them = the join is broken and the entry becomes the next fix.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

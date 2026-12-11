@@ -1,6 +1,13 @@
 ## Reading owed - a call still ringing across a release is handed to the next call-service replica (2026-12-06)
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D
+reading-when: next-alpha
+reading-fixtures: 2 dev accounts, W1, Mi 9T, fake media, srvlog.mjs
+reading-procedure: W1 calls the Mi 9T (or W2) and leaves it ringing; during the dev deploy answer; PASS = the call connects, the retiring replica logs "p2p room(s) that never paired handed to the next replica", "p2p hand-off", "disposition=handed-off", "Drained", the new one "carried over from a replica that left before the room paired" then "p2p paired", the caller console "signalling WebSocket closed" then "signalling resumed on attempt 1". Reading 2: answer between the take-out and the re-join; PASS = others=0, the callee waits, "p2p paired" has the CALLEE as initiator.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

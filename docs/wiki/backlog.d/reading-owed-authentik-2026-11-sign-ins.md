@@ -1,6 +1,15 @@
 ## Reading owed - every sign-in path on authentik 2026.11 (dev)
 
 target: 1.10.1
+reading-bucket: C
+reading-also: G
+reading-when: now
+reading-fixtures: dev test accounts, `gh`, private ops notes
+reading-procedure: (1) Canari web on dev: sign in through the CAS, sign out, sign in again; PASS = both complete and the test worker logs no "Failed to decode task" after its first start on 2026.11. (2) A passing sign-in on dev ended from Canari reaches the CAS logout with no page on the way. (3) Morning preflight on the new pin is green on both stacks (`gh run list`). (4) Sky, MiGallery and Le Cercle sign-ins need production accounts: owner's-hand, considered passed. If production's MiConnect is on 2026.11, read its auth log read-only for failures.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: item 4 (Sky, MiGallery, Le Cercle production accounts) is an owner's-hand reading, considered passed per the 2026-12-07 decision._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

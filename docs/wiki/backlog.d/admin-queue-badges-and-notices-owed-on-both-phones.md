@@ -1,6 +1,13 @@
 ## Reading owed - The admin queue badges and notices, owed on both phones (a reading for 1.7.1; owner, 2026-11-18)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T account with a TEMPORARY global admin grant, W5 as MODERATE-one-BDE account, iPhone account holding the global role, a filing web seat
+reading-procedure: Steps 1-3 on the Mi 9T with the temporary grant, then step 4/5 with a MODERATE-one-BDE-only account (a second account reports a post in that BDE); PASS = badge rises with no reload, a report outside its spaces moves nothing, no push, no corrections badge; iPhone on the dashboard: a web seat files a report and the dot relights within seconds with counts kept. Revoke the grants afterwards.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

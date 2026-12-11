@@ -1,6 +1,12 @@
 ## Reading owed - rows before ratchet: the Tauri resume's live-ahead persist bypasses both holds (review of #3851, 2026-11-19)
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T, dev test account, web peer seat
+reading-procedure: A web seat sends a burst, the app is backgrounded and resumed so the resume reload is skipped, export the log; PASS = a "Resume reload SKIPPED" line is followed by a checkpoint that lands, no "checkpoint not written", every message there after a cold start. If no SKIPPED line is produced, record the control.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

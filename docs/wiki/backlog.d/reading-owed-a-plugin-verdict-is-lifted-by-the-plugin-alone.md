@@ -1,6 +1,13 @@
 ## Reading owed - a verdict the plugin earned is lifted by the plugin alone, and a salon of the history flap is counted once
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T, iPhone 12, dev account
+reading-procedure: Row 1, Mi 9T: block DNS for the app only (adb private DNS to an unresolvable host, Wi-Fi up), send a message; PASS = ONE "server unreachable (transport failure: string, plugin stack)", no "server reachable again" while blocked, then ONE "server reachable again (N answer(s) from the webview stack did not lift it)" and one outbox flush after unblocking. Row 3, iPhone: switch language and count "[TAURI] Couldn't find callback id" over 90 s in the syslog; PASS = 0.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

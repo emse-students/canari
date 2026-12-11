@@ -1,6 +1,15 @@
 ## P2 - Reading owed - A post opened from a conversation goes back to that conversation
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: 2 dev accounts, one post
+reading-procedure: (1) Mi 9T: cold-open a post link with `adb shell am start -a android.intent.action.VIEW -d <link>`; PASS = Back goes to where it came from, never a stale conversation. (2) A post from a notification tap, then Back; PASS = back to the notification list. (3) Share a post through the Android system sheet to a conversation; PASS = it lands in that conversation and Back returns to the post (if the sheet cannot be driven, owner's-hand, considered passed). (4) iPhone notification tap, same PASS as (1).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: step 3 (the system share sheet) is an owner's-hand reading, considered passed per the 2026-12-07 decision, if the bench cannot drive it._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

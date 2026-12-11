@@ -1,6 +1,12 @@
 ## Reading owed - an Android pause whose page stays visible pauses the socket, and its return leaves no zombie line
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T with a dev test account and an enrolled peer seat
+reading-procedure: (4) FIRST LOGIN on a fresh install (data clear and re-enrolment) whose POST_NOTIFICATIONS dialog lands mid-catch-up; PASS = "[OUTBOX] Flush held" if queued, the reload, "[OUTBOX] The MLS state is back in this process", no SecretReuseError on any peer for that minute. (5) A read made just before a dialog reaches the account's other devices once, no SecretReuseError. Plus a leave inside a return ("[RESUME] Stopped after the <step> step"). Never uninstall (standing yes): use pm clear only if the lead confirms.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

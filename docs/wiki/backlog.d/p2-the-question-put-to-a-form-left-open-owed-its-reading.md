@@ -1,6 +1,13 @@
 ## P2 - Reading owed - The question put to a form left open: built, owed its reading and its day-one count
 
 target: 1.10.1
+reading-bucket: C
+reading-also: G
+reading-when: now
+reading-fixtures: dev association form, a non-admin MANAGE_FORMS seat, a creator-without-flag seat, dev DB backdating (allowlist)
+reading-procedure: Backdate a form with no answer to 22 days and run the 09:30 sweep or trigger; PASS = the MANAGE_FORMS holder has ONE row, no push, the creator none; Close on a card closes the form and removes card and row, a second sweep asks nothing; a new answer then 21 silent days asks once more. Read the production claim count read-only.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

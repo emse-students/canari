@@ -1,6 +1,12 @@
 ## P3 - Reading owed - Salon texts held by a `502` are posted in the order their backoffs end, not the order they were written
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12 with a dev account in a community salon, a second seat, dev service stop/restart (private notes)
+reading-procedure: Write T1, stop dev social-service ~80 s, write T2..T6, restart it, write T7 and T8; PASS = T1..T8 appear once each in written order with no failure marker, also on a second device. Record the build number.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

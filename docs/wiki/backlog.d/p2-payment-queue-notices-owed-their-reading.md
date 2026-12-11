@@ -1,6 +1,12 @@
 ## P2 - Reading owed - The payment-queue notices: built, owed their reading
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: dev seats: association with MANAGE_PRODUCTS holders, a form with 2 cash answers, an over-capacity paid answer, refund-right accounts; dev DB backdating (allowlist)
+reading-procedure: A list requests a delegation from an association; PASS = each MANAGE_PRODUCTS holder gets ONE bell row, its tap opens the delegation section, accept/refuse removes it. A form with two cash answers waiting: at the sweep its managers get ONE row, validating both removes it, a second sweep writes nothing. A paid answer over capacity: the holder of both refund rights sees the refund wording, a MANAGE_FORMS-only holder the treasury wording, ONE push only, refunding removes the row. FAIL = a push, a second row or a row surviving its queue.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

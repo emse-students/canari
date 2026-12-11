@@ -1,6 +1,13 @@
 ## Reading owed - a video is compressed on the device to 720p and leaves without its metadata (owner, 2026-11-29; principle 1)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: a source clip with GPS, sound and a rotation tag; exiftool
+reading-procedure: Film with location on (or push a tagged file), send as a post, download, `exiftool -a -G1 -ee`; PASS = no GPSCoordinates, Make, Model, non-zero CreateDate or camera track names; 720p on the short side; .mp4 keeps the picked name stem; the sound clip and the rotated clip play upright with sound. Both phones.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

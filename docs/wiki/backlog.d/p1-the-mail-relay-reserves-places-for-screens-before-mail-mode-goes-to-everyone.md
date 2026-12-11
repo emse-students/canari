@@ -1,6 +1,13 @@
 ## Reading owed - the mail relay keeps places for screens: the watcher's tag read on dev before `mail_mode` goes to everyone (review of #4212, lead, 2026-11-29)
 
 target: 1.10.1
+reading-bucket: F
+reading-also: C,G
+reading-when: now
+reading-fixtures: the owner's school mailbox; dev chat-gateway log read-only
+reading-procedure: Only the Mail tab of a client with a real mailbox producing the Screen + Watch end lines is unread (school-mail exception, stays owed). Takeable part: read the week's chat-gateway dev log; PASS = no "the new-mail watchers hold their 300 places of 400", no "the relay holds its 400 connections in all", no client "MAIL-RELAY ended ... cap: 'watch_share'".
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,12 @@
 ## Reading owed - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12 accounts gamma, alpha, delta, beta; a web peer seat; pymobiledevice3
+reading-procedure: Signed in as gamma, delta (and beta) DM gamma while the app is killed ("donation ledger: owner recorded"); sign gamma out; Photos > Share at once and 2 min later; sign in as alpha and have delta DM alpha once. PASS = syslog (CanariNSE) "the donations of an account no longer signed in are erased" and within a minute no person suggestion from gamma's senders. If the line is present and senders stay, the cause is the system cache: keep the entry open with that evidence. Re-admit the device afterwards.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

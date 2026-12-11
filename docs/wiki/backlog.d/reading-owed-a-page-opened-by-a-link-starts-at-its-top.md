@@ -1,6 +1,12 @@
 ## Reading owed - a page opened by a link starts at its top, and a comment notification centres its comment
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12 account, a post with a comment from a second account
+reading-procedure: Set the post comment sort to Oldest on a post whose comment sits in the MIDDLE, send the comment push, tap it; PASS = the post opens at its top and THAT comment is centred, not first. Then 10+ horizontal main-tab swipes; PASS = each tab opens at offset 0. (The Mi 9T half passed 11-30.)
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

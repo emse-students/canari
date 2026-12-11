@@ -1,6 +1,13 @@
 ## Reading owed - voice notes are recorded, not captured as a phone call (both phones)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: a speech sample, a peer web seat, ffmpeg/ffprobe
+reading-procedure: Row 3 (the sound): play speech next to the Mi 9T while holding the mic ~10 s in a dev DM, fetch the decrypted file from the peer seat; PASS = ffprobe channels=1, no clipped sample (astats), spectral cutoff >= 12 kHz; repeat on the iPhone (WDA lock gesture). iPhone row 2: the note plays through the loudspeaker (syslog audio route). Bluetooth headset only if the bench owns one, else "not takeable".
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

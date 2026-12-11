@@ -1,6 +1,12 @@
 ## P1 - Reading owed - A native client that lost the answer of its last rotation is signed out as a replay, hours later (production, 2026-12-02)
 
 target: 1.10.1
+reading-bucket: G
+reading-when: now
+reading-fixtures: read-only core-service log, last 48 h, counts only
+reading-procedure: Count "replay detected ... presented=previous" split by protocol=clock/receipt and currentReceivedAgo=never; PASS = zero protocol=clock currentReceivedAgo=never from a 1.8.7+ build. Also count "Refresh answered from the previous token" with rotatedAgo over 60 s, record it in sessions.md. Riders: x-canari-refresh=absent by caller, DELIVERY_ALREADY_RAN counted.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

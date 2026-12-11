@@ -1,6 +1,13 @@
 ## P3 - Reading owed - An author republishes their own post as an association (2026-11-29)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: C
+reading-when: now
+reading-fixtures: test officer account (Club Photo Fictif), a restricted-space reader
+reading-procedure: Mi 9T, officer: republish as the association on one's own personal post; PASS = the card reads republished-by-association at once and no inbox request is sent. Stage a restricted-space personal post that a reader of that association could NOT see, republish it, read as that reader on a web seat; PASS = now visible. Withdraw the republication; PASS = the label goes.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

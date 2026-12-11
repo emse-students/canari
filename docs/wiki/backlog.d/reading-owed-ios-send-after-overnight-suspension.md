@@ -1,6 +1,12 @@
 ## Reading owed - a text and an image sent on the iPhone after a night in the background (2026-11-30)
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12 account, a peer web seat
+reading-procedure: Background the iPhone tonight (Home; do not launch or terminate; `ios.mjs state` reads 2); in the morning send a text and an image in a DM and export the app log; PASS = both delivered without error. Items 2-3 already passed twice; item 4 (an [idbConnection.closedBySystem] or [.reopen] line) gave no signal on two nights: if night 3 gives none, record "no signal" and close on items 2-3 (lead's decision).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

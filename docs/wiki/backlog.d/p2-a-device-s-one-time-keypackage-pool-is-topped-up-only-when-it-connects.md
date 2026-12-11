@@ -1,6 +1,13 @@
 ## P2 - Reading owed - A device's KeyPackage pool is topped up while connected, and its last-resort row renewed at half its life
 
 target: 1.10.1
+reading-bucket: D
+reading-also: G
+reading-when: now
+reading-fixtures: Mi 9T on dev, a creating web seat, read-only production DB
+reading-procedure: Mi 9T connected: a test account creates groups with its account until key_packages_low; PASS = log "[KP] key_packages_low - N one-time package(s) left, topping the pool up now" and prekeys back at 50 with no reconnection. Production read-only: every key_package row from 1.8.7+ has notAfter - createdAt >= 42 days (0 exceptions).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

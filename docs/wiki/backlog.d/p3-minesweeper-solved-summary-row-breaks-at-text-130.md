@@ -1,6 +1,12 @@
 ## P3 - Reading owed - the solved Minesweeper summary row at text 130 % on a phone
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T account with a solved basics and a solved pattern lesson, Chrome devtools 360 px
+reading-procedure: `adb shell settings put system font_scale 1.3`, open both solved lessons; PASS = pill, title and count show with no overlap and no clipped word. Repeat at 1.0 and in a 360 px web emulation, then restore font_scale 1.0. iPhone text size is not drivable (WKWebView ignores it for ordinary CSS): record it.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

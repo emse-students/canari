@@ -1,6 +1,12 @@
 ## Reading owed - the FCM cache take runs on the native signal, the five-second timer is gone
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T + two dev test accounts (one sender)
+reading-procedure: (1) App on screen at the PIN gate, answer a message from the shade; PASS = logcat "writeFcmCache: ok" then "the live page was told", and after unlocking the reply is in the conversation. (2) Leave during a cold-start sync, the second account sends, return mid catch-up; PASS = "[FCM_CACHE] the return to the front - refused during a catch-up, owed to its end" then "a catch-up ended with a take owed - taking the cache" and the message is in the conversation. FAIL on any 5 s periodic take line.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

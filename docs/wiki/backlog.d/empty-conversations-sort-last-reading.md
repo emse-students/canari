@@ -1,6 +1,13 @@
 ## Reading owed - empty and invitation-only conversations sort last, on a new device (2026-12-01)
 
 target: 1.10.1
+reading-bucket: C
+reading-also: E
+reading-when: now
+reading-fixtures: fresh web device id; iPhone after a fresh sign-in on a test account with empty and invitation-only conversations
+reading-procedure: Open home panel ordering (web), item 2 mid-restore, and the iPhone fresh sign-in; PASS = every conversation with a real message sits above every empty or invitation-only one on sidebar and home panel, and a not-yet-restored one is not at the bottom after the sweep.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

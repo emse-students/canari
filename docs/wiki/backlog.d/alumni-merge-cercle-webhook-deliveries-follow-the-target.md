@@ -1,6 +1,12 @@
 ## Reading owed - The Alumni merge: a Le Cercle top-up still owed to the duplicate follows the real account
 
 target: 1.10.1
+reading-bucket: G
+reading-when: now
+reading-fixtures: read-only production social DB
+reading-procedure: SELECT status,count(*) FROM webhook_deliveries WHERE "userId"='[deleted]' AND status<>'delivered' GROUP BY status; PASS = no row whose payment was a merged duplicate's (0 on 2026-11-29). The dev staging half is optional.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

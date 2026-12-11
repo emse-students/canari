@@ -1,6 +1,13 @@
 ## Reading owed - Audiences of associations, lists and institutions - built, in production since `v1.2.0`
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D,E
+reading-when: now
+reading-fixtures: platform-admin web seat, both phones on dev, a gardanne account and the epsilon test account
+reading-procedure: Association Audience tab and profile campus prompt on both phones, /admin/read-access on web; PASS = each renders, no console error, the grid lists named read grants. Check 2 of the dev read-grants checks: a personal post by a gardanne account must not reach the granted reader.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 
