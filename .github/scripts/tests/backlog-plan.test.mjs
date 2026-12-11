@@ -117,6 +117,13 @@ try {
   const named = (f) => sample.problems.some((p) => p.startsWith(f));
   if (named('p3-no-triage.md') && named('p3-bad-bucket.md')) ok('a reading with no triage, or filed in a closed bucket, is refused');
   else no('a reading with no triage (or bucket B) is not refused', sample.problems);
+  w('p3-bucket-f.md', `## P3 - Reading owed - f\n\ntarget: ${TIERS[0]}\nreading-bucket: F\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  w('p3-bucket-i.md', `## P3 - Reading owed - i\n\ntarget: ${TIERS[0]}\nreading-bucket: I\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  w('p3-bucket-t.md', `## P3 - Reading owed - t\n\ntarget: ${TIERS[0]}\nreading-bucket: T\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  const sample2 = collect(bare);
+  const named2 = (f) => sample2.problems.some((p) => p.startsWith(f));
+  if (named2('p3-bucket-f.md') && !named2('p3-bucket-i.md') && !named2('p3-bucket-t.md')) ok('bucket F is closed, the emulator bucket I and the provoking-test bucket T are accepted');
+  else no('buckets F (refused), I and T (accepted) are not as decided on 2026-12-11', sample2.problems);
   const owed = owedAgainst(sample.entries, TIERS[0]).length;
   if (owed === 2 && owedAgainst(sample.entries, TIERS[1]).length === 0) ok('the stable gate sees the readings that target its version, and only those');
   else no('owedAgainst does not return the readings targeting the version', [String(owed)]);
