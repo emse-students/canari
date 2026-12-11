@@ -39,3 +39,5 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 2. From a web seat (second test account) send a follow request to the phone's account; the banner lands in Notification Center.
 3. Open the follow-request inbox in the app. PASS: the banner is gone, syslog shows `notice banner(s) removed`, a message banner kept as control stays, the badge is unchanged.
 4. Withdraw the request afterwards. Take it in the same sitting as the community-notice entry.
+
+_2026-12-11: NOT taken on the iPhone 12 (1.10.1-alpha.3): every pair of (web seat, bench account) had already been told its follow request, so withdrawing and sending it again produced no banner (the notice is told once per pair, nothing in the syslog, the shade held only message banners). Needs a requester that never followed the phone's account, ie a fresh test account; the iPhone half stays owed ([readings](../device-readings-1-10-1-iphone-b2.md))._
