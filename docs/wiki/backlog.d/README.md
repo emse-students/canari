@@ -24,7 +24,7 @@ carrying the mechanism ([cicd](../cicd.md)).
   is written. Every target is a real version number (owner, 2026-11-13): no `later`, no `1.7.x`.
 - **A reading**: an entry owed a measurement and nothing else (on a phone, on dev, on production, on
   the rig, in a browser) opens its title with `Reading owed - ` (after its `P1 - `, `P2 - ` or `P3 - ` when it has one), says what is built and the reading
-  that closes it, and targets the EARLIEST version. It also carries its triage (2026-12-11), three lines under `target:`: `reading-bucket: <C|D|E|F|G|H>`, `reading-when: <now|next-alpha>` and `reading-procedure: <what to do, and what PASS looks like>` (optional `reading-also:` and `reading-fixtures:`); `backlog-plan.test.mjs` fails without them and caps the count ([campaign](../readings-campaign-1-10-1.md)). The plan lists the readings as one checklist
+  that closes it, and targets the EARLIEST version. It also carries its triage (2026-12-11), three lines under `target:`: `reading-bucket: <C|D|E|G|H|I|T>`, `reading-when: <now|next-alpha>` and `reading-procedure: <what to do, and what PASS looks like>` (optional `reading-also:` and `reading-fixtures:`); `backlog-plan.test.mjs` fails without them and caps the count ([campaign](../readings-campaign-1-10-1.md)). The plan lists the readings as one checklist
   under [Readings owed](../plan.md#readings-owed).
 - **Links are relative to this directory** (`../cicd.md`, `../../../CHANGELOG.md`) - the file is read
   where it is, nothing moves it.

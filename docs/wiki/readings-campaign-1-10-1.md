@@ -1,11 +1,11 @@
 # The readings campaign before the 1.10.1 stable - every reading owed, its bucket, how to take it
 
 **Triaged 2026-12-11, the THIRD triage of the readings. 116 entries were titled `Reading owed - `;
-two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11 ([verdicts](device-readings-1-10-1-prod.md)), 110 remain, every one carrying its bucket and its
+two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11 ([verdicts](device-readings-1-10-1-prod.md)), 107 remain after the owner decisions of 2026-12-11 ([decisions](decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md): the school-mail and Lydia halves closed as passed, two new buckets), every one carrying its bucket and its
 procedure IN ITS OWN FILE.** The owner wants zero readings owed before the `1.10.1` stable (about
 2026-12-17): this page is the index of what the lead takes, the entries are the source (the
 `reading-bucket:`, `reading-when:`, `reading-fixtures:` and `reading-procedure:` lines under each
-`target:`). The standing rules it applies: a reading that needs the owner's own hand is considered
+`target:`). The standing rules it applies (the school mail is no longer an exception, since 2026-12-11): a reading that needs the owner's own hand is considered
 passed and deleted, school mail excepted ([decisions](decisions/owner-decisions-of-2026-12-07.md));
 a reading the lead can take is taken, never left owed
 ([decisions](decisions/owner-decisions-of-2026-11-27.md)); a takeable reading is done, never deleted
@@ -37,7 +37,7 @@ mechanisms let the readings survive, and the guard below answers each:
 
 `tools/backlog-plan/plan.mjs` and `.github/scripts/tests/backlog-plan.test.mjs`, run by CI:
 
-- a `Reading owed - ` entry without `reading-bucket:` (C to H), `reading-when:` (`now` or
+- a `Reading owed - ` entry without `reading-bucket:` (C, D, E, G, H, I or T), `reading-when:` (`now` or
   `next-alpha`) and a `reading-procedure:` line FAILS the test - a stale (A) or owner's-hand (B)
   reading has no bucket because it is deleted, not kept;
 - **a ceiling** (`READING_CEILING`): more readings than the constant FAILS, so a new reading raises
@@ -71,12 +71,12 @@ waits for `alpha.4` (a dev deploy to cross, or a build to stage an update); some
 carry a wait (24 h, 12 h, a night). A column "also" names the second bench of a reading that spans
 two. Never take a reading destructively: dev-only reversible writes go on the allowlist, the bench
 phones are never uninstalled from.
-**The dev fixtures (2026-12-11):** the accounts and seats the rows below name as "Fixtures" (institution manager, BDE moderator, forms-only holder, creator without the flag, fake-media seat, 502 fault) are mapped on [dev-environment](infrastructure/dev-environment.md#3b-the-reading-fixtures-on-dev-2026-12-11); the Lydia sandbox halves stay owner-hand.
+**The dev fixtures (2026-12-11):** the accounts and seats the rows below name as "Fixtures" (institution manager, BDE moderator, forms-only holder, creator without the flag, fake-media seat, 502 fault) are mapped on [dev-environment](infrastructure/dev-environment.md#3b-the-reading-fixtures-on-dev-2026-12-11); the Lydia sandbox halves are owner's hand, closed as passed (2026-12-11).
 
 
 ## The readings, by bucket
 
-### C - web and dev (the cross-client harness, headless Chrome, dev test accounts) - 36
+### C - web and dev (the cross-client harness, headless Chrome, dev test accounts) - 35
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
@@ -105,7 +105,6 @@ phones are never uninstalled from.
 | [A released form payment resumes on the same answer, and a cash hold is announced before it expires (owner, 202](backlog.d/p2-forms-a-released-payment-resumes-and-a-cash-hold-is-announced.md) | web-forms | now | dev association, a cash-option form, organiser + respondent accounts | Lydia sandbox resume half needs the owner's Lydia business: owner's-hand, considered passed (2026-12-07). Cash half: set cashReminderDueAt in the past and run the sweep; PASS = ONE form_cash_expiring bell row for the manager, validating removes it, a second sweep writes nothing; request state resolves by order ref. |
 | [Product grids: the shared size columns, built - what is still owed is a reading on dev](backlog.d/product-grid-shared-columns-read-on-dev.md) | web-forms | now | a dev form editor account | A form editor with two priced grids gets one SHARED COLUMN SET; PASS (a) = the editor offers to attach the other grids and editing a size in one is followed by the others; the published form as a reader draws the same sizes in every grid. Part (b), a 1.7.x app, may be dropped: record that no older APK is on the bench. |
 | ["Tester l'envoi" in a form's preview, and the two form entries built in 1.8.2](backlog.d/reading-owed-forms-test-send-in-the-preview.md) | web-forms | now | a dev form fixture with the switch "Autoriser la modification de la reponse" ON, a respondent web seat | Only editing an answer is left: as the respondent edit a number, a phone, an email and a choice with its comment and "Autre"; PASS = a bad value is refused with its worded message, a valid one is stored normalised, comment and Autre are kept and shown in the table and export. |
-| ["Payer en direct" after a failed or cancelled card payment holds the seat until the organiser validates](backlog.d/reading-owed-payer-en-direct-after-a-failed-card-payment.md) | web-forms | now | dev form with a cash option and a seat cap (API fixture), Lydia sandbox, organiser + respondent | Start a card payment and cancel or fail it; PASS = the answer offers "Payer en direct", pressing it puts the SAME answer in cash-pending with no re-fill and the seat held, the organiser validates it, a second press or tab changes nothing, ONE cash switch in the logs. If the Lydia sandbox cannot fail a payment on dev, record it and fall back to the Mi 9T or a test seam (then H). |
 | [The reported nicknames of a community, from a moderator's phone and from the admin queue](backlog.d/reading-owed-a-reported-community-nickname-reaches-its-moderators.md) | web-mod (also D,E) | now | 3 accounts + a second moderator M2 (made for the reading, restored after) | A nickname set by moderator M1 is reported by a member; as M2 open the nickname editor; PASS = the reported-nicknames section shows the reported text with clear and dismiss controls and the member sees no section. Repeat on the Mi 9T; PASS = same section, no horizontal overflow. Clear then dismiss; the admin queue follows. |
 | [rows before ratchet: a device-key change re-seals the state without the holds (review of #3851, 2026-11-19)](backlog.d/p2-rows-before-ratchet-change-device-key.md) | web-ratchet (also D) | now | dev test account with a web seat + the Mi 9T on the same account, a peer seat | The peer sends a burst of ~20 messages while the PIN is changed on the web (Settings > Security), then W1 reloads; repeat with the PIN change on the Mi 9T. PASS = every burst message present after the reload, no "interrupted at the mls step" and no "checkpoint not written" in console or logcat; look for [ROW_HEALTH] in the dev chat-delivery log. |
 | [The payment-queue notices: built, owed their reading](backlog.d/p2-payment-queue-notices-owed-their-reading.md) | web-sweep | now - alpha.3 now (the 09:30 sweep or its trigger) | dev seats: association with MANAGE_PRODUCTS holders, a form with 2 cash answers, an over-capacity paid answer, refund-right accounts; dev DB backdating (allowlist) | A list requests a delegation from an association; PASS = each MANAGE_PRODUCTS holder gets ONE bell row, its tap opens the delegation section, accept/refuse removes it. A form with two cash answers waiting: at the sweep its managers get ONE row, validating both removes it, a second sweep writes nothing. A paid answer over capacity: the holder of both refund rights sees the refund wording, a MANAGE_FORMS-only holder the treasury wording, ONE push only, refunding removes the row. FAIL = a push, a second row or a row surviving its queue. |
@@ -189,19 +188,27 @@ phones are never uninstalled from.
 | [the iOS share sheet still offers the previous account's sender as a person after a sign-out](backlog.d/p2-the-share-sheet-still-offers-the-previous-account-s-sender-after-a-sign-out.md) | iphone-share-sheet | now - alpha.3 now (take last, costliest) | iPhone 12 accounts gamma, alpha, delta, beta; a web peer seat; pymobiledevice3 | Signed in as gamma, delta (and beta) DM gamma while the app is killed ("donation ledger: owner recorded"); sign gamma out; Photos > Share at once and 2 min later; sign in as alpha and have delta DM alpha once. PASS = syslog (CanariNSE) "the donations of an account no longer signed in are erased" and within a minute no person suggestion from gamma's senders. If the line is present and senders stay, the cause is the system cache: keep the entry open with that evidence. Re-admit the device afterwards. |
 | [Read the 1.8.4-alpha.1 UI fixes on the iPhone 12 and the Mi 9T](backlog.d/tutorial-path-and-refusal-fixes-reading.md) | mi9t-iphone-minesweeper (also D) | now | iPhone 12 and Mi 9T accounts, a HEIC and a GIF pushed to the phone | iPhone: Games > Learn opens at its top ("Games" back link visible) and stays so after a scroll and back; solve a lesson; PASS = "Retour au parcours" pinned and clears the tab bar at scroll 0 and at the end. Mi 9T: pick a HEIC in a surface that refuses it ("image_not_cleanable"), then a valid GIF; PASS = the notice disappears (if the picker is not drivable, record it). |
 
-### F - the owner school mailbox - 2
-
-| Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
-| --- | --- | --- | --- | --- |
-| [the mail relay keeps places for screens: the watcher's tag read on dev before `mail_mode` goes to everyone (re](backlog.d/p1-the-mail-relay-reserves-places-for-screens-before-mail-mode-goes-to-everyone.md) | school-mail (also C,G) | now - alpha.3 now (needs the mailbox) | the owner's school mailbox; dev chat-gateway log read-only | Only the Mail tab of a client with a real mailbox producing the Screen + Watch end lines is unread (school-mail exception, stays owed). Takeable part: read the week's chat-gateway dev log; PASS = no "the new-mail watchers hold their 300 places of 400", no "the relay holds its 400 connections in all", no client "MAIL-RELAY ended ... cap: 'watch_share'". |
-| [the iPhone is woken every ten minutes to check the school mailbox (iOS path A, lot 4c)](backlog.d/reading-owed-iphone-periodic-mail-check.md) | school-mail | now - alpha.3 now (needs the mailbox) | owner's school mailbox, iPhone 12 on dev | MAIL-N 3.4b: "Notifications de nouveaux mails" on, app suspended, send a school mail; PASS = one notice, ~2 h of syslog shows mail_check wakes about every 10 min, the subscription survives a cold launch by a push, subscribed=0 after the switch is off, no throttling pattern in "[MAIL-WATCH] check failed". Bench accounts have no mailbox (blocked). |
-
 ### G - production, read-only - 3 (4 taken 2026-12-11, [verdicts](device-readings-1-10-1-prod.md))
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
 | [A Welcome sent again is published once](backlog.d/p2-a-repeated-send-republishes-the-rows-its-first-copy-is-still-delivering.md) | prod-log | now | read-only chat-delivery log | Count DELIVERY_ALREADY_RAN over the retained window; PASS = non-zero and no "[QUEUE] ... arrived twice - THE SERVER PUBLISHED THE SAME ROW TWICE" for a Welcome on a device enrolled after the stable. If the count is 0, enrol a fresh web seat on dev, re-send a Welcome and read the same two lines there. |
 | [rows before ratchet: measure the acks withheld on unstored rows, and the poison rows dropped (review of #3851,](backlog.d/p2-rows-before-ratchet-withheld-ack-metric.md) | prod-log (also C) | now - production now (+ dev) | read-only dev and production chat-delivery logs, Mi 9T and a web seat for dev traffic | Dev: after traffic from the Mi 9T and a web seat read [ROW_HEALTH]; PASS = a reporter and a platform on each line, withheld-ack episodes opened then closed with a count, poison rows named with errorName. Production: count [ROW_HEALTH] episodes over a week by platform and error name, aggregates only; PASS = the rate is readable by a query. |
+
+### I - the Android emulator (UI-only readings) - 0 so far
+
+Not filled yet: entries are re-bucketed here by a separate pass. **Criterion, emulator or Mi 9T:**
+a reading that only needs the Android UI (display, navigation, Minesweeper, forms) is taken on the
+official Android emulator on the lead's PC, in parallel with the other sittings. Anything bound to
+hardware or the vendor's Android stays on the real Mi 9T: push and FCM, calls, camera, battery, OEM
+restrictions, biometrics. When in doubt it is a Mi 9T reading (bucket D).
+
+### T - closed by a provoking test - 0 so far
+
+Not filled yet. A reading that waits for a rare event nobody can cause by hand (a `[ROW_HEALTH]`
+episode in production, a network cut at an exact instant) is closed by an automated, reproducible
+test that provokes the event and asserts the behaviour; the test stays in CI, and a field
+observation is a bonus, not a debt. Its PASS line names the test file.
 
 ### H - not a reading: a build - 1
 
@@ -212,7 +219,11 @@ phones are never uninstalled from.
 ## Closing a reading
 
 Take it, then delete the entry (or, when part of the chantier remains, retitle it to name what is
-LEFT). Lower `READING_CEILING` in `tools/backlog-plan/plan.mjs` by the number closed. A reading that
+LEFT). **Four ways to close one:** take it on the bench (the Mi 9T, the iPhone, the web, dev), take
+it on the Android emulator when it is bucket I, write the test that provokes the event and assert the
+behaviour when it is bucket T (the entry is deleted when that test is merged and green in CI), or
+count it passed when it needs the owner's own hand (the school mailbox and the Lydia console
+included, since 2026-12-11). Lower `READING_CEILING` in `tools/backlog-plan/plan.mjs` by the number closed. A reading that
 fails is not closed: it becomes a P1 or P2 fix entry. Before the stable is cut, `bun
 tools/backlog-plan/plan.mjs --owed 1.10.1` must pass. The rule behind it is in
 [durable-rules](durable-rules.md#release-and-ci---cicd) (a reading carries its triage; the count has
