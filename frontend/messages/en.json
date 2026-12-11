@@ -8414,6 +8414,5 @@
   "canaquiz_char_save_error": "Could not save your character right now.",
   "canaquiz_char_load_error": "Could not load your character right now.",
   "canaquiz_char_availability_error": "Could not read whether CanaQuiz is open right now.",
-  "canaquiz_char_retry": "Retry",
-  "canaquiz_char_invalid": "This character is not in this version's catalogue."
+  "canaquiz_char_retry": "Retry"
 }

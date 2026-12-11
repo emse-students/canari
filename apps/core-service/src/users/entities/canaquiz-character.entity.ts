@@ -11,7 +11,11 @@ import type { CanaquizCharacter } from '../canaquiz-character';
 @Entity('canaquiz_characters')
 @Check('CHK_canaquiz_characters_spec_object', `jsonb_typeof("spec") = 'object'`)
 export class CanaquizCharacterRow {
-  @PrimaryColumn({ type: 'varchar', length: 255 })
+  @PrimaryColumn({
+    type: 'varchar',
+    length: 255,
+    primaryKeyConstraintName: 'canaquiz_characters_pkey',
+  })
   userId!: string;
 
   @Column({ type: 'jsonb' })

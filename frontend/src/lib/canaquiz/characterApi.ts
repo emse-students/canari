@@ -36,30 +36,3 @@ export async function saveMyCharacter(character: CanaquizCharacter): Promise<Can
   if (!res.ok) throw await refusalFromResponse(res, 'character save failed');
   return ((await res.json()) as { character: CanaquizCharacter }).character;
 }
-
-/**
- * The characters of other members, for the game screens, by account id: only the ones that chose one
- * and whose profile the caller may read are present. Ids go in the query like `GET /users/batch`.
- */
-export async function loadCharacters(
-  ids: readonly string[]
-): Promise<Map<string, CanaquizCharacter>> {
-  const out = new Map<string, CanaquizCharacter>();
-  if (ids.length === 0) return out;
-  Log.d('CANAQUIZ', `reading ${ids.length} character(s)`);
-  const res = await apiFetch(
-    `${coreUrl()}/api/users/canaquiz-characters?ids=${encodeURIComponent(ids.join(','))}`
-  );
-  if (!res.ok) throw await refusalFromResponse(res, 'characters read failed');
-  const body = (await res.json()) as { characters: Record<string, unknown> };
-  for (const [id, spec] of Object.entries(body.characters)) {
-    const checked = validateCharacter(spec);
-    if (checked.ok) out.set(id, checked.character);
-    else
-      Log.w(
-        'CANAQUIZ',
-        `character of ${id.slice(0, 8)} not drawable here: ${checked.refusal.reason}`
-      );
-  }
-  return out;
-}

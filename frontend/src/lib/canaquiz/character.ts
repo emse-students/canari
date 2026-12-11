@@ -50,7 +50,7 @@ export const CHARACTER_MOODS: readonly CharacterMood[] = ['happy', 'joy', 'think
 /** The `code` of a refused character, shared with the server. */
 export const CANAQUIZ_CHARACTER_INVALID = 'CANAQUIZ_CHARACTER_INVALID';
 
-export type CharacterReason =
+type CharacterReason =
   | 'not_an_object'
   | 'unknown_field'
   | 'missing_field'
