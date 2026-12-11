@@ -1844,6 +1844,15 @@ export async function handleSystemEvent(
         );
         return true;
       }
+      if (reason === 'ask-already-closed') {
+        // A LATE EXTRA ANSWER to an ask this page had and every allowed answerer finished (the same
+        // account's other seat, seen on a new device): the answers it would repeat were taken, so
+        // nothing is lost and nothing is forged - said at debug, by its name, never at error.
+        console.debug(
+          `[HISTORY_ADDRESSED] a late history_bundle in ${convoKey.slice(0, 8)}… from ${senderNorm.slice(0, 8)} answers an ask every answerer already finished - ignored (${incoming.length} message(s) not ingested)`
+        );
+        return true;
+      }
       if (reason !== null || taken === null) {
         // At error: an honest peer answers only an ask that carried an id, and closes it once, so
         // each of these is a forged frame or a defect - an ask this device made and this page no

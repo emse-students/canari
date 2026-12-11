@@ -680,6 +680,12 @@ mint), so the refusal was the designed outcome reported as an accusation.
   The cost of that choice: a re-elected second answerer whose answer lands only after a restart, the
   first having finished, is refused at error - as it was before.
 
+**A late answer to a closed ask (2026-12-10).** When both answerers have finished an ask it is let go,
+and a later copy (the same account's other seat answering after the first two) used to read
+`no-open-ask` at error. The ask id is now kept in a bounded FIFO of closed ids (64 per group, durable
+state, no clock): a copy naming one is `ask-already-closed`, said at debug and ignored. An id never
+asked, or pushed out of that list, is still `no-open-ask`.
+
 `no-open-ask` keeps its error level. A device minted on the same account in the same browser inherits
 nothing: both records name the device. **Cost:** both lists are read from `localStorage` ONCE, at the
 session's start, and written through from memory - an ask or an admission costs one serialisation

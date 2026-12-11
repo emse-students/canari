@@ -870,10 +870,11 @@ floor refuses them. The column still holds what older builds wrote, until slice 
   save shows its save error; the notes are in "Mes notes" on the account's `1.8.2` devices. Nothing is
   lost: the move deletes only the notepad whose digest it read (`409 NOTEPAD_CHANGED` otherwise), so an
   edit an older build made in between is moved by the next run, as a second message.
+- **The fact is asked first (2026-12-10).** `readNotepadForMove` calls `GET /users/me/notepad-held` (always `200`, `{ held }`) before `me/notes`, so a new device holding no notepad never asks for the `410` the browser would print as a console error. The `410` stays for the race where another device moves the notepad between the two calls. The held-check goes with the routes below.
 - **Removal condition.** No row holding a notepad (the count in
   [the entry](backlog.d/p3-drop-the-notepad-columns-once-every-notepad-moved.md)) AND `minClientVersion`
   past `1.8.2`: the three routes, `POST /users/me/notes/moved`, `users/notepad.ts`, the client's
-  `notepadMigration.ts` and the three columns go together (a held migration).
+  `notepadMigration.ts`, `GET /users/me/notepad-held` and the three columns go together (a held migration).
 
 ### Removal once both estates log `drained=0` - live segments an older release left in Garage (2026-11-09)
 

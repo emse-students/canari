@@ -280,6 +280,18 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
+   * Whether the caller still holds a notepad to move - the FACT the 1.8.2+ client asks first, so a
+   * device of an account whose notepad moved (every brand-new one) is answered 200 `{ held: false }`
+   * instead of the 410 `NOTEPAD_MOVED` of {@link getNotes}, which a browser files as a console error
+   * on every new device. Reads nothing of the notepad itself.
+   */
+  async notepadHeld(id: string): Promise<{ held: boolean }> {
+    const held = !!heldNotepad(await this.findOne(id));
+    this.logger.debug(`[NOTES] held-check by ${id.slice(0, 8)} - held=${held}`);
+    return { held };
+  }
+
+  /**
    * Returns the caller's personal notepad as stored: the ciphertext, plus the
    * legacy plaintext when the note predates encryption and has not been
    * re-saved yet. Only one of the two is ever meaningful.
