@@ -124,7 +124,16 @@ export async function refreshGroupTreeMembers(groupId: string, why: string): Pro
 /** Reads `groupId`'s tree once, when no read was ever asked for it - a group drawn before any commit. */
 export function ensureGroupTreeMembers(groupId: string): void {
   if (!reader || latestRead.has(groupId)) return;
-  void refreshGroupTreeMembers(groupId, 'first sight');
+  // THE READ IS DEFERRED A MICROTASK, because this is called from `$derived` readers
+  // ({@link unnamedGroupLabelOf}, {@link unnamedGroupFaceIds}, {@link isStaleMemberName}) and
+  // `refreshGroupTreeMembers` writes the reactive map before its first await (a group this device
+  // does not hold clears its entry): Svelte refuses ANY `SvelteMap.delete` inside a derivation, even of
+  // an absent key (`state_unsafe_mutation`, 19 of them on a brand-new device, which holds no group
+  // yet). The group is marked as asked NOW, in the plain map, so a second draw before the microtask
+  // does not queue a second read. An ordering, never a clock.
+  console.debug(`[GROUP_LABEL] ${groupId.slice(0, 8)}... first sight - the tree read is queued`);
+  latestRead.set(groupId, ++readSeq);
+  queueMicrotask(() => void refreshGroupTreeMembers(groupId, 'first sight'));
 }
 
 /**
