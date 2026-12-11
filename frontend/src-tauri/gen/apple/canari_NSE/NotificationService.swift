@@ -2186,7 +2186,13 @@ class NotificationService: UNNotificationServiceExtension {
       // canari_push.mm CanariShowLocalNotification). Category id must match the one the app
       // registers via CanariRegisterNotificationCategories; iOS retains it across app termination.
       // MLS DM/group only - channels go through handleChannelMessage and get no quick actions.
-      content.categoryIdentifier = "canari_message_category"
+      // NO context at all (signed out, or before first unlock): the account a reply would be sent
+      // as is unknown, so the banner is plain and carries no category - no reply button is
+      // offered and nothing is refused later. `communication style skipped
+      // reason=no-account-context` already names that state.
+      if ctx != nil {
+        content.categoryIdentifier = "canari_message_category"
+      }
       // The instant those actions acknowledge. The killed-app path is the ONE that cannot look it
       // up afterwards - `fcm_message_cache.ndjson` is cleared at every boot - so the notification
       // has to carry it. `media` is the decrypted message; without it the actions say nothing
@@ -2199,7 +2205,8 @@ class NotificationService: UNNotificationServiceExtension {
       // #2843, M3; canari_push.mm `kCanariRecipientKey`, same key).
       if let recipient = ctx?.userId, !recipient.isEmpty {
         content.userInfo["recipientId"] = recipient
-      } else {
+      } else if ctx != nil {
+        // A context EXISTS but names no user: a real defect, and the quick reply is refused.
         NseLog.log.error("[CanariNSE] ERROR a message notification with no push context names no recipient - a quick reply on it is refused, visibly")
       }
     }
