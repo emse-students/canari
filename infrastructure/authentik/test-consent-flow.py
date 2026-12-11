@@ -470,7 +470,7 @@ try:
             verdict = admitted(slug, student, today)
             check(verdict.passing == case["gate"], f"{case['name']}: {slug} {'admits' if case['gate'] else 'refuses'}")
             if not case["gate"]:
-                check(any("cotisants" in str(text) for text in verdict.messages), f"{case['name']}: {slug} says why ({verdict.messages})")
+                check(any("cotisation" in str(text) for text in verdict.messages), f"{case['name']}: {slug} says why ({verdict.messages})")
     # The wiki's own roles pass its gate (60-applications.yaml, miconnect-mino-wiki-roles): a member
     # of a `mino-*` group past the window, with no post and no contribution, enters MinoWiki and only
     # MinoWiki; a group that merely resembles the prefix admits nobody.
@@ -561,7 +561,7 @@ try:
     shown, page, query = met(date(2027, 3, 1))
     refused_page = executor(student_client, SLUG, {"component": "ak-stage-prompt"}, query)
     said = [error.get("string", "") for errors in (refused_page.get("response_errors") or {}).values() for error in errors]
-    check(refused_page.get("component") == "ak-stage-prompt" and any("Lie d'abord" in text for text in said), f"the blocking page cannot be submitted unlinked ({said})")
+    check(refused_page.get("component") == "ak-stage-prompt" and any("Relie d'abord" in text for text in said), f"the blocking page cannot be submitted unlinked ({said})")
     UserSAMLSourceConnection.objects.create(source=alumni, user=student, identifier="99001")
     done = executor(student_client, SLUG, {"component": "ak-stage-prompt"}, query)
     check("external" in done, f"once linked (another tab), the blocking page goes on ({done.get('component')})")

@@ -98,7 +98,11 @@ describe('notificationHref', () => {
 
   it('sends the answer to a profile correction request to the profile, never to a post of that id', () => {
     // `postId` is the REQUEST's id, which has no page: `/posts/<request id>` would be a 404.
-    for (const type of ['profile_correction_applied', 'profile_correction_refused']) {
+    for (const type of [
+      'profile_correction_applied',
+      'profile_correction_refused',
+      'alumni_merge_done',
+    ]) {
       expect(notificationHref({ type, postId: 'req-1' }), type).toBe('/profile');
     }
   });
@@ -111,7 +115,7 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(63);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(64);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
     // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
     // "Modifier les pseudos" (owner, 2026-12-01).

@@ -501,7 +501,7 @@ from authentik.policies.models import PolicyBinding
 from authentik.sources.oauth.models import OAuthSource
 
 cas = OAuthSource.objects.filter(slug="cas-emse")
-assert cas.count() == 1 and cas.first().name == "CAS EMSE", [(s.slug, s.name) for s in cas]
+assert cas.count() == 1 and cas.first().name == "Élève ou personnel (compte de l'École)", [(s.slug, s.name) for s in cas]
 assert not OAuthSource.objects.filter(name="Cas EMSE").exists(), "the old-named source is still there"
 for slug in ("canari-dev", "canari-local"):
     app = Application.objects.get(slug=slug)
@@ -559,7 +559,7 @@ PY
   echo "::error::the CAS button name or the hidden dev tiles are wrong - read the assertion above"
   exit 1
 fi
-echo "the CAS button reads CAS EMSE and the dev tiles are hidden, not gated"
+echo "the CAS button reads Élève ou personnel and the dev tiles are hidden, not gated"
 
 # THE RESEAU CONSOLE (owner, 2026-11-25): the Rootz association's supervision console of the MDE
 # network. The configuration as declared - a confidential client with the code grant only (the group

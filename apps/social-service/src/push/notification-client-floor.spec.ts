@@ -103,8 +103,8 @@ describe('notificationTypesRenderableBy', () => {
 
   it('serves the trend to 1.6.10, a pre-release of it included', () => {
     expect(notificationTypesRenderableBy('1.6.10-alpha.1')).toContain('campus_trend');
-    // The build carrying the highest floor (the moderation notice, 1.9.0) renders every type.
-    expect(notificationTypesRenderableBy('1.9.0')).toHaveLength(
+    // The build carrying the highest floor (the merge-done notice, 1.10.1) renders every type.
+    expect(notificationTypesRenderableBy('1.10.1')).toHaveLength(
       Object.keys(NOTIFICATION_TYPE_MIN_CLIENT).length
     );
   });

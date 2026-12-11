@@ -22,7 +22,7 @@ paths AFTER the fix; the dashed edges are what was removed.
 flowchart TD
   APP["Application sign-in<br/>(Canari web/native, MiGallery, Le Cercle, Sky,<br/>or the Canari handoff once refused)"] --> AUTHZ{"/application/o/authorize/<br/>signed in to MiConnect?"}
   DIRECT["Direct visit to MiConnect"] --> LOGIN
-  AUTHZ -- no --> LOGIN["Login page: CAS button | Alumni button"]
+  AUTHZ -- no --> LOGIN["Login page: School-account button | Alumni button"]
   AUTHZ -- yes --> FLOW
   LOGIN -- CAS --> CAS(("CAS sign-in")) --> CASACC{"CAS identity<br/>has an account?"}
   CASACC -- yes --> FLOW
@@ -30,11 +30,11 @@ flowchart TD
   LOGIN -- Alumni --> AF1(("Alumnforce sign-in<br/>+ its 2FA")) --> AFLINK{"Alumni identity<br/>linked?"}
   AFLINK -- "yes, account marked for merge (D48)" --> MERGE{"merge holds?"}
   MERGE -- yes --> FLOW
-  MERGE -- no --> DENYM["Deny: contacte un administrateur"]
+  MERGE -- no --> DENYM["Deny: write to bureau@rootz-emse.fr"]
   AFLINK -- "yes" --> FLOW
   AFLINK -- no --> ROUTE["Routing page (D47)"]
-  ROUTE -- "I have none" --> ENROLA["Enrolment: page 1, page 2<br/>account alumni-&lt;af_id&gt;"] --> FLOW
-  ROUTE -- "I have a School account" --> CASONLY["CAS-only page<br/>(redirects by itself)"] --> CAS2(("CAS sign-in")) --> LINKFLOW{"Link flow: the Alumni name<br/>= the CAS account's name?"}
+  ROUTE -- "No School account any more (listed first)" --> ENROLA["Enrolment: page 1, page 2<br/>account alumni-&lt;af_id&gt;"] --> FLOW
+  ROUTE -- "My School login still works" --> CASONLY["CAS-only page<br/>(redirects by itself)"] --> CAS2(("CAS sign-in")) --> LINKFLOW{"Link flow: the Alumni name<br/>= the CAS account's name?"}
   LINKFLOW -- "yes" --> PARKED["The identity of the FIRST Alumnforce<br/>sign-in is linked, with its cotisant read"]
   LINKFLOW -- "no" --> BOTH["Page naming BOTH accounts, tick"] --> PARKED
   PARKED --> FLOW
@@ -43,7 +43,7 @@ flowchart TD
   D44 -- no --> GATE{"MiGallery / Le Cercle:<br/>window, post or cotisant?"}
   D44 -- "reminder (once per session) or block" --> STEP["Link step page"]
   STEP -- "Continuer (reminder only)" --> GATE
-  STEP -- "Lier mon compte Alumni" --> LINKFLOW2["Link flow (proposed: no D49 page)"] --> AF3(("Alumnforce sign-in")) --> STEP2RESUME
+  STEP -- "Relier mon compte Alumni" --> LINKFLOW2["Link flow (proposed: no D49 page)"] --> AF3(("Alumnforce sign-in")) --> STEP2RESUME
   GATE -- yes --> END["The application"]
   GATE -- no --> DENYG["Deny: reserved to cotisants"]
   SETTINGS["Settings > Sources: Connect<br/>(or a direct visit, signed in)"] --> D49["D49 confirmation page<br/>(names the account)"] --> AF4(("Alumnforce sign-in")) --> SET["Successfully linked: Settings"]
@@ -78,6 +78,39 @@ choice, a deny) are counted only where they changed.
 
 The native app gains the most from P8-P9: the authorization runs in the system's authentication
 browser, which before stayed on MiConnect's settings page; it now ends on the app's redirect URI.
+
+## The texts of the first connection (2026-12-11)
+
+Owner, 2026-12-11: *"Tout, parcours compris"* - an alumnus's first connection must be short and clear.
+The audit counted every screen's words and listed 22 frictions; this PR fixes those that live in this
+repository (the other repositories' screens and the Alumnforce SAML promo are in the
+[backlog entry](../backlog.d/alumni-first-login-leftovers.md)). One register ("tu"), no jargon
+(the CAS is "ton compte de l'École", to link is "relier"), and a public contact on every dead end:
+`bureau@rootz-emse.fr`. The rule behind the cotisant refusal is stated the way the owner asked: these
+services are reserved to students and to Mines Saint-Étienne Alumni members for the current calendar
+year; the length of a free window is never given as an argument.
+
+| Screen | Before (words) | After (words) | What changed |
+| --- | --- | --- | --- |
+| Login buttons | "CAS EMSE", "Mines Saint-Etienne Alumni" | "Élève ou personnel (compte de l'École)", "Ancien élève (compte Alumni)" | the buttons say who they are for |
+| Terms notice | about 100 | 34 | the detail stays on the terms page it links; the version is unchanged |
+| Terms checkbox | 19 | 6 | |
+| Enrolment, year label | 14 | 12 | the AST exception moved to a sub-text |
+| Enrolment, no box ticked | 27 | 13 | |
+| Alumni routing page | 12 + 2 options of 21 and 17 | 14 + the same two options, "no School account" FIRST | the person who lost their School account no longer reads the CAS option first; a help line names the contact for an old account |
+| Failed CAS return | 36, said "not your account" | 34 | offers the way back (the Alumni button) and the contact |
+| D44 reminder | 53 | 35 | no "when your School account disappears" to someone who left |
+| Cotisant refusal | 34 | 53 | names the membership of the current year, where to pay, and that signing in again re-reads it |
+| Link and merge refusals | no contact | the contact | "lier" became "relier" on every link page |
+
+## Telling the merged alumnus (2026-12-11)
+
+When the admin's "Rattacher" (D48) completes - MiConnect merged the duplicate at its next Alumni
+sign-in, and the push or the reconciler closes the row - core-service
+(`AlumniMergeService.complete`) posts the merge TARGET's Canari id to social-service
+(`internal/notifications/alumni-merge-done`), which writes ONE bell row of type `alumni_merge_done`
+([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)). The notice is sent only by the call that
+actually closes the row, and a delivery failure is logged at error and never undoes the merge.
 
 ## What was fixed, and why each is safe
 

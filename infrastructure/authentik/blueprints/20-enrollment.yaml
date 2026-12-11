@@ -52,7 +52,9 @@ entries:
       name: "miconnect-enrollment-prompt-promo"
     attrs:
       field_key: "attributes.promo"
-      label: "Année d'entrée à l'école (ou année précédant l'entrée à l'école pour les 2A AST)"
+      label: "Année d'entrée à l'école"
+      # The 2A AST case lives in the help line, not in the label: most people never need it.
+      sub_text: "2A AST : l'année qui précède ton entrée."
       type: "number"
       placeholder: "ex. 2018"
   # THE FIRST PAGE (WP2, D11): campus, then boxes. A box is a checkbox that may stay unchecked, and
@@ -114,7 +116,7 @@ entries:
         data = context.get('prompt_data', {})
         if data.get("is_student") or data.get("post_emse") or data.get("post_me") or data.get("post_alumni"):
             return True
-        ak_message("MiConnect est réservé aux élèves, anciens élèves et personnels de l'École, de la Maison des Élèves et de l'association des Alumni : coche au moins une case.")
+        ak_message("Coche au moins une case : élève, École, Maison des Élèves ou Alumni.")
         return False
   - model: authentik_policies_expression.expressionpolicy
     identifiers:
@@ -285,18 +287,30 @@ entries:
       name: "miconnect-enrollment-prompt-alumni-route"
     attrs:
       field_key: "alumni_route"
-      label: "Tu te connectes pour la première fois avec ton compte Alumni :"
+      label: "Première connexion Alumni : tu as encore un compte de l'École qui marche ?"
       type: "radio-button-group"
-      placeholder: "return [{\"label\": \"J'ai un compte de l'École qui fonctionne : je me connecte d'abord avec le CAS, pour y lier mon compte Alumni\", \"value\": \"cas\"}, {\"label\": \"Je n'ai plus de compte de l'École : je crée mon compte MiConnect\", \"value\": \"create\"}]"
+      # THE COMMON ALUMNUS FIRST (owner, 2026-12-11): most people arriving here have lost the School
+      # login, so "no account any more" heads the list; the CAS answer says it needs a working login.
+      placeholder: "return [{\"label\": \"Non, je n'ai plus de compte de l'École : je crée mon compte MiConnect\", \"value\": \"create\"}, {\"label\": \"Oui, mon identifiant et mon mot de passe de l'École marchent encore : je m'en sers pour garder un seul compte\", \"value\": \"cas\"}]"
       placeholder_expression: true
       order: 1
       required: true
+  - model: authentik_stages_prompt.prompt
+    identifiers:
+      name: "miconnect-enrollment-prompt-alumni-route-help"
+    attrs:
+      field_key: "alumni_route_help"
+      label: "Aide"
+      type: "static"
+      order: 2
+      initial_value: "<p>Tu avais déjà un compte quand tu étais élève, mais plus d'accès à l'École ? Crée ton compte, puis écris à <a href=\"mailto:bureau@rootz-emse.fr\">bureau@rootz-emse.fr</a> avec ton nom et ta promo : un administrateur rattachera l'ancien compte au nouveau.</p>"
   - model: authentik_stages_prompt.promptstage
     identifiers:
       name: "miconnect-enrollment-alumni-route"
     attrs:
       fields:
         - !Find [authentik_stages_prompt.prompt, [name, "miconnect-enrollment-prompt-alumni-route"]]
+        - !Find [authentik_stages_prompt.prompt, [name, "miconnect-enrollment-prompt-alumni-route-help"]]
   # The CAS sign-in, then the link (the policy above sets the target with the application in it):
   # signed in, the person is linked, not enrolled a second time.
   - model: authentik_stages_redirect.redirectstage

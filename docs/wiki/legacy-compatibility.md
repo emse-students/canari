@@ -1045,6 +1045,8 @@ earlier reaches the floor clients as a wrong sentence and a dead link, which no 
    the `PushContentKey` union) disagree.
 **Removal condition:** none; this is a floor requirement, not a shim.
 
+**`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row only (no push key), floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
+
 **`form_stale_open` (owner, 2026-11-21)**: the question put to a form left open, a bell row only (no push key,
 no native table), floor `1.8.0` (`FORM_STALE_OPEN_MIN_CLIENT_VERSION`): a build below it is never served the
 row, so it draws nothing unknown ([forms](frontend/modules/forms.md#the-question-put-to-a-form-left-open-owner-2026-11-21-migration-180)).

@@ -16,6 +16,9 @@ import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 export const PROFILE_CORRECTION_OUTCOMES = ['applied', 'refused'] as const;
 type ProfileCorrectionOutcome = (typeof PROFILE_CORRECTION_OUTCOMES)[number];
 
+/** The notification type an alumnus gets when an admin's merge of their old account completes. */
+export const ALUMNI_MERGE_DONE_TYPE = 'alumni_merge_done';
+
 /** The longest refusal note a notification row carries. */
 const NOTE_MAX = 500;
 
@@ -102,6 +105,38 @@ export class InternalProfileNotificationsController {
     });
     this.logger.log(
       `[PROFILE_NOTIFY] ${body.outcome} for ${body.recipientId.slice(0, 8)} request=${body.requestId.slice(0, 8)}`
+    );
+    return { ok: true };
+  }
+
+  /**
+   * An admin's "Rattacher" (D48) completed: MiConnect merged the duplicate into the person's Alumni
+   * account, and core-service (`AlumniMergeService.complete`) tells the merge TARGET, whose
+   * account now holds the old data. In-app row only (`skipPush`), like the correction answers: the
+   * native push tables have no sentence for the type yet. The row's `postId` is the merge id.
+   */
+  @Post('alumni-merge-done')
+  @HttpCode(200)
+  async alumniMergeDone(
+    @Headers('x-internal-secret') secret: string | undefined,
+    @Body() body: { recipientId?: string; mergeId?: string }
+  ): Promise<{ ok: true }> {
+    assertInternalSecret(secret);
+    if (!body?.recipientId || !body.mergeId) {
+      this.logger.warn('[ALUMNI_MERGE_NOTIFY] refused: malformed body');
+      throw new BadRequestException('recipientId and mergeId are required');
+    }
+    await this.notifications.createNotification({
+      recipientId: body.recipientId,
+      type: ALUMNI_MERGE_DONE_TYPE,
+      postId: body.mergeId,
+      actorId: SYSTEM_ACTOR_ID,
+      actorName: SYSTEM_ACTOR_NAME,
+      text: '',
+      skipPush: true,
+    });
+    this.logger.log(
+      `[ALUMNI_MERGE_NOTIFY] done notice for ${body.recipientId.slice(0, 8)} merge=${body.mergeId.slice(0, 8)}`
     );
     return { ok: true };
   }

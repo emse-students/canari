@@ -91,4 +91,33 @@ describe('InternalProfileNotificationsController', () => {
       expect(announceProfileCorrection).not.toHaveBeenCalled();
     });
   });
+
+  describe('alumniMergeDone', () => {
+    it('writes an in-app row for the merge target, as the platform, with NO push', async () => {
+      await controller.alumniMergeDone('shared-secret', { recipientId: 'u-9', mergeId: 'm-1' });
+      expect(createNotification).toHaveBeenCalledWith({
+        recipientId: 'u-9',
+        type: 'alumni_merge_done',
+        postId: 'm-1',
+        actorId: 'system',
+        actorName: 'Canari',
+        text: '',
+        skipPush: true,
+      });
+    });
+
+    it('refuses a caller without the internal secret', async () => {
+      await expect(
+        controller.alumniMergeDone('wrong', { recipientId: 'u-9', mergeId: 'm-1' })
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(createNotification).not.toHaveBeenCalled();
+    });
+
+    it('refuses a body without a recipient or a merge id', async () => {
+      await expect(
+        controller.alumniMergeDone('shared-secret', { recipientId: 'u-9' })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(createNotification).not.toHaveBeenCalled();
+    });
+  });
 });

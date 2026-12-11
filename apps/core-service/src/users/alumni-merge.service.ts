@@ -54,6 +54,9 @@ export const MERGE_MARK = {
 /** How long one internal count may take before the holdings count as unknown. */
 const HOLDINGS_TIMEOUT_MS = 5_000;
 
+/** How long the merge-done notice may take before it is given up (best effort, logged). */
+const NOTIFY_TIMEOUT_MS = 5_000;
+
 /**
  * How long a merge may stay REQUESTED (its trace written, the mark or the erasure not yet recorded)
  * before the list calls it interrupted. "Rattacher" does both in one request, seconds apart; a row
@@ -1169,8 +1172,11 @@ export class AlumniMergeService {
     merged: boolean,
     pushed: PushedSubjects = {}
   ): Promise<void> {
+    // The merge target's Canari account, read BEFORE the erasure: it is who gets the done notice.
+    let targetCanariId: string | undefined;
     if (merged) {
       const ids = await this.canariIdsOf([row.duplicateUuid, row.targetUuid]);
+      targetCanariId = ids.get(row.targetUuid);
       const duplicateUserId = ids.get(row.duplicateUuid);
       if (duplicateUserId) {
         // The owed Le Cercle top-ups follow the target (D52): its subject rides on the erasure, and
@@ -1241,6 +1247,7 @@ export class AlumniMergeService {
     }
     // The closed row leaves the admins' count (every OPEN merge counts, 2026-12-09): they recount.
     await this.queue?.changed();
+    if (merged) await this.notifyMergeDone(row.id, targetCanariId, tag);
     if (merged && by === 'reconciler') {
       const since = row.markedAt ?? row.requestedAt;
       const ageMinutes = Math.round((Date.now() - new Date(since).getTime()) / 60_000);
@@ -1263,6 +1270,41 @@ export class AlumniMergeService {
       );
     }
     if (jobs) void this.siteJobs.drain();
+  }
+
+  /**
+   * Tells the merge TARGET that the admin's "Rattacher" (D48) is done: one bell row from
+   * social-service (`alumni_merge_done`, in-app only, 2026-12-11 decision), so an alumnus who asked
+   * an admin for it learns their old account is now part of this one. Called once per CLOSE (the
+   * caller returns before it when another path closed the row first), so the notice is never sent
+   * twice. A target without a Canari account has nobody to tell (logged). BEST EFFORT, NEVER THROWS:
+   * the merge is already closed and the notice is a courtesy, a failure is logged at error.
+   */
+  private async notifyMergeDone(
+    mergeId: string,
+    targetCanariId: string | undefined,
+    tag: string
+  ): Promise<void> {
+    if (!targetCanariId) {
+      this.logger.log(
+        `[ALUMNI_MERGE] ${tag} merge=${mergeId}: the target has no Canari account, nobody to tell`
+      );
+      return;
+    }
+    this.logger.log(`[ALUMNI_MERGE] ${tag} merge=${mergeId}: telling the target the merge is done`);
+    try {
+      await axios.post(
+        socialUrl('internal/notifications/alumni-merge-done'),
+        { recipientId: targetCanariId, mergeId },
+        { headers: { 'X-Internal-Secret': this.internalSecret }, timeout: NOTIFY_TIMEOUT_MS }
+      );
+    } catch (err) {
+      this.logger.error(
+        `[ALUMNI_MERGE] ${tag} merge=${mergeId}: the merge-done notice was not delivered: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
   }
 
   /**
