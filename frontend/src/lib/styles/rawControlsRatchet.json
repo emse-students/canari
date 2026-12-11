@@ -340,7 +340,7 @@
     "input": 0
   },
   "src/lib/components/chat/ConversationMediaPanel.svelte": {
-    "button": 3,
+    "button": 1,
     "select": 0,
     "input": 0
   },

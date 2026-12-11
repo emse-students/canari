@@ -47,7 +47,7 @@ const message = (id: string, second: number, content: string) => ({
 
 const HIGHLIGHT = 'chat-message-jump-highlight';
 
-function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
+function setup(opts: { older?: boolean; switchAway?: boolean; neverLoads?: boolean } = {}) {
   const convs = useConversations();
   const base = {
     id: 'alice',
@@ -70,6 +70,7 @@ function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
       return true;
     }
     // One page of older history lands in the conversation, and the store has no more.
+    if (opts.neverLoads) return false;
     convs.conversations.set('alice', {
       ...base,
       messages: [
@@ -94,7 +95,7 @@ function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
       onMessageChange: () => {},
       onSend: () => {},
       onInviteMembers: () => {},
-      ...(opts.older || opts.switchAway ? { onLoadOlderMessages } : {}),
+      ...(opts.older || opts.switchAway || opts.neverLoads ? { onLoadOlderMessages } : {}),
     } as never,
   });
   flushSync();
@@ -106,10 +107,24 @@ function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
     void unmount(app);
     target.remove();
   };
-  return { highlighted, dispose, onLoadOlderMessages };
+  return {
+    highlighted,
+    dispose,
+    onLoadOlderMessages,
+    app: app as unknown as { jumpToMessage: (id: string) => Promise<boolean> },
+  };
 }
 
-afterEach(() => clearMessageJump());
+const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('$lib/stores/toast.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/toast.svelte')>()),
+  showToast: toasts.showToast,
+}));
+
+afterEach(() => {
+  clearMessageJump();
+  toasts.showToast.mockClear();
+});
 
 describe('a message hit opens the conversation at the message', () => {
   it('lands on the asked message of a held window and outlines its bubble', async () => {
@@ -156,6 +171,33 @@ describe('a message hit opens the conversation at the message', () => {
       for (let i = 0; i < 5; i++) await flushMacrotask();
       expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(1);
       expect(s.highlighted()).toBe('');
+    } finally {
+      s.dispose();
+    }
+  });
+});
+
+describe('jumpToMessage, the attachments tab entry', () => {
+  it('pages older history in for an old message, then outlines it', async () => {
+    const s = setup({ older: true });
+    try {
+      expect(await s.app.jumpToMessage('m0')).toBe(true);
+      expect(s.onLoadOlderMessages).toHaveBeenCalled();
+      expect(s.highlighted()).toBe('msg-m0');
+      expect(toasts.showToast).not.toHaveBeenCalled();
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('tells the reader when the message is gone from the history', async () => {
+    const s = setup({ neverLoads: true });
+    try {
+      expect(await s.app.jumpToMessage('deleted-one')).toBe(false);
+      expect(s.onLoadOlderMessages).toHaveBeenCalled();
+      expect(toasts.showToast).toHaveBeenCalledWith(
+        expect.stringContaining("plus dans l'historique")
+      );
     } finally {
       s.dispose();
     }

@@ -387,6 +387,24 @@
   const messageText = $derived(messaging.draftFor(convs.selectedContact));
 
   /** Message pending forwarding (opens ForwardMessageModal when non-null). */
+  /** The thread, for the one thing the side panels ask of it: "take me to that message". */
+  let chatArea = $state<ReturnType<typeof ChatArea> | undefined>();
+
+  /**
+   * AN ATTACHMENT ITEM WAS TAPPED: leave the panel and land on the message that carried it. The
+   * panel closes FIRST, so on a phone (where it covers the thread) the reader sees the jump, and the
+   * thread's own `jumpToMessage` pages older history in when the message is far back.
+   */
+  function openMessageFromPanel(messageId: string) {
+    console.log(`[MEDIA_PANEL] closing the panel to show message ${messageId.slice(0, 8)}...`);
+    convs.closeSidePanel();
+    if (!chatArea) {
+      console.warn('[MEDIA_PANEL] no thread mounted to jump in: the tap has no effect');
+      return;
+    }
+    void chatArea.jumpToMessage(messageId);
+  }
+
   let forwardingMessage = $state<ChatMessage | null>(null);
 
   /**
@@ -1866,6 +1884,7 @@
           </div>
         {/snippet}
         <ChatArea
+          bind:this={chatArea}
           currentUserId={session.userId}
           conversation={activeConversation}
           localPreview={isLocalPreview}
@@ -2031,6 +2050,7 @@
             conversationId={selectedConversationId}
             {loadSharedContent}
             {nicknameScope}
+            onOpenMessage={openMessageFromPanel}
           />
         {:else if sidePanelKind === 'conversation'}
           <ChatGroupPanel

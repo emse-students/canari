@@ -110,6 +110,7 @@
   import { getPollMeta } from '$lib/stores/pollStore.svelte';
   import { pollDeadlineClock } from '$lib/posts/pollDeadline.svelte';
   import { Log } from '$lib/utils/Log';
+  import { showToast } from '$lib/stores/toast.svelte';
   import { afterNavigate, beforeNavigate } from '$app/navigation';
   import {
     dropAnchorsExcept,
@@ -1553,13 +1554,14 @@
     isNearBottom = true;
   }
 
-  async function navigateToMessage(messageId: string) {
+  /** Scrolls to a HELD message and outlines it; false when the message is not in the list. */
+  async function navigateToMessage(messageId: string): Promise<boolean> {
     const targetIndex = messageGroups.findIndex(
       (group) => isMessageGroupRow(group) && group.message.id === messageId
     );
     if (targetIndex === -1) {
       onNavigateToMessage?.(messageId);
-      return;
+      return false;
     }
 
     if (targetIndex < renderWindow.start || targetIndex >= renderWindow.end) {
@@ -1583,7 +1585,9 @@
       setTimeout(() => {
         outlined.classList.remove('chat-message-jump-highlight');
       }, 1800);
+      return true;
     }
+    return false;
   }
 
   /** The text the user reads for a stored content: what a search matches against. */
@@ -1662,7 +1666,7 @@
    * Scrolls to a message, first paging older history into memory if it isn't loaded yet
    * (bounded). Lets a full-history search result that lives far up the timeline be reached.
    */
-  async function navigateToMessageEnsureLoaded(messageId: string) {
+  async function navigateToMessageEnsureLoaded(messageId: string): Promise<boolean> {
     // The loop awaits network pages: the reader may open another conversation meanwhile, and the
     // pages (and the scroll) must not keep running against the one that replaced it.
     const startedIn = conversation?.id;
@@ -1680,12 +1684,35 @@
           'chat.jumpToMessage',
           `stopped paging: the open conversation changed (${attempts} page(s))`
         );
-        return;
+        return false;
       }
       if (!hasMore) break;
     }
-    if (conversation?.id !== startedIn) return;
-    await navigateToMessage(messageId);
+    if (conversation?.id !== startedIn) return false;
+    return navigateToMessage(messageId);
+  }
+
+  /**
+   * THE ONE ENTRY FOR "TAKE ME TO THAT MESSAGE" FROM OUTSIDE THE THREAD (the attachments tab): the
+   * same paging-then-scroll-then-outline path a search hit takes, never a second one. A message that
+   * is held nowhere even after the whole history was paged in (deleted, or never stored) is told to
+   * the reader instead of leaving the tap with no effect. Resolves true when the row was reached.
+   */
+  export async function jumpToMessage(messageId: string): Promise<boolean> {
+    Log.d('chat.jumpToMessage', `asked from outside the thread: ${messageId.slice(0, 8)}`);
+    const startedIn = conversation?.id;
+    const reached = await navigateToMessageEnsureLoaded(messageId);
+    // A reader who left meanwhile is owed no toast about a thread they are no longer in.
+    if (reached || conversation?.id !== startedIn) return reached;
+    const held = chatView?.conversation.messages.some((msg) => msg.id === messageId) ?? false;
+    if (!held) {
+      Log.w(
+        'chat.jumpToMessage',
+        `${messageId.slice(0, 8)} is not in the history even fully paged: it was deleted or never stored here`
+      );
+      showToast(m.chat_attachment_message_gone());
+    }
+    return false;
   }
 
   /**
