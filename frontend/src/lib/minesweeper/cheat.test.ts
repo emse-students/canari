@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DOUBLE_TAP_LIMIT,
   GAME_PACE_LIMIT,
   GAME_PACE_MIN_MOVES,
   HONEST_ODDS_FLOOR,
@@ -9,7 +10,12 @@ import {
   cheatVerdict,
   chordEffect,
   createCheatWatch,
+  doubleTapShare,
   gamePace,
+  gapStatsFault,
+  gapStatsOf,
+  TRAVEL_SLOPE_FLOOR_MS,
+  travelSlope,
   gamePaceFault,
   leapFault,
   paceFault,
@@ -95,6 +101,83 @@ describe('the whole-game pace test (owner, 2026-12-10)', () => {
     for (const t of spread(401, 100_000)) watchMove(watch, t, 0, 0);
     expect(cheatVerdict(watch, true)).toBe('game_pace');
     expect(cheatVerdict(watch)).not.toBe('game_pace');
+  });
+});
+
+describe('double taps and the slope of time on distance (owner, 2026-12-11)', () => {
+  /** 101 moves along a row, one cell apart, 300 ms apart, the gaps listed in `fast` made in `fastMs`. */
+  const row = (fast: number[], fastMs: number) => {
+    let t = 0;
+    return Array.from({ length: 101 }, (_, i) => {
+      t += i === 0 ? 0 : fast.includes(i) ? fastMs : 300;
+      return { x: i % 2, y: Math.floor(i / 2) % 40, t };
+    });
+  };
+
+  it('refuses more than 2% of the gaps under 50 ms between different cells, and lets 2% through', () => {
+    expect(DOUBLE_TAP_LIMIT).toBe(0.02);
+    const two = gapStatsOf(row([10, 20], 49));
+    expect(doubleTapShare(two)).toBeCloseTo(0.02, 9);
+    expect(gapStatsFault(two)).not.toBe('double_taps');
+    expect(gapStatsFault(gapStatsOf(row([10, 20, 30], 49)))).toBe('double_taps');
+  });
+
+  it('counts neither a gap of 50 ms nor a tap on the same cell', () => {
+    expect(gapStatsOf(row([10, 20, 30], 50)).doubleTaps).toBe(0);
+    const twice = gapStatsOf([
+      { x: 3, y: 3, t: 0 },
+      { x: 3, y: 3, t: 10 },
+    ]);
+    expect(twice.doubleTaps).toBe(0);
+  });
+
+  /** 101 moves alternating 1 and 2 cells apart, the gaps `base` and `base + slope`. */
+  const sloped = (base: number, slope: number) => {
+    let t = 0;
+    let x = 0;
+    return Array.from({ length: 101 }, (_, i) => {
+      const d = i % 2 ? 1 : 2;
+      if (i > 0) {
+        x += d;
+        t += d === 1 ? base : base + slope;
+      }
+      return { x, y: 0, t };
+    });
+  };
+
+  it('reads the least-squares slope and intercept, and refuses under 100 ms a cell', () => {
+    expect(TRAVEL_SLOPE_FLOOR_MS).toBe(100);
+    const line = travelSlope(gapStatsOf(sloped(300, 100)))!;
+    expect(line.slope).toBeCloseTo(100, 6);
+    expect(line.intercept).toBeCloseTo(200, 6);
+    expect(gapStatsFault(gapStatsOf(sloped(300, 100)))).toBeNull();
+    expect(gapStatsFault(gapStatsOf(sloped(300, 99)))).toBe('travel_slope');
+  });
+
+  it('says nothing of a game under 100 moves, nor of one whose moves are all as far apart', () => {
+    expect(travelSlope(gapStatsOf(sloped(300, 10).slice(0, 99)))).toBeNull();
+    expect(doubleTapShare(gapStatsOf(row([1, 2, 3], 10).slice(0, 99)))).toBeNull();
+    const straight = Array.from({ length: 101 }, (_, i) => ({ x: i, y: 0, t: i * 300 }));
+    expect(travelSlope(gapStatsOf(straight))).toBeNull();
+  });
+
+  it('turns the live verdict on the winning move only', () => {
+    // Gaps of 200-600 ms drawn by an LCG (never a regular or periodic rhythm), 10 ms more a cell of distance.
+    const watch = createCheatWatch();
+    let state = 99;
+    let t = 0;
+    let x = 0;
+    for (let i = 0; i <= 100; i++) {
+      state = (state * 1664525 + 1013904223) % 4294967296;
+      const d = i % 2 ? 1 : 2;
+      if (i > 0) {
+        x += d;
+        t += 200 + Math.floor((state / 4294967296) * 400) + 10 * d;
+      }
+      watchMove(watch, t, x, 0);
+    }
+    expect(cheatVerdict(watch, true)).toBe('travel_slope');
+    expect(cheatVerdict(watch)).toBeNull();
   });
 });
 

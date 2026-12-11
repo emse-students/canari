@@ -86,4 +86,15 @@ export class MinesweeperScore {
 
   @Column({ type: 'double precision', nullable: true })
   flagTapShare!: number | null;
+
+  /**
+   * What the game was played with (migration 210): the pointer of its trusted presses (`mouse`, `touch`, `pen`,
+   * `mixed`) and the kind of device (`android-app`, `ios-app`, `desktop-app`, `web-mobile`, `web-desktop`). NULL for
+   * a build that did not say. Context for a global admin, never a refusal or a mark.
+   */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  pointerType!: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  deviceClass!: string | null;
 }

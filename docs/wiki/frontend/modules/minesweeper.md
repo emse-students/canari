@@ -816,6 +816,24 @@ game. The client judges it only on the move that WINS (`cheatVerdict(watch, wins
 copy of the board): a stretch of fast play is no whole game, and one honest game of the 448 ran above 3.5 a second for a
 while after its 100th move and ended under it. Checked after the leaps, so a log that is both says `leaps`.
 
+**Double taps and the slope of time on distance** (`gapStatsFault`, owner, 2026-12-11). Two more refusals of a win of
+100 moves or more, judged like the whole-game pace on the winning move only (`GapStats`, accumulated one gap at a time
+in the watch and read whole on the server):
+
+- **`impossible_double_taps`**: more than **2%** of the gaps are under **50 ms between two DIFFERENT cells**
+  (`DOUBLE_TAP_GAP_MS`, `DOUBLE_TAP_LIMIT`; a second tap on the same cell is not counted). Over 448 ranked wins of 15
+  players the share was 0.57% at most (95th percentile 0.19%, median 0); the cheated wins that prompted the rule held
+  3.1% to 10.7%, pairs 14-50 ms apart, almost all on adjacent cells.
+- **`impossible_travel_slope`**: the least-squares slope of the gap (ms) on the Euclidean distance (cells) between
+  consecutive moves, over every move, is under **100 ms a cell** (`TRAVEL_SLOPE_FLOOR_MS`; null when every move is as
+  far from the last, nothing to read). Humans: 112.4 at the least, 167.5 at the 5th percentile, 316.6 at the median;
+  the cheated wins 65 to 111. **THE MARGIN IS THIN** - 112 against 100, on 15 players: a slow, even honest player can
+  one day fall under it. The refusal line therefore carries `slope=`, `intercept=`, `moves=` and the double-tap count
+  (`double_taps=n/gaps share=`), so a wrong refusal is readable from the log alone.
+
+Both are checked after the rhythm, before the replay. The honest test fixtures (`honestWin`, `readingOrderCheat`, the
+modal's ranked win) now pay 200 ms a cell travelled (`HAND_MS_PER_CELL`), as a hand does.
+
 **Leaps** (owner, 2026-12-02: *"flag des sauts tres rapides entre des regions eloignees"*). A hand does not cross the
 board in a blink: two moves less than 100 ms apart that land 15 cells or more apart are a leap, and 10 leaps in a
 game are no hand (`leapFault` on the log, the same count kept move by move on the client). A bot hopping between
@@ -879,7 +897,7 @@ changes no ranking, and a player practising with the lamp opens deducible cells 
 is deliberately plain ("reveal settled"): the console is where a cheater reads. **It is a deterrent, not a lock**:
 the client's code is the cheater's to read.
 
-**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_sustained_pace`, `impossible_leaps`, `impossible_game_pace`, `impossible_regular`, `impossible_periodic`, before the replay, the cheap tests; the line carries `moves=`, `claimed=` and the whole-game `pace=`) and a
+**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_sustained_pace`, `impossible_leaps`, `impossible_game_pace`, `impossible_regular`, `impossible_periodic`, `impossible_double_taps`, `impossible_travel_slope`, before the replay, the cheap tests; the line carries `moves=`, `claimed=`, the whole-game `pace=`, `double_taps=`, `share=`, `slope=` and `intercept=`) and a
 won replay whose guesses are past the floor (`verifySolve` takes an `observe` callback, told of each move on the
 board as the player saw it, before it is applied; it cannot change the replay). Both store the challenge as
 `rejected`, say `implausible` to the client and log the evidence (`reject impossible_pace`, `reject cheat_odds`,
@@ -1031,6 +1049,21 @@ Pinned: `minesweeper.review.spec.ts` (each mark at its boundary, null never accu
 `minesweeper.timings.spec.ts` (the quantile definition, flat and skewed shapes), `minesweeper.composition.spec.ts` (a chord
 that opens or flags is no tap in vain), `minesweeper.replay.spec.ts` (`impossible_game_pace` stored rejected, a far rhythm
 accepted, the four numbers kept with the score).
+
+**What a win was played with** (`playContext.ts`, migration 210, owner, 2026-12-10). With a ranked win the client sends
+the pointer of the game's TRUSTED presses (`pointerType`: `mouse`, `touch` or `pen` when one kind made at least 90% of
+them, `mixed` otherwise, absent when there was no trusted press) and a coarse device class (`deviceClass`: `android-app`,
+`ios-app`, `desktop-app` from the native shell's platform, else `web-mobile` or `web-desktop` by the primary pointer,
+`isCoarsePointerDevice`). Both are validated enums in the DTO, kept in nullable score columns (null = the build did not
+say), carried in the durable pending submit, named on the `score ok` line, and shown to a global admin on the profile
+page. **Context that excuses, never evidence that accuses**: nothing refuses or marks a win by them, because both are the
+client's word and a patched client says what it likes; what they are for is reading a fast rhythm on a phone played with a
+thumb differently from the same rhythm with a mouse. The same page shows the account's **wins over its ranked challenges
+started** (`startedChallenges`, the definition `stats` uses: `played`, `submitted`, `rejected`, the legacy `expired`, and an
+`open` row issued before `STATS_STARTED_CUTOFF`), computed when read and stored nowhere. A challenge started and never
+submitted counts as not won; **a win still waiting on its device to be sent** (offline, `pendingSubmits.ts`) is a `played`
+challenge with no score, so it counts as not won until it lands. No mark is made of it. The register (C28) and the privacy
+policy say both.
 
 **The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
 `declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,

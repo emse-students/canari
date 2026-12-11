@@ -27,6 +27,7 @@ import {
   submitMinesweeperChallenge,
   type MinesweeperSubmitResponse,
 } from './api';
+import type { DeviceClass, DominantPointer } from './playContext';
 import type { TimedMove } from './replay';
 
 /**
@@ -40,6 +41,9 @@ export interface PendingSubmit {
   claimedDurationMs: number;
   /** Something other than the game drew on the board (`domAudit.ts`): evidence for a moderator, sent with the win. */
   domTampered?: boolean;
+  /** What the game was played with (`playContext.ts`): context for a moderator, sent with the win. */
+  pointerType?: DominantPointer;
+  deviceClass?: DeviceClass;
 }
 
 /**
@@ -71,7 +75,11 @@ export type StartedFn = (challengeId: string) => Promise<void>;
 export type SubmitFn = (entry: PendingSubmit) => Promise<MinesweeperSubmitResponse>;
 
 const sendEntry: SubmitFn = (e) =>
-  submitMinesweeperChallenge(e.challengeId, e.moves, e.claimedDurationMs, e.domTampered);
+  submitMinesweeperChallenge(e.challengeId, e.moves, e.claimedDurationMs, {
+    domTampered: e.domTampered,
+    pointerType: e.pointerType,
+    deviceClass: e.deviceClass,
+  });
 
 /** Statuses that are about the REQUEST, not a verdict on the submit: asked again later. */
 const RETRYABLE_4XX = new Set([401, 403, 408, 425, 429]);

@@ -8,6 +8,8 @@
  *   of the fastest hands, so an honest game never meets it.
  * - **WHOLE-GAME PACE**: more than {@link GAME_PACE_LIMIT} moves a second over a game of
  *   {@link GAME_PACE_MIN_MOVES} moves or more.
+ * - **DOUBLE TAPS** and **TRAVEL SLOPE**: two different cells under {@link DOUBLE_TAP_GAP_MS} ms apart too often, or
+ *   a time that pays less than {@link TRAVEL_SLOPE_FLOOR_MS} ms a cell of distance.
  * - **LEAPS**: a hand does not cross the board in a blink. Moves less than {@link LEAP_GAP_MS} apart that land
  *   {@link LEAP_CELLS} cells or more apart are leaps, and {@link LEAP_LIMIT} of them in one game are no hand
  *   (owner, 2026-12-02). A bot hopping between distant regions makes them by the dozen; a person with two
@@ -63,6 +65,26 @@ const SUSTAINED_WINDOW_MS = 30_000;
 export const GAME_PACE_LIMIT = 3.5;
 /** A game shorter than this many moves is not judged on its whole-game pace: too few moves to mean anything. */
 export const GAME_PACE_MIN_MOVES = 100;
+
+/**
+ * DOUBLE TAPS (owner, 2026-12-11): two moves on DIFFERENT cells less than {@link DOUBLE_TAP_GAP_MS} apart are one
+ * gesture no hand repeats often. Over a win of {@link GAME_PACE_MIN_MOVES} moves or more, more than
+ * {@link DOUBLE_TAP_LIMIT} of the gaps being such pairs is refused: 448 ranked wins of 15 players held 0.6% at most
+ * (95th percentile 0.2%, median 0), the cheated wins that prompted it 3.1% to 10.7% (pairs 14-50 ms apart, almost all
+ * on adjacent cells).
+ */
+const DOUBLE_TAP_GAP_MS = 50;
+export const DOUBLE_TAP_LIMIT = 0.02;
+
+/**
+ * TIME THAT FOLLOWS DISTANCE, as a slope (owner, 2026-12-11): the least-squares slope of the gap before a move (ms)
+ * on its Euclidean distance from the previous move (cells), over every move of a win of {@link GAME_PACE_MIN_MOVES}
+ * moves or more. Under {@link TRAVEL_SLOPE_FLOOR_MS} ms a cell it is refused: a hand pays for the distance it
+ * travels. 448 ranked wins of 15 players were at 112 at the least (5th percentile 168, median 318), the cheated wins
+ * 65 to 111. THE MARGIN IS THIN (112 against 100, on 15 players): the refusal line carries the slope, the intercept
+ * and the move count so a wrong refusal can be read.
+ */
+export const TRAVEL_SLOPE_FLOOR_MS = 100;
 
 /** Two moves closer in time than this are one gesture's reach; farther in space than {@link LEAP_CELLS}, a leap. */
 const LEAP_GAP_MS = 100;
@@ -134,6 +156,70 @@ export function gamePace(times: readonly number[]): number | null {
 export function gamePaceFault(times: readonly number[]): boolean {
   const pace = gamePace(times);
   return pace !== null && pace > GAME_PACE_LIMIT;
+}
+
+/** The pairs of moves the double-tap and slope rules read, accumulated one gap at a time (client and server alike). */
+export interface GapStats {
+  /** Gaps seen, and those under {@link DOUBLE_TAP_GAP_MS} between two different cells. */
+  gaps: number;
+  doubleTaps: number;
+  /** Sums of the distance `d` (cells) and the gap `g` (ms) for the least-squares slope. */
+  sd: number;
+  sg: number;
+  sdd: number;
+  sdg: number;
+}
+
+/** No gap seen yet. */
+function createGapStats(): GapStats {
+  return { gaps: 0, doubleTaps: 0, sd: 0, sg: 0, sdd: 0, sdg: 0 };
+}
+
+/** Adds the gap between two consecutive moves. */
+function pushPair(stats: GapStats, last: PlacedMove, next: PlacedMove): void {
+  const g = next.t - last.t;
+  const d = Math.hypot(next.x - last.x, next.y - last.y);
+  stats.gaps++;
+  if (g < DOUBLE_TAP_GAP_MS && d > 0) stats.doubleTaps++;
+  stats.sd += d;
+  stats.sg += g;
+  stats.sdd += d * d;
+  stats.sdg += d * g;
+}
+
+/** The stats of a whole log. */
+export function gapStatsOf(moves: readonly PlacedMove[]): GapStats {
+  const stats = createGapStats();
+  for (let i = 1; i < moves.length; i++) pushPair(stats, moves[i - 1], moves[i]);
+  return stats;
+}
+
+/** The share of the gaps that are double taps; null under {@link GAME_PACE_MIN_MOVES} moves. */
+export function doubleTapShare(stats: GapStats): number | null {
+  if (stats.gaps + 1 < GAME_PACE_MIN_MOVES) return null;
+  return stats.doubleTaps / stats.gaps;
+}
+
+/**
+ * The least-squares line of the gap (ms) on the distance (cells): slope and intercept. Null under
+ * {@link GAME_PACE_MIN_MOVES} moves, or when every move is at the same distance from the last (no slope to read).
+ */
+export function travelSlope(stats: GapStats): { slope: number; intercept: number } | null {
+  const n = stats.gaps;
+  if (n + 1 < GAME_PACE_MIN_MOVES) return null;
+  const varD = stats.sdd - (stats.sd * stats.sd) / n;
+  if (varD <= 1e-9) return null;
+  const slope = (stats.sdg - (stats.sd * stats.sg) / n) / varD;
+  return { slope, intercept: (stats.sg - slope * stats.sd) / n };
+}
+
+/** Whether a game's double taps or its slope are no hand's, and which. */
+export function gapStatsFault(stats: GapStats): 'double_taps' | 'travel_slope' | null {
+  const share = doubleTapShare(stats);
+  if (share !== null && share > DOUBLE_TAP_LIMIT) return 'double_taps';
+  const line = travelSlope(stats);
+  if (line !== null && line.slope < TRAVEL_SLOPE_FLOOR_MS) return 'travel_slope';
+  return null;
 }
 
 /** A move as the log has it: where, and when (ms from the first dig). */
@@ -574,6 +660,8 @@ export interface CheatWatch {
   /** The last move seen, how many moves were seen (for the whole-game pace), and how many leaps (`isLeap`) so far. */
   last: PlacedMove | null;
   moveCount: number;
+  /** The double taps and the slope of time on distance (`GapStats`), judged on the winning move. */
+  pairs: GapStats;
   leaps: number;
   /** The gaps between moves, and the first rhythm of a program they showed. */
   gapSeries: GapSeries;
@@ -593,6 +681,7 @@ export function createCheatWatch(): CheatWatch {
     sustainedBreach: false,
     last: null,
     moveCount: 0,
+    pairs: createGapStats(),
     leaps: 0,
     gapSeries: createGapSeries(),
     rhythm: null,
@@ -607,6 +696,7 @@ export function watchMove(watch: CheatWatch, t: number, x: number, y: number): v
   const move = { x, y, t };
   if (watch.last && isLeap(watch.last, move)) watch.leaps++;
   if (watch.last) watch.rhythm ??= pushGap(watch.gapSeries, t - watch.last.t);
+  if (watch.last) pushPair(watch.pairs, watch.last, move);
   watch.last = move;
   watch.moveCount++;
   watch.recent.push(t);
@@ -656,19 +746,32 @@ export function watchReveal(watch: CheatWatch, board: WatchedBoard, index: numbe
 }
 
 /**
- * Why the game is judged a cheat, or null when it is not. The whole-game pace is judged only on the move that
+ * Why the game is judged a cheat, or null when it is not. The whole-game pace, the double taps and the slope of time
+ * on distance are judged only on the move that
  * `wins` the game: a pace held for a while is not a whole game's (measured: one honest game of the 448 ran above
  * {@link GAME_PACE_LIMIT} for a stretch after its 100th move, and ended under it).
  */
 export function cheatVerdict(
   watch: CheatWatch,
   wins = false
-): 'pace' | 'sustained' | 'leaps' | 'game_pace' | 'regular' | 'periodic' | 'odds' | null {
+):
+  | 'pace'
+  | 'sustained'
+  | 'leaps'
+  | 'game_pace'
+  | 'double_taps'
+  | 'travel_slope'
+  | 'regular'
+  | 'periodic'
+  | 'odds'
+  | null {
   if (watch.paceBreach) return 'pace';
   if (watch.sustainedBreach) return 'sustained';
   if (watch.leaps >= LEAP_LIMIT) return 'leaps';
   const pace = paceOf(watch.moveCount, watch.last?.t ?? 0);
   if (wins && pace !== null && pace > GAME_PACE_LIMIT) return 'game_pace';
   if (watch.rhythm) return watch.rhythm;
+  const pairs = wins ? gapStatsFault(watch.pairs) : null;
+  if (pairs) return pairs;
   return watch.logOdds < LOG_ODDS_FLOOR ? 'odds' : null;
 }
