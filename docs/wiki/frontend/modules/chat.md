@@ -8938,7 +8938,7 @@ choose, and the label is composed from what each device already holds.
 
 **The first tree read is queued, never run inside the draw** (2026-12-11). `ensureGroupTreeMembers` is called from the `$derived` readers that draw a label, and `refreshGroupTreeMembers` clears the reactive map entry of a group the device does not hold BEFORE its first await. Svelte refuses any `SvelteMap.delete` in a derivation, even of an absent key, and in an async function that refusal is an unhandled rejection: 19 `state_unsafe_mutation` on a brand-new device, which holds no group yet (stack read from the dev build, `delete` called from `refreshGroupTreeMembers` called from the face and label derivations). The group is marked as asked in the plain map at once and the read starts a microtask later; `groupTreeMembers.derived.svelte.test.ts` pins it.
 
-Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `groupTreeMembers.test.ts`,
+Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `groupTreeMembers.test.ts`, `groupTreeMembers.derived.svelte.test.ts`,
 `conversations.unnamedGroup.test.ts`, `groupCreation.unnamed.test.ts`, `nativeNotification.test.ts`,
 `Sidebar.creationRefusal.svelte.test.ts`, `nameMirror.test.ts` (the first names), and in Rust
 `mobile::unnamed_group_label` (the contract, the copies, the reasons),
