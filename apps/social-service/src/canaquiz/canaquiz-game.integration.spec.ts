@@ -393,6 +393,34 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     await expect(games.join('alice', game.code)).resolves.toBeDefined();
   });
 
+  it('forgets members who guessed wrong and never came back, so the brake map stays bounded', async () => {
+    await newGame();
+    for (const who of ['g1', 'g2', 'g3']) {
+      await expect(games.join(who, '000000')).rejects.toMatchObject({ status: 404 });
+    }
+    expect(games.failedJoinMembers()).toBe(3);
+    clock.advance(61_000);
+    // None of the three returns: the next failure of someone else sweeps them all.
+    await expect(games.join('g4', '000000')).rejects.toMatchObject({ status: 404 });
+    expect(games.failedJoinMembers()).toBe(1);
+  });
+
+  it('bumps the game updatedAt when a lazy timeout closes the question', async () => {
+    const { game } = await newGame();
+    await games.start(game.gameId, 'host');
+    const read = async (): Promise<number> =>
+      new Date(
+        (await ds.query('SELECT "updatedAt" FROM quiz_games WHERE id = $1', [game.gameId]))[0]
+          .updatedAt
+      ).getTime();
+    const before = await read();
+    clock.advance(21_000);
+    await games.settle(game.gameId);
+    expect((await games.stateFor(game.gameId, 'host')).status).toBe('reveal');
+    expect(await read()).toBe(clock.t);
+    expect(await read()).toBeGreaterThan(before);
+  });
+
   it('ends a game early, counting the open scored question first', async () => {
     const { game } = await newGame();
     await games.start(game.gameId, 'host');

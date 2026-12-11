@@ -291,10 +291,27 @@ export class CanaquizGameService {
     }
   }
 
+  /**
+   * Records one failed guess and sweeps EVERY member's stale entries on the way, so the map holds
+   * only members who failed inside the window: its size is bounded by the failures of one window,
+   * never by the members who once guessed and never came back.
+   */
   private recordFailedJoin(userId: string): void {
+    const now = this.clock.now();
+    const cutoff = now - CANAQUIZ_JOIN_FAILURES_WINDOW_MS;
+    for (const [id, times] of this.failedJoins) {
+      const recent = times.filter((at) => at > cutoff);
+      if (recent.length === 0) this.failedJoins.delete(id);
+      else this.failedJoins.set(id, recent);
+    }
     const list = this.failedJoins.get(userId) ?? [];
-    list.push(this.clock.now());
+    list.push(now);
     this.failedJoins.set(userId, list);
+  }
+
+  /** Members the join brake currently tracks (a spec reads it to prove the map stays bounded). */
+  failedJoinMembers(): number {
+    return this.failedJoins.size;
   }
 
   /** Host: lobby to the first question. */
