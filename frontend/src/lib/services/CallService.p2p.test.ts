@@ -6527,6 +6527,46 @@ describe('a group call, client side (WP-GC2)', () => {
       expect(posted('holdSend')).toHaveLength(0);
     });
 
+    it('a lagging cache costs ONE export per wake, never one per member, and is said once per reading', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      try {
+        const before = exports.mock.calls.length;
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+        // The probe is this device's own key alone: the keyed call has other members.
+        expect(exports.mock.calls.length - before).toBe(1);
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+        expect(exports.mock.calls.length - before).toBe(2);
+      } finally {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      const said = (await logLines()).filter((l) => l.includes('the epoch cache reads 7'));
+      expect(said).toHaveLength(1);
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+    });
+
+    it('a worker keyed again while sending is withdrawn gets holdSend IMMEDIATELY behind setGroupKeys', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const internals = service as unknown as {
+        sendHeld: boolean;
+        workerKeyReady: Promise<void> | null;
+        ensureWorkerKeyReady: () => Promise<void>;
+      };
+      internals.sendHeld = true;
+      internals.workerKeyReady = null;
+      const from = workerAnswers.commands.length;
+      await internals.ensureWorkerKeyReady();
+      const types = workerAnswers.commands.slice(from).map((c) => c.type);
+      expect(types.slice(0, 2)).toEqual(['setGroupKeys', 'holdSend']);
+    });
+
     it('a refused roll withdraws the send key, and the next wake retries', async () => {
       const service = newService();
       await groupCaller(service);

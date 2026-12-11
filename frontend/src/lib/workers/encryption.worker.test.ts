@@ -1393,6 +1393,35 @@ describe('encryption.worker - the call key rollover on an epoch move', () => {
     expect(readKeyId(sent[0])).toBe(8);
   });
 
+  it('restoring a withdrawn send key under the SAME id touches no receive key: no switch is faked, no peer abandoned', async () => {
+    await keyAtEpoch7();
+    await rollToEpoch8([['rbob', B8]]);
+    const plain = opus();
+    // Bob is still at epoch 7: his previous key is held, unconfirmed.
+    await post({ type: 'holdSend' });
+    posted.length = 0;
+    await rollToEpoch8([['rbob', B8]]);
+    expect(posted).toContainEqual({ type: 'keysRolled', keyId: 8, peers: 1, dropped: [] });
+    expect(posted.some((m) => m.type === 'peerNeverSwitched')).toBe(false);
+    // Sending resumes under the same id.
+    const sent = await through('sender', undefined, [opus()]);
+    expect(sent).toHaveLength(1);
+    expect(readKeyId(sent[0])).toBe(8);
+    // Bob's previous key was not replaced by a copy of the current one: epoch-7 frames still open,
+    // and a LATER real roll still reports him as a peer that never switched, with the right ids.
+    expect(await through('receiver', 'rbob', [await seal(B7, 7, plain)])).toEqual([plain]);
+    posted.length = 0;
+    await post({
+      type: 'rollGroupKeys',
+      keyId: 9,
+      send: A8.slice().buffer.slice(0),
+      receive: peers([['rbob', gen(23)]]),
+    });
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: 'peerNeverSwitched', peer: 'rbob', abandonedKeyId: 7 })
+    );
+  });
+
   it('a second roll before a peer ever switched logs the never-switched peer, apart from stragglers', async () => {
     await keyAtEpoch7();
     await rollToEpoch8([['rbob', B8]]);

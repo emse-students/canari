@@ -408,7 +408,8 @@ async function installKeys(
  * the new key opens (`retirePrevious`), under the key it held before. A sender absent from the new
  * set (a member the commit removed) loses its keys at once. Refused, with the previous set left in
  * place, for a call that was never keyed as a group call, a missing id, or the id already current
- * (the epoch moved by a multiple of 65 536: it could not be told from the key it replaces).
+ * while a send key is held (the epoch moved by a multiple of 65 536: it could not be told from the
+ * key it replaces). The same id with the send key withdrawn is a restore: only the send key returns.
  */
 async function rollKeys(
   send: ArrayBuffer | undefined,
@@ -433,6 +434,22 @@ async function rollKeys(
   }
   const set = await prepareKeySet(send, receive, keyId, extra);
   if (!set) return;
+  if (keyId === sendKeyId) {
+    // A RESTORE, not a rollover: no epoch moved, only the send key was withdrawn (`holdSend`). The
+    // receive keys are the same generation as the ones held, so they stay untouched - copying
+    // `current` into `previous` would fake a switch, and a peer still at the old epoch would be
+    // reported as abandoned although nothing changed.
+    sendKey = set.send.key;
+    sendDigest = set.send.digest;
+    self.postMessage({
+      type: 'keysRolled',
+      keyId,
+      peers: receiveKeys.size,
+      dropped: [],
+      ...extra,
+    });
+    return;
+  }
   const next = new Map<string, PeerKeys>();
   for (const [peer, gen] of set.receive) {
     const held = receiveKeys.get(peer);

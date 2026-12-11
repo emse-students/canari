@@ -606,6 +606,12 @@ export class CallService {
    * sealed until a roll succeeds. Reset by the next roll, and by `cleanup`.
    */
   private sendHeld = false;
+  /**
+   * The `getEpoch` reading the watch last found DISAGREEING with the held keys while one export
+   * proved they were current (a lagging cache, `rollGroupKeys`): said once per distinct reading, not
+   * once per wake. Reset by `cleanup`.
+   */
+  private laggingEpochReading: number | null = null;
   /** Settled by the next rollover (or by the call's end): what a late participant's key waits on. */
   private rollWaits = new Set<{ resolve: () => void; reject: (e: unknown) => void }>();
   /** Settles the receive-key waits of late participants (`ensureReceiveKey`); `cleanup` calls each. */
@@ -2349,6 +2355,7 @@ export class CallService {
     this.keyEpochWatch?.abort();
     this.keyEpochWatch = null;
     this.sendHeld = false;
+    this.laggingEpochReading = null;
     for (const w of this.rollWaits) w.reject(new CallSetupAbandonedError('a key rollover'));
     this.rollWaits.clear();
     for (const abandon of this.receiveKeyWaits) abandon();
@@ -4925,6 +4932,29 @@ export class CallService {
     const self = this.selfUserId;
     if (!base || !worker || !self)
       throw new CallE2eSetupError('a key rollover outside a keyed call');
+    // ONE EXPORT BEFORE THE FULL DERIVATION: the wake came because `getEpoch` (a JS cache on Tauri,
+    // which may lag or read empty) disagrees with the held keys, and it may be the cache that is
+    // wrong. The export names its own epoch, so this device's own send key (one export, not one per
+    // member) proves whether the group moved. Same epoch, sending not withdrawn: nothing to roll,
+    // and no per-member derivation on every wake. Never a memo of the cache's answer: a cache stuck
+    // on a wrong value would then hide a real move from the one thing that proves it.
+    const probe = await deriveSenderKeyAt(
+      (g, label, context, length) => this.mlsService.exportSecretAtEpoch(g, label, context, length),
+      groupId,
+      callId,
+      self
+    );
+    probe.key.fill(0);
+    if (probe.epoch === base.epoch && !this.sendHeld) {
+      const reading = this.mlsService.getEpoch(groupId);
+      if (reading !== this.laggingEpochReading) {
+        this.laggingEpochReading = reading;
+        appendLog(
+          `[Call] WARN the epoch cache reads ${reading} but one export proves the call keys are current at epoch ${probe.epoch} - nothing to roll`
+        );
+      }
+      return;
+    }
     const keys = await deriveGroupCallKeysForRoster(
       async () => (await this.mlsService.getGroupMemberIdentities(groupId)).map(peerUserOf),
       (g, label, context, length) => this.mlsService.exportSecretAtEpoch(g, label, context, length),
