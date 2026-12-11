@@ -1,6 +1,12 @@
 ## Reading owed - a shared iPhone rings only the account signed in on it
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: 2 bench test accounts, a web seat caller
+reading-procedure: Sign in A on the iPhone, network off, sign A out, network on, sign in B; a web seat calls A; PASS = the iPhone does not ring and the dev chat-delivery log holds "[PUSH_REGISTER] ... took over a destination still listed for user=<A>" at B's registration; a call to B rings.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

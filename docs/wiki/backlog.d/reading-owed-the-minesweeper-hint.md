@@ -1,6 +1,13 @@
 ## Reading owed - the Minesweeper pages, levels, bulb and tutorial read well on a phone (2026-11-25)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: bench account in Libre/Classe, a game played to its end (adb taps or WDA)
+reading-procedure: Left on both phones: item 3 (five presses, each lit number really settles a cell and no hidden cell is lit), item 5 (HUD mines left ringed near the end), a Debutant game finished without guessing, the ranked path, item 10 (replay page full screen), item 9 in landscape. PASS per the entry's "What closes it".
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

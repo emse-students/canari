@@ -1,6 +1,12 @@
 ## Reading owed - a cold start no longer re-accuses frames it already read, now that every writer of the MLS state carries its marks (TAB-3b `PASS-DIRTY`, 2026-09-08)
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: W1/W2 seats, the ghost "Canari Test Alpha" DM tiles on Beta/Gamma cleared first
+reading-procedure: Run TAB-3b (archive/tab3b.mjs) 5 times; PASS = no cold start prints "[History] frame never read here and unreadable for good (secret-reuse)" for a frame decrypted before the kill, no [HISTORY_RECONCILE] after a reload; record the ~62 s delay before an offline device gets a message the server holds.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

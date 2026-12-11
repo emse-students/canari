@@ -1,6 +1,12 @@
 ## P1 - Reading owed - A recreated Android activity keeps the session and draws no sign-in failure
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T signed in on dev on the feed
+reading-procedure: `adb logcat -c`, `adb shell settings put system font_scale 1.3` (then 0.85), `adb shell wm density <v>` then `wm density reset`; PASS = after each the app is back signed in with NO sign-in failure screen, at most one "message from a destroyed WebView dropped" and no cr_AwContents destroyed-WebView stack. Restore font_scale 1.0 and density.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

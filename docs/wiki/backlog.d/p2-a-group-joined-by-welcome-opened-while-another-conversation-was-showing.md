@@ -1,6 +1,12 @@
 ## Reading owed - P2 - a group joined by Welcome, opened while another conversation was showing, renders a full transcript
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: W1, W2, W4 seats on dev
+reading-procedure: Park W2 on its DM with W4; W1 adds W2 to a group and sends 2 messages; the rig then opens the group in W2; PASS = [ADD_MSG] Batch ... selected=true and renderedParagraphs 2 within 20 s, no reload, 3 of 3 (replay OFF-2 and TOK-3 this way). FAIL = renderedParagraphs 0.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

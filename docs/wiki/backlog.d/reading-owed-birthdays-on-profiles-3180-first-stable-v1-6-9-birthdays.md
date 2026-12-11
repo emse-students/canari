@@ -1,6 +1,13 @@
 ## Reading owed - Birthdays on profiles (#3180, first stable `v1.6.9`): "gone the next day" and the settings lock, owed on the phones (a reading moved to 1.7.1)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: accounts beta, alpha (Mi), gamma (iPhone)
+reading-procedure: (1) "gone the next day": if beta's staged 18 November row still exists it is a valid "not the day" reading, else stage a date the evening before and read the next Paris day; PASS = no ring on beta's photo in the feed, chat list, a conversation and the profile, and no birthday-today line, on Mi and iPhone. (2) alpha's settings lock: Day and Month greyed with the "from 18 December 2026" sentence, Save disabled, Remove-my-birthday available (readable now). (3) Undo for alpha and beta, gamma unfollows beta.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

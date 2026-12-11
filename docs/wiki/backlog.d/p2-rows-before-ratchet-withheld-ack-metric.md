@@ -1,6 +1,13 @@
 ## Reading owed - rows before ratchet: measure the acks withheld on unstored rows, and the poison rows dropped (review of #3851, 2026-11-19)
 
 target: 1.10.1
+reading-bucket: G
+reading-also: C
+reading-when: now
+reading-fixtures: read-only dev and production chat-delivery logs, Mi 9T and a web seat for dev traffic
+reading-procedure: Dev: after traffic from the Mi 9T and a web seat read [ROW_HEALTH]; PASS = a reporter and a platform on each line, withheld-ack episodes opened then closed with a count, poison rows named with errorName. Production: count [ROW_HEALTH] episodes over a week by platform and error name, aggregates only; PASS = the rate is readable by a query.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,12 @@
 ## Reading owed - The Mi 9T reading of a shade reply to a deleted conversation is owed
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T on a test account, 1 peer web seat
+reading-procedure: Force-stop the app, peer sends, banner shows; airplane mode via adb, type the inline reply; delete the conversation from another seat; restore network; PASS = conversation back as "Deleted conversation" with the reply as a failed bubble, Delete works, logcat names the adoption; a conversation deleted before the build leaves no mark.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,13 @@
 ## P3 - Reading owed - the native chat socket's typed connect failure and the media bubble's redraw on reconnection (batch 10, 2026-11-25)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T + iPhone 12 with dev accounts
+reading-procedure: (1) Mi 9T app open, airplane mode, let the ladder run; PASS = ONE "[WS] Gateway connection failed - the link is down" line per rung and no console.error stack; a refused handshake (bad token) still logs as error. (2) Send a large file, cut Wi-Fi once sent, restore; PASS = the bubble draws the file without a tap and the log has "media not shown (unreachable)" at warn, not "(other)" at error. Item 2 also on the iPhone.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

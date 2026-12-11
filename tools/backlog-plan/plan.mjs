@@ -39,6 +39,7 @@
  * Usage:
  *   bun tools/backlog-plan/plan.mjs            # write docs/wiki/plan.md (gitignored)
  *   bun tools/backlog-plan/plan.mjs --check    # exit 1 if a target is missing or unknown; writes nothing
+ *   bun tools/backlog-plan/plan.mjs --owed 1.10.1   # the stable gate: exit 1 while a reading targets that version
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -58,6 +59,24 @@ export const READING_PREFIX = 'Reading owed - ';
 /** A reading title, with or without its severity: `Reading owed - X` or `P2 - Reading owed - X`. */
 export const READING_TITLE = /^(?:P[123] - )?Reading owed - /;
 
+/**
+ * The buckets a reading may sit in, after the triage of 2026-12-11 (docs/wiki/readings-campaign-1-10-1.md):
+ * C web or dev, D the Mi 9T, E the iPhone 12, F the owner school mailbox, G a read-only production
+ * measurement, H a build mislabelled as a reading. A (stale) and B (the owner own hand) are never
+ * kept: the entry is deleted, so neither is allowed here.
+ */
+export const READING_BUCKETS = 'CDEFGH';
+
+/** When a reading can be taken: on the build already installed, or only on the next alpha. */
+export const READING_WHEN = ['now', 'next-alpha'];
+
+/**
+ * The most readings the backlog may hold. A RATCHET: a new reading raises it in the same pull
+ * request, in plain sight of the reviewer, instead of the count growing in silence (it went from 86
+ * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken.
+ */
+export const READING_CEILING = 114;
+
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [
   { key: 'P1', label: 'P1 - security, or a user-facing path that is broken' },
@@ -67,6 +86,43 @@ const GROUPS = [
 ];
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/**
+ * The triage a reading carries in its own file: `reading-bucket:`, `reading-when:` and
+ * `reading-procedure:` lines under `target:`. It lives IN the entry because a triage kept only in a
+ * checklist or a decision text was redone from scratch by every sweep (2026-12-11).
+ * @param {string[]} lines the file's lines
+ * @returns {{bucket: string, when: string, procedure: string}}
+ */
+export function readTriage(lines) {
+  const get = (key) => lines.find((l) => l.startsWith(`${key}: `))?.slice(key.length + 2).trim() ?? '';
+  return { bucket: get('reading-bucket'), when: get('reading-when'), procedure: get('reading-procedure') };
+}
+
+/**
+ * What is wrong with a reading's triage, one sentence each; empty when it is complete.
+ * @param {{bucket: string, when: string, procedure: string}} t
+ * @returns {string[]}
+ */
+export function triageProblems(t) {
+  const out = [];
+  if (t.bucket.length !== 1 || !READING_BUCKETS.includes(t.bucket)) {
+    out.push(`a reading needs 'reading-bucket: <${READING_BUCKETS.split('').join('|')}>' (A and B are closed, not kept)`);
+  }
+  if (!READING_WHEN.includes(t.when)) out.push(`a reading needs 'reading-when: <${READING_WHEN.join('|')}>'`);
+  if (t.procedure.length < 40) out.push("a reading needs a 'reading-procedure:' line saying what to do and what PASS looks like");
+  return out;
+}
+
+/**
+ * The readings still owed against a version. A stable ships the latest alpha of its version, so a
+ * reading targeting it and still open means the stable would ship unread.
+ * @param {ReturnType<typeof collect>['entries']} entries
+ * @param {string} version
+ */
+export function owedAgainst(entries, version) {
+  return entries.filter((e) => e.reading && e.target === version);
+}
 
 /**
  * Reads every fragment of `backlog.d/` into what the plan needs. Never throws on a bad fragment:
@@ -94,10 +150,12 @@ export function collect(root = ROOT) {
     if (reading && target && target !== TIERS[0]) {
       problems.push(`${file}: a reading targets the earliest version, ${TIERS[0]}, not ${target}`);
     }
+    const triage = reading ? readTriage(lines) : null;
+    if (reading) for (const p of triageProblems(triage)) problems.push(`${file}: ${p}`);
     const sev = /^P([123])\b/.exec(title);
     const date =
       /\d{4}-\d{2}-\d{2}/.exec(title)?.[0] ?? /\d{4}-\d{2}-\d{2}/.exec(lines.slice(1).join('\n'))?.[0] ?? '9999-99-99';
-    entries.push({ file, title, target, severity: sev ? `P${sev[1]}` : '-', date, reading });
+    entries.push({ file, title, target, severity: sev ? `P${sev[1]}` : '-', date, reading, triage });
   }
   for (const t of TIERS) if (!VERSION.test(t)) problems.push(`TIERS holds '${t}', which is not a version number`);
   return { entries, problems };
@@ -176,6 +234,16 @@ export const PAGE = (root = ROOT) => join(root, 'docs', 'wiki', 'plan.md');
 if (import.meta.main) {
   const check = process.argv.includes('--check');
   const { entries, problems } = collect(ROOT);
+  const owedAt = process.argv.indexOf('--owed');
+  if (owedAt > 0) {
+    // The stable gate: a stable of this version is refused while a reading still targets it.
+    const version = process.argv[owedAt + 1] ?? '';
+    const owed = owedAgainst(entries, version);
+    for (const e of owed) console.error(`FAIL ${version} still owes a reading: ${e.file}`);
+    if (owed.length) process.exit(1);
+    console.log(`ok   no reading is owed against ${version}`);
+    process.exit(0);
+  }
   if (check) {
     for (const p of problems) console.error(`FAIL ${p}`);
     if (problems.length) process.exit(1);

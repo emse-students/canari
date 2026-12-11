@@ -1,6 +1,12 @@
 ## Reading owed - the web catch-up decrypt session marks frames seen before its state is installed in the live client
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: two dev web seats A and B and a DM
+reading-procedure: A signed in, then A's tab closed; B posts ~300 messages into the DM; open A's tab and reload right after the first batch of the catch-up walk, then reload again once settled; PASS = all messages present after the second reload, no "frame never read here" line, no [ROWS_OWED] stuck at ERROR.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

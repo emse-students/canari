@@ -1,6 +1,12 @@
 ## P3 - Reading owed - the iOS app's "View the form" opens the form in place
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12 with a dev account that owns a form
+reading-procedure: Tap "View the form" in the manager, then in the editor; PASS = the fill page opens in place in the app and Back returns to the manager.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

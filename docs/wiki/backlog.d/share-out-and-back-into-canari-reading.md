@@ -1,6 +1,13 @@
 ## Reading owed - an attachment shared out of Canari and back into Canari (2026-12-03)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: bench accounts, an attachment, a picture and a PDF
+reading-procedure: Mi 9T: items 2-3 (a picture and a PDF via the plain "Canari" target, a share from Files or Photos still lands as before), item 4 (read the log line "share_out: 0 removed, 0 left", run-as is refused), item 5 with `adb shell am crash`. iPhone item 6: "Partager" on an attachment, cancel; PASS = syslog "shareFile: cancelled, the shared-out copy is deleted".
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

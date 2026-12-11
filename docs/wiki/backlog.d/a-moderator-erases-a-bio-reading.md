@@ -1,6 +1,13 @@
 ## P2 - Reading owed - A moderator erases a bio, on dev
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D
+reading-when: now
+reading-fixtures: W1 admin, W5 BDE moderator, 2 throwaway dev accounts, read-only dev SQL
+reading-procedure: Item 5: erase an account that is actor of one bio erasure and target of another; PASS = its bio_erasures rows are gone and the rows it made as actor read [deleted]. Item 6: open the erased bio on web and on the Mi 9T; PASS = no bio shown.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

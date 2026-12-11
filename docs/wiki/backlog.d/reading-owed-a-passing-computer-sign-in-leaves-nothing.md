@@ -1,6 +1,13 @@
 ## Reading owed - a passing-computer sign-in leaves no device and no local copy
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D
+reading-when: now
+reading-fixtures: 2 dev accounts (one in the Mi's groups), the CDP rig
+reading-procedure: (a) passing sign-in, unlock, send and receive; PASS = GET /api/auth/sessions shows visitor:true and the PIN gate has no stay-signed-in box. (b) sign out; PASS = [VISITOR_END] logged, the Mi 9T's next roster pass removes the leaf, no IndexedDB store for the user. (c) 12 h deadline; PASS = "[VISITOR] ... reached their deadline" + [VISITOR_END]. (d) an open tab gets no refresh past 12 h. (e) after a passing sign-in, MiConnect sign-out; PASS = the CAS session is gone.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

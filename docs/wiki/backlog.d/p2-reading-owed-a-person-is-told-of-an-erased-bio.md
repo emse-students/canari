@@ -1,6 +1,12 @@
 ## P2 - Reading owed - a person whose bio was erased reads the notice, on a phone
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: platform-admin seat, BDE-moderator seat, a test account whose bio is erased, read-only DB
+reading-procedure: Item 2: a BDE moderator erases a test account's bio; PASS = the row names the BDE, not the moderator. Item 3: bio_erasures toldAt is set, one row per erasure, none duplicated after the hourly pass. Item 4: with Moderation off on the test account an erasure writes no row. The phone view of item 1 needs an account erased by a different admin: record "not takeable" if the bench cannot.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

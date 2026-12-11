@@ -1,6 +1,13 @@
 ## P3 - Reading owed - a dismissed biometric sheet is logged as `biometric_dismissed`, on both phones (1.8.3)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T and iPhone 12 with biometrics enrolled
+reading-procedure: Cold-start so the biometric sheet is raised, dismiss it; PASS = the in-app log has "[INIT] Login did not complete (biometric_dismissed)" and "[KEYSTORE] the biometric sheet was dismissed", not keystore_empty, and the PIN keypad shows. iPhone: cancel Face ID, same lines. If the sheet cannot be raised on the bench, record it.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

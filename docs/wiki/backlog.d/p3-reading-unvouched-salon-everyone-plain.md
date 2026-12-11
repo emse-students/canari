@@ -1,6 +1,13 @@
 ## P3 - Reading owed - a salon `@tous` the server did not vouch for reads as plain text
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D
+reading-when: now
+reading-fixtures: dev community with a member and a moderator account; Mi 9T optional
+reading-procedure: A member WITHOUT the moderation grant picks @tous and sends, then a moderator does too; PASS = the first reads as plain @tous with no chip on every device (web, Mi 9T), the second draws the chip; in a private conversation the pick keeps its chip.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

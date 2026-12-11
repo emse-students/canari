@@ -1,6 +1,13 @@
 ## Reading owed - a report's notice reaches its scope's and its community's moderators, by bell and push, and clears for all (2026-12-01)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T account alpha granted MODERATE in a BDE (not platform admin), a reporter account, a test community
+reading-procedure: A second account reports a personal post in that BDE's space; PASS = the new-report push arrives, tap opens /admin/moderation listing it, social-service logs "[ADMIN_QUEUES] admin_report <id> told to N of N handler(s)". Make alpha a community moderator, a member reports a nickname; PASS = the reported-nickname push opens the notifications list, clearing it takes the row off the bell. Control: an out-of-scope report moves nothing. Revoke the grants afterwards.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

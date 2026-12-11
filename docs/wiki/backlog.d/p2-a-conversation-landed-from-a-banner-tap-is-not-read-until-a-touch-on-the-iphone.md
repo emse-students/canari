@@ -1,6 +1,12 @@
 ## P2 - Reading owed - On the iPhone a conversation landed from a banner tap was not read until a touch (2026-11-26; fix built, reading owed)
 
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: iPhone 12, one peer web seat, pymobiledevice3 syslog
+reading-procedure: App killed, web seat sends 2 DMs, tap the 2nd banner from Notification Center, touch nothing; PASS within seconds = syslog "cancelConversationNotification ... removed=1", the other banner gone, the sender's seat shows the message read. Repeat from the home screen with a 3rd DM.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

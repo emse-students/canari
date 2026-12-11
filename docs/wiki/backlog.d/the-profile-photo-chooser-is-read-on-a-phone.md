@@ -1,6 +1,14 @@
 ## P2 - Reading owed - The profile-photo screen: "Aucune photo" and the return from MiGallery, read on dev and a phone
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: a dev account matched to MiGallery, one without a recognised photo
+reading-procedure: "Choisir sur MiGallery" then back; PASS = the header shows the new photo without a reload, "Aucune photo" gives initials everywhere and no add-a-photo prompt, "Reprendre la photo de MiGallery" restores it, an unrecognised member reads how to turn recognition on. Web first, then once on a phone. If dev has no matched MiGallery account, that half is owner's-hand, considered passed.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: if dev has no MiGallery-matched account, that half is an owner's-hand reading, considered passed per the 2026-12-07 decision._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

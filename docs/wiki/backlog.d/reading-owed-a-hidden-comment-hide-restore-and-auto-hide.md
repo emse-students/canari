@@ -1,6 +1,13 @@
 ## P2 - Reading owed - A hidden comment: the post owner's hide, its restore, and the five-report auto-hide
 
 target: 1.10.1
+reading-bucket: C
+reading-also: D,E
+reading-when: now
+reading-fixtures: accounts A (author), B (writer), C (reader); 2 extra reporters or dev report rows for item 4
+reading-procedure: A hides B; PASS = C sees a grey line with no name, replies stay, A sees it dimmed, B sees it unchanged. Item 5: the bell of a notified account has no hidden words and gets them back after a restore. Repeat items 1 and 3 on the Mi 9T and iPhone. Item 4 (five reports) needs 5 distinct reporters (dev report rows, allowlist) or stays on its integration spec.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

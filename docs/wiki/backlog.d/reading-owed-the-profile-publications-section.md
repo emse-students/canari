@@ -1,6 +1,12 @@
 ## Reading owed - the Publications section of a profile (association, institution, person)
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: 2 accounts of different rights, one blocked pair, an association with posts
+reading-procedure: Open an association's Publications, an institution's and a person's profile; PASS = each account lists exactly what its feeds show of that publisher, newest first, a republication shows "Republie par", a person's list has no association-written or anonymous post, the blocked pair lists nothing of each other, "Voir plus" pages without repeat, offline it says it needs a connection.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

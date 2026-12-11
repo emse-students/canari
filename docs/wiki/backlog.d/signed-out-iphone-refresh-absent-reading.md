@@ -1,6 +1,12 @@
 ## Reading owed - a signed-out iPhone sends no refresh at launch: who still sends one without a credential (2026-12-02)
 
 target: 1.10.1
+reading-bucket: G
+reading-when: now
+reading-fixtures: read-only dev and production core-service logs
+reading-procedure: Count `x-canari-refresh=absent` lines on dev (alpha.3 has served it over a day) and on production (the fix is in 1.10.0), naming each caller from client=, origin=, ua=; PASS = no line from an iOS build that carries the fix and every other line named. Optional: cold-start the signed-out iPhone, no refresh request in the syslog.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

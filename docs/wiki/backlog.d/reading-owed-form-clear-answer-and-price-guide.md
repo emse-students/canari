@@ -1,6 +1,13 @@
 ## P2 - Reading owed - Clearing an optional answer, and pricing by answer in the form builder
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: a dev form editor account and a respondent account
+reading-procedure: On the Mi 9T then the iPhone: (1) an optional single choice ticked then clear-my-answer; PASS = submits as unanswered and the total recomputes. (2) the clear link is absent on a required question. (3) "add a price to an option" turns payment on and shows the supplement column. (4) the price-for-these-choices preview total equals what the respondent page charges.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,13 @@
 ## Reading owed - a community notice on the Mi 9T goes when the web reads the last salon message (2026-12-06)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: test salon, 2 accounts, a web seat with the window active
+reading-procedure: Mi 9T in the background, the web seat has the salon open; (1) PASS = logcat "type=channel_read ... readAt=<ms>", no salon notice in `dumpsys notification fr.emse.canari`, a late one logs "already read on another device -> nothing posted". (2) web on another page: the notice shows; open the salon on web, it goes. (3) two messages, web reads only the first; PASS = notice stays, reading the second removes it. (4) a DM read on web clears. iPhone via syslog "type=channel_read ... readAt=".
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

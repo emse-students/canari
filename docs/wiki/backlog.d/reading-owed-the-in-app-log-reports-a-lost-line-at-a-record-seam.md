@@ -1,6 +1,13 @@
 ## Reading owed - the in-app log reports a line lost at a record seam
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T + iPhone 12
+reading-procedure: Use the app a few minutes with several Home trips, export the in-app log, read its header; PASS = "N lines missing at a record seam" is 0 (dropped excluded) and "lines stored twice" is 0. Mi 9T: the save dialog can kill the app, use Settings > About. iPhone: applog.mjs returns no header, read it through Settings > About or extend the tool (a small build).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

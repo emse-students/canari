@@ -1,6 +1,13 @@
 ## Reading owed - The universal search - one bar for the whole app (owner, 2026-11-26)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T, iPhone 12, web seats W1 and W2, post/comment/room/event/form fixtures
+reading-procedure: Open the search from the header magnifier on each tab; search a person, conversation, message word with and without accent, community, association, post, comment (one on a post W2 cannot see must NOT show for W2), room, event, form, setting; tap one row per section; a message row opens its conversation AT that message. PASS = every section answers, no message word in the network log (only People, Posts, Comments send the query), W2 finds none of W1's messages after sign-out/in, Mi 9T log has "[SEARCH] local index: N/N conversation(s) read in T ms" (record T), header pinned with the keyboard up, recents work.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 

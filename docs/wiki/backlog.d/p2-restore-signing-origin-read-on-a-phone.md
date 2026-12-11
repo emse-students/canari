@@ -1,6 +1,12 @@
 ## Reading owed - P2 - the restore signing origin: the production half
 
 target: 1.10.1
+reading-bucket: G
+reading-when: now
+reading-fixtures: read-only production core-service log
+reading-procedure: Grep the retained window for "[RESTORE] key registered"; PASS = at least one line for a Play-installed phone. Zero lines with Play installs present is the FAIL that names the next fix; if none, widen the window and record it.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

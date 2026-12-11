@@ -1,6 +1,12 @@
 ## Reading owed - "Payer en direct" after a failed or cancelled card payment holds the seat until the organiser validates
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: dev form with a cash option and a seat cap (API fixture), Lydia sandbox, organiser + respondent
+reading-procedure: Start a card payment and cancel or fail it; PASS = the answer offers "Payer en direct", pressing it puts the SAME answer in cash-pending with no re-fill and the seat held, the organiser validates it, a second press or tab changes nothing, ONE cash switch in the logs. If the Lydia sandbox cannot fail a payment on dev, record it and fall back to the Mi 9T or a test seam (then H).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

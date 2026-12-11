@@ -1,6 +1,12 @@
 ## P2 - Reading owed - the new-device alert posted once on the Mi 9T (2026-11-01)
 
 target: 1.10.1
+reading-bucket: D
+reading-when: next-alpha
+reading-fixtures: bench account, newdevice.mjs
+reading-procedure: After an app update and BEFORE the first open, push a heal commit naming an OLD device of the bench account; PASS = no "new device" notification, service log "new-device key(s) held - the app has not pre-claimed this account", then the first open writes the pre-claim marker with still no alert. Stage the update with `adb install -r` of alpha.4 without opening it.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

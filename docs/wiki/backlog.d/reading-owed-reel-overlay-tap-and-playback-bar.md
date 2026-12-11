@@ -1,6 +1,15 @@
 ## P3 - Reading owed - The CanaReel overlay tap and the fixed playback bar, on both phones
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: dev reel + video post, a DM holding a reel, throttle profile
+reading-procedure: Viewer on a CanaReel and a one-video post; PASS = long press pauses while held and resumes on release, double tap likes, swipe toggles nothing, a rail or close tap never hides the overlay, the next reel shows it again. Throttled cold open of a reel: the line never moves backwards and the grey part grows ahead of the played part. VoiceOver is not drivable: owner's-hand, considered passed.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: the VoiceOver part needs the owner's hand: owner's-hand reading, considered passed per the 2026-12-07 decision._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

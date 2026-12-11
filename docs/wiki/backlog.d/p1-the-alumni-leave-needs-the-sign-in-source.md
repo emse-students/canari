@@ -1,6 +1,14 @@
 ## P1 - Reading owed - Read the Alumni passing leave on dev: the claim, the stamp and the Alumni logout hop
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: a CAS test account on a web seat
+reading-procedure: Steps 2-3 need a real Alumnforce identity: owner's-hand, considered passed (2026-12-07). Steps 1 and 4 on dev, passing computer: sign in through CAS, PASS = the sign-in response carries signin_via_alumni:false and the leave ends on the CAS logout; no [SIGNIN_SOURCE_UNKNOWN] in the core-service log, no client "no signin_via_alumni" warning. On PASS edit the "residual risks" sentence in visitor-sign-in.md.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: steps 2-3 need a real Alumnforce identity: owner's-hand readings, considered passed per the 2026-12-07 decision. Steps 1 and 4 stay (bucket C)._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

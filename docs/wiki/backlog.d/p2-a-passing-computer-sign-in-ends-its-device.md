@@ -1,6 +1,13 @@
 ## P2 - Reading owed - A passing-computer web sign-in ends its device, so one-off visits stop minting orphans
 
 target: 1.10.1
+reading-bucket: C
+reading-also: G
+reading-when: now
+reading-fixtures: one test account, dev DB write on expiresAt (allowlist)
+reading-procedure: Tick the passing-computer box and sign in; GET /api/auth/sessions shows visitor:true; sign out; chat-delivery logs [VISITOR_END] for the device; x3; PASS = no new browser orphan in [ORPHAN_DEVICES] (dev, then production read-only) and the bench phone's roster pass removes the leaf. Deadline: move expiresAt back, PASS = "[VISITOR] ... reached their deadline" then [VISITOR_END].
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

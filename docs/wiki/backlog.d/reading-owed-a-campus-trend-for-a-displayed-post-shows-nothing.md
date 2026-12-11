@@ -1,6 +1,13 @@
 ## Reading owed - a campus trend for a post this device already displayed shows nothing, on both phones (2026-11-24)
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: a dev fixture (post over the trend threshold, followers, a reader under the caps, a control post, a second account) and a way to trigger a dev trend push
+reading-procedure: Mi 9T: scroll the post on screen, background, let the trend push arrive; PASS = no banner, sound or bell row, one "[SEEN_TREND] ... withheld" line (outcome=suppressed-seen-trend, no post id); the never-displayed control still banners and opens; a post opened from a link is withheld too; after sign-out and another account the trend is NOT withheld. iPhone: items 1, 2, 5 via "[CanariNSE] [SEEN_TREND]" and seen-trend in "[NSE_OUTCOME]", item 4 (blank stamped row removed after a foreground).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,12 @@
 ## Reading owed - P2 - a message the push already showed is not announced again at a COLD start, on the Mi 9T
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: Mi 9T, a web seat sending DMs, dev push_mode wake
+reading-procedure: Step 4 (failed 12-07, fixed by #4566): refuse a wake fetch by cutting Wi-Fi on the first "onMessageReceived: type=wake", then open the app; PASS = "replaced silently at its place", ONE line in dumpsys notification, no sound or heads-up. Step 5: swipe the generic line first; PASS = "already announced -> nothing posted". Step 6: 2+ pushes; PASS = no new alert and "the banner stands for N message(s), 0 earlier one(s) not announced yet". Step 7: that line matches what alerted.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,12 @@
 ## P2 - Reading owed - "Tester l'envoi" in a form's preview, and the two form entries built in 1.8.2
 
 target: 1.10.1
+reading-bucket: C
+reading-when: now
+reading-fixtures: a dev form fixture with the switch "Autoriser la modification de la reponse" ON, a respondent web seat
+reading-procedure: Only editing an answer is left: as the respondent edit a number, a phone, an email and a choice with its comment and "Autre"; PASS = a bad value is refused with its worded message, a valid one is stored normalised, comment and Autre are kept and shown in the table and export.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

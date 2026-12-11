@@ -1,5 +1,11 @@
 ## P2 - Reading owed - A replay's bar dragged twice while it loads throws the playhead back to the first target: reading owed
 target: 1.10.1
+reading-bucket: E
+reading-when: now
+reading-fixtures: a dev replay of a few minutes visible to the bench account (needs a broadcast)
+reading-procedure: iPhone 12, CanaReels viewer, slider "Position in the video": (1) backward drag after 30 s of play, back 20 s or more, 3 runs; PASS = the playhead lands on the target and playback goes on. (2) forward then back before the picture arrives; PASS = the playhead stays at the last place dragged to. If WDA cannot move the bar, record a WDA limit (desktop and Mi 9T passed).
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

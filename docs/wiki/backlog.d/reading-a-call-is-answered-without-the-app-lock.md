@@ -1,6 +1,13 @@
 ## Reading owed - a call answered on the native ring joins without the app lock, the messages stay behind the keypad
 
 target: 1.10.1
+reading-bucket: D
+reading-also: E
+reading-when: now
+reading-fixtures: Mi 9T and iPhone 12 with dev accounts, a web call seat with fake media, dev call_answer_unlock_mode set on
+reading-procedure: App killed past its 12 h window, a web seat calls; run the seven items: Answer joins with the keypad held; Back, the call bar tap, a notification tap and hang-up leave the keypad; the PIN takes it down and a wrong PIN keeps it; with the switch off the answer waits for the lock; no picker, queued-post row or enrolment offer while held. iPhone adds Answer on the LOCKED CallKit screen (caller log "the ring holds N ms more") and the phone-locked case. The lead flips the switch after PASS; a fingerprint enrolment or locked CallKit tap that needs a hand is recorded.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 

@@ -1,6 +1,12 @@
 ## Reading owed - media that failed offline redraw by themselves when the link returns
 
 target: 1.10.1
+reading-bucket: D
+reading-when: now
+reading-fixtures: bench account with pictures in a DM, a reel, a commented post
+reading-procedure: Airplane mode on, force-stop, cold launch and unlock; open the feed, a conversation, its shared-media panel, a reel, a comment thread; airplane off, touch nothing; PASS = every failed picture draws within seconds and the log has exactly ONE "link back" line and no "media waiting for the link" after it.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
