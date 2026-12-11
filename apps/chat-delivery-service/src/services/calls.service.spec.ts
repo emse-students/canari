@@ -2668,7 +2668,7 @@ describe('CallsService', () => {
         groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         pushTokenRepo.find.mockResolvedValue([]);
-        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         await service.ringGroup('caller', 'group-1', roomId, false);
         const window = redisStore.get(`call:room:${roomId}:answer_by`);
         expect(window).toBeDefined();
