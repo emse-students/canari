@@ -5,6 +5,7 @@ import {
 } from '../utils/uninvited-entries';
 import {
   Injectable,
+  Optional,
   Logger,
   ForbiddenException,
   BadRequestException,
@@ -55,6 +56,8 @@ import { OneTimeKeyPackage } from '../entities/one-time-key-package.entity';
 import { DeviceGroupMembership } from '../entities/device-group-membership.entity';
 import { PushToken } from '../entities/push-token.entity';
 import { countUsageActivity } from '../utils/usage-activity';
+import { publishControlFrame as publishControlFrameOn } from '../utils/control-frame';
+import { CallsService } from './calls.service';
 import {
   messageWakeCode,
   PushDeliveryTally,
@@ -1266,7 +1269,13 @@ export class MessagingService {
     private groupInfoRepo: Repository<MlsGroupInfo>,
     @InjectRepository(RevokedDevice)
     private revokedDeviceRepo: Repository<RevokedDevice>,
-    @Inject('REDIS_CLIENT') private readonly redis: Redis
+    @Inject('REDIS_CLIENT') private readonly redis: Redis,
+    /**
+     * Told of every accepted admission, so a member admitted while a group call rings learns of it
+     * ({@link CallsService.onMembersAdmitted}). Optional: a spec that builds this service by hand
+     * has no calls to tell.
+     */
+    @Optional() private readonly calls?: CallsService
   ) {}
 
   /**
@@ -3202,6 +3211,8 @@ export class MessagingService {
 
     /** The asks this commit answered, set only once it is accepted - announced after the release. */
     let acceptedAsks: AnsweredAsk[] = [];
+    /** The devices this commit admitted, set once it is accepted - handed to the calls after the release. */
+    let acceptedAdmits: { userId: string; deviceId: string }[] = [];
     /** The server's admission reading of an accepted external commit, counted after the release. */
     let admissionToCount: ServerAdmissionCount | null = null;
     try {
@@ -3849,6 +3860,7 @@ export class MessagingService {
       // Taken now, so a throw in the fan-out cannot lose the announcement; sent once the lock below
       // is released, never while it is held.
       acceptedAsks = admittedAsks;
+      acceptedAdmits = admitted;
       if (admitted.length > 0) {
         this.logger.log(
           `[COMMIT][${traceId}] ADMITS group=${groupId} atEpoch=${group.activeEpoch} ` +
@@ -3963,6 +3975,7 @@ export class MessagingService {
         // transaction answered go out now - even when a later step threw - started and not awaited,
         // so neither the next commit nor this answer waits on them.
         this.announceAdmitted(groupId, acceptedAsks, committer);
+        this.tellCallsOfAdmission(groupId, acceptedAdmits, committer, traceId);
         // The admission count is an INSERT the lock has no reason to wait on: written after the
         // release, and only for a commit the gate accepted.
         if (admissionToCount) await this.countServerAdmission(admissionToCount);
@@ -5865,6 +5878,30 @@ export class MessagingService {
     );
   }
 
+  /**
+   * Tells the calls service which devices an ACCEPTED commit admitted, so a group call still
+   * ringing reaches them (the admission is the event, never a poll). Started, never awaited, never
+   * thrown: a failure is logged and the commit's answer is untouched.
+   */
+  private tellCallsOfAdmission(
+    groupId: string,
+    admitted: readonly { userId: string; deviceId: string }[],
+    committer: string,
+    traceId: string
+  ): void {
+    if (!this.calls || admitted.length === 0) return;
+    this.logger.debug(
+      `[COMMIT][${traceId}] telling calls of ${admitted.length} admitted device(s) group=${groupId}`
+    );
+    void this.calls
+      .onMembersAdmitted(groupId, admitted, committer)
+      .catch((e: unknown) =>
+        this.logger.error(
+          `[COMMIT][${traceId}] calls NOT told of the admission group=${groupId}: ${String(e)}`
+        )
+      );
+  }
+
   /** `userId`'s roster seat in `groupId`, or `null` - the one read of `dm_group_members` here. */
   private async rosterSeat(
     groupId: string,
@@ -7465,27 +7502,13 @@ export class MessagingService {
     }
   }
 
-  /**
-   * Publishes one control frame to ONE device over the gateway's generic control path
-   * (`isWelcomeRequest` is that flag's name; the inner `type` drives the client). Returns how many
-   * gateway subscribers received it. Throws when Redis refuses the publish.
-   */
+  /** One control frame to ONE device ({@link publishControlFrame}); throws when Redis refuses. */
   private async publishControlFrame(
     userId: string,
     deviceId: string,
     payload: Record<string, unknown>
   ): Promise<number> {
-    return this.redis.publish(
-      'chat:messages',
-      JSON.stringify({
-        recipientId: userId,
-        deviceId,
-        proto: Buffer.from(JSON.stringify(payload)).toString('base64'),
-        isWelcomeRequest: true,
-        senderId: userId,
-        senderDeviceId: deviceId,
-      })
-    );
+    return publishControlFrameOn(this.redis, userId, deviceId, payload);
   }
 
   /**

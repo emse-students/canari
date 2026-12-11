@@ -8,6 +8,7 @@ import { untilOwnMembershipCommitSettled } from '$lib/utils/chat/ownMembershipCo
 import type { CallFocusState } from '$lib/mobile/androidCallService';
 import { resolveServiceUrl } from '$lib/utils/apiUrl';
 import type { IMlsService } from '$lib/mls-client';
+import type { ServerCallRing } from '$lib/mls-client/IMlsService';
 import { holdLeafRefresh } from '$lib/mls-client/leafRefresh';
 import { canari } from '../proto/canari.js';
 import {
@@ -1127,6 +1128,44 @@ export class CallService {
       // facts the moment the session can ({@link answerFromSystemSurface}), and this invite, if it
       // arrives after, meets that call as its own redelivery.
     }
+  }
+
+  /**
+   * RINGS A GROUP CALL THE SERVER SAYS IS RINGING IN A GROUP THIS DEVICE WAS JUST ADMITTED TO.
+   *
+   * The call's MLS `group_call` invite was sealed at the epoch before this device's leaf, so it can
+   * never be read here; the delivery service, told of the admission, hands the ids instead
+   * (`call_ring`, no MLS content, no key). It is raised through {@link handleCallSignal} as the
+   * invite it stands for, so the kill switch, the call permission, a block, a busy device and an
+   * ended call are decided in ONE place. A call this device already rings or holds is not rung twice
+   * (the invite may arrive after all, or the frame twice).
+   *
+   * Answering waits for the call's group to be current (`acceptCall`'s `awaitCallGroup`), which is
+   * what lets a member answer before its Welcome has been processed.
+   */
+  public async ringFromServer(
+    ring: ServerCallRing,
+    currentUserId: string,
+    currentDeviceId: string
+  ): Promise<void> {
+    appendLog(`[Call] server ring call=${ring.callId} group=${ring.groupId}`);
+    if (this.currentCallId === ring.callId) {
+      appendLog(`[Call] server ring call=${ring.callId} not rung - this device already holds it`);
+      return;
+    }
+    await this.handleCallSignal(
+      ring.callerId,
+      ring.groupId,
+      {
+        callId: ring.callId,
+        offerSdp: 'START',
+        hasVideo: ring.hasVideo,
+        ringTimeoutMs: ring.ringTimeoutMs,
+      } as canari.ICallMsg,
+      currentUserId,
+      currentDeviceId,
+      true
+    );
   }
 
   /**
