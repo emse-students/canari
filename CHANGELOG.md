@@ -1467,7 +1467,7 @@ over, and counted delivered on its own id ([mobile](docs/wiki/frontend/mobile.md
 
 ### Fixed - a joined history load no longer lowers another conversation's loading skeleton
 
-The loading flag now has holders, so a discussion load that settles after the reader tapped a community salon leaves the salon's skeleton up; a Welcome's history refresh is never merged into an earlier load of the same group ([S17 entry](docs/wiki/backlog.d/p3-ios-opening-a-salon-loads-the-history-page-four-times-within-50-ms.md)).
+The loading flag now has holders, so a discussion load that settles after the reader tapped a community salon leaves the salon's skeleton up; a Welcome's history refresh is never merged into an earlier load of the same group ([S17 entry](docs/wiki/device-readings-1-10-1-iphone.md)).
 
 ### Fixed - the lives spec that once saw an association's live pushed to nobody is explained, and the race is pinned by construction
 
@@ -1602,7 +1602,7 @@ They are kept on the device under their client id and sent when the network is b
 
 ### Fixed - opening a discussion asks the server for its history once
 
-The press, a notification landing and the reconnect catch-up used to each replay the same discussion's stream; they now share the load in flight, while a stream change or a forced reload still loads ([S17 entry](docs/wiki/backlog.d/p3-ios-opening-a-salon-loads-the-history-page-four-times-within-50-ms.md)).
+The press, a notification landing and the reconnect catch-up used to each replay the same discussion's stream; they now share the load in flight, while a stream change or a forced reload still loads ([S17 entry](docs/wiki/device-readings-1-10-1-iphone.md)).
 
 ### Fixed - the owner's web log of 1.8.3: eight noisy or misclassified lines put right
 
@@ -1832,7 +1832,7 @@ A file sent as a reply lost its quote when its upload ended in the same page lif
 
 ### Changed - a salon history load says why it started, and every stale declaration is logged
 
-The iPhone's four requests for one open could not be named from the log; each declaration and each load that does not join the one in flight now leaves a line ([backlog](docs/wiki/backlog.d/p3-ios-opening-a-salon-loads-the-history-page-four-times-within-50-ms.md)).
+The iPhone's four requests for one open could not be named from the log; each declaration and each load that does not join the one in flight now leaves a line ([backlog](docs/wiki/device-readings-1-10-1-iphone.md)).
 
 ### Added - a member can send their history to someone newly added to a private group
 

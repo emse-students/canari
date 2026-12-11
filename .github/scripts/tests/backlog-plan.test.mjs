@@ -25,8 +25,8 @@
  *
  * Usage: bun .github/scripts/tests/backlog-plan.test.mjs [repo root]
  */
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { collect, owedAgainst, PAGE, READING_CEILING, READING_TITLE, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
@@ -81,6 +81,26 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 
+console.log('\n--owed fails closed on a fragment it cannot read');
+// A reading whose `target:` line is malformed has target=null: it must not slip past the stable gate.
+const gate = mkdtempSync(join(tmpdir(), 'backlog-owed-'));
+try {
+  mkdirSync(join(gate, 'docs', 'wiki', 'backlog.d'), { recursive: true });
+  mkdirSync(join(gate, 'tools', 'backlog-plan'), { recursive: true });
+  copyFileSync(join(ROOT, 'tools', 'backlog-plan', 'plan.mjs'), join(gate, 'tools', 'backlog-plan', 'plan.mjs'));
+  writeFileSync(join(gate, 'docs', 'wiki', 'backlog.d', 'broken-reading.md'), '## Reading owed - broken\n\ntarget 1.10.1\n');
+  const run = () => spawnSync(process.execPath, [join(gate, 'tools', 'backlog-plan', 'plan.mjs'), '--owed', TIERS[0]], { encoding: 'utf8' });
+  const r = run();
+  if (r.status === 1 && r.stderr.includes('broken-reading.md')) ok('a reading with a malformed target line fails --owed, naming the fragment');
+  else no('a reading with a malformed target line did not fail --owed', [`status ${r.status}`, r.stderr, r.stdout]);
+  rmSync(join(gate, 'docs', 'wiki', 'backlog.d', 'broken-reading.md'));
+  const clean = run();
+  if (clean.status === 0) ok('an empty backlog passes --owed');
+  else no('an empty backlog failed --owed', [clean.stderr]);
+} finally {
+  rmSync(gate, { recursive: true, force: true });
+}
+
 console.log('\nevery reading carries its triage, the count has a ceiling, a stable is gated on its readings');
 const owedReadings = entries.filter((e) => e.reading);
 if (owedReadings.length > READING_CEILING) {
@@ -97,6 +117,13 @@ try {
   const named = (f) => sample.problems.some((p) => p.startsWith(f));
   if (named('p3-no-triage.md') && named('p3-bad-bucket.md')) ok('a reading with no triage, or filed in a closed bucket, is refused');
   else no('a reading with no triage (or bucket B) is not refused', sample.problems);
+  w('p3-bucket-f.md', `## P3 - Reading owed - f\n\ntarget: ${TIERS[0]}\nreading-bucket: F\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  w('p3-bucket-i.md', `## P3 - Reading owed - i\n\ntarget: ${TIERS[0]}\nreading-bucket: I\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  w('p3-bucket-t.md', `## P3 - Reading owed - t\n\ntarget: ${TIERS[0]}\nreading-bucket: T\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  const sample2 = collect(bare);
+  const named2 = (f) => sample2.problems.some((p) => p.startsWith(f));
+  if (named2('p3-bucket-f.md') && !named2('p3-bucket-i.md') && !named2('p3-bucket-t.md')) ok('bucket F is closed, the emulator bucket I and the provoking-test bucket T are accepted');
+  else no('buckets F (refused), I and T (accepted) are not as decided on 2026-12-11', sample2.problems);
   const owed = owedAgainst(sample.entries, TIERS[0]).length;
   if (owed === 2 && owedAgainst(sample.entries, TIERS[1]).length === 0) ok('the stable gate sees the readings that target its version, and only those');
   else no('owedAgainst does not return the readings targeting the version', [String(owed)]);

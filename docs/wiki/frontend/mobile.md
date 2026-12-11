@@ -679,8 +679,7 @@ not read (no storage, a discarded log, a failed read). A non-zero `G` is also ON
 gap, keyed durably by the record's key (`canari_applog_gaps_said`), so an export never repeats it. A
 seam that loses lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
 
-Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Reading owed:
-[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
+Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Closed 2026-12-11 (a many-trips soak test, mutation-proved).
 
 ### The push service's lines in the in-app log (2026-11-04)
 
@@ -6353,7 +6352,7 @@ showed "not sticky," never why, and the actual gap (0.05px) was only visible by 
 
 | Workflow | Output |
 |---|---|
-| `release.yml` | the ONE entry point: eight gates, then the version bump, then the three arms below as jobs of the same run |
+| `release.yml` | the ONE entry point: nine gates, then the version bump, then the three arms below as jobs of the same run |
 | `ios.yml` | `.ipa` to App Store Connect (`altool`), then for a STABLE the App Store version created, the build attached and the whole thing submitted for review |
 | `android.yml` | `.aab` to Google Play - `internal` track for a pre-release, `production` for a stable |
 

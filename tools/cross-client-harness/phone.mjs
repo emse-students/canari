@@ -14,6 +14,7 @@ import { A1_WIFI, ACCOUNT_OF, PORTS } from './names.mjs';
 // namespace instead and the omission surfaces where it can be explained: `useDevice` says which map
 // to add the serial to. This is the trap `estate.mjs` records paying for once already.
 import * as NAMES from './names.mjs';
+import { EMULATOR_SEATS } from './phone-platform.mjs';
 import { classifyNativePaths } from './native-residue.mjs';
 import { GENERIC_BODIES } from './notif-bodies.mjs';
 
@@ -42,7 +43,9 @@ export { attached, serial };
  * @param name a device as `names.mjs` spells it - `A1`, `A2`.
  */
 export function useDevice(name) {
-  const want = NAMES.SERIAL_OF?.[name];
+  // An emulator seat's serial is deterministic and public (phone-platform.mjs); a phone's is a device id
+  // and lives in the out-of-tree map.
+  const want = EMULATOR_SEATS[name] ?? NAMES.SERIAL_OF?.[name];
   if (!want) {
     throw new Error(
       `no serial known for device ${name} - add it to SERIAL_OF in the out-of-tree names.mjs ` +
@@ -319,6 +322,13 @@ export function forwardIdpBrowser(port) {
     .filter((o) => o.owner && BROWSERS.test(o.owner))
     .sort((a, b) => Number(b.pid) - Number(a.pid))[0];
 
+  if (!found && /@chrome_devtools_remote\b/.test(sh('cat /proc/net/unix'))) {
+    // An emulator's Chrome (Play image) publishes its Custom Tab under the fixed, pid-less name
+    // `chrome_devtools_remote`, not `webview_devtools_remote_<pid>` as the real phones do.
+    console.log('[forwardIdpBrowser] no pid-named browser socket, using chrome_devtools_remote');
+    adb(['forward', `tcp:${port}`, 'localabstract:chrome_devtools_remote']);
+    return { ok: true, port, pkg: 'com.android.chrome', pid: 'chrome_devtools_remote' };
+  }
   if (!found) {
     return {
       ok: false,

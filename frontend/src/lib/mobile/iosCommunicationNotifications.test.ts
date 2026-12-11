@@ -350,3 +350,17 @@ describe('the extension erases its own donations once their account left (2026-1
     );
   });
 });
+
+describe('a signed-out push offers no quick reply and logs no ERROR', () => {
+  it('stamps the reply category only when a push context exists', () => {
+    expect(nse).toMatch(
+      /if ctx != nil \{\s*content\.categoryIdentifier = "canari_message_category"\s*\}/
+    );
+  });
+
+  it('keeps the no-recipient ERROR for a context that exists but names no user', () => {
+    expect(nse).toMatch(
+      /\} else if ctx != nil \{[^}]*NseLog\.log\.error\("\[CanariNSE\] ERROR a message notification with no push context names no recipient/
+    );
+  });
+});

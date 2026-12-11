@@ -9,6 +9,8 @@ reading-procedure: iPhone app in the BACKGROUND with a backlog queued, seat call
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
+_2026-12-11, iPhone 12 `1.10.1-alpha.3` on dev ([verdicts](../device-readings-1-10-1-iphone.md)): the answer half PASSES (app in the background, a web seat called, answered on the CallKit ring: "call screen shown as full screen" 899 ms after the native tap, "group ... current (epoch-reached)" before "[QUEUE] Drain complete"; the backlog was one frame, so the ordering is read on a small queue). The hang-up half is NOT read: it needs the Mi 9T ("both phones") and a tap on the iPhone landed after the join. Still owed: the hang-up before the join._
+
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._

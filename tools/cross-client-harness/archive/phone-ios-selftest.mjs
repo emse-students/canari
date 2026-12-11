@@ -29,7 +29,7 @@ const SCRATCH = mkdtempSync(join(tmpdir(), 'phone-ios-selftest-'));
 process.env.IOS_SYSLOG_FILE = join(SCRATCH, 'syslog.log');
 
 const ios = await import('../phone-ios.mjs');
-const { phonePlatform, isIosName } = await import('../phone-platform.mjs');
+const { phonePlatform, isIosName, isEmulatorName, seatName, EMULATOR_SEATS } = await import('../phone-platform.mjs');
 
 let failures = 0;
 function check(label, ok, detail = '') {
@@ -90,6 +90,9 @@ try {
 }
 check('an unknown platform is REFUSED, never read as android', /names no phone platform/.test(refused ?? ''));
 check('I1 is an iPhone name, A1 and W1 are not', isIosName('I1') && !isIosName('A1') && !isIosName('W1'));
+check('E1 and E2 are emulator seats, A1 and I1 are not', isEmulatorName('E1') && isEmulatorName('E2') && !isEmulatorName('A1') && !isEmulatorName('I1'));
+check('an emulator serial reads as its seat, anything else is left alone', seatName('emulator-5554') === 'E1' && seatName('emulator-5556') === 'E2' && seatName('emulator-5558') === 'emulator-5558' && seatName('A1') === 'A1' && seatName(null) === null);
+check('the two seats are two different serials', new Set(Object.values(EMULATOR_SEATS)).size === 2);
 
 // --- 3. Transports, faked ---------------------------------------------------------------------------
 
