@@ -654,7 +654,7 @@ has taken it, and is deleted then - so the names older pages quote are kept here
 | Kind | Before WPA-2 | Since |
 | --- | --- | --- |
 | scope mappings | `First + Last Names`, `Formation`, `Personnel de l'école`, `Promotion`, `avatar`, `fake-email` | `miconnect-claim-name`, `-formation`, `-school-status`, `-promo`, `-avatar`, `-email` |
-| CAS source mapping | `CAS EMSE` | `miconnect-cas-identity` |
+| CAS source mapping | `CAS EMSE` (the mapping keeps its name; the source button reads "Élève ou personnel (compte de l'École)" since 2026-12-11) | `miconnect-cas-identity` |
 | prompts | `Formation`, `Promotion`, `School Worker` | `miconnect-enrollment-prompt-formation`, `-promo`, `-status` |
 | policies | `Validate promo year`, `is-student`, `Merge attributes` | `miconnect-enrollment-validate-promo`, `-is-student`, `-merge-status` |
 | prompt stages | `Request School Status`, `Request Promo & Formation` | `miconnect-enrollment-ask-status`, `-ask-promo`, then (WP2, 2026-10-01) `-ask-affiliations`, `-ask-cursus` |
@@ -669,7 +669,7 @@ application slugs are in each client's issuer URL, a rename deferred with the OI
 `password-login` is the test campaign's `PASSWORD_LOGIN_FLOW_SLUG`. Stage, prompt, policy, mapping and
 provider names are read by nothing outside authentik, and those are the ones renamed.
 
-**The login button and the dev tiles (2026-11-25).** The CAS source's display name is `CAS EMSE` (the button reads "Continue with <name>"); its slug `cas-emse` identifies it, so the rename updates in place and nothing is created. `canari-dev` and `canari-local` carry `meta_hide: true`: the tile leaves every person's application library, and NO policy binding is added, because a binding on an application also gates authorization through it and the test accounts, every pre-release build and the local estate sign in to those providers. `test-blueprints.sh` asserts both (`LOGIN-POLISH-OK`): the field, the library listing of an ordinary user (dev tiles absent, `canari` present) and a granted authorization on the dev provider. The script also derives its compose project name from the checkout path (override: `MICONNECT_TEST_PROJECT`), so two worktrees never share one test instance.
+**The login button and the dev tiles (2026-11-25).** The CAS source's display name is "Élève ou personnel (compte de l'École)" (it was `CAS EMSE` until 2026-12-11, and the Alumni source reads "Ancien élève (compte Alumni)") (the button reads "Continue with <name>"); its slug `cas-emse` identifies it, so the rename updates in place and nothing is created. `canari-dev` and `canari-local` carry `meta_hide: true`: the tile leaves every person's application library, and NO policy binding is added, because a binding on an application also gates authorization through it and the test accounts, every pre-release build and the local estate sign in to those providers. `test-blueprints.sh` asserts both (`LOGIN-POLISH-OK`): the field, the library listing of an ordinary user (dev tiles absent, `canari` present) and a granted authorization on the dev provider. The script also derives its compose project name from the checkout path (override: `MICONNECT_TEST_PROJECT`), so two worktrees never share one test instance.
 
 ### The profile editor's one write path (1.8.1)
 
@@ -947,7 +947,7 @@ proven in the rig and withdrawn (review of #4087) for two caveats that must be s
 entry and was linked with no page. authentik runs a SAML source's pre-authentication flow only for
 the POST bindings (`InitiateView`); with `REDIRECT` it redirects straight to the IdP. So the source is
 `binding_type: POST_AUTO`, and `miconnect-alumni-pre-authentication` - a page naming the signed-in
-account ("Lier ton compte Alumni au compte MiConnect <name> ?") with a box its validation policy
+account ("Relier ton compte Alumni à ce compte MiConnect ?" (the word "lier" became "relier" on 2026-12-11)) with a box its validation policy
 requires, shown only to a signed-in person - runs before the auto-submitted request. It shows on
 every signed-in way to the source: the Settings > Sources "Connect" button and the direct URL. A
 marker in a URL ("the link step sent them") would be read when the flow is planned, where authentik

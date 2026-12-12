@@ -135,6 +135,7 @@ export const PUSH_BUDGET: Readonly<
   event_coorganiser_accepted: FREE,
   profile_correction_applied: FREE,
   profile_correction_refused: FREE,
+  alumni_merge_done: FREE,
   repost_personal_requested: FREE,
   repost_personal_accepted: FREE,
   repost_personal_refused: FREE,

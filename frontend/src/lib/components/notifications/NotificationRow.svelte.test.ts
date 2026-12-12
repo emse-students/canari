@@ -850,6 +850,7 @@ const EVERY_TYPE_THE_SERVER_EMITS = [
   'event_coorganiser_accepted',
   'profile_correction_applied',
   'profile_correction_refused',
+  'alumni_merge_done',
 ];
 
 describe('NotificationRow with every known type', () => {

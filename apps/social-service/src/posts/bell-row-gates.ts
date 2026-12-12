@@ -239,6 +239,7 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   // The reader's own profile, follow, payment, cashier enrolment and live.
   profile_correction_applied: 'reader',
   profile_correction_refused: 'reader',
+  alumni_merge_done: 'reader',
   follow_request: 'reader',
   follow_accepted: 'reader',
   lydia_refund_issued: 'reader',

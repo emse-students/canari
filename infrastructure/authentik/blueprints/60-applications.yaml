@@ -160,7 +160,7 @@ entries:
         read_on = alumni.get("read_on")
         if alumni.get("cotisant") is True and isinstance(read_on, str) and read_on[:4] == str(today.year):
             return True
-        ak_message("Après tes cinq premières années, ce service est réservé aux cotisants de l'association des Alumni. Si tu as cotisé cette année, connecte-toi une fois à MiConnect avec ton compte Alumni pour qu'il le sache.")
+        ak_message("Ce service est réservé aux élèves et aux membres de Mines Saint-Étienne Alumni à jour de leur cotisation de l'année en cours (comme MiGallery, Le Cercle et le wiki). Cotise sur mines-saint-etienne.org, puis reconnecte-toi avec « Ancien élève (compte Alumni) » : ta cotisation est relue à ce moment. Besoin d'aide : bureau@rootz-emse.fr.")
         return False
   - model: authentik_core.group
     identifiers:
