@@ -559,10 +559,16 @@
    * back to when the pin is released, which the leaf channel writes on a riding piece before the root
    * itself is released (`keyboardViewport.svelte.ts`, `keyboardLeafValues`). */
   --safe-area-inset-bottom-unpinned: env(safe-area-inset-bottom, 0px);
-  /* THE TOP PEER, for the same reason: on iOS WebKit reports env() as 0 here and the native side
-   * publishes the real status-bar height (canari_ios.mm), so every top consumer reads THIS. On
-   * Android and in a browser env() answers for itself. */
+  /* THE TOP PEER AND THE TWO SIDES, for the same reason: ONE SOURCE PER PLATFORM, and this block is
+   * the only place env(safe-area-inset-*) is read. A browser keeps these defaults (env() is right
+   * there). iOS WebKit reports env() as 0, so canari_ios.mm publishes all four inline on <html>;
+   * Android's WebView reports 0 on an edge-to-edge window on older System WebView builds
+   * (measured: Chrome 124, Android 15), so MainActivity publishes the window's own system-bar and
+   * cutout insets inline (`--safe-area-inset-top/-left/-right` and `-bottom-unpinned`, in CSS px).
+   * Every consumer reads the variable, never env() (`safeAreaSingleSource.test.ts`). */
   --safe-area-inset-top: env(safe-area-inset-top, 0px);
+  --safe-area-inset-left: env(safe-area-inset-left, 0px);
+  --safe-area-inset-right: env(safe-area-inset-right, 0px);
   /* NEUTRAL, DELIBERATELY. Every surface and text colour here used to be tinted navy, and the
      decision (user, 2026-09-08, choosing "straight Messenger neutrals" over a navy-tinted middle)
      is that the chrome carries NO hue at all and the yellow carries the whole identity on its own.
@@ -2674,8 +2680,8 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   left: 0;
   height: var(--app-viewport-height, 100dvh);
   padding-top: max(1rem, var(--safe-area-inset-top, 0px));
-  padding-right: max(1rem, env(safe-area-inset-right, 0px));
-  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, var(--safe-area-inset-right, 0px));
+  padding-left: max(1rem, var(--safe-area-inset-left, 0px));
   /* The backdrop keeps the whole window; its content keeps clear of what the keyboard covers of it
      (the Android app, where `--app-viewport-height` stays the full height). */
   padding-bottom: calc(
