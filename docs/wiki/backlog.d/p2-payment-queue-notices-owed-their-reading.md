@@ -4,7 +4,7 @@ target: 1.10.1
 reading-bucket: C
 reading-when: now
 reading-fixtures: dev seats: association with MANAGE_PRODUCTS holders, a form with 2 cash answers, an over-capacity paid answer, refund-right accounts; dev DB backdating (allowlist)
-reading-procedure: A list requests a delegation from an association; PASS = each MANAGE_PRODUCTS holder gets ONE bell row, its tap opens the delegation section, accept/refuse removes it. A form with two cash answers waiting: at the sweep its managers get ONE row, validating both removes it, a second sweep writes nothing. A paid answer over capacity: the holder of both refund rights sees the refund wording, a MANAGE_FORMS-only holder the treasury wording, ONE push only, refunding removes the row. FAIL = a push, a second row or a row surviving its queue.
+reading-procedure: Only what is left of the 2026-12-11 procedure: the over-capacity paid answer (refund or treasury wording and its push), which needs a real paid payment path with a held business; the tap target of the delegation bell row (opens the delegation section) was not clicked.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -45,3 +45,5 @@ A fail is a push, a second row, or a row surviving its queue.
 2. A form with two cash answers waiting: PASS at 09:30 its managers see ONE row; validating both removes it; next morning with no new answer writes nothing.
 3. A paid answer over capacity: PASS the holder of both refund rights sees "remboursez ce paiement" and lands on the purchases, a `MANAGE_FORMS`-only holder sees "voyez avec la tresorerie", ONE push only; refunding removes the row.
 4. A fail is a push, a second row or a row surviving its queue. Read the bell on the Mi 9T; delete the entry on PASS.
+
+**Taken on dev, 2026-12-12.** Taken on dev: a list's request wrote ONE delegation_requested row per MANAGE_PRODUCTS holder, served only while pending (gone after approve or reject, a re-request writes fresh rows), backfill sweep told 0; a form with two cash answers told each manager ONE form_cash_pending row, cleared by validating both, a second sweep told 0. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).

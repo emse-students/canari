@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: D
 reading-when: now
 reading-fixtures: W1 admin, W5 BDE moderator, 2 throwaway dev accounts, read-only dev SQL
-reading-procedure: Item 5: erase an account that is actor of one bio erasure and target of another; PASS = its bio_erasures rows are gone and the rows it made as actor read [deleted]. Item 6: open the erased bio on web and on the Mi 9T; PASS = no bio shown.
+reading-procedure: Only what is left of the 2026-12-11 procedure: item 5 (account erasure of an actor and target pair, needs two throwaway accounts that can be erased) and the phone view of item 6.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -26,3 +26,5 @@ Built 2026-11-30 ([moderation-and-blocking](../moderation-and-blocking.md#a-mode
 2. Erase the first test account (account erasure, on dev). PASS: its `bio_erasures` rows are gone, and the rows it made as an actor now read `[deleted]`.
 3. Open the erased bio on the web, then on the Mi 9T (`adb install -r` of the alpha first). PASS: neither shows a bio.
 4. Record the result in device-verification and delete the entry.
+
+**Taken on dev, 2026-12-12.** Taken on dev: the BDE moderator's erasure wrote a bio_erasures row (actorRole bde-moderator, place BDE, toldAt set), the erased bio reads null for others. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).

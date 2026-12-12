@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: D
 reading-when: now
 reading-fixtures: a dev group with a member whose device row is removed (dev-only reversible write, allowlist), web seat + Mi 9T
-reading-procedure: PASS = that member is dimmed with the no-active-device label (data-member-no-device), still listed, the remove control kept at full contrast; a fresh Add awaiting its Welcome reads as being added and is NOT dimmed; an unrelated group dims nobody.
+reading-procedure: Only what is left of the 2026-12-11 procedure: the Mi 9T look of the dimmed row and the "En cours d'ajout" badge of a fresh Add awaiting its Welcome (the live client promoted the pending rows before the web badge could be seen).
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -85,3 +85,5 @@ _2026-12-02, the 4 pending rows EXPLAINED (read-only production read, one `BEGIN
 2. PASS: that member is dimmed with "Aucun appareil actif" (`data-member-no-device`), still listed, the remove control kept at full contrast.
 3. A fresh Add whose Welcome is not opened yet reads "En cours d'ajout" and is NOT dimmed; once the device opens the Welcome and the panel is reopened the seat reads normal.
 4. A server older than the field mutes nobody (dev serves the new one): no seat dimmed on an unrelated group.
+
+**Taken on dev, 2026-12-12.** Web taken on dev: a member whose device row was removed shows `data-member-no-device`, stays listed, the remove control stays enabled; a two-member control group shows no badge; the API lists the pending rows as joining. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).
