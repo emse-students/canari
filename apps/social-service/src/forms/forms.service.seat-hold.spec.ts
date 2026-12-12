@@ -2642,6 +2642,31 @@ describe('FormsService - the seat a pending payment holds', () => {
       expect(rows[0].paymentRequestId).toBe('1001');
     });
 
+    // THE OWN-SEAT FACT IS DECIDED ONCE: the hold lapses while Lydia is being called, and another
+    // answer takes the freed place. The retry still goes through (its seat was its own when the
+    // decision was taken); it is never "own seat" before the cancel and FORM_FULL after it.
+    it('does not refuse FORM_FULL after the settle when the hold lapsed during it', async () => {
+      const { service, rows, core } = lydia(
+        [released({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) })],
+        { maxSubmissions: 1 }
+      );
+      core.cancelAnswer = 'cancelled';
+      core.duringCancel = async () => {
+        rows[0].paymentRequestedAt = ago(PENDING_PAYMENT_HOLD_SECONDS * 1000 + 60_000);
+        rows.push(
+          released({
+            id: 'other',
+            userId: 'u2',
+            paymentStatus: 'paid',
+            paymentRequestId: null,
+            stripeSessionId: null,
+          })
+        );
+      };
+      await expect(resume(service)).resolves.toMatchObject({ submissionId: 'ans' });
+      expect(core.calls.map((c) => c.route)).toEqual(['cancel-request', 'create-checkout-session']);
+    });
+
     // Two taps at once on an open request: both settle it, ONE new request is issued.
     it('lets exactly one of two concurrent retries issue a new request', async () => {
       const { service, core } = lydia(

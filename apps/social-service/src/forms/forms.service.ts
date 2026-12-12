@@ -4144,8 +4144,12 @@ export class FormsService {
     // have spent the payer's open request for nothing. An answer that holds its OWN seat (a live
     // pending one, a promoted one within its hold) needs no free one. Advisory here; repeated under
     // the lock below, which stays the decision.
+    // DECIDED ONCE, here: the settle below can outlast the hold, and a fact read again after it
+    // would flip (own seat before, none after) and refuse FORM_FULL once the request is cancelled.
+    // The locked decision reuses this value; a seat lapsing during the settle stays this retry's.
+    let holdsOwnSeat = false;
     if (form.maxSubmissions) {
-      const holdsOwnSeat =
+      holdsOwnSeat =
         (await this.submissionRepo.count({ where: holdLive })) > 0 ||
         (await this.submissionRepo.count({
           where: livePaymentDueWhere(form.id, { id: submissionId }),
@@ -4191,10 +4195,7 @@ export class FormsService {
         // A promoted answer still within its hold, or a pending one whose request is retried within
         // its hold, holds its OWN seat: it needs no free one (counting it would refuse the row
         // against itself).
-        const ownSeat =
-          (await manager.count(Submission, {
-            where: livePaymentDueWhere(form.id, { id: submissionId }),
-          })) > 0 || (await manager.count(Submission, { where: holdLive })) > 0;
+        const ownSeat = holdsOwnSeat;
         // As in `submit`: the first in line takes every free place BEFORE this answer counts one.
         if (form.maxSubmissions && !ownSeat) {
           promotedHere = await promoteFromWaitlist(
