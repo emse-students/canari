@@ -1221,8 +1221,8 @@ Associations, Suivis, Mon espace) for that reader - the security property - and 
 reader, one rule at a time, the review account and a platform admin included as readers (audience, follow accepted and pending, anonymity, an association's post
 never under its officer, hidden, scheduled, expired reel, a block both ways and through a
 republication, the review cohort, the promo cutoff, a republication's placement and its reader), and
-a keyset that neither repeats nor skips, a post published between two pages included. Reading owed:
-[backlog](../../backlog.d/reading-owed-the-profile-publications-section.md).
+a keyset that neither repeats nor skips, a post published between two pages included. Read on dev 1.10.1-alpha.5, 2026-12-12:
+[verdicts](../../device-readings-1-10-1-web-alpha5.md).
 
 ## A body made of Markdown cannot hold an image, so nothing but text is ever put in it
 
