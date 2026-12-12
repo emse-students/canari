@@ -20,11 +20,18 @@ export function missingMessageModules(messagesFile, outdir) {
   );
   // message-modules writes one file per key; locale-modules (the test compile) one file per locale.
   const localeFile = join(outdir, 'messages', 'fr.js');
-  const localeText = existsSync(localeFile) ? readFileSync(localeFile, 'utf8') : null;
+  // One pass over the locale file: an exact set of exported names, so a key that is the suffix of
+  // another (`x_done` inside `y_x_done`) cannot pass for compiled.
+  const exported = existsSync(localeFile)
+    ? new Set(
+        Array.from(
+          readFileSync(localeFile, 'utf8').matchAll(/^export const (\w+) =/gm),
+          (m) => m[1]
+        )
+      )
+    : null;
   return keys.filter((k) =>
-    localeText === null
-      ? !existsSync(join(outdir, 'messages', `${k}.js`))
-      : !localeText.includes(`${k} = `)
+    exported === null ? !existsSync(join(outdir, 'messages', `${k}.js`)) : !exported.has(k)
   );
 }
 
