@@ -3221,7 +3221,7 @@ Follow-ups of #4154, from its review and the alpha.8 sittings.
   the only one that accuses. Kotlin and Rust say it at debug.
 
 Pinned by `pickCopyState.svelte.test.ts` and `useMessaging.mediaEnqueue.svelte.test.ts`; the native
-half by compiling, then [a reading](../../backlog.d/reading-the-picked-file-copy-progress-and-too-large.md).
+half by compiling, then [a reading](../../device-readings-1-10-1-emulator-final.md).
 
 ### A 2xx a captive portal answered is no answer (2026-10-25)
 

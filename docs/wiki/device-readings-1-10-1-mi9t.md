@@ -8,7 +8,7 @@ Build `1.10.1-alpha.3` on the bench Mi 9T, dev estate, test accounts only. Proce
 | Reading | Verdict | Evidence |
 | --- | --- | --- |
 | Solved Minesweeper summary row at text 130 % | PASS (deleted) | font_scale 1.3 at 392 dp and at 360 dp (density 480): basics lesson and pattern B1 summaries show pill, title and count, no overlap, no clipped word; font_scale 1.0: pattern B1 same. A 360 px web emulation was not available (the web seat's PIN gate refused), the phone at 360 dp stands in; iPhone text size is not drivable. |
-| Universal search | PARTIAL (open, Mi 9T half incomplete) | see the dated note in [universal-search](backlog.d/universal-search.md) |
+| Universal search | PARTIAL (open, Mi 9T half incomplete) | see the dated note in [universal-search](device-readings-1-10-1-emulator-final.md) |
 
 Not taken in this sitting, still open, no verdict: admin queue badges, republish as association, jump
 outline, reply photo, form clear answer, post-from-conversation back, Minesweeper hint, Minesweeper
