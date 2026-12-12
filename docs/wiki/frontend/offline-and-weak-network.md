@@ -986,7 +986,7 @@ characters** (`idbLogName`): the in-app log does not redact ids.
 
 **The web message store reopens for the operation that met the dead handle (2026-12-06).** `IndexedDbStorage` begins EVERY transaction through `IdbConnection.transaction()` (its private `tx()` for a bare transaction, `transact()` for the promise-wrapped reads and writes; `ensureDb()` is gone). A connection the system closed is found at the throw, dropped and reopened ONCE, and the operation runs on the new one, with or without the `close` event, which an iOS home-screen web app may never deliver. It is ONE transaction per call: a method spanning several (`resealPendingMutations`, `updateOutboxEntry`, the order-key derivation, a move) asks again for each, so a retry never re-runs work that already committed, and the handle is asked for AFTER any sealing await instead of being held across it (the old shape could begin on a handle that closed during the encryption). A fresh connection closed again before its first transaction still surfaces `closed-again`, typed. Tests: `indexeddbReopen.test.ts` (a read, a write, an add-if-absent applied once, a delete and another object store, one refused begin then exactly one that carried the work, a multi-transaction move, `closed-again`).
 
-**The reading owed** is [its backlog entry](../backlog.d/reading-owed-ios-send-after-overnight-suspension.md):
+**The reading owed** is [its backlog entry](../decisions/2026-12-12/readings-the-owner-counts-as-done.md):
 the iPhone app left in the background overnight, a text and an image sent in the morning.
 
 ## 14. A transport failure is one type on every platform (2026-10-14)
@@ -1699,7 +1699,7 @@ Android the `true` edge measured ~85 ms BEFORE the page's `visible` one, so the 
 edge from a late one.
 
 **A request that STRADDLES the edge** (left before it, starved after it) is told apart since 1.8.4: [below](#a-request-the-suspension-cut-is-not-a-server-failure).
-The reading owed is [its backlog entry](../backlog.d/reading-off-screen-pause-follows-the-screen.md).
+The reading owed is [its backlog entry](../decisions/2026-12-12/readings-the-owner-counts-as-done.md).
 
 ## A request the suspension cut is not a server failure
 

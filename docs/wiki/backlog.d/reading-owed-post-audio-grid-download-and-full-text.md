@@ -5,7 +5,9 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: a dev post with an audio file and a post with 5 pictures
-reading-procedure: Emulator grid half PASSED 2026-12-12 (Download from the +N cell proposed the fourth file, then after a swipe the fifth, from a plain cell the second; [emulator page](../device-readings-1-10-1-emulator.md)). Left: audio on both phones (voice-note strip with speed control and no native controls; plays, pauses, speed changes, another media pauses it; needs a dev post with an audio file), and the iPhone grid. The Mi 9T save dialog can kill the app: reopen and continue.
+reading-procedure: Emulator grid half PASSED 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)). Left: audio on the emulator or Mi 9T and on the iPhone (voice-note strip with speed control and no native controls; plays, pauses, speed changes, another media pauses it; needs a dev post with an audio file). The Mi 9T save dialog can kill the app: reopen and continue.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the iPhone grid half is dropped (a web screen); the audio on the iPhone stays (media playback is a WKWebView engine behaviour)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

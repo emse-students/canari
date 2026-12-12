@@ -2,10 +2,11 @@
 
 target: 1.10.1
 reading-bucket: D
-reading-also: E
 reading-when: now
 reading-fixtures: Mi 9T account with a TEMPORARY global admin grant, W5 as MODERATE-one-BDE account, iPhone account holding the global role, a filing web seat
-reading-procedure: Steps 1-3 on the Mi 9T with the temporary grant, then step 4/5 with a MODERATE-one-BDE-only account (a second account reports a post in that BDE); PASS = badge rises with no reload, a report outside its spaces moves nothing, no push, no corrections badge; iPhone on the dashboard: a web seat files a report and the dot relights within seconds with counts kept. Revoke the grants afterwards.
+reading-procedure: Steps 1-3 on the Mi 9T with the temporary grant, then step 4/5 with a MODERATE-one-BDE-only account (a second account reports a post in that BDE); PASS = badge rises with no reload, a report outside its spaces moves nothing, no push, no corrections badge. Revoke the grants afterwards.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the iPhone dashboard half (a web screen) is dropped; the Mi 9T half stays._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

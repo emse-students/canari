@@ -2,10 +2,11 @@
 
 target: 1.10.1
 reading-bucket: I
-reading-also: E
 reading-when: now
 reading-fixtures: DM on dev with a sender seat, a poll in it, both phones
-reading-procedure: Emulator half PARTIAL 2026-12-12 (own-bubble run, light theme: only the bubble carries the highlight, never the row or the replied-to header, [emulator page](../device-readings-1-10-1-emulator.md)). Left: a peer's text bubble, a poll, a captioned photo that arrived live (an enrolled second seat is needed), the dark theme, and the iPhone half: dark theme, peer bubble (single/first/middle/last), photo alone, poll, live-arrived captioned photo. PASS = the outline hugs the bubble's rounded corners and never boxes the replied-to header or the quote chip.
+reading-procedure: Emulator half PARTIAL 2026-12-12 (own-bubble run, light theme: only the bubble carries the highlight, never the row or the replied-to header, [emulator page](../device-readings-1-10-1-emulator.md)). Left, emulator or Mi 9T: a peer's text bubble (single/first/middle/last), a poll, a captioned photo that arrived live (an enrolled second seat is needed), the dark theme. PASS = the outline hugs the bubble's rounded corners and never boxes the replied-to header or the quote chip.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the iPhone half is dropped (a CSS outline, the same on both phones); the emulator or Mi 9T keeps the rest._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

@@ -5,7 +5,9 @@ reading-bucket: D
 reading-also: E
 reading-when: now
 reading-fixtures: Mi 9T and iPhone 12 with dev accounts, a web call seat with fake media, dev call_answer_unlock_mode set on
-reading-procedure: App killed past its 12 h window, a web seat calls; run the seven items: Answer joins with the keypad held; Back, the call bar tap, a notification tap and hang-up leave the keypad; the PIN takes it down and a wrong PIN keeps it; with the switch off the answer waits for the lock; no picker, queued-post row or enrolment offer while held. iPhone adds Answer on the LOCKED CallKit screen (caller log "the ring holds N ms more") and the phone-locked case. The lead flips the switch after PASS; a fingerprint enrolment or locked CallKit tap that needs a hand is recorded.
+reading-procedure: App killed past its 12 h window, a web seat calls; run the items on both phones: Answer joins with the keypad held; Back, the call bar tap, a notification tap and hang-up leave the keypad; the PIN takes it down and a wrong PIN keeps it; with the switch off the answer waits for the lock; no picker, queued-post row or enrolment offer while held. The lead flips the switch after PASS.
+
+_2026-12-12: owner rule (a) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the locked CallKit screen answer, the phone-locked case and a fingerprint enrolment that needs a hand are dropped (no driver reaches a locked system screen)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

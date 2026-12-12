@@ -5,7 +5,9 @@ reading-bucket: D
 reading-also: E
 reading-when: now
 reading-fixtures: Mi 9T and iPhone 12 accounts, a dev community where the phone account is admin, a moderator seat and a plain-member seat
-reading-procedure: Items 2-3 in a salon the account administers; PASS = a moderator's picked @tous rings the phone as a mention, the composer offers the row and the bubble draws a chip; a plain member is not offered the row and a hand-typed @tous rings nobody. Also the none case with the app force-stopped on the Mi 9T, and the French banner of a received picked mention on the iPhone.
+reading-procedure: Items 2-3 on the Mi 9T in a salon the account administers; PASS = a moderator's picked @tous rings the phone as a mention, the composer offers the row and the bubble draws a chip; a plain member is not offered the row and a hand-typed @tous rings nobody. Also the none case with the app force-stopped on the Mi 9T. iPhone: the French banner of a received picked mention.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the iPhone half keeps only the French banner of a received picked mention (iOS-native); the composer row and chip are web screens read on the Mi 9T._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

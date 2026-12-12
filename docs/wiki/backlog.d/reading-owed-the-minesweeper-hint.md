@@ -2,10 +2,11 @@
 
 target: 1.10.1
 reading-bucket: I
-reading-also: E
 reading-when: now
 reading-fixtures: bench account in Libre/Classe, a game played to its end (adb taps or WDA)
-reading-procedure: Second emulator pass 2026-12-12 ([page](../device-readings-1-10-1-emulator-b2.md)) passed items 1, 2, 3, 8, 10 and 13, a Debutant game finished without guessing and the ranked path. Left: item 5 (HUD mines left ringed when only the total decides; it never arose in a 239-press game, so it needs a position built on purpose), item 9 in landscape (the emulator stays portrait, so a phone with auto-rotate), and the iPhone half. PASS per the entry's "What closes it".
+reading-procedure: Second emulator pass 2026-12-12 ([page](../device-readings-1-10-1-emulator-b2.md)) passed items 1, 2, 3, 8, 10 and 13. Left: item 9 in landscape on the Mi 9T (adb `settings put system user_rotation 1`; the emulator stays portrait). PASS per the entry's "What closes it".
+
+_2026-12-12: owner rule (a) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): item 5 (HUD mines left ringed when only the total decides: a position that never arose in a 239-press game) is dropped as a rare state; rule (b): the iPhone half is dropped._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

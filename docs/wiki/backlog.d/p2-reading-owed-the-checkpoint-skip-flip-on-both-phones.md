@@ -5,7 +5,9 @@ reading-bucket: D
 reading-also: E
 reading-when: now
 reading-fixtures: Mi 9T + iPhone 12 accounts, one web peer seat, dev switch on
-reading-procedure: Precondition: dev /api/version shows checkpointSkip on and the log shows "[MLS] Checkpoint skip ON" after a relaunch. A web seat sends ~120 numbered messages into the phone's DM, force-stop the app mid-drain; PASS = every number present once, in order, no [MLS] decrypt ERROR, a send from the phone reaches the peer. Then leave the phone locked and backgrounded for hours while the peer sends numbered messages; PASS is the same. Any gap, duplicate or ERROR keeps the switch off and reopens a P1. On PASS the lead flips production.
+reading-procedure: Precondition: dev /api/version shows checkpointSkip on and the log shows "[MLS] Checkpoint skip ON" after a relaunch. A web seat sends ~120 numbered messages into the phone's DM, force-stop the app mid-drain; PASS = every number present once, in order, no [MLS] decrypt ERROR, a send from the phone reaches the peer. Any gap, duplicate or ERROR keeps the switch off and reopens a P1. On PASS the lead flips production.
+
+_2026-12-12: owner rule (a) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the hours-away case (phone locked and backgrounded for hours) is dropped as a suspension nobody can provoke on demand; the drain case stays._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
