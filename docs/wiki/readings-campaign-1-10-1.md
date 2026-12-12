@@ -1,5 +1,9 @@
 # The readings campaign before the 1.10.1 stable - every reading owed, its bucket, how to take it
 
+> **Historical since 2026-12-12: `1.10.1` shipped with zero readings owed.** The readings now owed
+> are the `Reading owed - ` entries the [plan](plan.md#readings-owed) lists under `1.10.2`; the rules
+> below still hold, read with `--owed 1.10.2`.
+
 **Triaged 2026-12-11, the THIRD triage of the readings. 116 entries were titled `Reading owed - `;
 two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11 ([verdicts](device-readings-1-10-1-prod.md)), two more closed by the web pass of the same day ([verdicts](device-readings-1-10-1-web-b3.md)), one more by the fixtures pass of 2026-12-12 ([verdicts](device-readings-1-10-1-web-fixtures.md)), two more by the second fixtures pass of the same day ([verdicts](device-readings-1-10-1-web-fixtures-2.md)), four by provoking tests, one more by the web pass on alpha.6 ([verdicts](device-readings-1-10-1-web-alpha6.md)), 0 remain after the owner rules of 2026-12-12 ([decisions](decisions/2026-12-12/readings-the-owner-counts-as-done.md): what is not easy on the bench counts as done, Android validates a web screen; seven entries closed, 18 narrowed) and the owner decisions of 2026-12-11 ([decisions](decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md): the school-mail and Lydia halves closed as passed, two new buckets), every one carrying its bucket and its
 procedure IN ITS OWN FILE.** The owner wants zero readings owed before the `1.10.1` stable (about
