@@ -1,7 +1,7 @@
 ## P3 - Reading owed - Read the jump outline on the web and both phones: it follows the bubble
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: DM on dev with a sender seat, a poll in it, both phones

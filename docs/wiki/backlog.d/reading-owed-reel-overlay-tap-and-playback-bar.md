@@ -1,7 +1,7 @@
 ## P3 - Reading owed - The CanaReel overlay tap and the fixed playback bar, on both phones
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: dev reel + video post, a DM holding a reel, throttle profile

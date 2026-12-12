@@ -1,7 +1,7 @@
 ## P3 - Reading owed - Read the 1.8.4-alpha.1 UI fixes on the iPhone 12 and the Mi 9T
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-when: now
 reading-fixtures: Mi 9T account, a HEIC and a GIF pushed to the phone
 reading-procedure: Mi 9T: pick a HEIC in a surface that refuses it ("image_not_cleanable"), then a valid GIF; PASS = the notice disappears (if the picker is not drivable, record it). The iPhone half passed 2026-12-11.

@@ -1,7 +1,7 @@
 ## Reading owed - Birthdays on profiles (#3180, first stable `v1.6.9`): "gone the next day" and the settings lock, owed on the phones (a reading moved to 1.7.1)
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: accounts beta, alpha (Mi), gamma (iPhone)

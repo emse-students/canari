@@ -1,7 +1,7 @@
 ## P3 - Reading owed - An author republishes their own post as an association (2026-11-29)
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-also: C
 reading-when: now
 reading-fixtures: test officer account (Club Photo Fictif), a restricted-space reader

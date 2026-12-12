@@ -1,7 +1,7 @@
 ## P3 - Reading owed - A post's audio, the grid viewer's Download and the post page's full text, on both phones
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: a dev post with an audio file and a post with 5 pictures
