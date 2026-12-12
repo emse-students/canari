@@ -4,7 +4,7 @@ target: 1.10.1
 reading-bucket: C
 reading-when: now
 reading-fixtures: platform-admin seat, BDE-moderator seat, a test account whose bio is erased, read-only DB
-reading-procedure: Item 2: a BDE moderator erases a test account's bio; PASS = the row names the BDE, not the moderator. Item 3: bio_erasures toldAt is set, one row per erasure, none duplicated after the hourly pass. Item 4: with Moderation off on the test account an erasure writes no row. The phone view of item 1 needs an account erased by a different admin: record "not takeable" if the bench cannot.
+reading-procedure: Only what is left of the 2026-12-11 procedure: the phone view of item 1.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -33,3 +33,5 @@ day it is installed:
 Delete this file on PASS.
 
 **Read 2026-12-06, `1.9.0-alpha.5`, web: item 1 PASSES.** The notice is shown with the reason about a second after the erasure; a self-erasure tells nobody, by design. **Still owed:** the phone view of item 1, item 2 (a BDE moderator) and item 4 (the category off). The bench limit: no phone account can be erased by a different admin.
+
+**Taken on dev, 2026-12-12.** Taken on dev: item 2 the bell row names the BDE, not the moderator; item 3 toldAt set, one row per erasure (an erase of an empty bio is a 204 no-op, no row); item 4 with the moderation category disabled no bell row is written while the ledger row is told. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).

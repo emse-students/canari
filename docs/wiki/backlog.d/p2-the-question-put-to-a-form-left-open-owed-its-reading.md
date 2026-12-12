@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: G
 reading-when: now
 reading-fixtures: dev fixture map (dev-environment.md): Club d'Echecs Fictif with Canari Test Beta (MANAGE_FORMS only, W2) and Canari Test Zeta (creator without the flag, W9); dev DB backdating (allowlist)
-reading-procedure: Backdate a form with no answer to 22 days and run the 09:30 sweep or trigger; PASS = the MANAGE_FORMS holder has ONE row, no push, the creator none; Close on a card closes the form and removes card and row, a second sweep asks nothing; a new answer then 21 silent days asks once more. Read the production claim count read-only.
+reading-procedure: Only what is left of the 2026-12-11 procedure: step 4, the read-only production claim count (bucket G, production, not taken from dev).
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -54,3 +54,5 @@ followed by 21 silent days asks once more. A fail is a second row, a push, or a 
 2. Answer with Fermer on one card: PASS when the form closes and the card and the bell row both go. Run the sweep again: PASS when nothing new is asked.
 3. Submit a new answer, backdate again to 21 silent days, sweep: PASS when it asks once more.
 4. On production after the stable, read-only: the first sweep claimed the measured forms (re-measure the day before); record the count.
+
+**Taken on dev, 2026-12-12.** Taken on dev: two forms backdated 22 days were asked once each to every MANAGE_FORMS holder (one bell row, no push key for the type), the creator without the flag got none, Close removed the card row, a second sweep asked 0, a new answer made the next sweep ask once more with the new askedAt. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).

@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: D,E
 reading-when: now
 reading-fixtures: accounts A (author), B (writer), C (reader) on a seat each, a notified account for the bell, the Mi 9T and iPhone
-reading-procedure: Item 5: the bell of a notified account (comment, reply, mention) has no hidden words after a hide and gets them back after a restore. Then repeat items 1 and 3 on the Mi 9T and iPhone (a grey line with no name for a plain reader, A sees it dimmed, A restores it). Items 1-4 were read PASS on the web 2026-12-12.
+reading-procedure: Only what is left of the 2026-12-11 procedure: the fifth-report auto-hide restored by a moderator who is not the author (only four non-author test accounts exist, five distinct reporters cannot be produced) and the phone repeat of items 1 and 3.
 
 _2026-12-12: items 1 to 4 PASS on the web at the server and seat level, including item 4 with four inserted reporter rows and the fifth through a seat, and the publisher's refusal on an auto-hide ([verdicts](../device-readings-1-10-1-web-fixtures.md)). Left: item 5 (the bell) and the phone repeat of items 1 and 3._
 
@@ -50,3 +50,5 @@ Read on dev with three test accounts, on the web, then on a phone on a pre-relea
 2. Item 4: seed five distinct reporter accounts on dev (create test accounts or reports through the API) none being the author. PASS: the fifth report makes a grey line "apres plusieurs signalements", A and a moderator can show it again.
 3. Item 5: read the bell of a notified account: PASS the hidden comment's words are absent, back after a restore; a fifth-report auto-hide is restored by a moderator, not by A.
 4. Phone: repeat items 1 and 3 on the Mi 9T (adb) and the iPhone 12; PASS the same lines and controls.
+
+**Taken on dev, 2026-12-12.** Item 5 taken on dev: the bell row of the notified author carries the comment words, empty after hide, back after restore. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).

@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: D,E
 reading-when: now
 reading-fixtures: platform-admin web seat, both phones on dev, a gardanne account and the epsilon test account
-reading-procedure: Association Audience tab and profile campus prompt on both phones, /admin/read-access on web; PASS = each renders, no console error, the grid lists named read grants. Check 2 of the dev read-grants checks: a personal post by a gardanne account must not reach the granted reader.
+reading-procedure: Only what is left of the 2026-12-11 procedure: both phones (Association Audience tab, profile campus prompt), the web Audience tab, and check 2 (needs the epsilon test account credentials).
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -25,3 +25,5 @@ Built and in production since `v1.2.0` (WP-A #1582, WP-B #1584, #1593, WP-C #160
 1. On the Mi 9T and the iPhone 12 (dev build), open the Audience tab of an association page, the profile campus prompt and, as a platform admin on the web, `/admin/read-access`; PASS: each renders, no console error, and the grid lists the named read grants.
 2. Add the credentials of `canari-test-epsilon` to the rig's `test-accounts.json` (a test account is the lead's) and run check 2 of the dev read-grants checks ([profiles-and-access](../profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08)): a personal post by a gardanne account. PASS: the granted reader never sees a student's personal post.
 3. Record each in a sitting of [device-verification](../device-verification.md) and delete this entry on PASS.
+
+**Taken on dev, 2026-12-12.** Taken on dev: /admin/read-access as a platform admin renders and the grid lists named read grants; the only console error is the documented Cloudflare inline-script CSP report. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).

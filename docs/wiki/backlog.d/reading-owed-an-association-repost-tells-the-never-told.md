@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: D
 reading-when: now
 reading-fixtures: 2 test accounts (X in both associations, Y already told), 3 associations; read-only schema_migrations
-reading-procedure: Confirm migration 196 ran on dev. Announce a post as association 1, repost as association 2; PASS = X gets ONE "reposted a publication" bell row and push (Mi 9T), Y none; a third association's repost adds none for X or Y.
+reading-procedure: Only what is left of the 2026-12-11 procedure: the push on the Mi 9T.
 
 _2026-12-12: migration 196 is applied on dev (read-only `schema_migrations`, [verdicts](../device-readings-1-10-1-web-fixtures.md)); the announce-and-repost sitting is left._
 
@@ -33,3 +33,5 @@ none, and that a second repost by a third association adds none.
 1. Confirm migration 196 ran on dev (read-only `schema_migrations`). Two dev test accounts: X in both associations (never told the original), Y already told.
 2. Announce a post as the first association; repost it as the second. PASS: X gets ONE "a relaye une publication" bell row and push (read on the Mi 9T), Y none.
 3. A third association reposts: PASS no new row for X or Y.
+
+**Taken on dev, 2026-12-12.** Taken on dev: an announce told 23 readers (post_told via announce); with one reader never told, a repost as a second association told exactly that reader ONE association_repost row (via repost, newlyReached 1), an already told reader got none, a third association's repost reached 0. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).
