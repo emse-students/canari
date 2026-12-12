@@ -267,6 +267,28 @@ commit per group and not one per member.
    owed, `--only` picks parts. Posts and events go through `/api` from the client's own page, the
    salon through W1's composer, because its messages are end-to-end encrypted.
 
+## Claiming a seat, reading the dev database, writing a reversible dev fixture
+
+- **A seat is claimed by a `clients` entry, and only by one (2026-12-12).** `unlock.mjs`,
+  `identity.mjs` and the runners resolve a seat's account through `ownerByDevice()` in
+  `accounts.mjs`, which reads the `clients` array of every account in `test-accounts.json`: the
+  label is the FIRST token of an entry (a space or an opening parenthesis ends it), so an entry
+  must START with the seat name, e.g. `W6 (Chrome, CDP on 9228)`. A seat no entry names is "no
+  account claims this client": `unlock.mjs` skips it, its PIN screen stays up and a runner then
+  fails on a missing selector. The seat-to-account table lives in `names.mjs` (`ACCOUNT_OF`); the
+  two must agree. Edit the file by hand, keep a dated `.bak` copy beside it, and never print it.
+- **A dev database READ** is `psql(sql)` from `estate.mjs` (`docker exec` into the estate that
+  `SITE` names; there is no production branch). One-off: a three-line script that imports it and
+  prints the result. Read-only SQL needs no ledger line.
+- **A reversible dev WRITE** (a demo row on a TEST account, owner's standing yes, dev only): (a)
+  append the intended id and its undo to the private `WRITTEN-IDS.txt` in the state directory
+  BEFORE writing; (b) prefer the product's own API through a seat (`fetch` with the seat's own
+  token cookie, an ABSOLUTE URL, and under Git Bash `MSYS_NO_PATHCONV=1` plus bodies from a file)
+  to a raw `INSERT`, and use SQL only for what no API can make (rows by a reporter who does not
+  exist, a backdated timestamp); (c) read it back; (d) undo it in the same sitting, read the
+  undo back, and append `UNDONE` to the ledger. Groups a runner made go through
+  `cleanup.mjs --only <ids> --expect N` (the product deletes them), never through SQL.
+
 ## Running it
 
 `archive/run.mjs` is the one way in. It refuses to start a phase whose devices are not ready, and it reads
