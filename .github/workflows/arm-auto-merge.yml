@@ -243,6 +243,11 @@ jobs:
             # true for it: a push to a ready pull request raises its own `synchronize`.
             if [ "$EVENT_ACTION" = 'ready_for_review' ]; then
               echo "#$PR: the ready event carries a stale head ($HEAD_SHA); judging the current head $head_now, which no run has judged since it was pushed as a draft."
+              if ! [[ "$head_now" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::#$PR: the current head is not a commit id ($head_now) - not armed."
+                echo "armable=false" >> "$GITHUB_OUTPUT"
+                exit 1
+              fi
               HEAD_SHA="$head_now"
               echo "head_sha=$head_now" >> "$GITHUB_OUTPUT"
             else
