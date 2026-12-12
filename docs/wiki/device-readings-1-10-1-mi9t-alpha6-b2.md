@@ -25,4 +25,4 @@ private ledger first, undone and read back.
 - The bench web account of the second party left one browser device row; `stale-devices.mjs` refuses
   while other sessions' seats are unreadable, so it is for the lead to reap.
 
-Counts: two entries closed (bio notice, repost push), so `READING_CEILING` goes from 73 to 71.
+Counts: two entries closed (bio notice, repost push), so `READING_CEILING` goes down by two (69 to 67 after merging main).

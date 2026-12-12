@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: bench account
-reading-procedure: Still owed: lamp pulse until first use and the reduced-motion case (adb animator scale), the Pic drawing at 56/160 px, dark theme on a phone, the mode modal from Games "Jouer", the solved-lesson read on the iPhone, a 640-720 px height phone at text 130 % (adb `wm size` + font scale on the Mi 9T). PASS per each item of the entry; iOS text size is not drivable (record it).
+reading-procedure: Second emulator pass 2026-12-12 ([page](../device-readings-1-10-1-emulator-b2.md)) passed the lamp pulse until first use, the path page and lesson 1, the dark theme and the mode modal closing. Still owed: the reduced-motion case (the emulator animation scales do not reach `prefers-reduced-motion`, so a phone with the system setting), the Pic drawing at 56/160 px, the mode modal from Games "Jouer" (partly seen), the solved-lesson read on the iPhone, a 640-720 px height phone at text 130 % (adb `wm size` + font scale on the Mi 9T). PASS per each item of the entry; iOS text size is not drivable (record it).
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

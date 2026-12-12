@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: Mi 9T, iPhone 12, web seats W1 and W2, post/comment/room/event/form fixtures
-reading-procedure: Emulator half PARTIAL 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)): People, Communautes, Associations, Posts, Evenements, Salles and Parametres answered, the query left the device on exactly three requests (posts, directory, comments), the header stayed pinned with the keyboard up. Left: a message word with and without accent (an enrolled seat with readable history is needed), a message row opening its conversation AT that message, a comment W2 cannot see, the sign-out/in check, recents, the Mi 9T log "[SEARCH] local index" line with T, and the iPhone.
+reading-procedure: Emulator half PARTIAL 2026-12-12 ([first pass](../device-readings-1-10-1-emulator.md), [second pass](../device-readings-1-10-1-emulator-b2.md)): the sections answered, the query left the device on exactly three requests, the header stayed pinned, and on an enrolled E1 a received message word found its Discussions row. Left: the accented word (elephant/éléphant; E2 composer sends are hard to drive, a web seat is easier), a row opening its conversation AT that message including one far above, a comment W2 cannot see, the sign-out/in check, recents, the Mi 9T log "[SEARCH] local index" line with T, and the iPhone.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

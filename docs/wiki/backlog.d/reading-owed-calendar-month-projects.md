@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: D,E
 reading-when: now
 reading-fixtures: a BDE officer dev account, a reader, a reader of another space, a real photograph
-reading-procedure: As a BDE officer: save a month with a real photograph, reopen, save the next month (pre-filled, photo shared), publish, edit an event, republish; PASS = calendarSheetCount in the media stats does not grow. A busy month whose PNG and PDF pass 8 MiB uploads through the chunked path. As a reader on the Mi 9T and iPhone: PDF and PNG buttons appear only once published and both download through the OS save dialog; a reader of another space sees nothing; signed-out /calendar asks nothing; unpublish removes the buttons.
+reading-procedure: Web steps PASSED 2026-12-12 ([verdicts](../device-readings-1-10-1-web-alpha6.md)): save with a photo, reopen, next month pre-filled with the photo shared, publish, republish with the sheet count flat (settings edit), another space sees nothing, unpublish removes the sheet. Left: republish after an EVENT edit (the editor feed stayed empty for a validated event), a busy month whose PNG and PDF pass 8 MiB (chunked path), signed-out /calendar in a real tab. Then, as a reader on the Mi 9T and iPhone: PDF and PNG buttons appear only once published and both download through the OS save dialog; a reader of another space sees nothing; signed-out /calendar asks nothing; unpublish removes the buttons.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

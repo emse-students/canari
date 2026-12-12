@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: D,E
 reading-when: now
 reading-fixtures: 3 accounts + a second moderator M2 (made for the reading, restored after)
-reading-procedure: A nickname set by moderator M1 is reported by a member; as M2 open the nickname editor; PASS = the reported-nicknames section shows the reported text with clear and dismiss controls and the member sees no section. Repeat on the Mi 9T; PASS = same section, no horizontal overflow. Clear then dismiss; the admin queue follows.
+reading-procedure: Web half PASSED 2026-12-12 ([verdicts](../device-readings-1-10-1-web-alpha6.md)): the section, clear, dismiss, the admin queue and the muted-moderator refusal. Left: repeat on the Mi 9T and iPhone; PASS = same section, no horizontal overflow.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
