@@ -102,6 +102,7 @@ import {
   PAYMENT_PRICE_CHANGED,
   ISSUE_UNKNOWN_STUCK_TAG,
   ISSUE_UNKNOWN_UNREADABLE_TAG,
+  namesRequest,
   oldRequestSettleable,
   resumableWhere,
   resumeRowRefusal,
@@ -3118,6 +3119,12 @@ export class FormsService {
      * server older than it, which the page reads as "no hold offered".
      */
     seatHold?: { secondsLeft: number } | null;
+    /**
+     * The caller's answer is `pending` on a request it NAMES that a retry can settle ("Payer à
+     * nouveau", `resumePayment`): carried to the page so it never offers what the route would refuse
+     * (a request being issued, one with no Business to settle it with). Absent from an older server.
+     */
+    openRetryable?: boolean;
   }> {
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
     if (!form)
@@ -3258,6 +3265,10 @@ export class FormsService {
       resumable: released.resumable,
       cashSwitchable: released.cashSwitchable,
       seatHold: await this.seatHoldOf(form, userId),
+      openRetryable:
+        submission?.paymentStatus === 'pending' && offers.resume
+          ? await this.openRetryableOf(form, submission.id)
+          : false,
       ...(withAnswers ? { myAnswers: this.ownAnswerViews(form, ownRows) } : {}),
     };
   }
@@ -3322,6 +3333,24 @@ export class FormsService {
     );
     const answer = { submissionId: row.id, amountCents: row.totalPaid };
     return { resumable: resume ? answer : null, cashSwitchable: cash ? answer : null };
+  }
+
+  /** Whether a `pending` answer's request is open and settleable, so a retry may be offered. */
+  private async openRetryableOf(form: Form, submissionId: string): Promise<boolean> {
+    const row = await this.submissionRepo.findOne({
+      where: { id: submissionId },
+      select: {
+        id: true,
+        paymentRequestId: true,
+        stripeSessionId: true,
+        lydiaVendorToken: true,
+        lydiaOrderRef: true,
+        paymentCancelOrigin: true,
+      },
+    });
+    const offered = !!row && namesRequest(row) && oldRequestSettleable(row, !!form.associationId);
+    this.logger.debug(`[Forms] check ${formTag(form)}: open-request retry offered=${offered}`);
+    return offered;
   }
 
   /**
@@ -4111,6 +4140,28 @@ export class FormsService {
     }
     // Who may answer, and at what price, judged NOW and before anything is cancelled at Lydia.
     await this.assertResumeQuote(form, row, callerId, 'resume');
+    // THE CAPACITY IS DECIDED BEFORE ANYTHING IS CANCELLED AT LYDIA: a refusal after the settle would
+    // have spent the payer's open request for nothing. An answer that holds its OWN seat (a live
+    // pending one, a promoted one within its hold) needs no free one. Advisory here; repeated under
+    // the lock below, which stays the decision.
+    if (form.maxSubmissions) {
+      const holdsOwnSeat =
+        (await this.submissionRepo.count({ where: holdLive })) > 0 ||
+        (await this.submissionRepo.count({
+          where: livePaymentDueWhere(form.id, { id: submissionId }),
+        })) > 0;
+      if (!holdsOwnSeat) {
+        const taken = await this.submissionRepo.manager.transaction('READ COMMITTED', (m) =>
+          countSeatsTaken(m, form.id, callerId)
+        );
+        if (taken >= form.maxSubmissions) {
+          this.logger.log(
+            `[Forms] resumePayment ${submissionId} refused before settling: ${formTag(form)} is full (${taken}/${form.maxSubmissions})`
+          );
+          throw formRefusal(FORM_FULL, 'Form is full');
+        }
+      }
+    }
     // The old request, settled at Lydia before anything new exists. A row naming none (its request
     // was never issued, `releaseUnissuedRow`) has nothing payable to settle - unless it holds an
     // order_ref, read above (`settleIssueUnknown`).
@@ -4137,11 +4188,13 @@ export class FormsService {
       await this.submissionRepo.manager.transaction('READ COMMITTED', async (manager) => {
         await this.assertAssociationLiveUnderLock(manager, form, 'submit');
         await lockFormSeats(manager, form.id);
-        // A promoted answer still within its hold holds its OWN seat: it needs no free one.
+        // A promoted answer still within its hold, or a pending one whose request is retried within
+        // its hold, holds its OWN seat: it needs no free one (counting it would refuse the row
+        // against itself).
         const ownSeat =
           (await manager.count(Submission, {
             where: livePaymentDueWhere(form.id, { id: submissionId }),
-          })) > 0;
+          })) > 0 || (await manager.count(Submission, { where: holdLive })) > 0;
         // As in `submit`: the first in line takes every free place BEFORE this answer counts one.
         if (form.maxSubmissions && !ownSeat) {
           promotedHere = await promoteFromWaitlist(

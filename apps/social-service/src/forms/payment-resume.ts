@@ -121,7 +121,9 @@ export function oldRequestSettleable(
 }
 
 /** Whether the row names a request issued at the provider (an open one while it is `pending`). */
-function namesRequest(row: Pick<Submission, 'paymentRequestId' | 'stripeSessionId'>): boolean {
+export function namesRequest(
+  row: Pick<Submission, 'paymentRequestId' | 'stripeSessionId'>
+): boolean {
   return !!row.paymentRequestId || !!row.stripeSessionId;
 }
 

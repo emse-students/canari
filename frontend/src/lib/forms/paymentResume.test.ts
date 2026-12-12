@@ -78,6 +78,7 @@ describe('openPaymentRetryOffered', () => {
   const pending = {
     paymentPending: true,
     watching: true,
+    serverOffers: true,
     editing: false,
     closed: false,
     notOpenYet: false,
@@ -92,6 +93,7 @@ describe('openPaymentRetryOffered', () => {
   it.each([
     ['no payment is pending', { paymentPending: false }],
     ['the page does not know the answer', { watching: false }],
+    ['the server did not name the request as settleable', { serverOffers: false }],
     ['a change is being edited', { editing: true }],
     ['the form closed', { closed: true }],
     ['the form is not open yet', { notOpenYet: true }],

@@ -69,6 +69,8 @@ export function openPaymentRetryOffered(state: {
   paymentPending: boolean;
   /** The page watches the pending answer (it knows its id). */
   watching: boolean;
+  /** The server named the pending answer's request as settleable (`openRetryable` of `check`). */
+  serverOffers: boolean;
   editing: boolean;
   closed: boolean;
   notOpenYet: boolean;
@@ -78,6 +80,7 @@ export function openPaymentRetryOffered(state: {
   return (
     state.paymentPending &&
     state.watching &&
+    state.serverOffers &&
     !state.editing &&
     !state.closed &&
     !state.notOpenYet &&

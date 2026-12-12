@@ -307,6 +307,7 @@ describe('the form page offers to settle a failed card payment in person', () =>
         hasSubmitted: true,
         paymentStatus: 'pending',
         submissionId: 'live',
+        openRetryable: true,
       });
     const retry = () => document.querySelector('[data-testid="form-payment-retry-pending"]');
 
@@ -330,6 +331,18 @@ describe('the form page offers to settle a failed card payment in person', () =>
       await settle();
       expect(document.body.textContent).toContain(m.form_payment_resume_in_progress());
       expect(opened).toEqual([]);
+    });
+
+    it('offers nothing when the server does not name the request as settleable', async () => {
+      api.check = () =>
+        Promise.resolve({
+          ...fresh,
+          hasSubmitted: true,
+          paymentStatus: 'pending',
+          submissionId: 'live',
+        });
+      await render();
+      expect(retry()).toBeNull();
     });
 
     it('offers nothing while online payments are paused', async () => {

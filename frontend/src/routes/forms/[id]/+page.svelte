@@ -233,6 +233,8 @@
    * server named it (`cashSwitchable`), or null. "Payer en direct" moves THAT answer to cash.
    */
   let cashSwitchable = $state<ResumableAnswer | null>(null);
+  /** The server says the pending answer's open request can be settled by a retry (`check`). */
+  let openRetryable = $state(false);
   /** Which send the payer's e-mail prompt is for: a new answer, or the resume of the released one. */
   let payerPromptFor = $state<'submit' | 'resume'>('submit');
   /** The answer the resume's address prompt is for (the released one, or the pending one retried). */
@@ -494,6 +496,7 @@
     ownStatus = null;
     ownSubmissionId = null;
     cashSwitchable = null;
+    openRetryable = false;
     payerPromptFor = 'submit';
     formFull = false;
     holdEndsAtMs = null;
@@ -632,6 +635,7 @@
       adoptSeatHold(submission.seatHold);
       adoptWaitlist(submission);
       cashSwitchable = submission.cashSwitchable ?? null;
+      openRetryable = submission.openRetryable ?? false;
       slices = cursusSlicesOf(submission);
       hiddenItemIds = hidden ?? [];
       maySubmit = allowed ?? true;
@@ -856,6 +860,7 @@
       // (`cashSwitchable`), rather than re-filled.
       resumable = check.resumable ?? null;
       cashSwitchable = check.cashSwitchable ?? null;
+      openRetryable = check.openRetryable ?? false;
       if (outcome === 'error') {
         submitted = check.hasSubmitted;
         if (!submitted) shownAnswer = null;
@@ -1413,6 +1418,7 @@
       formFull = check.formFull;
       resumable = check.resumable ?? null;
       cashSwitchable = check.cashSwitchable ?? null;
+      openRetryable = check.openRetryable ?? false;
       adoptWaitlist(check);
     } catch (err) {
       console.warn(
@@ -1493,6 +1499,7 @@
         if (form?.id !== formShown) return;
         resumable = check.resumable ?? null;
         cashSwitchable = check.cashSwitchable ?? null;
+        openRetryable = check.openRetryable ?? false;
         formFull = check.formFull;
         submitted = check.hasSubmitted;
         adoptWaitlist(check);
@@ -1536,6 +1543,7 @@
       if (form?.id !== formShown) return;
       resumable = null;
       cashSwitchable = null;
+      openRetryable = false;
       paymentRetry = null;
       paymentPending = false;
       pendingCheckout = null;
@@ -1558,6 +1566,7 @@
         if (form?.id !== formShown) return;
         resumable = check.resumable ?? null;
         cashSwitchable = check.cashSwitchable ?? null;
+        openRetryable = check.openRetryable ?? false;
         formFull = check.formFull;
         // A form full with a list open: the person joins it by the ordinary send (`joinOffered`).
         adoptWaitlist(check);
@@ -1583,6 +1592,7 @@
     openPaymentRetryOffered({
       paymentPending,
       watching: !!pendingCheckout,
+      serverOffers: openRetryable,
       editing: !!editing,
       closed: isClosed,
       notOpenYet: isNotOpenYet,

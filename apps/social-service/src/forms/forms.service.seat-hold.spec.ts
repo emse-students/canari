@@ -2629,6 +2629,51 @@ describe('FormsService - the seat a pending payment holds', () => {
       expect(rows[0].paymentStatus).toBe('expired');
     });
 
+    // THE ANSWER'S OWN LIVE HOLD IS ITS SEAT: on a form capped at one answer, the person's own live
+    // pending row must not be counted against its own retry. Fails if it is.
+    it('retries an open request on a form full of this very answer', async () => {
+      const { service, rows, core } = lydia(
+        [released({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) })],
+        { maxSubmissions: 1 }
+      );
+      core.cancelAnswer = 'cancelled';
+      await expect(resume(service)).resolves.toMatchObject({ submissionId: 'ans' });
+      expect(core.calls.map((c) => c.route)).toEqual(['cancel-request', 'create-checkout-session']);
+      expect(rows[0].paymentRequestId).toBe('1001');
+    });
+
+    // Two taps at once on an open request: both settle it, ONE new request is issued.
+    it('lets exactly one of two concurrent retries issue a new request', async () => {
+      const { service, core } = lydia(
+        [released({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) })],
+        { maxSubmissions: 1 }
+      );
+      core.cancelAnswer = 'cancelled';
+      const results = await Promise.allSettled([resume(service), resume(service)]);
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(core.calls.filter((c) => c.route === 'create-checkout-session')).toHaveLength(1);
+    });
+
+    // CARRIED TO THE PAGE, NOT LEARNT BY FAILING: the open-request retry is named by `check` only
+    // when the row names a request a retry can settle.
+    it.each([
+      ['a request with its Business', {}, true],
+      ['a request with no Business to settle it with', { lydiaVendorToken: null }, false],
+      ['no request (being issued)', { paymentRequestId: null, stripeSessionId: null }, false],
+    ])('names the open-request retry for %s: %s', async (_label, over, expected) => {
+      const { service } = lydia([
+        released({
+          paymentStatus: 'pending',
+          paymentRequestedAt: ago(60_000),
+          lydiaVendorToken: 'vendor',
+          ...(over as Partial<Row>),
+        }),
+      ]);
+      await expect(service.hasSubmission('f1', 'u1')).resolves.toMatchObject({
+        openRetryable: expected,
+      });
+    });
+
     // A SECOND TAP AFTER A CHECKOUT IS LIVE is the retry of an open request (the payer left Lydia's
     // page): the first request is settled at Lydia, then exactly one new one is issued - never two
     // payable requests for one answer. Concurrent taps are refused below.
