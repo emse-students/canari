@@ -2192,29 +2192,41 @@ pub(crate) struct ExportAtEpoch {
 
 /// [`exporter_secret`] plus the epoch it ran at, read from the same manager state under the same
 /// lock: the pair cannot straddle a commit, unlike an `obtenir_epoch` beside an export.
+///
+/// ASYNC, ON THE BLOCKING POOL: a group call probes with this command on every group event, and the
+/// manager mutex can be held by a batch decrypt for seconds; a sync command would park the main
+/// thread (the UI) behind that lock, like the other heavy MLS commands it now matches.
 #[tauri::command]
-pub(crate) fn exporter_secret_at_epoch(
+pub(crate) async fn exporter_secret_at_epoch(
     group_id: String,
     label: String,
     context: Option<Vec<u8>>,
     key_len: usize,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<ExportAtEpoch, String> {
-    let lock = state
-        .mls_manager
-        .lock()
-        .map_err(|_| "Failed to lock state")?;
-    let manager = crate::state::live_manager(&lock)?;
+    log::debug!("[CALL_KEY] exporter_secret_at_epoch for group {group_id}");
+    let manager_state = state.mls_manager.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = manager_state
+            .lock()
+            .map_err(|_| "Failed to lock state".to_string())?;
+        let manager = crate::state::live_manager(&lock)?;
 
-    manager
-        .export_secret_at_epoch(
-            &group_id,
-            &label,
-            context.as_deref().unwrap_or(&[]),
-            key_len,
-        )
-        .map(|(secret, epoch)| ExportAtEpoch { secret, epoch })
-        .map_err(|e| e.to_string())
+        manager
+            .export_secret_at_epoch(
+                &group_id,
+                &label,
+                context.as_deref().unwrap_or(&[]),
+                key_len,
+            )
+            .map(|(secret, epoch)| ExportAtEpoch { secret, epoch })
+            .map_err(|e| {
+                log::debug!("[CALL_KEY] export at epoch refused: {e}");
+                e.to_string()
+            })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Stores the new deviceKeyB64 straight into the keystore after a PIN change.

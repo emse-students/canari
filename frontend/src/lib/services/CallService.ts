@@ -58,6 +58,7 @@ import {
   deriveGroupCallKeysForRoster,
   deriveSenderKeyAt,
   keyFingerprint,
+  sameKeyBytes,
   type CallKeys,
   type CallRole,
   type EpochGroupCallKeys,
@@ -79,6 +80,8 @@ import { callMediaKind, type CallTransformOptions } from '$lib/utils/callFrameAa
 import {
   CallE2eBypassedError,
   CallE2eSetupError,
+  CallKeyExportError,
+  CallKeyMembershipLostError,
   CallSetupAbandonedError,
   CallE2eUnsupportedError,
   CallInitiateError,
@@ -4894,7 +4897,10 @@ export class CallService {
           signal
         ),
       roll: () => this.rollGroupKeys(groupId, callId, ac.signal),
-      onRollFailed: (e) => this.holdSending(ac.signal, e),
+      onRollFailed: (e) => {
+        if (e instanceof CallKeyMembershipLostError) this.leaveRemovedCall(ac.signal, e);
+        else this.holdSending(ac.signal, e);
+      },
       signal: ac.signal,
     }).catch((e: unknown) => {
       if (ac.signal.aborted) return;
@@ -4902,6 +4908,40 @@ export class CallService {
       this.holdSending(ac.signal, e);
       appendLog(`[Call] ERROR the call-key watch ended (${String(e)}) - nothing more is sent`);
     });
+  }
+
+  /**
+   * THIS DEVICE WAS REMOVED from the call's group (`CallKeyMembershipLostError`): no key can follow
+   * a group it is no longer in, and a removed member must leave the call rather than sit in it with
+   * a withdrawn key. The call ends locally (no hangup notice: the group no longer accepts one from
+   * this device), as a failure, at ERROR.
+   */
+  private leaveRemovedCall(signal: AbortSignal, cause: CallKeyMembershipLostError): void {
+    if (signal.aborted) return;
+    appendLog(
+      `[Call] ERROR this device was removed from the call's group (${String(cause.cause)}) - leaving the call`
+    );
+    showToast(m.call_group_membership_lost(), 'error');
+    this.endCall(false, undefined, false, true);
+  }
+
+  /**
+   * Types a failed export at the throw: the exporter refusing because this device is no longer a
+   * member (`isGroupActive` is false, a fact, never an error message) is
+   * {@link CallKeyMembershipLostError}; anything else (a teardown, a manager not ready, a refused
+   * export) is {@link CallKeyExportError}, which keeps sending withdrawn until the next group event
+   * retries. A membership read that itself fails proves nothing, so it is the second kind.
+   */
+  private async typeExportFailure(groupId: string, cause: unknown): Promise<Error> {
+    appendLog(`[Call] the group's exporter refused the call-key export (${String(cause)})`);
+    try {
+      if ((await this.mlsService.isGroupActive(groupId)) === false) {
+        return new CallKeyMembershipLostError(groupId, { cause });
+      }
+    } catch (inner) {
+      appendLog(`[Call] the membership read after a refused export failed too (${String(inner)})`);
+    }
+    return new CallKeyExportError({ cause });
   }
 
   /**
@@ -4920,7 +4960,7 @@ export class CallService {
       this.flushHoldRepeats();
       this.holdCause = why;
       appendLog(
-        `[Call] ERROR the call keys could not follow the group's epoch (${why}) - sending is withdrawn until a rollover succeeds (held epoch ${this.groupKeys?.epoch ?? '?'})`
+        `[Call] ERROR the call keys could not follow the group's epoch (${why}) - sending is withdrawn until a rollover succeeds, cleared by ${cause instanceof CallKeyExportError ? cause.clearedBy : 'the next successful roll'} (held epoch ${this.groupKeys?.epoch ?? '?'})`
       );
     }
     this.encryptionWorker?.postMessage({ type: 'holdSend' });
@@ -4968,14 +5008,20 @@ export class CallService {
     // member) proves whether the group moved. Same epoch, sending not withdrawn: nothing to roll,
     // and no per-member derivation on every wake. Never a memo of the cache's answer: a cache stuck
     // on a wrong value would then hide a real move from the one thing that proves it.
-    const probe = await deriveSenderKeyAt(
-      (g, label, context, length) => this.mlsService.exportSecretAtEpoch(g, label, context, length),
-      groupId,
-      callId,
-      self
-    );
+    const exportAt = async (g: string, label: string, context: Uint8Array, length: number) => {
+      try {
+        return await this.mlsService.exportSecretAtEpoch(g, label, context, length);
+      } catch (e) {
+        throw await this.typeExportFailure(groupId, e);
+      }
+    };
+    const probe = await deriveSenderKeyAt(exportAt, groupId, callId, self);
+    // BYTES, NOT EPOCH NUMBERS: a fork repair or an external rejoin can land on the same epoch
+    // number with another secret (and the 16-bit key id wraps), so the probe's key is compared with
+    // the one the call holds.
+    const sameSecret = sameKeyBytes(probe.key, base.send);
     probe.key.fill(0);
-    if (probe.epoch === base.epoch && !this.sendHeld) {
+    if (probe.epoch === base.epoch && sameSecret && !this.sendHeld) {
       const reading = this.mlsService.getEpoch(groupId);
       if (reading !== this.laggingEpochReading) {
         this.laggingEpochReading = reading;
@@ -5001,14 +5047,14 @@ export class CallService {
     // raised, so the next wake's same-epoch roll restores sending instead of leaving it withdrawn.
     if (!this.sendHeld) {
       appendLog(
-        `[Call] the export proves the group moved (epoch ${base.epoch} -> ${probe.epoch}) - sending is withdrawn while the call keys are derived`
+        `[Call] the export proves the group moved (epoch ${base.epoch} -> ${probe.epoch}${sameSecret ? '' : ', another secret'}) - sending is withdrawn while the call keys are derived`
       );
       this.sendHeld = true;
       worker.postMessage({ type: 'holdSend' });
     }
     const keys = await deriveGroupCallKeysForRoster(
       async () => (await this.mlsService.getGroupMemberIdentities(groupId)).map(peerUserOf),
-      (g, label, context, length) => this.mlsService.exportSecretAtEpoch(g, label, context, length),
+      exportAt,
       groupId,
       callId,
       self
@@ -5021,17 +5067,10 @@ export class CallService {
       zero();
       return;
     }
-    // THE EXPORT'S OWN EPOCH DECIDES whether the group moved, never `getEpoch` (a JS cache on Tauri,
-    // which may lag or read empty): keys derived at the epoch the worker already holds are the keys
-    // it holds, and rolling to them would be refused. Sending is withdrawn only after a failed roll
-    // (`sendHeld`): then the same-epoch set IS the roll that restores it.
-    if (keys.epoch === base.epoch && !this.sendHeld) {
-      zero();
-      appendLog(
-        `[Call] the wake found the call keys already at epoch ${keys.epoch} - nothing to roll`
-      );
-      return;
-    }
+    // Same key id, another secret: the worker REPLACES in place (`replace`), where a same-id set of
+    // the same secret is a restore of a withdrawn send key. Sending is always withdrawn by here (the
+    // proven-move hold above), so a same-secret set at the held epoch IS the restore.
+    const replace = keys.keyId === base.keyId && !sameKeyBytes(keys.send, base.send);
     appendLog(
       `[Call] the group moved to epoch ${keys.epoch} - rolling the call keys (key_id ${base.keyId} -> ${keys.keyId}, ${keys.receive.size} participant key(s))`
     );
@@ -5065,10 +5104,10 @@ export class CallService {
       worker.addEventListener('message', onMessage);
       const send = keys.send.slice().buffer;
       const receive = [...keys.receive].map(([peer, k]) => ({ peer, key: k.slice().buffer }));
-      worker.postMessage({ type: 'rollGroupKeys', rollId, keyId: keys.keyId, send, receive }, [
-        send,
-        ...receive.map((r) => r.key),
-      ]);
+      worker.postMessage(
+        { type: 'rollGroupKeys', rollId, keyId: keys.keyId, send, receive, replace },
+        [send, ...receive.map((r) => r.key)]
+      );
     });
     // The call ended while the worker took them: `abandon` zeroed them, nothing is held.
     if (signal.aborted || this.groupKeys !== base) return;

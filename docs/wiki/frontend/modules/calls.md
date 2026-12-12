@@ -4975,6 +4975,19 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   send key and so releases the hold; an early return leaves `sendHeld` raised, so the next wake's
   same-epoch roll restores sending. This hold is no failure: no ERROR, no toast (those are for a
   failed roll, `sendHeldReported`).
+- **The probe compares BYTES, not epoch numbers.** The probe's send key is compared with the one
+  the call holds (`sameKeyBytes`): a fork repair or an external rejoin landing on the same epoch
+  number with another secret (or the 16-bit key id wrapping) still rolls. Same key id, another
+  secret: the roll command carries `replace: true` and the worker installs the new secret in place
+  (no `previous` kept: the ids cannot tell the generations apart); without the flag a same-id set
+  stays refused.
+- **A failed export is typed at the throw, from a fact.** After a refused export the page asks
+  `isGroupActive` (never the error message): `false` is `CallKeyMembershipLostError`, and the call
+  ENDS locally (ERROR, toast `call_group_membership_lost`): a removed member leaves. Anything else
+  is `CallKeyExportError` (a teardown, a manager not ready, a refused export, or a membership read
+  that itself failed): sending stays withdrawn (fail-closed) and the ERROR line names what clears it,
+  `clearedBy` = the next group event, since every frame, commit, pull or catch-up ending wakes the
+  loop; never a clock. The session ending ends the watch, and the call with it.
 - **A stale receive key is typed, not a failure.** `addReceiveKey` for a key id other than the call's
   current one (derived for a generation a rollover has replaced or is replacing) is answered with the
   typed `staleKeyId` (never a prose `keyError`): the leg joins `rollWaits`, derives again after the

@@ -175,7 +175,13 @@ const workerAnswers = {
   /** The participants keyed later, one `addReceiveKey` each, in order. */
   added: [] as string[],
   /** The wire fields of every key command, in order: the call key id and the rollover's id (WP-GC2 epoch keys). */
-  commands: [] as { type: string; keyId?: number; rollId?: number; peer?: string }[],
+  commands: [] as {
+    type: string;
+    keyId?: number;
+    rollId?: number;
+    peer?: string;
+    replace?: boolean;
+  }[],
   /** How the worker answers a `rollGroupKeys`: with `keysRolled`, or refusing with `keyError`. */
   rollAnswer: 'ok' as 'ok' | 'refuse',
   /** How many next `addReceiveKey` commands the worker answers with the typed `staleKeyId`. */
@@ -206,6 +212,7 @@ vi.mock('../workers/encryption.worker?worker', () => ({
       peer?: string;
       keyId?: number;
       rollId?: number;
+      replace?: boolean;
     }) {
       if (['setGroupKeys', 'addReceiveKey', 'rollGroupKeys', 'holdSend'].includes(msg.type)) {
         workerAnswers.commands.push({
@@ -213,6 +220,7 @@ vi.mock('../workers/encryption.worker?worker', () => ({
           keyId: msg.keyId,
           rollId: msg.rollId,
           peer: msg.peer,
+          ...(msg.replace === undefined ? {} : { replace: msg.replace }),
         });
       }
       if (msg.type === 'rollGroupKeys' || msg.type === 'holdSend') {
@@ -688,6 +696,8 @@ const fakeMls = {
   // The commit log holds nothing the mailbox lacks unless a test says so.
   catchUpFromCommitLog: vi.fn(async (_groupId: string) => 'still-behind' as const),
   // The conversation's MLS tree: this device is alice's; bob and carol are the other members.
+  // Still a member of the conversation, unless a test says it was removed.
+  isGroupActive: vi.fn(async (_groupId: string) => true),
   getGroupMemberIdentities: vi.fn(async () => ['alice:device-1', 'bob:device-b', 'carol:device-c']),
   // A key filled with the context's LAST byte: `...|caller` and `...|callee` give different keys.
   exportSecret: vi.fn(async (_g: string, _l: string, context: Uint8Array) =>
@@ -6717,6 +6727,66 @@ describe('a group call, client side (WP-GC2)', () => {
         );
         expect(posted('rollGroupKeys')).toHaveLength(0);
       });
+    });
+
+    it('an export refused because this device was REMOVED ends the call, typed from the membership fact', async () => {
+      const service = newService();
+      await groupCaller(service);
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValueOnce(new Error('Group not found'));
+      vi.mocked(fakeMls.isGroupActive).mockResolvedValueOnce(false);
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('ERROR this device was removed')])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      // It left: no hold for a retry, no roll.
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      expect(posted('holdSend')).toHaveLength(0);
+    });
+
+    it('an export refused while still a member holds sending, names what clears it, and the next group event restores it', async () => {
+      const service = newService();
+      await groupCaller(service);
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValueOnce(new Error('WC not initialized'));
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      // Still in the call, fail-closed, and the ERROR line says which event clears it.
+      expect(['ended', 'idle']).not.toContain(get(service.callState));
+      expect(posted('holdSend')).toHaveLength(1);
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('cleared by the next group event')])
+      );
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+    });
+
+    it('the probe compares key BYTES: the same epoch with another secret still rolls, as a replacement', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      exports.mockImplementation(async (_g: string, _l: string, context: Uint8Array) => ({
+        secret: new Uint8Array(32).fill(context[context.length - 1] ^ 0x55),
+        epoch: callGroup.local,
+      }));
+      try {
+        applyCallGroupFrame(callGroup.local);
+        await settle();
+        await settle();
+      } finally {
+        exports.mockImplementation(async (_g: string, _l: string, context: Uint8Array) => ({
+          secret: new Uint8Array(32).fill(context[context.length - 1]),
+          epoch: callGroup.local,
+        }));
+      }
+      const rolls = posted('rollGroupKeys');
+      expect(rolls).toHaveLength(1);
+      expect(rolls[0]).toMatchObject({ replace: true });
+      expect(posted('holdSend')).toHaveLength(1);
     });
 
     it('a hold set by a failed probe is retried by the next wake even once the cache reads the held epoch', async () => {

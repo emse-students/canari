@@ -14,6 +14,7 @@ function harness(startEpoch: number) {
   const abort = new AbortController();
   let rolls = 0;
   let probes = 0;
+  const cacheAtRoll: number[] = [];
   const loop = watchCallKeyEpoch({
     whenFrameApplied: (signal) =>
       new Promise<void>((resolve, reject) => {
@@ -24,6 +25,7 @@ function harness(startEpoch: number) {
       probes++;
       if (native === held) return;
       rolls++;
+      cacheAtRoll.push(cache);
       held = native;
     },
     onRollFailed: () => undefined,
@@ -43,6 +45,7 @@ function harness(startEpoch: number) {
     probes: () => probes,
     held: () => held,
     cache: () => cache,
+    cacheAtRoll: () => cacheAtRoll,
   };
 }
 
@@ -79,6 +82,8 @@ describe('watchCallKeyEpoch', () => {
     await h.frame({ native: 6, cache: 5 });
     expect(h.probes()).toBe(before + 1);
     expect(h.rolls()).toBe(1);
+    // The roll RAN while the cache still read the old epoch: nothing gated it on the cache.
+    expect(h.cacheAtRoll()).toEqual([5]);
     expect(h.held()).toBe(6);
     expect(h.cache()).toBe(5);
     h.abort.abort();

@@ -201,6 +201,8 @@ interface WorkerCommand {
    * a peer is not enough to name one).
    */
   rollId?: number;
+  /** A `rollGroupKeys` whose secret the page proved (as bytes) changed under the SAME key id: replaced in place. */
+  replace?: boolean;
 }
 
 /**
@@ -251,7 +253,8 @@ async function handleCommand(data: WorkerCommand): Promise<void> {
           data.send,
           Array.isArray(data.receive) ? data.receive : [],
           groupKeyId(data),
-          data.rollId
+          data.rollId,
+          data.replace === true
         );
         return;
       case 'holdSend':
@@ -409,13 +412,16 @@ async function installKeys(
  * set (a member the commit removed) loses its keys at once. Refused, with the previous set left in
  * place, for a call that was never keyed as a group call, a missing id, or the id already current
  * while a send key is held (the epoch moved by a multiple of 65 536: it could not be told from the
- * key it replaces). The same id with the send key withdrawn is a restore: only the send key returns.
+ * key it replaces) UNLESS the page says `replace`, having compared the secrets as bytes: then the
+ * secret is replaced in place under the same id. The same id with the send key withdrawn is a
+ * restore: only the send key returns.
  */
 async function rollKeys(
   send: ArrayBuffer | undefined,
   receive: Array<{ peer: string; key: ArrayBuffer | undefined }>,
   keyId: number | null,
-  rollId: number | undefined
+  rollId: number | undefined,
+  replace = false
 ): Promise<void> {
   const extra = rollId === undefined ? {} : { rollId };
   const refuse = (detail: string) => self.postMessage({ type: 'keyError', detail, ...extra });
@@ -426,6 +432,34 @@ async function rollKeys(
   }
   if (keyId === null) {
     refuse('a rollover without a valid key id');
+    return;
+  }
+  if (replace && keyId === sendKeyId) {
+    // THE PAGE PROVED THE SECRET CHANGED UNDER THE SAME ID (a fork repair or an external rejoin
+    // landing on the same epoch number, or the 16-bit id wrapping): compared as bytes there, so it
+    // is a replacement, not a refusal. The ids cannot tell the generations apart, so nothing is
+    // kept as `previous`: a frame still sealed under the old secret fails to open, which is the
+    // honest outcome of a secret that no longer authorises anyone.
+    const set = await prepareKeySet(send, receive, keyId, extra);
+    if (!set) return;
+    if (sendKey && set.send.digest === sendDigest) {
+      refuse(`a replacement under key id ${keyId} carries the send key already held`);
+      return;
+    }
+    const droppedPeers = [...receiveKeys.keys()].filter((p) => !set.receive.has(p));
+    sendKey = set.send.key;
+    sendDigest = set.send.digest;
+    receiveKeys.clear();
+    for (const [peer, gen] of set.receive) {
+      receiveKeys.set(peer, { current: gen, previous: null, retiredId: null, abandonedId: null });
+    }
+    self.postMessage({
+      type: 'keysRolled',
+      keyId,
+      peers: receiveKeys.size,
+      dropped: droppedPeers,
+      ...extra,
+    });
     return;
   }
   if (keyId === sendKeyId && sendKey) {
