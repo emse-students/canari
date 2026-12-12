@@ -1,13 +1,10 @@
 import { FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
-import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import {
   reportDelegationRefusal,
   reportFollowerTabRefusal,
 } from '$lib/utils/chat/conversationRefusalMessage';
-import {
-  delegateCommitToLeader,
-  type DelegatedCommitOp,
-} from '$lib/utils/chat/tabCommitDelegation';
+import { type DelegatedCommitOp } from '$lib/utils/chat/tabCommitDelegation';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /**
  * Enters a community's or a salon's key group on a member's GESTURE (creating a community or a
@@ -29,8 +26,8 @@ export async function enterKeyGroupOnGesture(
   op: Extract<DelegatedCommitOp, { kind: 'enter-community-key-group' | 'enter-salon-group' }>,
   enterHere: () => Promise<void>
 ): Promise<boolean> {
-  if (getTabLeadership() === 'follower') {
-    const answer = await delegateCommitToLeader(op);
+  if (mlsGestureHost().handsOver()) {
+    const answer = await mlsGestureHost().handOver(op);
     if (answer.status === 'done') return true;
     reportDelegationRefusal(answer.reason);
     return false;

@@ -10,7 +10,6 @@ import {
   type RecoveryCodeOrigin,
 } from '$lib/crypto/deviceRecoveryCode';
 import { fromHex, saveMlsState, hasMlsState, exportMlsStateAsHex } from '$lib/utils/hex';
-import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import type { IStorage } from '$lib/db';
 import type { IMlsService } from '$lib/mlsService';
 import type { OneDeviceAddResult } from '$lib/mls-client/IMlsService';
@@ -93,6 +92,7 @@ import {
 } from '$lib/mls-client/refusedDevices';
 import { isNeverAdmitted, syncAdmissionFlags } from './admissionState';
 import { createChangeLatch } from '$lib/utils/changeLatch';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /** The `[DISCOVERY] UI group ... kept` verdicts already said, by group - see `createChangeLatch`. */
 export const uiKeptLatch = createChangeLatch();
@@ -1784,7 +1784,7 @@ export async function importUserBackup(params: {
       // is refused at its next write and reloads onto it.
       const outcome = await saveMlsState(userId, fromHex(backup.mlsState), {
         isEnded: () => false,
-        holdsNoLead: refusesCommitsHere,
+        holdsNoLead: () => !mlsGestureHost().runsHere(),
       });
       log(
         outcome === 'written'

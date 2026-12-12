@@ -22,6 +22,10 @@ review's three items), 5 the switch on for dev with the leader-tab deletion; the
 [hand-off-hold-failure-stops-the-ratchet](hand-off-hold-failure-stops-the-ratchet.md)**: a hold the
 port rejects is a hold not taken, and the page stops its ratchet on it (answered in PR 2, at the port host and again in the worker, tested).
 
+**Between pull requests 2 and 3 sits the gesture host**, one seam every commit-bearing gesture asks
+which tab runs it, in-page and with no behaviour change
+([the step](../frontend/mls-shared-worker.md#the-gesture-host-a-step-of-slice-3-between-pull-requests-2-and-3-2026-12-06)).
+
 **What the spike settled** (Chrome 158, Firefox 161 and a WebKit build, measured with
 `tools/shared-worker-probe/`; sources for the rest are on the page):
 - IndexedDB, Web Locks, WASM, a `WebSocket` carrying the `HttpOnly` cookie and a `fetch` carrying
