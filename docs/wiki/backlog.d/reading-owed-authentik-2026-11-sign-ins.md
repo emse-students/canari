@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: dev test accounts, `gh`, private ops notes
 reading-procedure: (1) Canari web on dev: sign in through the CAS, sign out, sign in again; PASS = both complete and the test worker logs no "Failed to decode task" after its first start on 2026.11. (2) A passing sign-in on dev ended from Canari reaches the CAS logout with no page on the way. (3) Morning preflight on the new pin is green on both stacks (`gh run list`). (4) Sky, MiGallery and Le Cercle sign-ins need production accounts: owner's-hand, considered passed. If production's MiConnect is on 2026.11, read its auth log read-only for failures.
 
+_2026-12-12: owner rule (c) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): read on production, read-only ([production evidence](../device-readings-1-10-1-prod-evidence.md)): production MiConnect on 2026.11 since 2026-12-11 01:01 UTC: 250 authorizations, 75 CAS callbacks, 123 token answers 200, 13 completed sign-outs, 0 `Failed to decode task`, the 7 callback warnings no worse than the 2026.8.6 baseline. CLOSED: item 1 (CAS sign-in and sign-out, the worker queue) and the production half of item 4. LEFT: item 2, the passing sign-in ended from Canari on dev._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-11: item 4 (Sky, MiGallery, Le Cercle production accounts) is an owner's-hand reading, considered passed per the 2026-12-07 decision._

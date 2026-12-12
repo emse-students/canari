@@ -964,7 +964,7 @@ kept hangup notices; no ghost ring; the stuck failure after the commit log, no f
 PIN-gate answer joining on the retried login's client; a follower dropping its answer and ending the
 ring; a service retired mid-call, or under another account, sending nothing as it; a session end
 with no toast; the screen timed per shape). **Owed:** the reading in
-[backlog](../../backlog.d/p2-an-answer-on-the-call-ring-waits-for-every-conversation-before-the-screen-and-the-join.md).
+backlog (entry deleted 2026-12-12).
 
 ### The pull the wait asks ends at its listing (1.8.6, 2026-12-03)
 
