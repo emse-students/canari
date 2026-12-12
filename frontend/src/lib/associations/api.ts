@@ -2579,6 +2579,20 @@ export async function listAssociationRefunds(
 }
 
 /**
+ * The refund standings and refunds of a DELEGATED child's payments that `associationId` (the
+ * receiver) took, so its delegation section can refund them. A 403 means the member lacks
+ * MANAGE_PAYOUT_ACCOUNT on the receiver: the refund controls stay hidden.
+ */
+export async function listChildRefunds(
+  associationId: string,
+  childId: string
+): Promise<{ standings: RefundStanding[]; refunds: AssociationRefund[] }> {
+  return request(
+    `/api/associations/${encodeURIComponent(associationId)}/payment-delegation/children/${encodeURIComponent(childId)}/refunds`
+  );
+}
+
+/**
  * Refunds a payment through Lydia. Answers the refund - read its `state`: a resent request answers
  * the first one whatever came of it, and a refund Lydia confirmed but Canari failed to save is
  * `unrecorded`. Throws a {@link SocialApiError} otherwise - a 504 `LYDIA_REFUND_UNCONFIRMED` when
