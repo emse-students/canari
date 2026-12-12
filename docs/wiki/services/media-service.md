@@ -1216,7 +1216,7 @@ by a refusal - with no staging-removal WARN allowed).
 
 ## Moving the state to Postgres (owner, 2026-12-05)
 
-**The decision.** The release gap of this service ([backlog](../backlog.d/p2-media-service-and-call-service-have-a-gap-on-each-release.md))
+**The decision.** The release gap of this service ([backlog](../device-readings-1-10-1-web-final.md))
 is closed ARCHITECTURALLY: what the service holds in its process or on its own volumes moves into
 Postgres, so that the old and the new container can serve at the same time during a deploy, and the
 service becomes `canari.deploy.replace: overlap` like every other one ([cicd](../cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
