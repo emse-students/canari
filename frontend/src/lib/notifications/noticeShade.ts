@@ -22,6 +22,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
+import { parseOwnLink } from '$lib/mobile/ownSchemeLink';
 import { appRouteForDeepLink, proposalQueueAssociationId } from '$lib/mobile/deepLinkRoutes';
 
 /**
@@ -31,7 +32,11 @@ import { appRouteForDeepLink, proposalQueueAssociationId } from '$lib/mobile/dee
  */
 export function bannerRouteKey(deepLink: string): string | null {
   try {
-    const url = new URL(deepLink);
+    const url = parseOwnLink(deepLink);
+    if (!url) {
+      console.warn("[noticeShade] a banner's link is not of our scheme - it has no route");
+      return null;
+    }
     const proposals = proposalQueueAssociationId(url);
     // Reached by slug, so it has no route to compare: its own key, which only the bell's opening matches.
     if (proposals) return `proposals:${proposals}`;

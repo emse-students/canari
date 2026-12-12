@@ -1,4 +1,4 @@
-import { MOBILE_APP_PROTOCOL } from '$lib/mobile/appSiteAssociation';
+import { parseOwnLink } from '$lib/mobile/ownSchemeLink';
 
 /**
  * The conversation an app link opens (`fr.emse.canari://chat/{groupId}`), or `null` when it opens
@@ -7,13 +7,8 @@ import { MOBILE_APP_PROTOCOL } from '$lib/mobile/appSiteAssociation';
  * (`resumeOpening.svelte.ts`) - two parses could disagree about what "the same conversation" is.
  */
 export function chatTargetOfLink(link: string): string | null {
-  let u: URL;
-  try {
-    u = new URL(link);
-  } catch {
-    return null;
-  }
-  if (u.protocol !== MOBILE_APP_PROTOCOL || u.host !== 'chat') return null;
+  const u = parseOwnLink(link);
+  if (!u || u.name !== 'chat') return null;
   const id = u.pathname.replace(/^\//, '');
   return id || null;
 }
