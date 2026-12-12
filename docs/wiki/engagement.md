@@ -1271,7 +1271,7 @@ server.** The accepted limit: a post seen on another device is not recognised th
   `SeenTrendContractTests` (Swift, not wired to a target, like its siblings). **The native code is
   verified by compiling only** - Kotlin and Rust compile and run their tests in CI, the Swift and
   Objective-C are compiled by the iOS build; none of it has run on a device. The reading owed is
-  [an entry](backlog.d/reading-owed-a-campus-trend-for-a-displayed-post-shows-nothing.md).
+  an entry.
 
 #### The deploy of 2026-11-10, and what it changed
 

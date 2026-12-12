@@ -6,7 +6,7 @@ Recorded so no question answered here is asked again. Each line names where its 
    reading heard the music stop while recording; that is the wanted behaviour, not a defect, and the
    reading row that said "NOT ducked" is corrected
    ([sounds](../frontend/sounds.md#a-voice-note-is-a-recording-not-a-call-owner-2026-11-20),
-   [reading](../backlog.d/reading-owed-voice-notes-are-recorded-not-called.md)).
+   reading).
 2. **The manual readings are validated as PASS** (owner, 2026-11-22): the rotation of the video, live and camera screens, the iPhone landscape close circle, the live viewer's sound and its landscape reactions, and the Pixel check of #3951. Their entries are deleted ([screen-orientation](../frontend/screen-orientation.md), [device-verification](../device-verification.md)). The FORTIFY entry for the Mi 9T is deleted too: nobody owes it a reading.
 3. **A diagnostic trace of row versions is accepted as is** for `1.7.3`: it stays as shipped, with no further work planned.
 4. **The anonymous-form tail is at most two small groups** (owner, 2026-11-22): what is left of it is cut into no more than two small pull requests.
