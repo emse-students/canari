@@ -24,7 +24,7 @@ made, undone and read back (the list is at the end).
 The "form clear answer repeat" named in the brief matches no open entry or campaign row in this
 tree (an earlier sitting closed it), so there was nothing to read.
 
-## Counted done under rule (a), Mi 9T half only (the entry stays for its iPhone half)
+## Counted done under rule (a), Mi 9T half only (main closed those entries meanwhile with the iPhone halves)
 
 - **An unnamed group's dead-app push, long-ring candidates, video compression (sound, rotated and
   Files-picker items), the call answered without the app lock, the campus trend, the report notice

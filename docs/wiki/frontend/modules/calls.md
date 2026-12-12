@@ -690,7 +690,7 @@ Objective-C was not compiled at all** (written on Windows; the iOS CI job is its
 - **K8**: full-screen CallKit on the lock screen. Slide to answer, then "More > Open in Canari", then
   the PIN, joined. The bench phone has no device passcode, so no Face ID step showed. An answer
   opened 42 s late lost the call (fixed 2026-12-05: the answer reaches the server at the tap,
-  [its reading](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)).
+  its reading).
 - **K8b**: the caller's cancel ended the CallKit ring within a second (`ended (reason=2)`), better
   than the named limitation.
 - **The foreground ring** flashed a CallKit banner over the in-app ring
@@ -1403,7 +1403,7 @@ started and the person holding the phone may answer.
 
 | | What it does | What a person holding the phone gains | Cost |
 |---|---|---|---|
-| **A. Status quo** | the answer waits for the app lock | nothing new | the friction the owner reports; and the answer can be lost past the ring's deadline ([backlog](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)) |
+| **A. Status quo** | the answer waits for the app lock | nothing new | the friction the owner reports; and the answer can be lost past the ring's deadline (backlog) |
 | **B. Call-only session after the phone's unlock** (recommended) | an answer drained from the native ring (`pending_call_accept.json`, written ONLY by the ring's private intent, never by a link) opens the session with the unattended key read (`unattendedKeyRead`, the path "Rester connecté" and the 12 h window take) and joins, while `PinModal` STAYS UP: the call is the top bar above the keypad; the feed and every conversation stay behind it until the PIN or the fingerprint; the call's end leaves the keypad, never the app | someone who already passed the PHONE's lock (its owner, or someone handed the phone unlocked) can answer a Canari call ringing at that moment and talk to the caller. Not the messages: they stay behind the keypad. A stolen LOCKED phone gains nothing: the phone's lock comes first, unchanged | the decrypted session sits in memory behind the keypad during the call, as it does today whenever the app re-locks over a live session; a defect in the gate (the WhatsApp class above) would show messages - so the gate is tested as a SECURITY boundary: back, a tap on the bar, the call's end, a deep link, a notification tap all land on the keypad |
 | **B'. Answer from the phone's lock screen** | B, plus joining with the phone still locked: iOS keeps CallKit's audio with the page joining unseen; Android shows the call over the keyguard (`showWhenLocked`) | anyone holding a LOCKED phone can answer a ringing Canari call, as with an ordinary phone call | much larger native work (a background join on iOS, a lock-screen activity on Android) and a wider trade-off |
 | **C. A narrower key for calls** | the call key reaches the phone in a form a narrower key opens (a per-device call key the caller seals to, or the exporter secret cached under its own unattended key) | same as B | REJECTED: no narrower key protects anything, since the key it would narrow is already unattended-readable by decision; the exporter secret must be read at the group's current epoch at join time ([its own group](#the-answer-joins-on-its-own-group-184-2026-11-28)), so a cached one is stale after any commit; a caller-sealed call key is a new protocol every earlier client ignores. It would only shield against code already running in the page, which B's gate does not claim to stop either |
@@ -1420,7 +1420,7 @@ the fingerprint, only the call connects - and it changes no key's reach. It is t
 behaviour without the further step of B' onto the phone's lock screen, which is a separate and wider trade-off. It
 needs the owner's yes because it changes what the app lock means: today "nothing of Canari without
 the lock", after it "nothing of Canari without the lock, except answering the call that is ringing".
-The late-answer fix ([its reading](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md))
+The late-answer fix (its reading)
 (the answer reaches the server at the tap) is independent and useful under every option.
 
 **The owner's answer (2026-12-05, [decision 12](../../decisions/owner-decisions-of-2026-12-05.md)):**
@@ -1511,7 +1511,7 @@ a fingerprint proven (`BiometricService.provePresence`, which then records the p
 biometric unlock does); a refusal keeps the hold and reaches the keypad. A sign-out releases it, and
 so does the session's end (`endSessionImpl`), whichever path ended it.
 
-**The late answer** (seen on the iPhone 12 on 2026-11-15: an answer on the locked CallKit screen, the app opened 42 s later, the caller had filed it missed; [its reading](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)):
+**The late answer** (seen on the iPhone 12 on 2026-11-15: an answer on the locked CallKit screen, the app opened 42 s later, the caller had filed it missed; its reading):
 the answer now reaches the server AT THE TAP. Android's `CallRingAnswer.takeAnswer` and iOS's
 `performAnswerCallAction` post `POST /api/mls/push/call-answered` (PushSecret, off the main thread)
 once the pending accept is written, for the user the PushSecret PROVED (the guard's user, never the
@@ -1534,7 +1534,7 @@ the call bar under the keypad), `pendingCallAccept.nativeEvent.test.ts` (the dra
 caller's hold and its end), `incomingCallScreen.test.ts` (the two native posts).
 
 **Readings owed** (Mi 9T and iPhone 12, switch `on` on dev,
-[backlog](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md)): a killed app past the
+backlog): a killed app past the
 12 h window, Answer, the call joins with the keypad up; a hang-up, Back, a tap on the bar and a
 notification tap each land on the keypad; the feed never paints before the unlock; an answer on the
 locked iPhone opened 40 s later still joins.
@@ -1994,7 +1994,7 @@ is a gate that was missing, and this section is what closes them.
 
 **What is still owed.** The cause of a party that gathers nothing after a LONG ring is not read: a
 1:1 call rung 30-55 s on the bench phones, each side's `cands_out=` read, is the
-[backlog entry](../../backlog.d/call-long-ring-candidates-reading.md).
+backlog entry.
 
 ## The user's decisions of 2026-10-18
 

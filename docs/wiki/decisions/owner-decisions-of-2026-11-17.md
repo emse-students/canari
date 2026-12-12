@@ -129,7 +129,7 @@ the counts.
 - **The new-discussion panel (#3793):**
   - a push for an UNNAMED group shows the sender alone;
   - the members' first names in that notification are a `1.7.1` entry, native on Android and iOS
-    ([entry](../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md));
+    (entry);
   - an older build shows "Groupe" for an unnamed group until step 3 of
     [sealed names](../backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md) raises the minimum
     version - accepted;
