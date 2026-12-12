@@ -369,6 +369,19 @@ export function findConversationKeyByGroupId(
 }
 
 /**
+ * Whether the row of `groupId` is retired as removed (`lifecycle: 'removed'`). A missing row is
+ * NOT a yes: the row of a distribution group, or one a cold start has not loaded yet, is absent
+ * without this device having left anything. What a live call reads to know it was removed.
+ */
+export function isGroupRowRemoved(
+  conversations: Map<string, Conversation>,
+  groupId: string
+): boolean {
+  const key = findConversationKeyByGroupId(conversations, groupId);
+  return key !== undefined && conversations.get(key)?.lifecycle === 'removed';
+}
+
+/**
  * Erases a stale member name from a group's stored row (`isStaleMemberName`): the name an older
  * build wrote there before sealed names, which every cold start has since recognised, ignored and
  * reported again. The row is repaired ONCE, and only when it still holds exactly that undated name -

@@ -4986,29 +4986,36 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   the old secret that lands after the replace is accepted under the SAME id, overwrites the peer's
   current key, and nothing ever rolls again (the peer is silent until the next epoch). Under
   distinct ids that late key is the typed `staleKeyId` instead.
-- **A failed export is typed at the throw, from a fact, and the usual removal is read from the
-  conversation row.** After a refused export the page asks (`whyLeftGroup`, never the error
-  message): `isGroupActive` false (the Remove commit applied, the state still held) is
-  `CallKeyMembershipLostError`. The usual path is different: a removal DROPS the group state
-  first, so the exporter refuses and `isGroupActive` THROWS (an unheld group), and no group event
-  will ever wake the watch. The fact that survives the drop, and that EVERY removal path writes
-  (`recordEviction`, an announced exclusion, discovery's `markRemoved`, a repair that ends for
-  good through `stopRecovering`), is the conversation row retired as removed: the page reads it
-  through the chat notifier's `isConversationRemoved`. State gone AND row retired is the removal;
-  state gone with the row not retired is a repair in flight. Because the group produces no event
-  after the drop, `retireConversation` (the one writer of `removed`) announces on
-  `conversationRetiredEvents.ts` - only a WAKE, the call re-reads the facts and never trusts the
-  announcement (a retirement on a miss may be undone by a Welcome, and the call stays while the
-  state is held). A removal that landed during the key setup, before the watch listened, needs no
-  announcement: the watch's first roll runs at once and is typed from the same row. A removal ends
-  the call locally (`leaveRemovedCall`: ERROR, toast `call_group_membership_lost`, no hangup
-  notice, no call record written into the conversation the device left; nothing for a call already
-  showing its ended summary). Anything else is `CallKeyExportError` (a teardown, a manager not
-  ready, a refused export, a repair in flight): sending stays withdrawn (fail-closed) and the ERROR
-  line names what clears it, `clearedBy` = the next group event, never a clock. A repair drop
-  (`recoverForkedGroup`, a re-admission awaiting its Welcome) is rejoined: the rejoin's external
-  join (`noteGroupCommitSettled`) or Welcome frame wakes the watch, which restores sending. The
-  session ending ends the watch, and the call with it.
+- **A failed export is typed at the throw, from a fact, and a removal is read from the
+  conversation row first.** The page asks (`whyLeftGroup`, never the error message), in this order:
+  (1) the conversation row is retired as removed (the chat notifier's `isConversationRemoved`),
+  WHATEVER the MLS state: a row retired on a server refusal or an outbound refusal (`recordEviction`
+  misses), by discovery's `markRemoved` or by a self-leave is the removal even while the group state
+  is still held and active (a later Welcome is a new join, and its frame re-arms the watch);
+  (2) `isGroupActive` false (the Remove commit applied, the state still held); (3) a throwing read
+  (an unheld group) with the row NOT retired is a repair in flight (fork recovery, a re-admission
+  awaiting its Welcome): `CallKeyExportError`, sending withdrawn, rejoined by the next group event.
+  No removal path drops the state first as a rule, and not every one writes the row, so two wakes are
+  kept, each covering what the other cannot (both start at `setupGroupEncryption`, BEFORE the first
+  roll, and stop at cleanup):
+  - `conversationRetiredEvents.ts` (`retireConversation` announces): a retired row is KEPT, so the
+    wake covers it and no follower hears of it. Only a WAKE: the call re-reads the row and never
+    trusts the announcement.
+  - the group follower `removed` (`groupFollowers.ts`): the purge paths (a `groupDeleted` from a
+    sibling device, `purgeLocalConversationRecord`, `purgeOrphanGroup`, a dismissed discovery
+    entry, the end of a self-leave) DELETE the row and write no `removed`, so there is no durable
+    fact a late reader could consult; the subscription taken at the setup start is what covers the
+    setup window. This one is decisive by itself (the conversation was deleted from this device).
+  A missing row alone stays non-decisive (a distribution group, a cold start before rows load). A
+  row retired during the setup with the state held wakes nothing, so the setup reads it once when
+  the watch starts. A removal ends the call locally (`leaveRemovedCall`: ERROR, toast
+  `call_group_membership_lost`, no hangup notice, no call record written into the conversation the
+  device left; nothing for a call already showing its ended summary). The toast says "removed from
+  this conversation", slightly off for a self-leave. Anything else is `CallKeyExportError`: sending
+  stays withdrawn (fail-closed) and the ERROR line names what clears it, `clearedBy` = the next
+  group event, never a clock. A repair drop is rejoined: the rejoin's external join
+  (`noteGroupCommitSettled`) or Welcome frame wakes the watch, which restores sending. The session
+  ending ends the watch, and the call with it.
 - **A stale receive key is typed, not a failure.** `addReceiveKey` for a key id other than the call's
   current one (derived for a generation a rollover has replaced or is replacing) is answered with the
   typed `staleKeyId` (never a prose `keyError`): the leg joins `rollWaits`, derives again after the

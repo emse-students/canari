@@ -20,6 +20,7 @@ import type { Conversation } from '$lib/types';
 import {
   retireConversation,
   purgeConversation,
+  isGroupRowRemoved,
   markConversationDeletedRemotely,
 } from './conversations';
 import { forgetGroupReconciliation } from './historyReconcile';
@@ -236,5 +237,29 @@ describe('the single-writer invariant', () => {
       offenders,
       'these files retire a conversation inline - call retireConversation instead'
     ).toEqual([]);
+  });
+});
+
+describe('isGroupRowRemoved - what a live call reads to know it was removed', () => {
+  it('is true only for a row retired as removed, found by key or by id; a missing row is not a yes', () => {
+    const conversations = new SvelteMap<string, Conversation>([
+      ['k', makeConvo({ lifecycle: 'removed' } as Partial<Conversation>)],
+      ['live', makeConvo({ id: 'live' })],
+    ]);
+    expect(isGroupRowRemoved(conversations, GROUP)).toBe(true);
+    expect(isGroupRowRemoved(conversations, 'live')).toBe(false);
+    expect(isGroupRowRemoved(conversations, 'no-such-group')).toBe(false);
+  });
+
+  it("the session wires it into the call's chat notifier (deleting the wiring would pass every other test)", () => {
+    const wiring = sourceFiles({
+      under: 'src',
+      extensions: ['ts'],
+      tests: 'exclude',
+    }).find(({ path }) => path.endsWith('composables/session/sessionAuth.ts'));
+    expect(wiring, 'sessionAuth.ts is read').toBeDefined();
+    expect(withoutAnyComments(wiring!.text)).toMatch(
+      /isConversationRemoved:\s*\(groupId: string\)\s*=>\s*isGroupRowRemoved\(cb\.conversations, groupId\)/
+    );
   });
 });

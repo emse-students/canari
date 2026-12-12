@@ -39,8 +39,12 @@ export type RekeyOutcome =
 
 /** What a store keyed by group id does when the group's identity changes. */
 export interface GroupFollower {
-  /** The thread of `fromId` continues under `toId`. */
-  rekeyed: (fromId: string, toId: string) => Promise<RekeyOutcome>;
+  /**
+   * The thread of `fromId` continues under `toId`. Optional: a follower that only needs the removal
+   * (a call leaving a group deleted from this device) holds nothing a re-key must move, and is not
+   * counted as one that followed it.
+   */
+  rekeyed?: (fromId: string, toId: string) => Promise<RekeyOutcome>;
   /** The group `groupId` is removed from this device for good. */
   removed: (groupId: string) => Promise<void>;
 }
@@ -66,11 +70,12 @@ const OUTCOME_RANK: Record<RekeyOutcome, number> = {
  * (a thrown follower counts as `follow-failed`), `unfollowed` when nobody is registered.
  */
 export async function announceGroupRekeyed(fromId: string, toId: string): Promise<RekeyOutcome> {
-  let worst: RekeyOutcome = followers.size === 0 ? 'unfollowed' : 'followed';
-  for (const follower of followers) {
+  const movers = [...followers].flatMap((f) => (f.rekeyed ? [f.rekeyed] : []));
+  let worst: RekeyOutcome = movers.length === 0 ? 'unfollowed' : 'followed';
+  for (const move of movers) {
     let outcome: RekeyOutcome;
     try {
-      outcome = await follower.rekeyed(fromId, toId);
+      outcome = await move(fromId, toId);
     } catch (e) {
       outcome = 'follow-failed';
       appendLog(

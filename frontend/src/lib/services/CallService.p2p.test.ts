@@ -24,6 +24,7 @@ import { cappedReconnectDelayMs } from '$lib/utils/reconnectBackoff';
 import { CallE2eSetupError, CallE2eUnsupportedError } from '$lib/utils/callFailure';
 import { m } from '$lib/paraglide/messages';
 import { announceConversationRetired } from '$lib/utils/chat/conversationRetiredEvents';
+import { announceGroupRemoved } from '$lib/utils/chat/groupFollowers';
 import { flushMacrotask } from '../../test/flush';
 import { callHoldsAppSound, resetCallSoundGateForTest } from '$lib/utils/callSoundGate';
 
@@ -6838,7 +6839,7 @@ describe('a group call, client side (WP-GC2)', () => {
       expect(['ended', 'idle']).toContain(get(service.callState));
     });
 
-    it('a retirement of ANOTHER group leaves the call alone, and one with the group still held keeps it', async () => {
+    it('a retirement of ANOTHER group leaves the call alone, and one whose row does not say removed keeps it', async () => {
       const chat = chatWithRow();
       const service = newService();
       service.setChatNotifier(chat);
@@ -6847,14 +6848,106 @@ describe('a group call, client side (WP-GC2)', () => {
       announceConversationRetired('some-other-group', () => undefined);
       await settle();
       expect(['incall', 'calling']).toContain(get(service.callState));
-      // A retirement on a miss while the state is still held (a Welcome may undo it): the call stays.
+      // A retirement whose row does not say removed (the row moved on): nothing to end.
+      removedRow.value = false;
       announceConversationRetired('group-1', () => undefined);
       await settle();
-      removedRow.value = false;
       expect(['incall', 'calling']).toContain(get(service.callState));
       expect(await logLines()).toEqual(
-        expect.arrayContaining([expect.stringContaining('the group is still held: the call stays')])
+        expect.arrayContaining([
+          expect.stringContaining('its row does not say removed: the call stays'),
+        ])
       );
+    });
+
+    it('a row retired as removed with the group state still HELD and active ends the call (a server refusal on a missed Remove)', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      removedRow.value = true;
+      try {
+        announceConversationRetired('group-1', () => undefined);
+        await settle();
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('the conversation row is retired as removed'),
+        ])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+    });
+
+    it('a row retired during the setup with the state held ends the call at the watch start', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      removedRow.value = true;
+      try {
+        const signal = (service as unknown as { groupRemovalWatch: AbortController | null })
+          .groupRemovalWatch!.signal;
+        const left = await (
+          service as unknown as {
+            leaveIfGroupGone(g: string, s: AbortSignal, t: string): Promise<boolean>;
+          }
+        ).leaveIfGroupGone('group-1', signal, 'checked at the watch start');
+        expect(left).toBe(true);
+      } finally {
+        restoreGroupState();
+      }
+      expect(['ended', 'idle']).toContain(get(service.callState));
+    });
+
+    it('a row already retired as removed when the keys reach the worker ends the call at the watch start, with the state held', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      removedRow.value = true;
+      try {
+        server.seats = 4;
+        // The keys are set up before the socket opens, so the call ends first: the start settles
+        // however it settles, and the state is what is read.
+        await service.startCall('group-1', false).catch(() => undefined);
+        await settle();
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('checked at the watch start')])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+    });
+
+    it('the group deleted from this device (a purge: the row is gone, nothing is written) ends the call through the follower', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      const { showToast } = await import('$lib/stores/toast.svelte');
+      vi.mocked(showToast).mockClear();
+      // No row to read, the state may still be held: the purge announces to its followers only.
+      await announceGroupRemoved('group-1');
+      await settle();
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('the conversation was deleted from this device'),
+        ])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      expect(vi.mocked(showToast)).toHaveBeenCalledWith(m.call_group_membership_lost(), 'error');
+    });
+
+    it('a purge of ANOTHER group leaves the call alone', async () => {
+      const service = newService();
+      await groupCaller(service);
+      await announceGroupRemoved('some-other-group');
+      await settle();
+      expect(['incall', 'calling']).toContain(get(service.callState));
     });
 
     it('a retirement after the call ended toasts and logs nothing, and once the watch is over nothing listens', async () => {
@@ -6883,8 +6976,14 @@ describe('a group call, client side (WP-GC2)', () => {
           'whyLeftGroup'
         );
         announceConversationRetired('group-1', () => undefined);
+        const leave = vi.spyOn(
+          service as unknown as { leaveRemovedCall(...a: unknown[]): unknown },
+          'leaveRemovedCall'
+        );
+        await announceGroupRemoved('group-1');
         await settle();
         expect(read).not.toHaveBeenCalled();
+        expect(leave).not.toHaveBeenCalled();
       } finally {
         restoreGroupState();
       }

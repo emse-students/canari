@@ -5,6 +5,7 @@ import type { EventTime } from '$lib/utils/chat/visibleNotices';
 import type { CallEndTime } from '$lib/utils/chat/callSystemMessages';
 import { setCallRecordOwner } from '$lib/utils/chat/callRecordOwner';
 import { onConversationRetired } from '$lib/utils/chat/conversationRetiredEvents';
+import { registerGroupFollower } from '$lib/utils/chat/groupFollowers';
 import { untilOwnMembershipCommitSettled } from '$lib/utils/chat/ownMembershipCommit';
 import type { CallFocusState } from '$lib/mobile/androidCallService';
 import { resolveServiceUrl } from '$lib/utils/apiUrl';
@@ -609,6 +610,12 @@ export class CallService {
   private groupKeys: EpochGroupCallKeys | null = null;
   /** Ends the loop that rolls the group keys on an epoch move (`startKeyEpochWatch`); null outside one. */
   private keyEpochWatch: AbortController | null = null;
+  /**
+   * Lives from the start of a group call's key setup to its cleanup: the subscriptions that learn
+   * this device left the call's group ({@link watchGroupRemoval}). Separate from the key watch so a
+   * removal during the setup, before the watch exists, is heard too.
+   */
+  private groupRemovalWatch: AbortController | null = null;
   /** The next `rollGroupKeys` command's id: its `keysRolled` / `keyError` echo it (`rollId`). */
   private nextRollId = 1;
   /**
@@ -2377,6 +2384,8 @@ export class CallService {
     // Late participants' key waits belong to this call: settled now, never answered in the next.
     this.keyEpochWatch?.abort();
     this.keyEpochWatch = null;
+    this.groupRemovalWatch?.abort();
+    this.groupRemovalWatch = null;
     this.sendHeld = false;
     this.sendHeldReported = false;
     this.laggingEpochReading = null;
@@ -4840,6 +4849,7 @@ export class CallService {
    * (`ensureReceiveKey`). The log carries fingerprints, never bytes.
    */
   private async setupGroupEncryption(groupId: string, callId: string, seq: number) {
+    this.watchGroupRemoval(groupId);
     const leaves = await this.mlsService.getGroupMemberIdentities(groupId);
     this.assertSetupLive(seq, 'after the member read');
     const deviceId = this.mlsService.getDeviceId();
@@ -4875,6 +4885,13 @@ export class CallService {
     this.assertSetupLive(seq, 'after the worker took the keys');
     appendLog('[Call] E2E worker holds the group call keys');
     this.startKeyEpochWatch(groupId, callId);
+    // A row retired during the setup, with the group still held and active, fails no roll and wakes
+    // nothing: read the row once now. Silent when it is not retired, the ordinary start.
+    void this.leaveIfGroupGone(
+      groupId,
+      this.groupRemovalWatch?.signal,
+      'checked at the watch start'
+    );
   }
 
   /**
@@ -4894,26 +4911,6 @@ export class CallService {
     const ac = new AbortController();
     this.keyEpochWatch = ac;
     const mls = this.mlsService;
-    // THE REMOVAL IS READ FROM THE ROW, AND THE ROW'S RETIREMENT TELLS WHEN TO LOOK: a removal drops
-    // the group's state, after which the exporter refuses, `isGroupActive` throws and the group
-    // produces no event that could wake this watch. The durable fact every removal path writes is
-    // the conversation row retired as removed ({@link whyLeftGroup}); the event is only the wake.
-    const unsubscribeRetired = onConversationRetired((retiredGroupId) => {
-      if (retiredGroupId !== groupId) return;
-      void this.leaveIfGroupGone(groupId, ac.signal, 'the conversation was retired').then(
-        (left) => {
-          if (!left && !ac.signal.aborted) {
-            appendLog(
-              '[Call] the conversation was retired but the group is still held: the call stays'
-            );
-          }
-        }
-      );
-    });
-    ac.signal.addEventListener('abort', unsubscribeRetired, { once: true });
-    // A removal that landed BEFORE this watch listened (during the key setup) announced to nobody,
-    // and needs no second read here: the watch's FIRST roll runs at once, fails on the unheld group
-    // and is typed from the same facts ({@link typeExportFailure}).
     void watchCallKeyEpoch({
       whenFrameApplied: (signal) =>
         whenGroupMayHaveMoved(
@@ -4942,6 +4939,48 @@ export class CallService {
       this.holdSending(ac.signal, e);
       appendLog(`[Call] ERROR the call-key watch ended (${String(e)}) - nothing more is sent`);
     });
+  }
+
+  /**
+   * Subscribes to every way this device learns it left the call's group, WITHOUT WAITING for a
+   * group event (a removed device gets none): a conversation row retired as removed
+   * (`onConversationRetired`, written by every removal that keeps the row) and a conversation
+   * deleted from this device for good (`registerGroupFollower` `removed`, announced by both purge
+   * paths: a sibling device's deletion, a self-leave, discovery's dismissed purge). Each is only a
+   * WAKE: the retirement re-reads the facts ({@link whyLeftGroup}); a purge leaves no row to read,
+   * so it is the fact itself. Both stop with {@link groupRemovalWatch} (the call's cleanup).
+   */
+  private watchGroupRemoval(groupId: string): void {
+    this.groupRemovalWatch?.abort();
+    const ac = new AbortController();
+    this.groupRemovalWatch = ac;
+    const stopRetired = onConversationRetired((retiredGroupId) => {
+      if (retiredGroupId !== groupId) return;
+      this.leaveIfGroupGone(groupId, ac.signal, 'the conversation was retired').then(
+        (left) => {
+          if (!left && !ac.signal.aborted) {
+            appendLog(
+              '[Call] the conversation was retired but its row does not say removed: the call stays'
+            );
+          }
+        },
+        (e: unknown) => appendLog(`[Call] ERROR leaving after a retirement failed (${String(e)})`)
+      );
+    });
+    const stopFollower = registerGroupFollower({
+      removed: async (removedGroupId) => {
+        if (removedGroupId !== groupId) return;
+        this.leaveRemovedCall(ac.signal, 'the conversation was deleted from this device');
+      },
+    });
+    ac.signal.addEventListener(
+      'abort',
+      () => {
+        stopRetired();
+        stopFollower();
+      },
+      { once: true }
+    );
   }
 
   /**
@@ -4989,28 +5028,29 @@ export class CallService {
 
   /**
    * WHETHER THIS DEVICE HAS LEFT the call's group, from facts and never from an error message, or
-   * null when it has not (or nothing proves it). Two facts, in order:
-   * 1. the group's own membership: `isGroupActive` false is a Remove commit applied with the state
-   *    still held;
-   * 2. the state is GONE (the read throws: an unheld group) and the conversation row is retired as
-   *    removed - the durable fact every removal path writes. A drop with the row NOT retired is a
-   *    repair in flight (fork recovery, a re-admission awaiting its Welcome): null, so sending
-   *    stays withdrawn and the rejoin's own event re-arms the watch.
-   * A membership read failing for another reason with no retired row proves nothing: null.
+   * null when nothing proves it. In order:
+   * 1. the conversation row is retired as removed: that IS the removal, whatever the MLS state says
+   *    (a retirement on a server refusal, a self-leave or discovery's `markRemoved` happens with
+   *    the state still held and active, and the server stops delivering to a non-member, so no
+   *    frame will ever say more). A later Welcome is a new join: it re-activates the row and its
+   *    frame re-arms the call's watch;
+   * 2. `isGroupActive` false: a Remove commit applied with the state still held;
+   * 3. otherwise null - including a state that is GONE with the row not retired, which is a repair in
+   *    flight (fork recovery, a re-admission awaiting its Welcome): sending stays withdrawn and the
+   *    rejoin's own event re-arms the watch. A membership read failing for another reason proves
+   *    nothing either. A conversation DELETED outright leaves no row to read: it is heard as an
+   *    event instead ({@link watchGroupRemoval}).
    */
   private async whyLeftGroup(groupId: string): Promise<string | null> {
+    if (this.chatNotifier?.isConversationRemoved?.(groupId) === true) {
+      return 'the conversation row is retired as removed';
+    }
     try {
       if ((await this.mlsService.isGroupActive(groupId)) === false) {
         return 'the group reports this device is no longer a member';
       }
-      return null;
     } catch (inner) {
-      appendLog(
-        `[Call] the membership read failed (${String(inner)}): reading the conversation row`
-      );
-    }
-    if (this.chatNotifier?.isConversationRemoved?.(groupId) === true) {
-      return 'the group state is gone and the conversation row is retired as removed';
+      appendLog(`[Call] the membership read failed (${String(inner)}) and the row is not retired`);
     }
     return null;
   }
@@ -5021,9 +5061,10 @@ export class CallService {
    */
   private async leaveIfGroupGone(
     groupId: string,
-    signal: AbortSignal,
+    signal: AbortSignal | undefined,
     trigger: string
   ): Promise<boolean> {
+    if (!signal || signal.aborted) return false;
     const why = await this.whyLeftGroup(groupId);
     if (why === null) return false;
     this.leaveRemovedCall(signal, `${trigger}: ${why}`);
