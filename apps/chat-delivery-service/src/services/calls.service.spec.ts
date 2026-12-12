@@ -703,11 +703,13 @@ describe('CallsService', () => {
     expect(write?.slice(2)).toEqual(['EX', USER_CALL_PRESENCE_BACKSTOP_SEC]);
   });
 
-  it('does not believe a claim whose device is offline (killed app), and clears it', async () => {
+  it('does not believe a claim whose device is offline, keeps it, and believes it again once back', async () => {
     await service.reportCallPresence('user-1', 'device-a', { active: true, callId: 'call-1' });
     redisStore.delete('user:online:user-1:device-a');
     expect(await service.getSiblingCallStatus('user-1', 'device-b')).toEqual({ active: false });
-    expect(redisStore.has('call:user_active:user-1')).toBe(false);
+    expect(redisStore.has('call:user_active:user-1')).toBe(true);
+    redisStore.set('user:online:user-1:device-a', 'sessions');
+    expect((await service.getSiblingCallStatus('user-1', 'device-b')).active).toBe(true);
   });
 
   it('believes a claim while its device is online', async () => {

@@ -1194,10 +1194,12 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       }
       const online = await this.redis.exists(devicePresenceKey(userId, parsed.deviceId));
       if (!online) {
-        this.logger.warn(
-          `[calls] presence user=${userId} device=${parsed.deviceId} claims call=${parsed.callId ?? '?'} but the device is offline - dead claimant, cleared`
+        // The expected proof path (a killed app, or a chat socket gap), not a fault. The claim is
+        // KEPT: the claimant may be back online (reconnect, background call) before its call ends,
+        // and the backstop lease already bounds the key.
+        this.logger.debug(
+          `[calls] presence user=${userId} device=${parsed.deviceId} claims call=${parsed.callId ?? '?'} but the device is offline - not believed, claim kept`
         );
-        await this.redis.del(key);
         return { active: false };
       }
       const bound = parsed.callId ? await this.readRoomBinding(parsed.callId) : null;
