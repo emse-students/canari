@@ -2,10 +2,11 @@
 
 target: 1.10.1
 reading-bucket: C
-reading-also: D
 reading-when: now
 reading-fixtures: W1 admin, W5 BDE moderator, 2 throwaway dev accounts, read-only dev SQL
-reading-procedure: Only what is left of the 2026-12-11 procedure: item 5 (account erasure of an actor and target pair, needs two throwaway accounts that can be erased) and the phone view of item 6.
+reading-procedure: Only item 5 of the 2026-12-11 procedure: account erasure of an actor and target pair (two throwaway dev accounts that can be erased, read-only dev SQL).
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the phone view of item 6 is dropped (a web screen, read on the web)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

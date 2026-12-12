@@ -2,10 +2,11 @@
 
 target: 1.10.1
 reading-bucket: C
-reading-also: E
 reading-when: now
 reading-fixtures: fresh web device id; iPhone after a fresh sign-in on a test account with empty and invitation-only conversations
-reading-procedure: Web item 3 PASSED 2026-12-12 ([verdicts](../device-readings-1-10-1-web-alpha6.md)): a new empty group sits last on the sidebar, still after a reload. Left: a fresh web device id (item 1 full, item 2 mid-restore), home panel ordering, and the iPhone fresh sign-in; PASS = every conversation with a real message sits above every empty or invitation-only one on sidebar and home panel, and a not-yet-restored one is not at the bottom after the sweep.
+reading-procedure: Web item 3 PASSED 2026-12-12 ([verdicts](../device-readings-1-10-1-web-alpha6.md)). Left, on the web: a fresh web device id (item 1 full, item 2 mid-restore) and the home panel ordering; PASS = every conversation with a real message sits above every empty or invitation-only one on sidebar and home panel, and a not-yet-restored one is not at the bottom after the sweep.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the iPhone fresh sign-in half is dropped (the same Svelte sort on both phones)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

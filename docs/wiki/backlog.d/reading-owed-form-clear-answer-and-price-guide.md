@@ -2,10 +2,11 @@
 
 target: 1.10.1
 reading-bucket: I
-reading-also: E
 reading-when: now
 reading-fixtures: a dev form editor account and a respondent account
-reading-procedure: Emulator PARTIAL 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)): item 3 first half PASS ("add a price to an option" turned payment on in the editor). Left: the supplement column, items 1, 2 and 4 on a published form with a respondent (optional single choice ticked then cleared submits as unanswered and the total recomputes; no clear link on a required question; the price-for-these-choices preview equals the charge), and the iPhone.
+reading-procedure: Emulator PARTIAL 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)): item 3 first half PASS. Left, on the emulator: the supplement column, items 1, 2 and 4 on a published form with a respondent (optional single choice ticked then cleared submits as unanswered and the total recomputes; no clear link on a required question; the price-for-these-choices preview equals the charge).
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the iPhone half is dropped (the form builder is a web screen)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

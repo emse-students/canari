@@ -2,10 +2,12 @@
 
 target: 1.10.1
 reading-bucket: C
-reading-also: D,E
+reading-also: D
 reading-when: now
 reading-fixtures: 3 accounts + a second moderator M2 (made for the reading, restored after)
-reading-procedure: Web half PASSED 2026-12-12 ([verdicts](../device-readings-1-10-1-web-alpha6.md)): the section, clear, dismiss, the admin queue and the muted-moderator refusal. Left: repeat on the Mi 9T and iPhone; PASS = same section, no horizontal overflow.
+reading-procedure: Web half PASSED 2026-12-12 ([verdicts](../device-readings-1-10-1-web-alpha6.md)). Left: repeat on the Mi 9T; PASS = same section, no horizontal overflow.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the iPhone repeat is dropped (a web section); the Mi 9T repeat stays._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

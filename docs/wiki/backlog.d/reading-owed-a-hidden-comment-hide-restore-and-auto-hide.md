@@ -2,10 +2,12 @@
 
 target: 1.10.1
 reading-bucket: C
-reading-also: D,E
+reading-also: D
 reading-when: now
 reading-fixtures: accounts A (author), B (writer), C (reader) on a seat each, a notified account for the bell, the Mi 9T and iPhone
-reading-procedure: Only what is left of the 2026-12-11 procedure: the fifth-report auto-hide restored by a moderator who is not the author (only four non-author test accounts exist, five distinct reporters cannot be produced) and the phone repeat of items 1 and 3.
+reading-procedure: Only what is left: the phone repeat of items 1 and 3 (the owner's hide and its restore) on the Mi 9T.
+
+_2026-12-12: owner rule (a) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the fifth-report auto-hide restored by a non-author moderator is dropped (only four non-author test accounts exist, five distinct reporters cannot be produced); rule (b): the iPhone repeat is dropped._
 
 _2026-12-12: items 1 to 4 PASS on the web at the server and seat level, including item 4 with four inserted reporter rows and the fifth through a seat, and the publisher's refusal on an auto-hide ([verdicts](../device-readings-1-10-1-web-fixtures.md)). Left: item 5 (the bell) and the phone repeat of items 1 and 3._
 

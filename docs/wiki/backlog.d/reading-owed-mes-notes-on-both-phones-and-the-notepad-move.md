@@ -2,10 +2,11 @@
 
 target: 1.10.1
 reading-bucket: D
-reading-also: E
 reading-when: now
 reading-fixtures: 2 bench accounts, one with a seeded users.notes (dev DB write), Mi 9T + iPhone 12
-reading-procedure: Mi 9T half PASS 2026-12-11 (steps 1 and 4, text note of step 3). Still owed: (2) iPhone: same message ONCE, /profile/me/notepad lands on the hub. (3) photo and voice note read on the other phone, loss notice on a one-device account, text note on the iPhone. (4) on the iPhone "Supprimer mes notes" asks first, then the conversation leaves both phones.
+reading-procedure: Mi 9T half PASS 2026-12-11 (steps 1 and 4, text note of step 3). Left, on the Mi 9T: (3) a photo and a voice note written in "Mes notes" read on a web seat of the same account, and the loss notice on a one-device account.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the iPhone halves are dropped (the same Svelte conversation); the Mi 9T half left is read against a web seat of the same account._
 
 _2026-12-11: Mi 9T half PASS, see [the Mi 9T sitting](../device-readings-1-10-1-mi9t-b2.md)._
 

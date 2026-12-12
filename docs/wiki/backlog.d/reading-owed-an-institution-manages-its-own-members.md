@@ -5,7 +5,9 @@ reading-bucket: C
 reading-also: G
 reading-when: next-alpha
 reading-fixtures: read-only production SQL (the prod agent), now and a week after the stable
-reading-procedure: Production read-only count of institution rows holding POST_AS_ASSO (1 at writing) and MODERATE (128) now and a week after the stable; PASS = any MODERATE row is one the platform admin seated.
+reading-procedure: Production read-only count of institution rows holding POST_AS_ASSO (1 at writing) and MODERATE (128), now; PASS = any MODERATE row is one the platform admin seated.
+
+_2026-12-12: owner rule (a) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the count a week after the stable is dropped (it cannot exist before the stable, which the readings gate blocks); the read-only count now stays._
 
 _2026-12-11: dev steps 1-3 PASS on `1.10.1-alpha.4` ([verdicts](../device-readings-1-10-1-web-b3.md)); narrowed to the production aggregate count._
 

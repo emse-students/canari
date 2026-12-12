@@ -2,10 +2,11 @@
 
 target: 1.10.1
 reading-bucket: D
-reading-also: E
 reading-when: now
 reading-fixtures: DM with a test account, a peer web seat, a video and a reel
-reading-procedure: (1) Mi 9T: camera photo sent as a reply to a photo, `adb shell am crash`, relaunch; PASS = header and thumbnail remain, light and dark, and the peer's seat carries the quote. (2) iPhone dark: no yellow edge, the quote attached as one shape. (3) A video quote draws its blurred placeholder or label, never a first frame; reel, file, voice-note quotes stay text.
+reading-procedure: (1) Mi 9T: camera photo sent as a reply to a photo, `adb shell am crash`, relaunch; PASS = header and thumbnail remain, light and dark, and the peer's seat carries the quote. (3) A video quote draws its blurred placeholder or label, never a first frame; reel, file, voice-note quotes stay text.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): item 2 (iPhone dark, no yellow edge) is dropped (a style rule shared by both phones)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

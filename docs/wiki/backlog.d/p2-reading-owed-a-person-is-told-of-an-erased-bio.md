@@ -4,7 +4,9 @@ target: 1.10.1
 reading-bucket: C
 reading-when: now
 reading-fixtures: platform-admin seat, BDE-moderator seat, a test account whose bio is erased, read-only DB
-reading-procedure: Only what is left of the 2026-12-11 procedure: the phone view of item 1.
+reading-procedure: Only what is left of the 2026-12-11 procedure: the phone view of item 1, on the Mi 9T.
+
+_2026-12-12: owner rule (b) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the phone view is the Mi 9T alone (Android validates a web screen)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
