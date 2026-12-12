@@ -4110,6 +4110,8 @@ notifications.
 
 #### The frame trigger of a reaction (2026-11-17)
 
+**Matches the owner's rule of 2026-12-12 (checked against the code, [decision](../decisions/2026-12-12/the-owner-answers-of-2026-12-12.md)):** a LIVE reaction to my message raises a banner when I am elsewhere in the app, and nothing when I am already looking at that conversation, where the reaction shows under the message (Messenger's behaviour). `reactionTriggerRefusal` refuses on `arrivalSeen` (the conversation open, or its row in a list on screen, the message path's own predicate), and the foreground drops of the push (`MainActivity.isInForeground`, iOS `willPresent`) are covered by the frame trigger. One nuance, the same rule as a message: a conversation whose row is visible in a list on screen also counts as seen. A catch-up never announces.
+
 A reaction now has the second trigger a message has. Every applied reaction frame - the MLS path
 (`setupMessageHandler` -> `applyReactionFrame`, which returns what it changed and whose message it
 landed on) and the live salon path (`channelEventHandler`, `channel.message.created`) - is handed to

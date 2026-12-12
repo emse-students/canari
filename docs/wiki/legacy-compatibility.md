@@ -1111,7 +1111,7 @@ The unknown-type row above is a SIGNAL that this rule failed, never the path.
   without a header, which nothing allows. Birthdays shipped in `1.6.9`, so the population - a reader
   who switched them off on a `1.6.9` device and then saves from a `1.6.8` one - is near zero, and it
   ends with the update. Every category from `suggestions` on is covered, by the header.
-**SWITCHED ON at the `1.7.0` floor (2026-11-20, owner decision of 2026-11-18): `form_paid_over_capacity`, `lydia_payments_active`, `lydia_payments_paused` and `lydia_cashier_added`.** `FORM_ORGANISER_ALERT_ENABLED` (#2228, `v1.4.0`), `LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED` (lot 2, `v1.5.3`) and `LYDIA_CASHIER_NOTIFICATIONS_ENABLED` (lot 3, `v1.6.0`) are `true`; each flip condition below is met, since every one of those builds is below the floor, and each constant stays as the kill switch (nothing to remove). The three owe a phone reading on the next alpha. The paragraphs that follow keep the rule each was held under. Still OFF: `LYDIA_REFUND_NOTIFICATIONS_ENABLED`.
+**SWITCHED ON at the `1.7.0` floor (2026-11-20, owner decision of 2026-11-18): `form_paid_over_capacity`, `lydia_payments_active`, `lydia_payments_paused` and `lydia_cashier_added`.** `FORM_ORGANISER_ALERT_ENABLED` (#2228, `v1.4.0`), `LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED` (lot 2, `v1.5.3`) and `LYDIA_CASHIER_NOTIFICATIONS_ENABLED` (lot 3, `v1.6.0`) are `true`; each flip condition below is met, since every one of those builds is below the floor, and each constant stays as the kill switch (nothing to remove). The three owe a phone reading on the next alpha. The paragraphs that follow keep the rule each was held under. `LYDIA_REFUND_NOTIFICATIONS_ENABLED` followed on 2026-12-12 (below).
 
 **Built 2026-10-22, ON since the 1.7.0 floor (2026-11-20): `form_paid_over_capacity`**, the organiser alert for a
 payment that landed on a full form ([forms](frontend/modules/forms.md#the-organiser-is-told-when-a-payment-lands-over-capacity-d3-built-2026-10-22-switched-off)).
@@ -1193,14 +1193,16 @@ on any up-to-date client). `LYDIA_RESPONSABLE_NUMBER_CHANGE_FORBIDDEN` is a 403,
 "not allowed to manage the payout account". Nothing to remove: these are wordings, and the floor
 rule above (`minClientVersion` at or above lot 3) retires them.
 
-**Built and waiting on its floor (2026-10-31): `lydia_refund_issued`**, the notice telling a payer that an
-association refunded one of their payments (Lydia enrolment lot 4). It ships behind
-`LYDIA_REFUND_NOTIFICATIONS_ENABLED = false` (`apps/social-service/src/associations/refunds/lydia-refund-notifier.service.ts`);
-while it is off nothing is written, Lydia's own e-mail to the payer (`notify_payer`) tells them and the
-refund's row is the record. **Flip condition:** `minClientVersion` at or above the first release carrying
-Lydia enrolment lot 4 (PR to be numbered), on BOTH estates, once Play and the App Store serve it - then a
-one-line pull request sets the constant to `true` and changes the spec that pins it. A client older than
-that release draws it as the neutral unknown-type row. Done in the same pull request: the push key and
+**SWITCHED ON (2026-12-12, owner): `lydia_refund_issued`**, the notice telling a payer that an
+association refunded one of their payments (Lydia enrolment lot 4). It shipped behind
+`LYDIA_REFUND_NOTIFICATIONS_ENABLED = false` (`apps/social-service/src/associations/refunds/lydia-refund-notifier.service.ts`)
+and is now `true`; the constant stays as the kill switch (while off nothing is written, Lydia's own
+e-mail to the payer (`notify_payer`) tells them and the refund's row is the record). **Flip condition,
+met and checked from facts on 2026-12-12:** lot 4 (PR #2797) first shipped in `1.5.3`; `minClientVersion`
+read from `GET /api/version` was `1.9.2` on production and `1.8.6` on dev, both above `1.5.3`, so
+a client older than lot 4 cannot connect (the floor is the stores' served set: a stable ships only once
+both stores took it). A client older than that release would have drawn it as the neutral
+unknown-type row. Done in the same pull request: the push key and
 French legacy sentence, the `forms` push category, the native tables (Android, the iOS app and its
 notification extension), the client row, `KNOWN_NOTIFICATION_TYPES`, and the destination (the payer's
 `/account/purchases`, where the payment reads `Remboursé`). The type name is shared through the same

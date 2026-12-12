@@ -24,4 +24,6 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
 - [audience-audit-2026-11-14.md](audience-audit-2026-11-14.md) - the audit of the audience model and
   the owner's answers; its one open finding is [the campus and formation admin](../backlog.d/p3-the-campus-and-formation-admin.md).
 
+- [2026-12-12, the refund notice on, the Lydia payer page in the app, the reaction banner rule](2026-12-12/the-owner-answers-of-2026-12-12.md).
+
 A new record is a file here, linked from the page that applies it, with no `target:` line.
