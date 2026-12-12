@@ -9424,7 +9424,7 @@ Tests: `selfConversation.test.ts`, `mlsDeliveryApi.selfKind.test.ts`, `sqliteCon
 `tabCommitDelegation.test.ts`. **Owed: a reading on both phones** - open "Mes notes" on one device,
 write, add a photo and a voice note, then read them on the account's second device; and an account
 holding a profile notepad sees it arrive in "Mes notes" once
-([the reading](../../backlog.d/reading-owed-mes-notes-on-both-phones-and-the-notepad-move.md)).
+([the reading](../../device-readings-1-10-1-mi9t-final.md)).
 
 ### The jump outline follows the bubble (2026-11-26)
 
