@@ -10,7 +10,7 @@ durability, is what the media decision answers to.
    state), including the three agents were about to work on
    ([the media gap](../backlog.d/p2-media-service-and-call-service-have-a-gap-on-each-release.md),
    [the cold-start ratchet re-accusation](../device-readings-1-10-1-web-b3.md),
-   [the snapshot version](../backlog.d/reading-owed-the-mls-snapshot-guard-compares-versions-only-within-one-document.md)).
+   [the snapshot version](../device-readings-1-10-1-web-b2.md)).
    The other P2 split between `1.9.1` and `1.9.2` (reliability and the oldest first, balanced counting
    what each already held); every P3 of `1.9.0` goes to `1.10.0`. Each moved entry carries a dated line
    under its `target:`. The log is in [the roadmap](../roadmap.md#log-of-replannings-and-milestones).
