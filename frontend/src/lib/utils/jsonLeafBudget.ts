@@ -52,6 +52,31 @@ export function fitsLeafBudget(value: unknown): boolean {
 }
 
 /**
+ * The one key of a PACKED body: `{ packedJson: "<the original body, stringified>" }` is a single leaf
+ * however large the body is. The social and chat-delivery services unwrap it before any validation
+ * (`packed-body.ts` of each app); docs/wiki/frontend/json-body-leaf-budget.md, "The packed envelope".
+ */
+export const PACKED_BODY_KEY = 'packedJson';
+
+/**
+ * The body to send for `body`: the object itself while it fits {@link JSON_BODY_LEAF_BUDGET} (every
+ * server, old or new, reads it), the packed envelope only above it. THE OLD SHAPE WHEN IT FITS:
+ * a stable reaches the stores before production deploys, and a server that predates the envelope
+ * answers 400 to it, so a body that used to work is never packed (removal condition:
+ * legacy-compatibility.md, "Packed request bodies").
+ *
+ * @param what Names the call, for the log line when a body is packed.
+ */
+export function packWhenOverBudget<T extends object>(
+  body: T,
+  what: string
+): T | { [PACKED_BODY_KEY]: string } {
+  if (fitsLeafBudget(body)) return body;
+  Log.i('jsonLeafBudget', `${what}: body over ${JSON_BODY_LEAF_BUDGET} leaves, sent packed`);
+  return { [PACKED_BODY_KEY]: JSON.stringify(body) };
+}
+
+/**
  * Refuses, with {@link JsonBodyLeafBudgetError}, a string body whose JSON has more leaves than the
  * budget. Anything that is not a string (FormData, Blob, bytes) or does not parse as JSON is not
  * counted here. A body shorter than `2 * budget + 1` characters cannot hold more leaves than the
