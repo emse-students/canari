@@ -1684,9 +1684,9 @@ reason, Lydia's answer and when, what it withdrew, and who checked an unconfirme
 ([register](../../compliance/register-of-processing.md)); the managers' ids are anonymised at their
 erasure.
 
-**The payer's notice** (`lydia_refund_issued`) ships behind `LYDIA_REFUND_NOTIFICATIONS_ENABLED =
-false` ([legacy-compatibility](../../legacy-compatibility.md)); Lydia's own e-mail to the payer
-(`notify_payer`, on by default) tells them meanwhile.
+**The payer's notice** (`lydia_refund_issued`) is sent since 2026-12-12 (`LYDIA_REFUND_NOTIFICATIONS_ENABLED =
+true`, kept as the kill switch; the floor check is in [legacy-compatibility](../../legacy-compatibility.md)); Lydia's own
+e-mail to the payer (`notify_payer`, on by default) tells them as well.
 
 **The statement** (`GET /associations/:id/statement`) is Canari's own records only: every payment
 listed and every confirmed refund (a negative amount), with the totals, as DATA. A refund sits on the

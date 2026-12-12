@@ -316,23 +316,23 @@ describe('LydiaRefundNotifier', () => {
     };
   }
 
-  // The gate is a deliberate pull request, not a forgotten constant: this fails the day it flips,
-  // and that pull request must say the floor covers the release carrying lot 4 on both estates.
-  it('ships switched off, until minClientVersion covers the release carrying lot 4', () => {
-    expect(LYDIA_REFUND_NOTIFICATIONS_ENABLED).toBe(false);
-    expect(make().notifier.enabled()).toBe(false);
+  // The gate is a deliberate pull request, not a forgotten constant: switched on 2026-12-12 once
+  // minClientVersion covered 1.5.3 (the release carrying lot 4) on both estates.
+  it('is switched on: the floor covers the release carrying lot 4 on both estates', () => {
+    expect(LYDIA_REFUND_NOTIFICATIONS_ENABLED).toBe(true);
+    expect(make().notifier.enabled()).toBe(true);
   });
 
-  it('writes nothing while switched off', async () => {
+  it('writes nothing while the kill switch is off', async () => {
     const { notifier, notifications, push } = make();
+    jest.spyOn(notifier, 'enabled').mockReturnValue(false);
     await notifier.tell(asso, 'payer');
     expect(notifications.createNotifications).not.toHaveBeenCalled();
     expect(push.notifyContent).not.toHaveBeenCalled();
   });
 
-  it('switched on, tells the payer with the association named, and never throws', async () => {
+  it('tells the payer with the association named, and never throws', async () => {
     const { notifier, notifications, push } = make();
-    jest.spyOn(notifier, 'enabled').mockReturnValue(true);
     await notifier.tell(asso, 'payer');
     expect(notifications.createNotifications).toHaveBeenCalledWith(
       expect.objectContaining({
