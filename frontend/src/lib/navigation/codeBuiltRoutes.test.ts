@@ -18,6 +18,7 @@ import {
   resolveNotificationHref,
 } from '$lib/posts/notificationTarget';
 import { appRouteForDeepLink } from '$lib/mobile/deepLinkRoutes';
+import { parseOwnLink } from '$lib/mobile/ownSchemeLink';
 import { shopReturnPath } from '$lib/shop/checkoutReturn';
 
 /** The deep-link hosts `appRouteForDeepLink` owns, each with the id the server writes. */
@@ -57,7 +58,7 @@ describe('a destination built by code', () => {
   it('for every deep-link host the table owns, is a page of this build', async () => {
     const missing: string[] = [];
     for (const link of DEEP_LINKS) {
-      const route = appRouteForDeepLink(new URL(link));
+      const route = appRouteForDeepLink(parseOwnLink(link)!);
       if (!route || !(await match(route))) missing.push(`${link} -> ${route}`);
     }
     expect(missing).toEqual([]);
