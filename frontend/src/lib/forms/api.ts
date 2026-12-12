@@ -702,6 +702,8 @@ export async function checkSubmission(
    * seat, nothing else answering for them). Absent from a server older than it: no action.
    */
   cashSwitchable?: ResumableAnswer | null;
+  /** The pending answer's open request can be settled by a retry ("Payer à nouveau"); absent from an older server: not offered. */
+  openRetryable?: boolean;
   /**
    * The caller's live seat hold on this capped form ("Reserver ma place", `seatHold.ts`), or null.
    * Absent from a server older than it: the page then offers no hold.

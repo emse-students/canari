@@ -297,4 +297,59 @@ describe('the form page offers to settle a failed card payment in person', () =>
     await render();
     expect(document.querySelector('[data-testid="form-payment-cash-switch-pending"]')).toBeNull();
   });
+
+  // The payer left Lydia's page without paying: the request is OPEN, nothing comes back, the page
+  // reads "pending" - and the retry is the way out, on the pending answer's own id.
+  describe('a pending answer whose request may still be open', () => {
+    const pendingCheck = () =>
+      Promise.resolve({
+        ...fresh,
+        hasSubmitted: true,
+        paymentStatus: 'pending',
+        submissionId: 'live',
+        openRetryable: true,
+      });
+    const retry = () => document.querySelector('[data-testid="form-payment-retry-pending"]');
+
+    it('offers "Payer a nouveau" and pays the SAME answer through a new request', async () => {
+      api.check = pendingCheck;
+      await render();
+      expect(retry()).not.toBeNull();
+      retry()!.querySelector('button')!.click();
+      await settle();
+      expect(api.resume).toHaveBeenCalledWith('live', {});
+      expect(opened).toEqual(['https://lydia.test/pay/2']);
+    });
+
+    it('words a request being issued right now from its code, and keeps the pending state', async () => {
+      api.check = pendingCheck;
+      api.resume = vi.fn(() =>
+        Promise.reject(new SocialApiError('in progress', PAYMENT_IN_PROGRESS, 409))
+      );
+      await render();
+      retry()!.querySelector('button')!.click();
+      await settle();
+      expect(document.body.textContent).toContain(m.form_payment_resume_in_progress());
+      expect(opened).toEqual([]);
+    });
+
+    it('offers nothing when the server does not name the request as settleable', async () => {
+      api.check = () =>
+        Promise.resolve({
+          ...fresh,
+          hasSubmitted: true,
+          paymentStatus: 'pending',
+          submissionId: 'live',
+        });
+      await render();
+      expect(retry()).toBeNull();
+    });
+
+    it('offers nothing while online payments are paused', async () => {
+      api.form = { paymentsPaused: true };
+      api.check = pendingCheck;
+      await render();
+      expect(retry()).toBeNull();
+    });
+  });
 });
