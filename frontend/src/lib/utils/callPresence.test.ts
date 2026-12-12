@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiFetch = vi.hoisted(() => vi.fn());
 vi.mock('$lib/utils/apiFetch', () => ({ apiFetch }));
@@ -9,6 +9,7 @@ const showToast = vi.hoisted(() => vi.fn());
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast }));
 
 import {
+  CALL_PRESENCE_HEARTBEAT_MS,
   publishCallPresence,
   resetSiblingCallWarning,
   warnIfSiblingDeviceInCall,
@@ -50,5 +51,52 @@ describe('publishCallPresence', () => {
     await publishCallPresence({ deviceId: 'd1', active: false });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('HTTP 500'));
     warn.mockRestore();
+  });
+});
+
+describe('the presence heartbeat', () => {
+  const claim = { deviceId: 'd1', active: true, callId: 'c1', groupId: 'g1' };
+  const bodies = () => apiFetch.mock.calls.map(([, init]) => JSON.parse(init.body));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    apiFetch.mockResolvedValue(json({ ok: true }));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('renews an active presence on every beat, so a live call outlives the server lease', async () => {
+    await publishCallPresence(claim);
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(CALL_PRESENCE_HEARTBEAT_MS * 3);
+    expect(apiFetch).toHaveBeenCalledTimes(4);
+    expect(bodies().every((b) => b.active && b.callId === 'c1')).toBe(true);
+    await publishCallPresence({ deviceId: 'd1', active: false });
+  });
+
+  it('stops beating once the call clears it, and never beats a clear', async () => {
+    await publishCallPresence(claim);
+    await publishCallPresence({ deviceId: 'd1', active: false });
+    apiFetch.mockClear();
+    await vi.advanceTimersByTimeAsync(CALL_PRESENCE_HEARTBEAT_MS * 5);
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps one heartbeat when a newer claim replaces the old one', async () => {
+    await publishCallPresence(claim);
+    await publishCallPresence({ ...claim, callId: 'c2' });
+    apiFetch.mockClear();
+    await vi.advanceTimersByTimeAsync(CALL_PRESENCE_HEARTBEAT_MS);
+    expect(bodies()).toHaveLength(1);
+    expect(bodies()[0].callId).toBe('c2');
+    await publishCallPresence({ deviceId: 'd1', active: false });
+  });
+
+  it('survives a failed beat and tries again on the next', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await publishCallPresence(claim);
+    apiFetch.mockRejectedValueOnce(new Error('offline'));
+    await vi.advanceTimersByTimeAsync(CALL_PRESENCE_HEARTBEAT_MS * 2);
+    expect(apiFetch).toHaveBeenCalledTimes(3);
+    await publishCallPresence({ deviceId: 'd1', active: false });
   });
 });

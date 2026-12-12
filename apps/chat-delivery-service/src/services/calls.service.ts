@@ -225,7 +225,14 @@ export interface SiblingCallStatusResponse {
   groupId?: string;
 }
 
-const USER_CALL_PRESENCE_TTL_SEC = 2 * 60 * 60;
+/**
+ * How long one presence write is believed. The device in the call renews it every
+ * `CALL_PRESENCE_HEARTBEAT_MS` (frontend `callPresence.ts`), so a killed app, a crash or a lost
+ * network stops renewing and the claim lapses by itself: the proof that the device is alive is the
+ * device's own heartbeat, never a long clock. Three missed beats of margin for a throttled
+ * background WebView.
+ */
+export const USER_CALL_PRESENCE_LEASE_SEC = 90;
 /** The longest call a room binding outlives: past it the room id names nothing. */
 const MAX_CALL_SEC = 4 * 60 * 60;
 
@@ -1116,7 +1123,9 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Records whether this device is currently in an active call (Redis, per user).
-   * Used so sibling devices can warn the user on app open.
+   * Used so sibling devices can warn the user on app open. `active: true` is a HEARTBEAT: the
+   * device in the call re-sends it, each write renewing a short lease, so a device that dies
+   * without its `active: false` stops being believed within the lease.
    */
   async reportCallPresence(
     userId: string,
@@ -1151,7 +1160,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       groupId: body.groupId,
       updatedAt: Date.now(),
     };
-    await this.redis.set(key, JSON.stringify(payload), 'EX', USER_CALL_PRESENCE_TTL_SEC);
+    await this.redis.set(key, JSON.stringify(payload), 'EX', USER_CALL_PRESENCE_LEASE_SEC);
     this.logger.debug(
       `[calls] presence active user=${userId} device=${deviceId} call=${body.callId ?? '?'}`
     );
@@ -1163,10 +1172,9 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
    *
    * A presence is a CLAIM about a call, believed only while the call it names still has its room
    * binding (`callRoomKey`): a presence naming no call, or a call whose room is gone, is not a call
-   * in progress, and its key is deleted here instead of waiting for its own 2h lease. The binding
-   * is itself a lease (ring window plus the longest call), so this bounds a stale claim by the
-   * call's own life; it cannot prove a killed app's call over inside that life (the seats live in
-   * call-service's memory, see the wiki).
+   * in progress, and its key is deleted here instead of waiting for its own lease. A claim whose
+   * device stopped heartbeating has already expired in Redis (`USER_CALL_PRESENCE_LEASE_SEC`), so
+   * the read never sees it.
    */
   async getSiblingCallStatus(userId: string, deviceId: string): Promise<SiblingCallStatusResponse> {
     if (!deviceId?.trim()) {

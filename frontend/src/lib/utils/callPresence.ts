@@ -31,14 +31,26 @@ export async function fetchSiblingCallStatus(deviceId: string): Promise<SiblingC
 }
 
 /**
- * Updates Redis-backed call presence for this device (best-effort).
+ * How often the device in a call re-sends its presence. The server believes one write for
+ * `USER_CALL_PRESENCE_LEASE_SEC` (90 s), so three beats fit in a lease: a device that dies stops
+ * beating and its claim lapses on its own. The heartbeat is the proof of life, written by the
+ * device it measures.
  */
-export async function publishCallPresence(params: {
-  deviceId: string;
-  active: boolean;
-  callId?: string;
-  groupId?: string;
-}): Promise<void> {
+export const CALL_PRESENCE_HEARTBEAT_MS = 30_000;
+
+type PresenceParams = { deviceId: string; active: boolean; callId?: string; groupId?: string };
+
+let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+function stopPresenceHeartbeat(): void {
+  if (heartbeat === null) return;
+  clearInterval(heartbeat);
+  heartbeat = null;
+  Log.d('callPresence', 'presence heartbeat stopped');
+}
+
+async function postPresence(params: PresenceParams): Promise<void> {
+  Log.d('callPresence', `presence write active=${params.active} call=${params.callId ?? '?'}`);
   const { historyUrl } = resolveMlsPublicUrls();
   const url = new URL('/api/calls/presence', historyUrl);
   const res = await apiFetch(url.toString(), {
@@ -48,10 +60,28 @@ export async function publishCallPresence(params: {
     body: JSON.stringify(params),
   });
   // A refused presence write is the origin of a STALE "another device is in a call" notice: the
-  // server keeps the last presence until it expires, so a clear that never landed is accused here.
+  // server keeps the last presence until its lease ends, so a clear that never landed is accused here.
   if (!res.ok) {
     console.warn(`[callPresence] presence (active=${params.active}) refused: HTTP ${res.status}`);
   }
+}
+
+/**
+ * Updates Redis-backed call presence for this device (best-effort). An active write also starts a
+ * heartbeat re-sending it every `CALL_PRESENCE_HEARTBEAT_MS` until the clear (or a newer claim
+ * replaces it): the server's lease is short, so only a live device keeps it.
+ */
+export async function publishCallPresence(params: PresenceParams): Promise<void> {
+  stopPresenceHeartbeat();
+  if (params.active) {
+    heartbeat = setInterval(() => {
+      postPresence(params).catch((e: unknown) => {
+        console.warn('[callPresence] presence heartbeat failed - the next beat retries', e);
+      });
+    }, CALL_PRESENCE_HEARTBEAT_MS);
+    Log.d('callPresence', 'presence heartbeat started');
+  }
+  await postPresence(params);
 }
 
 /**
