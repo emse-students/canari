@@ -21,4 +21,6 @@ Read on the iPhone 12 (TestFlight 1.10.1-alpha.3, the newest TestFlight offered;
 3. PASS: the banner is the PLAIN one and the syslog says `reason=no-account-context`; no `WARN` and no `ERROR` on any push, and no reply button on the banner. Then lock the phone after a restart before first unlock and send once more: the push skips with the same reason, once, no ERROR or WARN.
 4. Record the result; the share-sheet half stays with its own entry.
 
-Background (owner, 2026-11-21): the notification extension donates an incoming `INSendMessageIntent` and redraws each DM and group banner from it ([mobile](../frontend/mobile.md#communication-notifications-owner-2026-11-21)). The share-sheet half of the sign-out row stays with [its own entry](p2-the-share-sheet-still-offers-the-previous-account-s-sender-after-a-sign-out.md).
+Background (owner, 2026-11-21): the notification extension donates an incoming `INSendMessageIntent` and redraws each DM and group banner from it ([mobile](../frontend/mobile.md#communication-notifications-owner-2026-11-21)). The share-sheet half of the sign-out row stays with its own entry (entry deleted 2026-12-12).
+
+_2026-12-12, [iPhone final sitting](../device-readings-1-10-1-iphone-final.md): NOT taken. The bench iPhone was signed in as the account the other bench seats share, so this row needs the sign-out and a fresh PIN sign-in cycle; it stays owed on the iPhone and is the one iOS-native reading of this sitting left open._

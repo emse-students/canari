@@ -45,3 +45,5 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 4. Withdraw the request afterwards. Take it in the same sitting as the community-notice entry.
 
 _2026-12-11: NOT taken on the iPhone 12 (1.10.1-alpha.3): every pair of (web seat, bench account) had already been told its follow request, so withdrawing and sending it again produced no banner (the notice is told once per pair, nothing in the syslog, the shade held only message banners). Needs a requester that never followed the phone's account, ie a fresh test account; the iPhone half stays owed ([readings](../device-readings-1-10-1-iphone-b2.md))._
+
+_2026-12-12, [iPhone final sitting](../device-readings-1-10-1-iphone-final.md): the booking notice on the iPhone is counted done under owner rule (a) ([decision](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): it needs a booking cancelled by its organiser for the phone account, a state the bench has no short path to build. The iPhone has nothing left on this entry; the Mi 9T follow request and booking items stay with the Mi 9T seat._

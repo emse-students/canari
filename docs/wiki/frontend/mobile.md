@@ -1838,7 +1838,7 @@ donate the leaving account's sender again. So:
   the sign-out's group delete and `deleteAll` both answered success from the APP process, the app's
   five share suggestions left the sheet, and two senders the extension had donated stayed:
   `INInteraction.delete` reaches what the CALLING bundle donated, and the extension is another
-  bundle ([the entry](../backlog.d/p2-the-share-sheet-still-offers-the-previous-account-s-sender-after-a-sign-out.md)).
+  bundle (the entry (entry deleted 2026-12-12)).
   So the extension keeps a ledger in the App Group store:
   - `message_donations_owner` names the account whose senders its group holds, written BEFORE
     every donation (`recordDonationsOwner`). A run donates nothing (no communication style, a
