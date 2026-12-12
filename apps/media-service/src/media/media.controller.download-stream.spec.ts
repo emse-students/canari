@@ -38,8 +38,11 @@ afterAll(() => {
 });
 
 /** Serves the controller's `download` with `opened` as what the service hands it. */
-async function serve(opened: OpenedDownload) {
-  const openDownload = jest.fn(async () => opened);
+async function serve(opened: OpenedDownload, onOpen?: () => void) {
+  const openDownload = jest.fn(async () => {
+    onOpen?.();
+    return opened;
+  });
   const controller = new MediaController(
     { openDownload } as unknown as MediaService,
     {} as never,
@@ -55,14 +58,22 @@ async function serve(opened: OpenedDownload) {
       res.statusCode = c;
       return res;
     };
-    controller
-      .download(ID, req as never, res as never)
-      .catch((err) => void res.writeHead(err?.getStatus?.() ?? 500).end(String(err)));
+    controller.download(ID, req as never, res as never).catch((err) => {
+      // An HttpException is an answer; anything else would reach the catch-all as an ERROR.
+      if (!err?.getStatus) unhandled.push(String(err));
+      if (!res.destroyed) res.writeHead(err?.getStatus?.() ?? 500).end(String(err));
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   return { url, server, openDownload, logger, responses };
 }
+
+/** What `download` threw that is not an answer. */
+const unhandled: string[] = [];
+beforeEach(() => {
+  unhandled.length = 0;
+});
 
 const auth = { authorization: `Bearer ${token()}` };
 
@@ -214,6 +225,28 @@ describe('GET /media/:id streams', () => {
       const res = await fetch(url, { headers: auth });
       expect(res.status).toBe(502);
       expect(responses[0].headersSent).toBe(true);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('logs one DEBUG line and releases the store when the client closed before the body started', async () => {
+    const stream = new PassThrough();
+    stream.write(Buffer.alloc(10, 1));
+    const { url, server, logger, responses } = await serve(
+      { status: 'ok', stream, size: 1000, length: 1000, range: null },
+      // The client goes away while the store is being opened.
+      () => responses[0].destroy()
+    );
+    try {
+      await fetch(url, { headers: auth }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(unhandled).toEqual([]);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.debug).toHaveBeenCalledTimes(1);
+      expect(String(logger.debug.mock.calls[0][0])).toContain(ID.slice(0, 8));
+      expect(String(logger.debug.mock.calls[0][0])).not.toContain(ID);
+      expect(stream.destroyed).toBe(true);
     } finally {
       server.close();
     }

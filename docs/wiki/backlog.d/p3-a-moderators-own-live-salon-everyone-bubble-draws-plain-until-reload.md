@@ -1,6 +1,6 @@
 ## P3 - a moderator's own live salon `@tous` bubble draws plain until the page is reloaded
 
-target: 1.10.1
+target: 1.10.2
 
 Found 2026-12-11 on dev `1.10.1-alpha.4` while taking the unvouched-`@tous` reading ([verdicts](../device-readings-1-10-1-web-b3.md)). In a community salon a moderator picks `@tous` and sends: the recipient's bubble draws the accent chip at once (`data-mention-everyone` present), but the SENDER's own bubble drew the plain word for at least 15 s, and drew the chip only after the page was reloaded and the salon reopened. In a private group the same send drew the chip on both seats at once.
 

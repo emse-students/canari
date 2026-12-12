@@ -1,6 +1,6 @@
 ## P2 - A member admitted while a group call rings or is active is never told about it
 
-target: 1.10.1
+target: 1.10.2
 
 **The reproduced defect** (dev, 2026-12-10, 1.10.1-alpha.2, the 8 of 16 of the reading entry): when ANOTHER member dials before
 the add commit is published (the dial and the add cross, "case B"), the invite is sealed at the epoch

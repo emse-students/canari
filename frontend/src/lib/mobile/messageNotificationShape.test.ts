@@ -304,7 +304,7 @@ describe('sealed names slice B: every group push asks the device for its name fi
     // A DM peer holds the same MLS keys and can send a rename frame: a push the server declared a DM
     // (isGroup false) never lets the statement take the title call, whatever the plaintext says.
     expect(flat(kotlin)).toContain(
-      'val learnsName = isGroup != false && decrypted?.nameStatementJson?.isNotEmpty() == true'
+      'val learnsName = NameLesson.owed(decrypted?.nameStatementJson, isGroup) != null'
     );
     expect(flat(nse)).toContain(
       'let learnsName = isGroup != false && !(decrypted?.nameStatementJson ?? "").isEmpty'
@@ -366,6 +366,22 @@ describe('sealed names slice B: every group push asks the device for its name fi
       expect(source).toContain('[GROUP_NAME_LEARN]');
       expect(source).toContain('nameLesson');
     }
+  });
+
+  it('a SILENT name frame (groupNamed) teaches the copy on Android, live and replayed', () => {
+    // The silent frame decrypts to `plaintext-not-renderable` carrying its statement; the parser used
+    // to drop the answer before reading it, so a group created while the app was closed had no copy.
+    const flatKotlin = flat(kotlin);
+    expect(flatKotlin).toContain('json.optJSONObject("nameStatement")?.toString(), )');
+    expect(flatKotlin).toContain(
+      '(outcome as? PushDecrypt.NothingToRender)?.let { learnSilentGroupName(groupId, it.nameStatementJson, pushServerAt, isGroup) }'
+    );
+    expect(flatKotlin).toContain(
+      'learnSilentGroupName(fields.groupId, outcome.nameStatementJson, fields.pushServerAt, fields.isGroup)'
+    );
+    // One decision (`NameLesson.owed`, unit-tested on the JVM) and one lesson line for both paths.
+    expect(flatKotlin).toContain('private fun logNameLesson(groupId: String, answer: JSONObject)');
+    expect(flatKotlin).toContain('logNameLesson(groupId, answer)');
   });
 
   it('the device copy wins, then a name the push still carries, then the members', () => {
