@@ -1750,7 +1750,7 @@ Proven by `upload-session.service.spec.ts` ("the legacy chunk routes": two repli
 a chunk whose record failed, the memo, the 409, expiry by sweep and by the lazy check, abort, owners, the cap,
 the budgets, the erasure) and `media-index.integration.spec.ts` (migration 004 twice; two pools appending
 at once). Not proven here: Garage itself, and a deploy across an upload (the
-[reading](../backlog.d/reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md)).
+[reading](../device-readings-1-10-1-web-last.md)).
 
 ### Slice 4: the live segments in their own object store (built 2026-12-07)
 
