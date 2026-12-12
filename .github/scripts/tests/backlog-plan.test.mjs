@@ -11,7 +11,7 @@
  *      the allowed set is written - every tier a real version number, no `later`);
  *   2. a reading (`Reading owed - ` title) targets anything but the earliest version;
  *   3. the page `render()` produces does not list every entry exactly once, under its own version,
- *      or loses the `Readings owed` anchor the wiki links to while readings exist;
+ *      or loses the `Readings owed` anchor the wiki links to, even when none is owed;
  *   4. a reading has no triage in its own file (`reading-bucket:`, `reading-when:`,
  *      `reading-procedure:`), or the readings outnumber `READING_CEILING` (a ratchet), or the
  *      stable-gate check (`owedAgainst`) stops seeing a reading that targets a version.
@@ -62,8 +62,8 @@ const misplaced = entries
 if (misplaced.length) no(`${misplaced.length} entr(ies) missing, doubled or misplaced on the page`, misplaced);
 else ok(`${sections.size} entries listed, each once, under the version it targets`);
 const readings = entries.some((e) => READING_TITLE.test(e.title));
-if (readings && !/^### Readings owed$/m.test(page)) no('readings exist and the page has no `### Readings owed` heading - every `plan.md#readings-owed` link is dead');
-else ok(readings ? 'the `Readings owed` anchor is there' : 'no reading, so no `Readings owed` anchor is owed');
+if (!/^### Readings owed$/m.test(page)) no('the page has no `### Readings owed` heading, readings or not - every `plan.md#readings-owed` link is dead');
+else ok(readings ? 'the `Readings owed` anchor is there' : 'no reading owed, and the `Readings owed` anchor is still there');
 
 // A reading keeps the severity it was filed with: `P2 - Reading owed - x` is a reading AND a P2.
 const scratch = mkdtempSync(join(tmpdir(), 'backlog-plan-'));
