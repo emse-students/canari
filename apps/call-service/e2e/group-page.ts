@@ -101,6 +101,8 @@ interface Leg {
 let cfg: GroupConfig;
 let ws: WebSocket | null = null;
 let wh: WorkerHandle | null = null;
+/** The key id the worker was keyed under: a later receive key must carry the same one. */
+let keyedId = 0;
 let stream: MediaStream | null = null;
 const legs = new Map<string, Leg>();
 /** `sfu` mode: the app's SFU leg, the one connection to the relay. */
@@ -155,6 +157,7 @@ async function keyWorker(): Promise<WorkerHandle> {
     cfg.self,
     cfg.participants
   );
+  keyedId = keys.keyId;
   const sendKey = keys.send.slice().buffer;
   const receive = [...keys.receive].map(([peer, key]) => ({ peer, key: key.slice().buffer }));
   await keyCommand(
@@ -412,7 +415,13 @@ async function start(config: GroupConfig) {
 async function rekeyWrong(peer: string) {
   note(`rekeyWrong: ${peer}'s receive key replaced with random bytes`);
   const key = crypto.getRandomValues(new Uint8Array(32)).buffer;
-  await keyCommand(wh!, { type: 'addReceiveKey', peer, key }, [key], 'peerKeyReady', peer);
+  await keyCommand(
+    wh!,
+    { type: 'addReceiveKey', peer, key, keyId: keyedId },
+    [key],
+    'peerKeyReady',
+    peer
+  );
 }
 
 /**
