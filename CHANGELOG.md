@@ -2528,7 +2528,7 @@ The keyboard's rest now waits for the WebView's frame on both sides of the bridg
 
 ### Fixed - the iPhone share sheet no longer offers the previous account's sender after a sign-out
 
-The sign-out's erase now also runs `INInteraction.deleteAll` (awaited, after the notification extension's group delete), and says its outcome at INFO so the exported log records it ([backlog](docs/wiki/backlog.d/p2-the-share-sheet-still-offers-the-previous-account-s-sender-after-a-sign-out.md)).
+The sign-out's erase now also runs `INInteraction.deleteAll` (awaited, after the notification extension's group delete), and says its outcome at INFO so the exported log records it (backlog (entry deleted 2026-12-12)).
 
 ### Fixed - the lives integration specs no longer fail once in a while
 
@@ -4506,7 +4506,7 @@ The bell is polled every 60 s per open client and re-drops the same stale naming
 
 ### Documented - why a campus-trend like pushed nothing, and the staging recipe
 
-A post older than 24 hours is never evaluated, so the probe-G like could not cross; the recipe for a two-seat web rig and the readers' remaining weekly slots are on the [reading](docs/wiki/backlog.d/reading-owed-campus-trends-and-the-daily-cap-wp-8-wp-10-and-the-quieter-batch.md).
+A post older than 24 hours is never evaluated, so the probe-G like could not cross; the recipe for a two-seat web rig and the readers' remaining weekly slots are on the reading (entry deleted 2026-12-12).
 
 ### Fixed - two cursus pay the most favourable price, and a question or a submission open to either is open (D32)
 
