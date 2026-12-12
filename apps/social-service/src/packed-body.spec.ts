@@ -9,8 +9,9 @@ import {
 import type { PackedRoute } from './packed-body';
 
 const ROUTES: readonly PackedRoute[] = [
-  { method: 'PUT', path: /^\/api\/x\/[^/]+$/, maxLeaves: 2000 },
-  { method: 'POST', path: /^\/api\/y$/, maxLeaves: 1500 },
+  { method: 'PUT', path: /^\/api\/x\/[^/]+$/, maxLeaves: 2000, maxChars: 100_000 },
+  { method: 'POST', path: /^\/api\/y$/, maxLeaves: 1500, maxChars: 100_000 },
+  { method: 'POST', path: /^\/api\/forms$/, maxLeaves: 2000, maxChars: 100_000 },
 ];
 
 /** A body of exactly `n` leaves. */
@@ -88,6 +89,34 @@ describe('unpackJsonBody', () => {
     const { res, next } = run(pack(deep));
     expect(res.statusCode).toBe(400);
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it('refuses a packed text over the size cap BEFORE parsing it', () => {
+    const parse = jest.spyOn(JSON, 'parse');
+    const { res, next } = run({ [PACKED_BODY_KEY]: 'x'.repeat(100_001) });
+    expect(res.statusCode).toBe(400);
+    expect(next).not.toHaveBeenCalled();
+    expect(parse).not.toHaveBeenCalled();
+    // At the cap the text is parsed (and refused here only because it is not JSON).
+    run({ [PACKED_BODY_KEY]: 'x'.repeat(100_000) });
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it('normalises a trailing slash and a query, and fails closed on any other spelling of the path', () => {
+    const big = pack(leavesOf(1500));
+    expect(run(big, 'POST', '/api/forms/').next).toHaveBeenCalledWith();
+    expect(run(pack(leavesOf(1500)), 'POST', '/api/forms?x=1').next).toHaveBeenCalledWith();
+    for (const url of [
+      '/API/forms',
+      '//api/forms',
+      'http://host.example/api/forms',
+      '/api/forms/../forms2',
+      '/api//forms',
+    ]) {
+      const refused = run(pack(leavesOf(1500)), 'POST', url);
+      expect(refused.res.statusCode).toBe(400);
+      expect(refused.next).not.toHaveBeenCalled();
+    }
   });
 
   it('measureJson counts leaves only and stops early', () => {

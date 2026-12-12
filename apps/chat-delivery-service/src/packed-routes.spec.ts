@@ -27,6 +27,22 @@ describe('packed routes of this app', () => {
     expect(over.res.status).toHaveBeenCalledWith(400);
   });
 
+  it('refuses a packed text over the 4 MB size cap before parsing it', () => {
+    const route = PACKED_ROUTES[0];
+    const req: any = {
+      method: 'POST',
+      originalUrl: '/api/mls/commit',
+      body: { [PACKED_BODY_KEY]: 'x'.repeat(route.maxChars + 1) },
+    };
+    const res: any = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+    const parse = jest.spyOn(JSON, 'parse');
+    createUnpackJsonBody(PACKED_ROUTES)(req, res, next);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(next).not.toHaveBeenCalled();
+    expect(parse).not.toHaveBeenCalled();
+  });
+
   it('refuses a packed body on any other route', () => {
     const { next, res } = run('POST', '/api/mls/send', 5000);
     expect(next).not.toHaveBeenCalled();

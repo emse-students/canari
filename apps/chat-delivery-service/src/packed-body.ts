@@ -20,14 +20,17 @@ export const PACKED_LEAF_BUDGET = 990;
 export const PACKED_MAX_DEPTH = 16;
 
 /**
- * One route that may carry the envelope: the method, the full path (global prefix included) and
- * the most leaves its unpacked body may hold. The cap is the bound the WAF no longer gives, so it
- * comes from the route's own DTO ceiling (`request-body-leaves.spec.ts`) where there is one.
+ * One route that may carry the envelope: the method, the full path (global prefix included), the
+ * most leaves its unpacked body may hold and the most CHARACTERS its packed text may hold. These
+ * are the bounds the WAF no longer gives; each route's own file says where its numbers come from.
+ * `maxChars` is checked BEFORE `JSON.parse`, so a hostile text costs a length comparison, not a
+ * parse (the middleware runs before any route guard or throttle).
  */
 export interface PackedRoute {
   method: string;
   path: RegExp;
   maxLeaves: number;
+  maxChars: number;
 }
 
 const logger = new Logger('PackedBody');
@@ -70,6 +73,7 @@ function refuse(res: Response, where: string, message: string): void {
  * The envelope SKIPS the WAF's leaf rule, so it is a path only for what the WAF cannot parse, and
  * three things bound it here (each a logged 400, never passed on):
  *  - the route must be in `routes` (method and path); no other route takes an envelope;
+ *  - the packed text must be at most the route's `maxChars`, checked before it is parsed;
  *  - the unpacked body must hold MORE than {@link PACKED_LEAF_BUDGET} leaves (a small body has no
  *    reason to travel packed);
  *  - and at most the route's `maxLeaves`, at most {@link PACKED_MAX_DEPTH} levels deep.
@@ -93,6 +97,10 @@ export function createUnpackJsonBody(routes: readonly PackedRoute[]) {
     const route = routes.find((r) => r.method === req.method && r.path.test(path));
     if (!route) {
       refuse(res, where, 'this route does not take a packed body');
+      return;
+    }
+    if (packed.length > route.maxChars) {
+      refuse(res, where, `the packed text is over its size cap (${packed.length} chars)`);
       return;
     }
     let parsed: unknown;
