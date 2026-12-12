@@ -2133,6 +2133,22 @@ export class TauriMlsService extends BaseMlsService {
     return new Uint8Array(res);
   }
 
+  /** Tauri-native `invoke` wrapper - `exporter_secret_at_epoch`: the secret and the epoch it ran at, under one native lock. */
+  async exportSecretAtEpoch(
+    groupId: string,
+    label: string,
+    context: Uint8Array,
+    keyLen: number
+  ): Promise<{ secret: Uint8Array; epoch: number }> {
+    const res = await invoke<{ secret: number[]; epoch: number }>('exporter_secret_at_epoch', {
+      groupId,
+      label,
+      context: Array.from(context),
+      keyLen,
+    });
+    return { secret: new Uint8Array(res.secret), epoch: res.epoch };
+  }
+
   /** Tauri-native `invoke` wrapper - publishes this device's static fallback KeyPackage to the delivery service, including device name/OS metadata. */
   async publishKeyPackage(keyPackage: DatedKeyPackage): Promise<void> {
     const base64 = toBase64(keyPackage.bytes);
