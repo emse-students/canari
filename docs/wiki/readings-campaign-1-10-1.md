@@ -170,6 +170,8 @@ official Android emulator on the lead's PC, in parallel with the other sittings.
 hardware or the vendor's Android stays on the real Mi 9T: push and FCM, calls, camera, battery, OEM
 restrictions, biometrics. When in doubt it is a Mi 9T reading (bucket D).
 
+**Second emulator pass, 2026-12-12 ([verdicts](device-readings-1-10-1-emulator-b2.md)): E1 freed of its stale devices and enrolled, three entries read (both Minesweeper entries, universal search), none closed whole, 0 FAIL, 0 entries deleted.**
+
 **First emulator pass, 2026-12-12 ([verdicts](device-readings-1-10-1-emulator.md)): 8 of the 11 entries read, none closed whole, 8 PARTIAL (each entry now names only what is left in its own `reading-procedure:`), 3 not taken (the two Minesweeper entries and the HEIC/GIF notice), 0 FAIL, 0 entries deleted.** Finding: the owner seat on the emulator (E1) cannot enroll, because its account is at the 15-device limit, so every reading needing an MLS send or receive from E1 (peer bubbles, a message word in the local index, a DM reel) waits for the account to be freed of stale devices.
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
