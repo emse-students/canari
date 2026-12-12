@@ -1422,37 +1422,6 @@ describe('encryption.worker - the call key rollover on an epoch move', () => {
     );
   });
 
-  it('replaces the secret in place under the SAME id when the page proved by bytes it changed (replace)', async () => {
-    await keyAtEpoch7();
-    await rollToEpoch8([['rbob', B8]]);
-    posted.length = 0;
-    const NEW_SEND = gen(41);
-    const NEW_BOB = gen(42);
-    await post({
-      type: 'rollGroupKeys',
-      keyId: 8,
-      replace: true,
-      send: NEW_SEND.slice().buffer,
-      receive: peers([['rbob', NEW_BOB]]),
-    });
-    expect(posted).toContainEqual(expect.objectContaining({ type: 'keysRolled', keyId: 8 }));
-    expect(posted.some((m) => m.type === 'keyError')).toBe(false);
-    const plain = opus();
-    // Sealed under the NEW secret, same id; the old secret opens nothing any more.
-    expect(readKeyId((await through('sender', undefined, [opus()]))[0])).toBe(8);
-    expect(await through('receiver', 'rbob', [await seal(NEW_BOB, 8, plain)])).toEqual([plain]);
-    expect(await through('receiver', 'rbob', [await seal(B8, 8, plain)])).toEqual([]);
-    // Without the flag the same set is still a refusal: the ids cannot tell the secrets apart.
-    posted.length = 0;
-    await post({
-      type: 'rollGroupKeys',
-      keyId: 8,
-      send: gen(43).slice().buffer,
-      receive: peers([['rbob', gen(44)]]),
-    });
-    expect(posted).toContainEqual(expect.objectContaining({ type: 'keyError' }));
-  });
-
   it('refuses a same-id restore whose send key is not the one withdrawn, at error, and stays held', async () => {
     await keyAtEpoch7();
     await rollToEpoch8([['rbob', B8]]);

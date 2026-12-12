@@ -23,6 +23,7 @@ import { appMessageSentAtMs } from '$lib/utils/chat/messageUtils';
 import { cappedReconnectDelayMs } from '$lib/utils/reconnectBackoff';
 import { CallE2eSetupError, CallE2eUnsupportedError } from '$lib/utils/callFailure';
 import { m } from '$lib/paraglide/messages';
+import { announceGroupEvicted } from '$lib/utils/chat/groupEvictionEvents';
 import { flushMacrotask } from '../../test/flush';
 import { callHoldsAppSound, resetCallSoundGateForTest } from '$lib/utils/callSoundGate';
 
@@ -180,7 +181,6 @@ const workerAnswers = {
     keyId?: number;
     rollId?: number;
     peer?: string;
-    replace?: boolean;
   }[],
   /** How the worker answers a `rollGroupKeys`: with `keysRolled`, or refusing with `keyError`. */
   rollAnswer: 'ok' as 'ok' | 'refuse',
@@ -212,7 +212,6 @@ vi.mock('../workers/encryption.worker?worker', () => ({
       peer?: string;
       keyId?: number;
       rollId?: number;
-      replace?: boolean;
     }) {
       if (['setGroupKeys', 'addReceiveKey', 'rollGroupKeys', 'holdSend'].includes(msg.type)) {
         workerAnswers.commands.push({
@@ -220,7 +219,6 @@ vi.mock('../workers/encryption.worker?worker', () => ({
           keyId: msg.keyId,
           rollId: msg.rollId,
           peer: msg.peer,
-          ...(msg.replace === undefined ? {} : { replace: msg.replace }),
         });
       }
       if (msg.type === 'rollGroupKeys' || msg.type === 'holdSend') {
@@ -6732,7 +6730,9 @@ describe('a group call, client side (WP-GC2)', () => {
     it('an export refused because this device was REMOVED ends the call, typed from the membership fact', async () => {
       const service = newService();
       await groupCaller(service);
-      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValueOnce(new Error('Group not found'));
+      // The Remove commit was applied and the state is still held: the exporter refuses, and the
+      // membership read answers false (a dropped group would THROW there, see the next tests).
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValueOnce(new Error('export refused'));
       vi.mocked(fakeMls.isGroupActive).mockResolvedValueOnce(false);
       applyCallGroupFrame(callGroup.local);
       await settle();
@@ -6744,6 +6744,68 @@ describe('a group call, client side (WP-GC2)', () => {
       // It left: no hold for a retry, no roll.
       expect(posted('rollGroupKeys')).toHaveLength(0);
       expect(posted('holdSend')).toHaveLength(0);
+    });
+
+    it('the usual removal: state DROPPED (isGroupActive rejects) and the eviction recorded ends the call, with no record in the thread it left', async () => {
+      const chat = { onCallStarted: vi.fn(), onCallEnded: vi.fn() };
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      const { showToast } = await import('$lib/stores/toast.svelte');
+      vi.mocked(showToast).mockClear();
+      // memberRemoved dropped the state: the exporter refuses, the membership read throws, and the
+      // group will produce no further event.
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValue(new Error('Group not found'));
+      vi.mocked(fakeMls.isGroupActive).mockRejectedValue(new Error('Group not found'));
+      try {
+        // A wake before the eviction is recorded: held, retried by the next event, never ended.
+        applyCallGroupFrame(callGroup.local);
+        await settle();
+        await settle();
+        expect(['incall', 'calling']).toContain(get(service.callState));
+        // The record of the eviction (the fact that survives the drop) is what ends it.
+        announceGroupEvicted('group-1', 'system-event', () => undefined);
+        await settle();
+      } finally {
+        vi.mocked(fakeMls.exportSecretAtEpoch).mockReset();
+        vi.mocked(fakeMls.isGroupActive).mockReset();
+        vi.mocked(fakeMls.isGroupActive).mockImplementation(async () => true);
+      }
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('ERROR this device was removed')])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      expect(vi.mocked(showToast)).toHaveBeenCalledWith(m.call_group_membership_lost(), 'error');
+      expect(chat.onCallEnded).not.toHaveBeenCalled();
+    });
+
+    it('an eviction of ANOTHER group, or after the call ended, leaves the call alone', async () => {
+      const service = newService();
+      await groupCaller(service);
+      announceGroupEvicted('some-other-group', 'system-event', () => undefined);
+      await settle();
+      expect(['incall', 'calling']).toContain(get(service.callState));
+      service.endCall(false);
+      await settle();
+      // The watch is over: its subscription is gone, so a late announcement ends nothing twice.
+      expect(() => announceGroupEvicted('group-1', 'system-event', () => undefined)).not.toThrow();
+    });
+
+    it('a group state dropped for a REPAIR (fork recovery) is not an eviction: sending is held, the rejoin restores it', async () => {
+      const service = newService();
+      await groupCaller(service);
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValueOnce(new Error('Group not found'));
+      vi.mocked(fakeMls.isGroupActive).mockRejectedValueOnce(new Error('Group not found'));
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(['incall', 'calling']).toContain(get(service.callState));
+      expect(posted('holdSend').length).toBeGreaterThan(0);
+      // The rejoin applies a frame: the next wake restores sending.
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
     });
 
     it('an export refused while still a member holds sending, names what clears it, and the next group event restores it', async () => {
@@ -6763,30 +6825,6 @@ describe('a group call, client side (WP-GC2)', () => {
       await settle();
       await settle();
       expect(posted('rollGroupKeys')).toHaveLength(1);
-    });
-
-    it('the probe compares key BYTES: the same epoch with another secret still rolls, as a replacement', async () => {
-      const service = newService();
-      await groupCaller(service);
-      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
-      exports.mockImplementation(async (_g: string, _l: string, context: Uint8Array) => ({
-        secret: new Uint8Array(32).fill(context[context.length - 1] ^ 0x55),
-        epoch: callGroup.local,
-      }));
-      try {
-        applyCallGroupFrame(callGroup.local);
-        await settle();
-        await settle();
-      } finally {
-        exports.mockImplementation(async (_g: string, _l: string, context: Uint8Array) => ({
-          secret: new Uint8Array(32).fill(context[context.length - 1]),
-          epoch: callGroup.local,
-        }));
-      }
-      const rolls = posted('rollGroupKeys');
-      expect(rolls).toHaveLength(1);
-      expect(rolls[0]).toMatchObject({ replace: true });
-      expect(posted('holdSend')).toHaveLength(1);
     });
 
     it('a hold set by a failed probe is retried by the next wake even once the cache reads the held epoch', async () => {

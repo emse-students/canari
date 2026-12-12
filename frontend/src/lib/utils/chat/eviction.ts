@@ -66,6 +66,7 @@ import {
   retireConversation,
 } from '$lib/utils/chat/conversations';
 import { dropGroupState, type DroppableMlsService } from '$lib/utils/chat/dropGroupState';
+import { announceGroupEvicted } from './groupEvictionEvents';
 
 /**
  * How this device found out, and the ONLY thing the five learning sites legitimately differ in.
@@ -185,6 +186,10 @@ export async function recordEviction(deps: RecordEvictionDeps): Promise<boolean>
   } = deps;
   const short = groupId.slice(0, 8);
   const { what, missed } = EVICTION_EVIDENCE[evidence];
+
+  // FIRST, before the row lookup: the removal is a fact whether or not a conversation carries the
+  // group, and a group call keyed on it must end (`groupEvictionEvents.ts`).
+  announceGroupEvicted(groupId, evidence, log);
 
   const key = findConversationKeyByGroupId(conversations, groupId);
   if (!key) {

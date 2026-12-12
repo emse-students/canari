@@ -4975,19 +4975,31 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   send key and so releases the hold; an early return leaves `sendHeld` raised, so the next wake's
   same-epoch roll restores sending. This hold is no failure: no ERROR, no toast (those are for a
   failed roll, `sendHeldReported`).
-- **The probe compares BYTES, not epoch numbers.** The probe's send key is compared with the one
-  the call holds (`sameKeyBytes`): a fork repair or an external rejoin landing on the same epoch
-  number with another secret (or the 16-bit key id wrapping) still rolls. Same key id, another
-  secret: the roll command carries `replace: true` and the worker installs the new secret in place
-  (no `previous` kept: the ids cannot tell the generations apart); without the flag a same-id set
-  stays refused.
-- **A failed export is typed at the throw, from a fact.** After a refused export the page asks
-  `isGroupActive` (never the error message): `false` is `CallKeyMembershipLostError`, and the call
-  ENDS locally (ERROR, toast `call_group_membership_lost`): a removed member leaves. Anything else
-  is `CallKeyExportError` (a teardown, a manager not ready, a refused export, or a membership read
-  that itself failed): sending stays withdrawn (fail-closed) and the ERROR line names what clears it,
-  `clearedBy` = the next group event, since every frame, commit, pull or catch-up ending wakes the
-  loop; never a clock. The session ending ends the watch, and the call with it.
+- **The EPOCH is the complete discriminator, and the probe decides on it alone.** The probe's
+  export names its own epoch; the keys roll when it differs from the held one (or sending is
+  withdrawn). A same-epoch-different-secret state was never shown reachable: an external rejoin or a
+  re-add Welcome is a NEW commit, so a new epoch and a new key id, and the 16-bit key id only wraps
+  after 65 536 epochs inside one call. Comparing secret bytes and replacing in place under the same
+  id was tried and REVERTED: it defeats the worker's stale-receive-key guard. An `ensureReceiveKey`
+  exported under the old secret that lands after the replace is accepted under the SAME id,
+  overwrites the peer's current key, and nothing ever rolls again (the peer is silent until the next
+  epoch). Under distinct ids that late key is the typed `staleKeyId` instead.
+- **A failed export is typed at the throw, from a fact, and the usual removal comes from the
+  eviction record.** After a refused export the page asks `isGroupActive` (never the error
+  message): `false` (the Remove commit applied, the state still held) is
+  `CallKeyMembershipLostError`. The usual path is different: `memberRemoved` DROPS the group
+  state first, so the exporter refuses and `isGroupActive` THROWS (an unheld group), and no group
+  event will ever wake the watch. The fact that survives the drop is the eviction record:
+  `recordEviction` announces it (`groupEvictionEvents.ts`), the call subscribes while its key watch
+  runs, and either fact ends the call locally (`leaveRemovedCall`: ERROR, toast
+  `call_group_membership_lost`, no hangup notice, no call record written into the conversation the
+  device left). Anything else is `CallKeyExportError` (a teardown, a manager not ready, a refused
+  export, a membership read that itself failed): sending stays withdrawn (fail-closed) and the ERROR
+  line names what clears it, `clearedBy` = the next group event, never a clock. A drop that is a
+  REPAIR (`recoverForkedGroup`, a re-admission awaiting its Welcome) is NOT an eviction and is not
+  announced: the group is rejoined, and the rejoin's external join (`noteGroupCommitSettled`) or
+  Welcome frame wakes the watch, which restores sending. The session ending ends the watch, and the
+  call with it.
 - **A stale receive key is typed, not a failure.** `addReceiveKey` for a key id other than the call's
   current one (derived for a generation a rollover has replaced or is replacing) is answered with the
   typed `staleKeyId` (never a prose `keyError`): the leg joins `rollWaits`, derives again after the

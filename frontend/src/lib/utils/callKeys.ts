@@ -296,16 +296,3 @@ export async function keyFingerprint(key: Uint8Array): Promise<string> {
     b.toString(16).padStart(2, '0')
   ).join('');
 }
-
-/**
- * Whether two keys are the same BYTES. The roll's "did the group move" proof compares the secret the
- * export just gave with the one the call holds, never epoch numbers alone: a fork repair or an
- * external rejoin can land on the same epoch number with another secret, and the 16-bit key id wraps.
- * Accumulates over the whole length, no early exit.
- */
-export function sameKeyBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-}

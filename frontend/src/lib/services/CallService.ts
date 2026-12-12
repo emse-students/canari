@@ -4,6 +4,7 @@ import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import type { EventTime } from '$lib/utils/chat/visibleNotices';
 import type { CallEndTime } from '$lib/utils/chat/callSystemMessages';
 import { setCallRecordOwner } from '$lib/utils/chat/callRecordOwner';
+import { onGroupEvicted } from '$lib/utils/chat/groupEvictionEvents';
 import { untilOwnMembershipCommitSettled } from '$lib/utils/chat/ownMembershipCommit';
 import type { CallFocusState } from '$lib/mobile/androidCallService';
 import { resolveServiceUrl } from '$lib/utils/apiUrl';
@@ -58,7 +59,6 @@ import {
   deriveGroupCallKeysForRoster,
   deriveSenderKeyAt,
   keyFingerprint,
-  sameKeyBytes,
   type CallKeys,
   type CallRole,
   type EpochGroupCallKeys,
@@ -2038,12 +2038,15 @@ export class CallService {
    *   build; any other device leaves the record to the signal path, which has that frame.
    * @param failed True when this end is a FAILURE (a terminal failure, a lost seat, ICE failed),
    *   never a person's hangup: a `not-connected` record then says the connection could not be made.
+   * @param ownRecord False when this device must write no call record of its own: it LEFT the
+   *   conversation (removed from the group), and a record would land in a thread it is out of.
    */
   public endCall(
     notify: boolean = true,
     reason?: CallEndReason,
     remoteOrigin: boolean = false,
-    failed: boolean = false
+    failed: boolean = false,
+    ownRecord: boolean = true
   ) {
     const groupId = this.currentGroupId;
     const callId = this.currentCallId;
@@ -2185,7 +2188,7 @@ export class CallService {
         );
       }
     }
-    if (groupId && callId && (!remoteOrigin || inOneToOne)) {
+    if (ownRecord && groupId && callId && (!remoteOrigin || inOneToOne)) {
       // The one record writer, told WHY the call ended. A call that failed before its invite
       // (initiate refused, no ICE servers, no microphone) rang nobody: no outcome, no record.
       // The starter is the caller: the one who rang THIS device (`incomingCallerId`, kept through
@@ -4884,6 +4887,14 @@ export class CallService {
     const ac = new AbortController();
     this.keyEpochWatch = ac;
     const mls = this.mlsService;
+    // THE EVICTION IS DELIVERED, NEVER WAITED FOR: `memberRemoved` drops the group's state and then
+    // records the eviction, after which the exporter refuses, `isGroupActive` throws and the group
+    // produces no event that could wake this watch. The record is the fact that survives the drop.
+    const unsubscribeEviction = onGroupEvicted((evictedGroupId, evidence) => {
+      if (evictedGroupId !== groupId) return;
+      this.leaveRemovedCall(ac.signal, `the eviction was recorded (${evidence})`);
+    });
+    ac.signal.addEventListener('abort', unsubscribeEviction, { once: true });
     void watchCallKeyEpoch({
       whenFrameApplied: (signal) =>
         whenGroupMayHaveMoved(
@@ -4898,8 +4909,12 @@ export class CallService {
         ),
       roll: () => this.rollGroupKeys(groupId, callId, ac.signal),
       onRollFailed: (e) => {
-        if (e instanceof CallKeyMembershipLostError) this.leaveRemovedCall(ac.signal, e);
-        else this.holdSending(ac.signal, e);
+        if (e instanceof CallKeyMembershipLostError) {
+          this.leaveRemovedCall(
+            ac.signal,
+            `the exporter refused, membership false (${String(e.cause)})`
+          );
+        } else this.holdSending(ac.signal, e);
       },
       signal: ac.signal,
     }).catch((e: unknown) => {
@@ -4911,18 +4926,22 @@ export class CallService {
   }
 
   /**
-   * THIS DEVICE WAS REMOVED from the call's group (`CallKeyMembershipLostError`): no key can follow
-   * a group it is no longer in, and a removed member must leave the call rather than sit in it with
-   * a withdrawn key. The call ends locally (no hangup notice: the group no longer accepts one from
-   * this device), as a failure, at ERROR.
+   * THIS DEVICE WAS REMOVED from the call's group, learnt either from the exporter's refusal with
+   * membership false (`CallKeyMembershipLostError`, the Remove commit applied and the state still
+   * held) or from the eviction record (`onGroupEvicted`, the usual path: the state was dropped
+   * first and nothing else will ever wake the watch). No key can follow a group it is no longer in,
+   * and a removed member must leave the call rather than sit in it with a withdrawn key. The call
+   * ends locally as a failure, at ERROR: no hangup notice (the group no longer accepts one from this
+   * device) and no call record (it would be written into the conversation this device left).
+   * `evidence` says which fact told it.
    */
-  private leaveRemovedCall(signal: AbortSignal, cause: CallKeyMembershipLostError): void {
+  private leaveRemovedCall(signal: AbortSignal, evidence: string): void {
     if (signal.aborted) return;
     appendLog(
-      `[Call] ERROR this device was removed from the call's group (${String(cause.cause)}) - leaving the call`
+      `[Call] ERROR this device was removed from the call's group (${evidence}) - leaving the call`
     );
     showToast(m.call_group_membership_lost(), 'error');
-    this.endCall(false, undefined, false, true);
+    this.endCall(false, undefined, false, true, false);
   }
 
   /**
@@ -5016,12 +5035,8 @@ export class CallService {
       }
     };
     const probe = await deriveSenderKeyAt(exportAt, groupId, callId, self);
-    // BYTES, NOT EPOCH NUMBERS: a fork repair or an external rejoin can land on the same epoch
-    // number with another secret (and the 16-bit key id wraps), so the probe's key is compared with
-    // the one the call holds.
-    const sameSecret = sameKeyBytes(probe.key, base.send);
     probe.key.fill(0);
-    if (probe.epoch === base.epoch && sameSecret && !this.sendHeld) {
+    if (probe.epoch === base.epoch && !this.sendHeld) {
       const reading = this.mlsService.getEpoch(groupId);
       if (reading !== this.laggingEpochReading) {
         this.laggingEpochReading = reading;
@@ -5047,7 +5062,7 @@ export class CallService {
     // raised, so the next wake's same-epoch roll restores sending instead of leaving it withdrawn.
     if (!this.sendHeld) {
       appendLog(
-        `[Call] the export proves the group moved (epoch ${base.epoch} -> ${probe.epoch}${sameSecret ? '' : ', another secret'}) - sending is withdrawn while the call keys are derived`
+        `[Call] the export proves the group moved (epoch ${base.epoch} -> ${probe.epoch}) - sending is withdrawn while the call keys are derived`
       );
       this.sendHeld = true;
       worker.postMessage({ type: 'holdSend' });
@@ -5067,10 +5082,6 @@ export class CallService {
       zero();
       return;
     }
-    // Same key id, another secret: the worker REPLACES in place (`replace`), where a same-id set of
-    // the same secret is a restore of a withdrawn send key. Sending is always withdrawn by here (the
-    // proven-move hold above), so a same-secret set at the held epoch IS the restore.
-    const replace = keys.keyId === base.keyId && !sameKeyBytes(keys.send, base.send);
     appendLog(
       `[Call] the group moved to epoch ${keys.epoch} - rolling the call keys (key_id ${base.keyId} -> ${keys.keyId}, ${keys.receive.size} participant key(s))`
     );
@@ -5104,10 +5115,10 @@ export class CallService {
       worker.addEventListener('message', onMessage);
       const send = keys.send.slice().buffer;
       const receive = [...keys.receive].map(([peer, k]) => ({ peer, key: k.slice().buffer }));
-      worker.postMessage(
-        { type: 'rollGroupKeys', rollId, keyId: keys.keyId, send, receive, replace },
-        [send, ...receive.map((r) => r.key)]
-      );
+      worker.postMessage({ type: 'rollGroupKeys', rollId, keyId: keys.keyId, send, receive }, [
+        send,
+        ...receive.map((r) => r.key),
+      ]);
     });
     // The call ended while the worker took them: `abandon` zeroed them, nothing is held.
     if (signal.aborted || this.groupKeys !== base) return;
