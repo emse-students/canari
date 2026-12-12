@@ -8,6 +8,7 @@ import {
   readPaymentReturnOnce,
   watchReturnsToApp,
 } from './checkoutReturn';
+import { releasePayerReturn } from '$lib/utils/paymentPage';
 import type { PaymentRequestState } from './paymentReturn';
 
 type Answer = { paymentStatus: string; requestState?: PaymentRequestState };
@@ -27,7 +28,10 @@ function screen() {
 }
 
 vi.mock('$lib/utils/appSound', () => ({ playAppSound: vi.fn() }));
-beforeEach(() => vi.mocked(playAppSound).mockClear());
+beforeEach(() => {
+  vi.mocked(playAppSound).mockClear();
+  releasePayerReturn();
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe('readPaymentReturnOnce', () => {
@@ -147,6 +151,31 @@ describe('watchReturnsToApp', () => {
     stop();
     expect(s.off).toHaveBeenCalledTimes(1);
     expect(offEnded).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('watchReturnsToApp reads once per return', () => {
+  it('the foreground edge and the sheet ending of ONE return read once', () => {
+    const s = screen();
+    let ended: () => void = () => {};
+    const onReturn = vi.fn();
+    watchReturnsToApp(onReturn, s.subscribe, (cb) => {
+      ended = cb;
+      return () => {};
+    });
+    s.edge(true);
+    ended();
+    expect(onReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it('the app leaving the screen again makes the next return a new one', () => {
+    const s = screen();
+    const onReturn = vi.fn();
+    watchReturnsToApp(onReturn, s.subscribe, () => () => {});
+    s.edge(true);
+    s.edge(false);
+    s.edge(true);
+    expect(onReturn).toHaveBeenCalledTimes(2);
   });
 });
 

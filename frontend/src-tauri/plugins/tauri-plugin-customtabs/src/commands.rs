@@ -31,6 +31,9 @@ pub(crate) async fn open_payment_page<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> crate::Result<OpenCustomTabResponse> {
+    // The webview may be asked by an injected script: only a Lydia https page opens, whatever the
+    // platform (Kotlin and Swift check again).
+    crate::payer_url::check_payer_url(&url)?;
     #[cfg(mobile)]
     {
         app.custom_tabs().open_payment_page(url).await

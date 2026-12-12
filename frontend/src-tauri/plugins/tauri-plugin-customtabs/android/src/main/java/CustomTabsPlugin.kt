@@ -57,6 +57,13 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun openPaymentPage(invoke: Invoke) {
         val args = invoke.parseArgs(OpenCustomTabArgs::class.java)
+        // Only a Lydia https page opens: the command is granted to the whole webview.
+        val refusal = payerUrlRefusal(args.url)
+        if (refusal != null) {
+            Log.e(TAG, "ERROR openPaymentPage: refused a payer page: $refusal")
+            invoke.reject("payer page refused: $refusal")
+            return
+        }
         try {
             CustomTabsIntent.Builder().setShowTitle(true).build()
                 .launchUrl(activity, Uri.parse(args.url))
@@ -65,7 +72,7 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
             result.put("outcome", "handedOff")
             invoke.resolve(result)
         } catch (e: Exception) {
-            Log.w(TAG, "openPaymentPage failed: ${e.javaClass.simpleName}")
+            Log.e(TAG, "openPaymentPage failed: ${e.javaClass.simpleName}")
             invoke.reject("openPaymentPage failed: ${e.message}")
         }
     }

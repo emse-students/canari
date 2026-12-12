@@ -19,13 +19,21 @@ vi.mock('$lib/services/customTabsCommands', () => ({
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast: (...a: unknown[]) => showToast(...a) }));
 
 import { flushMacrotask } from '../../test/flush';
-import { closePayerPage, navigateToPayerPage, onPaymentPageEnded } from './paymentPage';
+import {
+  claimPayerReturn,
+  closePayerPage,
+  isLydiaPayerUrl,
+  navigateToPayerPage,
+  onPaymentPageEnded,
+  releasePayerReturn,
+} from './paymentPage';
 
-const URL_ = 'https://pay.example.invalid/checkout';
+const URL_ = 'https://lydia-app.com/collect/payment/abc/auto';
 
 beforeEach(() => {
   vi.clearAllMocks();
   state.mobile = true;
+  releasePayerReturn();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -78,6 +86,70 @@ describe('navigateToPayerPage', () => {
     expect(showToast).toHaveBeenCalledTimes(1);
     expect(console.error).toHaveBeenCalled();
     expect(navigateExternal).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * THE WEBVIEW IS GRANTED THE COMMAND (`customtabs:allow-open-payment-page`): a script that got into
+ * it must not open an arbitrary page in a Canari-branded in-app browser. Only https on a Lydia host.
+ */
+describe('the payer page allowlist', () => {
+  it.each([
+    'https://lydia-app.com/collect/payment/abc/auto',
+    'https://homologation.lydia-app.com/collect/payment/abc',
+  ])('accepts %s', (url) => {
+    expect(isLydiaPayerUrl(url)).toBe(true);
+  });
+
+  it.each([
+    'http://lydia-app.com/collect/payment/abc',
+    'https://evil.example/collect/payment/abc',
+    'https://lydia-app.com.evil.example/x',
+    'https://evil.example/lydia-app.com',
+    'https://sub.lydia-app.com/x',
+    'https://lydia-app.com@evil.example/x',
+    'https://lydia-app.com:8443/x',
+    'javascript:alert(1)',
+    'intent://lydia-app.com/#Intent;end',
+    'not a url',
+    '',
+  ])('refuses %s', (url) => {
+    expect(isLydiaPayerUrl(url)).toBe(false);
+  });
+
+  it('refuses a non-Lydia page on a phone: the plugin is never asked, the payer is told, loudly', async () => {
+    await navigateToPayerPage('https://evil.example/phish');
+    expect(openPaymentPage).not.toHaveBeenCalled();
+    expect(navigateExternal).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it('refuses an http Lydia page on a phone', async () => {
+    await navigateToPayerPage('http://lydia-app.com/collect/payment/abc');
+    expect(openPaymentPage).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** ONE READ PER RETURN: the first of the signals of a return claims it, until a fact releases it. */
+describe('a return is claimed once', () => {
+  it('the first signal claims it and the others of the same return do not', () => {
+    expect(claimPayerReturn()).toBe(true);
+    expect(claimPayerReturn()).toBe(false);
+  });
+
+  it('a new payer page releases it', async () => {
+    openPaymentPage.mockResolvedValue('handedOff');
+    expect(claimPayerReturn()).toBe(true);
+    await navigateToPayerPage(URL_);
+    expect(claimPayerReturn()).toBe(true);
+  });
+
+  it('the payment deep link claims it: the sheet closing after it is the same return', async () => {
+    closePaymentPage.mockResolvedValue('dismissed');
+    await closePayerPage();
+    expect(claimPayerReturn()).toBe(false);
   });
 });
 

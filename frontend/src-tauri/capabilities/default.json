@@ -24,6 +24,8 @@
     "biometric:default",
     "keystore:default",
     "customtabs:default",
+    "customtabs:allow-open-payment-page",
+    "customtabs:allow-close-payment-page",
     "gallery:default",
     "restore:default",
     "http:default",

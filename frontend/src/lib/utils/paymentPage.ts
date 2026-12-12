@@ -21,6 +21,33 @@ import { closePaymentPage, openPaymentPage } from '$lib/services/customTabsComma
  * the foreground edge the watch already reads.
  */
 
+/**
+ * THE ONE LIST of hosts a payer page may be on (https only), derived from the two Lydia base URLs
+ * the backend calls (`lydia-payment-provider.ts`: production and homologation). The native side
+ * keeps its own copy of the same list (Rust `payer_url.rs`, Kotlin, Swift): `paymentPageAllowlist.test.ts`
+ * fails when the four drift. `customtabs:allow-open-payment-page` is granted to the whole webview,
+ * so a script that got into it must not be able to open an arbitrary page in a Canari-branded
+ * in-app browser: the allowlist is enforced here AND in each native layer.
+ */
+export const LYDIA_PAYER_HOSTS: readonly string[] = ['lydia-app.com', 'homologation.lydia-app.com'];
+
+/** True when `url` is an https address on one of {@link LYDIA_PAYER_HOSTS} (no credentials, default port). */
+export function isLydiaPayerUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    parsed.protocol === 'https:' &&
+    LYDIA_PAYER_HOSTS.includes(parsed.hostname) &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    parsed.port === ''
+  );
+}
+
 /** Dispatched on `window` when the payer's page went away without the app leaving the screen (iOS). */
 export const PAYMENT_PAGE_ENDED_EVENT = 'canari:payment-page-ended';
 
@@ -40,11 +67,24 @@ export async function navigateToPayerPage(url: string): Promise<void> {
     await navigateExternal(url);
     return;
   }
+  if (!isLydiaPayerUrl(url)) {
+    // Never logged with its URL: it names a payment request. A refusal is an ACCUSATION: our own
+    // backend minted this address, so reaching here means something upstream is wrong.
+    console.error('[paymentPage] ERROR refused a payer page that is not a Lydia https address');
+    showToast(m.payer_page_open_failed());
+    return;
+  }
   Log.d('paymentPage', 'opening the payer page in the in-app browser');
+  releasePayerReturn();
   openPaymentPage(url)
     .then((outcome) => {
-      Log.d('paymentPage', `payer page ended (${outcome})`);
-      if (outcome === 'dismissed') announcePaymentPageEnded();
+      if (outcome === 'dismissed') {
+        Log.d('paymentPage', 'the payer page was closed (iOS sheet): announcing its end');
+        announcePaymentPageEnded();
+      } else {
+        // Android: the Custom Tab only LAUNCHED; its end is the app's foreground edge.
+        Log.d('paymentPage', `the payer page was launched (${outcome}), its end is not known yet`);
+      }
     })
     .catch((err: unknown) => {
       console.error('[paymentPage] ERROR the in-app payer page could not be opened', err);
@@ -58,6 +98,9 @@ export async function navigateToPayerPage(url: string): Promise<void> {
  */
 export async function closePayerPage(): Promise<void> {
   if (!isMobileTauriRuntime()) return;
+  // The return is HERE (the deep link) and its own page reads the payment: the sheet's end that
+  // follows is the same return, not a second one.
+  claimPayerReturn();
   try {
     const outcome = await closePaymentPage();
     Log.d('paymentPage', `payment return: payer page closed (${outcome})`);
@@ -76,4 +119,27 @@ export function onPaymentPageEnded(onEnded: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   window.addEventListener(PAYMENT_PAGE_ENDED_EVENT, onEnded);
   return () => window.removeEventListener(PAYMENT_PAGE_ENDED_EVENT, onEnded);
+}
+
+/**
+ * THE DURABLE FACT "THIS RETURN WAS HANDLED". One return of the payer raises up to three signals
+ * on iOS (the foreground edge, the sheet's end, the deep link); each would read Lydia. The first
+ * to arrive claims the return, the others find it claimed. It is cleared by a fact, never a timer:
+ * the payer leaving the app screen again, or a new payer page being opened.
+ */
+let payerReturnClaimed = false;
+
+/** True for the FIRST signal of a return, false for the others of the same return. */
+export function claimPayerReturn(): boolean {
+  if (payerReturnClaimed) {
+    Log.d('paymentPage', 'this return was already handled, not read again');
+    return false;
+  }
+  payerReturnClaimed = true;
+  return true;
+}
+
+/** A new return can happen: the app left the screen again, or a payer page was opened. */
+export function releasePayerReturn(): void {
+  payerReturnClaimed = false;
 }

@@ -6022,6 +6022,7 @@ dependencies = [
 name = "tauri-plugin-customtabs"
 version = "0.1.0"
 dependencies = [
+ "log",
  "serde",
  "tauri",
  "tauri-plugin",

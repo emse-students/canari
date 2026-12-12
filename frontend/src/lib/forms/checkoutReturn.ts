@@ -2,7 +2,7 @@ import { playAppSound } from '$lib/utils/appSound';
 import { Log } from '$lib/utils/Log';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { onAppScreenChange } from '$lib/utils/appForeground';
-import { onPaymentPageEnded } from '$lib/utils/paymentPage';
+import { claimPayerReturn, onPaymentPageEnded, releasePayerReturn } from '$lib/utils/paymentPage';
 import { paymentReturnVerdict, type PaymentRequestState } from './paymentReturn';
 import { returnOutcomeOf, type PaymentReturnOutcome } from './paymentReturnPoll';
 
@@ -133,6 +133,8 @@ export function createPaymentReader<T extends PaymentAnswer>(
  * in the in-app browser (or the payer confirms in the Lydia app), and the payer comes back to Canari
  * by hand: no return URL is guaranteed to bring them (`webhook.controller.ts`, Lydia is app-driven).
  * So `onReturn` runs each time the app comes back on screen; the caller reads ONCE from it.
+ * A return raises several signals on iOS (the foreground edge, the sheet's end, the deep link): the
+ * first claims it ({@link claimPayerReturn}) and the others do not read again.
  *
  * `subscribe` is the app's one screen-transition source (`onAppScreenChange`: `canari:foreground`
  * on the phones, `visibilitychange` elsewhere), injected for tests. Returns the unsubscribe.
@@ -144,12 +146,17 @@ export function watchReturnsToApp(
 ): () => void {
   Log.d('checkoutReturn', 'watching for the payer return to the app');
   const offScreen = subscribe((onScreen) => {
-    if (!onScreen) return;
+    if (!onScreen) {
+      releasePayerReturn();
+      return;
+    }
+    if (!claimPayerReturn()) return;
     Log.d('checkoutReturn', 'back on screen with a checkout pending');
     onReturn();
   });
   // The in-app payer page (iOS sheet) going away raises no screen edge: its end is the same return.
   const offEnded = subscribeEnded(() => {
+    if (!claimPayerReturn()) return;
     Log.d('checkoutReturn', 'the in-app payer page closed with a checkout pending');
     onReturn();
   });

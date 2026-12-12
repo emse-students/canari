@@ -189,8 +189,15 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
   @objc public func openPaymentPage(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(OpenCustomTabArgs.self)
     // The URL is never logged: it names the payment request.
-    guard let url = URL(string: args.url), url.scheme == "https" || url.scheme == "http" else {
-      CustomTabsLog.log.error("[CustomTabsPlugin] openPaymentPage: not a web address - refused")
+    // Only a Lydia https page opens: the command is granted to the whole webview.
+    if let refusal = payerUrlRefusal(args.url) {
+      CustomTabsLog.log.error(
+        "[CustomTabsPlugin] ERROR openPaymentPage: refused a payer page: \(refusal, privacy: .public)")
+      invoke.reject("payer page refused: \(refusal)")
+      return
+    }
+    guard let url = URL(string: args.url) else {
+      CustomTabsLog.log.error("[CustomTabsPlugin] ERROR openPaymentPage: an allowed address that does not parse")
       invoke.reject("Invalid URL")
       return
     }
@@ -200,18 +207,28 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
         CustomTabsLog.log.notice("[CustomTabsPlugin] openPaymentPage: an earlier page is superseded")
         self.paymentPage = nil
         earlier.invoke.resolve(["outcome": "dismissed"])
-        earlier.controller.dismiss(animated: false)
-      }
-      guard let presenter = self.topViewController() else {
-        CustomTabsLog.log.error("[CustomTabsPlugin] ERROR openPaymentPage: no view controller to present from")
-        invoke.reject("no view controller to present from")
+        // The presenter is computed once the earlier sheet is GONE: before that, the stack still
+        // holds it and a present() on top of a vanishing controller is dropped.
+        earlier.controller.dismiss(animated: false) {
+          self.present(url: url, invoke: invoke)
+        }
         return
       }
-      let controller = SFSafariViewController(url: url)
-      controller.delegate = self
-      self.paymentPage = (controller, invoke)
-      presenter.present(controller, animated: true)
+      self.present(url: url, invoke: invoke)
     }
+  }
+
+  /// Presents the payer page over the current top view controller. Main queue only.
+  private func present(url: URL, invoke: Invoke) {
+    guard let presenter = topViewController() else {
+      CustomTabsLog.log.error("[CustomTabsPlugin] ERROR openPaymentPage: no view controller to present from")
+      invoke.reject("no view controller to present from")
+      return
+    }
+    let controller = SFSafariViewController(url: url)
+    controller.delegate = self
+    paymentPage = (controller, invoke)
+    presenter.present(controller, animated: true)
   }
 
   /// Closes the payer's page when the payment's own return reached the app: the page stays over the
