@@ -4581,6 +4581,11 @@ when the user opened the conversation.
   queue id to `showMessageNotification(queuedId = ...)`, which puts it in the drawn identity, so
   `coveredByNotice` marks it and the draw is a silent re-draw (`RepostAlert.Mode.SILENT`: no existing
   post to update, so `setSilent`); the row is forgotten after the post. Same durable set, no clock.
+  `handleMlsFrame` serves EVERY push, so `queuedId` is set for every drawn frame; that is harmless
+  because the wake set only holds rows a notice alerted for. **Assumption: queue row ids are globally
+  unique** (the set is device-wide, not keyed by account): checked, `QueuedMessage.id` is
+  `@PrimaryGeneratedColumn('uuid')` (`queued-message.entity.ts`), one table for every recipient.
+  `androidWakeReplayWiring.test.ts` pins the two wiring edits at source level.
   `AlertedMessageTest` (a replay naming only its drawn row) fails without the drawn row in
   `noticedIds`/the identity. **Not closed on iOS:** the same hole (the NSE's refused fetch alerts, the page's
   claim is keyed conv:sender:at, which the wake does not know) and it is not a symmetric edit: left

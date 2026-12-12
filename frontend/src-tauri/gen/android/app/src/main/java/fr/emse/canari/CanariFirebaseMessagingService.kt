@@ -6255,7 +6255,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     declaredGroup = kindIsGroup,
                     // A generic line is not the message: no smart replies to it ([PlaceholderReplies]).
                     showsMessage = decrypted?.text != null,
-                    // A held wake's replay names its row: a notice that alerted for it is not alerted again.
+                    // EVERY DRAWN PUSH FRAME NAMES ITS ROW, not only a held wake's replay: harmless, since the
+                    // wake set holds only rows a "could not be loaded" notice alerted for. Queue row ids are
+                    // uuids (`QueuedMessage.id`), so the device-wide set cannot match another account's row.
                     queuedId = queuedMessageId.orEmpty(),
                 )
                 posted = stamp
