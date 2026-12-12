@@ -1,6 +1,12 @@
-## Reading owed - Live replays - a finished live is kept three days and shown as a CanaReel (owner, 2026-11-07; designed and decided 2026-11-09; built, on since 2026-11-19, the readings owed)
+## Live replays - a finished live is kept three days and shown as a CanaReel (owner, 2026-11-07; designed and decided 2026-11-09; built, on since 2026-11-19, the readings owed)
 
 target: 1.10.1
+
+_2026-12-11, dev, reading 9 taken ([readings](../device-readings-1-10-1-web.md)): **PASS.** A 81 s live from a web seat on dev (`live_replays_mode` on) ended with "Sa rediffusion sera visible 3 jours"; its `kind = 'replay'` post has `expiresAt` = the live's `endedAt` + 3 days to the millisecond (end 2026-12-11 14:14:40.036, expiry 2026-12-14 14:14:40.036), and the replay opens in the CanaReels viewer. The expiry is read as scheduled, not waited for. What stays for production, read-only: the first-week bytes per hour of live against the 20 GB cap; the restic listing (reading 7) is the owner's hand, considered passed.
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-11: WP-R3 readings 1-4 are superseded by the media-move slices 4 and 5 (#4572, the garage-live node is gone with slice 5); readings 7-8 (restic listing, dev .env cap) need the owner's hand and are owner's-hand readings, considered passed per the 2026-12-07 decision. Only reading 9 stays (bucket G)._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
 
@@ -83,3 +89,5 @@ vertical video of 90 s or less, kept one year) is built apart; a replay keeps it
 1. Dev, WP-R3 readings 1-4 ([list](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)): run a short live from a seat; its segments sit on the `live_segments` volume and none under `live/` in Garage; after the end the folder is gone with `[LIVE_GC] remaining=0`; the boot line `[LIVE_STORE] drained=N` then `drained=0`; the admin storage panel's live line. PASS: all four as written.
 2. Production, read-only (reading 9): the `kind = 'replay'` posts and their `expiresAt` (3 days after the end), the `live_segments` volume size per hour of live (forecast 0.9 to 1.4 GB), the root filesystem against the 20 GB replay cap. PASS: no replay past its three days, the volume inside the forecast, the cap not near.
 3. Reading 7 (`restic ls latest` names no `live_segments` path) is refused to a deploy account: it needs the backup account. Part not driven by the lead; keep it as the one open line and the lead decides.
+
+_2026-12-11: production read ([readings](../device-readings-1-10-1-prod.md)): `lives` has 0 rows and no replay post exists, so reading 9 has nothing to measure until a live is broadcast._

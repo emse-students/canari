@@ -166,6 +166,107 @@
   --color-pic-flame: #ff8a1f;
   --color-pic-flame-core: #ffe27a;
 
+  /* ============================ THE CANAQUIZ CHARACTERS ============================
+     Fixed colours of the characters drawn in Le Pic's style (`CanaCharacter.svelte`, owner, 2026-12-10):
+     the same on every theme, like the `--color-pic-*` ones above. `skin-N`, `hair-N` and `outfit-N` are the
+     catalogue's choices (their order is the stored index, never reorder); the rest colour the hats,
+     outfits and accessories. Read as `var(--color-cq-<part>)`, never as a hex.
+     docs/wiki/frontend/modules/canaquiz.md, "Characters". */
+  --color-cq-skin-0: #f1c7a1;
+  --color-cq-skin-0-shade: #e9b992;
+  --color-cq-skin-1: #e0a67a;
+  --color-cq-skin-1-shade: #d39468;
+  --color-cq-skin-2: #b97a4f;
+  --color-cq-skin-2-shade: #a86a42;
+  --color-cq-skin-3: #8a5434;
+  --color-cq-skin-3-shade: #7a4a2d;
+  --color-cq-skin-4: #ffd9c2;
+  --color-cq-skin-4-shade: #f5c8ae;
+  --color-cq-skin-5: #9ee39a;
+  --color-cq-skin-5-shade: #82cf7e;
+  --color-cq-skin-6: #9fb4ff;
+  --color-cq-skin-6-shade: #889ff2;
+  --color-cq-skin-7: #ffb347;
+  --color-cq-skin-7-shade: #f29a2e;
+  --color-cq-hair-0: #2a1d17;
+  --color-cq-hair-1: #5b3a1e;
+  --color-cq-hair-2: #e8c15a;
+  --color-cq-hair-3: #c2502a;
+  --color-cq-hair-4: #ff6fae;
+  --color-cq-hair-5: #4f7bff;
+  --color-cq-hair-6: #3fcf8e;
+  --color-cq-hair-7: #f2f2f2;
+  --color-cq-outfit-0: #ff5a5f;
+  --color-cq-outfit-1: #7b5cff;
+  --color-cq-outfit-2: #12b5a5;
+  --color-cq-outfit-3: #f6c232;
+  --color-cq-outfit-4: #ff6fae;
+  --color-cq-outfit-5: #3b82f6;
+  --color-cq-armour: #a7b0c2;
+  --color-cq-armour-dark: #5c6578;
+  --color-cq-armour-lit: #c3cad8;
+  --color-cq-armour-shade: #8d97ab;
+  --color-cq-band-brown: #3b2416;
+  --color-cq-black: #111111;
+  --color-cq-blue: #4f7bff;
+  --color-cq-blush: #f08a7e;
+  --color-cq-brass: #c9a227;
+  --color-cq-cap-band: #dfe3ea;
+  --color-cq-chef-puff-shade: #eef1f5;
+  --color-cq-chef-shade: #e6eaf0;
+  --color-cq-coat: #f7f9fc;
+  --color-cq-coat-pocket: #dfe5ee;
+  --color-cq-coat-shade: #e6ebf2;
+  --color-cq-coat-tie: #4fb3ff;
+  --color-cq-collar-skin: #ffd0b0;
+  --color-cq-cowboy: #b87333;
+  --color-cq-cowboy-brim: #a0612c;
+  --color-cq-dark-grey: #333;
+  --color-cq-dino-belly: #c8f5d8;
+  --color-cq-dino-shade: #36b87c;
+  --color-cq-glasses-iron: #3a3f4c;
+  --color-cq-gold: #f6c232;
+  --color-cq-gold-shade: #d9a520;
+  --color-cq-green: #3fcf8e;
+  --color-cq-heart-rim: #d63384;
+  --color-cq-helmet: #9aa3b5;
+  --color-cq-helmet-shade: #7f899c;
+  --color-cq-hero-blue: #2f6bff;
+  --color-cq-hero-blue-shade: #2a5ee0;
+  --color-cq-horn-shade: #dbe1e8;
+  --color-cq-ink: #0b0e18;
+  --color-cq-lit-05: rgb(255 255 255 / 0.05);
+  --color-cq-lit-12: rgb(255 255 255 / 0.12);
+  --color-cq-mouth: #b5524a;
+  --color-cq-mouth-open: #8a2f2a;
+  --color-cq-navy: #151a2b;
+  --color-cq-navy-lit: #1c2236;
+  --color-cq-orange: #ff8a5b;
+  --color-cq-paper: #f4f6f8;
+  --color-cq-party-red: #ff5a5f;
+  --color-cq-party-red-shade: #e84a4f;
+  --color-cq-pink: #ff6fae;
+  --color-cq-pupil: #1b1f2e;
+  --color-cq-raincoat: #ffd400;
+  --color-cq-raincoat-seam: #e0b300;
+  --color-cq-raincoat-shade: #f2c500;
+  --color-cq-red: #e5484d;
+  --color-cq-red-shade: #c93a3f;
+  --color-cq-shade-06: rgb(0 0 0 / 0.06);
+  --color-cq-shade-12: rgb(0 0 0 / 0.12);
+  --color-cq-stripe-blue: #2a4bd0;
+  --color-cq-stripe-white: #eef2ff;
+  --color-cq-teal: #12b5a5;
+  --color-cq-top-hat: #1b1b22;
+  --color-cq-top-hat-lit: #2a2a35;
+  --color-cq-tuxedo: #16161c;
+  --color-cq-tuxedo-shirt-shade: #e9ecf1;
+  --color-cq-violet: #7b5cff;
+  --color-cq-white: #ffffff;
+  --color-cq-wizard: #6b3fd4;
+  --color-cq-wizard-shade: #5a32b8;
+  --color-cq-yellow-soft: #ffe066;
+
   /* ================================= THE BUBBLES =================================
      The outgoing bubble is the most identity-carrying surface in a chat application, and the
      decision (user, 2026-09-08) is that it is YELLOW. The reference fills it with the product's

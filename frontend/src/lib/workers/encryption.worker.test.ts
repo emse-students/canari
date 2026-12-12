@@ -1363,7 +1363,7 @@ describe('encryption.worker - the call key rollover on an epoch move', () => {
     expect(errors.map((e) => e.rollId)).toEqual([42, 43, 44]);
     // A keyError of ANOTHER command carries no rollId: the page's rollover ignores it.
     posted.length = 0;
-    await post({ type: 'addReceiveKey', keyId: 99, peer: 'rdave', key: D8.slice().buffer });
+    await post({ type: 'addReceiveKey', keyId: 7, peer: 'rdave', key: new ArrayBuffer(16) });
     const other = posted.find((m) => m.type === 'keyError');
     expect(other).toBeDefined();
     expect(other!.rollId).toBeUndefined();
@@ -1524,8 +1524,34 @@ describe('encryption.worker - the call key rollover on an epoch move', () => {
     await keyAtEpoch7();
     posted.length = 0;
     await post({ type: 'addReceiveKey', keyId: 8, peer: 'rdave', key: D8.slice().buffer });
-    expect(posted).toContainEqual(expect.objectContaining({ type: 'keyError', peer: 'rdave' }));
-    expect(posted.some((m) => m.type === 'peerKeyReady')).toBe(false);
+    // TYPED, never a keyError (a prose refusal would fail the leg): the page routes it to the
+    // roll waiters. Nothing is stored for the participant.
+    expect(posted).toContainEqual({ type: 'staleKeyId', peer: 'rdave', keyId: 8, heldKeyId: 7 });
+    expect(posted.some((m) => m.type === 'keyError' || m.type === 'peerKeyReady')).toBe(false);
+    expect(await through('receiver', 'rdave', [await seal(D8, 8, opus())])).toEqual([]);
+  });
+
+  it('a stale receive key is answered typed after a rollover too, and is never stored', async () => {
+    await keyAtEpoch7();
+    await rollToEpoch8([['rbob', B8]]);
+    posted.length = 0;
+    // Derived for epoch 7, posted after the roll to 8 was applied.
+    await post({ type: 'addReceiveKey', keyId: 7, peer: 'rdave', key: D8.slice().buffer });
+    expect(posted).toContainEqual({ type: 'staleKeyId', peer: 'rdave', keyId: 7, heldKeyId: 8 });
+    expect(posted.some((m) => m.type === 'keyError' || m.type === 'peerKeyReady')).toBe(false);
+    expect(await through('receiver', 'rdave', [await seal(D8, 8, opus())])).toEqual([]);
+  });
+
+  it('takes a receive key while the send key is withdrawn: receiving does not need one', async () => {
+    await keyAtEpoch7();
+    await post({ type: 'holdSend' });
+    posted.length = 0;
+    const D7 = gen(29);
+    await post({ type: 'addReceiveKey', keyId: 7, peer: 'rdave', key: D7.slice().buffer });
+    expect(posted).toContainEqual({ type: 'peerKeyReady', peer: 'rdave' });
+    expect(posted.some((m) => m.type === 'keyError')).toBe(false);
+    const plain = opus();
+    expect(await through('receiver', 'rdave', [await seal(D7, 7, plain)])).toEqual([plain]);
   });
 
   it('a refused rollover leaves the previous keys in place - all or nothing', async () => {

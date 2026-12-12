@@ -12,7 +12,7 @@ _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 is rebuilt at every opening of the search by decrypting every stored message: **6.5 s for 50,000
 messages on a desktop** (2026-11-26), one AES-GCM per message, paid in the background - the names and
 the other sections answer during it, and the message matches arrive as it fills (review of
-2026-11-27). The Mi 9T figure is not taken; it is the reading of [the entry](universal-search.md)
+2026-11-27). The Mi 9T figure is not taken; it is the reading of [the entry](../device-readings-1-10-1-emulator-final.md)
 (`[SEARCH] local index: N/N conversation(s) read (W whole) in T ms` in the in-app log). This entry is
 worth building only if that figure is too long to bear on a large store.
 

@@ -1,35 +1,49 @@
 import { describe, expect, it } from 'vitest';
 import { watchCallKeyEpoch, whenGroupMayHaveMoved } from './callKeyRollover';
 
-/** A group whose epoch and frame wakes a test drives by hand. */
+/**
+ * A group whose frame wakes a test drives by hand. `roll` models CallService.rollGroupKeys: it
+ * decides from the EXPORT's epoch (`native`), never from the epoch cache (`cache`), which a test
+ * can leave lagging behind it.
+ */
 function harness(startEpoch: number) {
-  let epoch = startEpoch;
+  let native = startEpoch;
+  let cache = startEpoch;
   let held = startEpoch;
   let wake: (() => void) | null = null;
   const abort = new AbortController();
   let rolls = 0;
+  let probes = 0;
   const loop = watchCallKeyEpoch({
-    epochNow: () => epoch,
-    heldEpoch: () => held,
-    sendHeld: () => false,
     whenFrameApplied: (signal) =>
       new Promise<void>((resolve, reject) => {
         wake = resolve;
         signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
       }),
     roll: async () => {
+      probes++;
+      if (native === held) return;
       rolls++;
-      held = epoch;
+      held = native;
     },
     onRollFailed: () => undefined,
     signal: abort.signal,
   });
-  const frame = async (newEpoch?: number) => {
-    if (newEpoch !== undefined) epoch = newEpoch;
+  const frame = async (opts: { native?: number; cache?: number } = {}) => {
+    if (opts.native !== undefined) native = opts.native;
+    if (opts.cache !== undefined) cache = opts.cache;
     wake!();
     await new Promise((r) => setTimeout(r, 0));
   };
-  return { loop, abort, frame, rolls: () => rolls };
+  return {
+    loop,
+    abort,
+    frame,
+    rolls: () => rolls,
+    probes: () => probes,
+    held: () => held,
+    cache: () => cache,
+  };
 }
 
 describe('watchCallKeyEpoch', () => {
@@ -38,7 +52,7 @@ describe('watchCallKeyEpoch', () => {
     await h.frame();
     await h.frame();
     expect(h.rolls()).toBe(0);
-    await h.frame(6);
+    await h.frame({ native: 6 });
     expect(h.rolls()).toBe(1);
     await h.frame();
     await h.frame();
@@ -49,27 +63,39 @@ describe('watchCallKeyEpoch', () => {
 
   it('rolls once per epoch moved: two commits, two rollovers', async () => {
     const h = harness(5);
-    await h.frame(6);
-    await h.frame(7);
+    await h.frame({ native: 6 });
+    await h.frame({ native: 7 });
     expect(h.rolls()).toBe(2);
     h.abort.abort();
     await h.loop;
   });
 
+  it('probes on EVERY wake: the roll decides from the export, so a lagging epoch cache cannot hide a removal', async () => {
+    // Native state is at E+1 after a removal commit while the JS cache still reads E at the wake.
+    // The loop used to gate the roll on the cache, so nothing rolled and the member kept sealing
+    // under the key the removed member holds.
+    const h = harness(5);
+    const before = h.probes();
+    await h.frame({ native: 6, cache: 5 });
+    expect(h.probes()).toBe(before + 1);
+    expect(h.rolls()).toBe(1);
+    expect(h.held()).toBe(6);
+    expect(h.cache()).toBe(5);
+    h.abort.abort();
+    await h.loop;
+  });
+
   it('rolls at once when the epoch already moved before the loop armed', async () => {
-    let epoch = 9;
+    let native = 9;
     let held = 8;
     const abort = new AbortController();
     const loop = watchCallKeyEpoch({
-      epochNow: () => epoch,
-      heldEpoch: () => held,
-      sendHeld: () => false,
       whenFrameApplied: (signal) =>
         new Promise<void>((_, reject) =>
           signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
         ),
       roll: async () => {
-        held = epoch;
+        if (native !== held) held = native;
         abort.abort();
       },
       onRollFailed: () => undefined,
@@ -86,31 +112,29 @@ describe('watchCallKeyEpoch', () => {
   });
 
   it('a failed roll is reported, never ends the loop, and the next wake retries', async () => {
-    let epoch = 5;
+    let native = 5;
     let held = 5;
     let wake: (() => void) | null = null;
     const abort = new AbortController();
     const failures: unknown[] = [];
     let attempts = 0;
     const loop = watchCallKeyEpoch({
-      epochNow: () => epoch,
-      heldEpoch: () => held,
-      sendHeld: () => false,
       whenFrameApplied: (signal) =>
         new Promise<void>((resolve, reject) => {
           wake = resolve;
           signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
         }),
       roll: async () => {
+        if (native === held) return;
         attempts++;
         if (attempts === 1) throw new Error('export failed');
-        held = epoch;
+        held = native;
       },
       onRollFailed: (e) => failures.push(e),
       signal: abort.signal,
     });
     const settle = () => new Promise((r) => setTimeout(r, 0));
-    epoch = 6;
+    native = 6;
     wake!();
     await settle();
     expect(failures).toHaveLength(1);
@@ -125,15 +149,11 @@ describe('watchCallKeyEpoch', () => {
     await loop;
   });
 
-  it('retries a withdrawn send on the next wake even when the epoch reads equal, once per wake', async () => {
+  it('attempts a repeating refusal once per wake, never spinning', async () => {
     let wake: (() => void) | null = null;
     const abort = new AbortController();
     let rolls = 0;
-    let held = true;
     const loop = watchCallKeyEpoch({
-      epochNow: () => 5,
-      heldEpoch: () => 5,
-      sendHeld: () => held,
       whenFrameApplied: (signal) =>
         new Promise<void>((resolve, reject) => {
           wake = resolve;
@@ -154,10 +174,6 @@ describe('watchCallKeyEpoch', () => {
     wake!();
     await new Promise((r) => setTimeout(r, 0));
     expect(rolls).toBe(2);
-    held = false;
-    wake!();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(rolls).toBe(2);
     abort.abort();
     await loop;
   });
@@ -166,9 +182,6 @@ describe('watchCallKeyEpoch', () => {
     const abort = new AbortController();
     await expect(
       watchCallKeyEpoch({
-        epochNow: () => 1,
-        heldEpoch: () => 1,
-        sendHeld: () => false,
         whenFrameApplied: () => Promise.reject(new Error('session ended')),
         roll: async () => undefined,
         onRollFailed: () => undefined,

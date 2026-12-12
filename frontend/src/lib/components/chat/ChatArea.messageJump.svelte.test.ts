@@ -47,7 +47,17 @@ const message = (id: string, second: number, content: string) => ({
 
 const HIGHLIGHT = 'chat-message-jump-highlight';
 
-function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
+function setup(
+  opts: {
+    older?: boolean;
+    switchAway?: boolean;
+    neverLoads?: boolean;
+    /** The target appears only after this many pages (a conversation of any size). */
+    deepPages?: number;
+    stored?: boolean | null | 'throws';
+  } = {}
+) {
+  let pagesRead = 0;
   const convs = useConversations();
   const base = {
     id: 'alice',
@@ -70,6 +80,22 @@ function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
       return true;
     }
     // One page of older history lands in the conversation, and the store has no more.
+    if (opts.neverLoads) return false;
+    if (opts.deepPages !== undefined) {
+      pagesRead++;
+      const rows = [
+        message('m1', 1, 'hello'),
+        message('m2', 2, 'hello again'),
+        message('m3', 3, 'x'),
+      ];
+      // Earlier pages bring nothing the reader asked for; the target lands on the last page.
+      if (pagesRead < opts.deepPages) return true;
+      convs.conversations.set('alice', {
+        ...base,
+        messages: [message('deep', 0, 'older'), ...rows],
+      } as never);
+      return false;
+    }
     convs.conversations.set('alice', {
       ...base,
       messages: [
@@ -94,7 +120,17 @@ function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
       onMessageChange: () => {},
       onSend: () => {},
       onInviteMembers: () => {},
-      ...(opts.older || opts.switchAway ? { onLoadOlderMessages } : {}),
+      ...(opts.stored !== undefined
+        ? {
+            onMessageStored: vi.fn(async () => {
+              if (opts.stored === 'throws') throw new Error('store down');
+              return opts.stored as boolean | null;
+            }),
+          }
+        : {}),
+      ...(opts.older || opts.switchAway || opts.neverLoads || opts.deepPages !== undefined
+        ? { onLoadOlderMessages }
+        : {}),
     } as never,
   });
   flushSync();
@@ -106,10 +142,24 @@ function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
     void unmount(app);
     target.remove();
   };
-  return { highlighted, dispose, onLoadOlderMessages };
+  return {
+    highlighted,
+    dispose,
+    onLoadOlderMessages,
+    app: app as unknown as { jumpToMessage: (id: string) => Promise<boolean> },
+  };
 }
 
-afterEach(() => clearMessageJump());
+const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('$lib/stores/toast.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/toast.svelte')>()),
+  showToast: toasts.showToast,
+}));
+
+afterEach(() => {
+  clearMessageJump();
+  toasts.showToast.mockClear();
+});
 
 describe('a message hit opens the conversation at the message', () => {
   it('lands on the asked message of a held window and outlines its bubble', async () => {
@@ -156,6 +206,103 @@ describe('a message hit opens the conversation at the message', () => {
       for (let i = 0; i < 5; i++) await flushMacrotask();
       expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(1);
       expect(s.highlighted()).toBe('');
+    } finally {
+      s.dispose();
+    }
+  });
+});
+
+describe('jumpToMessage, the attachments tab entry', () => {
+  it('pages older history in for an old message, then outlines it', async () => {
+    const s = setup({ older: true });
+    try {
+      expect(await s.app.jumpToMessage('m0')).toBe(true);
+      expect(s.onLoadOlderMessages).toHaveBeenCalled();
+      expect(s.highlighted()).toBe('msg-m0');
+      expect(toasts.showToast).not.toHaveBeenCalled();
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('tells the reader when the message is gone from the history', async () => {
+    const s = setup({ neverLoads: true });
+    try {
+      expect(await s.app.jumpToMessage('deleted-one')).toBe(false);
+      expect(s.onLoadOlderMessages).toHaveBeenCalled();
+      expect(toasts.showToast).toHaveBeenCalledWith(
+        expect.stringContaining("plus dans l'historique")
+      );
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('reaches a message beyond any page cap, one page per read', async () => {
+    const s = setup({ deepPages: 130, stored: true });
+    try {
+      expect(await s.app.jumpToMessage('deep')).toBe(true);
+      expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(130);
+      expect(toasts.showToast).not.toHaveBeenCalled();
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('tells a message the store no longer holds at once, without paging', async () => {
+    const s = setup({ deepPages: 130, stored: false });
+    try {
+      expect(await s.app.jumpToMessage('deep')).toBe(false);
+      expect(s.onLoadOlderMessages).not.toHaveBeenCalled();
+      expect(toasts.showToast).toHaveBeenCalledTimes(1);
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('runs one load for two rapid taps on the same message', async () => {
+    const s = setup({ deepPages: 5, stored: true });
+    try {
+      const [a, b] = await Promise.all([s.app.jumpToMessage('deep'), s.app.jumpToMessage('deep')]);
+      expect([a, b]).toEqual([true, true]);
+      expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(5);
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('a tap on another message retires the running jump with no toast', async () => {
+    const s = setup({ deepPages: 5, stored: true });
+    try {
+      const first = s.app.jumpToMessage('deep');
+      const second = s.app.jumpToMessage('m1');
+      expect(await first).toBe(false);
+      expect(await second).toBe(true);
+      expect(s.onLoadOlderMessages).not.toHaveBeenCalled();
+      expect(toasts.showToast).not.toHaveBeenCalled();
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('a lookup that throws still pages, and warns', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const s = setup({ deepPages: 3, stored: 'throws' });
+    try {
+      expect(await s.app.jumpToMessage('deep')).toBe(true);
+      expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('store lookup'));
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('a store that cannot say (null) still pages', async () => {
+    const s = setup({ deepPages: 3, stored: null });
+    try {
+      expect(await s.app.jumpToMessage('deep')).toBe(true);
+      expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(3);
+      expect(toasts.showToast).not.toHaveBeenCalled();
     } finally {
       s.dispose();
     }

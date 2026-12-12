@@ -461,7 +461,7 @@ source wherever a note left a doubt. One major step (2026.8 -> 2026.11), which a
 | SAML providers verify logout signatures; ML-DSA; RAC endpoints become devices; Entra ID, Platform SSO, the read-only role, GeoIP | No SAML provider, no RAC, no Entra source, no Platform SSO here. The managed read-only role's members gain the admin interface |
 | **Property mappings must return a dict or `None`** | Every mapping of `10-mappings.yaml` and `30-sources.yaml` returns a dict (`{}` included), read one by one |
 | OAuth2: refresh tokens hashed at rest, a reused one revokes its family, an inactive user's is refused; RP logins tracked per session for logout; logout with unfinished flows allowed | Existing refresh tokens keep working (looked up by their plaintext column, hashed at their next save, no backfill - migration `0039`). The refresh grant is closed on gated providers anyway ([below](#the-refresh-grant-is-closed-on-gated-providers-181)); the end-session tests pass unchanged |
-| Database migrations: the events index rebuild (writes to events blocked, about 12 s per million events), passwords to devices, icon paths, refresh-token columns | Short at our size. The user `password` columns are kept (nullable), like the refresh token's plaintext column. Measured in the CI upgrade leg (2026-12-05): the first 2026.11 worker rejects the tasks 2026.8 left queued, one `Failed to decode task, rejecting` error each (`django_dramatiq_postgres.broker`), in one burst at the first start. Expected at the upgrade and only then: the dev reading checks that the test stack's worker logs none after it ([entry](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)) |
+| Database migrations: the events index rebuild (writes to events blocked, about 12 s per million events), passwords to devices, icon paths, refresh-token columns | Short at our size. The user `password` columns are kept (nullable), like the refresh token's plaintext column. Measured in the CI upgrade leg (2026-12-05): the first 2026.11 worker rejects the tasks 2026.8 left queued, one `Failed to decode task, rejecting` error each (`django_dramatiq_postgres.broker`), in one burst at the first start. Expected at the upgrade and only then: the dev reading checks that the test stack's worker logs none after it ([entry](../device-readings-1-10-1-web-last.md)) |
 | Image: Debian krb5 deb13u2 and zstd deb13u1 | The 15 allowlist entries for them are deleted (the scan named them dead); setuptools and the QUIC-only OpenSSL entries stay |
 
 ### The order of the rollout
@@ -481,7 +481,7 @@ source wherever a note left a doubt. One major step (2026.8 -> 2026.11), which a
    run `main`'s pin: an upgrade to 2026.11 that would start without a base URL is refused there,
    read-only, and a stale outpost value is a warning.
 4. **The next pre-release** upgrades `miconnect-test` first (dump, recreate, checks, rollback on
-   failure), then deploys dev. The [readings](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)
+   failure), then deploys dev. The [readings](../device-readings-1-10-1-web-last.md)
    are taken on dev.
 5. **The next stable** upgrades production first, once gate 8 has seen the morning preflight pass on
    the `2026.11.0` pin, then applies the blueprints. Sign-in is down while `server` migrates.
@@ -506,7 +506,7 @@ as its `Issuer`. The reading of 2026-12-05, by the lead with the owner, on produ
 **So the check is EXPECTED to pass, by inference.** The residual risk: it breaks only if the scheme or
 host authentik sees differs between the AuthnRequest and the ACS POST, which the gate's forwarded
 headers make identical today. The first Alumni sign-in after the production stable stays an owed
-reading ([entry](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)), with
+reading ([entry](../device-readings-1-10-1-web-last.md)), with
 `docker logs` of the server read for `Assertion audience does not match source entity ID`.
 
 **The forward fix, if it fails, is NOT one line.** The field is the source's `issuer_override`.
@@ -654,7 +654,7 @@ has taken it, and is deleted then - so the names older pages quote are kept here
 | Kind | Before WPA-2 | Since |
 | --- | --- | --- |
 | scope mappings | `First + Last Names`, `Formation`, `Personnel de l'école`, `Promotion`, `avatar`, `fake-email` | `miconnect-claim-name`, `-formation`, `-school-status`, `-promo`, `-avatar`, `-email` |
-| CAS source mapping | `CAS EMSE` | `miconnect-cas-identity` |
+| CAS source mapping | `CAS EMSE` (the mapping keeps its name; the source button reads "Élève ou personnel (compte de l'École)" since 2026-12-11) | `miconnect-cas-identity` |
 | prompts | `Formation`, `Promotion`, `School Worker` | `miconnect-enrollment-prompt-formation`, `-promo`, `-status` |
 | policies | `Validate promo year`, `is-student`, `Merge attributes` | `miconnect-enrollment-validate-promo`, `-is-student`, `-merge-status` |
 | prompt stages | `Request School Status`, `Request Promo & Formation` | `miconnect-enrollment-ask-status`, `-ask-promo`, then (WP2, 2026-10-01) `-ask-affiliations`, `-ask-cursus` |
@@ -669,7 +669,7 @@ application slugs are in each client's issuer URL, a rename deferred with the OI
 `password-login` is the test campaign's `PASSWORD_LOGIN_FLOW_SLUG`. Stage, prompt, policy, mapping and
 provider names are read by nothing outside authentik, and those are the ones renamed.
 
-**The login button and the dev tiles (2026-11-25).** The CAS source's display name is `CAS EMSE` (the button reads "Continue with <name>"); its slug `cas-emse` identifies it, so the rename updates in place and nothing is created. `canari-dev` and `canari-local` carry `meta_hide: true`: the tile leaves every person's application library, and NO policy binding is added, because a binding on an application also gates authorization through it and the test accounts, every pre-release build and the local estate sign in to those providers. `test-blueprints.sh` asserts both (`LOGIN-POLISH-OK`): the field, the library listing of an ordinary user (dev tiles absent, `canari` present) and a granted authorization on the dev provider. The script also derives its compose project name from the checkout path (override: `MICONNECT_TEST_PROJECT`), so two worktrees never share one test instance.
+**The login button and the dev tiles (2026-11-25).** The CAS source's display name is "Élève ou personnel (compte de l'École)" (it was `CAS EMSE` until 2026-12-11, and the Alumni source reads "Ancien élève (compte Alumni)") (the button reads "Continue with <name>"); its slug `cas-emse` identifies it, so the rename updates in place and nothing is created. `canari-dev` and `canari-local` carry `meta_hide: true`: the tile leaves every person's application library, and NO policy binding is added, because a binding on an application also gates authorization through it and the test accounts, every pre-release build and the local estate sign in to those providers. `test-blueprints.sh` asserts both (`LOGIN-POLISH-OK`): the field, the library listing of an ordinary user (dev tiles absent, `canari` present) and a granted authorization on the dev provider. The script also derives its compose project name from the checkout path (override: `MICONNECT_TEST_PROJECT`), so two worktrees never share one test instance.
 
 ### The profile editor's one write path (1.8.1)
 
@@ -947,7 +947,7 @@ proven in the rig and withdrawn (review of #4087) for two caveats that must be s
 entry and was linked with no page. authentik runs a SAML source's pre-authentication flow only for
 the POST bindings (`InitiateView`); with `REDIRECT` it redirects straight to the IdP. So the source is
 `binding_type: POST_AUTO`, and `miconnect-alumni-pre-authentication` - a page naming the signed-in
-account ("Lier ton compte Alumni au compte MiConnect <name> ?") with a box its validation policy
+account ("Relier ton compte Alumni à ce compte MiConnect ?" (the word "lier" became "relier" on 2026-12-11)) with a box its validation policy
 requires, shown only to a signed-in person - runs before the auto-submitted request. It shows on
 every signed-in way to the source: the Settings > Sources "Connect" button and the direct URL. A
 marker in a URL ("the link step sent them") would be read when the flow is planned, where authentik

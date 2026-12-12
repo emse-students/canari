@@ -351,7 +351,11 @@
    * five: a type this chain does not name would inherit the COMMENT sentence, glyph and colour. The
    * actor is the platform; `text` holds the admin's note on a refusal, shown after the sentence.
    */
-  const PROFILE_TYPES = ['profile_correction_applied', 'profile_correction_refused'] as const;
+  const PROFILE_TYPES = [
+    'profile_correction_applied',
+    'profile_correction_refused',
+    'alumni_merge_done',
+  ] as const;
   /**
    * A FOLLOW REQUEST AND ITS ACCEPTANCE (WP-F4), named for the same reason: left to the `{:else}`
    * they would read "a commente". The actor is a PERSON either way - the one asking, or the one who
@@ -607,7 +611,7 @@
         <CalendarCog size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'event_pending' || notif.type === 'event_pending_coorganiser'}
         <CalendarClock size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'profile_correction_applied'}
+      {:else if notif.type === 'profile_correction_applied' || notif.type === 'alumni_merge_done'}
         <UserCheck size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'profile_correction_refused'}
         <UserX size={glyph} strokeWidth={2.75} />
@@ -769,9 +773,11 @@
             text={eventReason}
           />{/if}
       {:else if isProfileNotif}
-        {notif.type === 'profile_correction_applied'
-          ? m.notif_profile_correction_applied_text()
-          : m.notif_profile_correction_refused_text()}
+        {notif.type === 'alumni_merge_done'
+          ? m.notif_alumni_merge_done_text()
+          : notif.type === 'profile_correction_applied'
+            ? m.notif_profile_correction_applied_text()
+            : m.notif_profile_correction_refused_text()}
         {#if bodyText}<span class="italic"><EmojiText text={bodyText} /></span>{/if}
       {:else if isPostNotif}
         {m.notif_post_text()}

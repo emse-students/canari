@@ -100,7 +100,7 @@ equally by the bodies in transfer, 50 ms head, three clips of 30, 20 and 12 MB a
 the first six rows on screen): the old gate shows the photos on screen after 1.60 s and everything
 after 16.95 s; the scheduler after 0.90 s and 17.05 s; with the big clips waiting for a tap, 0.70 s and
 1.65 s. The model has no real link, no server buffering and no HTTP/2: it shows the direction and the
-bounds, and the reading on a phone is owed ([backlog](../backlog.d/reading-owed-media-load-priority-on-a-phone.md)).
+bounds, and the reading on a phone is owed ([backlog](../device-readings-1-10-1-mi9t-final.md)).
 
 **What the others do (benchmark, 2026-12-06).**
 
@@ -991,6 +991,10 @@ client's gate slot used to be held for that whole server read.
 - Still buffered, deliberately: `download` (the internal form-file route, plaintext capped at
   `FORM_FILE_MAX_BYTES`) and `downloadPublic` (a 512 px avatar the controller sets headers on and
   sniffs); both are small and are not the owner's report.
+### A download whose reader already left (2026-12-12)
+
+`pipeline` onto a destroyed response throws synchronously, before its callback, so Nest's catch-all printed an ERROR with a stack and no media id (2 in 60 h of production). `download()` now tests `res.destroyed` / `res.writableEnded` after the head and before `pipeline`: one DEBUG line with the first 8 characters of the id (the same level as a reader closing mid-body, the same expected event: a WARN would make a normal client close look like a server fault), the store read destroyed, no throw. Spec: `media.controller.download-stream.spec.ts`, mutation = remove the guard. Re-read after release: 0 `ExceptionsHandler` lines over a week.
+
 - Tests: `media.controller.download-stream.spec.ts` (a real HTTP server and the real handler with a
   controllable store stream: head before the end, `206` + `Content-Range`, `HEAD`, hang-up releases the
   store stream - each with a mutation), `media.service.range.spec.ts` (the same cases through
@@ -1216,7 +1220,7 @@ by a refusal - with no staging-removal WARN allowed).
 
 ## Moving the state to Postgres (owner, 2026-12-05)
 
-**The decision.** The release gap of this service ([backlog](../backlog.d/p2-media-service-and-call-service-have-a-gap-on-each-release.md))
+**The decision.** The release gap of this service ([backlog](../device-readings-1-10-1-web-final.md))
 is closed ARCHITECTURALLY: what the service holds in its process or on its own volumes moves into
 Postgres, so that the old and the new container can serve at the same time during a deploy, and the
 service becomes `canari.deploy.replace: overlap` like every other one ([cicd](../cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
@@ -1750,7 +1754,7 @@ Proven by `upload-session.service.spec.ts` ("the legacy chunk routes": two repli
 a chunk whose record failed, the memo, the 409, expiry by sweep and by the lazy check, abort, owners, the cap,
 the budgets, the erasure) and `media-index.integration.spec.ts` (migration 004 twice; two pools appending
 at once). Not proven here: Garage itself, and a deploy across an upload (the
-[reading](../backlog.d/reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md)).
+[reading](../device-readings-1-10-1-web-last.md)).
 
 ### Slice 4: the live segments in their own object store (built 2026-12-07)
 

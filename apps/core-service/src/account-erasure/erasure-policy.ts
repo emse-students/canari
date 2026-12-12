@@ -90,6 +90,8 @@ export const CORE_ERASURE_STATEMENTS: readonly {
   },
   // The member's "no photo" (migration 044): a row means the member chose to show none.
   { label: 'avatar_choices', sql: `DELETE FROM avatar_choices WHERE "userId" = $1` },
+  // The member's CanaQuiz character (migration 048): a cosmetic choice bound to the account.
+  { label: 'canaquiz_characters', sql: `DELETE FROM canaquiz_characters WHERE "userId" = $1` },
   { label: 'profile_changes', sql: `DELETE FROM profile_changes WHERE "userId" = $1` },
   {
     label: 'profile_changes_actor',

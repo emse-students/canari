@@ -7,7 +7,7 @@ import {
   setToken,
 } from '$lib/stores/auth';
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { apiFetch, releaseParkedApiRequests } from '$lib/utils/apiFetch';
+import { apiFetch, RelativeApiUrlError, releaseParkedApiRequests } from '$lib/utils/apiFetch';
 import { isTransportFailure, TransportFailureError } from '$lib/utils/transportFailure';
 
 /**
@@ -380,5 +380,25 @@ describe('apiFetch onAuthorization - whose request the server answered', () => {
     expect(seen).toHaveLength(2);
     expect(seen[0]).toBe(fresh);
     expect(seen[1]).toMatch(/\.refreshed$/);
+  });
+});
+
+describe('apiFetch refuses a relative url', () => {
+  it('throws a typed error and sends nothing, so a native app never calls its own asset server', async () => {
+    // On Android (`http://tauri.localhost`) and iOS (`tauri://localhost`) `/api/...` resolves
+    // against the app shell, which answers 200: the reaction push never reached the API.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setToken(freshAccessToken());
+
+    const err = await apiFetch('/api/mls/notify-reaction', { method: 'POST' }).catch(
+      (e: unknown) => e
+    );
+
+    expect(err).toBeInstanceOf(RelativeApiUrlError);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(error.mock.calls.some(([m]) => String(m).includes('/api/mls/notify-reaction'))).toBe(
+      true
+    );
+    error.mockRestore();
   });
 });

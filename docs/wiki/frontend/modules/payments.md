@@ -269,6 +269,21 @@ predates migration 120 and is not read with another Business's key - it is said 
 `forms/form-order-ref.integration.spec.ts` issues on A, revokes (and, separately, moves to B), then
 records A's callback and refuses B's.
 
+**The refund button is on the receiver's own screen.** An approved child's rows in the delegation
+section (`EditDelegationTab`, expanded) draw the same refund cell as the purchases list
+(`PurchaseRefundCell`, shared with `EditAchatsTab`: state, "Rembourser", the check and the dialogs). The
+standings come from `GET /associations/:id/payment-delegation/children/:childId/refunds`
+(`RefundsService.describeDelegated`, `:id` the RECEIVER): `MANAGE_PAYOUT_ACCOUNT` of the receiver, like
+every refund route (a 403 hides the controls, never the rows), and only the child's payments whose
+vendor token is one the receiver holds now - the same fact `refund` checks, so a new receiver reads
+nothing and a payment the child's own Business took has no button. The refund itself is the existing
+`POST /associations/:receiver/purchases/:id/refunds`; no permission was widened. Proven in
+`refunds.service.spec.ts` (took-by scope, new receiver empty), `refunds.controller.spec.ts` (the right is
+asked of the receiver first), `refunds.integration.spec.ts` (after a revoke) and
+`EditDelegationTab.svelte.test.ts` (drawn, hidden on 403, hidden without a standing).
+A FORMER receiver (delegation revoked) no longer lists the child in this section, so it reaches the
+payments it still holds only through the API; showing them there is not done.
+
 ### Routing decision point
 
 `resolvePaymentTarget(asso, parent)` in
@@ -1684,9 +1699,9 @@ reason, Lydia's answer and when, what it withdrew, and who checked an unconfirme
 ([register](../../compliance/register-of-processing.md)); the managers' ids are anonymised at their
 erasure.
 
-**The payer's notice** (`lydia_refund_issued`) ships behind `LYDIA_REFUND_NOTIFICATIONS_ENABLED =
-false` ([legacy-compatibility](../../legacy-compatibility.md)); Lydia's own e-mail to the payer
-(`notify_payer`, on by default) tells them meanwhile.
+**The payer's notice** (`lydia_refund_issued`) is sent since 2026-12-12 (`LYDIA_REFUND_NOTIFICATIONS_ENABLED =
+true`, kept as the kill switch; the floor check is in [legacy-compatibility](../../legacy-compatibility.md)); Lydia's own
+e-mail to the payer (`notify_payer`, on by default) tells them as well.
 
 **The statement** (`GET /associations/:id/statement`) is Canari's own records only: every payment
 listed and every confirmed refund (a negative amount), with the totals, as DATA. A refund sits on the

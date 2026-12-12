@@ -77,6 +77,7 @@ const CORE_TABLES = [
   'users',
   'user_blocks',
   'avatar_choices',
+  'canaquiz_characters',
   'profile_changes',
   'admin_flag_changes',
   'platform_config_changes',

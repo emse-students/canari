@@ -606,6 +606,8 @@ export class CallService {
    * sealed until a roll succeeds. Reset by the next roll, and by `cleanup`.
    */
   private sendHeld = false;
+  /** Whether the current withdrawal came from a FAILED roll (said at ERROR, toasted once). */
+  private sendHeldReported = false;
   /**
    * The `getEpoch` reading the watch last found DISAGREEING with the held keys while one export
    * proved they were current (a lagging cache, `rollGroupKeys`): said once per distinct reading, not
@@ -2363,6 +2365,7 @@ export class CallService {
     this.keyEpochWatch?.abort();
     this.keyEpochWatch = null;
     this.sendHeld = false;
+    this.sendHeldReported = false;
     this.laggingEpochReading = null;
     this.flushHoldRepeats();
     for (const w of this.rollWaits) w.reject(new CallSetupAbandonedError('a key rollover'));
@@ -4877,12 +4880,8 @@ export class CallService {
     this.keyEpochWatch?.abort();
     const ac = new AbortController();
     this.keyEpochWatch = ac;
-    const keysOf = () => this.groupKeys;
     const mls = this.mlsService;
     void watchCallKeyEpoch({
-      epochNow: () => mls.getEpoch(groupId),
-      heldEpoch: () => keysOf()?.epoch ?? Number.NaN,
-      sendHeld: () => this.sendHeld,
       whenFrameApplied: (signal) =>
         whenGroupMayHaveMoved(
           {
@@ -4925,7 +4924,10 @@ export class CallService {
       );
     }
     this.encryptionWorker?.postMessage({ type: 'holdSend' });
-    if (!this.sendHeld) showToast(m.call_group_send_held(), 'error');
+    // Said ONCE per withdrawal: `sendHeld` is also raised by a proven move before the derivation
+    // ({@link rollGroupKeys}), which is no failure and says nothing.
+    if (!this.sendHeldReported) showToast(m.call_group_send_held(), 'error');
+    this.sendHeldReported = true;
     this.sendHeld = true;
     for (const w of this.rollWaits) w.reject(cause);
     this.rollWaits.clear();
@@ -4991,6 +4993,18 @@ export class CallService {
         }
       }
       return;
+    }
+    // THE EXPORT PROVED A MOVE (or sending is already withdrawn): the send key the worker holds is
+    // of an epoch the group has left, and a removed member holds it too. Withdraw it NOW, before the
+    // N+1 derivation, so no frame is sealed under it while the derivation runs. The roll command
+    // installs the new send key and releases the hold; any early return below leaves `sendHeld`
+    // raised, so the next wake's same-epoch roll restores sending instead of leaving it withdrawn.
+    if (!this.sendHeld) {
+      appendLog(
+        `[Call] the export proves the group moved (epoch ${base.epoch} -> ${probe.epoch}) - sending is withdrawn while the call keys are derived`
+      );
+      this.sendHeld = true;
+      worker.postMessage({ type: 'holdSend' });
     }
     const keys = await deriveGroupCallKeysForRoster(
       async () => (await this.mlsService.getGroupMemberIdentities(groupId)).map(peerUserOf),
@@ -5063,8 +5077,11 @@ export class CallService {
     for (const k of base.receive.values()) k.fill(0);
     if (this.sendHeld) {
       this.sendHeld = false;
+      // Only a FAILED roll was said at ERROR and toasted: only that one owes a resolution line.
+      if (this.sendHeldReported)
+        appendLog('[Call] the call keys follow the group again - sending resumes');
+      this.sendHeldReported = false;
       this.flushHoldRepeats();
-      appendLog('[Call] the call keys follow the group again - sending resumes');
     }
     void keyFingerprint(keys.send).then(
       (send) =>
@@ -5123,7 +5140,8 @@ export class CallService {
             else this.rollWaits.add({ resolve: again, reject });
             return;
           }
-          keys.receive.set(user, key);
+          // The key joins `keys.receive` only when the worker took it (`peerKeyReady`): a key it
+          // refused as stale must never be recorded, `keys` being the set a rollover zeroes.
           const settle = () => {
             worker.removeEventListener('message', onMessage);
             this.receiveKeyWaits.delete(abandon);
@@ -5138,7 +5156,20 @@ export class CallService {
             if (event.data?.peer !== user) return;
             if (event.data.type === 'peerKeyReady') {
               settle();
+              if (this.groupKeys === keys) keys.receive.set(user, key);
+              else key.fill(0);
               resolve();
+            } else if (event.data.type === 'staleKeyId') {
+              // TYPED by the worker: this key is of a generation a rollover replaced (or is
+              // replacing). Not a failure - the leg joins the roll waiters and derives again.
+              settle();
+              key.fill(0);
+              appendLog(
+                `[Call] [leg ${user.slice(0, 8)}] its key was derived for a replaced generation - waiting for the rollover`
+              );
+              const again = () => this.ensureReceiveKey(user).then(resolve, reject);
+              if (this.groupKeys !== keys) again();
+              else this.rollWaits.add({ resolve: again, reject });
             } else if (event.data.type === 'keyError') {
               settle();
               reject(new CallE2eSetupError(event.data.detail ?? 'participant key import failed'));

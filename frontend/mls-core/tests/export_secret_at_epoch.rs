@@ -55,3 +55,53 @@ fn the_epoch_returned_is_the_one_the_secret_was_exported_at() {
     assert_eq!(epoch_e1, epoch_e + 1);
     assert_ne!(at_e1, at_e);
 }
+
+/// THE REMOVAL PROPERTY the call key rollover relies on: a member removed by a commit, after it
+/// processed ITS OWN removal, cannot export the secret of the epoch the commit created - an error,
+/// never the key of epoch E (which would make the remover's rollover a no-op for the evicted device)
+/// and never the E+1 bytes. Forward secrecy for the one who was cut out.
+#[test]
+fn a_removed_member_cannot_export_the_next_epoch_secret() {
+    let mut alice = make_device("alice");
+    let mut bob = make_device("bob");
+    let gid = "g-export-removed";
+    alice.create_group(gid.to_string()).expect("create_group");
+
+    let kp_bob = bob.generate_key_package().expect("kp bob");
+    let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp_bob]).expect("add bob");
+    alice.merge_pending_commit_for(gid).expect("merge add bob");
+    let tree = alice.export_ratchet_tree_for(gid).expect("tree");
+    bob.process_welcome(welcome.as_deref().unwrap(), Some(&tree))
+        .expect("bob joins");
+
+    let ctx = b"call|alice";
+    let (bob_at_e, epoch_e) = bob
+        .export_secret_at_epoch(gid, "mls-webrtc-media-group-v1", ctx, 32)
+        .expect("bob exports at E while a member");
+
+    // alice removes bob; both sides process the commit.
+    let (commit, _base) = alice
+        .remove_members_for_devices(gid, &["bob:dev1"])
+        .expect("remove bob");
+    alice.merge_pending_commit_for(gid).expect("merge remove");
+    bob.process_incoming_message(gid, &commit)
+        .expect("bob applies the commit that removes him");
+
+    // The remaining member's secret at E+1 differs from the one bob held at E, and moved the epoch.
+    let (alice_e1, epoch_e1) = alice
+        .export_secret_at_epoch(gid, "mls-webrtc-media-group-v1", ctx, 32)
+        .expect("alice exports at E+1");
+    assert_eq!(epoch_e1, epoch_e + 1);
+    assert_ne!(alice_e1, bob_at_e);
+
+    // The removed member: an error, never a secret (neither the E key nor the E+1 one).
+    let attempt = bob.export_secret_at_epoch(gid, "mls-webrtc-media-group-v1", ctx, 32);
+    match attempt {
+        Err(_) => {}
+        Ok((secret, epoch)) => panic!(
+            "a removed member exported a secret (epoch {epoch}, equal to E key: {}, equal to E+1 key: {})",
+            secret == bob_at_e,
+            secret == alice_e1
+        ),
+    }
+}

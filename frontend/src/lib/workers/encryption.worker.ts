@@ -516,10 +516,11 @@ function holdSend(rollId: number | undefined): void {
 /**
  * Adds (or replaces) ONE participant's receive key in a group call - a participant who arrived after
  * the call was keyed - and posts `peerKeyReady` naming it, which the page awaits before it creates
- * that participant's peer connection. Refused without a send key (the call was never keyed), for a
- * key id other than the send key's (the page derived it for a generation a rollover has since
- * replaced: it derives again), and for a key equal to the send key or to another participant's. Ids
- * are lowercased ({@link normalizePeer}).
+ * that participant's peer connection. Refused (`keyError`) for a call never keyed - a withdrawn
+ * send key is no reason, receiving needs none - and for a key equal to the send key or to another
+ * participant's. A key id other than the call's current one is answered with the typed
+ * `staleKeyId` (the page derived it for a generation a rollover has replaced: the leg waits for the
+ * rollover and derives again) and nothing is stored. Ids are lowercased ({@link normalizePeer}).
  */
 async function addReceiveKey(
   posted: string | undefined,
@@ -536,16 +537,22 @@ async function addReceiveKey(
   }
   const peer = normalizePeer(posted);
   const problem = lengthProblem('receive', raw);
-  if (problem || !sendKey || !sendDigest) {
-    self.postMessage({ type: 'keyError', peer, detail: problem ?? 'no send key yet' });
+  // The call must be KEYED (an id and the digest of its send key are held), not hold a send key
+  // right now: a withdrawn send key (`holdSend`) keeps both, and receiving does not need one.
+  if (problem || sendKeyId === null || !sendDigest) {
+    self.postMessage({ type: 'keyError', peer, detail: problem ?? 'no group keys yet' });
     return;
   }
-  if (keyId === null || keyId !== sendKeyId) {
-    self.postMessage({
-      type: 'keyError',
-      peer,
-      detail: `a receive key of key id ${String(keyId)} while the call holds ${String(sendKeyId)}`,
-    });
+  if (keyId === null) {
+    self.postMessage({ type: 'keyError', peer, detail: 'a receive key without a valid key id' });
+    return;
+  }
+  if (keyId !== sendKeyId) {
+    // TYPED, never a prose keyError: the page derived this key for a generation a rollover has
+    // replaced (or is about to), which is no failure - the leg waits for the rollover and derives
+    // again. Nothing is written: a stale key must never become a receive key.
+    console.debug(`[CallWorker] stale receive key id ${keyId} (held ${sendKeyId}) for ${peer}`);
+    self.postMessage({ type: 'staleKeyId', peer, keyId, heldKeyId: sendKeyId });
     return;
   }
   const digest = await digestOf(raw!);

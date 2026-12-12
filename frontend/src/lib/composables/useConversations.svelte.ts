@@ -2154,6 +2154,22 @@ export function useConversations() {
   }
 
   /**
+   * ONE O(1) STORE READ: is `messageId` still stored in the conversation? `null` when the store
+   * cannot say (a channel keeps nothing locally, or there is no storage), so the caller does not
+   * treat "unknown" as "deleted". Used by a jump from outside the thread to tell a deleted message
+   * at once instead of paging the whole history to learn it.
+   */
+  async function isMessageStored(
+    conversationId: string,
+    messageId: string,
+    ctx: ConversationContext
+  ): Promise<boolean | null> {
+    if (isChannelConversationId(conversationId) || !ctx.storage) return null;
+    const row = await ctx.storage.getMessage(conversationId, messageId, ctx.deviceKeyB64);
+    return row !== null;
+  }
+
+  /**
    * Load a page of older messages from local DB and prepend them to the conversation.
    * Returns true if there may be more, false if the DB is exhausted.
    */
@@ -3998,6 +4014,7 @@ export function useConversations() {
     forgetUnconfirmedSalonDraws,
     /** Prepends an older page of messages from IndexedDB to the conversation. */
     loadOlderMessages,
+    isMessageStored,
     /** Asks a peer for the page below what this device holds, once the local store is exhausted. */
     requestOlderFromPeers,
     /** Selects a conversation without a ctx (clears unread badge). */

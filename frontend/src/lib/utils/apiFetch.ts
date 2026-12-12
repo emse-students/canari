@@ -107,8 +107,33 @@ export interface ApiFetchOptions extends RequestInit {
   onAuthorization?: (bearer: string) => void;
 }
 
+/**
+ * A relative url reached `apiFetch`. In the native apps it resolves against the app's own local
+ * asset server, which answers 200 (SPA fallback) while NO request reaches the API: a reaction made
+ * from a phone never notified its author this way. Thrown before any token or network work, and
+ * read by type, never by message.
+ */
+export class RelativeApiUrlError extends Error {
+  constructor(readonly url: string) {
+    super(`apiFetch needs an absolute url (built from a *Url() helper), got "${url}"`);
+    this.name = 'RelativeApiUrlError';
+  }
+}
+
+/**
+ * Whether `url` names its own origin (`https:`, `http:`...). `deliveryUrl()` and its siblings return
+ * the page origin on the web and the baked `VITE_*_URL` natively, so every correct caller passes one.
+ */
+function isAbsoluteUrl(url: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:/i.test(url);
+}
+
 /** Authenticated fetch wrapper: injects the Bearer token, retries once on 401, and throws on a second 401. */
 export async function apiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
+  if (!isAbsoluteUrl(url)) {
+    console.error(`[API] refused a relative url, no request sent: ${url.split('?')[0]}`);
+    throw new RelativeApiUrlError(url);
+  }
   const { deadlineMs, onAuthorization, ...init } = options;
   const method = (init.method ?? 'GET').toUpperCase();
   const logUrl = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];

@@ -178,6 +178,10 @@ const workerAnswers = {
   commands: [] as { type: string; keyId?: number; rollId?: number; peer?: string }[],
   /** How the worker answers a `rollGroupKeys`: with `keysRolled`, or refusing with `keyError`. */
   rollAnswer: 'ok' as 'ok' | 'refuse',
+  /** How many next `addReceiveKey` commands the worker answers with the typed `staleKeyId`. */
+  staleAdds: 0,
+  /** What the worker was handed by each `addReceiveKey` it answered `staleKeyId` (peers). */
+  staleAnswered: [] as string[],
 };
 
 /** The E2E worker: answers `setKeys` with `keyReady` and `report` with counters, as the real one does. */
@@ -257,6 +261,17 @@ vi.mock('../workers/encryption.worker?worker', () => ({
       }
       if (msg.type === 'addReceiveKey') {
         const peer = msg.peer!;
+        if (workerAnswers.staleAdds > 0) {
+          workerAnswers.staleAdds--;
+          workerAnswers.staleAnswered.push(peer);
+          void flushMacrotask().then(() => {
+            const e = {
+              data: { type: 'staleKeyId', peer, keyId: 0, heldKeyId: 5 },
+            } as MessageEvent;
+            for (const l of this.listeners.slice()) l(e);
+          });
+          return;
+        }
         workerAnswers.added.push(peer);
         void flushMacrotask().then(() => {
           const e = { data: { type: 'peerKeyReady', peer } } as MessageEvent;
@@ -6507,7 +6522,93 @@ describe('a group call, client side (WP-GC2)', () => {
       expect(posted('rollGroupKeys')).toEqual([
         expect.objectContaining({ keyId: 5, rollId: expect.any(Number) }),
       ]);
-      expect(posted('holdSend')).toHaveLength(0);
+      // The proven move held sending until the roll command (which releases it): ONE hold, no failure.
+      expect(posted('holdSend')).toHaveLength(1);
+    });
+
+    it('native state at E+1 with the epoch cache still at E at the wake: the roll still happens (a removal must not leave the old key sealing)', async () => {
+      const service = newService();
+      await groupCaller(service);
+      // The cache (`getEpoch`, a JS mirror on Tauri) lags: it reads the held epoch although the
+      // native group processed a removal commit. Only the export knows.
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 0);
+      try {
+        applyCallGroupFrame(5);
+        await settle();
+        await settle();
+      } finally {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      expect(posted('rollGroupKeys')).toEqual([expect.objectContaining({ keyId: 5 })]);
+    });
+
+    it('a proven move withdraws the send key BEFORE the N+1 derivation, and the roll releases it', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      const seen: string[][] = [];
+      const real = exports.getMockImplementation()!;
+      exports.mockImplementation(async (...args: Parameters<typeof real>) => {
+        seen.push(workerAnswers.commands.map((c) => c.type));
+        return real(...args);
+      });
+      try {
+        const from = workerAnswers.commands.length;
+        applyCallGroupFrame(5);
+        await settle();
+        await settle();
+        // The first export of the wake is the probe (no hold yet); every later one is the
+        // derivation of the full set, which must find the hold already posted.
+        const probeAt = seen.findIndex((cmds) => cmds.length === from);
+        expect(probeAt).toBeGreaterThanOrEqual(0);
+        const derivations = seen.slice(probeAt + 1);
+        expect(derivations.length).toBeGreaterThan(0);
+        for (const cmds of derivations) expect(cmds.slice(from)).toEqual(['holdSend']);
+      } finally {
+        exports.mockImplementation(real);
+      }
+      expect(posted('holdSend')).toHaveLength(1);
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      // The order of the commands is the proof: hold, then the roll that releases it.
+      const tail = workerAnswers.commands.map((c) => c.type).slice(-2);
+      expect(tail).toEqual(['holdSend', 'rollGroupKeys']);
+      // An ordinary move is no failure: no ERROR, no "resumes" line, and the next move holds again.
+      const lines = await logLines();
+      expect(lines.some((l) => l.includes('ERROR the call keys could not follow'))).toBe(false);
+      expect(lines).not.toContain('[Call] the call keys follow the group again - sending resumes');
+      applyCallGroupFrame(6);
+      await settle();
+      await settle();
+      expect(posted('holdSend')).toHaveLength(2);
+    });
+
+    it('a leg whose key the worker calls stale joins the roll waiters, is keyed after the roll, and never writes the stale key into the held set', async () => {
+      const service = newService();
+      const ws = await groupCaller(service);
+      const keysBefore = (service as unknown as { groupKeys: { receive: Map<string, Uint8Array> } })
+        .groupKeys;
+      workerAnswers.staleAdds = 1;
+      ws.deliver({ type: 'PeerReady', initiator: true, peer: 'dave:seat-d' });
+      await settle();
+      await settle();
+      // Answered stale: the leg waits, nothing recorded, no failure logged for it.
+      expect(workerAnswers.staleAnswered).toEqual(['dave']);
+      expect(keysBefore.receive.has('dave')).toBe(false);
+      expect(FakePeerConnection.instances).toHaveLength(0);
+      expect(await logLines()).not.toEqual(
+        expect.arrayContaining([expect.stringContaining('could not follow')])
+      );
+      // The roll lands: the leg derives again and the worker takes the key under the new id.
+      applyCallGroupFrame(5);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      expect(posted('addReceiveKey')).toEqual([
+        expect.objectContaining({ peer: 'dave', keyId: 0 }),
+        expect.objectContaining({ peer: 'dave', keyId: 5 }),
+      ]);
+      expect(keysBefore.receive.has('dave')).toBe(false);
+      expect(FakePeerConnection.instances).toHaveLength(1);
     });
 
     it('a lagging epoch cache never rolls keys the worker already holds, nor holds sending', async () => {
@@ -6660,7 +6761,9 @@ describe('a group call, client side (WP-GC2)', () => {
           ls.filter((l) => l.includes('ERROR the call keys could not follow'))
         );
       expect(await errors()).toHaveLength(1);
-      expect(posted('holdSend')).toHaveLength(3);
+      // Wake 1: the proven-move hold, then the refusal's; the next two wakes find sending already
+      // withdrawn and hold once each, on the refusal.
+      expect(posted('holdSend')).toHaveLength(4);
       workerAnswers.rollAnswer = 'ok';
       applyCallGroupFrame(8);
       await settle();
@@ -6680,7 +6783,8 @@ describe('a group call, client side (WP-GC2)', () => {
       await settle();
       await settle();
       expect(posted('rollGroupKeys')).toHaveLength(1);
-      expect(posted('holdSend')).toHaveLength(1);
+      // The proven move held sending before the derivation, and the refusal held it again.
+      expect(posted('holdSend')).toHaveLength(2);
       expect(await logLines()).toEqual(
         expect.arrayContaining([expect.stringContaining('ERROR the call keys could not follow')])
       );

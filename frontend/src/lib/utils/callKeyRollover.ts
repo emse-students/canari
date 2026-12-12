@@ -11,27 +11,23 @@
  * next frame of the group has been applied or its next commit settled (ours included), the only
  * moments the epoch can have moved. The loop ARMS that waiter first, THEN reads the epoch - the
  * order `callGroupCurrent.ts` uses - so a commit landing while the loop reads or rolls wakes the
- * next turn instead of being missed. It rolls when the epoch differs from the one the held keys were
- * derived at, and a wake with the same epoch (a message, not a commit) does nothing: exactly one
+ * next turn instead of being missed. Every wake runs the roll's one-export probe, which names its OWN
+ * epoch (never the `getEpoch` cache, which can lag native state); a wake whose export epoch equals the
+ * held one (a message, not a commit) costs one export and rolls nothing: exactly one
  * rollover per epoch moved, however many frames arrive.
  */
 
 /** What the loop needs, narrowed so a test can drive it with plain functions. */
 export interface CallKeyEpochWatch {
-  /** The group's current MLS epoch (`IMlsService.getEpoch`). */
-  epochNow: () => number;
-  /** The epoch the call's keys are held at (`EpochGroupCallKeys.epoch`). */
-  heldEpoch: () => number;
-  /**
-   * Sending is withdrawn after a failed roll (`CallService.sendHeld`): the next wake rolls even when
-   * the epoch reads equal to the held one (a lagging cache that caught up since), because that
-   * same-epoch roll is what restores sending. ONE attempt per wake - the loop then waits for the
-   * next event - so a refusal that repeats cannot spin.
-   */
-  sendHeld: () => boolean;
   /** `IMlsService.whenGroupFrameApplied` bound to the call's group. */
   whenFrameApplied: (signal: AbortSignal) => Promise<void>;
-  /** Derives the keys at the current epoch and hands them to the worker (`CallService.rollGroupKeys`). */
+  /**
+   * Called on EVERY wake (`CallService.rollGroupKeys`): one export probes the group with its OWN
+   * epoch, and the keys roll only when that differs from the held one or sending is withdrawn (a
+   * same-epoch roll restores it; ONE attempt per wake, so a repeating refusal cannot spin). The loop
+   * never reads `getEpoch`: on Tauri that is a JS cache which can lag native state, and a roll gated
+   * on it missed a removal the native group had already processed.
+   */
   roll: () => Promise<void>;
   /**
    * Said once per FAILED roll, with its error: the call keeps sealing under keys the new epoch does
@@ -57,7 +53,7 @@ export async function watchCallKeyEpoch(watch: CallKeyEpochWatch): Promise<void>
     // Settled by the loop's own turn below; an abort during a roll must not leave it unhandled.
     applied.catch(() => undefined);
     try {
-      if (watch.sendHeld() || watch.epochNow() !== watch.heldEpoch()) await watch.roll();
+      await watch.roll();
     } catch (e) {
       if (watch.signal.aborted) return;
       watch.onRollFailed(e);

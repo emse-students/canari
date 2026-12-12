@@ -52,6 +52,7 @@
   <PageHeader title={m.canaquiz_title()} subtitle={m.canaquiz_subtitle()}>
     {#snippet actions()}
       {#if available}
+        <Button href="/canaquiz/character" variant="soft">{m.canaquiz_char_entry()}</Button>
         <Button href="/canaquiz/new">
           <Plus size={16} />
           {m.canaquiz_new_button()}

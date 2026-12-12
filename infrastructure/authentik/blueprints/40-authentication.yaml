@@ -119,7 +119,9 @@ entries:
     identifiers:
       name: "miconnect-auth-failed"
     attrs:
-      deny_message: "La connexion n'a pas abouti. Ce n'est pas ton compte : le service d'authentification de l'école (CAS) est revenu sans réponse valide. Retourne dans l'application et relance la connexion, elle aboutit généralement à la deuxième tentative."
+      # Read by two people: one whose School login failed once (a retry works), and an alumnus who chose
+      # the School button by mistake (the way back is the Alumni button). Plain words, no acronym.
+      deny_message: "La connexion a échoué. Retourne dans l'application, touche « Se connecter » et réessaie. Tu n'as plus de compte de l'École ? Choisis alors « Ancien élève (compte Alumni) ». Besoin d'aide : bureau@rootz-emse.fr."
   - model: authentik_stages_redirect.redirectstage
     identifiers:
       name: "miconnect-logout-redirect-mino"
@@ -189,7 +191,7 @@ entries:
     identifiers:
       name: "miconnect-password-refused"
     attrs:
-      deny_message: "La connexion par mot de passe n'est pas possible pour ce compte en ce moment. Connecte-toi avec le CAS de l'école."
+      deny_message: "La connexion par mot de passe n'est pas possible pour ce compte en ce moment. Connecte-toi avec ton compte de l'École."
   - model: authentik_flows.flowstagebinding
     identifiers:
       target: !Find [authentik_flows.flow, [slug, "password-login"]]

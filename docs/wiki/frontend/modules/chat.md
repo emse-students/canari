@@ -203,7 +203,7 @@ apps themselves (no WebView here), a real account, and the keyboard on a phone.
 | `ChatComposer.svelte` | Message input, media picker, reply preview. **One drop rule for every composer** (2026-11-08): `handleComposerDrop` (`utils/composerDrop.ts`) reads a drop as real files, then a withheld local address (toast), then a WEB IMAGE with no file (`webImageUrlsFromTransfer`). **Only an origin the enforced `connect-src` allows is fetched** (2026-11-20): `connectAllowlist.ts` reads the list the runtime is held to - the web page's from `security/cspDirectives.js`, the app's from `tauri.conf.json`, never restated - and that is Canari's own hosts (plus `static.klipy.com` on the web). Every other origin, which is to say almost every picture dragged out of another site, is refused BEFORE any request with the toast `composer_drop_web_image_refused` and no console line: fetching it would only have handed the browser a request its policy is certain to refuse. An allowed address is fetched by `fetchWebImageFile` with no credentials through `webViewFetch` (`utils/fetchRouting.ts`), never the HTTP plugin the Tauri router gives third-party hosts; one that fails gives the same toast and a `[COMPOSER]` warn naming the host and the typed cause. A dragged picture that carries its FILE is attached by rule 1 and never reaches this step; a server relay that would fetch any host for the client is not built; then text. The post sheet (`CreatePostForm`) is one zone through the `composerDropZone` action, and `dropEffectFor` follows the source's `effectAllowed` (forcing `copy` on a move-only web image made the browser refuse the drop). **The drop badge ends at the WINDOW, not the panel** (2026-09-25): a drop on the editor stops propagating (the file is attached once), and a cancelled drag's closing `dragleave` fires wherever the pointer was - so `drop` (capture), `dragleave` with no `relatedTarget` and `dragend` are read on `window`; `ChatComposer.dragBadge.svelte.test.ts`. **A drop carrying only a local file's ADDRESS is refused, not inserted** (2026-09-25): Firefox given a file by Nemo receives its `file:///` URI and path but no `File`, and the editor pasted the name. `localFileAddressesFromTransfer` (`composerTransfer.ts`) recognises it; the editor and the panel insert nothing and toast `composer_drop_file_unreadable` - a page cannot read a local file from its address, so the attachment button is the way. **On a phone the paperclip opens a menu** (2026-09-28, user: *"comme sur messenger"*) - since 2026-10-02 THE one menu, each entry going straight to its picker, and none on an iOS browser where WebKit's sheet is the menu ([below](#one-attachment-menu-and-a-gif-panel-in-the-keyboards-place-2026-10-02)). A picker is chosen by what the input ACCEPTS - one input taking images, videos, audio, PDFs and archives is a document request, which Android answers with the file browser - so the photos entry is a second input accepting `image/*,video/*` only: the system photo picker where the phone has one, the photo library on iOS, and no gallery permission (Google Play grants that only to apps built around photos, so an in-app Messenger-style grid was declined). A desktop keeps its single dialog. `ChatComposer.attachMenu.svelte.test.ts`; **which Android versions show the photo grid through the WebView's chooser is NOT measured - owed on a phone.** |
 | `ChatMessageGroups.svelte` | Groups messages by date, sticky date indicator |
 | `MessageBubble.svelte` | Renders a single message with reply, reactions, status |
-| `ConversationMediaPanel.svelte` | Side panel showing shared media for a conversation |
+| `ConversationMediaPanel.svelte` | Side panel showing shared media for a conversation. **A tap on an item shows the message that carried it** ([below](#an-attachments-tab-item-opens-its-message-2026-12-11)) |
 | `MessageEmojiPicker.svelte` | Emoji reaction picker (locale-aware FR/EN i18n) |
 | `ComposerEmojiPicker.svelte` | Emoji picker for the text input itself, desktop only |
 | `Sidebar.svelte` | Conversation list, community/workspace switcher. The community rail supports drag-and-drop reordering (`svelte-dnd-action`); order is optimistic locally then persisted via `ChannelService.reorderWorkspaces`, and is the ACCOUNT's: every listing adopts the server order ([community-rail-order](../community-rail-order.md)) |
@@ -2967,7 +2967,7 @@ phones sending throughout (no "Echec", no "Non confirme", each message once on t
 
 ### A salon is received in the order it was written: one lane per salon (2026-11-22)
 
-**The defect** ([backlog](../../backlog.d/p3-salon-texts-held-by-a-502-are-posted-out-of-order.md)).
+**The defect** ([backlog](#a-salon-is-received-in-the-order-it-was-written-one-lane-per-salon-2026-11-22)).
 Read twice on the iPhone 12 (S5 on `1.7.0-alpha.12`, then `1.7.3-alpha.5`): dev's social-service
 stopped about 80 s while `T1`..`T8` were written in one salon, and the server stored
 `T1 T6 T7 T8 T2 T3 T4 T5` - live, and again after a terminate and relaunch, since that IS the
@@ -3221,7 +3221,7 @@ Follow-ups of #4154, from its review and the alpha.8 sittings.
   the only one that accuses. Kotlin and Rust say it at debug.
 
 Pinned by `pickCopyState.svelte.test.ts` and `useMessaging.mediaEnqueue.svelte.test.ts`; the native
-half by compiling, then [a reading](../../backlog.d/reading-the-picked-file-copy-progress-and-too-large.md).
+half by compiling, then [a reading](../../device-readings-1-10-1-emulator-final.md).
 
 ### A 2xx a captive portal answered is no answer (2026-10-25)
 
@@ -5393,8 +5393,8 @@ names a defect upstream, where it is said, rather than an ordinary path.
 [mls-desync-prevention section 11](../../protocols/mls-desync-prevention.md#11-client---a-key-group-frame-is-kept-until-its-handler-succeeds-2026-11-25)), the Tauri resume's
 live-ahead persist and `changeDeviceKey` (closed 2026-12-02, [the re-seal and the resume
 write](#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02); their phone readings are owed
-in [the tauri resume entry](../../backlog.d/p2-rows-before-ratchet-tauri-resume-live-ahead-persist.md)
-and [the device-key entry](../../backlog.d/p2-rows-before-ratchet-change-device-key.md)) and the history
+in the tauri resume tests
+and the device-key tests) and the history
 catch-up decrypt sessions (closed 2026-12-06, [the walk decrypting in
 place](#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06)).
 
@@ -8949,7 +8949,7 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 `first_names_ride_beside_their_names_and_the_book_reads_them` and
 `a_changed_name_without_a_first_name_drops_the_stale_one` (`display_names.rs`). Nothing here runs
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
-[the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
+the reading.
 
 #### A stale member name stored by an older build (2026-12-08)
 
@@ -9424,7 +9424,7 @@ Tests: `selfConversation.test.ts`, `mlsDeliveryApi.selfKind.test.ts`, `sqliteCon
 `tabCommitDelegation.test.ts`. **Owed: a reading on both phones** - open "Mes notes" on one device,
 write, add a photo and a voice note, then read them on the account's second device; and an account
 holding a profile notepad sees it arrive in "Mes notes" once
-([the reading](../../backlog.d/reading-owed-mes-notes-on-both-phones-and-the-notepad-move.md)).
+([the reading](../../device-readings-1-10-1-mi9t-final.md)).
 
 ### The jump outline follows the bubble (2026-11-26)
 
@@ -9616,3 +9616,9 @@ loaded-window fallback (`ChatArea.inMemoryMatches`). The Discussions list search
 rule through `LocalMessageIndex.indexableText`. #4723 fixed channels and the list only: the group path
 filtered stored rows on `isDeleted` alone, so a membership line counted ("ajouté" 1/2, "retiré" 1/1,
 read on 1.10.1-alpha.2). Held by `threadSearch.test.ts`.
+
+### An attachments tab item opens its message (2026-12-11)
+
+Owner relay: *"si on clique on doit arriver au message lie, pas directement au lien ou au fichier. Et ca doit se faire meme si le message est vieux."* In `ConversationMediaPanel` the PRIMARY tap of a media tile, a link row or a file row now calls `onOpenMessage(messageId)`. `MainChatPage.openMessageFromPanel` closes the side panel (a phone's overlay, a desktop's third column) and calls the thread's exported `ChatArea.jumpToMessage`. That is NOT a second jump: it is `navigateToMessageEnsureLoaded`, the path a search hit and the in-conversation search take - older history paged in until the message is held, then scrolled and outlined with `chat-message-jump-highlight`. **ONE STORE READ FIRST** (`onMessageStored` -> `isMessageStored` -> `getMessage`): a message the store no longer holds is told at once, with no paging. A stored one is reached by the contiguous paging, which ends by proof (the message is held, or the store is exhausted) with **no page cap** - a 120-page cap wrongly answered "gone" beyond 6000 messages. Its memory cost is the distance to the message; the O(1) window around it needs a newer-than store read and a gap-aware thread ([backlog](../../backlog.d/attachments-jump-window-around-message.md)). **One jump in flight**: a second tap on the same message joins it, a tap on another retires the first at its next page. No timer.
+
+A message the store does not hold (deleted, never stored here), or one the exhausted history never yielded, gives the toast `chat_attachment_message_gone` and a `Log.w` line; a reader who left the thread meanwhile gets neither. **Opening the file or link directly** is the secondary control of each item: a small expand button on a media tile (the lightbox), an external-link button on a link row, a download button on a file row. Tests: `ConversationMediaPanel.openMessage.svelte.test.ts` (the tap passes the right message id, the secondary controls still act) and `ChatArea.messageJump.svelte.test.ts` (`jumpToMessage` of an old message calls `onLoadOlderMessages` and outlines it; a gone one toasts). **Owed on a phone:** tap an old file, link and photo in a long conversation on Android and iOS and read the landing.

@@ -1027,7 +1027,7 @@ user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
   same day.
 - **D49 - A link MiConnect did not propose names the account first** (owner, 2026-11-23). Signed in
   through the CAS, the owner reached the Alumni entry and was linked at once, with no page. Every
-  link outside the D44 step therefore asks "Lier ton compte Alumni au compte MiConnect <name> ?" -
+  link outside the D44 step therefore asks "Relier ton compte Alumni à ce compte MiConnect ?" -
   the settings page's "Connect" button included. As built, the page shows on EVERY signed-in way to
   the source except the D44 step's link: since 2026-11-25 the step writes a server-side offer whose nonce its link carries, that
   the link flow turns into a single-use proposal, and that link resumes the application's sign-in
@@ -2947,7 +2947,7 @@ Set up through the API as the dev global admin (a dedicated test account): two t
 | 7 | a revoke restores the baseline | PASS | after the revoke: post 404, reaction 404, comment 404, the posts gone from the feed, `Publication introuvable` on screen |
 | 8 | a star reads audiences of its own campus only | PASS | before: 403 `AUDIENCE_ADMIN_OR_BDE_REQUIRED`; as `MANAGE_ASSO` of a saint-etienne BDE: own-campus association 200 `[{campus: saint-etienne}]`, the gardanne association 403 `AUDIENCE_OUTSIDE_BDE_CAMPUS` |
 
-Two P3 client defects were found on the way, both in the [backlog](backlog.d/audiences-of-associations-lists-and-institutions-built-in-production-since-v1-2.md).
+Two P3 client defects were found on the way, both found while reading it (the reading entry was closed 2026-12-12, [decision](decisions/2026-12-12/readings-the-owner-counts-as-done.md)).
 
 ### Follow requests, member reposts and visibility between spaces - the decisions of 2026-10-25, all shipped
 

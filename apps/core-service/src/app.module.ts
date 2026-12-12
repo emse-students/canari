@@ -14,6 +14,7 @@ import { PlatformConfigChange } from './platform/entities/platform-config-change
 import { AdminFlagChange } from './users/entities/admin-flag-change.entity';
 import { BioErasure } from './users/entities/bio-erasure.entity';
 import { AvatarChoice } from './users/entities/avatar-choice.entity';
+import { CanaquizCharacterRow } from './users/entities/canaquiz-character.entity';
 import { AlumniMerge } from './users/entities/alumni-merge.entity';
 import { AlumniDuplicateFlag } from './users/entities/alumni-duplicate-flag.entity';
 import { AlumniMergeSiteJob } from './users/entities/alumni-merge-site-job.entity';
@@ -66,6 +67,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
           PlatformConfigChange,
           BioErasure,
           AvatarChoice,
+          CanaquizCharacterRow,
           ProfileCorrectionRequest,
           AlumniMerge,
           AlumniDuplicateFlag,

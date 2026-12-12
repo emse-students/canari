@@ -81,6 +81,7 @@ const SEEN_ON_PAGE = [
   'event_open',
   'profile_correction_applied',
   'profile_correction_refused',
+  'alumni_merge_done',
   'follow_request',
   'follow_accepted',
   'birthday',
