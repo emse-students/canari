@@ -230,7 +230,7 @@ describe('GET /media/:id streams', () => {
     }
   });
 
-  it('logs one WARN and releases the store when the client closed before the body started', async () => {
+  it('logs one DEBUG line and releases the store when the client closed before the body started', async () => {
     const stream = new PassThrough();
     stream.write(Buffer.alloc(10, 1));
     const { url, server, logger, responses } = await serve(
@@ -242,9 +242,10 @@ describe('GET /media/:id streams', () => {
       await fetch(url, { headers: auth }).catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(unhandled).toEqual([]);
-      expect(logger.warn).toHaveBeenCalledTimes(1);
-      expect(String(logger.warn.mock.calls[0][0])).toContain(ID.slice(0, 8));
-      expect(String(logger.warn.mock.calls[0][0])).not.toContain(ID);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.debug).toHaveBeenCalledTimes(1);
+      expect(String(logger.debug.mock.calls[0][0])).toContain(ID.slice(0, 8));
+      expect(String(logger.debug.mock.calls[0][0])).not.toContain(ID);
       expect(stream.destroyed).toBe(true);
     } finally {
       server.close();

@@ -1576,7 +1576,7 @@ export class MediaController {
     // it, and Nest's catch-all then printed an ERROR with a stack and no media id. A client going
     // away is expected: say what happened at the level it deserves, release the store read, return.
     if (res.destroyed || res.writableEnded) {
-      this.logger.warn(
+      this.logger.debug(
         `media ${id.slice(0, 8)}: the reader closed before the body started - the store read is stopped`
       );
       result.stream.destroy();
