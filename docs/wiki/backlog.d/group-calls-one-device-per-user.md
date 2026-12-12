@@ -1,6 +1,6 @@
 ## P2 - a group call holds one device per user: prove the second device replaces the first
 
-target: 1.10.1
+target: 1.10.2
 
 _2026-12-10: back on `1.10.1`: its 3-way bench reading gates `group_calls_mode` (lead, owner: a takeable reading is done, never deleted)._
 

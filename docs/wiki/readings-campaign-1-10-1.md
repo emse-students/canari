@@ -89,7 +89,7 @@ phones are never uninstalled from.
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
-| [A renamed group's push is titled with the sender's name](backlog.d/p2-a-renamed-group-s-push-is-titled-with-the-sender-s-name.md) (target 1.10.1) | mi9t-push (also E) | next alpha | the Mi 9T and the iPhone 12 on dev, a second dev test account, apps killed | With the app killed, rename a group from the other account and send a message; PASS = both banners carry the NEW name, `[GROUP_NAME_LEARN] ... lesson=learned` is logged and no `[GROUP_KIND]` error. Android only: create a NEW group from the other account; PASS = its banner is titled by the group's name. |
+| [A renamed group's push is titled with the sender's name](backlog.d/p2-a-renamed-group-s-push-is-titled-with-the-sender-s-name.md) (target 1.10.2) | mi9t-push (also E) | next alpha | the Mi 9T and the iPhone 12 on dev, a second dev test account, apps killed | With the app killed, rename a group from the other account and send a message; PASS = both banners carry the NEW name, `[GROUP_NAME_LEARN] ... lesson=learned` is logged and no `[GROUP_KIND]` error. Android only: create a NEW group from the other account; PASS = its banner is titled by the group's name. |
 
 ### E - the iPhone 12 - 0
 

@@ -1,6 +1,6 @@
 ## P2 - Reading owed - A renamed group's push is titled with the sender's name
 
-target: 1.10.1
+target: 1.10.2
 reading-bucket: D
 reading-also: E
 reading-when: next-alpha
