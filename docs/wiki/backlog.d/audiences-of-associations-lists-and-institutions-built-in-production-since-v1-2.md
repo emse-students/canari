@@ -27,3 +27,5 @@ Built and in production since `v1.2.0` (WP-A #1582, WP-B #1584, #1593, WP-C #160
 3. Record each in a sitting of [device-verification](../device-verification.md) and delete this entry on PASS.
 
 **Taken on dev, 2026-12-12.** Taken on dev: /admin/read-access as a platform admin renders and the grid lists named read grants; the only console error is the documented Cloudflare inline-script CSP report. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).
+
+**Taken on the Mi 9T, 2026-12-12 (1.10.1-alpha.6, dev).** The "Qui voit cette page" block of the association Profil section renders as a platform admin (both campus choices, the campus picker, the save control and the grid link), nothing cut off ([verdicts](../device-readings-1-10-1-mi9t-alpha6.md)). Still owed: the profile campus prompt (it only shows for an account whose profile holds no campus, and no test account is left in that state), the iPhone 12 look, and check 2 (needs `canari-test-epsilon` in the rig).
