@@ -38,3 +38,5 @@ Built and unit-tested; the native half compiles and is read on the Mi 9T ([chat]
 2. Stage a non-video file over 200 MB (a large archive pushed with `adb push` to Downloads). PASS: the banner says it is too large with the 200 Mo limit, and the in-app log carries one `PickedFiles` line `refused: ... over 200 MB`.
 3. Stage a video over 200 MB. PASS: progress shows, the encoder prepares it and it sends. A Google Photos cloud item (if the bench has one) logs no `PickedFiles` WARN.
 4. Save a log to Downloads. PASS: one `[download]` line for the recorded size, none from Kotlin or Rust above debug.
+
+_2026-12-12: alpha.5, item 2 PASSED on the Mi 9T ([page](../device-readings-1-10-1-mi9t-alpha5.md)); owed: items 1, 3, 4, 5._
