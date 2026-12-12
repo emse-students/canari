@@ -80,7 +80,7 @@ describe('Android window layout (anti-regression)', () => {
   });
 
   it('asks for edge-to-edge rather than inheriting it', () => {
-    // The web layer reads system-bar insets through env(safe-area-inset-*) on 46 declarations, and
+    // The web layer reads system-bar insets through the --safe-area-inset-* variables (published by MainActivity), and
     // app.html asks for them with viewport-fit=cover. Both are worthless if the window does not go
     // edge to edge. Android 15 enforces it for targetSdk >= 35, which is why losing this call
     // would look harmless on a recent phone - and put the composer back under the navigation bar
@@ -93,6 +93,39 @@ describe('Android window layout (anti-regression)', () => {
     expect(mainActivity).toContain('window.isNavigationBarContrastEnforced = false');
     const appHtml = readFileSync(resolve(here, '../../app.html'), 'utf8');
     expect(appHtml).toContain('viewport-fit=cover');
+  });
+
+  it('publishes the window insets to the page, because the WebView cannot be trusted to (Chrome 124 reported 0)', () => {
+    // Measured 2026-12-12, Android 15 emulator, System WebView Chrome/124: env(safe-area-inset-top)
+    // and -bottom were 0 on an edge-to-edge window and the header drew under the status bar. The
+    // window knows the insets, so it tells the page: ONE source on Android. The bottom goes under
+    // the -unpinned name (the keyboard store owns --safe-area-inset-bottom), and a new document gets
+    // them again at its ready signal.
+    expect(mainActivity).toContain(
+      'WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()'
+    );
+    const listener = blockBody(mainActivity, 'setOnApplyWindowInsetsListener(content)') ?? '';
+    expect(listener).toContain('publishSafeArea(');
+    const ready = blockBody(mainActivity, 'fun pageReady()') ?? '';
+    expect(ready).toContain('publishSafeArea(');
+    expect(ready).toContain('forget = true');
+    const script = readFileSync(
+      resolve(ANDROID_MAIN, 'java/fr/emse/canari/keyboard/SafeAreaInsets.kt'),
+      'utf8'
+    );
+    for (const name of [
+      '--safe-area-inset-top',
+      '--safe-area-inset-left',
+      '--safe-area-inset-right',
+      '--safe-area-inset-bottom-unpinned',
+    ]) {
+      expect(script).toContain(`'${name}'`);
+    }
+    expect(script).not.toContain("'--safe-area-inset-bottom'");
+    // The variables the script writes are the ones app.css defines.
+    const css = readFileSync(resolve(here, '../../app.css'), 'utf8');
+    expect(css).toContain('--safe-area-inset-bottom-unpinned: env(safe-area-inset-bottom');
+    expect(css).toContain('--safe-area-inset-top: env(safe-area-inset-top');
   });
 
   it('paints the window background the app answers with, not the theme default', () => {

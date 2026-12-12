@@ -6760,3 +6760,26 @@ Six recurring lines, read against `main` (the build that wrote the log predates 
 - **`POST /api/users/mail-senders` had no outcome line.** core-service now logs one `[MAIL_SENDER]` line per
   call (asked DISTINCT addresses, matched, unmatched; never an address, digest or id) and the client's `[MAIL-FACE]` line adds the
   unmatched count (`users.mail-senders.spec.ts`, `mailSenderFaces.svelte.test.ts`).
+
+## The Android safe area comes from the window, not the WebView (2026-12-12)
+
+**Measured** on an Android 15 emulator (System WebView Chrome/124.0.6367.219, dev-debug build, CDP):
+`env(safe-area-inset-top)` and `-bottom` both computed to `0px` on an edge-to-edge window, and
+`header[data-guide-chrome]` had `top: 0` - the header was drawn under the status bar at every font
+scale. The HyperOS reading above (`safe-area-inset-bottom` 0 with the keyboard closed) is the same
+class: whether `env()` is non-zero depends on the WebView build, not on the window.
+
+**One source per platform.** `app.css`'s `:root` defines `--safe-area-inset-top/-left/-right` and
+`--safe-area-inset-bottom-unpinned` from `env()` (a browser keeps them; iOS publishes all four inline,
+`canari_ios.mm`). On Android `MainActivity.publishSafeArea` writes the same four inline on `<html>`
+from `WindowInsetsCompat` `systemBars() | displayCutout()`, divided by the density
+(`keyboard/SafeAreaInsets.kt`), from the existing insets listener (on change only) and again at
+`ImeBridge.pageReady` (a new document has none of the inline values). The bottom goes under the
+`-unpinned` name because the keyboard store owns `--safe-area-inset-bottom` (it pins it to 0 under an
+overlay keyboard and restores the unpinned value, see [keyboard-and-send-motion](keyboard-and-send-motion.md));
+the listener still passes the insets on untouched, so the keyboard mechanism is unchanged. No
+"env() is 0" heuristic anywhere: a platform reads its one source. Left and right were read from raw
+`env()` in five places (root layout, `CallOverlay`, `ReelSlide`, `sideSafeArea.ts`, one `app.css` rule);
+they now read the variable. `safeAreaSingleSource.test.ts` fails on any `env(safe-area-inset-*)` outside
+`app.css`'s four definitions; `SafeAreaInsetsTest.kt` and `androidWindowLayout.test.ts` pin the native
+contract.

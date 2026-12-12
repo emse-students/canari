@@ -435,10 +435,10 @@
   <div
     inert={overlayHidden}
     class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex max-h-full flex-col bg-linear-to-t from-black/80 via-black/50 to-transparent text-white {overlayHideClass} {turnedOverVideo
-      ? 'pl-[calc(var(--safe-area-inset-left,env(safe-area-inset-left,0px))+1rem)] ' +
+      ? 'pl-[calc(var(--safe-area-inset-left,0px)+1rem)] ' +
         (showRail
-          ? 'pr-[calc(var(--safe-area-inset-right,env(safe-area-inset-right,0px))+4rem)]'
-          : 'pr-[calc(var(--safe-area-inset-right,env(safe-area-inset-right,0px))+1rem)]')
+          ? 'pr-[calc(var(--safe-area-inset-right,0px)+4rem)]'
+          : 'pr-[calc(var(--safe-area-inset-right,0px)+1rem)]')
       : showRail
         ? 'pr-16 pl-4'
         : 'pr-4 pl-4'} {expanded ? 'pt-4' : turnedOverVideo ? 'pt-6' : 'pt-16'}"
@@ -592,7 +592,7 @@
     <div
       inert={overlayHidden}
       class="pointer-events-none absolute bottom-0 z-30 {overlayHideClass} {turnedOverVideo
-        ? 'right-[calc(var(--safe-area-inset-right,env(safe-area-inset-right,0px))+0.25rem)]'
+        ? 'right-[calc(var(--safe-area-inset-right,0px)+0.25rem)]'
         : 'right-1'}"
       style={bottomPad}
     >
