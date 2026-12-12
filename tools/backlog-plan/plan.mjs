@@ -18,7 +18,7 @@
  * is owed a measurement and nothing else (on a phone, on dev or on production). The owner,
  * 2026-11-13: *"au plus tot, marre de trainer ca"* - so a reading may only target the EARLIEST tier,
  * and the page lists them under one `### Readings owed` heading, an anchor that therefore never
- * moves while readings exist.
+ * moves, with or without a reading owed (it then reads "None owed").
  *
  * THE ORDER INSIDE A TIER. P1 first, then the entries with no severity (the chantiers, decisions and
  * questions the owner placed in the tier), then P2, then P3; inside a group the OLDEST first (the
@@ -208,8 +208,11 @@ export function render(entries, stamp = '') {
       out.push('');
     }
     const readings = mine.filter((e) => e.reading).sort(byAge);
-    if (readings.length) {
+    if (readings.length || tier === TIERS[0]) {
+      // The earliest tier ALWAYS carries the heading, even with nothing owed: CHANGELOG.md links to
+      // `plan.md#readings-owed`, and the day the last reading closes must not break those links.
       out.push('### Readings owed', '');
+      if (!readings.length) out.push('_None owed._', '');
       for (const e of readings) out.push(`- [ ] [${label(e.title.replace(READING_TITLE, ''))}](backlog.d/${e.file})`);
       out.push('');
     }
