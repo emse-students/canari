@@ -497,6 +497,24 @@ if [ "$st" = 0 ] && ! armed && grep -q 'its head moved since this event' <<<"$ou
 else
   fail "B32 a pull request whose head moved was armed on a file list of another head (exit $st)" "$out"
 fi
+# #4798: a push made while the pull request was a DRAFT skipped its run; `gh pr ready` then carried the
+# PREVIOUS head. The ready event is the last one coming, so it judges the CURRENT head and arms on it.
+fixtures
+echo "{\"head\": {\"sha\": \"$M2\"}}" >"$work/fix/pulls_5.json"
+# shellcheck disable=SC2209 # a per-call variable for a shell function
+CASE_HEAD="$O1" CASE_ACTION=ready_for_review FAKE_PERMISSION=write run_case false 'a-collaborator' 'fix/x'
+if [ "$st" = 0 ] && armed && grep -qx "head_sha=$M2" "$work/output"; then
+  pass "B32 a stale head on the ready event is judged as the current head and armed on it (#4798)"
+else
+  fail "B32 a ready event with a stale head left the pull request unarmed (exit $st)" "$out"
+fi
+# The same stale head on any other event keeps the handoff (a push to a ready pull request raises its own run).
+CASE_HEAD="$O1" CASE_ACTION=opened FAKE_PERMISSION=write run_case false 'a-collaborator' 'fix/x'
+if [ "$st" = 0 ] && ! armed && ! grep -q '^head_sha=' "$work/output"; then
+  pass "B32 a stale head on a non-ready event still hands over to the run for the new head"
+else
+  fail "B32 a stale head on a non-ready event was judged here (exit $st)" "$out"
+fi
 # THE auto_merge_enabled RUN HAS ITS OWN CONCURRENCY GROUP: the arming this workflow makes raises that
 # event, and a shared group would let the run it starts cancel the run that armed.
 if grep -qE "^  group: arm-auto-merge-\\$\\{\\{ github.event.pull_request.number \\}\\}-\\$\\{\\{ github.event.pull_request.draft \\}\\}-\\$\\{\\{ github.event.action == 'auto_merge_enabled' \\}\\}$" "$wf" &&
@@ -536,7 +554,7 @@ fi
   else
     fail "B32 a gh pr merge --auto call is back - gh merges by itself when the pull request looks mergeable to it" "$auto_lines"
   fi
-  if grep -qE '^          HEAD_SHA: \$\{\{ github.event.pull_request.head.sha \}\}$' <<<"$merge_step" &&
+  if grep -qF 'HEAD_SHA: ${{ steps.authz.outputs.head_sha || github.event.pull_request.head.sha }}' <<<"$merge_step" &&
     grep -qE '^          PR_NODE_ID: \$\{\{ github.event.pull_request.node_id \}\}$' <<<"$merge_step" &&
     grep -qF 'enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $oid})' <<<"$merge_step" &&
     grep -qF 'gh api graphql -f id="$PR_NODE_ID" -f oid="$HEAD_SHA" -f query=' <<<"$merge_step" &&
