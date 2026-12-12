@@ -170,6 +170,8 @@ official Android emulator on the lead's PC, in parallel with the other sittings.
 hardware or the vendor's Android stays on the real Mi 9T: push and FCM, calls, camera, battery, OEM
 restrictions, biometrics. When in doubt it is a Mi 9T reading (bucket D).
 
+**First emulator pass, 2026-12-12 ([verdicts](device-readings-1-10-1-emulator.md)): 8 of the 11 entries read, none closed whole, 8 PARTIAL (each entry now names only what is left in its own `reading-procedure:`), 3 not taken (the two Minesweeper entries and the HEIC/GIF notice), 0 FAIL, 0 entries deleted.** Finding: the owner seat on the emulator (E1) cannot enroll, because its account is at the 15-device limit, so every reading needing an MLS send or receive from E1 (peer bubbles, a message word in the local index, a DM reel) waits for the account to be freed of stale devices.
+
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
 | [An author republishes their own post as an association](backlog.d/reading-owed-author-republishes-own-post-as-association.md) | mi9t-dm (also C) | now | test officer account (Club Photo Fictif), a restricted-space reader | Mi 9T, officer: republish as the association on one's own personal post; PASS = the card reads republished-by-association at once and no inbox request is sent. Stage a restricted-space personal post that a reader of that association could NOT see, republish it, read as that reader on a web seat; PASS = now visible. Withdraw the republication; PASS = the label goes. |

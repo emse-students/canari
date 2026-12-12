@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: dev reel + video post, a DM holding a reel, throttle profile
-reading-procedure: Viewer on a CanaReel and a one-video post; PASS = long press pauses while held and resumes on release, double tap likes, swipe toggles nothing, a rail or close tap never hides the overlay, the next reel shows it again. Throttled cold open of a reel: the line never moves backwards and the grey part grows ahead of the played part. VoiceOver is not drivable: owner's-hand, considered passed.
+reading-procedure: Emulator half PARTIAL 2026-12-12 on a one-video post in the viewer ([emulator page](../device-readings-1-10-1-emulator.md)): long press pauses while held and resumes on release, double tap likes, a horizontal swipe and a rail tap leave the overlay shown. Left: the same on a CanaReel and a DM reel, the next reel showing the overlay again, the throttled cold open of a reel (the line never moves backwards, the grey part grows ahead of the played part), and the iPhone. VoiceOver is not drivable: owner's-hand, considered passed.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
