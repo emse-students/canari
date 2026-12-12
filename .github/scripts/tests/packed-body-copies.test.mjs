@@ -30,9 +30,23 @@ for (const file of ['packed-body.ts', 'packed-body.spec.ts']) {
 }
 for (const app of APPS) {
   const main = readFileSync(join(ROOT, 'apps', app, 'src', 'main.ts'), 'utf8');
-  if (!/app\.use\(unpackJsonBody\)/.test(main)) {
-    console.error(`${app}: main.ts does not mount unpackJsonBody`);
+  if (!/app\.use\(createUnpackJsonBody\(PACKED_ROUTES\)\)/.test(main)) {
+    console.error(`${app}: main.ts does not mount createUnpackJsonBody(PACKED_ROUTES)`);
     process.exit(1);
   }
+}
+const clientBudget = readFileSync(
+  join(ROOT, 'frontend', 'src', 'lib', 'utils', 'jsonLeafBudget.ts'),
+  'utf8'
+).match(/JSON_BODY_LEAF_BUDGET\s*=\s*(\d+)/)?.[1];
+const serverBudget = readFileSync(
+  join(ROOT, 'apps', APPS[0], 'src', 'packed-body.ts'),
+  'utf8'
+).match(/PACKED_LEAF_BUDGET\s*=\s*(\d+)/)?.[1];
+if (!clientBudget || clientBudget !== serverBudget) {
+  console.error(
+    `PACKED_LEAF_BUDGET (${serverBudget}) must equal the client JSON_BODY_LEAF_BUDGET (${clientBudget})`
+  );
+  process.exit(1);
 }
 console.log(`packed-body: ${APPS.length} identical copies, each mounted`);

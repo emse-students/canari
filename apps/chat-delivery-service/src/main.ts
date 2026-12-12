@@ -7,7 +7,8 @@ import * as bodyParser from 'body-parser';
 import { buildAllowedOrigins, corsOptions } from './cors-origins';
 import { API_ANSWER_HEADER } from './utils/api-answer';
 import { drainOnSigterm } from './drain-on-sigterm';
-import { unpackJsonBody } from './packed-body';
+import { createUnpackJsonBody } from './packed-body';
+import { PACKED_ROUTES } from './packed-routes';
 import { finishWorkOwedBeforeExit } from './work-owed-before-exit';
 
 /**
@@ -36,7 +37,7 @@ async function bootstrap() {
 
   app.use(bodyParser.json({ limit: '10mb' }));
   // A body packed as one text leaf to pass the edge WAF's 1000-leaf wall is unpacked here (packed-body.ts).
-  app.use(unpackJsonBody);
+  app.use(createUnpackJsonBody(PACKED_ROUTES));
 
   app.setGlobalPrefix('api');
 
