@@ -4577,8 +4577,12 @@ when the user opened the conversation.
   `HeldFrameWorker.settleWakesRead` settles every held wake whose `frameKey` is among the announced
   row ids, so `handBack` and `takenOverByApp` no longer keep a frame the app has read. Rows the page
   reads without drawing a banner are still settled by the replay's `gone` answer, as before.
-  **Not closed:** a held wake's own replay that draws the real message may still alert (the notice's
-  set is not read there). **iOS** has the same hole (the NSE's refused fetch alerts, the page's
+  **A held wake's own replay is covered too (Android):** `handleMlsFrame` hands the replayed row's
+  queue id to `showMessageNotification(queuedId = ...)`, which puts it in the drawn identity, so
+  `coveredByNotice` marks it and the draw is a silent re-draw (`RepostAlert.Mode.SILENT`: no existing
+  post to update, so `setSilent`); the row is forgotten after the post. Same durable set, no clock.
+  `AlertedMessageTest` (a replay naming only its drawn row) fails without the drawn row in
+  `noticedIds`/the identity. **Not closed on iOS:** the same hole (the NSE's refused fetch alerts, the page's
   claim is keyed conv:sender:at, which the wake does not know) and it is not a symmetric edit: left
   unchanged, the page already sends the field and the Swift ledger ignores it.
 - **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame read without

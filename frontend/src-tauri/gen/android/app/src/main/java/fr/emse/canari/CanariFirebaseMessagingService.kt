@@ -4587,6 +4587,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
              * beside the drawn one ([ALERTED_PREFS]). Empty for a push and a live frame: one message.
              */
             alsoAnnounces: List<AlertedMessage.Identity> = emptyList(),
+            /**
+             * The queue row the drawn message came from, when the trigger is a push (a wake's own
+             * replay, or a held frame's): a "could not be loaded" notice that already alerted for this
+             * row makes the real banner post SILENTLY ([AlertedMessage.coveredByNotice]). Empty for
+             * a trigger that hands the row through [alsoAnnounces].
+             */
+            queuedId: String = "",
         ): Long {
             if (suppressInForeground && MainActivity.isInForeground) {
                 Log.d(TAG, "showMessageNotification: app in foreground -> suppressed (groupId=${ConversationRef.of(groupId)})")
@@ -4827,7 +4834,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // asks its ledger the same, `page_claim_in`). One of them nobody announced is enough
                 // to alert, and every one is recorded with the post.
                 val alertedKey = if (sentAt > 0L || serverAt > 0L) alertedKey(notifKey, senderId, sentAt, serverAt) else null
-                val drawn = AlertedMessage.Identity(senderId, sentAt, serverAt)
+                val drawn = AlertedMessage.Identity(senderId, sentAt, serverAt, queuedId)
                 // AND A WAKE'S "COULD NOT BE LOADED" NOTICE ANNOUNCED THESE TOO (2026-12-07, Mi 9T): it
                 // alerted, knowing only the queue row id ([ALERTED_PREFS]'s wake set), and the page's
                 // post of the same row carries that id. The messages a notice announced are no news:
@@ -6248,6 +6255,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     declaredGroup = kindIsGroup,
                     // A generic line is not the message: no smart replies to it ([PlaceholderReplies]).
                     showsMessage = decrypted?.text != null,
+                    // A held wake's replay names its row: a notice that alerted for it is not alerted again.
+                    queuedId = queuedMessageId.orEmpty(),
                 )
                 posted = stamp
                 if (refusedForGood && stamp != 0L) {
