@@ -3533,7 +3533,7 @@ pushed with the app in the background, then the app brought back - one line each
 `0 added, 2 upgraded`. That was a WARM resume, whose path already injected first; the owner's case is
 a page started anew (whether its native process survived is not in the log), and the reading owed
 is one:
-[the entry](../backlog.d/reading-owed-a-pushed-message-is-not-announced-again-at-a-cold-start-on-the-mi-9t.md).
+[the entry](../device-readings-1-10-1-mi9t-final.md).
 Tests: `AlertedMessageTest`, `SupersededLinesTest`, `ReadElsewhereMarksTest` (JVM),
 `announced_wire_tests` (Rust), `dismissedNotificationReplay.test.ts`, `startupOrder.test.ts`,
 `nativeNotification.test.ts`.
@@ -4444,7 +4444,7 @@ Tests (JVM, `frontend/src-tauri/android-tests`): `ServerFetchTest`, `HeldFramesT
 `SupersededLinesTest` (including the insertion place), `PlaceholderRepliesTest` (including own lines
 skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-up, a yielding one and
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
-[the reading](../backlog.d/reading-owed-a-push-the-network-refused-is-replayed-on-the-mi-9t.md).
+[the reading](../device-readings-1-10-1-mi9t-final.md).
 
 ##### A wake-up push the network refused is held too (2026-12-03)
 
@@ -5419,7 +5419,7 @@ Tests: `SweepFailureLedgerTest` (runs that did not fail raise nothing, three rea
 notice on the third, a success resets the streak, a late request raises no second notice) and the
 two `cleanup_pending_db` tests in `background.rs` (no table is a success; exhausted and expired rows
 are pruned, the rest kept). The phone reading is
-[owed](../backlog.d/reading-owed-the-sync-notice-is-not-raised-by-a-deferral.md).
+[owed](../device-readings-1-10-1-mi9t-final.md).
 
 ### Outbox mirror
 

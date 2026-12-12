@@ -100,7 +100,7 @@ equally by the bodies in transfer, 50 ms head, three clips of 30, 20 and 12 MB a
 the first six rows on screen): the old gate shows the photos on screen after 1.60 s and everything
 after 16.95 s; the scheduler after 0.90 s and 17.05 s; with the big clips waiting for a tap, 0.70 s and
 1.65 s. The model has no real link, no server buffering and no HTTP/2: it shows the direction and the
-bounds, and the reading on a phone is owed ([backlog](../backlog.d/reading-owed-media-load-priority-on-a-phone.md)).
+bounds, and the reading on a phone is owed ([backlog](../device-readings-1-10-1-mi9t-final.md)).
 
 **What the others do (benchmark, 2026-12-06).**
 
