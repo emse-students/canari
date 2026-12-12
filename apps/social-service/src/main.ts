@@ -7,6 +7,8 @@ import { AppModule } from './app.module';
 import * as bodyParser from 'body-parser';
 import { buildAllowedOrigins, corsOptions } from './cors-origins';
 import { drainOnSigterm } from './drain-on-sigterm';
+import { createUnpackJsonBody } from './packed-body';
+import { PACKED_ROUTES } from './packed-routes';
 import { ChannelService } from './channels/channel.service';
 
 async function bootstrap() {
@@ -35,6 +37,9 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 
   app.use(bodyParser.json({ limit: '15mb' }));
+  // A body the client packed as one text leaf to pass the edge WAF's 1000-leaf wall is unpacked here,
+  // before any validation (packed-body.ts).
+  app.use(createUnpackJsonBody(PACKED_ROUTES));
   app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }));
 
   await app.listen(Number(process.env.PORT || 3014));

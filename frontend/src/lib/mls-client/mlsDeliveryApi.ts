@@ -48,6 +48,7 @@ import {
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { readServerInstant, type ServerInstant } from './serverInstant';
 import { canonicalIdentity } from './leafIdentity';
+import { packWhenOverBudget } from '$lib/utils/jsonLeafBudget';
 import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/renewOn401';
 import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
@@ -2267,18 +2268,23 @@ export class MlsDeliveryApi {
       {
         method: 'POST',
         headers: await this.auth({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          groupId,
-          deviceId: this.deviceId,
-          baseEpoch,
-          proto: protoBase64,
-          senderId: this.userId,
-          ...(excludeDeviceIds?.length ? { excludeDeviceIds } : {}),
-          ...(groupInfoBase64 ? { groupInfo: groupInfoBase64 } : {}),
-          ...(admits?.length ? { admits } : {}),
-          ...(removes?.length ? { removes } : {}),
-          ...(invitationSeatGeneration !== undefined ? { invitationSeatGeneration } : {}),
-        }),
+        body: JSON.stringify(
+          packWhenOverBudget(
+            {
+              groupId,
+              deviceId: this.deviceId,
+              baseEpoch,
+              proto: protoBase64,
+              senderId: this.userId,
+              ...(excludeDeviceIds?.length ? { excludeDeviceIds } : {}),
+              ...(groupInfoBase64 ? { groupInfo: groupInfoBase64 } : {}),
+              ...(admits?.length ? { admits } : {}),
+              ...(removes?.length ? { removes } : {}),
+              ...(invitationSeatGeneration !== undefined ? { invitationSeatGeneration } : {}),
+            },
+            'submitCommit'
+          )
+        ),
       },
       { requestClass: 'write' }
     );
