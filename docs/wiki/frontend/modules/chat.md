@@ -8949,7 +8949,7 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 `first_names_ride_beside_their_names_and_the_book_reads_them` and
 `a_changed_name_without_a_first_name_drops_the_stale_one` (`display_names.rs`). Nothing here runs
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
-[the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
+the reading.
 
 #### A stale member name stored by an older build (2026-12-08)
 
