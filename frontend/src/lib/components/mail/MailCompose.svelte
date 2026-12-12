@@ -46,6 +46,7 @@
     bodyWithoutQuote,
     composeDirty,
     composeSent,
+    joinQuote,
     emptyMessage,
     quoteForDisplay,
     splitQuote,
@@ -331,7 +332,7 @@
 
   $effect(() => {
     // Tracks every typed field: the snapshot reads them all.
-    const typed = dirty ? localDraftOf(outgoing()) : null;
+    const typed = dirty ? localDraftOf(typedMessage()) : null;
     if (!keepable || !localChecked || localSettled) return;
     if (typed) void keepOnDevice(typed);
     else forgetLocalCopy();
@@ -373,6 +374,15 @@
     const { font, ...snapshot } = $state.snapshot(draft);
     const kindOfQuote = initial.origin?.kind === 'forward' ? 'forward' : 'reply';
     return { ...snapshot, ...composeSent(snapshot.text, quote, kindOfQuote, font) };
+  }
+
+  /**
+   * The typed fields with the text joined to the quote and NO html half: what the device copy tracks on
+   * every keystroke, so the markdown is rendered at send or save only, never per key.
+   */
+  function typedMessage(): OutgoingMessage {
+    const { font: _font, ...snapshot } = $state.snapshot(draft);
+    return { ...snapshot, text: joinQuote(snapshot.text, quote), html: null };
   }
 
   async function send() {

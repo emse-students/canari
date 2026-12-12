@@ -519,3 +519,25 @@ describe('MailCompose De row (owner, 2026-12-10)', () => {
     expect(chips[0].getAttribute('aria-pressed')).toBe('false');
   });
 });
+
+describe('MailCompose html half is built at send or save, never per keystroke', () => {
+  it('typing formatted text builds no html half; the save builds it once', async () => {
+    const markdown = await import('$lib/mail/mailMarkdown');
+    const spy = vi.spyOn(markdown, 'renderMailMarkdown');
+    const { app, api, target } = render(emptyMessage(), { userId: 'user-a' });
+    await vi.waitFor(() => expect(target.querySelector('textarea')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 0));
+    const body = target.querySelector('textarea')!;
+    for (const typed of ['*', '*a', '*ab', '*ab*', '**ab**', '**ab** c', '**ab** cd']) {
+      body.value = typed;
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+    }
+    expect(spy).not.toHaveBeenCalled();
+    await app.close();
+    expect(api.saveDraft).toHaveBeenCalledOnce();
+    expect(api.saveDraft.mock.calls[0][0].html).toContain('<strong');
+    expect(spy).toHaveBeenCalledOnce();
+    spy.mockRestore();
+  });
+});

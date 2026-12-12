@@ -2571,7 +2571,7 @@ the text on send): that design is untouched, this adds the formatting on top of 
   half, a reply's quote goes below it in Gmail's block (`div.gmail_quote`, a `blockquote.gmail_quote` with
   the inline left bar of `mailSentHtml.ts`, so Gmail, Apple Mail and Outlook draw the same bar); a
   forward's goes under its header with no bar. The quote is rebuilt from its own text, escaped, never
-  parsed as markdown, and never the server's HTML.
+  parsed as markdown, and never the server's HTML. The HTML half is built at send or save only, never per keystroke (the device copy tracks a text-only snapshot). With formatting present the text half keeps the markdown source as typed (raw HTML, markdown images) while the HTML half drops or unwraps them - by design.
 - **No "De" row with one identity** ([decision](decisions/2026-12-10/mail-composer-has-no-de-row-with-one-identity.md)).
   The composer shows the sender only when `senders` holds more than one address, as chips like the
   recipients; the From header of the sent mail is unchanged.
