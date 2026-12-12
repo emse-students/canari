@@ -959,7 +959,7 @@
                       <Avatar userId={member.userId} size="sm" />
                       <UserName
                         userId={member.userId}
-                        class="text-text-main truncate font-medium"
+                        class="text-text-main text-fade font-medium"
                       />
                     </div>
                     {#if canManage}

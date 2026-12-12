@@ -306,6 +306,23 @@ describe('adminQueueCounts', () => {
       expect(adminQueueCounts.news).toBe(0);
     });
 
+    it('caps a seen mark at 500 ids, the newest first, and says so', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { counts: { moderation: 2 }, unseen: { moderation: 2 } })
+      );
+      await loadAdminQueueCounts();
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { marked: 500, counts: { moderation: 2 }, unseen: { moderation: 0 } })
+      );
+      const listed = Array.from({ length: 600 }, (_, i) => `r${i}`);
+      await markQueueSeen('moderation', listed);
+      const sent = JSON.parse(String(apiFetch.mock.calls[1][1].body)) as { ids: string[] };
+      expect(sent.ids).toEqual(listed.slice(0, 500));
+      expect(warn.mock.calls.some((c) => String(c.join(' ')).includes('capped'))).toBe(true);
+      warn.mockRestore();
+    });
+
     it('asks nothing for a queue the reader cannot act on (no unseen, so no 403 at every load)', async () => {
       apiFetch.mockResolvedValueOnce(
         answer(200, { counts: { moderation: 1 }, unseen: { moderation: 1 } })

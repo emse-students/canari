@@ -54,7 +54,13 @@
   import { playModeIcon, playModeLabel, playModeShortLabel } from '$lib/minesweeper/modeLabels';
   import MinesweeperModeModal from '../games/MinesweeperModeModal.svelte';
   import MinerLamp from '../games/MinerLamp.svelte';
-  import type { TimedMove } from '$lib/minesweeper/replay';
+  import { cloneBoard, type TimedMove } from '$lib/minesweeper/replay';
+  import {
+    createPointerTally,
+    deviceClass,
+    dominantPointer,
+    notePress,
+  } from '$lib/minesweeper/playContext';
   import MinesweeperCell from './MinesweeperCell.svelte';
   import {
     HAPTIC_FLAG,
@@ -81,7 +87,13 @@
   import { resolve } from '$app/paths';
   import { SAFE_LEFT, SAFE_RIGHT, sideSafePadding } from '$lib/utils/sideSafeArea';
   import { loadFlagPrimary, saveFlagPrimary } from '$lib/minesweeper/controls';
-  import { cheatVerdict, createCheatWatch, watchMove, watchReveal } from '$lib/minesweeper/cheat';
+  import {
+    GAME_PACE_MIN_MOVES,
+    cheatVerdict,
+    createCheatWatch,
+    watchMove,
+    watchReveal,
+  } from '$lib/minesweeper/cheat';
   import { springTrap } from '$lib/minesweeper/trap';
   import {
     createInputWitness,
@@ -213,6 +225,8 @@
   let cheatWatch = createCheatWatch();
   /** The last trusted input and the digs made with none behind them (`trust.ts`): a script's digs have no hand. */
   let inputWitness = createInputWitness();
+  /** The trusted presses of this game per pointer kind (`playContext.ts`), sent with a ranked win as context. */
+  let pointerTally = createPointerTally();
   /** The grid of cells, audited for anything the game did not draw (`domAudit.ts`). */
   let gridEl: HTMLElement | null = $state(null);
   /** Something other than the game drew on the board during this game: evidence for a moderator, never a verdict. */
@@ -352,6 +366,7 @@
     moves = [];
     cheatWatch = createCheatWatch();
     inputWitness = createInputWitness();
+    pointerTally = createPointerTally();
     domTampered = false;
     rankedDigs = 0;
     submitMessage = null;
@@ -549,6 +564,8 @@
       moves,
       claimedDurationMs,
       domTampered,
+      pointerType: dominantPointer(pointerTally) ?? undefined,
+      deviceClass: deviceClass(),
     });
     submitPending = true;
     winRank = null;
@@ -587,7 +604,10 @@
       const trusted = isTrustedEvent(e);
       noteInput(inputWitness, trusted, performance.now());
       const shape = pointerShape(e);
-      if (shape) noteShape(inputWitness, trusted, shape);
+      if (shape) {
+        noteShape(inputWitness, trusted, shape);
+        notePress(pointerTally, trusted, shape.type, shape.pointerType);
+      }
     };
     for (const type of INPUT_EVENTS)
       window.addEventListener(type, seeInput, { capture: true, passive: true });
@@ -661,7 +681,8 @@
   }
 
   /**
-   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, or reveals
+   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, a whole game
+   * won faster than a hand plays, or reveals
    * the numbers could not have told safe, past one chance in a million; or `trust.ts`: digs no trusted input came before) has a mine put under the cell it is
    * about to open (`trap.ts`), so the game is lost the way an unlucky one is. Nothing is said, and the line below
    * is deliberately plain: the console is where a cheater reads. The server judges the same evidence on the
@@ -677,7 +698,13 @@
       boardTampered(vp.layerEl ?? null, gridEl, board.cells.length)
     )
       domTampered = true;
-    if (cheatVerdict(cheatWatch) === null && !scriptedInput(inputWitness)) return;
+    // The whole-game pace is judged on the move that wins (`cheatVerdict`): a dry run on a copy says whether this one does.
+    const wins =
+      board.minesPlaced &&
+      cheatWatch.moveCount >= GAME_PACE_MIN_MOVES &&
+      revealCell(cloneBoard(board), index % board.width, Math.floor(index / board.width)).status ===
+        'won';
+    if (cheatVerdict(cheatWatch, wins) === null && !scriptedInput(inputWitness)) return;
     if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
   }
 

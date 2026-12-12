@@ -268,7 +268,7 @@
     <div class="mb-0.5 flex items-center justify-between gap-3">
       <!-- Conversation name -->
       <span
-        class="text-text-main truncate text-sm {unreadCount > 0 ? 'font-bold' : 'font-semibold'}"
+        class="text-text-main text-fade text-sm {unreadCount > 0 ? 'font-bold' : 'font-semibold'}"
       >
         <EmojiText text={effectiveDisplayName} />
       </span>
@@ -322,7 +322,7 @@
 
     <!-- Last message preview -->
     <div
-      class="mt-0.5 truncate text-sm {unreadCount > 0
+      class="text-fade mt-0.5 text-sm {unreadCount > 0
         ? 'text-text-main font-bold'
         : 'text-text-muted'}"
     >

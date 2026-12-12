@@ -75,7 +75,7 @@
   }: Props = $props();
 
   const INLINE_TRIGGER =
-    'text-text-main flex max-w-full items-center gap-1 truncate rounded-lg px-1 py-1 text-sm font-semibold outline-none hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60 dark:hover:bg-white/10';
+    'text-text-main flex max-w-full items-center gap-1 text-fade rounded-lg px-1 py-1 text-sm font-semibold outline-none hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60 dark:hover:bg-white/10';
 
   const resolvedTriggerClass = $derived(
     triggerClass ||
@@ -160,7 +160,7 @@
   {#if trigger}
     {@render trigger(selected)}
   {:else}
-    <span class="min-w-0 truncate">{selected?.label ?? placeholder}</span>
+    <span class="text-fade min-w-0">{selected?.label ?? placeholder}</span>
     <ChevronDown size={16} strokeWidth={2.5} class="text-text-muted shrink-0" />
   {/if}
 </button>
@@ -199,9 +199,9 @@
             <span class="shrink-0">{@render leading(option)}</span>
           {/if}
           <span class="min-w-0 flex-1">
-            <span class="block truncate text-sm font-semibold">{option.label}</span>
+            <span class="text-fade block text-sm font-semibold">{option.label}</span>
             {#if option.description}
-              <span class="text-text-muted block truncate text-xs">{option.description}</span>
+              <span class="text-text-muted text-fade block text-xs">{option.description}</span>
             {/if}
           </span>
           {#if isSelected}

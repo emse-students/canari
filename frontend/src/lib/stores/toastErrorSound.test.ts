@@ -16,9 +16,8 @@ describe('showToast and the error sound', () => {
     expect(h.error).toHaveBeenCalledTimes(2);
   });
 
-  it('stays silent for an info or a warning toast', () => {
+  it('stays silent for an info toast', () => {
     showToast('saved', 'info');
-    showToast('careful', 'warning');
     expect(h.error).not.toHaveBeenCalled();
   });
 });

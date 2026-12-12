@@ -33,12 +33,27 @@ describe('submitMinesweeperChallenge', () => {
       y: i % 63,
       t: i,
     }));
-    await submitMinesweeperChallenge('c1', moves, 120_000, true);
+    await submitMinesweeperChallenge('c1', moves, 120_000, {
+      domTampered: true,
+      pointerType: 'touch',
+      deviceClass: 'android-app',
+    });
     const body = JSON.parse(apiFetch.mock.calls[0][1].body as string);
     expect(body.moves).toBeUndefined();
     expect(unpackMoves(body.packedMoves)).toHaveLength(5000);
     expect(leaves(body)).toBeLessThanOrEqual(10);
     expect(body.claimedDurationMs).toBe(120_000);
     expect(body.domTampered).toBe(true);
+    expect(body.pointerType).toBe('touch');
+    expect(body.deviceClass).toBe('android-app');
+  });
+
+  it('sends no context field a build did not measure', async () => {
+    apiFetch.mockResolvedValue(new Response('{}', { status: 200 }));
+    await submitMinesweeperChallenge('c1', [{ type: 'reveal', x: 0, y: 0, t: 0 }], 9_000);
+    const body = JSON.parse(apiFetch.mock.calls[0][1].body as string);
+    expect(body).not.toHaveProperty('domTampered');
+    expect(body).not.toHaveProperty('pointerType');
+    expect(body).not.toHaveProperty('deviceClass');
   });
 });

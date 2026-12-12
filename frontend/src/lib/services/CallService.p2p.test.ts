@@ -12,6 +12,10 @@ import {
   CALL_SIGNALLING_RESUME_MAX_DELAY_MS,
   CALL_SIGNALLING_RESUME_TIMEOUT_MS,
 } from './CallService';
+import {
+  holdOwnMembershipCommit,
+  resetOwnMembershipCommitForTest,
+} from '$lib/utils/chat/ownMembershipCommit';
 import { callRecordOwnedHere } from '$lib/utils/chat/callRecordOwner';
 import { canari } from '$lib/proto/canari.js';
 import { decodeAppMessage, mkCallBusy, mkCallHangup, mkCallInvite } from '$lib/proto/codec';
@@ -807,6 +811,7 @@ function stubMedia(opts: { refuseFacing?: string; cameraCount?: number } = {}) {
 }
 
 afterEach(() => {
+  resetOwnMembershipCommitForTest();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -834,6 +839,48 @@ describe('a peer-to-peer call, client side', () => {
     );
     expect(apiFetch).not.toHaveBeenCalled();
     expect(get(service.callState)).toBe('idle');
+  });
+
+  it('seals no invite, and asks the server for no room, while its own membership commit is in flight', async () => {
+    // The 2026-12-10 reproduction: a call dialled right after the add dialog closed sealed its
+    // invite at the epoch BEFORE the add, where the new member was not a member. The invite is
+    // sealed after the commit's end, in an order no clock decides.
+    const service = new CallService(fakeMls);
+    const { apiFetch } = await import('$lib/utils/apiFetch');
+    vi.mocked(apiFetch).mockClear();
+    vi.mocked(fakeMls.sendMessage).mockClear();
+    const lower = holdOwnMembershipCommit('group-1');
+    const started = service.startCall('group-1', false);
+    await settle();
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(fakeMls.sendMessage).not.toHaveBeenCalled();
+    lower();
+    await settle();
+    const ws = FakeSocket.instances[0];
+    ws.open();
+    ws.deliver({ type: 'Joined', room_id: 'room-1' });
+    await started;
+    expect(apiFetch).toHaveBeenCalled();
+    expect(fakeMls.sendMessage).toHaveBeenCalled();
+  });
+
+  it('a hangup during the wait abandons the setup: no room, no ring, no frame', async () => {
+    // The hold must never trap the person: ending the call is immediate, and the setup that wakes
+    // afterwards finds its call over (`assertSetupLive`).
+    const service = new CallService(fakeMls);
+    const { apiFetch } = await import('$lib/utils/apiFetch');
+    vi.mocked(apiFetch).mockClear();
+    vi.mocked(fakeMls.sendMessage).mockClear();
+    const lower = holdOwnMembershipCommit('group-1');
+    const started = service.startCall('group-1', false);
+    await settle();
+    service.endCall(true, 'cancelled');
+    lower();
+    await started;
+    await settle();
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(fakeMls.sendMessage).not.toHaveBeenCalled();
+    expect(['ended', 'idle']).toContain(get(service.callState));
   });
 
   it('joins a p2p room with its room token, and builds its peer connection during the ring, offering nothing before PeerReady', async () => {
@@ -1753,7 +1800,7 @@ describe('the E2E worker report (2026-10-19)', () => {
       expect(t.sender.track).toBeNull();
       expect(t.direction).toBe('recvonly');
       expect(get(service.isVideoOff)).toBe(true);
-      expect(showToast).toHaveBeenCalledWith(m.call_camera_switch_failed(), 'warning');
+      expect(showToast).toHaveBeenCalledWith(m.call_camera_switch_failed(), 'error');
       expect(
         lines().some((l) => l.startsWith('[Call] ERROR camera switch to environment failed'))
       ).toBe(true);
@@ -1779,7 +1826,7 @@ describe('the E2E worker report (2026-10-19)', () => {
       expect(cameras).toHaveLength(0);
       expect(pc.senders.length).toBe(before);
       expect(get(service.isVideoOff)).toBe(true);
-      expect(showToast).toHaveBeenCalledWith(m.call_camera_unavailable(), 'warning');
+      expect(showToast).toHaveBeenCalledWith(m.call_camera_unavailable(), 'error');
       expect(lines()).toContain(
         '[Call] ERROR this engine cannot hold video to VP8 - the camera stays off'
       );
@@ -3191,7 +3238,7 @@ describe('a late answer', () => {
 
     await service.acceptCall('group-1', 'room-1');
 
-    expect(showToast).toHaveBeenCalledWith(m.call_over(), 'warning');
+    expect(showToast).toHaveBeenCalledWith(m.call_over(), 'error');
     expect(FakeSocket.instances).toHaveLength(0);
   });
 });
@@ -4722,7 +4769,7 @@ describe('a microphone the system took', () => {
         vi.useRealTimers();
       }
       expect(ws.framesOfType('MicSuspended')).toHaveLength(framesBefore);
-      expect(vi.mocked(showToast).mock.calls.filter((c) => c[1] === 'warning')).toEqual([]);
+      expect(vi.mocked(showToast).mock.calls.filter((c) => c[1] === 'error')).toEqual([]);
     });
   });
 
@@ -5857,7 +5904,7 @@ describe('an answer on the native ring, no invite ever delivered', () => {
     await answeredOnTheRing(service);
     await settle();
 
-    expect(showToast).toHaveBeenCalledWith(m.call_over(), 'warning');
+    expect(showToast).toHaveBeenCalledWith(m.call_over(), 'error');
     expect(FakeSocket.instances).toHaveLength(0);
     expect(sentCallFrames().some((c) => c.answered)).toBe(false);
   });
@@ -6673,5 +6720,76 @@ describe('a group call, client side (WP-GC2)', () => {
 
     expect(FakeSocket.instances).toHaveLength(0);
     expect(get(service.callState)).not.toBe('incall');
+  });
+});
+
+describe('ringFromServer rings through the same gates as an in-app invite', () => {
+  const ring = {
+    groupId: 'group-1',
+    callId: 'room-9',
+    callerId: 'peer@example.org',
+    hasVideo: false,
+    ringTimeoutMs: 40_000,
+  };
+
+  it('rings the incoming call when every gate lets it through', async () => {
+    const service = new CallService(fakeMls);
+
+    await service.ringFromServer(ring, 'me@example.org', 'device-1');
+
+    expect(get(service.callState)).toBe('incoming');
+    expect(service.currentCallId).toBe('room-9');
+    expect(service.incomingCallerId).toBe('peer@example.org');
+    expect(get(service.isGroupCall)).toBe(true);
+  });
+
+  it('does not ring in a conversation whose call permission refuses it', async () => {
+    const { notificationPreferences } = await import('$lib/stores/notificationPreferences.svelte');
+    vi.mocked(notificationPreferences.callsAllowed).mockReturnValueOnce(false);
+    const service = new CallService(fakeMls);
+
+    await service.ringFromServer(ring, 'me@example.org', 'device-1');
+
+    expect(notificationPreferences.callsAllowed).toHaveBeenCalledWith('group-1');
+    expect(get(service.callState)).toBe('idle');
+    expect(service.currentCallId).toBeNull();
+  });
+
+  it('does not ring while the server kill switch reads off', async () => {
+    serverSwitch.mode = 'off';
+    try {
+      const service = new CallService(fakeMls);
+
+      await service.ringFromServer(ring, 'me@example.org', 'device-1');
+
+      expect(get(service.callState)).toBe('idle');
+    } finally {
+      serverSwitch.mode = 'audio';
+    }
+  });
+
+  it('does not ring a caller this device has blocked', async () => {
+    const { isBlockedWith } = await import('$lib/users/blocks');
+    vi.mocked(isBlockedWith).mockResolvedValueOnce(true);
+    const service = new CallService(fakeMls);
+
+    await service.ringFromServer(ring, 'me@example.org', 'device-1');
+
+    expect(get(service.callState)).toBe('idle');
+  });
+
+  it('a device already in another call does not ring and keeps its call (no busy in a group)', async () => {
+    const service = new CallService(fakeMls);
+    await callerJoined(service);
+    const held = service.currentCallId;
+    const state = get(service.callState);
+    vi.mocked(fakeMls.sendMessage).mockClear();
+
+    await service.ringFromServer({ ...ring, groupId: 'group-2' }, 'me@example.org', 'device-1');
+
+    expect(service.currentCallId).toBe(held);
+    expect(get(service.callState)).toBe(state);
+    // A group call never answers busy (WP-C11): the device simply does not ring.
+    expect(sentCallFrames()).toHaveLength(0);
   });
 });

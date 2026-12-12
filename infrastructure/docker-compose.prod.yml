@@ -664,6 +664,8 @@ services:
       # THE LIVE SWITCH (docs/wiki/services/lives.md): every live route answers 404 unless this is
       # exactly `true`. render-env.sh writes `true` on both estates; lives_mode closes them at runtime.
       LIVE_ENABLED: ${LIVE_ENABLED:-false}
+      # CanaQuiz authoring routes: 404 unless exactly `true` (docs/wiki/frontend/modules/canaquiz.md).
+      CANAQUIZ_ENABLED: ${CANAQUIZ_ENABLED:-false}
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on dev, `false` on
       # production until the amount format Lydia signs is measured.

@@ -22,13 +22,13 @@ import { APP_TAB } from './chat.mjs';
 import { ACCOUNT_OF, PORTS } from './names.mjs';
 import * as androidPhone from './phone.mjs';
 import * as iosPhone from './phone-ios.mjs';
-import { isIosName } from './phone-platform.mjs';
+import { isEmulatorName, isIosName, seatName } from './phone-platform.mjs';
 
 /**
  * `A1`, `A2`, ... (Android) and `I1`, ... (the iPhone) - the rig's spelling for "this client is a
  * phone app". Which phone module arms it follows the same letter, in {@link armIfPhone}.
  */
-export const isPhoneName = (name) => /^A\d+$/.test(name ?? '') || isIosName(name);
+export const isPhoneName = (name) => /^A\d+$/.test(name ?? '') || isEmulatorName(name) || isIosName(name);
 
 /**
  * WHICH DEVTOOLS TARGET TO ATTACH TO, for a client that may be a phone.
@@ -70,7 +70,7 @@ export function resolveDevice(argv, { defaultPort = PORTS.W2 } = {}) {
   };
 
   const android = argv.includes('--android');
-  const spelt = opt('device', null);
+  const spelt = seatName(opt('device', null));
   if (android && spelt && spelt !== 'A1') {
     throw new Error(`--android IS --device A1, so --device ${spelt} contradicts it`);
   }
@@ -138,7 +138,7 @@ export function resolveDevices(argv, { fallback = [] } = {}) {
 
   let names;
   if (spelt) {
-    names = split(spelt);
+    names = split(spelt).map(seatName);
   } else if (ports) {
     // A port with no name is still addressable - the rig has run against an ad-hoc profile before -
     // so an unknown one is carried as a bare port rather than refused.

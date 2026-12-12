@@ -306,7 +306,7 @@ the wiring (the close arming the ride, a rise or a press ending it, the refusals
 
 The owner, 2026-11-14: Messenger stays the reference for the layout, Google Messages for the motion -
 the thread and the composer rise and fall WITH the keys, frame by frame
-(the study and its build specification: the backlog entry `keyboard-motion-like-android-messages`, merged with its own docs PR). On Android that needed a new
+(the study and its build specification, since delivered and removed from the backlog). On Android that needed a new
 contract, because no ride can hide a WebView resize (above).
 
 **The native half (`MainActivity`, `keyboard/ImeAnnouncement.kt`).**

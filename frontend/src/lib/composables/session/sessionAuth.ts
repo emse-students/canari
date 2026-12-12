@@ -11,6 +11,7 @@ import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetSeenPosts } from '$lib/posts/seenPosts.svelte';
+import { forgetMailSwipeSetting } from '$lib/mail/mailSwipeSetting.svelte';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { noteMlsStateLoaded, promotedSinceLoad } from '$lib/mls-client/stateAuthority';
@@ -176,7 +177,8 @@ import {
 } from '$lib/utils/graine/retention';
 import { endSessionStatePersister, whenEndedSessionStateWritten } from './sessionStatePersisterEnd';
 import { forgetRefusedRotationReloads } from '$lib/mls-client/refusedRotationReloads';
-import { disarmForegroundRerun } from '$lib/mls-client/initializeConnection';
+import { disarmForegroundRerun, disarmStrayOwed } from '$lib/mls-client/initializeConnection';
+import { releaseParkedApiRequests } from '$lib/utils/apiFetch';
 import { topUpKeyPackagesOnLowSignal } from '$lib/mls-client/keyPackageTopUp';
 import { mlsHostCapability } from '$lib/mls-client/mlsHost/mlsHostCapability';
 import {
@@ -859,6 +861,7 @@ async function eraseAccountRecordsLocally(
   forgetConversationPins(userIdToReset);
   void forgetGroupNameMirror(userIdToReset);
   void forgetSeenPosts(userIdToReset);
+  forgetMailSwipeSetting(userIdToReset);
   clearConversationAnchors();
 
   const deviceNamePrefix = ACCOUNT_KEY.deviceName(userIdToReset, '');
@@ -3053,6 +3056,17 @@ export async function loginImpl(
       cb.onPinResetElsewhere?.();
     });
 
+    // A group call rings in a group this device was just admitted to: its MLS invite predates this
+    // device's leaf, so the server says so (ids only) and the ring is raised from that.
+    mlsService.onCallRing((ring) => {
+      cb.log(
+        `[Call] server ring call=${ring.callId} group=${ring.groupId.slice(0, 8)}... - admitted while it rings`
+      );
+      void ctx
+        .getCallService()
+        ?.ringFromServer(ring, ctx.getUserId(), ctx.ensureMls().getDeviceId());
+    });
+
     // A claim left this device's one-time pool low: the round a connection runs, now (2026-12-03).
     mlsService.onKeyPackagesLow((usable) => {
       void topUpKeyPackagesOnLowSignal(mlsService, ctx.getDeviceKey(), usable, cb.log);
@@ -3447,7 +3461,7 @@ function backupNoticeDeps(userId: string): {
     hadLocalData: async () => (await (await getStorage(userId)).getConversations()).length > 0,
     onBackupsSuperseded: () => {
       noteBackupOwedAfterKeyMove(userId);
-      showToast(m.profile_backup_owed_after_key_move(), 'info', 10_000);
+      showToast(m.profile_backup_owed_after_key_move(), 'info', { durationMs: 10_000 });
     },
   };
 }
@@ -4601,6 +4615,9 @@ export function tearDownLiveSession(
   // A pass that stopped in the background armed a rerun for THIS session; it must not fire into the
   // next sign-in's (or into none).
   disarmForegroundRerun();
+  disarmStrayOwed();
+  // A GET parked for the foreground belongs to this session too.
+  releaseParkedApiRequests();
   // Same reason, and the presence poll outlives a logout: an edge arriving afterwards would
   // reconcile history for the user who just signed out.
   unregisterPeerReturn?.();

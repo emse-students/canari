@@ -750,16 +750,16 @@
            shows none: nothing is encrypted before the media exists (`callE2eLine`). -->
       {#if e2eLine !== 'none'}
         <span
-          class="inline-flex min-w-0 items-center gap-1.5 truncate text-xs text-white/70"
+          class="text-fade inline-flex min-w-0 items-center gap-1.5 text-xs text-white/70"
           title={e2eLine === 'proven' ? m.call_e2e_encrypted_title() : m.call_e2e_verifying()}
           data-testid="call-e2e-line"
         >
           {#if e2eLine === 'proven'}
             <ShieldCheck size={14} class="shrink-0" />
-            <span class="truncate">{m.call_e2e_encrypted_title()}</span>
+            <span class="text-fade">{m.call_e2e_encrypted_title()}</span>
           {:else}
             <Shield size={14} class="shrink-0" />
-            <span class="truncate">{m.call_e2e_verifying()}</span>
+            <span class="text-fade">{m.call_e2e_verifying()}</span>
           {/if}
         </span>
       {/if}
@@ -879,7 +879,7 @@
             fallback={primary.displayName}
             scope={nicknameScope}
             link={false}
-            class="block max-w-full truncate font-bold {videoShowing ? 'text-lg' : 'text-3xl'}"
+            class="text-fade block max-w-full font-bold {videoShowing ? 'text-lg' : 'text-3xl'}"
           />
         {:else}
           <p class="font-bold {videoShowing ? 'text-lg' : 'text-3xl'}">{m.call_label()}</p>

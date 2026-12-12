@@ -71,6 +71,8 @@ export const ACCOUNT_KEY = {
   addLockMarkers: (userId: string) => `mls_add_lock_markers:v1:${userId}`,
   /** `calendar/agendaSpaceFilter.ts`: the space the account last narrowed its agenda view to. */
   agendaSpaceFilter: (userId: string) => `canari_agenda_space_filter:v1:${userId}`,
+  /** `directory/viewPreference.ts`: the directory view (list or grid) the account last chose. */
+  directoryView: (userId: string) => `canari_directory_view:v1:${userId}`,
   /**
    * `search/recentSearches.ts`: the words the account last searched on this device - a JSON array,
    * newest first. Never sent anywhere (charter principle 1).
@@ -302,6 +304,12 @@ export const ACCOUNT_KEY = {
    */
   mailGravatar: (userId: string) => `canari_mail_gravatar:v1:${userId}`,
   /**
+   * `mail/mailSwipeSetting.svelte.ts`: JSON `{left, right}`, the action each swipe of a mail row does
+   * on THIS device (absent = the defaults). Mail preferences do not sync, so neither does this. A
+   * display preference, erased with the account's local data.
+   */
+  mailSwipe: (userId: string) => `canari_mail_swipe:v1:${userId}`,
+  /**
    * `services/promptDeclinePolicy.ts`: how many times this account answered "later" to one of the
    * app's asking prompts on THIS device (`prompt` is its id, e.g. `push`) - a bare count, or the
    * limit once the person acted on it. Erased with the account's local data.
@@ -420,6 +428,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.unopenableHidden(userId),
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
+    ACCOUNT_KEY.directoryView(userId),
     ACCOUNT_KEY.recentSearches(userId),
     ACCOUNT_KEY.postComposerDraft(userId),
     ACCOUNT_KEY.workspaceSnapshot(userId),
@@ -460,6 +469,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailNotifications(userId),
     ACCOUNT_KEY.mailNotifPrompt(userId),
     ACCOUNT_KEY.mailGravatar(userId),
+    ACCOUNT_KEY.mailSwipe(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),
   ];

@@ -370,7 +370,7 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
       // member's own gesture - and no close button, or a closed notice leaves a page that looks alive.
       const [toast] = toastStore.toasts;
       expect(toast.message).toBe(m.mls_page_ended_other_tab_writing());
-      expect(toast.dismissible).toBe(false);
+      expect(toast.pinned).toBe(true);
       expect(toast.action?.label).toBe(m.common_reload_button());
       toast.action?.run();
       expect(last.reloadDocument).toHaveBeenCalledTimes(1);

@@ -1,0 +1,208 @@
+import { BadRequestException, Logger } from '@nestjs/common';
+import {
+  CANAQUIZ_INVALID,
+  CANAQUIZ_KINDS,
+  CANAQUIZ_MAX_ACCEPTED_ANSWERS,
+  CANAQUIZ_MAX_ANSWER_TEXT_LENGTH,
+  CANAQUIZ_MAX_CHOICES,
+  CANAQUIZ_MAX_PROMPT_LENGTH,
+  CANAQUIZ_MAX_QUESTIONS,
+  CANAQUIZ_MAX_SLIDE_BODY_LENGTH,
+  CANAQUIZ_MAX_TIME_LIMIT_SEC,
+  CANAQUIZ_MAX_TYPED_ANSWER_LENGTH,
+  CANAQUIZ_MIN_CHOICES,
+  CANAQUIZ_MIN_TIME_LIMIT_SEC,
+  CANAQUIZ_POINTS_STEPS,
+  CANAQUIZ_SCORED_KINDS,
+  type CanaquizKind,
+  type CanaquizReason,
+} from './canaquiz.constants';
+
+const logger = new Logger('CanaquizQuestion');
+
+/** A question as a client sends it: the kind decides what `config` must hold. */
+export interface QuestionInput {
+  kind?: unknown;
+  prompt?: unknown;
+  points?: unknown;
+  timeLimitSec?: unknown;
+  config?: unknown;
+}
+
+/** A question the rules accepted, normalised (trimmed text) and ready to store. */
+export interface ValidQuestion {
+  kind: CanaquizKind;
+  prompt: string;
+  points: number;
+  /** Seconds the players get; `null`: the quiz's own default. Always `null` for a slide. */
+  timeLimitSec: number | null;
+  config: Record<string, unknown>;
+}
+
+/** The refusal of one question, carrying the rule it broke (`reason`) and where (`index`). */
+export function questionRefusal(reason: CanaquizReason, index?: number): BadRequestException {
+  return new BadRequestException({
+    code: CANAQUIZ_INVALID,
+    reason,
+    ...(index === undefined ? {} : { index }),
+    message: `CanaQuiz refused: ${reason}${index === undefined ? '' : ` (question ${index + 1})`}`,
+  });
+}
+
+/**
+ * How a typed answer is compared: case, repeated spaces and punctuation are ignored (the design,
+ * `canaquiz-a-live-quiz-anyone-can-run`). Accents stay significant. The ONE normalisation: the
+ * validator uses it to refuse an accepted answer that matches nothing or repeats another, and the
+ * scorer of the live slice reads the same function, so what was refused at authoring is what is
+ * compared at play.
+ */
+export function normalizeTypedAnswer(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The trimmed text, or `null` when it is not a string. */
+const textOf = (v: unknown): string | null => (typeof v === 'string' ? v.trim() : null);
+
+/** Judges a choice list (a multiple choice or a poll): 2 to 6 answers with text. */
+function choicesOf(
+  config: Record<string, unknown>,
+  withCorrect: boolean
+): { text: string; correct?: boolean }[] {
+  if (typeof config.multi !== 'boolean' || !Array.isArray(config.answers)) {
+    throw questionRefusal('config_invalid');
+  }
+  const answers = config.answers as unknown[];
+  if (answers.length < CANAQUIZ_MIN_CHOICES || answers.length > CANAQUIZ_MAX_CHOICES) {
+    throw questionRefusal('choices_count');
+  }
+  return answers.map((a) => {
+    const text = isRecord(a) ? textOf(a.text) : null;
+    if (!text || text.length > CANAQUIZ_MAX_ANSWER_TEXT_LENGTH)
+      throw questionRefusal('choice_text');
+    return withCorrect ? { text, correct: isRecord(a) && a.correct === true } : { text };
+  });
+}
+
+/**
+ * Judges ONE question against the rules of its kind and returns it normalised. Pure, and the first
+ * broken rule wins, in the order of `canaquiz-question.cases.json`, which the editor's validator
+ * also runs. Throws {@link questionRefusal}; `index` is added by {@link validateQuestions}.
+ */
+export function validateQuestion(input: QuestionInput): ValidQuestion {
+  const kind = input.kind;
+  if (typeof kind !== 'string' || !(CANAQUIZ_KINDS as readonly string[]).includes(kind)) {
+    throw questionRefusal('kind_unknown');
+  }
+  const prompt = textOf(input.prompt);
+  if (!prompt) throw questionRefusal('prompt_required');
+  if (prompt.length > CANAQUIZ_MAX_PROMPT_LENGTH) throw questionRefusal('prompt_too_long');
+
+  const scored = (CANAQUIZ_SCORED_KINDS as readonly string[]).includes(kind);
+  const points = input.points;
+  if (
+    typeof points !== 'number' ||
+    !CANAQUIZ_POINTS_STEPS.includes(points) ||
+    (!scored && points !== 0)
+  ) {
+    throw questionRefusal('points_invalid');
+  }
+
+  const limit = input.timeLimitSec;
+  if (limit !== null && limit !== undefined) {
+    if (
+      kind === 'slide' ||
+      typeof limit !== 'number' ||
+      !Number.isInteger(limit) ||
+      limit < CANAQUIZ_MIN_TIME_LIMIT_SEC ||
+      limit > CANAQUIZ_MAX_TIME_LIMIT_SEC
+    ) {
+      throw questionRefusal('time_limit_invalid');
+    }
+  }
+  const timeLimitSec = typeof limit === 'number' ? limit : null;
+
+  if (!isRecord(input.config)) throw questionRefusal('config_invalid');
+  const config = input.config;
+  let normalised: Record<string, unknown>;
+  switch (kind as CanaquizKind) {
+    case 'multiple_choice': {
+      const answers = choicesOf(config, true);
+      const correct = answers.filter((a) => a.correct).length;
+      if (correct === 0) throw questionRefusal('no_correct');
+      if (config.multi === false && correct > 1) throw questionRefusal('one_correct_only');
+      normalised = { multi: config.multi, answers };
+      break;
+    }
+    case 'poll':
+      normalised = { multi: config.multi, answers: choicesOf(config, false) };
+      break;
+    case 'true_false':
+      if (typeof config.correct !== 'boolean') throw questionRefusal('config_invalid');
+      normalised = { correct: config.correct };
+      break;
+    case 'typed_answer': {
+      const accepted = Array.isArray(config.accepted) ? (config.accepted as unknown[]) : null;
+      if (!accepted) throw questionRefusal('config_invalid');
+      if (accepted.length < 1 || accepted.length > CANAQUIZ_MAX_ACCEPTED_ANSWERS) {
+        throw questionRefusal('accepted_count');
+      }
+      const texts = accepted.map((a) => {
+        const text = textOf(a);
+        if (
+          !text ||
+          text.length > CANAQUIZ_MAX_TYPED_ANSWER_LENGTH ||
+          !normalizeTypedAnswer(text)
+        ) {
+          throw questionRefusal('accepted_text');
+        }
+        return text;
+      });
+      if (new Set(texts.map(normalizeTypedAnswer)).size !== texts.length) {
+        throw questionRefusal('accepted_duplicate');
+      }
+      normalised = { accepted: texts };
+      break;
+    }
+    case 'slide': {
+      const body = config.body === undefined ? '' : textOf(config.body);
+      if (body === null || body.length > CANAQUIZ_MAX_SLIDE_BODY_LENGTH) {
+        throw questionRefusal('slide_body');
+      }
+      normalised = { body };
+      break;
+    }
+  }
+  return { kind: kind as CanaquizKind, prompt, points, timeLimitSec, config: normalised };
+}
+
+/**
+ * Judges a quiz's whole question list: at most {@link CANAQUIZ_MAX_QUESTIONS}, each valid. The
+ * refusal names the question's position (`index`, 0-based) so the editor can scroll to it. Every
+ * refusal is logged with what broke, never with the question's text.
+ */
+export function validateQuestions(inputs: unknown): ValidQuestion[] {
+  if (!Array.isArray(inputs)) throw questionRefusal('questions_not_list');
+  if (inputs.length > CANAQUIZ_MAX_QUESTIONS) {
+    logger.log(`[CANAQUIZ] save refused: ${inputs.length} questions`);
+    throw questionRefusal('too_many_questions');
+  }
+  return inputs.map((q, index) => {
+    try {
+      return validateQuestion(isRecord(q) ? q : {});
+    } catch (err) {
+      if (err instanceof BadRequestException) {
+        const body = err.getResponse() as { reason: CanaquizReason };
+        logger.log(`[CANAQUIZ] save refused: question ${index + 1} breaks ${body.reason}`);
+        throw questionRefusal(body.reason, index);
+      }
+      throw err;
+    }
+  });
+}

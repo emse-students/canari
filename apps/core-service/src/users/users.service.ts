@@ -41,7 +41,7 @@ import {
   DirectoryQueryDto,
   DirectoryUserRow,
 } from './dto/user.dto';
-import { applyFuzzyNameSearch } from './userSearch';
+import { applyFuzzyNameSearch, NAME_SORT_GROUP, NAME_SORT_KEY } from './userSearch';
 import {
   DEFAULT_PEOPLE_SOURCE,
   PEOPLE_NAME_KEY,
@@ -277,6 +277,18 @@ export class UsersService implements OnModuleInit {
       );
       return true;
     });
+  }
+
+  /**
+   * Whether the caller still holds a notepad to move - the FACT the 1.8.2+ client asks first, so a
+   * device of an account whose notepad moved (every brand-new one) is answered 200 `{ held: false }`
+   * instead of the 410 `NOTEPAD_MOVED` of {@link getNotes}, which a browser files as a console error
+   * on every new device. Reads nothing of the notepad itself.
+   */
+  async notepadHeld(id: string): Promise<{ held: boolean }> {
+    const held = !!heldNotepad(await this.findOne(id));
+    this.logger.debug(`[NOTES] held-check by ${id.slice(0, 8)} - held=${held}`);
+    return { held };
   }
 
   /**
@@ -1066,7 +1078,15 @@ export class UsersService implements OnModuleInit {
     this.applyMergingDuplicateVisibility(qb);
 
     // With a name query, applyFuzzyNameSearch already ordered by relevance; otherwise sort by name.
-    if (!hasNameQuery) {
+    // `sort=name` replaces that relevance order by the accent- and case-insensitive name, the order
+    // the directory's letter sections read (orderBy resets whatever the fuzzy search ordered by).
+    if (query.sort === 'name') {
+      this.logger.debug(`[directory] A-Z order requested (name query: ${hasNameQuery})`);
+      qb.addSelect(NAME_SORT_GROUP, 'name_group')
+        .addSelect(`${NAME_SORT_KEY} COLLATE "C"`, 'name_sort')
+        .orderBy('name_group', 'ASC')
+        .addOrderBy('name_sort', 'ASC', 'NULLS LAST');
+    } else if (!hasNameQuery) {
       qb.orderBy('user.displayName', 'ASC', 'NULLS LAST');
     }
     // The id is the tie-break of BOTH orderings: with two people of the same name an offset page

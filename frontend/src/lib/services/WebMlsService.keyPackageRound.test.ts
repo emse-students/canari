@@ -548,3 +548,52 @@ describe('a key package round whose checkpoint fails', () => {
     }
   });
 });
+
+/**
+ * THE POOL IS TOPPED UP WHILE CONNECTED (provoking test, 2026-12-11).
+ *
+ * Stands in for the device reading "create groups until `key_packages_low`, read the log and the
+ * prekey count": a stateful server pool is drawn down by claims, the delivery service's rule sends
+ * the frame once fewer than 25 remain, the frame goes through the real dispatcher and the real top-up
+ * into the real round, and the server count must read 50 again with no second connection.
+ */
+describe('a key_packages_low frame refills the pool to fifty without a reconnection', () => {
+  it('logs the top-up, mints only what is missing and leaves the server at fifty', async () => {
+    const { topUpKeyPackagesOnLowSignal } = await import('$lib/mls-client/keyPackageTopUp');
+    const { ctx, client } = makeCtx({ poolOnServer: 50, held: HELD });
+    let usable = 50;
+    (ctx.delivery as { fetchPrekeyCount: unknown }).fetchPrekeyCount = vi.fn(async () => usable);
+    (ctx as { publishKeyPackages: unknown }).publishKeyPackages = vi.fn(async (pool: unknown[]) => {
+      usable += pool.length;
+    });
+
+    const logged: string[] = [];
+    const svc = new WebMlsService() as unknown as {
+      routeFrame(frame: Record<string, unknown>, type: string): Promise<void>;
+      onKeyPackagesLow(cb: (usable: number | null) => void): void;
+    };
+    let topUps: Promise<unknown> = Promise.resolve();
+    svc.onKeyPackagesLow((n) => {
+      topUps = topUpKeyPackagesOnLowSignal(
+        { generateKeyPackage: () => round(ctx) },
+        'device-key',
+        n,
+        (line) => logged.push(line)
+      );
+    });
+
+    // Twenty-six claims draw the pool to 24; the delivery service's rule says "low" below 25.
+    for (let claim = 0; claim < 26; claim++) {
+      usable -= 1;
+      if (usable < 25)
+        await svc.routeFrame({ type: 'key_packages_low', usable }, 'key_packages_low');
+    }
+    await expect(topUps).resolves.toBe('topped-up');
+
+    expect(logged).toEqual([
+      '[KP] key_packages_low - 24 one-time package(s) left, topping the pool up now',
+    ]);
+    expect(client.generate_key_packages).toHaveBeenCalledWith(26);
+    expect(usable).toBe(50);
+  });
+});

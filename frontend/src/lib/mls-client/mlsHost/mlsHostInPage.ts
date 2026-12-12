@@ -218,6 +218,7 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   onDeviceRevoked: 'sync',
   onPinResetElsewhere: 'sync',
   onKeyPackagesLow: 'sync',
+  onCallRing: 'sync',
   isDeviceRevoked: 'async',
   sendHistoryRequest: 'async',
   onHistoryRequest: 'sync',

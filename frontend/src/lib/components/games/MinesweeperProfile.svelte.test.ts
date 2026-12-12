@@ -64,6 +64,9 @@ const PROFILE = {
   ks: { vsOwn: 0.12, vsOthers: 0.31 },
   witnessed: true,
   honestOdds: 0.5,
+  pointerType: 'touch',
+  deviceClass: 'android-app',
+  account: { started: 40, won: 30, winRate: 0.75 },
 };
 
 const settle = async () => {
@@ -112,6 +115,27 @@ describe('MinesweeperProfile', () => {
     expect(text('profile-ks')).toContain('aux autres joueurs : 0.20');
   });
 
+  it('says what the game was played with and how often the account wins, as context (owner, 2026-12-10)', async () => {
+    api.fetchProfile.mockResolvedValue(PROFILE);
+    await open();
+    expect(text('profile-context')).toContain('Pointeur : doigt');
+    expect(text('profile-context')).toContain('Appareil : application Android');
+    expect(text('profile-win-rate')).toContain('30 sur 40');
+    expect(text('profile-win-rate')).toContain('75 %');
+  });
+
+  it('says "not stated" for a build that did not send the context', async () => {
+    api.fetchProfile.mockResolvedValue({
+      ...PROFILE,
+      pointerType: null,
+      deviceClass: null,
+      account: { started: 0, won: 0, winRate: null },
+    });
+    await open();
+    expect(text('profile-context')).toContain('Pointeur : non indiqué');
+    expect(text('profile-context')).toContain('Appareil : non indiqué');
+  });
+
   it('prints the distances and the feature table, with the rank at an extreme marked', async () => {
     api.fetchProfile.mockResolvedValue(PROFILE);
     await open();
@@ -157,7 +181,8 @@ describe('MinesweeperProfile page style', () => {
     api.fetchProfile.mockResolvedValue(PROFILE);
     await open();
     const cards = document.querySelectorAll('div.rounded-2xl.border.border-cn-border');
-    expect(cards).toHaveLength(3);
+    expect(cards[0].querySelector('[data-testid="profile-context"]')).not.toBeNull();
+    expect(cards).toHaveLength(4); // play context, chart, metrics, evidence
     expect(document.querySelectorAll('h1')).toHaveLength(1);
     expect(document.querySelector('[data-back-link]')?.getAttribute('href')).toContain('/games');
   });

@@ -66,7 +66,7 @@ describe('deviceStorage', () => {
   });
 
   describe('getDeviceStorageUsage', () => {
-    it('sums Content-Length across the media and logo buckets, ignoring the retired avatar one', async () => {
+    it('counts the ciphertext bucket as the media cache, the logos as local data, ignoring the retired avatar bucket', async () => {
       installFakeCaches({
         [CIPHER_CACHE_NAME]: [1000, 2000],
         [ASSOCIATION_LOGO_CACHE_NAME]: [500],
@@ -77,7 +77,8 @@ describe('deviceStorage', () => {
 
       const usage = await getDeviceStorageUsage();
 
-      expect(usage.mediaCacheBytes).toBe(3500);
+      // The cap governs the ciphertext bucket only: that is the figure shown beside it.
+      expect(usage.mediaCacheBytes).toBe(3000);
     });
 
     it('reads the native breakdown via the Tauri command, keeping mls.bin separate', async () => {

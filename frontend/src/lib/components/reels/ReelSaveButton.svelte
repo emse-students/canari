@@ -49,7 +49,7 @@
         showToast(m.common_download_saved(), 'info');
       if (outcome === 'denied') {
         denied = true;
-        showToast(m.reels_save_denied(), 'warning');
+        showToast(m.reels_save_denied(), 'error');
       }
     } catch (err) {
       console.error(`[reel-save] ${reel.id} could not be saved`, err);

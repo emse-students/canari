@@ -1,0 +1,19 @@
+{
+  "description": "Specs both validators of a CanaQuiz character must judge the same way (core-service canaquiz-character.spec.ts, frontend canaquiz character.test.ts). `ok` is a spec they accept; otherwise `reason` and `field` name the FIRST refusal, fields being checked in the order of canaquiz-character.json `fields`.",
+  "cases": [
+    { "name": "every slot at zero", "spec": { "skin": 0, "hair": 0, "hairColor": 0, "hat": 0, "outfit": 0, "outfitColor": 0, "accessory": 0 }, "ok": true },
+    { "name": "every slot at its last option", "spec": { "skin": 7, "hair": 6, "hairColor": 7, "hat": 12, "outfit": 9, "outfitColor": 5, "accessory": 8 }, "ok": true },
+    { "name": "skin one past the end", "spec": { "skin": 8, "hair": 0, "hairColor": 0, "hat": 0, "outfit": 0, "outfitColor": 0, "accessory": 0 }, "reason": "out_of_range", "field": "skin" },
+    { "name": "hat one past the end", "spec": { "skin": 0, "hair": 0, "hairColor": 0, "hat": 13, "outfit": 0, "outfitColor": 0, "accessory": 0 }, "reason": "out_of_range", "field": "hat" },
+    { "name": "outfit colour one past the end", "spec": { "skin": 0, "hair": 0, "hairColor": 0, "hat": 0, "outfit": 0, "outfitColor": 6, "accessory": 0 }, "reason": "out_of_range", "field": "outfitColor" },
+    { "name": "a negative index", "spec": { "skin": 0, "hair": -1, "hairColor": 0, "hat": 0, "outfit": 0, "outfitColor": 0, "accessory": 0 }, "reason": "out_of_range", "field": "hair" },
+    { "name": "a fraction", "spec": { "skin": 0, "hair": 0, "hairColor": 1.5, "hat": 0, "outfit": 0, "outfitColor": 0, "accessory": 0 }, "reason": "not_integer", "field": "hairColor" },
+    { "name": "a string", "spec": { "skin": "0", "hair": 0, "hairColor": 0, "hat": 0, "outfit": 0, "outfitColor": 0, "accessory": 0 }, "reason": "not_integer", "field": "skin" },
+    { "name": "null", "spec": { "skin": null, "hair": 0, "hairColor": 0, "hat": 0, "outfit": 0, "outfitColor": 0, "accessory": 0 }, "reason": "not_integer", "field": "skin" },
+    { "name": "a slot missing", "spec": { "skin": 0, "hair": 0, "hairColor": 0, "hat": 0, "outfit": 0, "outfitColor": 0 }, "reason": "missing_field", "field": "accessory" },
+    { "name": "a slot the catalogue does not have", "spec": { "skin": 0, "hair": 0, "hairColor": 0, "hat": 0, "outfit": 0, "outfitColor": 0, "accessory": 0, "cape": 1 }, "reason": "unknown_field", "field": "cape" },
+    { "name": "an array", "spec": [0, 0, 0, 0, 0, 0, 0], "reason": "not_an_object", "field": null },
+    { "name": "null as the whole spec", "spec": null, "reason": "not_an_object", "field": null },
+    { "name": "a string as the whole spec", "spec": "skin", "reason": "not_an_object", "field": null }
+  ]
+}

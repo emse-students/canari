@@ -102,6 +102,12 @@ export const PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.8.5';
  */
 export const MODERATION_NOTICE_MIN_CLIENT_VERSION = '1.9.0';
 
+/**
+ * The first build that draws the notice an alumnus gets when an admin's merge of their old account
+ * completes (`alumni_merge_done`, 2026-12-11). A bell row only: no push, so no push key.
+ */
+export const ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION = '1.10.1';
+
 /** The first build that draws a campus trend as a suggestion rather than as a person (2026-11-10). */
 export const CAMPUS_TREND_MIN_CLIENT_VERSION = '1.6.10';
 
@@ -129,6 +135,7 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   event_pending: null,
   profile_correction_applied: null,
   profile_correction_refused: null,
+  alumni_merge_done: ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION,
   repost_personal_requested: '1.3.1',
   repost_personal_accepted: '1.3.1',
   repost_personal_refused: '1.3.1',

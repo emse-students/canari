@@ -1,0 +1,3 @@
+# One-line text fades at its end, never an ellipsis; the search placeholder is one word (owner, 2026-12-10)
+
+The owner saw "Rechercher une discu" cut in the Discussions search field and asked that text which does not fit on one line fade out instead of ending in an ellipsis. Decided: a shared `.text-fade` utility (app.css), applied to the one-line truncations of the main lists (Discussions name and preview, Mail sender and subject line, community title and salon names); the placeholder is shortened to "Rechercher" / "Search" rather than shrinking the type. Mechanism and limits: [design-reference](../../frontend/design-reference.md#30-one-line-text-fades-it-is-never-cut-with-an-ellipsis). Charter: principle 7 (simplicity) - one class, no script.

@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="05/12/2026"
+  updated="10/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -731,6 +731,19 @@
         </dd>
       </div>
       <div>
+        <dt>Journal de diagnostic envoyé</dt>
+        <dd>
+          Seulement si vous appuyez sur « Envoyer mon journal à l'équipe » (Paramètres, À propos)
+          puis confirmez : le journal technique de l'appareil (version de l'application, plateforme,
+          dates et événements), déjà débarrassé de ce qu'il reconnaît comme un message, un nom, une
+          adresse e-mail, un mot de passe, un code PIN ou une clé : le contenu de vos messages n'en
+          fait jamais partie. Il est enregistré avec votre identifiant, la date d'envoi, la version
+          de l'application et la plateforme. Seuls les administrateurs de la plateforme peuvent le
+          lire ; il est supprimé automatiquement 30 jours après son envoi, et à la suppression de
+          votre compte. Vous pouvez en envoyer cinq par jour au plus.
+        </dd>
+      </div>
+      <div>
         <dt>Démineur</dt>
         <dd>
           Une partie « Libre » n'envoie rien. Pour une partie classée : la partie (sa grille, sa
@@ -741,9 +754,17 @@
           autres victoires. Les classements, général et par promo, montrent à chaque membre connecté
           le nom, le meilleur temps et le rang de chaque joueur classé ; le classement par promo
           montre aussi la promo (l'année d'entrée de votre cursus ; un compte sans cursus n'y figure
-          pas). Votre profil affiche votre rang (badge « Démineur »). La modération peut retirer un
-          score ou exclure un joueur du classement ; l'exclusion garde son motif, l'administrateur
-          qui l'a prononcée et sa date. Tout est supprimé avec votre compte.
+          pas). Votre profil affiche votre rang (badge « Démineur »). Pour la lutte contre la
+          triche, une victoire classée garde aussi des mesures calculées à partir de ses coups
+          (rythme, vitesse, part de drapeaux), si le plateau a été modifié par autre chose que le
+          jeu, et avec quoi la partie a été jouée : le type de pointeur (souris, doigt, stylet ou
+          plusieurs) et une classe d'appareil (application Android, iOS ou de bureau, navigateur sur
+          téléphone ou sur ordinateur), jamais un identifiant ni un modèle d'appareil. Seuls les
+          administrateurs de la plateforme les lisent, avec la part de vos parties classées
+          commencées que vous avez gagnées, calculée à la lecture ; le pointeur et l'appareil ne
+          servent jamais à refuser ni à signaler une victoire. La modération peut retirer un score
+          ou exclure un joueur du classement ; l'exclusion garde son motif, l'administrateur qui l'a
+          prononcée et sa date. Tout est supprimé avec votre compte.
         </dd>
       </div>
       <div>
@@ -1039,6 +1060,13 @@
               l'appareil y reste jusqu'à la suppression du compte ou la réinitialisation de
               l'appareil
             </td>
+          </tr>
+          <tr>
+            <td>Journal de diagnostic envoyé à l'équipe</td>
+            <td
+              >30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
+              suppression du compte</td
+            >
           </tr>
           <tr>
             <td>Sessions de connexion, et leur clé de restauration sur Android</td>

@@ -157,6 +157,7 @@ guards: a malformed path is refused whoever asks.
 | GET | `/api/users/batch?ids=a,b,c` | JWT | Public profiles for up to 100 ids in ONE query ([why](#one-request-for-a-list-the-client-already-holds)) |
 | GET | `/api/users/:id/avatar` | avatar token (`?t=`) or internal secret ([sessions](../sessions.md#the-avatar-token)) | Proxy the user's MiGallery photo ([three outcomes](#the-avatar-proxy)) |
 | POST | `/api/users` | global admin | Create user manually; an id that has a row, or whose erasure is running, is a `409` |
+| GET | `/api/users/me/notepad-held` | JWT | `{ held: boolean }`, always `200`; the move reads it before `me/notes` so a device with no notepad never meets the `410` |
 | GET | `/api/users/me/notes` | JWT | Get caller's notepad ciphertext (+ `legacyNotes` once, pre-encryption); `410 NOTEPAD_MOVED` when none is held |
 | PUT | `/api/users/me/notes` | JWT | Store caller's notepad ciphertext over a notepad still held; clears the legacy plaintext; `410 NOTEPAD_MOVED` otherwise |
 | GET | `/api/users/me/notes-key` | JWT | Caller's notepad key (32 bytes hex), generated on first use; `410 NOTEPAD_MOVED` when no notepad is held |

@@ -2,6 +2,7 @@
   import { Plus, X, Shield } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import SearchRow from '$lib/components/search/SearchRow.svelte';
+  import SidebarMarkAllReadButton from './SidebarMarkAllReadButton.svelte';
   import { Log } from '$lib/utils/Log';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
 
@@ -20,6 +21,10 @@
     onOpenNewChat: () => void;
     /** Callback to open the community admin modal (channels tab only). */
     onOpenCommunityAdmin?: () => void;
+    /** Marks every discussion read; its absence (no session yet) hides the header button. */
+    onMarkAllRead?: () => void;
+    /** Whether a discussion is unread: the button is disabled, never removed, while none is. */
+    hasUnread?: boolean;
   }
 
   let {
@@ -30,11 +35,16 @@
     onCloseDrawer,
     onOpenNewChat,
     onOpenCommunityAdmin,
+    onMarkAllRead,
+    hasUnread = false,
   }: Props = $props();
 </script>
 
 <!-- THE "+" AND, IN A DRAWER, THE CLOSE BUTTON: the buttons beside the field (or beside the title). -->
 {#snippet buttons()}
+  {#if activeSidebarTab === 'discussions' && onMarkAllRead}
+    <SidebarMarkAllReadButton {hasUnread} {onMarkAllRead} />
+  {/if}
   <button
     use:guideAnchor={'chat.new'}
     onclick={onOpenNewChat}
@@ -109,7 +119,7 @@
     </SearchRow>
   {:else}
     <div class="flex items-center gap-2 px-4 py-3">
-      <h2 class="text-text-main min-w-0 flex-1 truncate text-base font-bold">
+      <h2 class="text-text-main text-fade min-w-0 flex-1 text-base font-bold">
         {activeSidebarTab === 'channels' ? m.search_section_communities() : m.nav_chat_label()}
       </h2>
       {@render buttons()}

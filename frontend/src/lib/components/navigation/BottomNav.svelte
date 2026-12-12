@@ -55,6 +55,10 @@
   and pan and drops only the double tap; with it the click followed `touchend` by 27 ms (2026-10-15,
   community-open-budget).
 -->
+<!-- THE PILL FADES ITS COLOUR WITH ITS BACKGROUND (2026-12-09, a swipe between pages made the bar blink): the
+     background took 300 ms to follow the active place while the glyph's colour flipped at once, so for a few frames the
+     new tab drew an ink glyph on a still-bare bar (it vanished) and the old one a pale glyph on a still-yellow pill.
+     Both now run the same 200 ms, so the glyph is never the colour of what is behind it. -->
 <!-- THE ACTIVE PLACE IS AN INK GLYPH ON A YELLOW PILL (owner, 2026-11-09, option B): the accent
      alone is 1.66:1 on the bar and as a glyph only 3.37:1, so the cue is the pill AND the ink glyph
      (10.35:1 on it). The hit area stays the whole 44px+ column; the pill is only paint. -->
@@ -80,7 +84,7 @@
       >
         <span
           data-active-pill={isActive ? '' : undefined}
-          class="relative inline-flex h-8 w-14 items-center justify-center rounded-full motion-safe:transition-[transform,background-color] motion-safe:duration-300 {isActive
+          class="relative inline-flex h-8 w-14 items-center justify-center rounded-full motion-safe:transition-[transform,background-color,color] motion-safe:duration-200 {isActive
             ? 'bg-accent text-on-accent'
             : 'group-hover:scale-110'}"
         >

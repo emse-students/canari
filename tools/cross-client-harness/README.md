@@ -70,6 +70,68 @@ forward left over from an earlier session stays listed and points at nothing, or
 socket - the phone then reads as "not debuggable" while it is in the foreground. `phone.mjs`
 derives it from the running pid every time and refuses to report success until CDP has answered.
 
+## Emulator seats (E1, E2)
+
+Two Android emulators on the bench PC take the readings that are about what the SCREEN shows, so a
+second and a third reader can work while the Mi 9T is busy (owner, 2026-12-11). They are `E1`
+(`emulator-5554`, devtools port `9340`, account `owner`) and `E2` (`emulator-5556`, port `9342`,
+account `peer`): the same pair as W1/W2, on dev only. Their serials are fixed by `-port` at boot, so
+`EMULATOR_SEATS` in `phone-platform.mjs` carries them in the open (no `SERIAL_OF` entry); the ports,
+origin and account keys sit in `names.mjs` beside A1's (`names.example.mjs` has the lines).
+Everything that takes `--device` takes `E1`, `E2` or the serial itself: `bun pin.mjs --device
+emulator-5554`, `bun login.mjs --device E1`, `bun shot.mjs --webview --device E2`.
+
+**The setup.** The Android Studio SDK (`emulator`, `platform-tools`, `cmdline-tools`), Windows
+Hypervisor Platform (`emulator -accel-check` prints `WHPX ... is installed and usable`), and one
+system image, `system-images;android-35;google_apis_playstore;x86_64` (API 35 with Play services; the
+app is targetSdk 36, minSdk 28). Two AVDs, `canari-ui-1` and `canari-ui-2`, Pixel class at 1080x2400,
+420 dpi, 3 GB. Machine paths stay out of this file: they are in the private notes.
+
+**Start** (with `ANDROID_SDK_ROOT` set; `-port` is what makes the serial, give both):
+
+```sh
+emulator -avd canari-ui-1 -port 5554 -no-snapshot-save -no-boot-anim -no-audio -gpu swiftshader_indirect -no-window &
+emulator -avd canari-ui-2 -port 5556 -no-snapshot-save -no-boot-anim -no-audio -gpu swiftshader_indirect -no-window &
+adb -s emulator-5554 wait-for-device   # then poll `getprop sys.boot_completed` until it prints 1
+adb -s emulator-5554 shell settings put system screen_off_timeout 2147483647
+adb -s emulator-5554 shell svc power stayon true
+adb -s emulator-5554 shell pm grant fr.emse.canari android.permission.POST_NOTIFICATIONS   # else a dialog covers the first screen
+```
+
+Drop `-no-window` to watch one. `-no-snapshot-save` means every start is a cold boot, while the app's
+data (login, device identity, PIN) lives on the AVD's disk and survives it: after a restart the app
+is back on its PIN gate, so run `pin.mjs --device E1` again. **Stop** with `adb -s emulator-5554 emu
+kill`. **Reset** by starting with `-wipe-data` once: it costs the device identity, like losing a
+Chrome profile, and `login.mjs` then mints a new one.
+
+**The APK must be the dev DEBUG build, like A1's** (`bun a1apk.mjs --build-only --ref <tag>`, then
+`adb -s emulator-5554 install -r <apk>`): a release APK has no WebView devtools socket, so
+`forwardDevtools` finds nothing and `ensure` reports `CDP never answered`. The debug build is a universal APK
+with an x86_64 library, so the image runs it natively.
+A release APK installed first must be uninstalled before (signature). `a1apk.mjs`'s own install step
+is A1's: for a seat use the `adb install` line.
+
+**Four seat-only traps, met on 2026-12-11.**
+
+- *Language.* The app picks its language from `localStorage`, then the WebView's `navigator.language`
+  (en-US on the image), then French, and the harness selectors are French. Once per AVD, through the
+  devtools forward: `localStorage.setItem('PARAGLIDE_LOCALE','fr'); location.reload()`. Android's
+  `set-app-locales` does not reach it.
+- *Chrome first run.* The IdP opens in a Chrome Custom Tab, and a fresh Chrome shows "Welcome to
+  Chrome" over it: tap "Use without an account" once per AVD (`adb shell input tap 540 2093`).
+- *The IdP tab socket.* The emulator's Chrome publishes `chrome_devtools_remote`, not
+  `webview_devtools_remote_<pid>`; `forwardIdpBrowser` falls back to it (and logs that it did).
+- *The first call after a cold launch* can fail with `mCurrentFocus=null`: run it again.
+
+**Sign-in works on a seat since `v1.10.1-alpha.6` (2026-12-12).** The Chrome of the API 35 image hands the callback back as `fr.emse.canari:///callback?...` (empty host) and its System WebView does not parse a non-special-scheme host; the app now reads its own scheme's links from the string (#4771), so `login.mjs --device E1` and `E2` end with a session and the log lines `[hooks] Processing URL: fr.emse.canari://callback` then `[auth] redirectUri`. The seats therefore read the UI-only readings of bucket I ([campaign](../../docs/wiki/readings-campaign-1-10-1.md)).
+
+
+**What they may read (UI-only, owner decision):** layout, navigation, copy, theming, forms and the
+page-level behaviour of anything the WebView draws, against dev. **What they may NOT stand for:** push
+and FCM, calls, camera and microphone, battery and doze, OEM behaviour (HyperOS, One UI), biometrics
+and the keystore-backed unlock, the keyboard and IME geometry of a real phone, and any performance
+number. A reading that touches one of these stays on the Mi 9T. Never sign in a real account.
+
 ## The target: the local estate or dev, and production is refused
 
 **An estate is `local` or `dev`, and there is no third value** (R1 of the 1.4.1 campaign,
@@ -199,6 +261,42 @@ commit per group and not one per member.
    count is a target read from the table first, so a second run is reads alone; `--dry` says what is
    owed, `--only` picks parts. Posts and events go through `/api` from the client's own page, the
    salon through W1's composer, because its messages are end-to-end encrypted.
+
+## Claiming a seat, reading the dev database, writing a reversible dev fixture
+
+- **A seat is claimed by a `clients` entry, and only by one (2026-12-12).** `unlock.mjs`,
+  `identity.mjs` and the runners resolve a seat's account through `ownerByDevice()` in
+  `accounts.mjs`, which reads the `clients` array of every account in `test-accounts.json`: the
+  label is the FIRST token of an entry (a space or an opening parenthesis ends it), so an entry
+  must START with the seat name, e.g. `W6 (Chrome, CDP on 9228)`. A seat no entry names is "no
+  account claims this client": `unlock.mjs` skips it, its PIN screen stays up and a runner then
+  fails on a missing selector. The seat-to-account table lives in `names.mjs` (`ACCOUNT_OF`); the
+  two must agree. Edit the file by hand, keep a dated `.bak` copy beside it, and never print it.
+- **A dev database READ** is `psql(sql)` from `estate.mjs` (`docker exec` into the estate that
+  `SITE` names; there is no production branch). One-off: a three-line script that imports it and
+  prints the result. Read-only SQL needs no ledger line.
+- **A reversible dev WRITE** (a demo row on a TEST account, owner's standing yes, dev only): (a)
+  append the intended id and its undo to the private `WRITTEN-IDS.txt` in the state directory
+  BEFORE writing; (b) prefer the product's own API through a seat (`fetch` with the seat's own
+  token cookie, an ABSOLUTE URL, and under Git Bash `MSYS_NO_PATHCONV=1` plus bodies from a file)
+  to a raw `INSERT`, and use SQL only for what no API can make (rows by a reporter who does not
+  exist, a backdated timestamp); (c) read it back; (d) undo it in the same sitting, read the
+  undo back, and append `UNDONE` to the ledger. Groups a runner made go through
+  `cleanup.mjs --only <ids> --expect N` (the product deletes them), never through SQL.
+- **A reader the post never told, for a repost reading (2026-12-12).** The push of an association
+  repost goes only to readers the original never reached, so the fixture needs a reader outside the
+  original association's audience (campus-restricted) and a second account that CAN read the
+  original and holds POST_AS_ASSO in the republishing association (platform-admin widening does not
+  count). Recipe: add that second account as a temporary member of the campus-restricted
+  association (ledger first), post the original as that association from a seat, wait one announce
+  sweep (about a minute; it tells everyone who can see the post), republish from the second
+  account, and read the phone's shade with `adb shell dumpsys notification` (the bell is read from
+  the accessibility tree). Undo: delete the post, remove the temporary member, read both back.
+- **A never-loaded picture for a media-redraw reading (2026-12-12).** A picture the webview has
+  already shown is served from its cache and never fails offline, so use media the phone has not
+  opened (a post of another account on a page not yet scrolled). The release build writes no
+  console line to logcat, so only the picture's redraw after `cmd connectivity airplane-mode
+  disable` can be timed there.
 
 ## Running it
 
@@ -1373,6 +1471,24 @@ Two environment traps worth repeating here, because they read as application bug
   broadcast until a manual launch, so any push-dependent check must use a swipe from recents or
   `am kill` - and `am kill` will not reclaim a foreground process, so go HOME first and assert the
   death.
+- **A raw `Input.dispatchMouseEvent` at an element's box does nothing when the box is outside the
+  viewport, and the page says nothing.** The forms editor's "Publier" / "Publier les modifications"
+  sits in the save bar at the END of a long form (measured on dev, 2026-12-12: box at y=1544 in a 905 px
+  viewport) and the calendar month editor's "Publier" at y=1224; a pointer sent there lands on nothing,
+  no request fires, and the run reads as "the button is dead". Scroll the element into view and click
+  its NEW box (`realClick` does), or `element.click()`. Both buttons were then read working: the forms
+  one posts `draft/publish`, the month one posts the two media uploads and `editor/publish`.
+- **Two buttons can carry one label.** The month editor's "Dépublier" opens a confirmation whose
+  confirm button is ALSO labelled "Dépublier" (`showConfirm` with `confirmLabel`), and a first
+  "Publier" on a form DRAFT with no closing date opens the closing-date offer instead of publishing
+  (offered once per page; "Publier les modifications" on a published form never asks). Read the
+  dialog after the first click, click the confirm button by its own box (the second match), and only
+  then expect `editor/unpublish` or `draft/publish`.
+- **An empty month-editor feed is not a failed load.** `editor/events` returns what a STUDENT of the
+  selected space is shown (`CalendarMonthsService.spaceEvents`): a validated event whose organiser's
+  audience rules do not reach that space is absent, whoever edits. Read the same month on a space the
+  organiser reaches before calling it empty (dev, Nov 2026: the same two events on both spaces tried,
+  the signed-in account's own agenda holding more).
 
 The browser report attributes every console line to the ORIGIN that emitted it (`consoleorigin.mjs`: execution-context origin, then the top stack frame, then a non-network log entry's url; a network entry's url names the resource and is never an emitter). Lines from a foreign origin (the identity provider's console during `login.mjs`) are removed from `unexplained` and REPORTED as `foreignOrigins`, a count per origin, mirroring the phone report's `foreign` bucket; an unattributable line is never forgiven (#1277).
 

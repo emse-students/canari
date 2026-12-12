@@ -19,6 +19,7 @@ import { foldForSearch } from '$lib/utils/textFold';
 import type { IStorage, StoredMessage } from '$lib/db';
 import type { IMlsService } from '$lib/mlsService';
 import { Log } from '$lib/utils/Log';
+import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
 import type {
   AddMessageToChatOptions,
   MessageBatchOrigin,
@@ -139,9 +140,11 @@ import {
   type DelegatedOutcome,
   type DelegatedRemovalResult,
 } from '$lib/utils/chat/tabCommitDelegation';
+import { holdOwnMembershipCommit } from '$lib/utils/chat/ownMembershipCommit';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalError';
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
+import { channelSearchMatches } from '$lib/utils/chat/threadSearch';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
 import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
@@ -1564,18 +1567,10 @@ export function useConversations() {
       // Edits first, THEN the match: a search must find the words a message holds now, not the ones
       // it was first sent with.
       const decodedAll = applyChannelEdits(decodedPlain, searchEdits, ctx.log);
-      const matches: { id: string; ts: number }[] = [];
-      for (const message of decodedAll) {
-        let text = message.content;
-        try {
-          text = getPreviewText(parseEnvelope(message.content));
-        } catch {
-          /* fall back to the raw content */
-        }
-        if (foldForSearch(text).includes(q)) {
-          matches.push({ id: message.id, ts: message.timestamp.getTime() });
-        }
-      }
+      // A notice is never a match: the one rule lives in `channelSearchMatches`.
+      const matches = channelSearchMatches(decodedAll, q, (content) =>
+        getPreviewText(parseEnvelope(content))
+      );
 
       // Merge the full fetched history into the conversation (union by id, keeping optimistic/pending
       // local messages) so a hit older than the loaded page is present and scrollable.
@@ -1641,6 +1636,8 @@ export function useConversations() {
     owedArchives: Set<string>;
     /** Unsubscribes the one reconnect listener that replays {@link owedArchives}; null when none is armed. */
     owedReconnectOff: (() => void) | null;
+    /** Unsubscribes the one return-to-screen listener that replays {@link owedArchives}; null when none is armed. */
+    owedForegroundOff: (() => void) | null;
   }
 
   function newRestoreGeneration(id: number): RestoreGeneration {
@@ -1654,6 +1651,7 @@ export function useConversations() {
       // A `SvelteSet` only because the lint asks for one in a `.svelte.ts`; nothing renders it.
       owedArchives: new SvelteSet(),
       owedReconnectOff: null,
+      owedForegroundOff: null,
     };
   }
 
@@ -1686,6 +1684,25 @@ export function useConversations() {
     });
   }
 
+  /** The archives owed to the next return to screen: an EVENT, and the same set the reconnect drains. */
+  function oweArchiveReplaysAtForeground(
+    gen: RestoreGeneration,
+    ctx: ConversationContext,
+    ids: string[]
+  ): void {
+    for (const id of ids) gen.owedArchives.add(id);
+    if (gen.owedForegroundOff) return;
+    gen.owedForegroundOff = onAppScreenChange((onScreen) => {
+      if (!onScreen) return;
+      gen.owedForegroundOff?.();
+      gen.owedForegroundOff = null;
+      const owed = [...gen.owedArchives];
+      gen.owedArchives.clear();
+      if (gen.retired || owed.length === 0) return;
+      void replayOwedArchives(gen, ctx, owed);
+    });
+  }
+
   /**
    * Replays each owed archive in turn - serialised, as the restore's own phase 2 is.
    *
@@ -1700,9 +1717,26 @@ export function useConversations() {
     ctx: ConversationContext,
     ids: string[]
   ): Promise<void> {
+    // NO DRAWING WHILE HIDDEN: the replay decrypts and draws a page per archive, and an OS that
+    // froze the app mid-way cuts every probe it sends. What is owed waits for the return to screen.
+    if (!isAppOnScreen()) {
+      ctx.log(
+        `[CATCHUP] link back off screen - ${ids.length} archive replay(s) owed to the return`
+      );
+      oweArchiveReplaysAtForeground(gen, ctx, ids);
+      return;
+    }
     ctx.log(`[CATCHUP] link back - replaying ${ids.length} archive(s) skipped while it was down`);
     for (let i = 0; i < ids.length; i++) {
       if (gen.retired) return;
+      if (!isAppOnScreen()) {
+        const rest = ids.slice(i);
+        ctx.log(
+          `[CATCHUP] the app left the screen - ${rest.length} archive replay(s) owed to the return`
+        );
+        oweArchiveReplaysAtForeground(gen, ctx, rest);
+        return;
+      }
       if (connectivity.isOffline) {
         const rest = ids.slice(i);
         ctx.log(
@@ -1742,6 +1776,8 @@ export function useConversations() {
     retired.retired = true;
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
+    retired.owedForegroundOff?.();
+    retired.owedForegroundOff = null;
     retired.owedArchives.clear();
     // The ending account's loads in flight are never joined by the next login's opens.
     discussionLoadsInFlight.clear();
@@ -2115,6 +2151,22 @@ export function useConversations() {
       selectedContact = null;
     }
     log(`[LANDING_PREVIEW] ${key.slice(0, 8)} removed from screen: ${reason}`);
+  }
+
+  /**
+   * ONE O(1) STORE READ: is `messageId` still stored in the conversation? `null` when the store
+   * cannot say (a channel keeps nothing locally, or there is no storage), so the caller does not
+   * treat "unknown" as "deleted". Used by a jump from outside the thread to tell a deleted message
+   * at once instead of paging the whole history to learn it.
+   */
+  async function isMessageStored(
+    conversationId: string,
+    messageId: string,
+    ctx: ConversationContext
+  ): Promise<boolean | null> {
+    if (isChannelConversationId(conversationId) || !ctx.storage) return null;
+    const row = await ctx.storage.getMessage(conversationId, messageId, ctx.deviceKeyB64);
+    return row !== null;
   }
 
   /**
@@ -3173,11 +3225,19 @@ export function useConversations() {
       // A FOLLOWER TAB HANDS THE INVITATION TO THE LEADER (`tabCommitDelegation.ts`) and reports
       // the leader's answer exactly as its own.
       if (getTabLeadership() === 'follower') {
-        const answer = await delegateCommitToLeader({
-          kind: 'invite',
-          groupId: convo.id,
-          memberIds: normalized,
-        });
+        // The follower's own calls wait for the leader's commit too (`ownMembershipCommit.ts`).
+        const lower = holdOwnMembershipCommit(convo.id);
+        const answer = await (async () => {
+          try {
+            return await delegateCommitToLeader({
+              kind: 'invite',
+              groupId: convo.id,
+              memberIds: normalized,
+            });
+          } finally {
+            lower();
+          }
+        })();
         if (answer.status === 'refused') {
           reportDelegationRefusal(answer.reason);
           return;
@@ -3954,6 +4014,7 @@ export function useConversations() {
     forgetUnconfirmedSalonDraws,
     /** Prepends an older page of messages from IndexedDB to the conversation. */
     loadOlderMessages,
+    isMessageStored,
     /** Asks a peer for the page below what this device holds, once the local store is exhausted. */
     requestOlderFromPeers,
     /** Selects a conversation without a ctx (clears unread badge). */

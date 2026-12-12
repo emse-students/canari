@@ -22,7 +22,16 @@ export function handTime(n: number, gapMs: number): number {
   return t;
 }
 
-/** A log that clears the board of `seed`: the first click, then each cell the numbers tell safe, `gapMs` apart. */
+/**
+ * What a hand pays per cell of distance in the honest logs (owner, 2026-12-11: a time that does not follow distance is
+ * refused, `TRAVEL_SLOPE_FLOOR_MS`): over 448 ranked wins the slope was 112 ms a cell at the least, 318 at the median.
+ */
+export const HAND_MS_PER_CELL = 200;
+
+/**
+ * A log that clears the board of `seed`: the first click, then each cell the numbers tell safe, a hand's gap apart
+ * (`handTime`'s jitter around `gapMs`) plus {@link HAND_MS_PER_CELL} for every cell the hand travels.
+ */
 export function honestWin(
   seed: string,
   generator: GeneratorVersion,
@@ -38,9 +47,17 @@ export function honestWin(
     if (index < 0) throw new Error(`honestWin: nothing is told safe after ${moves.length} moves`);
     const [x, y] = [index % board.width, Math.floor(index / board.width)];
     revealCell(board, x, y);
-    moves.push({ type: 'reveal', x, y, t: handTime(moves.length, gapMs) });
+    moves.push({ type: 'reveal', x, y, t: nextHandTime(moves, x, y, gapMs) });
   }
   return moves;
+}
+
+/** When a hand makes its next move on (`x`, `y`): `handTime`'s jitter around `gapMs`, plus the distance travelled. */
+function nextHandTime(moves: readonly TimedMove[], x: number, y: number, gapMs: number): number {
+  const last = moves[moves.length - 1];
+  const n = moves.length;
+  const travel = Math.round(HAND_MS_PER_CELL * Math.hypot(x - last.x, y - last.y));
+  return last.t + handTime(n, gapMs) - handTime(n - 1, gapMs) + travel;
 }
 
 /** The cheat of the console loop, slowed past the pace test: every safe cell, in reading order. */
@@ -55,12 +72,8 @@ export function readingOrderCheat(
   const moves: TimedMove[] = [{ type: 'reveal', x: first[0], y: first[1], t: 0 }];
   board.cells.forEach((cell, i) => {
     if (!cell.mine) {
-      moves.push({
-        type: 'reveal',
-        x: i % board.width,
-        y: Math.floor(i / board.width),
-        t: handTime(moves.length, gapMs),
-      });
+      const [x, y] = [i % board.width, Math.floor(i / board.width)];
+      moves.push({ type: 'reveal', x, y, t: nextHandTime(moves, x, y, gapMs) });
     }
   });
   return moves;

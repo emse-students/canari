@@ -14,6 +14,9 @@ import { HelpSeenService } from './help-seen.service';
 import { HelpSeenController } from './help-seen.controller';
 import { LydiaContractService } from './lydia-contract.service';
 import { LydiaFeeScheduleController } from './lydia-fee-schedule.controller';
+import { AppLogSubmission } from './entities/app-log-submission.entity';
+import { AppLogAdminController, AppLogSendController } from './app-log.controller';
+import { AppLogRetentionService, AppLogService } from './app-log.service';
 
 /**
  * Platform-wide settings (maintenance mode, minimum client version), the admin announcement, and the
@@ -27,6 +30,7 @@ import { LydiaFeeScheduleController } from './lydia-fee-schedule.controller';
       PlatformAnnouncement,
       PlatformAnnouncementSeen,
       HelpSeen,
+      AppLogSubmission,
       User,
     ]),
   ],
@@ -35,8 +39,17 @@ import { LydiaFeeScheduleController } from './lydia-fee-schedule.controller';
     AnnouncementController,
     HelpSeenController,
     LydiaFeeScheduleController,
+    AppLogSendController,
+    AppLogAdminController,
   ],
-  providers: [PlatformService, AnnouncementService, HelpSeenService, LydiaContractService],
+  providers: [
+    PlatformService,
+    AnnouncementService,
+    HelpSeenService,
+    LydiaContractService,
+    AppLogService,
+    AppLogRetentionService,
+  ],
   exports: [PlatformService],
 })
 export class PlatformModule {}

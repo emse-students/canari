@@ -522,7 +522,23 @@ export class PosterService {
         'Publication body must be { carte, fingerprint } with a 64-character lowercase hex fingerprint'
       );
     }
-    return { carte: wrapped.carte, fingerprint: fp };
+    return { carte: this.readCarteDocument(wrapped.carte), fingerprint: fp };
+  }
+
+  /**
+   * The document of a publish: the object itself (builds before 1.10.1), or its JSON TEXT (builds
+   * since, which send a string because the edge WAF in front of the service refuses a JSON body of
+   * more than 1000 leaves and a populated map has thousands). A text that does not parse is a 400;
+   * what the text holds is validated afterwards like any document.
+   */
+  private readCarteDocument(carte: unknown): unknown {
+    if (typeof carte !== 'string') return carte;
+    try {
+      return JSON.parse(carte) as unknown;
+    } catch {
+      this.logger.warn('publish refused: the carte text is not JSON');
+      throw new BadRequestException('Publication carte text is not valid JSON');
+    }
   }
 
   /**

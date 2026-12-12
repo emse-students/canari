@@ -88,7 +88,14 @@
     <div class="space-y-3">
       <div class="flex items-center justify-between text-sm">
         <span class="text-text-muted">{m.settings_storage_media_cache_label()}</span>
-        <span class="text-text-main font-bold">{formatFileSize(usage.mediaCacheBytes)}</span>
+        <span class="text-text-main font-bold">
+          {cap === null
+            ? formatFileSize(usage.mediaCacheBytes)
+            : m.settings_storage_media_cache_of_cap({
+                used: formatFileSize(usage.mediaCacheBytes),
+                cap: formatFileSize(cap),
+              })}
+        </span>
       </div>
       <div class="flex items-center justify-between text-sm">
         <span class="text-text-muted">{m.settings_storage_messages_label()}</span>

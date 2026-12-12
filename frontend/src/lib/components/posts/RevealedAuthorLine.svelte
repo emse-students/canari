@@ -25,8 +25,8 @@
     class?: string;
     /**
      * The link is a 44 px row (the reel overlay, where it is a target of its own on a touch screen,
-     * like the author link above it). Not `tap-target`: the name truncates, and the overflow that
-     * truncates it would clip that utility's enlarged hit box.
+     * like the author link above it). Not `tap-target`: the name fades (`text-fade`), and the overflow that
+     * hides it would clip that utility's enlarged hit box.
      */
     tall?: boolean;
     /** The name the writer is drawn under: "Anonyme" (the mask) or an association's (a pen). */
@@ -57,5 +57,9 @@
       ? m.post_association_writer_label()
       : m.post_anonymous_revealed_label()}</span
   >
-  <UserName {userId} {fallback} class={tall ? 'block min-h-11 truncate leading-11' : 'truncate'} />
+  <UserName
+    {userId}
+    {fallback}
+    class={tall ? 'text-fade block min-h-11 leading-11' : 'text-fade'}
+  />
 </span>

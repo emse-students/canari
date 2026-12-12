@@ -111,6 +111,13 @@ export const MAX_OPEN_ASKS_PER_GROUP = 32;
  */
 export const MAX_ANSWERERS_PER_ASK = 2;
 
+/**
+ * How many closed ask ids one conversation remembers, so a late answer to an ask every answerer
+ * finished is told from an id never made ({@link AskRefusal}). A FIFO of ids only - no secret, no
+ * ask, state and never a clock; an id pushed out reads `no-open-ask` again, the accusation.
+ */
+export const MAX_CLOSED_ASKS_PER_GROUP = 64;
+
 /** The key a `join` ask is kept under - the push carries no request id, nobody asked it one. */
 const JOIN_ASK = '__join__';
 
@@ -178,6 +185,11 @@ type TakenAsk = { ask: HistoryAsk; keyed: boolean };
  * - `no-open-ask`: this page holds no such ask in this conversation, and no earlier page of this
  *   device left one unanswered - never made, already answered, or made by THIS page and pushed out
  *   ({@link MAX_OPEN_ASKS_PER_GROUP}), which nothing honest answers late;
+ * - `ask-already-closed`: this page HAD the ask and every answerer it allows has finished it - a
+ *   late extra answer (the same account's other seat answering after the elected responder and the
+ *   re-elected one, observed on a brand-new device 2026-12-10). Nothing is lost: the answers it
+ *   would repeat were taken. Told from `no-open-ask` by a bounded record of closed ask ids
+ *   ({@link MAX_CLOSED_ASKS_PER_GROUP}), so the receiver logs it for what it is;
  * - `ask-no-longer-held`: an EARLIER page of this device made the ask (its durable record says so)
  *   and no answerer finished it - a restart between the ask and its answer. Its key went with that
  *   page, so the answer cannot be opened: the designed outcome, and the next reconciliation asks
@@ -192,6 +204,7 @@ type TakenAsk = { ask: HistoryAsk; keyed: boolean };
  */
 type AskRefusal =
   | 'no-open-ask'
+  | 'ask-already-closed'
   | 'ask-no-longer-held'
   | 'answered-already'
   | 'not-the-inviter'
@@ -208,6 +221,25 @@ function wipe(open: OpenAsk | undefined): void {
 
 /** Open asks, per conversation, in the order they were made. Insertion order is the FIFO. */
 const openAsks = new Map<string, Map<string, OpenAsk>>();
+
+/** The ids of asks this page had and every answerer finished, per conversation, oldest first. */
+const closedAsks = new Map<string, Set<string>>();
+
+/** Remembers `id` as closed in `groupId`, forgetting the oldest beyond the bound. */
+function noteClosed(groupId: string, id: string): void {
+  let closed = closedAsks.get(groupId);
+  if (!closed) {
+    closed = new Set();
+    closedAsks.set(groupId, closed);
+  }
+  closed.delete(id);
+  closed.add(id);
+  while (closed.size > MAX_CLOSED_ASKS_PER_GROUP) {
+    const oldest = closed.values().next().value;
+    if (oldest === undefined) break;
+    closed.delete(oldest);
+  }
+}
 
 /** Reads one durable list, or an empty one - an unreadable list is said at error, never guessed. */
 function readDurable<T>(key: string, valid: (e: unknown) => e is T): T[] {
@@ -321,6 +353,7 @@ function remember(
   }
   wipe(asks.get(requestId));
   asks.delete(requestId);
+  closedAsks.get(groupId)?.delete(requestId);
   asks.set(requestId, { ask, answerers: new Set(), closedBy: new Set(), answerSecret });
   while (evict && asks.size > MAX_OPEN_ASKS_PER_GROUP) {
     const oldest = asks.keys().next().value;
@@ -432,6 +465,7 @@ export function takeAddressedAsk(
   const open =
     openAsks.get(groupId)?.get(id) ?? (id === JOIN_ASK ? reopenDurableJoin(groupId) : undefined);
   if (!open) {
+    if (closedAsks.get(groupId)?.has(id)) return { refused: 'ask-already-closed' };
     return {
       refused: askedByAnEarlierPage(groupId, requestId) ? 'ask-no-longer-held' : 'no-open-ask',
     };
@@ -462,6 +496,7 @@ export function takeAddressedAsk(
     open.closedBy.add(answerer);
     if (open.closedBy.size >= MAX_ANSWERERS_PER_ASK) {
       asks?.delete(id);
+      noteClosed(groupId, id);
       wipe(open);
       if (asks?.size === 0) openAsks.delete(groupId);
     }
@@ -492,6 +527,7 @@ export function openHistoryAskCount(groupId: string): number {
 export function forgetHistoryAsks(): void {
   for (const asks of openAsks.values()) for (const open of asks.values()) wipe(open);
   openAsks.clear();
+  closedAsks.clear();
   bound = null;
 }
 

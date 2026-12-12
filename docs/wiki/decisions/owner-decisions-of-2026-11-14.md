@@ -123,6 +123,12 @@ répéter"*). Each line names where its detail lives.
   after step 7. #3519 merges without it
   ([mls-protocol](../protocols/mls-protocol.md#who-admits-a-new-person-2026-10-23)).
   Steps 2 to 5 are independent of one another.
+
+  _Note, 2026-12-11: step 2 shipped differently from this line. A reaction to a chat message is an MLS
+  frame AND a content-free-of-text push to its author (an id, an emoji and the actor, never the
+  message text; `POST /mls/notify-reaction`), plus a frame trigger on the device; the decision record
+  above stays as written. The one current account is
+  [how a reaction notifies its author](../frontend/mobile.md#how-a-reaction-notifies-its-author---the-one-account)._
 - **There is no community directory**: a community is entered only by an invitation or a member's
   opaque invite link (`/c/join/<token>`). Nothing forces any community name or photo to stay public,
   and the internal `slug` (derived from the name, never shown in a link) goes with step 7.

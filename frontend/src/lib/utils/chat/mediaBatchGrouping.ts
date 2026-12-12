@@ -7,6 +7,8 @@ import { isMessageGroupRow, type MessageGroup } from '$lib/utils/messageGrouping
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
 import { Log } from '$lib/utils/Log';
+import { validMediaSize } from '$lib/utils/mediaFrame';
+import { normalizedAspectRatio } from '$lib/utils/mediaLayout';
 
 /** One stack of the thread: the messages of one send, drawn as a single item. */
 export interface MediaBatchStack {
@@ -131,6 +133,26 @@ export function collapseMediaBatches(groups: readonly MessageGroup[]): Collapsed
 }
 
 /**
+ * Member message id -> the lead id of its stack, for the members that are NOT the lead. Such a row is
+ * in the thread's message list but is never drawn: its photo lives in the lead's `msg-` element, so
+ * a measure that wants the row's box asks for the lead's (see {@link boxElementId}).
+ */
+export function stackLeadOfMembers(groups: readonly MessageGroup[]): Map<string, string> {
+  const leads = new Map<string, string>();
+  for (const stack of collapseMediaBatches(groups).stacks.values()) {
+    for (const { message } of stack.members) {
+      if (message.id !== stack.leadId) leads.set(message.id, stack.leadId);
+    }
+  }
+  return leads;
+}
+
+/** The DOM id of the element that carries message `id`: its stack lead's when it is a hidden member. */
+export function boxElementId(id: string, leadOfMember: ReadonlyMap<string, string>): string {
+  return `msg-${leadOfMember.get(id) ?? id}`;
+}
+
+/**
  * The viewer's items for a stack: its members that already name a blob, in thread order. A member
  * still uploading (no `mediaId` yet) has nothing the viewer could open.
  */
@@ -160,6 +182,176 @@ export function stackInFlight(stack: MediaBatchStack): boolean {
  */
 export function stackCount(stack: MediaBatchStack): number {
   return Math.max(stack.members.length, stack.members[0]?.media.batchCount ?? 0);
+}
+
+/** The fan's half-opening in degrees: the cards fill [-M, +M] uniformly, the front photo at +M. */
+export const STACK_FAN_MAX_ANGLE = 14;
+
+/** How far the fan opens on hover or while pressed: the angle multiplier the CSS variable `--s` takes. */
+export const STACK_FAN_SPREAD = 1.7;
+
+/** The most cards the fan draws: the front photo and up to three behind it. The pill says the rest. */
+const STACK_FAN_MAX_CARDS = 4;
+
+/** The width of one card of the fan, in px (`w-48`): narrow enough for the fan to fit a phone bubble. */
+export const STACK_CARD_WIDTH = 192;
+
+/** The tallest a card of the fan may be, in px (`max-h-56`): a tall photo is cropped, the fan stays bounded. */
+const STACK_CARD_MAX_HEIGHT = 224;
+
+/** One decorative card behind the front media of a stack. */
+export interface StackSheet {
+  /** 1 = just behind the front media; the deepest card has the highest depth. */
+  depth: number;
+  /** Its angle at rest, in degrees (the spread multiplies it). */
+  angle: number;
+  /** The CSS transform: the angle scaled by the `--s` variable, identical on every draw and platform. */
+  transform: string;
+}
+
+/** The CSS transform of a card at `angle` degrees at rest; `--s` is 1 at rest and the spread when open. */
+export function stackFanTransform(angle: number): string {
+  return `rotate(calc(${angle}deg * var(--s, 1)))`;
+}
+
+/** The cards drawn for a stack of `count` media: the front one and up to three behind it. */
+function stackCardCount(count: number): number {
+  return Math.max(1, Math.min(Math.floor(count), STACK_FAN_MAX_CARDS));
+}
+
+/**
+ * The cards to draw behind the front media of a stack of `count` media, DEEPEST FIRST so the DOM
+ * order is the paint order. With n = min(count, 4) cards, card j (0 = leftmost) sits at
+ * -M + j * 2M / (n - 1); photo 1 is the front card at +M, the others behind it in order. Pure and
+ * deterministic (no random), so a redraw never moves a corner.
+ */
+export function stackSheets(count: number): StackSheet[] {
+  const n = stackCardCount(count);
+  if (n < 2) return [];
+  const step = (2 * STACK_FAN_MAX_ANGLE) / (n - 1);
+  const sheets: StackSheet[] = [];
+  for (let depth = n - 1; depth >= 1; depth--) {
+    const angle = Math.round((STACK_FAN_MAX_ANGLE - depth * step) * 1000) / 1000;
+    sheets.push({ depth, angle, transform: stackFanTransform(angle) });
+  }
+  return sheets;
+}
+
+/** Height in rem of the strip of one folder tab peeking above the front media. */
+const FOLDER_TAB_REM = 0.5;
+
+/** How much narrower, per side and per depth, a folder tab is than the front media (percent of its width). */
+const FOLDER_TAB_INSET_PERCENT = 4;
+
+/** How far, in rem, and how turned, in degrees, each tab lifts on hover or press: the nearest tab least (owner, 2026-12-10). */
+const FOLDER_TAB_LIFT = [
+  { rem: 1, deg: -2 },
+  { rem: 2.125, deg: 2 },
+] as const;
+
+/** At most this many tabs peek above the front media of a captioned stack. */
+const FOLDER_TAB_MAX = 2;
+
+/** One folder tab behind the front media of a captioned stack. */
+/** Extra rise in rem a tilted tab's corner reaches beyond its straight lift. */
+const FOLDER_TILT_ALLOWANCE_REM = 0.25;
+
+interface StackFolderTab {
+  /** 1 = just behind the front media; the deepest tab has the highest depth. */
+  depth: number;
+  /** Distance in rem from the top of the pile box to the top edge of this tab. */
+  topRem: number;
+  /** Inset in percent on each side: deeper tabs are narrower. */
+  insetPercent: number;
+  /** How far the tab rises, in rem, while the pile is hovered or pressed. */
+  liftRem: number;
+  /** The tilt of the tab while lifted, in degrees. */
+  tiltDeg: number;
+}
+
+/** The folder pile of a captioned stack: its tabs (deepest first) and the height to reserve above the media. */
+interface StackFolder {
+  tabs: StackFolderTab[];
+  /** Height in rem the pile reserves above the front media, so the layout is fixed before any byte lands. */
+  reserveRem: number;
+  /**
+   * Height in rem of the hover zone above the pile: the deepest tab's lift plus the room its tilt
+   * takes, so the pointer stays over the pile for the whole rise (no flicker at the top edge).
+   */
+  hoverZoneRem: number;
+}
+
+/**
+ * The folder pile drawn for a stack whose bubble carries a caption (owner, 2026-12-10): up to
+ * {@link FOLDER_TAB_MAX} straight tabs offset UPWARD behind the front media, each narrower than the
+ * one in front, so only their top edge peeks. Pure and deterministic like {@link stackSheets}; the
+ * reserved height is returned so the caller pads the box instead of measuring it.
+ */
+export function stackFolder(count: number): StackFolder {
+  const back = Math.max(0, Math.min(count - 1, FOLDER_TAB_MAX));
+  const tabs: StackFolderTab[] = [];
+  for (let depth = back; depth >= 1; depth--) {
+    tabs.push({
+      depth,
+      topRem: (back - depth) * FOLDER_TAB_REM,
+      insetPercent: depth * FOLDER_TAB_INSET_PERCENT,
+      liftRem: FOLDER_TAB_LIFT[depth - 1].rem,
+      tiltDeg: FOLDER_TAB_LIFT[depth - 1].deg,
+    });
+  }
+  const hoverZoneRem = tabs.reduce(
+    (max, t) => Math.max(max, t.liftRem + FOLDER_TILT_ALLOWANCE_REM),
+    0
+  );
+  return { tabs, reserveRem: back * FOLDER_TAB_REM, hoverZoneRem };
+}
+
+/**
+ * The height, in px, a fan card is drawn at: the shape the message DECLARED, else the shape this
+ * device MEASURED, else the tallest a card may be. An old message with neither is padded for the
+ * worst case, so its card can never need more room than the box holds.
+ */
+export function stackCardHeight(
+  declared: { width?: number; height?: number },
+  measured: { width: number; height: number } | null
+): number {
+  const size = validMediaSize(declared.width, declared.height) ?? measured;
+  if (!size) return STACK_CARD_MAX_HEIGHT;
+  return Math.min(
+    STACK_CARD_MAX_HEIGHT,
+    STACK_CARD_WIDTH / normalizedAspectRatio(size.width, size.height)
+  );
+}
+
+/**
+ * The grid columns of the fan wrapper: the card keeps its fixed width in the middle and the side
+ * room shrinks first (down to 0) when the bubble is narrower than the fan, so the card stays centred
+ * and is never squeezed.
+ */
+export function stackFanColumns(x: number): string {
+  return `minmax(0, ${x}px) ${STACK_CARD_WIDTH}px minmax(0, ${x}px)`;
+}
+
+/**
+ * The room, in px, the fan needs around a card of `width` x `height` so the cards turned about their
+ * bottom centre stay inside the wrapper's box at rest: nothing clipped, no overlap with the
+ * neighbouring rows. Cards are widest at the max angle, so that one sets the box.
+ */
+export function stackFanPadding(
+  width: number,
+  height: number,
+  count: number
+): { x: number; top: number; bottom: number } {
+  if (stackCardCount(count) < 2) return { x: 0, top: 0, bottom: 0 };
+  const a = (STACK_FAN_MAX_ANGLE * Math.PI) / 180;
+  const half = width / 2;
+  const reachX = half * Math.cos(a) + height * Math.sin(a);
+  const reachUp = height * Math.cos(a) + half * Math.sin(a);
+  return {
+    x: Math.max(0, Math.ceil(reachX - half)),
+    top: Math.max(0, Math.ceil(reachUp - height)),
+    bottom: Math.ceil(half * Math.sin(a)),
+  };
 }
 
 /**

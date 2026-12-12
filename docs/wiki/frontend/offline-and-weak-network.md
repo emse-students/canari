@@ -986,7 +986,7 @@ characters** (`idbLogName`): the in-app log does not redact ids.
 
 **The web message store reopens for the operation that met the dead handle (2026-12-06).** `IndexedDbStorage` begins EVERY transaction through `IdbConnection.transaction()` (its private `tx()` for a bare transaction, `transact()` for the promise-wrapped reads and writes; `ensureDb()` is gone). A connection the system closed is found at the throw, dropped and reopened ONCE, and the operation runs on the new one, with or without the `close` event, which an iOS home-screen web app may never deliver. It is ONE transaction per call: a method spanning several (`resealPendingMutations`, `updateOutboxEntry`, the order-key derivation, a move) asks again for each, so a retry never re-runs work that already committed, and the handle is asked for AFTER any sealing await instead of being held across it (the old shape could begin on a handle that closed during the encryption). A fresh connection closed again before its first transaction still surfaces `closed-again`, typed. Tests: `indexeddbReopen.test.ts` (a read, a write, an add-if-absent applied once, a delete and another object store, one refused begin then exactly one that carried the work, a multi-transaction move, `closed-again`).
 
-**The reading owed** is [its backlog entry](../backlog.d/reading-owed-ios-send-after-overnight-suspension.md):
+**The reading owed** is [its backlog entry](../decisions/2026-12-12/readings-the-owner-counts-as-done.md):
 the iPhone app left in the background overnight, a text and an image sent in the morning.
 
 ## 14. A transport failure is one type on every platform (2026-10-14)
@@ -1508,7 +1508,7 @@ On a Tauri phone two HTTP stacks reach the same server: the WebView's own (Chrom
 
 **What it deliberately does not do.** `isOffline` is still ONE flag: a feed read the WebView could serve stays refused while a plugin verdict stands, exactly as it was refused before. Splitting the flag per consumer (the outbox depends on the plugin's stack, a feed read on the WebView's) is the larger model the 2026-11-25 entry weighed; this change takes the part that ends the flap (a verdict is lifted only by the stack that earned it) without touching every `isOffline` reader. A failure that carries no stack (an XHR upload, `trackedFetch` over a non-routed `fetch`) behaves as before.
 
-Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Reading owed on the Mi 9T: [reading entry](../backlog.d/reading-owed-a-plugin-verdict-is-lifted-by-the-plugin-alone.md).
+Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Closed 2026-12-11 by these tests (mutation-proved): reading entry.
 
 ## The pause follows the screen, not the visibility API (1.8.4-alpha.1, 2026-11-29)
 
@@ -1699,7 +1699,7 @@ Android the `true` edge measured ~85 ms BEFORE the page's `visible` one, so the 
 edge from a late one.
 
 **A request that STRADDLES the edge** (left before it, starved after it) is told apart since 1.8.4: [below](#a-request-the-suspension-cut-is-not-a-server-failure).
-The reading owed is [its backlog entry](../backlog.d/reading-off-screen-pause-follows-the-screen.md).
+The reading owed is [its backlog entry](../decisions/2026-12-12/readings-the-owner-counts-as-done.md).
 
 ## A request the suspension cut is not a server failure
 
@@ -1755,8 +1755,8 @@ verdict however many are cut; no edge keeps the verdict; a request started on sc
 it; a straggler is covered before the first answer and not after; started off screen; the first request
 of a page born off screen; deadlines marked and uncounted; the one line, the late cut, the sum),
 `mlsDeliveryApi.suspension.test.ts` (the user group list, the sweep line, the roster batch and the
-pending pull driven with a fetch that rejects across a background edge). Reading owed on the Mi 9T:
-[reading entry](../backlog.d/reading-owed-a-request-cut-by-the-suspension-is-not-a-server-failure.md).
+pending pull driven with a fetch that rejects across a background edge). Closed 2026-12-11, mutation-proved:
+these suspension test files.
 
 ## The durable owed writes (owner, 2026-11-30)
 
@@ -1790,3 +1790,27 @@ Tests: `useMessaging.salonPoll.svelte.test.ts` (pending and nothing posted offli
 The first SET writes of the feed joined the durable base (`utils/chat/owedWrites.ts`) as kinds `post-reaction` (target the post id) and `post-vote` (target `<post id>:<poll id>`), declared in `posts/postSetWritesOwed.ts` and bound in `owedWriteHandlers.ts` - no second queue. The entry carries the TARGET STATE (the reaction held, or `null` for none; the whole poll answer, empty = withdrawn), never a toggle, so latest wins and a replay after a lost answer is a no-op.
 
 **ONE path per target, so nothing stale can win.** There is no live send beside the ledger: `tapPostReaction` / `tapPostVote` (used by `PostCard` and the CanaReels viewer) ALWAYS write the entry first, then attempt it through `flushOwedWrites(user, 'tap', key)`. The entry's `clientId` is its version: a delivery that succeeds settles the entry only if it is still current, and publishes the served tally to the cards only if it is still current, so a replay in flight never draws over a newer tap and a stale entry cannot replay over a newer write (it was replaced, not kept beside it). A tap with no answer returns `pending` (the card says it is kept: `post_reaction_owed`, `post_vote_owed`, and a card mounted after a kill shows the owed state through `applyOwedToPost`); a terminal refusal returns `dropped` (the card rolls back). A refused replay is TOLD by a toast (`post_reaction_not_applied`, `post_vote_not_applied`) and the served state is refetched and published: the server's answer wins. A second tap on a key whose older write is in flight WAITS for that delivery (`flushOwedWrites` with a key awaits the running one and its replacement) and reports its own outcome, never a guessed `pending`. The mute pre-ask of the old direct path lives in the handlers (`assertNotMuted`); a `MutedError` is a TERMINAL refusal (`isTerminalRefusal`), so a muted account's entry is dropped and told with `post_action_not_allowed`, never replayed. A card mounted with an owed entry always shows the reader's state, and says "kept" only while the device is offline (online, the flush is already sending it). Tests: `postSetWritesOwed.test.ts` (owe then live success sends nothing stale; a replay in flight loses to a newer tap). **Still owed on the same base** (the rest of [the entry](../backlog.d/p2-set-writes-are-owed-durably-so-a-tap-offline-is-not-discarded.md)): comment likes, follow and follow request, block and mute, notification preferences, joining an association, bell mark-read. **Reading owed on the Mi 9T and the iPhone 12:** a like and a poll vote in airplane mode, a kill, the relaunch with the network back.
+
+## No network work starts, or keeps its deadlines armed, after the app leaves the screen (2026-12-09)
+
+Cause, from one Mi 9T log (app 1.9.2): work that STARTED while hidden, or that was in flight at the
+leave edge, was read as a server problem. ONE state decides it, in `utils/appForeground.ts`
+(`isAppOnScreen`, `onAppScreenChange`); `utils/suspensionEpoch.ts` classifies at the throw; nothing
+here is a clock.
+
+| Instance | Mechanism now |
+| --- | --- |
+| Refresh retry storm off screen (37 failures in ~40 s) | `refresh()` stays single-flight; a refresh the suspension cut opens the no-network spell (`_noNetworkSpellSuspended`), which holds every later caller until the app is back on screen, whatever `navigator.onLine` says. |
+| `[ROSTER] batch ... could not be sent`, `[SYNC] Failed to fetch user groups` | The delivery API's own `fetch` rejected with an untyped `TypeError` that `markIfSuspended` ignores. `guardFetchAcrossSuspension` now types it (`typeBareFetchRejection`, shared with `conformNativeFetch`) before marking. |
+| STRAY roster pass started hidden | `syncConnectionAfterWsOpen` does not start it off screen: the candidates are owed to the return (`armStrayAtForeground`, one-shot, superseded by a sync on screen, dropped at sign-out). |
+| History / catch-up sweep of ~170 unselected conversations, `[HISTORY] no answer` | `replayOwedArchives` does not start off screen and re-owes the rest if the app leaves mid-way (`oweArchiveReplaysAtForeground`); durable owed set `owedArchives` is the same one the reconnect drains. A history page cut by the suspension is an info line. |
+| Five GETs "no response after 20000 ms", "slow, not unreachable" | While the app is still off screen an exposed request is the suspension's even if ANOTHER request was answered since the edge (an answer proves the link, not that this socket was not parked). `apiFetch` does not retry such a GET into the same freeze: it is replayed once at the return. |
+| 4 MB media download cut at a network handover | `readMediaBody` and the media request type the cut at the throw (a bare stream/fetch `TypeError` becomes a `TransportFailureError`) and `markMediaCutIfSuspended` marks ONLY a typed transport cut or deadline expiry (`BodyInterruptedError`, `StalledRequestError`, `TransportFailureError`, `RequestDeadlineError`); an integrity or decode error thrown off screen keeps its warning. `logMediaFailure` says a marked cut at info. |
+| A GET parked for the foreground when the user signs out | `releaseParkedApiRequests()` (session teardown, beside `disarmStrayOwed`) rejects every parked GET with `SignOutInProgressError` and drops its listener, so no replay reaches the next sign-in. |
+
+**The off-screen rule ends with the screen.** Back on screen, the first ANSWER ends the window (`answeredSinceEdge && onScreen`), so a request that still fails after another was answered keeps its verdict: a dead server stays visible (`suspensionEpoch.test.ts`, "a dead server stays visible once the app is back on screen"). Off screen the server cannot be observed dead anyway, and the 2026-12-09 log shows an answer to another request while five GETs stayed parked.
+
+**Why the stray pass at the foreground edge cannot interleave with the inbound drain.** `armStrayAtForeground` runs `removeStrayLeaves` outside the sync pass, on the edge the drain resumes on. Its only writes are the commits `removeDepartedMembers` / `removeMemberDevice`, which go through `runCommitTransaction` -> `runCommitUnderMlsLock` -> `MlsPerGroupScheduler.runCommitUnderMlsLock`, the SAME global MLS mutex every drained frame holds; the commit also holds back its group's frames. So a commit and a frame are strictly ordered (`mlsPerGroupScheduler.test.ts`, "a stray-leaf commit started at the foreground edge never interleaves with the drain"). What is not held is the READ before the commit (tree identities, roster); a frame applied between the read and the stage makes the diff stale, and the stage then finds nothing to remove or the epoch gate refuses the commit: logged, never applied wrong, and the same gap the on-screen pass has. No extra lock was added because the checkpoint (`persistMlsStateAfterMutation`) is a write of state the mutex already ordered.
+
+The limit stays the one of [the suspension section](#a-request-the-suspension-cut-is-not-a-server-failure):
+the first request that starts on screen after the return and fails keeps its verdict.

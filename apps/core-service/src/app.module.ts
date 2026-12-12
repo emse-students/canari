@@ -14,6 +14,7 @@ import { PlatformConfigChange } from './platform/entities/platform-config-change
 import { AdminFlagChange } from './users/entities/admin-flag-change.entity';
 import { BioErasure } from './users/entities/bio-erasure.entity';
 import { AvatarChoice } from './users/entities/avatar-choice.entity';
+import { CanaquizCharacterRow } from './users/entities/canaquiz-character.entity';
 import { AlumniMerge } from './users/entities/alumni-merge.entity';
 import { AlumniDuplicateFlag } from './users/entities/alumni-duplicate-flag.entity';
 import { AlumniMergeSiteJob } from './users/entities/alumni-merge-site-job.entity';
@@ -26,6 +27,7 @@ import { PlatformConfig } from './platform/entities/platform-config.entity';
 import { PlatformAnnouncement } from './platform/entities/platform-announcement.entity';
 import { PlatformAnnouncementSeen } from './platform/entities/platform-announcement-seen.entity';
 import { HelpSeen } from './platform/entities/help-seen.entity';
+import { AppLogSubmission } from './platform/entities/app-log-submission.entity';
 import { AccountErasureJob } from './account-erasure/account-erasure-job.entity';
 import { PaymentModule } from './payment/payment.module';
 import { VersionModule } from './version/version.module';
@@ -65,6 +67,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
           PlatformConfigChange,
           BioErasure,
           AvatarChoice,
+          CanaquizCharacterRow,
           ProfileCorrectionRequest,
           AlumniMerge,
           AlumniDuplicateFlag,
@@ -78,6 +81,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
           PlatformAnnouncement,
           PlatformAnnouncementSeen,
           HelpSeen,
+          AppLogSubmission,
           AccountErasureJob,
         ],
         synchronize: typeormSynchronize(),

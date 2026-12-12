@@ -550,7 +550,9 @@ const BENIGN = [
 // and its 404 is the same benign case reaching the same fallback. Found 2026-08-23 on GRP-7, where
 // it was the only thing standing between a correct check and a clean run. Still an ENUMERATION, not
 // a widening - `[0-9a-f]{64}|system` cannot match an arbitrary path segment.
-const BENIGN_HTTP = [{ path: /\/api\/users\/(?:[0-9a-f]{64}|system)\/avatar$/, status: [404] }];
+const BENIGN_HTTP = [
+  { path: /\/api\/users\/(?:[0-9a-f]{64}|system)\/avatar$/, status: [404] },
+];
 
 /** True when this exact (path, status) pair is one of the understood failures. */
 const isBenignFailure = (pathname, status) =>
