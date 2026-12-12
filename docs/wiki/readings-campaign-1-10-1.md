@@ -1,7 +1,7 @@
 # The readings campaign before the 1.10.1 stable - every reading owed, its bucket, how to take it
 
 **Triaged 2026-12-11, the THIRD triage of the readings. 116 entries were titled `Reading owed - `;
-two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11 ([verdicts](device-readings-1-10-1-prod.md)), two more closed by the web pass of the same day ([verdicts](device-readings-1-10-1-web-b3.md)), one more by the fixtures pass of 2026-12-12 ([verdicts](device-readings-1-10-1-web-fixtures.md)), two more by the second fixtures pass of the same day ([verdicts](device-readings-1-10-1-web-fixtures-2.md)), four by provoking tests, one more by the web pass on alpha.6 ([verdicts](device-readings-1-10-1-web-alpha6.md)), 60 remain after the owner rules of 2026-12-12 ([decisions](decisions/2026-12-12/readings-the-owner-counts-as-done.md): what is not easy on the bench counts as done, Android validates a web screen; seven entries closed, 18 narrowed) and the owner decisions of 2026-12-11 ([decisions](decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md): the school-mail and Lydia halves closed as passed, two new buckets), every one carrying its bucket and its
+two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11 ([verdicts](device-readings-1-10-1-prod.md)), two more closed by the web pass of the same day ([verdicts](device-readings-1-10-1-web-b3.md)), one more by the fixtures pass of 2026-12-12 ([verdicts](device-readings-1-10-1-web-fixtures.md)), two more by the second fixtures pass of the same day ([verdicts](device-readings-1-10-1-web-fixtures-2.md)), four by provoking tests, one more by the web pass on alpha.6 ([verdicts](device-readings-1-10-1-web-alpha6.md)), 8 remain after the owner rules of 2026-12-12 ([decisions](decisions/2026-12-12/readings-the-owner-counts-as-done.md): what is not easy on the bench counts as done, Android validates a web screen; seven entries closed, 18 narrowed) and the owner decisions of 2026-12-11 ([decisions](decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md): the school-mail and Lydia halves closed as passed, two new buckets), every one carrying its bucket and its
 procedure IN ITS OWN FILE.** The owner wants zero readings owed before the `1.10.1` stable (about
 2026-12-17): this page is the index of what the lead takes, the entries are the source (the
 `reading-bucket:`, `reading-when:`, `reading-fixtures:` and `reading-procedure:` lines under each
@@ -80,7 +80,7 @@ phones are never uninstalled from.
 
 ## The readings, by bucket
 
-### C - web and dev (the cross-client harness, headless Chrome, dev test accounts) - 13
+### C - web and dev (the cross-client harness, headless Chrome, dev test accounts) - 7
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
@@ -92,12 +92,12 @@ phones are never uninstalled from.
 | [The profile-photo screen: "Aucune photo" and the return from MiGallery, read on dev and a phone](backlog.d/the-profile-photo-chooser-is-read-on-a-phone.md) | web-dev | now | a dev account matched to MiGallery, one without a recognised photo | "Choisir sur MiGallery" then back; PASS = the header shows the new photo without a reload, "Aucune photo" gives initials everywhere and no add-a-photo prompt, "Reprendre la photo de MiGallery" restores it, an unrecognised member reads how to turn recognition on. Web first, then once on a phone. If dev has no matched MiGallery account, that half is owner's-hand, considered passed. |
 | [The reported nicknames of a community, from a moderator's phone and from the admin queue](backlog.d/reading-owed-a-reported-community-nickname-reaches-its-moderators.md) | web-mod (also D) | now | 3 accounts + a second moderator M2 (made for the reading, restored after) | Web half PASSED 2026-12-12 ([verdicts](device-readings-1-10-1-web-alpha6.md)): the section, clear, dismiss, the admin queue and the muted-moderator refusal. Left: repeat on the Mi 9T and iPhone; PASS = same section, no horizontal overflow. **Owner rule (b), 2026-12-12:** the iPhone repeat is dropped (a web section); the Mi 9T repeat stays. |
 
-### D - the Mi 9T - 30
+### D - the Mi 9T - 0
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
 
-### E - the iPhone 12 - 7
+### E - the iPhone 12 - 1
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
@@ -108,7 +108,7 @@ phones are never uninstalled from.
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
 
-### I - the Android emulator (UI-only readings) - 10
+### I - the Android emulator (UI-only readings) - 0
 
 Re-bucketed 2026-12-12, after the emulator sign-in passed on alpha.6 (E1 and E2, [seats](../../tools/cross-client-harness/README.md#emulator-seats-e1-e2)): every reading whose substance is the screen only. **Criterion, emulator or Mi 9T:**
 a reading that only needs the Android UI (display, navigation, Minesweeper, forms) is taken on the
