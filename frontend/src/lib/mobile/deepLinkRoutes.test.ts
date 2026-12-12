@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { appRouteForDeepLink, mailAppLink, proposalQueueAssociationId } from './deepLinkRoutes';
+import { parseOwnLink } from './ownSchemeLink';
 
-const route = (url: string) => appRouteForDeepLink(new URL(url));
+const route = (url: string) => appRouteForDeepLink(parseOwnLink(url)!);
 
 describe('appRouteForDeepLink', () => {
   it('owns no route for a host it does not know (the caller sends the tap to the notifications list)', () => {
@@ -77,7 +78,7 @@ describe('appRouteForDeepLink', () => {
     expect(route('fr.emse.canari://form-responses/')).toBeNull();
     expect(route('fr.emse.canari://chat/g1')).toBeNull();
     expect(route('fr.emse.canari://callback?code=1&state=2')).toBeNull();
-    expect(route('https://canari.emse.fr/posts/p1')).toBeNull();
+    expect(parseOwnLink('https://canari.emse.fr/posts/p1')).toBeNull();
   });
 
   it('keeps an id inside one path segment', () => {
@@ -89,7 +90,7 @@ describe('appRouteForDeepLink', () => {
 });
 
 describe('proposalQueueAssociationId', () => {
-  const id = (url: string) => proposalQueueAssociationId(new URL(url));
+  const id = (url: string) => proposalQueueAssociationId(parseOwnLink(url)!);
 
   it('names the receiving association of a proposal push', () => {
     expect(id('fr.emse.canari://proposals/a1')).toBe('a1');
@@ -98,7 +99,7 @@ describe('proposalQueueAssociationId', () => {
   it('leaves every other link, and a link with no id, alone', () => {
     expect(id('fr.emse.canari://proposals')).toBeNull();
     expect(id('fr.emse.canari://post/p1')).toBeNull();
-    expect(id('https://canari.emse.fr/proposals/a1')).toBeNull();
+    expect(parseOwnLink('https://canari.emse.fr/proposals/a1')).toBeNull();
     // Not a page the generic table owns: its route needs the slug.
     expect(route('fr.emse.canari://proposals/a1')).toBeNull();
   });
