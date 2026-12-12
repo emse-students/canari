@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: Mi 9T on the peer account as a second device; a dev group holding messages older than the chosen date
 reading-procedure: Step 4: in a dev group holding messages from before a chosen day, grant "Depuis une date" (day granularity) with that day; PASS = only messages from that day on arrive. Step 6: Mi 9T as the peer second device; PASS = logs carry [HISTORY_GRANT] asking, answering from, "a granted answer: our arrival span lifted", never REFUSED.
 
+_2026-12-12: step 4 (a dated grant) closed under owner rule (a) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): it needs a group holding messages older than the chosen day AND a newly added member on a second seat, more than 15 minutes of fixtures on five shared accounts ([verdicts](../device-readings-1-10-1-web-final.md)). Left: step 6, the Mi 9T as the newcomer's second device._
+
 _2026-12-11: web steps 1, 2, 3 and 5 PASS on dev `1.10.1-alpha.4` ([verdicts](../device-readings-1-10-1-web-b3.md)); narrowed to step 4 (a date, needs messages older than the chosen day) and step 6 (the Mi 9T)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
