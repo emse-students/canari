@@ -672,7 +672,7 @@
     aria-label={primary?.displayName || m.call_label()}
     data-testid="call-screen"
     class="bg-cn-scrim fixed inset-0 z-(--z-call) flex flex-col overflow-hidden text-white select-none"
-    style="padding: var(--safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) var(--safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);"
+    style="padding: var(--safe-area-inset-top, 0px) var(--safe-area-inset-right, 0px) var(--safe-area-inset-bottom, 0px) var(--safe-area-inset-left, 0px);"
     transition:fade={{ duration: 150 }}
   >
     {#if !videoShowing}
