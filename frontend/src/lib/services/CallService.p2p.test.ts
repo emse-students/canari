@@ -5821,6 +5821,8 @@ describe('an answer on the native ring, no invite ever delivered', () => {
   it('a service RETIRED mid-call ends it locally and sends nothing as the next account', async () => {
     let account = 'alice';
     let current: typeof fakeMls = fakeMls;
+    const { publishCallPresence } = await import('$lib/utils/callPresence');
+    vi.mocked(publishCallPresence).mockClear();
     const service = new CallService(
       () => current,
       () => account
@@ -5828,6 +5830,10 @@ describe('an answer on the native ring, no invite ever delivered', () => {
     await answeredOnTheRing(service);
     await settle();
     expect(get(service.callState)).toBe('incall');
+    // The claim is written after the join, which this fake call never reaches: write it directly.
+    (service as unknown as { syncCallPresence(active: boolean): void }).syncCallPresence(true);
+    const claim = vi.mocked(publishCallPresence).mock.calls.find(([p]) => p.active)?.[0];
+    expect(claim).toBeDefined();
 
     // The account switch: the holder now serves bob's client, and the session retires the service.
     const bobs = {
@@ -5846,6 +5852,9 @@ describe('an answer on the native ring, no invite ever delivered', () => {
     expect(bobs.sendMessage).not.toHaveBeenCalled();
     expect(order).not.toContain('api:/api/calls/ring-end');
     expect((await logLines()).some((l) => l.includes('its service is retired'))).toBe(true);
+    // The retired service still CLEARS the claim it made, for the device that made it.
+    const clears = vi.mocked(publishCallPresence).mock.calls.filter(([p]) => !p.active);
+    expect(clears.map(([p]) => p.deviceId)).toEqual([claim?.deviceId]);
   });
 
   it('the account changed under a service not yet retired: its hangup does not leave as the new account', async () => {
