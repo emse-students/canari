@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: DM on dev with a sender seat, a poll in it, both phones
-reading-procedure: Mi 9T: poll, first and middle group bubble, a peer's text, a captioned photo that arrived live. iPhone: dark theme, peer bubble (single/first/middle/last), photo alone, poll, live-arrived captioned photo. PASS = the outline hugs the bubble's rounded corners and never boxes the "vous a repondu" header or the quote chip.
+reading-procedure: Emulator half PARTIAL 2026-12-12 (own-bubble run, light theme: only the bubble carries the highlight, never the row or the replied-to header, [emulator page](../device-readings-1-10-1-emulator.md)). Left: a peer's text bubble, a poll, a captioned photo that arrived live (an enrolled second seat is needed), the dark theme, and the iPhone half: dark theme, peer bubble (single/first/middle/last), photo alone, poll, live-arrived captioned photo. PASS = the outline hugs the bubble's rounded corners and never boxes the replied-to header or the quote chip.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

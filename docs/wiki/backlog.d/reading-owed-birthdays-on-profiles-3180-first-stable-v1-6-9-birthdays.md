@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: accounts beta, alpha (Mi), gamma (iPhone)
-reading-procedure: (1) "gone the next day": if beta's staged 18 November row still exists it is a valid "not the day" reading, else stage a date the evening before and read the next Paris day; PASS = no ring on beta's photo in the feed, chat list, a conversation and the profile, and no birthday-today line, on Mi and iPhone. (2) alpha's settings lock: Day and Month greyed with the "from 18 December 2026" sentence, Save disabled, Remove-my-birthday available (readable now). (3) Undo for alpha and beta, gamma unfollows beta.
+reading-procedure: Emulator half PASSED 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)): no ring and no birthday-today line for the staged 18 November row on the chat list, a conversation and the profile; alpha's settings lock readable and the staged rows retired. Left, iPhone only: the same "gone the next day" reading (stage a date the evening before and read the next Paris day) and the settings lock; PASS = no ring on beta's photo in the feed, chat list, a conversation and the profile, and no birthday-today line. Then gamma unfollows beta.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

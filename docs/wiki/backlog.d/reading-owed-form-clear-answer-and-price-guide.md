@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: a dev form editor account and a respondent account
-reading-procedure: On the Mi 9T then the iPhone: (1) an optional single choice ticked then clear-my-answer; PASS = submits as unanswered and the total recomputes. (2) the clear link is absent on a required question. (3) "add a price to an option" turns payment on and shows the supplement column. (4) the price-for-these-choices preview total equals what the respondent page charges.
+reading-procedure: Emulator PARTIAL 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)): item 3 first half PASS ("add a price to an option" turned payment on in the editor). Left: the supplement column, items 1, 2 and 4 on a published form with a respondent (optional single choice ticked then cleared submits as unanswered and the total recomputes; no clear link on a required question; the price-for-these-choices preview equals the charge), and the iPhone.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
