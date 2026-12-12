@@ -4,8 +4,10 @@ target: 1.10.1
 reading-bucket: C
 reading-also: D,E
 reading-when: now
-reading-fixtures: accounts A (author), B (writer), C (reader); 2 extra reporters or dev report rows for item 4
-reading-procedure: A hides B; PASS = C sees a grey line with no name, replies stay, A sees it dimmed, B sees it unchanged. Item 5: the bell of a notified account has no hidden words and gets them back after a restore. Repeat items 1 and 3 on the Mi 9T and iPhone. Item 4 (five reports) needs 5 distinct reporters (dev report rows, allowlist) or stays on its integration spec.
+reading-fixtures: accounts A (author), B (writer), C (reader) on a seat each, a notified account for the bell, the Mi 9T and iPhone
+reading-procedure: Item 5: the bell of a notified account (comment, reply, mention) has no hidden words after a hide and gets them back after a restore. Then repeat items 1 and 3 on the Mi 9T and iPhone (a grey line with no name for a plain reader, A sees it dimmed, A restores it). Items 1-4 were read PASS on the web 2026-12-12.
+
+_2026-12-12: items 1 to 4 PASS on the web at the server and seat level, including item 4 with four inserted reporter rows and the fifth through a seat, and the publisher's refusal on an auto-hide ([verdicts](../device-readings-1-10-1-web-fixtures.md)). Left: item 5 (the bell) and the phone repeat of items 1 and 3._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

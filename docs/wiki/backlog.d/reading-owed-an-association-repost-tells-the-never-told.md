@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: 2 test accounts (X in both associations, Y already told), 3 associations; read-only schema_migrations
 reading-procedure: Confirm migration 196 ran on dev. Announce a post as association 1, repost as association 2; PASS = X gets ONE "reposted a publication" bell row and push (Mi 9T), Y none; a third association's repost adds none for X or Y.
 
+_2026-12-12: migration 196 is applied on dev (read-only `schema_migrations`, [verdicts](../device-readings-1-10-1-web-fixtures.md)); the announce-and-repost sitting is left._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._

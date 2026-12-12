@@ -1,4 +1,4 @@
-## P2 - iPhone: every message push after a sign-out logs an ERROR line in the notification extension (2026-12-11)
+## P2 - Reading owed - iPhone: every message push after a sign-out logs an ERROR line in the notification extension (2026-12-11)
 
 target: 1.10.1
 reading-bucket: E
