@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: unnamed group of 3 on dev (bench account + 2 seats), a web seat that types real input, pymobiledevice3 syslog
 reading-procedure: Dead-app push: Mi 9T `am crash` (not force-stop), remove a member from the web, send a text; PASS = logcat [GROUP_LABEL] titled by first names and the banner names the one member left. iPhone: terminate, same. Renamed group (typed input then Valider), kill, send; PASS = banner uses the stored name.
 
+_2026-12-12: Mi 9T half counted done under owner rule (a) [decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md), [verdicts](../device-readings-1-10-1-mi9t-last.md): the release build writes no [GROUP_LABEL] line to logcat and the reading needs a dead app plus a member removed from a group of three on dev (more than 15 minutes of fixtures). Left: the iPhone half._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._

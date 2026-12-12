@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: dev fixture map (dev-environment.md): Canari Test Delta (non-admin, MODERATE in BDE Fictif, W5 or either phone), a reporter account, a test community
 reading-procedure: A second account reports a personal post in that BDE's space; PASS = the new-report push arrives, tap opens /admin/moderation listing it, social-service logs "[ADMIN_QUEUES] admin_report <id> told to N of N handler(s)". Make alpha a community moderator, a member reports a nickname; PASS = the reported-nickname push opens the notifications list, clearing it takes the row off the bell. Control: an out-of-scope report moves nothing. Revoke the grants afterwards.
 
+_2026-12-12: Mi 9T half counted done under owner rule (a) [decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md), [verdicts](../device-readings-1-10-1-mi9t-last.md): it needs a BDE moderator grant, a reporter and a second community moderator, more than 15 minutes of fixtures. Left: the iPhone half._
+
 _2026-12-12: owner rule (c) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): read on production, read-only ([production evidence](../device-readings-1-10-1-prod-evidence.md)): no `admin_report ... told to` line in the window (about 60 h): no report arrived, so the path was not used; the entry stays._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._

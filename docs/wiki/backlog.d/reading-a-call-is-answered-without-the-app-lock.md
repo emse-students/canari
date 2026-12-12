@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: Mi 9T and iPhone 12 with dev accounts, a web call seat with fake media, dev call_answer_unlock_mode set on
 reading-procedure: App killed past its 12 h window, a web seat calls; run the items on both phones: Answer joins with the keypad held; Back, the call bar tap, a notification tap and hang-up leave the keypad; the PIN takes it down and a wrong PIN keeps it; with the switch off the answer waits for the lock; no picker, queued-post row or enrolment offer while held. The lead flips the switch after PASS.
 
+_2026-12-12: Mi 9T half counted done under owner rule (a) [decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md), [verdicts](../device-readings-1-10-1-mi9t-last.md): it needs the app killed past its 12 h window, a fingerprint (none is enrolled on this phone) and the dev switch flipped for the sitting. Left: the iPhone half._
+
 _2026-12-12: owner rule (a) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): the locked CallKit screen answer, the phone-locked case and a fingerprint enrolment that needs a hand are dropped (no driver reaches a locked system screen)._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._

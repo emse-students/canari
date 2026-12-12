@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: 2 dev accounts, one post
 reading-procedure: (1) Mi 9T: cold-open a post link with `adb shell am start -a android.intent.action.VIEW -d <link>`; PASS = Back goes to where it came from, never a stale conversation. (2) A post from a notification tap, then Back; PASS = back to the notification list. (3) Share a post through the Android system sheet to a conversation; PASS = it lands in that conversation and Back returns to the post (if the sheet cannot be driven, owner's-hand, considered passed). (4) iPhone notification tap, same PASS as (1).
 
+_2026-12-12: Mi 9T, [verdicts](../device-readings-1-10-1-mi9t-last.md): item 1 PASS (a post opened cold from the app's own link scheme, Back lands on the feed, never a stale conversation). Items 2 (a post notification tap needs a post notification the phone account does not hold) and 3 (the Android system sheet) are counted done under owner rule (a) [decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md). Left: item 4, the iPhone notification tap._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-11: step 3 (the system share sheet) is an owner's-hand reading, considered passed per the 2026-12-07 decision, if the bench cannot drive it._

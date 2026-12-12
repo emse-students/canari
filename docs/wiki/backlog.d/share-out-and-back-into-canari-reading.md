@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: bench accounts, an attachment, a picture and a PDF
 reading-procedure: Mi 9T: items 2-3 (a picture and a PDF via the plain "Canari" target, a share from Files or Photos still lands as before), item 4 (read the log line "share_out: 0 removed, 0 left", run-as is refused), item 5 with `adb shell am crash`. iPhone item 6: "Partager" on an attachment, cancel; PASS = syslog "shareFile: cancelled, the shared-out copy is deleted".
 
+_2026-12-12: Mi 9T items 2 to 5 counted done under owner rule (a) [decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md), [verdicts](../device-readings-1-10-1-mi9t-last.md): the share-out line "share_out: 0 removed" is a console line the release build does not write to logcat and the Files and Photos share targets need the system chooser. Left: the iPhone item 6._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._

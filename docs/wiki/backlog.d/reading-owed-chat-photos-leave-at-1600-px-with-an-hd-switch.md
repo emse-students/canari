@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: a large JPEG, a real HEIC, a way to put a big file in the iPhone camera roll
 reading-procedure: Mi 9T HD ON with a big JPEG pushed by adb and picked; PASS = about 2560 px ("photo sync ... hd=true"), switch off about 1600 px, and a REAL HEIC is refused with its notice. iPhone: a library photo larger than 1600 px; PASS = about 1600 off, about 2560 on, WebP leaves as PNG or JPEG. If the bench cannot put a big file in the camera roll, record it.
 
+_2026-12-12: Mi 9T half counted done under owner rule (a) [decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md), [verdicts](../device-readings-1-10-1-mi9t-last.md): the "photo sync ... hd=true" line is a console line the release build does not write to logcat and the real HEIC is not on the bench. Left: the iPhone half._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._

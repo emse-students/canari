@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: bench accounts, 11 photos on the iPhone, a peer for a notification
 reading-procedure: Mi 9T with logcat: send a text and a photo; Back closes an overlay; Back on a root tab backgrounds and reopens warm; Back after a reload or auth redirect steps to the previous page; attach a non-empty file and a Gboard GIF. PASS = all of it, no [WRY_MAIN_PIPE] error or "can't intercept service worker requests". iPhone: pick 11 photos (11 attachments), kill and tap a notification (cold start opens that conversation), kill and relaunch (session holds).
 
+_2026-12-12: Mi 9T half counted done under owner rule (a) [decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md), [verdicts](../device-readings-1-10-1-mi9t-last.md): the Back, GIF and file-attach items need the Android system picker and keyboard, and the "[WRY_MAIN_PIPE]" check needs a log the release build does not write (the earlier back-stack sitting saw no crash). Left: the iPhone half._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._

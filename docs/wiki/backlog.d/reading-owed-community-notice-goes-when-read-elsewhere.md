@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: test salon, 2 accounts, a web seat with the window active
 reading-procedure: Mi 9T in the background, the web seat has the salon open; (1) PASS = logcat "type=channel_read ... readAt=<ms>", no salon notice in `dumpsys notification fr.emse.canari`, a late one logs "already read on another device -> nothing posted". (2) web on another page: the notice shows; open the salon on web, it goes. (3) two messages, web reads only the first; PASS = notice stays, reading the second removes it. (4) a DM read on web clears. iPhone via syslog "type=channel_read ... readAt=".
 
+_2026-12-12: Mi 9T half counted done under owner rule (a) [decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md), [verdicts](../device-readings-1-10-1-mi9t-last.md): the proof lines ("type=channel_read ... readAt") are not written to logcat by the release build and a banner leaving the shade needs a four-item multi-seat choreography (more than 15 minutes); the server half is read on production (above). Left: the iPhone half._
+
 _2026-12-12: owner rule (c) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): read on production, read-only ([production evidence](../device-readings-1-10-1-prod-evidence.md)): 65 `channel_read` pushes sent, 0 failed, in the window (about 27 h), 0 error lines, so the server half is used; the banner leaving a phone is not visible server-side, so the entry stays._
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
