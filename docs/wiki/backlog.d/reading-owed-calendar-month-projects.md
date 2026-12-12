@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: a BDE officer dev account, a reader, a reader of another space, a real photograph
 reading-procedure: Web steps PASSED 2026-12-12 ([verdicts](../device-readings-1-10-1-web-alpha6.md)): save with a photo, reopen, next month pre-filled with the photo shared, publish, republish with the sheet count flat (settings edit), another space sees nothing, unpublish removes the sheet. Left: republish after an EVENT edit (the editor feed stayed empty for a validated event), a busy month whose PNG and PDF pass 8 MiB (chunked path), signed-out /calendar in a real tab. Then, as a reader on the Mi 9T and iPhone: PDF and PNG buttons appear only once published and both download through the OS save dialog; a reader of another space sees nothing; signed-out /calendar asks nothing; unpublish removes the buttons.
 
+_2026-12-12: signed-out /calendar PASS on dev (it redirects to the sign-in with the return path, no sheet drawn), see [verdicts](../device-readings-1-10-1-web-final.md); the busy month over 8 MiB is closed under owner rule (a) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): it needs a month of photographs past 8 MiB. Left: republish after an event edit, and the reader on the Mi 9T._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
