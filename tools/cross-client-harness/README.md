@@ -123,12 +123,7 @@ is A1's: for a seat use the `adb install` line.
   `webview_devtools_remote_<pid>`; `forwardIdpBrowser` falls back to it (and logs that it did).
 - *The first call after a cold launch* can fail with `mCurrentFocus=null`: run it again.
 
-**OPEN, not solved: sign-in does not complete on a seat.** `login.mjs --device E1` fills the dev form
-and submits, then ends `the exchange finished and was REFUSED`: the Chrome of the API 35 image hands
-the callback back as `fr.emse.canari:///callback?...` (empty host), so `appLinkRouter.ts` takes it
-for "unknown deep-link host" and the code is never exchanged. Until that is settled (a Chrome that
-keeps `scheme://host`, or the router reading the path form), a seat reads only what needs no session:
-the login screen, legal pages, the render and the devtools forward.
+**Sign-in works on a seat since `v1.10.1-alpha.6` (2026-12-12).** The Chrome of the API 35 image hands the callback back as `fr.emse.canari:///callback?...` (empty host) and its System WebView does not parse a non-special-scheme host; the app now reads its own scheme's links from the string (#4771), so `login.mjs --device E1` and `E2` end with a session and the log lines `[hooks] Processing URL: fr.emse.canari://callback` then `[auth] redirectUri`. The seats therefore read the UI-only readings of bucket I ([campaign](../../docs/wiki/readings-campaign-1-10-1.md)).
 
 
 **What they may read (UI-only, owner decision):** layout, navigation, copy, theming, forms and the

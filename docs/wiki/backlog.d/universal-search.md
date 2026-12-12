@@ -1,7 +1,7 @@
 ## Reading owed - The universal search - one bar for the whole app (owner, 2026-11-26)
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: Mi 9T, iPhone 12, web seats W1 and W2, post/comment/room/event/form fixtures

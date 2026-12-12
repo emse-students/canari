@@ -1,7 +1,7 @@
 ## P2 - Reading owed - Clearing an optional answer, and pricing by answer in the form builder
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: a dev form editor account and a respondent account

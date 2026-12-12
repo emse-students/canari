@@ -1,7 +1,7 @@
 ## Reading owed - the picked file's copy shows its progress, and a pick over the ceiling is said as too large (2026-11-26)
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-when: now
 reading-fixtures: large PDF, a non-video archive over 200 MB and a video over 200 MB pushed with adb
 reading-procedure: Pick a PDF of tens of MB; PASS = "Lecture du fichier..." with a rising percent. A non-video over 200 MB; PASS = banner says too large with the 200 Mo limit and one PickedFiles line "refused: ... over 200 MB". A video over 200 MB; PASS = progress shows, the encoder prepares it and it sends. A log saved to Downloads gives ONE [download] line. If the system picker cannot be driven, record it.
