@@ -1,6 +1,6 @@
 ## P1 - the admission fix-forward, slices 4 and 5: the refusal belongs to the commit gate - read it disarmed, then re-arm it there behind its gate
 
-target: 1.10.1
+target: 1.10.2
 
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
