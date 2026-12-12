@@ -6,6 +6,7 @@ import { parseOwnLink } from '$lib/mobile/ownSchemeLink';
 import { shopReturnPath } from '$lib/shop/checkoutReturn';
 import { openClaimedAppLink } from '$lib/utils/appLinkNavigation';
 import { noteOpenRoutedNowhere } from '$lib/utils/chat/resumeOpening.svelte';
+import { closePayerPage } from '$lib/utils/paymentPage';
 import { CHECKOUT_RETURN_HOST } from '$lib/utils/checkoutCallbacks';
 import type { AppPath } from '$lib/utils/internalPath';
 import { describeDeepLink } from '$lib/utils/logSanitize';
@@ -166,6 +167,8 @@ function routeAppLinks(urls: string[]): void {
 
       // Checkout return: fr.emse.canari://payment/success|cancel?…
       if (own && own.name === CHECKOUT_RETURN_HOST) {
+        // The payer's page (iOS sheet) may still be over the app: close it, the return is here.
+        void closePayerPage();
         const path = own.pathname.replace(/\/$/, '') || '/';
         // A form return names its submission: the server puts `submission_id` in place of
         // the `session_id` placeholder, which Lydia never fills (return-url-key.ts).

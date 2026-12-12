@@ -38,7 +38,11 @@ impl<R: Runtime, T: Manager<R>> CustomTabsExt<R> for T {
 /// (`isMobileTauriRuntime()`, see `auth.ts`) and this is the belt on top of that brace.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("customtabs")
-        .invoke_handler(tauri::generate_handler![commands::open_custom_tab])
+        .invoke_handler(tauri::generate_handler![
+            commands::open_custom_tab,
+            commands::open_payment_page,
+            commands::close_payment_page
+        ])
         .setup(|_app, _api| {
             #[cfg(mobile)]
             {

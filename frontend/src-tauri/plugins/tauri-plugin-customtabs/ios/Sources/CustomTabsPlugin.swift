@@ -1,4 +1,5 @@
 import AuthenticationServices
+import SafariServices
 import SwiftRs
 import Tauri
 import UIKit
@@ -38,12 +39,21 @@ enum CustomTabsLog {
 /// the redirect was intercepted, the self-reinvocation routed back into the app and /auth/callback
 /// ran. `presentationAnchor` is device-agnostic by construction, so an iPhone run stands for an
 /// iPad too.
-class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding {
+class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
+  SFSafariViewControllerDelegate
+{
   /// The session on screen and the invoke waiting for its end. The session is kept alive here -
   /// ASWebAuthenticationSession is deallocated (and its sheet dismissed) the instant nothing
   /// retains it - and the pair is what makes each invoke settle EXACTLY ONCE: only the completion
   /// of the session still pending may settle it. Touched on the main queue only.
   private var pending: (session: ASWebAuthenticationSession, invoke: Invoke)?
+
+  /// The payer's page on screen and the invoke waiting for it to go away. Main queue only. A
+  /// `SFSafariViewController` (not the authentication session above): a payment is not a sign-in,
+  /// so there is no consent alert and no callback scheme to wait for. It ends when the payer taps
+  /// "Done" (`safariViewControllerDidFinish`) or when the payment's own return closes it
+  /// (`closePaymentPage`); each invoke settles exactly once, because settling clears the pair.
+  private var paymentPage: (controller: SFSafariViewController, invoke: Invoke)?
 
   class OpenCustomTabArgs: Decodable {
     let url: String
@@ -172,7 +182,80 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding 
     CustomTabsLog.log.error("[CustomTabsPlugin] ERROR FALLBACK presentationAnchor: no window at all - an empty anchor")
     return ASPresentationAnchor()
   }
+
+  /// Presents `url` (a Lydia payer page, an https address our own backend minted) in an in-app
+  /// `SFSafariViewController`. Resolves `{ outcome: "dismissed" }` when the page goes away - the
+  /// page reads the payment's state from that, since closing a sheet raises no foreground edge.
+  @objc public func openPaymentPage(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(OpenCustomTabArgs.self)
+    // The URL is never logged: it names the payment request.
+    guard let url = URL(string: args.url), url.scheme == "https" || url.scheme == "http" else {
+      CustomTabsLog.log.error("[CustomTabsPlugin] openPaymentPage: not a web address - refused")
+      invoke.reject("Invalid URL")
+      return
+    }
+    DispatchQueue.main.async {
+      CustomTabsLog.log.notice("[CustomTabsPlugin] openPaymentPage: presenting the payer page")
+      if let earlier = self.paymentPage {
+        CustomTabsLog.log.notice("[CustomTabsPlugin] openPaymentPage: an earlier page is superseded")
+        self.paymentPage = nil
+        earlier.invoke.resolve(["outcome": "dismissed"])
+        earlier.controller.dismiss(animated: false)
+      }
+      guard let presenter = self.topViewController() else {
+        CustomTabsLog.log.error("[CustomTabsPlugin] ERROR openPaymentPage: no view controller to present from")
+        invoke.reject("no view controller to present from")
+        return
+      }
+      let controller = SFSafariViewController(url: url)
+      controller.delegate = self
+      self.paymentPage = (controller, invoke)
+      presenter.present(controller, animated: true)
+    }
+  }
+
+  /// Closes the payer's page when the payment's own return reached the app: the page stays over the
+  /// app after the redirect otherwise. Answers `dismissed` either way (nothing open is not a failure).
+  @objc public func closePaymentPage(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      guard let open = self.paymentPage else {
+        CustomTabsLog.log.notice("[CustomTabsPlugin] closePaymentPage: no payer page open")
+        invoke.resolve(["outcome": "dismissed"])
+        return
+      }
+      CustomTabsLog.log.notice("[CustomTabsPlugin] closePaymentPage: closing the payer page")
+      self.paymentPage = nil
+      open.controller.dismiss(animated: true)
+      open.invoke.resolve(["outcome": "dismissed"])
+      invoke.resolve(["outcome": "dismissed"])
+    }
+  }
+
+  /// The payer tapped "Done".
+  func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+    DispatchQueue.main.async {
+      guard let open = self.paymentPage, open.controller === controller else {
+        CustomTabsLog.log.notice("[CustomTabsPlugin] payer page ended after it was superseded - nothing to settle")
+        return
+      }
+      CustomTabsLog.log.notice("[CustomTabsPlugin] payer page closed by the payer")
+      self.paymentPage = nil
+      open.invoke.resolve(["outcome": "dismissed"])
+    }
+  }
+
+  /// The view controller on top of the key window's stack, to present the payer page from.
+  private func topViewController() -> UIViewController? {
+    let window = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first(where: { $0.isKeyWindow })
+    var top = window?.rootViewController
+    while let presented = top?.presentedViewController { top = presented }
+    return top
+  }
 }
+
 
 @_cdecl("init_plugin_customtabs")
 func initPlugin() -> Plugin {

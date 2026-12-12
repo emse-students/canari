@@ -132,6 +132,22 @@ describe('watchReturnsToApp', () => {
     s.edge(true);
     expect(onReturn).toHaveBeenCalledTimes(2);
   });
+
+  it('also calls back when the in-app payer page closes, and unsubscribes both sources', () => {
+    const s = screen();
+    let ended: () => void = () => {};
+    const offEnded = vi.fn();
+    const onReturn = vi.fn();
+    const stop = watchReturnsToApp(onReturn, s.subscribe, (cb) => {
+      ended = cb;
+      return offEnded;
+    });
+    ended();
+    expect(onReturn).toHaveBeenCalledTimes(1);
+    stop();
+    expect(s.off).toHaveBeenCalledTimes(1);
+    expect(offEnded).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('paymentReturnSubmissionId', () => {

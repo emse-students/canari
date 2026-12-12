@@ -1,6 +1,6 @@
 <script lang="ts">
   import { playAppSound } from '$lib/utils/appSound';
-  import { navigateExternal } from '$lib/utils/openExternal';
+  import { navigateToPayerPage } from '$lib/utils/paymentPage';
   import { safeInternalPath } from '$lib/utils/internalPath';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
   import { resolve } from '$app/paths';
@@ -969,7 +969,7 @@
     const url = pendingCheckout?.checkoutUrl;
     Log.d('FormView', `reopen checkout: ${url ? 'yes' : 'no address kept'}`);
     if (!url) return;
-    await navigateExternal(url).catch((err: unknown) =>
+    await navigateToPayerPage(url).catch((err: unknown) =>
       console.error('[FormView] reopening the payer page failed:', err)
     );
   }
@@ -1178,7 +1178,7 @@
         } else {
           console.warn('[FormView] a checkout came back without its submission id');
         }
-        await navigateExternal(res.checkoutUrl);
+        await navigateToPayerPage(res.checkoutUrl);
       } else {
         submitted = true;
         playAppSound('confirm');
@@ -1480,7 +1480,7 @@
         paymentPending = true;
         ownStatus = null;
         watchCheckout(res.submissionId, res.checkoutUrl);
-        await navigateExternal(res.checkoutUrl);
+        await navigateToPayerPage(res.checkoutUrl);
       } else {
         // The previous request was found PAID while settling it: no new one was issued.
         Log.d('FormView', `resume answered without a checkout (alreadyPaid=${!!res.alreadyPaid})`);

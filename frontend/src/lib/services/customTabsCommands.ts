@@ -16,6 +16,8 @@ export const CUSTOM_TABS_PLUGIN = 'customtabs';
 /** Rust command name (snake_case, as declared in the plugin's `generate_handler!`). */
 export const CUSTOM_TABS_COMMAND_NAMES = {
   openCustomTab: 'open_custom_tab',
+  openPaymentPage: 'open_payment_page',
+  closePaymentPage: 'close_payment_page',
 } as const;
 
 /** Fully-qualified `invoke()` identifier for the custom-tabs command. */
@@ -33,11 +35,18 @@ export function customTabsCommand(name: keyof typeof CUSTOM_TABS_COMMAND_NAMES):
  *   this answer itself.
  * - `handedOff` (Android): the Custom Tab is an activity the OS owns; its end is the app's
  *   foreground edge, which the login page observes.
+ * - `dismissed` (iOS, payment page only): the payer's page (a `SFSafariViewController`) is gone,
+ *   closed by the payer or by the payment's own return. No foreground edge is raised either.
  * A failure is not an outcome: the command rejects.
  */
-export type CustomTabOutcome = 'completed' | 'cancelled' | 'handedOff';
+export type CustomTabOutcome = 'completed' | 'cancelled' | 'handedOff' | 'dismissed';
 
-const CUSTOM_TAB_OUTCOMES: readonly CustomTabOutcome[] = ['completed', 'cancelled', 'handedOff'];
+const CUSTOM_TAB_OUTCOMES: readonly CustomTabOutcome[] = [
+  'completed',
+  'cancelled',
+  'handedOff',
+  'dismissed',
+];
 
 /**
  * Reads the plugin's answer as a {@link CustomTabOutcome}. An answer naming no known outcome is a
@@ -47,7 +56,7 @@ export function parseCustomTabOutcome(answer: unknown): CustomTabOutcome {
   const outcome = (answer as { outcome?: unknown } | null | undefined)?.outcome;
   const known = CUSTOM_TAB_OUTCOMES.find((o) => o === outcome);
   if (!known) {
-    throw new Error(`open_custom_tab answered no known outcome: ${JSON.stringify(answer)}`);
+    throw new Error(`the in-app browser answered no known outcome: ${JSON.stringify(answer)}`);
   }
   return known;
 }
@@ -59,4 +68,19 @@ export function parseCustomTabOutcome(answer: unknown): CustomTabOutcome {
  */
 export async function openCustomTab(url: string): Promise<CustomTabOutcome> {
   return parseCustomTabOutcome(await invoke(customTabsCommand('openCustomTab'), { url }));
+}
+
+/**
+ * Presents a payment's payer page in the in-app browser (a Chrome Custom Tab on Android, a
+ * `SFSafariViewController` on iOS) and resolves with how it ended: `dismissed` on iOS when the
+ * page goes away, `handedOff` on Android. Not the sign-in surface: no consent alert, and the end is
+ * the payer's, not a redirect to our scheme.
+ */
+export async function openPaymentPage(url: string): Promise<CustomTabOutcome> {
+  return parseCustomTabOutcome(await invoke(customTabsCommand('openPaymentPage'), { url }));
+}
+
+/** Closes the payer's page when the payment's own return reached the app (iOS; a no-op on Android). */
+export async function closePaymentPage(): Promise<CustomTabOutcome> {
+  return parseCustomTabOutcome(await invoke(customTabsCommand('closePaymentPage')));
 }

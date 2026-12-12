@@ -47,4 +47,36 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("openCustomTab failed: ${e.message}")
         }
     }
+
+    /// Opens a payment's payer page in a Chrome Custom Tab, kept over Canari (owner, 2026-12-12).
+    ///
+    /// The same surface as the sign-in tab, and closed the same way: the OS ends it when this
+    /// activity returns to the foreground - the https App Link the payment returns on, or the
+    /// payer's own back gesture. Answers `handedOff`: the app's foreground edge is the end signal,
+    /// which the checkout's watch already reads. The URL is never logged (it names the payment).
+    @Command
+    fun openPaymentPage(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenCustomTabArgs::class.java)
+        try {
+            CustomTabsIntent.Builder().setShowTitle(true).build()
+                .launchUrl(activity, Uri.parse(args.url))
+            Log.d(TAG, "openPaymentPage: tab launched, handed off to the OS")
+            val result = JSObject()
+            result.put("outcome", "handedOff")
+            invoke.resolve(result)
+        } catch (e: Exception) {
+            Log.w(TAG, "openPaymentPage failed: ${e.javaClass.simpleName}")
+            invoke.reject("openPaymentPage failed: ${e.message}")
+        }
+    }
+
+    /// Nothing to close: the Custom Tab ends itself when the payment's return brings this
+    /// activity back to the foreground (see [openPaymentPage]).
+    @Command
+    fun closePaymentPage(invoke: Invoke) {
+        Log.d(TAG, "closePaymentPage: the Custom Tab closes itself on return, nothing to do")
+        val result = JSObject()
+        result.put("outcome", "handedOff")
+        invoke.resolve(result)
+    }
 }

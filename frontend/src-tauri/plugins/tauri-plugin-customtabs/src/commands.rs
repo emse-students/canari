@@ -22,3 +22,38 @@ pub(crate) async fn open_custom_tab<R: Runtime>(
         Err(crate::Error::Unsupported)
     }
 }
+
+/// Presents a payment's payer page in the in-app browser (a Custom Tab, a `SFSafariViewController`)
+/// and answers once the native side knows how it ended: `dismissed` on iOS when the page goes away,
+/// `handedOff` on Android.
+#[command]
+pub(crate) async fn open_payment_page<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+) -> crate::Result<OpenCustomTabResponse> {
+    #[cfg(mobile)]
+    {
+        app.custom_tabs().open_payment_page(url).await
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = (app, url);
+        Err(crate::Error::Unsupported)
+    }
+}
+
+/// Closes the payer's page when the payment's own return reaches the app.
+#[command]
+pub(crate) async fn close_payment_page<R: Runtime>(
+    app: AppHandle<R>,
+) -> crate::Result<OpenCustomTabResponse> {
+    #[cfg(mobile)]
+    {
+        app.custom_tabs().close_payment_page().await
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = app;
+        Err(crate::Error::Unsupported)
+    }
+}

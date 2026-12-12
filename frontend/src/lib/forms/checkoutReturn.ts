@@ -2,6 +2,7 @@ import { playAppSound } from '$lib/utils/appSound';
 import { Log } from '$lib/utils/Log';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { onAppScreenChange } from '$lib/utils/appForeground';
+import { onPaymentPageEnded } from '$lib/utils/paymentPage';
 import { paymentReturnVerdict, type PaymentRequestState } from './paymentReturn';
 import { returnOutcomeOf, type PaymentReturnOutcome } from './paymentReturnPoll';
 
@@ -129,7 +130,7 @@ export function createPaymentReader<T extends PaymentAnswer>(
 
 /**
  * THE PAYER'S RETURN TO THE APP IS THE TRIGGER, NOT A CLOCK. On a native phone Lydia's page opens
- * in the system browser (or the payer confirms in the Lydia app), and the payer comes back to Canari
+ * in the in-app browser (or the payer confirms in the Lydia app), and the payer comes back to Canari
  * by hand: no return URL is guaranteed to bring them (`webhook.controller.ts`, Lydia is app-driven).
  * So `onReturn` runs each time the app comes back on screen; the caller reads ONCE from it.
  *
@@ -138,14 +139,24 @@ export function createPaymentReader<T extends PaymentAnswer>(
  */
 export function watchReturnsToApp(
   onReturn: () => void,
-  subscribe: (onChange: (onScreen: boolean) => void) => () => void = onAppScreenChange
+  subscribe: (onChange: (onScreen: boolean) => void) => () => void = onAppScreenChange,
+  subscribeEnded: (onEnded: () => void) => () => void = onPaymentPageEnded
 ): () => void {
   Log.d('checkoutReturn', 'watching for the payer return to the app');
-  return subscribe((onScreen) => {
+  const offScreen = subscribe((onScreen) => {
     if (!onScreen) return;
     Log.d('checkoutReturn', 'back on screen with a checkout pending');
     onReturn();
   });
+  // The in-app payer page (iOS sheet) going away raises no screen edge: its end is the same return.
+  const offEnded = subscribeEnded(() => {
+    Log.d('checkoutReturn', 'the in-app payer page closed with a checkout pending');
+    onReturn();
+  });
+  return () => {
+    offScreen();
+    offEnded();
+  };
 }
 
 /**

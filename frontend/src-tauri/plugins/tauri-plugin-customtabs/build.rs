@@ -1,6 +1,6 @@
 // Every command reachable from JS must be listed here: the ACL is generated from this list, and a
 // command missing from it is rejected at the IPC boundary at runtime with no compile-time hint.
-const COMMANDS: &[&str] = &["open_custom_tab"];
+const COMMANDS: &[&str] = &["open_custom_tab", "open_payment_page", "close_payment_page"];
 
 fn main() {
     tauri_plugin::Builder::new(COMMANDS)
