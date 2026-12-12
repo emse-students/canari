@@ -378,7 +378,7 @@ Sweeps every `+push` row left behind above it.
 | NOTIF-12 | Who each stacked line is attributed to inside a salon - RECORDED, not asserted | `+push` | `pending` |
 | NOTIF-13 | The BODY is readable: a mention renders as a name, never as its `@[uuid]` token | `+push` | `pending` - expected to `FAIL` until the P2 ships |
 | NOTIF-14 | The TITLE names its conversation: community and salon for a channel, the sender's resolved display name for a DM | `+push` | `pending` |
-| NOTIF-15 | A REACTION to one of my messages notifies me on a killed device, carrying the emoji and who reacted, and no message text - MUT-13 asserts the in-app half and defers the push half here | `+push` | `pending` |
+| NOTIF-15 | A REACTION to one of my messages notifies me on a killed device, carrying the emoji and who reacted, and no message text - MUT-13 asserts the in-app half and defers the push half here | `+push` | `pending` here; read on the Mi 9T on 2026-12-11 ([the reading](device-verification.md#reaction-notification-reading-2026-12-11)) |
 | NOTIF-16 | A mention lands on the `canari_mentions` channel and a plain message on `canari_messages` - the importance split that bypass-DND rests on | `+push` | `pending` |
 
 **NOTIF-12 records rather than asserts**: attribution of a stacked line inside a salon is an open

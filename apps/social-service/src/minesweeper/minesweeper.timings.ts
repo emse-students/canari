@@ -82,6 +82,42 @@ export function gapTailShare(moves: ReadonlyArray<TimedMove>): number | null {
   return gaps.filter((g) => g > GAP_TAIL_MULTIPLE * median).length / gaps.length;
 }
 
+/** The sorted gaps between consecutive moves of a log, or null under {@link TRAVEL_MIN_MOVES} moves. */
+function sortedGaps(moves: ReadonlyArray<TimedMove>): number[] | null {
+  if (moves.length < TRAVEL_MIN_MOVES) return null;
+  const gaps: number[] = [];
+  for (let i = 1; i < moves.length; i++) gaps.push(moves[i].t - moves[i - 1].t);
+  return gaps.sort((a, b) => a - b);
+}
+
+/** The `p` quantile (0..1) of ascending values, at the index `floor(p * (n - 1))`: the definition the thresholds were measured with. */
+function lowerQuantile(sorted: readonly number[], p: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1)))];
+}
+
+/**
+ * The median gap between moves, ms (owner, 2026-12-10): a hand reads before it clicks, and over 448 ranked wins of 15
+ * players no game had a median under 179 ms. Null under {@link TRAVEL_MIN_MOVES} moves. A measurement for the review
+ * list (`fast_median_gap`), never a refusal.
+ */
+export function medianGapMs(moves: ReadonlyArray<TimedMove>): number | null {
+  const sorted = sortedGaps(moves);
+  return sorted ? lowerQuantile(sorted, 0.5) : null;
+}
+
+/**
+ * The SHAPE of the gaps (owner, 2026-12-10): their 90th percentile over their median. A hand is skewed, a few slow
+ * reads for many quick clicks, and over 448 ranked wins no game was under 2.45; a program drawing its delays from a
+ * narrow noise is flat. Scale-free, so a bot cannot pass it by playing slower. Null under {@link TRAVEL_MIN_MOVES}
+ * moves, or when the median is 0 (the median mark already says it). For the review list (`narrow_rhythm`).
+ */
+export function gapShape(moves: ReadonlyArray<TimedMove>): number | null {
+  const sorted = sortedGaps(moves);
+  if (!sorted) return null;
+  const median = lowerQuantile(sorted, 0.5);
+  return median > 0 ? lowerQuantile(sorted, 0.9) / median : null;
+}
+
 /**
  * Whether the time a player takes depends on how far the pointer had to go (owner, 2026-12-08), as the rank
  * correlation (Spearman) between the gap before each move and its distance, in cells, from the previous move.

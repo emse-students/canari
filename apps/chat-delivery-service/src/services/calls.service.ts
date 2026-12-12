@@ -38,6 +38,7 @@ import { readCallRelay, RELAY_SEATS, relayModeOf, type RelayMode } from '../util
 import { missingCloudflareSfuHalves, readCloudflareSfuApp } from '../utils/cloudflare-sfu-app';
 import { describeFcmFailure, fcmErrorCode, isTerminalPushTokenError } from '../utils/fcm-errors';
 import { countUsageActivity } from '../utils/usage-activity';
+import { publishControlFrame } from '../utils/control-frame';
 import {
   APNS_VOIP_GONE,
   APNS_VOIP_REFUSED,
@@ -248,6 +249,60 @@ function userCallPresenceKey(userId: string): string {
 export function callRoomKey(roomId: string): string {
   return `call:room:${roomId}`;
 }
+
+/**
+ * The ONE live GROUP room of a conversation: `call:group:<groupId>:live` holds its room id, written
+ * when the ring window opens and dying with it. The only way to answer "is a group call ringing
+ * here" for a member who joins the group meanwhile ({@link CallsService.onMembersAdmitted}); a
+ * second group call opened in the same conversation takes the key over.
+ */
+function callGroupLiveKey(groupId: string): string {
+  return `call:group:${groupId}:live`;
+}
+
+/**
+ * The users a room's push ring has already gone to, a set dying with the ring window. A member
+ * admitted while the call rings is pushed only if this set did not hold them (`SADD` answering 1),
+ * so the ring reaches each person once, however often an admission is replayed.
+ */
+function callRungKey(roomId: string): string {
+  return `call:room:${roomId}:rung`;
+}
+
+/**
+ * The `user:device` pairs told over the realtime path that a room rings for them, a set dying with
+ * the ring window: the admission signal is sent once per device, and a replay sends nothing.
+ */
+function callToldKey(roomId: string): string {
+  return `call:room:${roomId}:told`;
+}
+
+/**
+ * How many early rings of a GROUP room hold its answer window open. A refused ring releases its
+ * hold and only the LAST release closes the window, so a refusal can never take down a window a
+ * concurrent retry of the same room is relying on.
+ */
+function callRingHoldsKey(roomId: string): string {
+  return `call:room:${roomId}:holds`;
+}
+
+/**
+ * Opens the window if absent, takes a hold on it, and writes the group's live key AFTER the window
+ * (whoever finds the key finds the window), all in one atomic step: no failure can leave a hold
+ * without its key, or the reverse.
+ */
+const HOLD_RING_WINDOW_SCRIPT = `redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX')
+redis.call('incr', KEYS[2])
+redis.call('pexpire', KEYS[2], ARGV[2])
+redis.call('set', KEYS[3], ARGV[3], 'PX', ARGV[2])
+return 1`;
+
+/** Releases a hold; the last one deletes the window, and the live key only while it is still ours. */
+const RELEASE_RING_WINDOW_SCRIPT = `local n = redis.call('decr', KEYS[2])
+if n > 0 then return n end
+redis.call('del', KEYS[1], KEYS[2])
+if redis.call('get', KEYS[3]) == ARGV[1] then redis.call('del', KEYS[3]) end
+return 0`;
 
 function callAnswerByKey(roomId: string): string {
   return `call:room:${roomId}:answer_by`;
@@ -796,7 +851,12 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
    * expires with the binding (its remaining PTTL), never later. Throws the same answers as
    * `room-token` for a room that is not this caller's to ring.
    */
-  private async openRingWindow(callerId: string, groupId: string, roomId: string): Promise<void> {
+  private async openRingWindow(
+    callerId: string,
+    groupId: string,
+    roomId: string,
+    hold = false
+  ): Promise<void> {
     const binding = await this.readRoomBinding(roomId);
     if (!binding) {
       this.logger.warn(`[ring] REFUSED call=${roomId} caller=${callerId}: no such room`);
@@ -816,15 +876,82 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       );
       throw new GoneException('This call is over');
     }
-    const opened = await this.redis.set(
-      callAnswerByKey(roomId),
-      String(Date.now() + CALL_RING_TIMEOUT_SEC * 1000),
-      'PX',
-      remainingMs,
-      'NX'
-    );
-    if (opened !== 'OK') {
-      this.logger.warn(`[ring] call=${roomId} rung again - the first window stands`);
+    const deadline = String(Date.now() + CALL_RING_TIMEOUT_SEC * 1000);
+    if (hold) {
+      // The window and the hold on it are ONE step: a concurrent release either sees the hold
+      // (and leaves the window) or ran first (and this opens a fresh one). Never neither.
+      await this.redis.eval(
+        HOLD_RING_WINDOW_SCRIPT,
+        3,
+        callAnswerByKey(roomId),
+        callRingHoldsKey(roomId),
+        callGroupLiveKey(groupId),
+        deadline,
+        remainingMs,
+        roomId
+      );
+    } else {
+      const opened = await this.redis.set(
+        callAnswerByKey(roomId),
+        deadline,
+        'PX',
+        remainingMs,
+        'NX'
+      );
+      if (opened !== 'OK') {
+        this.logger.warn(`[ring] call=${roomId} rung again - the first window stands`);
+      }
+    }
+    if (!hold && binding.maxSeats !== undefined) {
+      // A GROUP room is findable from its conversation while its window lasts: a member admitted
+      // meanwhile is rung through it (`onMembersAdmitted`). Written AFTER the window, so whoever
+      // finds the key finds the window too. Written for the group calls only.
+      await this.redis.set(callGroupLiveKey(groupId), roomId, 'PX', remainingMs);
+    }
+  }
+
+  /**
+   * Opens a GROUP room's answer window, and with it the room's live key ({@link callGroupLiveKey}),
+   * BEFORE the roster is read: an admission handled after this finds BOTH the key and the window
+   * (`liveRingDeadline`) and rings the newcomer; one handled before it is in the roster read.
+   * Only the room's own caller opens it; a 1:1 room and a room that is not this caller's are left
+   * to the later `openRingWindow`, which refuses the latter.
+   *
+   * @returns true when this ring holds the window (a refusal after it must {@link closeGroupRing}).
+   */
+  private async openGroupRingEarly(
+    callerId: string,
+    groupId: string,
+    roomId: string
+  ): Promise<boolean> {
+    const binding = await this.readRoomBinding(roomId);
+    if (!binding || binding.groupId !== groupId || binding.callerId !== callerId) return false;
+    if (binding.maxSeats === undefined) return false;
+    this.logger.debug(`[ring] call=${roomId} group=${groupId} holds its window before the roster`);
+    await this.openRingWindow(callerId, groupId, roomId, true);
+    return true;
+  }
+
+  /**
+   * Releases the hold of a ring refused after {@link openGroupRingEarly}: the last hold out closes
+   * the window and the live key, so a refused call leaves nothing for an admission to ring, while a
+   * window another ring of the room still holds stays. Best-effort and logged.
+   */
+  private async closeGroupRing(groupId: string, roomId: string): Promise<void> {
+    try {
+      this.logger.warn(
+        `[ring] call=${roomId} group=${groupId} refused after its window was held - releasing`
+      );
+      await this.redis.eval(
+        RELEASE_RING_WINDOW_SCRIPT,
+        3,
+        callAnswerByKey(roomId),
+        callRingHoldsKey(roomId),
+        callGroupLiveKey(groupId),
+        roomId
+      );
+    } catch (e) {
+      this.logger.error(`[ring] call=${roomId} refused ring's window NOT closed: ${String(e)}`);
     }
   }
 
@@ -1173,6 +1300,27 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(`[ring] ringGroup caller=${callerId} group=${groupId} call=${callId}`);
     await this.assertCallsOpen(`ring call=${callId}`, callerId, hasVideo);
     await this.assertMembership(callerId, groupId, 'ring');
+    // A GROUP room opens its window and becomes findable BEFORE the roster is read, so no admission
+    // falls between the read and the window; a refusal after that closes it again.
+    const held = await this.openGroupRingEarly(callerId, groupId, callId);
+    try {
+      return await this.planRing(callerId, groupId, callId, hasVideo, held);
+    } catch (e) {
+      // Only this ring's own hold is released: a retry refused here leaves the window (and the
+      // live key) standing while the first ring of the same room still holds it.
+      if (held) await this.closeGroupRing(groupId, callId);
+      throw e;
+    }
+  }
+
+  /** The roster, block and kind checks of a ring, and its plan; see {@link prepareRing}. */
+  private async planRing(
+    callerId: string,
+    groupId: string,
+    callId: string,
+    hasVideo: boolean,
+    windowOpen: boolean
+  ): Promise<RingPlan | null> {
     const others = await this.otherMemberIds(groupId, callerId);
     let calleeIds = others;
     // A GROUP call is what `initiate` bound as one (a seat cap), never a member count read again
@@ -1206,7 +1354,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       await this.refuseIfBlocked(callerId, calleeIds, `ring call=${callId}`);
     }
     // BEFORE the fan-out: the window must not depend on how long FCM and APNs take to answer.
-    await this.openRingWindow(callerId, groupId, callId);
+    if (!windowOpen) await this.openRingWindow(callerId, groupId, callId);
 
     if (calleeIds.length === 0) {
       this.logger.warn(`[ring] call=${callId} group=${groupId} has no other member to ring`);
@@ -1229,6 +1377,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       return { rang: 0 };
     }
 
+    if (group) await this.recordRung(callId, ringable);
     const registered = await this.pushTokenRepo.find({ where: { userId: In(ringable) } });
     // A GROUP call rings only binaries that speak the mesh: an older one would ring, then join as
     // a 1:1 call and break the others' legs - never offered (WP-GC2). Its member is not told.
@@ -1278,6 +1427,212 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     }
     this.logger.log(`[ring] call=${callId} group=${groupId} rang=${rang}/${tokens.length} devices`);
     return { rang };
+  }
+
+  /**
+   * Adds `members` to the set `key` and gives the set its expiry in ONE transaction, so no set can
+   * outlive the room (a failure between two commands would leave one with no TTL).
+   *
+   * @returns The members that were NEW to the set, in order; throws when the transaction failed.
+   */
+  private async addToLedger(key: string, members: string[], ttlMs: number): Promise<string[]> {
+    const tx = this.redis.multi();
+    for (const m of members) tx.sadd(key, m);
+    tx.pexpire(key, ttlMs);
+    const replies = await tx.exec();
+    if (replies === null || replies.some(([err]) => err !== null)) {
+      throw new Error(replies === null ? 'transaction aborted' : 'a command failed');
+    }
+    return members.filter((_, i) => replies[i]?.[1] === 1);
+  }
+
+  /**
+   * Records `userIds` as rung for `callId` ({@link callRungKey}), so a later admission does not push
+   * them a second time. GROUP rooms only (the only ones an admission rings). Best-effort and
+   * logged: a failed write costs at worst one repeated push, which the device's own call-id dedupe
+   * absorbs.
+   */
+  private async recordRung(callId: string, userIds: string[]): Promise<void> {
+    try {
+      const ttl = await this.redis.pttl(callAnswerByKey(callId));
+      if (ttl <= 0) {
+        this.logger.warn(
+          `[ring] call=${callId} rung ledger NOT written: no answer window (pttl=${ttl})`
+        );
+        return;
+      }
+      await this.addToLedger(callRungKey(callId), userIds, ttl);
+    } catch (e) {
+      this.logger.error(`[ring] call=${callId} rung ledger NOT written: ${String(e)}`);
+    }
+  }
+
+  /**
+   * A MEMBER ADMITTED WHILE A GROUP CALL RINGS LEARNS OF IT, from the admission itself. The
+   * accepted commit that admitted `admitted` calls this (never a poll). The MLS `group_call` invite
+   * a dialling member sealed at the epoch before the admission cannot be read by a device whose leaf
+   * starts after it, so the server says what it knows: this call rings here, join it. The signal
+   * names ids and flags only (no MLS content, no key), and is sent to a device at most once
+   * ({@link callToldKey}); the push goes to a person at most once ({@link callRungKey}).
+   *
+   * Nothing happens when no group call rings in the group (no live room, ring ended, window closed),
+   * when calls are closed, or for the caller, a member in a block with another member, and a member
+   * who refused calls here. Never thrown at the commit: the caller logs a rejection.
+   *
+   * @param committer The member whose commit admitted them, never rung (they are in the call or not
+   *   by their own doing).
+   */
+  async onMembersAdmitted(
+    groupId: string,
+    admitted: ReadonlyArray<{ userId: string; deviceId: string }>,
+    committer: string
+  ): Promise<void> {
+    this.logger.debug(
+      `[ring] admission group=${groupId} devices=${admitted.length} - is a group call ringing?`
+    );
+    const roomId = await this.redis.get(callGroupLiveKey(groupId));
+    if (!roomId) {
+      this.logger.debug(`[ring] admission group=${groupId}: no group call is live - nobody rung`);
+      return;
+    }
+    const binding = await this.readRoomBinding(roomId);
+    if (!binding || binding.groupId !== groupId || binding.maxSeats === undefined) {
+      this.logger.warn(
+        `[ring] admission group=${groupId}: live room ${roomId} is not a group room of it - nobody rung`
+      );
+      return;
+    }
+    const deadline = await this.liveRingDeadline(roomId);
+    if (deadline === null) return;
+    try {
+      await this.assertCallsOpen(
+        `admission ring call=${roomId}`,
+        binding.callerId,
+        binding.video === true
+      );
+    } catch (e) {
+      this.logger.log(
+        `[ring] admission call=${roomId}: calls are closed - nobody rung (${String(e)})`
+      );
+      return;
+    }
+
+    const callerId = binding.callerId;
+    const newcomers = [...new Set(admitted.map((a) => a.userId))].filter(
+      (id) => id !== callerId && id !== committer
+    );
+    const members = await this.admittedMemberIds(groupId);
+    const dropped = await this.membersDroppedByBlocks(
+      [callerId, ...members.filter((id) => id !== callerId)],
+      callerId
+    );
+    const candidates = newcomers.filter(
+      (id) => !dropped.has(id) && sameSideOfReviewCohort(callerId, id)
+    );
+    const ringable = await this.membersWhoTakeCalls(groupId, roomId, candidates);
+    if (ringable.length === 0) {
+      this.logger.log(`[ring] admission call=${roomId} group=${groupId}: nobody to ring`);
+      return;
+    }
+
+    const ttl = Math.max(deadline - Date.now(), 1);
+    const devices = admitted.filter((a) => ringable.includes(a.userId));
+    let told = 0;
+    for (const d of devices) {
+      const who = `${d.userId}:${d.deviceId}`;
+      let first: string[];
+      try {
+        first = await this.addToLedger(callToldKey(roomId), [who], ttl);
+      } catch (e) {
+        this.logger.error(
+          `[ring] admission call=${roomId}: told ledger NOT written for ${cutUserId(d.userId)}, not signalled: ${String(e)}`
+        );
+        continue;
+      }
+      if (first.length === 0) {
+        this.logger.log(
+          `[ring] admission call=${roomId}: ${cutUserId(d.userId)} was already told - not again`
+        );
+        continue;
+      }
+      const receivers = await this.signalAdmittedDevice(roomId, groupId, binding, d, ttl);
+      if (receivers > 0) {
+        told++;
+        continue;
+      }
+      // Nobody received it: the device is NOT told, so a replay of the admission may try again.
+      await this.redis
+        .srem(callToldKey(roomId), who)
+        .catch((e: unknown) =>
+          this.logger.error(`[ring] admission call=${roomId}: told mark NOT released: ${String(e)}`)
+        );
+    }
+
+    let claimed: string[] = [];
+    try {
+      claimed = await this.addToLedger(callRungKey(roomId), ringable, ttl);
+    } catch (e) {
+      // Unknown whether any was claimed: push none from here (the signal above reached the
+      // devices that are connected); the original ring's push is the other path.
+      this.logger.error(
+        `[ring] admission call=${roomId}: rung ledger NOT written, no push from the admission: ${String(e)}`
+      );
+    }
+    if (claimed.length === 0) {
+      this.logger.log(
+        `[ring] admission call=${roomId} group=${groupId}: every admitted member was already pushed - signalled=${told}/${devices.length}`
+      );
+      return;
+    }
+    const { rang } = await this.fanOutRing({
+      callerId,
+      groupId,
+      callId: roomId,
+      hasVideo: binding.video === true,
+      calleeIds: claimed,
+      group: true,
+      needsVersion: binding.mode !== undefined ? GROUP_CALL_SFU_VERSION : GROUP_CALL_MESH_VERSION,
+    });
+    this.logger.log(
+      `[ring] admission call=${roomId} group=${groupId}: signalled=${told}/${devices.length} pushed=${rang} to ${claimed.length} member(s)`
+    );
+  }
+
+  /**
+   * Tells ONE admitted device, over the realtime control path, that the call rings for it. Ids and
+   * flags only. A device with no live connection gets nothing here and a WARN: its push (when it
+   * has one) is the other path, and there is no third.
+   *
+   * @returns How many gateway subscribers received the frame; 0 when the publish failed.
+   */
+  private async signalAdmittedDevice(
+    callId: string,
+    groupId: string,
+    binding: CallRoomBinding,
+    device: { userId: string; deviceId: string },
+    ringTimeoutMs: number
+  ): Promise<number> {
+    try {
+      const receivers = await publishControlFrame(this.redis, device.userId, device.deviceId, {
+        type: 'call_ring',
+        groupId,
+        callId,
+        callerId: binding.callerId,
+        hasVideo: binding.video === true,
+        ringTimeoutMs,
+      });
+      if (receivers === 0) {
+        this.logger.warn(
+          `[ring] admission call=${callId}: no gateway holds ${cutUserId(device.userId)} - the signal reached nobody`
+        );
+      }
+      return receivers;
+    } catch (e) {
+      this.logger.error(
+        `[ring] admission call=${callId}: signal to ${cutUserId(device.userId)} FAILED: ${String(e)}`
+      );
+      return 0;
+    }
   }
 
   /**

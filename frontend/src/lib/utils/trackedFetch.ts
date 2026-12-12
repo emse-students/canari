@@ -21,6 +21,7 @@
 
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { TransportFailureError, stackOfAnswer } from '$lib/utils/transportFailure';
+import { assertJsonLeafBudget } from '$lib/utils/jsonLeafBudget';
 import { markIfSuspended, noteAnswerAfterEdge, suspensionStamp } from '$lib/utils/suspensionEpoch';
 import { responseOrigin } from '$lib/utils/apiJson';
 import {
@@ -48,6 +49,8 @@ export async function trackedFetch(
   init: RequestInit,
   opts: TrackedFetchOptions = {}
 ): Promise<Response> {
+  // The edge WAF refuses a JSON body of over 1000 leaves with a 403 no retry changes: refuse it here, typed.
+  assertJsonLeafBudget(init.method ?? 'GET', url, init.body);
   const requestClass = opts.requestClass ?? classOfMethod(init.method ?? 'GET');
   const bytes = bodyByteLength(init.body);
   const deadlineMs = deadlineFor(requestClass, bytes, opts.deadlineMs);

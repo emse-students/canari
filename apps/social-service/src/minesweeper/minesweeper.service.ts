@@ -21,12 +21,6 @@ import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { packMoves, unpackMoves } from './movePacking';
 import {
-  KS_MIN_MOVES,
-  KS_MIN_REFERENCE_GAPS,
-  KS_MIN_REFERENCE_PLAYERS,
-  KS_REFERENCE_GAPS_MAX,
-  KS_REFUSAL_DISTANCE,
-  KS_REFUSAL_UNDER_MS,
   PROFILE_MIN_MOVES,
   gameFeatures,
   gapsOf,
@@ -42,14 +36,23 @@ import {
 import {
   cheatVerdict,
   createCheatWatch,
+  doubleTapShare,
+  gamePace,
+  gamePaceFault,
+  gapStatsFault,
+  gapStatsOf,
   leapFault,
   paceFault,
   rhythmFault,
   sustainedPaceFault,
+  travelSlope,
   watchReveal,
 } from './cheat';
+import { createMoveTally, flagTapShare, tallyMove } from './minesweeper.composition';
 import {
+  gapShape,
   implausiblePace,
+  medianGapMs,
   travelRho,
   gapTailShare,
   timingsFault,
@@ -59,7 +62,6 @@ import {
 import { journalModerationAct } from '../moderation/moderation-journal';
 import {
   REJECTION_WINDOW_MS,
-  REVIEW_TOP_RANKS,
   REPEATED_REJECTIONS,
   reviewReasons,
   type ReviewReason,
@@ -390,19 +392,31 @@ export class MinesweeperService {
     // whatever the board says.
     const rhythm = rhythmFault(dto.moves);
     const times = dto.moves.map((m) => m.t);
+    // Read from a copy the server built, an array by construction: the loop over it is bounded by what
+    // `map` produced, never by a `length` the request could name (CodeQL js/loop-bound-injection).
+    const pairs = gapStatsOf(dto.moves.map((m) => ({ x: m.x, y: m.y, t: m.t })));
+    const pairFault = gapStatsFault(pairs);
     const handFault = paceFault(times)
       ? 'impossible_pace'
       : sustainedPaceFault(times)
         ? 'impossible_sustained_pace'
         : leapFault(dto.moves)
           ? 'impossible_leaps'
-          : rhythm
-            ? `impossible_${rhythm}`
-            : null;
+          : gamePaceFault(times)
+            ? 'impossible_game_pace'
+            : rhythm
+              ? `impossible_${rhythm}`
+              : pairFault
+                ? `impossible_${pairFault}`
+                : null;
+    const pace = gamePace(times);
     if (handFault) {
       await this.rejectChallenge(challenge, userId);
+      // The numbers a reader needs to judge a refusal, the thin-margin slope above all (owner, 2026-12-11).
+      const share = doubleTapShare(pairs);
+      const line = travelSlope(pairs);
       this.logger.warn(
-        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs}`
+        `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs} pace=${pace === null ? 'none' : pace.toFixed(2)} double_taps=${pairs.doubleTaps}/${pairs.gaps} share=${share === null ? 'none' : share.toFixed(4)} slope=${line === null ? 'none' : line.slope.toFixed(1)} intercept=${line === null ? 'none' : line.intercept.toFixed(1)}`
       );
       throw new BadRequestException('Solve verification failed: implausible');
     }
@@ -430,6 +444,7 @@ export class MinesweeperService {
     }
 
     const watch = createCheatWatch();
+    const tally = createMoveTally();
     const result = verifySolve(
       challenge.seed,
       moves,
@@ -439,8 +454,10 @@ export class MinesweeperService {
         mineCount: challenge.mineCount,
       },
       challenge.generatorVersion as GeneratorVersion,
-      // Each reveal is judged on the board as the player saw it: a guess that survives adds its odds.
+      // Each reveal is judged on the board as the player saw it: a guess that survives adds its odds (a chord's
+      // opened cells included), and every move is tallied for what a hand does besides opening cells.
       (board, move) => {
+        tallyMove(tally, board, move);
         if (move.type === 'reveal') watchReveal(watch, board, move.y * board.width + move.x);
       }
     );
@@ -471,10 +488,6 @@ export class MinesweeperService {
     }
 
     const durationMs = dto.claimedDurationMs;
-    if (await this.rhythmFarFromEveryoneElse(userId, dto.moves, durationMs)) {
-      await this.rejectChallenge(challenge, userId);
-      throw new BadRequestException('Solve verification failed: implausible');
-    }
     const gapMs = serverDurationMs - durationMs;
     const witnessed = witnessedStart(challenge.playedAt ?? null, now, durationMs);
     if (now.getTime() > challenge.expiresAt.getTime()) {
@@ -504,6 +517,12 @@ export class MinesweeperService {
       domTampered: dto.domTampered ?? null,
       travelRho: travelRho(dto.moves),
       gapTail: gapTailShare(dto.moves),
+      gamePace: pace,
+      medianGapMs: medianGapMs(dto.moves),
+      gapShape: gapShape(dto.moves),
+      flagTapShare: flagTapShare(tally),
+      pointerType: dto.pointerType ?? null,
+      deviceClass: dto.deviceClass ?? null,
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -523,7 +542,7 @@ export class MinesweeperService {
     }
     await this.keepReplay(score.id, dto.moves);
     this.logger.log(
-      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed}`
+      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed} pointer=${dto.pointerType ?? 'none'} device=${dto.deviceClass ?? 'none'}`
     );
 
     const personalBestMs = previousBest
@@ -618,55 +637,6 @@ export class MinesweeperService {
   }
 
   /**
-   * Whether the rhythm of a win is too far from every OTHER player's to be a hand (`KS_REFUSAL_DISTANCE`), for a win
-   * under four minutes or one that takes a place of the top ten, the only ones a cheater is after. The reference is
-   * the pooled gaps of the other players' stored replays, banned players left out; silent when it is too thin to
-   * mean anything. Logs the refusal with the numbers a moderator needs to weigh it.
-   */
-  private async rhythmFarFromEveryoneElse(
-    userId: string,
-    moves: ReadonlyArray<TimedMove>,
-    durationMs: number
-  ): Promise<boolean> {
-    if (moves.length < KS_MIN_MOVES) return false;
-    const inScope =
-      durationMs < KS_REFUSAL_UNDER_MS ||
-      (await this.rankForDurationMs(durationMs)) <= REVIEW_TOP_RANKS;
-    if (!inScope) return false;
-    const rows: Array<{
-      userId: string;
-      packedMoves: string | null;
-      moves: TimedMove[] | null;
-    }> = await this.scores.query(
-      `SELECT s."userId" AS "userId", r."packedMoves" AS "packedMoves", r.moves AS moves
-       FROM minesweeper_replays r JOIN minesweeper_scores s ON s.id = r."scoreId"
-       WHERE s."userId" <> $1
-         AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")`,
-      [userId]
-    );
-    const players = new Set<string>();
-    const reference: number[] = [];
-    for (const r of rows) {
-      const other = r.packedMoves ? unpackMoves(r.packedMoves) : r.moves;
-      if (!other) continue;
-      players.add(r.userId);
-      for (const g of gapsOf(other)) reference.push(g);
-    }
-    if (players.size < KS_MIN_REFERENCE_PLAYERS || reference.length < KS_MIN_REFERENCE_GAPS) {
-      this.logger.debug(
-        `minesweeper rhythm distance skipped user=${userId}: reference too thin players=${players.size} gaps=${reference.length}`
-      );
-      return false;
-    }
-    const distance = ksDistance(gapsOf(moves), thinned(reference, KS_REFERENCE_GAPS_MAX));
-    if (distance === null || distance <= KS_REFUSAL_DISTANCE) return false;
-    this.logger.warn(
-      `minesweeper reject impossible_rhythm_distance user=${userId} moves=${moves.length} duration=${durationMs} ks=${distance.toFixed(3)} reference_players=${players.size} reference_gaps=${reference.length}`
-    );
-    return true;
-  }
-
-  /**
    * Keeps the timed log of a verified win for a moderator's replay. The win is already recorded, so a
    * failure here must not turn an honest solve into an error for the player: it is logged loudly (a
    * score with no replay cannot be checked) and the submit goes on.
@@ -714,6 +684,10 @@ export class MinesweeperService {
       domTampered: boolean | null;
       travelRho: number | null;
       gapTail: number | null;
+      gamePace: number | null;
+      medianGapMs: number | null;
+      gapShape: number | null;
+      flagTapShare: number | null;
     }> = await this.scores.query(
       `
       SELECT DISTINCT ON (s."userId")
@@ -726,7 +700,11 @@ export class MinesweeperService {
         s."honestOdds" AS "honestOdds",
         s."domTampered" AS "domTampered",
         s."travelRho" AS "travelRho",
-        s."gapTail" AS "gapTail"
+        s."gapTail" AS "gapTail",
+        s."gamePace" AS "gamePace",
+        s."medianGapMs" AS "medianGapMs",
+        s."gapShape" AS "gapShape",
+        s."flagTapShare" AS "flagTapShare"
       FROM minesweeper_scores s
       WHERE NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
         AND ${sameSideAsSql(viewerId, 's."userId"')}
@@ -766,6 +744,10 @@ export class MinesweeperService {
         domTampered: r.domTampered ?? null,
         travelRho: r.travelRho ?? null,
         gapTail: r.gapTail ?? null,
+        gamePace: r.gamePace ?? null,
+        medianGapMs: r.medianGapMs ?? null,
+        gapShape: r.gapShape ?? null,
+        flagTapShare: r.flagTapShare ?? null,
         rejections: refused.get(r.userId) ?? 0,
       });
 
@@ -865,6 +847,21 @@ export class MinesweeperService {
   }
 
   /**
+   * The ranked challenges of an account that were STARTED, as `stats` counts them: `played`, `submitted`, `rejected`,
+   * the legacy `expired`, and an `open` row issued before `STATS_STARTED_CUTOFF` - never an unplayed spare.
+   */
+  private async startedChallenges(userId: string): Promise<number> {
+    const rows = (await this.challenges.query(
+      `SELECT COUNT(*)::int AS played FROM minesweeper_challenges
+       WHERE "userId" = $1
+         AND (status IN ('played', 'submitted', 'rejected', 'expired')
+              OR (status = 'open' AND "startedAt" < $2))`,
+      [userId, STATS_STARTED_CUTOFF]
+    )) as Array<{ played: number | string }>;
+    return Number(rows[0]?.played ?? 0);
+  }
+
+  /**
    * The caller's own ranked record. Only RANKED games are known to the server: a casual game never
    * opens a challenge, so "played" is the challenges ACTUALLY STARTED (`played`, `submitted`,
    * `rejected`, the legacy `expired`, and the `open` rows issued before `STATS_STARTED_CUTOFF`, which
@@ -872,14 +869,8 @@ export class MinesweeperService {
    * game that was lost, abandoned or rejected.
    */
   async stats(userId: string) {
-    const [challengeRows, aggregateRows, recent, standing] = await Promise.all([
-      this.challenges.query(
-        `SELECT COUNT(*)::int AS played FROM minesweeper_challenges
-         WHERE "userId" = $1
-           AND (status IN ('played', 'submitted', 'rejected', 'expired')
-                OR (status = 'open' AND "startedAt" < $2))`,
-        [userId, STATS_STARTED_CUTOFF]
-      ) as Promise<Array<{ played: number | string }>>,
+    const [startedCount, aggregateRows, recent, standing] = await Promise.all([
+      this.startedChallenges(userId),
       this.scores.query(
         `
         SELECT COUNT(*)::int AS won,
@@ -915,7 +906,7 @@ export class MinesweeperService {
 
     const won = Number(aggregateRows[0]?.won ?? 0);
     // A score always has its challenge, but never trust that for a ratio: won cannot exceed played.
-    const played = Math.max(Number(challengeRows[0]?.played ?? 0), won);
+    const played = Math.max(startedCount, won);
     const aggregate = aggregateRows[0];
     return {
       played,
@@ -1083,6 +1074,12 @@ export class MinesweeperService {
       `SELECT "displayName" FROM users WHERE id = $1`,
       [score.userId]
     );
+    const [startedCount, wins] = await Promise.all([
+      this.startedChallenges(score.userId),
+      this.scores.count({ where: { userId: score.userId } }),
+    ]);
+    // A score always has its challenge, but never trust that for a ratio: won cannot exceed started.
+    const started = Math.max(startedCount, wins);
     this.logger.log(
       `minesweeper profile read score=${scoreId} user=${score.userId} by=${adminId} own_games=${own.games} other_games=${others.games}`
     );
@@ -1107,6 +1104,12 @@ export class MinesweeperService {
       },
       witnessed: score.witnessed,
       honestOdds: score.honestOdds,
+      // What the game was played with, and how often the account wins what it starts: CONTEXT for the reader
+      // (owner, 2026-12-10), never a mark. A challenge started and not yet submitted (a win still waiting on its
+      // device to be sent) counts as not won until it lands.
+      pointerType: score.pointerType ?? null,
+      deviceClass: score.deviceClass ?? null,
+      account: { started, won: wins, winRate: started > 0 ? wins / started : null },
     };
   }
 

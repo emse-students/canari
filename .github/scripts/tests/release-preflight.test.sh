@@ -705,6 +705,62 @@ G8_ALPHA=''
 expect_g8 1 "once one exists (gate 7 found none)" "with no pre-release resolved, the hint says so rather than inventing a tag"
 rm -rf "$G8"
 
+printf '\ngate 9: a stable is refused while a reading is owed against its version (owner, 2026-12-11)\n'
+# =================================================================================================
+# THE RULE IS "ZERO READINGS OWED", MADE MECHANICAL: a stable ships its latest alpha's tree, so an open
+# `Reading owed - ` entry targeting the version would ship unread. The gate runs the REAL plan.mjs
+# against a scratch tree holding one entry, so a green result here is the script's own answer.
+if grep -qxF '  owed_readings_gate' "$PREFLIGHT"; then
+  pass 'release-preflight.sh asks gate 9 through owed_readings_gate'
+else
+  fail 'release-preflight.sh does not run gate 9'
+fi
+G9="$(mktemp -d)"
+G9_TIER="$(cd "$HERE/../../.." && bun -e "import { TIERS } from './tools/backlog-plan/plan.mjs'; console.log(TIERS[0])")"
+mkdir -p "$G9/tools/backlog-plan" "$G9/docs/wiki/backlog.d"
+cp "$HERE/../../../tools/backlog-plan/plan.mjs" "$G9/tools/backlog-plan/plan.mjs"
+printf '## Reading owed - a thing to read on a phone\n\ntarget: %s\nreading-bucket: D\nreading-when: now\nreading-procedure: Open the thing on the phone and see that it opens; PASS = it opens.\n' "$G9_TIER" \
+  >"$G9/docs/wiki/backlog.d/reading-owed-a-thing.md"
+printf '## P2 - an ordinary entry\n\ntarget: %s\n' "$G9_TIER" >"$G9/docs/wiki/backlog.d/p2-an-ordinary-entry.md"
+gate9() {
+  G9_OUT="$(
+    FAILED=0
+    ok() { printf 'OK %s\n' "$1"; }
+    refuse() { FAILED=1; printf 'REFUSE %s\n' "$1"; }
+    hint() { printf 'HINT %s\n' "$1"; }
+    PLAN_SCRIPT="$G9/tools/backlog-plan/plan.mjs" VERSION="$1" owed_readings_gate
+    printf 'FAILED=%s\n' "$FAILED"
+  )"
+}
+gate9 "$G9_TIER"
+if grep -qx 'FAILED=1' <<<"$G9_OUT" && grep -qF 'REFUSE '"$G9_TIER"' still owes a reading: reading-owed-a-thing.md' <<<"$G9_OUT" &&
+  ! grep -qF 'p2-an-ordinary-entry' <<<"$G9_OUT"; then
+  pass 'an owed reading targeting the stable refuses and names the entry, not the ordinary ones'
+else
+  fail "an owed reading did not refuse as it must: $G9_OUT"
+fi
+gate9 '9.9.9'
+if grep -qx 'FAILED=0' <<<"$G9_OUT" && grep -qF 'OK ok   no reading is owed against 9.9.9' <<<"$G9_OUT"; then
+  pass 'a reading targeting ANOTHER version leaves this stable free'
+else
+  fail "a reading of another version refused: $G9_OUT"
+fi
+rm "$G9/docs/wiki/backlog.d/reading-owed-a-thing.md"
+gate9 "$G9_TIER"
+if grep -qx 'FAILED=0' <<<"$G9_OUT"; then
+  pass 'with the reading deleted the stable is free, an ordinary entry never counting'
+else
+  fail "no reading is owed yet the gate refused: $G9_OUT"
+fi
+rm "$G9/tools/backlog-plan/plan.mjs"
+gate9 "$G9_TIER"
+if grep -qx 'FAILED=1' <<<"$G9_OUT" && grep -qF 'REFUSE could not decide' <<<"$G9_OUT"; then
+  pass 'a plan script that cannot run is undecidable and refuses, never permission'
+else
+  fail "an unrunnable plan script was taken as permission: $G9_OUT"
+fi
+rm -rf "$G9"
+
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then
   printf '%s of %s assertions FAILED\n' "$FAIL" "$((PASS + FAIL))"

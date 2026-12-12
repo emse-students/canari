@@ -168,3 +168,21 @@ Existing components, found before writing any: `ui/Button`, `ui/Input`, `ui/Sele
 - The `.ui-icon-button` header chrome keeps its 44 / 38 px until its migration; touch targets are
   governed by `touchTargets.test.ts`, which this page does not replace.
 - Switches and checkboxes are not controls in the sense of the three decisions.
+
+## The quiet field's contrast (2026-12-08)
+
+The quiet `Input` has no box, so its placeholder and the hairline under it are the whole field. Measured
+from the real tokens of `app.css` (WCAG relative luminance, on `--cn-surface`; asserted by
+`components/ui/quietContrast.test.ts`, which reads both themes from the file):
+
+| What | Before | After | Bar |
+| --- | --- | --- | --- |
+| Typed text (`--text-main`) | 20.38 light, 15.00 dark | unchanged | 4.5 |
+| Placeholder | `--text-muted` at 60%: 2.49 light, 3.94 dark (both FAIL) | `--text-muted` alone: 5.60 light, 8.91 dark | 4.5 |
+| Field hairline | `--cn-border` (10%): 1.25 light, 1.31 dark (FAIL) | new `--cn-border-field`: 3.36 light (45% black), 3.21 dark (35% white) | 3 (1.4.11) |
+
+`--cn-border` stays for cards and dividers (it feeds hundreds of sites and must stay discreet);
+`border-cn-border-field` is for a line that is a field's only affordance. The quiet control is used by
+the mail composer and its recipient field only (the other `quiet` props in the tree belong to the video
+sound button, a different component), so no other screen changes. Not yet taken: dark screenshots of the
+composer at 390 and 1280 px, before and after (no mailbox is reachable from the worktree); owed as a reading.

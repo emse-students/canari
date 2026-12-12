@@ -13,24 +13,6 @@ export const PROFILE_MIN_GAP_MS = 20;
 export const PROFILE_MAX_GAP_MS = 60_000;
 export const PROFILE_BINS = 48;
 
-/**
- * THE REFUSAL ON THE RHYTHM'S DISTANCE (owner, 2026-12-09: "bloquer avec ks pour les scores sous 4 minutes, ou dans le
- * top N"; chosen: refuse above 0.5, for a win under 4 minutes OR that takes a place of the top 10). The distance of a
- * game's gaps to every OTHER player's pooled gaps was 0.32 at most on the 154 human games under 4 minutes (4 players),
- * and 0.48 for the one slow player holding the tenth place: 0.5 sits above all of them, thinly. The bots that go over
- * it are mostly already refused (a rate above 5 a second) or marked (no long pause); what this adds is the narrow
- * bounded noise at a human speed (a uniform 250-400 ms is at 0.43 and still passes). Silent without a reference:
- * fewer than {@link KS_MIN_REFERENCE_PLAYERS} other players or {@link KS_MIN_REFERENCE_GAPS} gaps, and under
- * {@link KS_MIN_MOVES} moves.
- */
-export const KS_REFUSAL_DISTANCE = 0.5;
-export const KS_REFUSAL_UNDER_MS = 240_000;
-export const KS_MIN_MOVES = 100;
-export const KS_MIN_REFERENCE_PLAYERS = 5;
-export const KS_MIN_REFERENCE_GAPS = 5000;
-/** The most gaps of the reference compared against, evenly thinned, so one submit stays cheap. */
-export const KS_REFERENCE_GAPS_MAX = 60_000;
-
 /** A game with fewer moves than this has too few gaps to profile. */
 export const PROFILE_MIN_MOVES = 20;
 
@@ -145,7 +127,10 @@ export function spreadOf(
  * The Kolmogorov-Smirnov distance between two sets of gaps, on a log scale (so a pause and a flick weigh by ratio):
  * the largest gap between their cumulative shares, 0 for the same distribution and 1 for disjoint ones. A DISTANCE to
  * be read against what hands measured, never a p-value: the gaps of a game are not independent and every player has a
- * signature, so the textbook test rejects nearly every honest game. Null when either set is empty.
+ * signature, so the textbook test rejects nearly every honest game. Null when either set is empty. Read by a person
+ * on the profile page only: it REFUSED a win from 2026-12-09 to 2026-12-10 and was demoted (a bot drawing its gaps
+ * from real human gaps scores 0.04, a slow honest player sat 0.016 under the line, and the reference is the stored
+ * games themselves, so it can be poisoned).
  */
 export function ksDistance(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number | null {
   if (a.length === 0 || b.length === 0) return null;

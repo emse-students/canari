@@ -147,6 +147,7 @@ import {
   type LydiaRefusalsFinal,
   mapCorePaymentError,
   lydiaReadinessRefusal,
+  lydiaRefusalDetail,
 } from '../common/core-payment-error';
 import {
   describeCursus,
@@ -673,6 +674,28 @@ export function productUpdateCollects(
     if (sortedJson(next ?? null) !== sortedJson(product[field] ?? null)) return 'price';
   }
   return null;
+}
+
+/**
+ * The fields of a product update that really differ from the stored row, by name - what the audit
+ * line of an edit says, so a save that only repeats the form's other fields is not read as a price
+ * change. Names only: a description is free text and never logged, a price shows as its cents.
+ */
+export function changedProductFields(
+  product: Record<string, unknown>,
+  dto: Record<string, unknown>
+): string[] {
+  const changed: string[] = [];
+  for (const [field, next] of Object.entries(dto)) {
+    if (next === undefined) continue;
+    if (sortedJson(next ?? null) === sortedJson(product[field] ?? null)) continue;
+    changed.push(
+      field === 'amountCents'
+        ? `amountCents(${String(product[field] ?? 'none')}->${String(next ?? 'none')})`
+        : field
+    );
+  }
+  return changed;
 }
 
 @Injectable()
@@ -1590,12 +1613,20 @@ export class ProductsService {
     associationId: string,
     productId: string,
     dto: UpdateProductDto,
-    isGlobalAdmin: boolean
+    isGlobalAdmin: boolean,
+    actorUserId?: string
   ): Promise<SafeProduct> {
     const product = await this.productRepo.findOne({
       where: { id: productId, associationId },
     });
     if (!product) throw new NotFoundException('Product not found');
+    // Judged against the stored row NOW: the edit mutates it below. The audit line is written
+    // only once every check has passed (see `applyEdits`), so a refused edit never logs "edited".
+    const changedFields =
+      changedProductFields(
+        product as unknown as Record<string, unknown>,
+        dto as unknown as Record<string, unknown>
+      ).join(', ') || 'no field changed';
     const owner = await this.assoRepo.findOne({
       where: { id: associationId },
       select: {
@@ -1742,6 +1773,13 @@ export class ProductsService {
         target.maxPurchasesPerUser = null;
         target.maxPurchasesTotal = null;
       }
+      // The audit line of an edit: who, which fields (never a description's text). A price change
+      // applies to the NEXT purchase only - a purchase and its checkout carry the amount they were
+      // issued at, so history is never rewritten. Written after every check, just before the save.
+      this.logger.log(
+        `[AUDIT] [SHOP] product ${productId.slice(0, 8)} of association ${associationId.slice(0, 8)} edited by ` +
+          `${(actorUserId ?? 'unknown').slice(0, 8)}: ${changedFields}`
+      );
     };
     const retags =
       product.type === 'membership' &&
@@ -2497,7 +2535,8 @@ export class ProductsService {
           const reissue = await this.associationsService.revertLydiaReadinessAfterRefusal(
             vendorToken,
             cause,
-            { path: 'shop', id: checkout.id }
+            { path: 'shop', id: checkout.id },
+            lydiaRefusalDetail(err)
           );
           if (reissue && !bridgeReissue) {
             // NOT a fallback: the owner's decision for the bridge, scoped to error 5 on the

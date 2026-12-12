@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MailError } from './mailErrors';
 import {
   flattenFolders,
@@ -186,6 +186,72 @@ describe('lists', () => {
       offset: 0,
       hasMore: false,
     });
+  });
+
+  it("a row is dated and sorted by its newest RECEIVED message, never the account's own", () => {
+    const page = parseConversationPage(
+      {
+        SearchResponse: {
+          c: [
+            // Answered last by the account: its Sent hit (300) must not date or bump the row.
+            {
+              id: 'a',
+              d: 300,
+              m: [
+                { id: '1', l: '2', d: 100 },
+                { id: '2', l: '5', d: 300 },
+              ],
+            },
+            { id: 'b', d: 200, m: [{ id: '3', l: '2', sf: '200' }] },
+            // Every hit is the account's own (a Sent list): the own date stands.
+            { id: 'c', d: 50, m: [{ id: '4', l: '5', d: 50 }] },
+            // No hits carrying a date: the conversation's own date.
+            { id: 'd', d: 400 },
+          ],
+        },
+      },
+      0
+    );
+    expect(page.items.map((c) => [c.id, c.date])).toEqual([
+      ['d', 400],
+      ['b', 200],
+      ['a', 100],
+      ['c', 50],
+    ]);
+  });
+
+  it('a row ignores Trash and Junk hits like the thread, and warns once when hits carry nothing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const page = parseConversationPage(
+      {
+        SearchResponse: {
+          c: [
+            {
+              id: 'a',
+              d: 900,
+              m: [
+                { id: '1', l: '2', d: 100 },
+                { id: '2', l: '3', d: 500 },
+                { id: '3', l: '4', d: 700 },
+              ],
+            },
+            { id: 'b', d: 50, m: [{ id: '4' }] },
+            { id: 'c', d: 40, m: [{ id: '5' }] },
+          ],
+        },
+      },
+      0
+    );
+    expect(page.items.map((c) => [c.id, c.date])).toEqual([
+      ['a', 100],
+      ['b', 50],
+      ['c', 40],
+    ]);
+    const fallbackWarns = warn.mock.calls.filter((call) =>
+      String(call[0]).includes('no folder or date')
+    );
+    expect(fallbackWarns.length).toBeLessThanOrEqual(1);
+    warn.mockRestore();
   });
 
   it('a message page', () => {

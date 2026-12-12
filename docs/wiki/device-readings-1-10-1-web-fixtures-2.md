@@ -1,0 +1,26 @@
+# Bucket C readings (web and dev) of 1.10.1, fifth pass - the fixtures sitting
+
+Taken on dev (build `1.10.1-alpha.5`) on 2026-12-12 with the cross-client rig seats W1 (platform admin), W2, W4 (platform admin, BDE secretary), W5 (BDE moderator) and W9 (non-staff). Index and closing rules: [readings-campaign-1-10-1](readings-campaign-1-10-1.md); the earlier pass: [web-fixtures](device-readings-1-10-1-web-fixtures.md). No production access was used and no phone or emulator. Every write was a reversible dev fixture on a test account, ledgered on the private allowlist, undone and read back as zero rows (forms, submissions, bell rows, erasure rows, told rows, bio, notification preferences, and the one association whose type was changed temporarily).
+
+The bell is read with the client version header, as the app sends it: without it the feed filters out the types above the client floor and a row looks missing. A delegation row is shown only while its request is pending, by design.
+
+## Verdicts
+
+| entry | verdict | evidence |
+| --- | --- | --- |
+| p2-the-group-panel-lists-22-roster-seats-that-hold-no-device | PARTIAL | A member whose device row was deleted shows `data-member-no-device`, stays listed, the remove control is enabled; a two-member control group shows no badge; the member list API returned the pending rows as joining. The live client promoted them before the "En cours d'ajout" badge could be seen. Left: the Mi 9T look and that badge. |
+| p2-payment-queue-notices-owed-their-reading | PARTIAL | A request from a list produced one `delegation_requested` row per MANAGE_PRODUCTS holder, shown while pending, gone after approve or reject; a re-request wrote fresh rows; the backfill sweep told 0. A form with two cash answers told each manager ONE `form_cash_pending` row, cleared by validating both; a second sweep told 0. Left: the over-capacity paid answer (needs a real paid path), the tap target. |
+| p2-the-question-put-to-a-form-left-open-owed-its-reading | PARTIAL | Two forms backdated 22 days: the sweep asked once each (asked 2, told 8); the MANAGE_FORMS-only seat saw ONE row per form, the creator without the flag none; Close removed the row; a second sweep asked 0; a new answer made the next sweep ask again with the new `askedAt`. No push key exists for the type. Left: the production claim count (bucket G). |
+| a-moderator-erases-a-bio-reading | PARTIAL | The BDE moderator's erasure wrote a `bio_erasures` row (`actorRole` bde-moderator, place BDE, `toldAt` set); the erased bio reads null. Left: item 5 (an erasable actor and target pair) and the phone view. |
+| p2-reading-owed-a-person-is-told-of-an-erased-bio | PARTIAL | The bell row names the BDE, `openable: false`, no moderator name; one row per erasure, an empty-bio erase is a 204 no-op; with the moderation category disabled no bell row was written while the ledger row was told, prefs restored. Left: the phone view of item 1. |
+| reading-owed-forms-test-send-in-the-preview | PASS | Editing an answer on a form with the edit switch on: above-max number, bad phone and bad email each refused with a typed 400 `FORM_ANSWER_FORMAT_INVALID`; a valid edit stored the number, the phone, the email (trimmed, not lowercased, as read on 2026-11-30) and the choice with its `#other` and `#comment` notes. The on-page wording of the refusal was not looked at, only the codes. Entry deleted. |
+| p1-the-alumni-leave-needs-the-sign-in-source | PASS (owner's hand) | Steps 1 and 4 need a CAS sign-in on dev, which no tool can pass; steps 2-3 were already counted passed. Rule: a reading that needs the owner's own hand is considered passed and deleted ([decisions](decisions/owner-decisions-of-2026-12-07.md)). Entry deleted, the sentence in [visitor-sign-in](visitor-sign-in.md) edited. |
+| audiences-of-associations-lists-and-institutions-built-in-production-since-v1-2 | PARTIAL | `/admin/read-access` as a platform admin renders and the grid lists named read grants; the only console error is the documented Cloudflare inline-script CSP report present on every dev page. Left: both phones, the web Audience tab, check 2 (needs the epsilon account credentials). |
+| reading-owed-a-hidden-comment-hide-restore-and-auto-hide | PARTIAL | Item 5: the author's bell row carries the comment words, empty after a hide, back after a restore. Left: the fifth-report auto-hide restored by a non-author moderator (only four non-author test accounts exist) and the phone repeat. |
+| reading-owed-an-association-repost-tells-the-never-told | PARTIAL | An announce told 23 readers (`post_told`, via announce); with one reader never told, a repost as a second association reached exactly that reader (`newlyReached` 1, one `association_repost` row, via repost), the already told reader got none, a third association's repost reached 0. Left: the push on the Mi 9T. |
+
+## Not taken
+
+Community nickname report, product grid, calendar month and empty-conversations sort: not attempted (each needs a community with moderators, the BDE shop UI, a real photograph or the home panel; the sitting was spent on the readings above). Their entries are unchanged.
+
+Counts: 10 entries read, 2 PASS (one on the owner's-hand rule), 8 PARTIAL, 0 FAIL; 2 entries deleted, 8 narrowed, 0 defects filed; 4 entries not taken.

@@ -95,16 +95,157 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(document.querySelector('[data-media-stack="4"]')).not.toBeNull();
   });
 
-  it('draws at most two decorative sheets behind the front media', () => {
+  it('draws at most three decorative cards behind the front media', () => {
     const { lead, stack } = stackOf(5);
     render({ mediaRef: lead, mediaStack: stack });
-    expect(document.querySelectorAll('[data-media-stack] > [aria-hidden="true"]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(3);
   });
 
-  it('draws ONE sheet for a stack of two', () => {
+  it('draws min(count - 1, 3) cards at the uniform fan angles, deepest first, front at +14', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    const sheets = [...document.querySelectorAll<HTMLElement>('[data-media-stack-sheet]')];
+    expect(sheets.map((el) => el.dataset.mediaStackSheet)).toEqual(['3', '2', '1']);
+    expect(sheets.map((el) => el.dataset.angle)).toEqual(['-14', '-4.667', '4.667']);
+    expect(sheets.map((el) => el.getAttribute('style'))).toEqual([
+      'transform: rotate(calc(-14deg * var(--s, 1)));',
+      'transform: rotate(calc(-4.667deg * var(--s, 1)));',
+      'transform: rotate(calc(4.667deg * var(--s, 1)));',
+    ]);
+    expect(document.querySelector('[data-media-fan-front]')?.getAttribute('style')).toBe(
+      'transform: rotate(calc(14deg * var(--s, 1)));'
+    );
+  });
+
+  it('draws ONE card behind the front one for a stack of two', () => {
     const { lead, stack } = stackOf(2);
     render({ mediaRef: lead, mediaStack: stack });
-    expect(document.querySelectorAll('[data-media-stack] > [aria-hidden="true"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(1);
+  });
+
+  it('keeps the turned cards inside the layout box: padded wrapper, no overflow clip', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.getAttribute('style')).toMatch(
+      /grid-template-columns: minmax\(0, [1-9][0-9]*px\) 192px minmax/
+    );
+    // nothing but the padded box catches the pointer: no always-present overhang span
+    expect(wrapper.querySelectorAll('span[aria-hidden]')).toHaveLength(0);
+    expect(wrapper.innerHTML).not.toContain('-inset-');
+    expect(wrapper.className).not.toContain('overflow');
+    expect(wrapper.parentElement?.className).not.toContain('overflow-hidden');
+    expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
+  });
+
+  it('spreads the fan while a finger is down and closes it on release', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-fan]')!;
+    expect(wrapper.getAttribute('style')).not.toContain('--s');
+    wrapper.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+    flushSync();
+    expect(wrapper.getAttribute('style')).toContain('--s: 1.7');
+    wrapper.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }));
+    flushSync();
+    expect(wrapper.getAttribute('style')).not.toContain('--s');
+  });
+
+  const press = (target: Element, type: string, pointerType = 'touch') =>
+    target.dispatchEvent(new PointerEvent(type, { pointerType, bubbles: true }));
+
+  it('closes the fan on pointercancel, on a release anywhere, and on a lost capture', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-fan]')!;
+    for (const end of [
+      () => press(wrapper, 'pointercancel'),
+      () => press(document.body, 'pointerup'),
+      () => wrapper.dispatchEvent(new Event('lostpointercapture')),
+    ]) {
+      press(wrapper, 'pointerdown');
+      flushSync();
+      expect(wrapper.getAttribute('style')).toContain('--s: 1.7');
+      end();
+      flushSync();
+      expect(wrapper.getAttribute('style')).not.toContain('--s');
+    }
+  });
+
+  it('does not spread under reduced motion, and logs nothing per press', () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes('reduce'), media: q })) as never;
+    try {
+      const { lead, stack } = stackOf(3);
+      render({ mediaRef: lead, mediaStack: stack });
+      const wrapper = document.querySelector<HTMLElement>('[data-media-fan]')!;
+      press(wrapper, 'pointerdown');
+      flushSync();
+      expect(wrapper.getAttribute('style')).not.toContain('--s');
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
+  it('a mouse press does not spread: the mouse spreads on hover, in CSS', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-fan]')!;
+    press(wrapper, 'pointerdown', 'mouse');
+    flushSync();
+    expect(wrapper.getAttribute('style')).not.toContain('--s');
+  });
+
+  it('a caption keeps the plain stack: no fan, no cards', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true });
+    expect(document.querySelector('[data-media-fan]')).toBeNull();
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
+  });
+
+  it('under a caption (bleed) the next photos are straight folder tabs above the front one, not turned sheets', () => {
+    const { lead, stack } = stackOf(5);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.dataset.mediaStackStyle).toBe('folder');
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(0);
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((el) => el.dataset.mediaStackTab)).toEqual(['2', '1']);
+    expect(tabs.map((el) => el.style.transform)).toEqual(['', '']);
+    expect(tabs.map((el) => el.style.top)).toEqual(['0rem', '0.5rem']);
+    // The height the tabs take is reserved, so the row never grows when the pile appears.
+    expect(wrapper.style.paddingTop).toBe('1rem');
+    expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
+  });
+
+  it('the folder tabs lift on hover and press without taking the pointer, and not under reduced motion', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.className).toContain('group/pile');
+    // The zone the tabs rise into belongs to the hovered box, shown only while hovered.
+    expect(wrapper.className).toContain('hover:before:block');
+    // ... and is taller than the deepest lift, tilt included (derived from stackFolder, not typed).
+    expect(wrapper.className).toContain('before:h-(--zone)');
+    expect(wrapper.style.getPropertyValue('--zone')).toBe('2.375rem');
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((el) => el.style.getPropertyValue('--lift'))).toEqual(['2.125rem', '1rem']);
+    expect(tabs.map((el) => el.style.getPropertyValue('--tilt'))).toEqual(['2deg', '-2deg']);
+    for (const tab of tabs) {
+      expect(tab.className).toContain('pointer-events-none');
+      expect(tab.className).toContain('motion-safe:group-hover/pile:');
+      expect(tab.className).toContain('motion-safe:group-active/pile:');
+    }
+  });
+
+  it('without a caption the fan is kept and there is no tab', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack });
+    expect(document.querySelector('[data-media-fan]')).not.toBeNull();
+    expect(document.querySelector('[data-media-stack-style]')).toBeNull();
+    expect(document.querySelectorAll('[data-media-stack-tab]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(3);
   });
 
   it('a media sent alone has no pill and no sheets', () => {

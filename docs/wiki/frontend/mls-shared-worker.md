@@ -478,6 +478,24 @@ go dead in every tab. Giving each a hand-over (or the worker's own run) is pull 
 so "no gesture changes when the worker installs" is NOT claimed. Pull request 4 then
 installs a worker gesture host (`runsHere()` false in every tab, `handOver` a call over the port).
 
+**Proved, 2026-12-12 (the draft's resumption).** Two tests carry the claim "every commit-bearing
+gesture goes through the one host and two tabs never both commit one group". (1) In
+`mlsGestureHost.test.ts`: every `kind` of the `DelegatedCommitOp` union (the creations, `invite`,
+`remove` - which is also the leave and the removal sweep -, `emit-frame` for a send, a rename and a pin
+change, the Graine key-group entries and seals, the missing-seed ask) is read out of
+`tabCommitDelegation.ts` and must have a caller that hands it over through `mlsGestureHost().handOver`
+(or `enterKeyGroupOnGesture`, which does); a gesture calling `delegateCommitToLeader` directly fails
+both that and the offender scan. (2) `BaseMlsService.twoTabCommit.test.ts`: the central guard is
+`runCommitTransaction` (plus the entry guards of `externalJoin` and `refreshOwnLeaf`); each service
+method that stages a commit (`addMember`, `replaceMember`, `addMembersBulk`, `removeMember`,
+`removeMemberDevice`, `removeDepartedMembers`, `refreshOwnLeaf`, the external join) is refused,
+typed, in a follower and in a leader promoted in place, and with two tabs of one account on one group
+the leader reaches the commit once and the follower zero times. Mutation: removing the guard of
+`runCommitTransaction` fails 19 of the 23 tests (the leaf refresh survives only through its own entry
+guard); routing one gesture around the host fails two. A rename and a leave have no commit method of
+their own (the rename is a frame, the leave is a removal), so they are covered by the `emit-frame` and
+`remove` kinds.
+
 ## Readings owed
 
 On dev, once slice 3's switch is on for dev:

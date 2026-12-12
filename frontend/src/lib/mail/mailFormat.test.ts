@@ -12,7 +12,6 @@ import {
   rowFaces,
   mailFirstName,
   foldRecipients,
-  initiallyExpanded,
 } from './mailFormat';
 
 /** The list's words: a sender, a date, a search - pure, the clock a parameter. */
@@ -155,16 +154,5 @@ describe('foldRecipients', () => {
     expect(foldRecipients(['a', 'b', 'c'])).toEqual({ shown: ['a', 'b', 'c'], others: 0 });
     expect(foldRecipients(['a', 'b', 'c', 'd', 'e'])).toEqual({ shown: ['a', 'b'], others: 3 });
     expect(foldRecipients([])).toEqual({ shown: [], others: 0 });
-  });
-});
-
-describe('initiallyExpanded', () => {
-  const msg = (id: string, unread = false) => ({ id, flags: { unread } });
-  it('opens a lone message', () => {
-    expect([...initiallyExpanded([msg('a')])]).toEqual(['a']);
-  });
-  it('opens the newest and every unread one, folds the earlier read ones', () => {
-    const open = initiallyExpanded([msg('new'), msg('mid', true), msg('old')]);
-    expect([...open].sort()).toEqual(['mid', 'new']);
   });
 });

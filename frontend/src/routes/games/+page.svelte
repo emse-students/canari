@@ -103,6 +103,10 @@
     if (reason === 'low_odds') return m.minesweeper_review_low_odds();
     if (reason === 'no_travel_time') return m.minesweeper_review_no_travel_time();
     if (reason === 'no_long_pauses') return m.minesweeper_review_no_long_pauses();
+    if (reason === 'fast_game_pace') return m.minesweeper_review_fast_game_pace();
+    if (reason === 'fast_median_gap') return m.minesweeper_review_fast_median_gap();
+    if (reason === 'narrow_rhythm') return m.minesweeper_review_narrow_rhythm();
+    if (reason === 'no_flags_or_chords') return m.minesweeper_review_no_flags_or_chords();
     if (reason === 'dom_tampered') return m.minesweeper_review_dom_tampered();
     return m.minesweeper_review_repeated_rejections();
   }

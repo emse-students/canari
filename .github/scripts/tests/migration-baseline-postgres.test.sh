@@ -57,7 +57,24 @@ fi
 
 OUT1="$(mktemp)"
 OUT2="$(mktemp)"
-trap 'rm -f "$OUT1" "$OUT2"' EXIT
+APPROVALS_BACKUP="$(mktemp)"
+cp "$MIGRATION_APPROVALS_FILE" "$APPROVALS_BACKUP"
+trap 'cp "$APPROVALS_BACKUP" "$MIGRATION_APPROVALS_FILE"; rm -f "$OUT1" "$OUT2" "$APPROVALS_BACKUP"' EXIT
+
+# A HELD migration (a file carrying the owner-hold marker) is refused by a deploy until its approval line is
+# merged, and this test deploys the WHOLE tree on a throwaway database: without this, one pending held file
+# fails the first deploy before any baseline is checked. The probe therefore approves, in the working copy
+# only and restored on exit, the CONTENT of every held file in the tree - the same `<path> <sha256>` line the
+# owner merges, so the hold check still runs its real comparison. The hold itself is proven by
+# deploy-migrations.test.sh.
+while IFS= read -r held; do
+  # A line already merged stays the owner's: a second one for the same path would be read as two answers.
+  grep -q "^$held " "$MIGRATION_APPROVALS_FILE" && continue
+  printf '%s %s\n' "$held" "$(sha256sum "$held" | cut -d' ' -f1)" >>"$MIGRATION_APPROVALS_FILE"
+done < <(grep -lE "$MIGRATION_HOLD_MARKER_PATTERN" apps/*/src/migrations/*.sql 2>/dev/null)
+
+# The caller's backup hook for an approved held file: a throwaway database has nothing to dump.
+migration_backup() { printf 'probe: no backup of the throwaway database before %s\n' "$1"; }
 
 printf '\nFIRST DEPLOY: an empty database is built by the baselines, then the newer files\n'
 ENVIRONMENT=dev apply_migrations </dev/null >"$OUT1" 2>&1

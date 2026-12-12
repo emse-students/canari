@@ -22,11 +22,14 @@ describe('undoPlan', () => {
     expect(undoPlan('move', '2', FOLDERS, '300')).toEqual({ fromFolderId: '300', toFolderId: '2' });
   });
 
-  it('offers none for a permanent delete, the Suivis view, or a move onto itself', () => {
+  it('offers none for a permanent delete, or a move onto itself', () => {
     expect(undoPlan('delete', '3', FOLDERS)).toBeNull();
-    expect(undoPlan('trash', null, FOLDERS)).toBeNull();
     expect(undoPlan('move', '300', FOLDERS, '300')).toBeNull();
     expect(undoPlan('read', '2', FOLDERS)).toBeNull();
+  });
+
+  it('offers one in the Suivis view: each message returns to its own folder', () => {
+    expect(undoPlan('trash', null, FOLDERS)).toEqual({ fromFolderId: '3', toFolderId: null });
   });
 
   it('offers none when the destination is not in the tree', () => {

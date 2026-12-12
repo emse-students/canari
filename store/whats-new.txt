@@ -1,12 +1,12 @@
-version: 1.10.0
+version: 1.10.1
 Nouveau :
-- Les photos et vidéos envoyées ensemble forment une pile
-- Tout marquer comme lu, dans chaque liste
-- Le Tableau de bord devient Menu
-- Tout sélectionner dans un dossier du Mail
-- De nouveaux sons Canari
+- Un annuaire avec des fiches de contact
+- Plusieurs photos envoyées ensemble forment une pile
+- Envoyer son journal à l'équipe depuis les réglages
+- Un mail envoyé peut être annulé pendant cinq secondes
+- Le profil montre ses dernières publications
 Corrigé :
-- Un nouveau mail s'affiche sans recharger
-- Une notification ouvre la bonne conversation
-- L'en-tête en verre est de retour dans les conversations
-- L'image des invitations à une communauté s'affiche
+- Une réaction depuis l'application prévient bien l'auteur
+- Un fichier joint ouvre le message qui l'a apporté
+- Les noms trop longs s'estompent au lieu d'être coupés
+- La recherche dans un groupe ignore les arrivées et départs

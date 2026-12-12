@@ -15,6 +15,7 @@ import {
   LYDIA_BUSINESS_BLOCKED,
   LYDIA_BUSINESS_NOT_VALIDATED,
   lydiaReadinessRefusal,
+  lydiaRefusalDetail,
   mapCorePaymentError,
   PAYMENT_PROVIDER_REFUSED,
   PROVIDER_MAX_AMOUNT_CENTS,
@@ -142,7 +143,7 @@ describe('the provider range mirrored from core-service', () => {
 
 describe('error 5 / 2701 - a request/do refused on the Business itself (lot 2)', () => {
   it.each([
-    [LYDIA_BUSINESS_NOT_VALIDATED, 'request-refused', PAYMENTS_NOT_ACTIVATED],
+    [LYDIA_BUSINESS_NOT_VALIDATED, 'request-refused', PAYMENTS_BLOCKED],
     [LYDIA_BUSINESS_BLOCKED, 'request-blocked', PAYMENTS_BLOCKED],
   ])('core`s %s is the cause %s and the payer`s typed 409 %s', (coreCode, cause, socialCode) => {
     const err = coreAnswer(400, { code: coreCode, providerCode: '5', message: 'refused' });
@@ -253,5 +254,22 @@ describe('coreRefusedRequest', () => {
     const body = source.slice(start, end);
     expect(body).not.toMatch(/new BadRequestException\(\s*[`'"]/);
     expect(body).not.toMatch(/throw new Error\(/);
+  });
+});
+
+describe('lydiaRefusalDetail - Lydia`s sentence, for display only', () => {
+  it('reads core`s message, cleaned and capped, and never decides anything', () => {
+    const err = coreAnswer(400, {
+      code: LYDIA_BUSINESS_BLOCKED,
+      message: "  Ce lieu d'activite\u0000est temporairement bloque ",
+    });
+    expect(lydiaRefusalDetail(err)).toBe("Ce lieu d'activite est temporairement bloque");
+    expect(
+      lydiaRefusalDetail(
+        coreAnswer(400, { code: LYDIA_BUSINESS_BLOCKED, message: 'y'.repeat(999) })
+      )
+    ).toHaveLength(300);
+    expect(lydiaRefusalDetail(coreAnswer(400, { code: LYDIA_BUSINESS_BLOCKED }))).toBeNull();
+    expect(lydiaRefusalDetail(new Error('no answer'))).toBeNull();
   });
 });

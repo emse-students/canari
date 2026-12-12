@@ -44,6 +44,7 @@ import fr.emse.canari.call.RingClosed
 import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.AwaitedReplies
+import fr.emse.canari.push.NameLesson
 import fr.emse.canari.push.BackgroundJoinAnswer
 import fr.emse.canari.push.BackgroundWelcomeAnswer
 import fr.emse.canari.push.BlindBannerReport
@@ -4310,7 +4311,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // A transport failure - the bad Wi-Fi of 2026-10-01 - is not an answer either. Said
                 // at WARN: the picture is lost for this notification, and a run of these is a radio
                 // or a server worth reading about.
-                Log.w(TAG, "$label: transport failure for ${subject.take(8)} (${e.javaClass.simpleName}) -> initials, not remembered")
+                // A name that does not resolve while the OS reports NO active network is the phone
+                // being offline (the push arrived with no network): one request per push, no retry,
+                // the notification shows initials. Info. With a network present it is a resolver or
+                // host problem and stays a warning.
+                if (ServerFetch.hasNoNetwork(e, hasActiveNetwork())) {
+                    Log.i(TAG, "$label: no network for ${subject.take(8)} (${e.javaClass.simpleName}) -> initials, not remembered")
+                } else {
+                    Log.w(TAG, "$label: transport failure for ${subject.take(8)} (${e.javaClass.simpleName}) -> initials, not remembered")
+                }
                 null
             } catch (e: Exception) {
                 // Not the network: a defect in how this was called - a fetch on the main thread
@@ -4402,6 +4411,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 level == 'W' -> Log.w(TAG, line) // log-safe: the same PushShowOutcome.line, system words only
                 else -> Log.iRecorded(TAG, line) // log-safe: the same PushShowOutcome.line, system words only
             }
+        }
+
+        /**
+         * Whether the OS reports an active network right now, or `null` when it could not be read
+         * (logged): the one fact [ServerFetch.hasNoNetwork] needs besides the exception.
+         */
+        internal fun Context.hasActiveNetwork(): Boolean? = try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.activeNetwork != null
+        } catch (e: Exception) {
+            Log.w(TAG, "hasActiveNetwork: unreadable: ${e.javaClass.simpleName}")
+            null
         }
 
         /**
@@ -6009,6 +6030,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             absorbGraineSeeds(NativeCacheKey.retrieve(this), keyMaterial.seedsJson, groupId)
             return 0L
         }
+        // A SILENT NAME FRAME IS LEARNED, THEN TREATED LIKE ANY OTHER NOTHING-TO-RENDER (it shows
+        // nothing): the names copy is the only thing it owes.
+        (outcome as? PushDecrypt.NothingToRender)?.let {
+            learnSilentGroupName(groupId, it.nameStatementJson, pushServerAt, isGroup)
+        }
 
         // Everything below asks for the MESSAGE, and there is exactly one outcome that has one.
         val decrypted: DecryptedMessage? = (outcome as? PushDecrypt.Message)?.msg
@@ -6177,7 +6203,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // false`): a DM peer holds the same MLS keys and can send a rename frame, and a DM's title
         // is its peer's. Undeclared (null) is a server fault (the row could not be read), rare, and healed at the next
         // WebView restatement, which drops any id it no longer lists.
-        val learnsName = isGroup != false && decrypted?.nameStatementJson?.isNotEmpty() == true
+        val learnsName = NameLesson.owed(decrypted?.nameStatementJson, isGroup) != null
         val titleName = if (kindIsGroup == true || learnsName) {
             (if (learnsName) null else heldName)
                 ?: groupTitle(groupId, decrypted, groupName, cacheKey, pushServerAt, isGroup) ?: groupName
@@ -6337,6 +6363,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // not verify, a seed request: each is a real message the live push keeps the generic
             // line for, and so does the replay ([UnshownReason]).
             is PushDecrypt.NothingToRender -> {
+                // A held silent name frame teaches the copy exactly as the live push does.
+                learnSilentGroupName(fields.groupId, outcome.nameStatementJson, fields.pushServerAt, fields.isGroup)
                 val replay = HeldFrames.ofUnshown(outcome.reason)
                 if (replay == HeldFrames.Replay.EMPTY) dropLines(this, fields.groupId, replacing)
                 replay
@@ -6973,7 +7001,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * message, the other reasons hold one this path cannot draw - and a replay must not remove
          * the generic line of a real message ([UnshownReason]).
          */
-        class NothingToRender(val reason: UnshownReason) : PushDecrypt
+        class NothingToRender(
+            val reason: UnshownReason,
+            /**
+             * The `nameStatement` a SILENT name frame (`groupNamed`) carried, as Rust read it: the
+             * frame draws nothing but still names its group, so the names copy learns it
+             * ([learnSilentGroupName], [NameLesson]). Null for every other reason.
+             */
+            val nameStatementJson: String? = null,
+        ) : PushDecrypt
 
         /**
          * The foreground engine holds this frame - see `foregroundTookOver`.
@@ -8101,7 +8137,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 }
                 "plaintext-not-renderable" -> {
                     Log.d(TAG, "$where: decrypted, nothing renderable in it - no catch-up is owed")
-                    PushDecrypt.NothingToRender(UnshownReason.NOT_RENDERABLE)
+                    // A SILENT NAME FRAME rides this refusal with its statement (`classify_plaintext`):
+                    // dropping it here is what left a group created while the app was closed unnamed.
+                    PushDecrypt.NothingToRender(
+                        UnshownReason.NOT_RENDERABLE,
+                        json.optJSONObject("nameStatement")?.toString(),
+                    )
                 }
                 "graine-key-material" -> {
                     // The seeds ride ON the refusal, because `ok: false` is what the
@@ -10054,10 +10095,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR the title answer is unreadable: ${e.javaClass.simpleName} - the generic title")
             return null
         }
-        // The lesson is an outcome token, never a name; `learned` is the one that changes the copy.
-        answer.optString("nameLesson").takeIf { it.isNotEmpty() }?.let {
-            Log.i(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} lesson=$it") // log-safe: nameLesson is a fixed Rust token, never a name
-        }
+        logNameLesson(groupId, answer)
         val label = answer.optString("label").takeIf { !answer.isNull("label") && it.isNotEmpty() }
         val source = answer.optString("source")
         if (label != null && source == "sealed") {
@@ -10082,6 +10120,43 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.e(TAG, "[GROUP_LABEL] group=${ConversationRef.of(groupId)} ERROR no label ($reason) - the generic title")
         }
         return null
+    }
+
+    /** The lesson is an outcome token, never a name; `learned` is the one that changes the copy. */
+    private fun logNameLesson(groupId: String, answer: JSONObject) {
+        answer.optString("nameLesson").takeIf { it.isNotEmpty() }?.let {
+            Log.i(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} lesson=$it") // log-safe: nameLesson is a fixed Rust token, never a name
+        }
+    }
+
+    /**
+     * Teaches the names copy the statement of a SILENT name frame (`groupNamed`: a group created or
+     * answered while the app was closed), which draws no banner and so never reaches [groupTitle].
+     * The same Rust call, asked with no members: the title it answers is not used, the lesson is.
+     * No MLS state is touched - the decrypt that read the statement already ran. [NameLesson] decides
+     * whether one is owed; every refusal Rust gives is a `nameLesson` token, said here.
+     */
+    private fun learnSilentGroupName(groupId: String, statementJson: String?, serverAtMs: Long, declaredGroup: Boolean?) {
+        val statement = NameLesson.owed(statementJson, declaredGroup)
+        if (statement == null) {
+            if (!statementJson.isNullOrEmpty()) Log.d(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} a declared DM is never taught a name")
+            return
+        }
+        Log.d(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} a silent name frame - teaching the copy")
+        val ctx = MlsContextLoader.loadPushContext(this)
+        if (ctx == null) {
+            Log.w(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} no push context - the silent name frame is not learned")
+            return
+        }
+        try {
+            logNameLesson(groupId, JSONObject(nativeUnnamedGroupTitle(
+                MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, groupId, "", ctx.locale,
+                NativeCacheKey.retrieve(this), statement, serverAtMs,
+                when (declaredGroup) { true -> 1; false -> 0; null -> -1 },
+            )))
+        } catch (e: Exception) {
+            Log.e(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} ERROR the silent name frame was not learned: ${e.javaClass.simpleName}")
+        }
     }
 
     /**

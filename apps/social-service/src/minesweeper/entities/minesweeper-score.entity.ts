@@ -68,4 +68,33 @@ export class MinesweeperScore {
    */
   @Column({ type: 'double precision', nullable: true })
   gapTail!: number | null;
+
+  /**
+   * The marks of 2026-12-10 (migration 209, `minesweeper.review.ts`): moves a second over the whole game, the median
+   * gap between moves (ms), the 90th percentile of the gaps over their median, and the share of the moves that were
+   * explicit flags or taps without effect. NULL for a score written before the columns or a game under 100 moves; a
+   * moderator's list never accuses it.
+   */
+  @Column({ type: 'double precision', nullable: true })
+  gamePace!: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  medianGapMs!: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  gapShape!: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  flagTapShare!: number | null;
+
+  /**
+   * What the game was played with (migration 210): the pointer of its trusted presses (`mouse`, `touch`, `pen`,
+   * `mixed`) and the kind of device (`android-app`, `ios-app`, `desktop-app`, `web-mobile`, `web-desktop`). NULL for
+   * a build that did not say. Context for a global admin, never a refusal or a mark.
+   */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  pointerType!: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  deviceClass!: string | null;
 }

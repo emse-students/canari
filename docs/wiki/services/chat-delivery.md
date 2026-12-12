@@ -1866,7 +1866,7 @@ group names nobody. The client removes exactly those leaves
 | GET | `/api/mls/history/:groupId?after=&until=&limit=` | Incremental Redis Stream history; head in `X-History-Head`. Both history routes drop every row inside the READER's `withheld` windows - the gaps, and in a group conversation the span before their arrival ([history-reconciliation](../protocols/history-reconciliation.md#a-new-member-receives-nothing-from-before-their-arrival-decided-by-the-user-2026-10-21)) |
 | GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages for device |
 | POST | `/api/mls/messages/ack` | Acknowledge received messages |
-| POST | `/api/mls/notify-reaction` | Fire-and-forget reaction push to the message's author; a member of the conversation only ([the relay gate](#the-relay-routes-ask-the-group-2026-11-01)) |
+| POST | `/api/mls/notify-reaction` | Fire-and-forget reaction push to the message's author; a member of the conversation only ([the relay gate](#the-relay-routes-ask-the-group-2026-11-01); [what the author sees, per state](../frontend/mobile.md#how-a-reaction-notifies-its-author---the-one-account)) |
 
 #### The relay routes ask the group (2026-11-01)
 

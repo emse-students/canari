@@ -221,6 +221,14 @@ export class DirectoryQueryDto {
   @IsOptional()
   associationId?: string;
 
+  /**
+   * `name` asks for an A-Z order even with a name query (default: closest match first). The
+   * directory page groups its pages by initial letter and needs every page in the same order.
+   */
+  @IsIn(['name'])
+  @IsOptional()
+  sort?: 'name';
+
   @Type(() => Number)
   @IsInt()
   @Min(1)

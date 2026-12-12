@@ -79,7 +79,6 @@
         ...(text ? { reason: text, reasonVisible } : {}),
       });
       Log.i('BOOKINGS', `block added resource=${resource.id.slice(0, 8)}`);
-      showToast(m.bookings_block_done(), 'info');
       onClose(true);
     } catch (e) {
       const code = refusalCode(e);

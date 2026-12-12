@@ -15,6 +15,7 @@
   import { cancelRestore } from '$lib/navigation/scrollMemory';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
   import { onMount, tick, untrack } from 'svelte';
+  import { enforceMediaCacheCap } from '$lib/utils/mediaCacheLedger';
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
@@ -264,6 +265,9 @@
     // And the camera's volume-key and sensor flag a camera of the previous page may have left armed.
     initCameraHardware();
     themeStore.init();
+    // A device already over the media cache's cap comes under it now, not at its next download (the
+    // cache is device-wide, so no account is needed). Never throws; says one line only if it evicts.
+    void enforceMediaCacheCap();
     startTabIndicator();
     publishTextZoom();
     const disposeDynamicType = followIosDynamicType(isIosApp);
@@ -372,7 +376,7 @@
     if (inAppBrowser || dndAskDone || !isAndroidTauriRuntime() || !globalSession.isLoggedIn) return;
     dndAskDone = true;
     askCallChannelDndIfOwed(window, (message, action, onClose) =>
-      showToast(message, 'warning', DND_REGRANT_TOAST_MS, action, onClose)
+      showToast(message, 'error', { durationMs: DND_REGRANT_TOAST_MS, action, onDismiss: onClose })
     );
   });
 
@@ -946,7 +950,7 @@
        unconditionally and non-passively, which is what cost every scroll in the app its compositor. -->
   <div
     bind:this={appShell}
-    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-(--safe-area-inset-right) pl-(--safe-area-inset-left)"
   >
     <!-- ONE COLUMN FOR THE WINDOW-SCALE BANNERS. Both of these used to place themselves - `fixed top-0`
          at 120 and `fixed top-safe-area` at 50 - so when both were up the maintenance notice simply

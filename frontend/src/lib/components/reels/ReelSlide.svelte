@@ -435,10 +435,10 @@
   <div
     inert={overlayHidden}
     class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex max-h-full flex-col bg-linear-to-t from-black/80 via-black/50 to-transparent text-white {overlayHideClass} {turnedOverVideo
-      ? 'pl-[calc(var(--safe-area-inset-left,env(safe-area-inset-left,0px))+1rem)] ' +
+      ? 'pl-[calc(var(--safe-area-inset-left,0px)+1rem)] ' +
         (showRail
-          ? 'pr-[calc(var(--safe-area-inset-right,env(safe-area-inset-right,0px))+4rem)]'
-          : 'pr-[calc(var(--safe-area-inset-right,env(safe-area-inset-right,0px))+1rem)]')
+          ? 'pr-[calc(var(--safe-area-inset-right,0px)+4rem)]'
+          : 'pr-[calc(var(--safe-area-inset-right,0px)+1rem)]')
       : showRail
         ? 'pr-16 pl-4'
         : 'pr-4 pl-4'} {expanded ? 'pt-4' : turnedOverVideo ? 'pt-6' : 'pt-16'}"
@@ -496,12 +496,12 @@
           data-reel-author
         >
           <span class="shrink-0" aria-hidden="true"><PostAuthorAvatar {post} size="sm" /></span>
-          <span class="truncate text-sm font-bold" aria-hidden="true">{authorName}</span>
+          <span class="text-fade text-sm font-bold" aria-hidden="true">{authorName}</span>
         </a>
       {:else}
         <span class="flex min-w-0 items-center gap-2" data-reel-author>
           <span class="shrink-0"><PostAuthorAvatar {post} size="sm" /></span>
-          <span class="truncate text-sm font-bold">{authorName}</span>
+          <span class="text-fade text-sm font-bold">{authorName}</span>
         </span>
       {/if}
       <!-- The same date (`publishedAt`, never the row's `createdAt`), from the same helper, as the post
@@ -524,7 +524,7 @@
         {#if republished}
           <span class="shrink-0 opacity-70" aria-hidden="true">&middot;</span>
           <Repeat2 size={12} strokeWidth={2.5} class="shrink-0 opacity-70" aria-hidden="true" />
-          <span class="min-w-0 flex-1 basis-0 truncate opacity-70" data-reel-republished-by
+          <span class="text-fade min-w-0 flex-1 basis-0 opacity-70" data-reel-republished-by
             ><EmojiText text={republished} /></span
           >
         {/if}
@@ -592,7 +592,7 @@
     <div
       inert={overlayHidden}
       class="pointer-events-none absolute bottom-0 z-30 {overlayHideClass} {turnedOverVideo
-        ? 'right-[calc(var(--safe-area-inset-right,env(safe-area-inset-right,0px))+0.25rem)]'
+        ? 'right-[calc(var(--safe-area-inset-right,0px)+0.25rem)]'
         : 'right-1'}"
       style={bottomPad}
     >

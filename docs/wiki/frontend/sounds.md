@@ -67,7 +67,8 @@ the listening prototype the user chose from, and live in ONE file,
   on purpose: the output suspends on the last oscillator's `ended`, which would cut a tail) at the
   prototype's 0.6 master gain. The vibrato oscillators are returned too, so none outlives the
   suspend. A mention shares the message rate limit (600 ms). **There is no in-app reaction tone**:
-  reactions to one's own message arrive by push only, so that sound exists as the Android channel.
+  a reaction to one's own message is drawn as a system notification by the push or by the frame trigger,
+  so that sound exists as the Android channel ([how a reaction notifies its author](mobile.md#how-a-reaction-notifies-its-author---the-one-account)).
 - **Android**: `bun tools/notification-sounds/render.mjs` renders message, mention and reaction
   offline (seeded room reverb, 44.1 kHz mono WAV, one common gain so the loudest peaks at -3 dBFS and
   relative levels hold) into `gen/android/app/src/main/res/raw/canari_gazouillis_*.wav`; `--check`
@@ -343,7 +344,7 @@ that loses.
 pins: only `CallForegroundService.kt` sets `MODE_IN_COMMUNICATION`, no native code sets an
 `AVAudioSession` category or mode), `VoiceRecorder.gesture.svelte.test.ts` (what is asked, idle, in a
 call, during a ring) and `audioSession.test.ts`. **Verified by compiling only**: the readings on
-both phones are [owed](../backlog.d/reading-owed-voice-notes-are-recorded-not-called.md).
+both phones are owed.
 
 **One channel, whatever the engine granted (iPhone 12, `1.7.3-alpha.4`).** The note recorded on the
 iPhone was AAC in TWO channels: WebKit implements no `channelCount` (absent from

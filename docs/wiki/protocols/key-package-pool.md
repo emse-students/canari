@@ -787,8 +787,7 @@ hour against 1 to 12 an hour the rest of the evening, 426 of them in two minutes
 | Earlier in the evening a new web device of a second account retried seven unjoinable groups on the recovery cadence: an own-publication read, then a `welcome_request` that met `NO_PEER_ONLINE`, every five minutes for an hour. | 77 empty serves. Its pool was 0 when it was read. |
 
 None of this is a client retry loop gone wrong, and none of it is a large group: it is two reads
-that claim. The adder device stayed connected throughout, and a pool is refilled only at connection
-([backlog](../backlog.d/p2-a-device-s-one-time-keypackage-pool-is-topped-up-only-when-it-connects.md)).
+that claim. The adder device stayed connected throughout, and a pool was refilled only at connection (since 2026-12-11 a `key_packages_low` frame refills it, `WebMlsService.keyPackageRound.test.ts`).
 So the account's pools stayed empty until each device reconnected.
 
 **What changed.** The pending-invitation sweep and the `welcome_request` answer claim the one device

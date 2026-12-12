@@ -55,3 +55,36 @@ export function failedPaymentOffer(state: {
   if (!answer || (!resume && !cash)) return null;
   return { answer, resume, cash };
 }
+
+/**
+ * "PAYER A NOUVEAU" BESIDE A PAYMENT STILL PENDING: a payer who left Lydia's page without paying or
+ * declining (tab closed, back button) leaves the request OPEN and Lydia sends nothing back, so the
+ * page cannot tell them apart from one still being paid. The retry is always offered while the
+ * answer is pending; the server judges it (`resumePayment`: the open request is cancelled at Lydia,
+ * or found paid and recorded, before a new one is issued) and refuses a request being issued right
+ * now (`PAYMENT_IN_PROGRESS`). The page adds only what it knows: the form closed or paused, a
+ * preview, a change being edited. Nothing here is a clock.
+ */
+export function openPaymentRetryOffered(state: {
+  paymentPending: boolean;
+  /** The page watches the pending answer (it knows its id). */
+  watching: boolean;
+  /** The server named the pending answer's request as settleable (`openRetryable` of `check`). */
+  serverOffers: boolean;
+  editing: boolean;
+  closed: boolean;
+  notOpenYet: boolean;
+  paymentsPaused: boolean;
+  preview: boolean;
+}): boolean {
+  return (
+    state.paymentPending &&
+    state.watching &&
+    state.serverOffers &&
+    !state.editing &&
+    !state.closed &&
+    !state.notOpenYet &&
+    !state.paymentsPaused &&
+    !state.preview
+  );
+}

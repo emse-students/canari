@@ -181,3 +181,45 @@ describe('no gesture reads the two facts around the host', () => {
     }
   });
 });
+
+describe('every commit-bearing gesture a tab can hand over is handed over THROUGH the host', () => {
+  const sources = sourceFiles({ under: 'src', extensions: ['ts', 'svelte'], tests: 'exclude' });
+  const delegation = sources.find((f) => f.path === 'src/lib/utils/chat/tabCommitDelegation.ts');
+  const union = withoutAnyComments(delegation?.text ?? '').split(
+    'export type DelegatedCommitKind'
+  )[0];
+  const kinds = [...union.matchAll(/\bkind:\s*'([a-z-]+)'/g)].map((m) => m[1]);
+
+  it('reads the kinds out of the delegation type, so a new kind cannot be missed', () => {
+    // send (emit-frame), invite and remove (member add / remove / leave), the key-group entries
+    // (key update and recovery of a group's keys), the creations: the gestures of the issue.
+    expect(kinds).toEqual(
+      expect.arrayContaining([
+        'create-group',
+        'create-self',
+        'start-direct',
+        'invite',
+        'remove',
+        'enter-community-key-group',
+        'enter-salon-group',
+        'emit-frame',
+        'seal-salon-message',
+        'note-missing-seeds',
+      ])
+    );
+  });
+
+  it.each(kinds)(
+    '%s: some caller asks the host (mlsGestureHost().handOver, or the key-group entry that does)',
+    (kind) => {
+      const door = new RegExp(
+        `(mlsGestureHost\\(\\)\\.handOver|enterKeyGroupOnGesture)\\(\\s*\\{[^}]{0,300}kind:\\s*'${kind}'`
+      );
+      const callers = sources
+        .filter((f) => f.path !== 'src/lib/utils/chat/tabCommitDelegation.ts')
+        .filter((f) => door.test(withoutAnyComments(f.text)))
+        .map((f) => f.path);
+      expect(callers, `no gesture hands '${kind}' over through the host`).not.toEqual([]);
+    }
+  );
+});

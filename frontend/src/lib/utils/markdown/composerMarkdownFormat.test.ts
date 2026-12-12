@@ -97,7 +97,7 @@ describe('applyComposerMarkdownFormat', () => {
     const { text, composer } = await apply('italic', original, { start: 14, end: 16 });
     expect(text).toBe(original);
     expect(composer.setSelectionRange).not.toHaveBeenCalled();
-    expect(toasts).toEqual([[m.md_toolbar_refused(), 'warning']]);
+    expect(toasts).toEqual([[m.md_toolbar_refused(), 'error']]);
     expect(String(warn.mock.calls[0]?.[0])).toContain('REFUSED italic');
     warn.mockRestore();
   });

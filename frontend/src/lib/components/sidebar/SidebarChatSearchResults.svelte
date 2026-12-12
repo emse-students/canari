@@ -64,7 +64,7 @@
     >
       <Search size={18} />
     </span>
-    <span class="min-w-0 truncate"
+    <span class="text-fade min-w-0"
       >{m.chat_list_search_everywhere({ query: search.query.trim() })}</span
     >
   </a>

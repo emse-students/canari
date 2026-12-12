@@ -28,7 +28,7 @@ the owner declares done is not kept open.
    the session"), under the rule of item 4. It is the premise of the Alumni hop, which is NOT built
    yet: the leave does not know which source a passing sign-in came through, and a hop that never
    returns can only be the last one ([visitor-sign-in](../visitor-sign-in.md), "Not covered"). Tracked
-   by [its entry](../backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md).
+   by an entry deleted on 2026-12-12 (its two CAS steps counted passed under item 4).
 6. **1.9.0 ships on Wednesday 2026-12-09 with every P1 done, and the three parts that cannot finish by
    then are SPLIT into their own entries** (owner: "Les separer"): the sealed community state, slice E
    of the sealed names, `1.10.0` ([entry](../backlog.d/p1-sealed-community-state-slice-e.md)); the
@@ -36,7 +36,7 @@ the owner declares done is not kept open.
    ([entry](../backlog.d/p1-content-free-push-the-production-week-and-the-internal-pushes.md)); the
    admission fix-forward's production readings behind their two-week waits, `1.9.1`
    ([entry](../backlog.d/p1-admission-fix-forward-the-production-readings.md)). Each keeps P1 and links
-   back; each parent says what it hands over. Also split: slice 4's DEV reading of the admission gate stays at `1.9.0` as [its own reading entry](../backlog.d/p1-reading-owed-the-admission-gate-on-dev.md), and slice 5 (the re-arm, about a week of build) moves to `1.9.1` with the readings it waits on. The Meta in-app browser entry shrinks to the lead's
+   back; each parent says what it hands over. Also split: slice 4's DEV reading of the admission gate stays at `1.9.0` as its own reading entry (read PASS 2026-12-12, [verdicts](../device-readings-1-10-1-web-fixtures.md)), and slice 5 (the re-arm, about a week of build) moves to `1.9.1` with the readings it waits on. The Meta in-app browser entry shrinks to the lead's
    host step, which is not a repository change (the generated `nginx.conf` already carries the route).
 7. **A PHOTO downloaded from Canari leaves as a widely compatible file, not `.webp`** (target: stable
    1.9.0). Storage stays WebP and upload is unchanged; the conversion happens CLIENT-SIDE AT DOWNLOAD

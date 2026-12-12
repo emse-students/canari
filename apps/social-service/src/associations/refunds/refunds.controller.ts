@@ -11,7 +11,7 @@ import { RouteParams } from '../../common/route-params';
  * permission of every other Lydia route - not `MANAGE_PRODUCTS`, which the purchases list asks.
  * Kept in its own controller so this lot touches none of `AssociationsController`'s routes.
  */
-@RouteParams({ id: 'uuid', purchaseId: 'uuid', refundId: 'uuid' })
+@RouteParams({ id: 'uuid', childId: 'uuid', purchaseId: 'uuid', refundId: 'uuid' })
 @Controller('associations')
 export class RefundsController {
   constructor(private readonly refunds: RefundsService) {}
@@ -26,6 +26,23 @@ export class RefundsController {
   ) {
     await this.refunds.assertPayoutManager(userId, id, ga === 'true');
     return this.refunds.describe(id);
+  }
+
+  /**
+   * The same for a DELEGATED child's payments that `:id`'s Business took: the receiver's delegation
+   * section draws its "Refund" buttons from it. Same permission as every refund route
+   * (`MANAGE_PAYOUT_ACCOUNT` of `:id`, the refunder); scoped to what that Business took.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get(':id/payment-delegation/children/:childId/refunds')
+  async describeDelegated(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('childId') childId: string
+  ) {
+    await this.refunds.assertPayoutManager(userId, id, ga === 'true');
+    return this.refunds.describeDelegated(id, childId);
   }
 
   /**

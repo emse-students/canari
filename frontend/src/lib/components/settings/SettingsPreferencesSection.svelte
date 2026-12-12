@@ -37,6 +37,7 @@
   import RepostConsentSetting from './RepostConsentSetting.svelte';
   import ActivitySharingSetting from './ActivitySharingSetting.svelte';
   import MailGravatarSetting from './MailGravatarSetting.svelte';
+  import MailSwipeSetting from './MailSwipeSetting.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import {
     EMOJI_STYLES,
@@ -293,6 +294,8 @@
     <ActivitySharingSetting />
 
     <MailGravatarSetting />
+
+    <MailSwipeSetting />
 
     <div data-infinite-reels-setting>
       <Toggle

@@ -51,7 +51,7 @@ const DENSITY: Record<ControlDensity, string> = {
  * `.ui-control--quiet` in app.css; the caret is the only focus cue.
  */
 const QUIET =
-  'ui-control ui-control--quiet text-text-main placeholder:text-text-muted/60 w-full ' +
+  'ui-control ui-control--quiet text-text-main placeholder:text-text-muted w-full ' +
   'bg-transparent text-base outline-none';
 
 /**

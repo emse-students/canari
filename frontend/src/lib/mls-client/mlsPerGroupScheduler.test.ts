@@ -187,6 +187,33 @@ describe('MlsPerGroupScheduler', () => {
     expect(maxConcurrent).toBe(1);
   });
 
+  it('a stray-leaf commit started at the foreground edge never interleaves with the drain resuming on it', async () => {
+    // `armStrayAtForeground` commits outside the sync pass, on the same edge the inbound drain resumes
+    // on. The commit takes the same mutex as every frame, so the two are strictly ordered.
+    const scheduler = new MlsPerGroupScheduler('web');
+    const events: string[] = [];
+    let release!: () => void;
+    const frameBusy = new Promise<void>((resolve) => (release = resolve));
+
+    scheduler.enqueue(msg('g1', 'a'));
+    const drained = scheduler.drain(async () => {
+      events.push('frame start');
+      await frameBusy;
+      events.push('frame end');
+    });
+    await flushMacrotask();
+    const commit = scheduler.runCommitUnderMlsLock('g1', async () => {
+      events.push('commit start');
+      await flushMacrotask();
+      events.push('commit end');
+    });
+    await flushMacrotask();
+    expect(events).toEqual(['frame start']);
+    release();
+    await Promise.all([drained, commit]);
+    expect(events).toEqual(['frame start', 'frame end', 'commit start', 'commit end']);
+  });
+
   it('waitUntilIdle resolves after drain completes', async () => {
     const scheduler = new MlsPerGroupScheduler('web');
     scheduler.enqueue(msg('g1', 'x'));

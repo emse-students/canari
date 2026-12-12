@@ -95,12 +95,13 @@ it('at a narrow width the TABS scroll and the icon stays: the row never wraps', 
   expect(tabs.classList).toContain('min-w-0');
   expect(tabs.classList).toContain('overflow-x-auto');
   for (const pill of tabs.querySelectorAll('button')) {
-    // A tab sizes from its label and may shrink to any width, breaking inside a word like the theme control's segment.
-    expect(pill.classList).toContain('min-w-0');
+    // A tab sizes from its label, never shrinks and never breaks inside a word: the strip scrolls.
+    expect(pill.classList).toContain('shrink-0');
+    expect(pill.classList).toContain('whitespace-nowrap');
     expect(pill.classList).toContain('flex-auto');
     expect(pill.classList).not.toContain('flex-1');
-    expect(pill.className).toContain('overflow-wrap:anywhere');
-    expect(pill.classList).not.toContain('whitespace-nowrap');
+    expect(pill.classList).not.toContain('min-w-0');
+    expect(pill.className).not.toContain('overflow-wrap:anywhere');
   }
   // The app's icon-button box (`ui-icon-button`: 44 px touch, 38 px pointer, never shrinks).
   expect(icon.classList).toContain('ui-icon-button');

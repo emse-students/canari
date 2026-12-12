@@ -8,6 +8,20 @@ import type { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 export const NAME_NORM_EXPR = 'unaccent(LOWER(user.displayName))';
 
 /**
+ * The A-Z sort key of the directory (`sort=name`): the folded name WITHOUT leading white space, so
+ * the section a person files under on the client (`letterOf`) is decided by the very first character
+ * the server sorts on. Compared with `COLLATE "C"` (byte order), never the database's locale, which
+ * may ignore punctuation or sort "o" and "O" apart: the order is then the same on every host.
+ */
+export const NAME_SORT_KEY = `regexp_replace(${NAME_NORM_EXPR}, '^\\s+', '')`;
+
+/**
+ * The first sort criterion of `sort=name`: names that start with a letter A-Z (after folding) come
+ * first, everything else (a digit, a symbol, no name) last, the client's "#" section.
+ */
+export const NAME_SORT_GROUP = `CASE WHEN ${NAME_SORT_KEY} ~ '^[a-z]' THEN 0 ELSE 1 END`;
+
+/**
  * Minimum term length before trigram fuzzy matching is added. Shorter terms (1-2 chars, e.g. the
  * start of an autocomplete) match by substring only: they have too few trigrams for
  * word_similarity to be meaningful and would otherwise pull in noise.

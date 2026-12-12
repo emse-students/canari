@@ -8,7 +8,7 @@
 # 2026-09-03, when the bump's push was rejected and the whole chain quietly declined to run. This is
 # the same mechanism, used on purpose.
 #
-# THE EIGHT QUESTIONS, in the order that makes a refusal cheapest to read:
+# THE NINE QUESTIONS, in the order that makes a refusal cheapest to read:
 #
 #   1. Is the version a version?          - a typo must not reach a store band computation
 #   2. Is the released commit on `main`?  - it reached the trunk through a pull request; where
@@ -30,6 +30,9 @@
 #   8. Would production MiConnect take    - stable releases only (review of #3486, 2026-11-19): its
 #      this release's authentik pin?        step runs after both stores took the version, so the
 #                                           morning's read-only verdict is read here instead
+#   9. Is a reading still owed against  - stable releases only (owner, 2026-12-11): the stable ships
+#      this version?                       the latest alpha's tree, so an open `Reading owed - `
+#                                           entry targeting the version would ship unread
 #
 # WHY THERE IS NO BYPASS INPUT. A skip flag is a fallback path, and reaching one means the primary
 # path failed - so the fix belongs there. The emergency path is unchanged and is not in software: a
@@ -355,6 +358,17 @@ else
   # pin only after both stores took the version, so a refusal there ships half a stable.
   # `miconnect_preflight_gate` carries how the run is found and why a pin, not a date, decides.
   miconnect_preflight_gate
+fi
+
+# -- 9 -------------------------------------------------------------------------------------------
+step 'no reading is owed against this stable'
+if [ "$KIND" != 'stable' ]; then
+  ok 'not asked of a pre-release - the readings are taken ON a pre-release, that is what it is for'
+else
+  # THE BACKLOG OF THE TREE BEING SHIPPED, asked once more at the moment of shipping. The readings
+  # checklist (`docs/wiki/plan.md`, generated) is the owner's rule made mechanical: zero readings
+  # owed, and a stable cannot be cut while one targets its version. `owed_readings_gate` carries how.
+  owed_readings_gate
 fi
 
 printf '\n'

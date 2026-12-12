@@ -14,7 +14,8 @@ entries:
       slug: "cas-emse"
     attrs:
       # The login button reads "Continue with <name>"; the slug is the identity, so a rename is in place.
-      name: "CAS EMSE"
+      # A plain label, no acronym (owner, 2026-12-11): the first screen is where an alumnus must pick.
+      name: "Élève ou personnel (compte de l'École)"
       promoted: true
       authentication_flow: !Find [authentik_flows.flow, [slug, "default-source-authentication"]]
       enrollment_flow: !Find [authentik_flows.flow, [slug, "miconnect-enrollment"]]
@@ -234,7 +235,7 @@ entries:
     identifiers:
       name: "miconnect-alumni-merge-refused"
     attrs:
-      deny_message: "Ton compte Alumni devait être rattaché à ton compte MiConnect, mais ce rattachement n'a pas pu se faire. Rien n'a été modifié : contacte un administrateur."
+      deny_message: "Ton ancien compte n'a pas pu être rattaché à ton compte Alumni. Rien n'a changé. Écris à bureau@rootz-emse.fr avec ton nom et ta promo."
   - model: authentik_policies_expression.expressionpolicy
     identifiers:
       name: "miconnect-alumni-merge-or-refuse"
@@ -476,26 +477,26 @@ entries:
       expression: |-
         if request.context.get("prompt_data", {}).get("alumni_link_confirm") is True:
             return True
-        ak_message("Coche la case pour lier ton compte Alumni, ou ferme cette page pour ne rien lier.")
+        ak_message("Coche la case pour relier ton compte Alumni, ou ferme cette page pour ne rien relier.")
         return False
   - model: authentik_stages_prompt.prompt
     identifiers:
       name: "miconnect-alumni-link-prompt-notice"
     attrs:
       field_key: "alumni_link_notice"
-      label: "Lier ton compte Alumni"
+      label: "Relier ton compte Alumni"
       type: "static"
       order: 1
       initial_value_expression: true
       initial_value: |-
         from html import escape
-        return f"<p>Tu es connecté à MiConnect avec le compte <strong>{escape(user.name)}</strong> ({escape(user.username)}). Lier ton compte Alumni à ce compte MiConnect ?</p><p>Si ce n'est pas ton compte, ferme cette page : rien ne sera lié.</p>"
+        return f"<p>Tu es connecté à MiConnect avec le compte <strong>{escape(user.name)}</strong> ({escape(user.username)}). Relier ton compte Alumni à ce compte MiConnect ?</p><p>Si ce n'est pas ton compte, ferme cette page : rien ne sera relié.</p>"
   - model: authentik_stages_prompt.prompt
     identifiers:
       name: "miconnect-alumni-link-prompt-confirm"
     attrs:
       field_key: "alumni_link_confirm"
-      label: "Oui, lier mon compte Alumni à ce compte MiConnect."
+      label: "Oui, relier mon compte Alumni à ce compte MiConnect."
       type: "checkbox"
       order: 2
       required: true
@@ -565,7 +566,7 @@ entries:
       slug: "miconnect-alumni-link"
     attrs:
       name: "miconnect-alumni-link"
-      title: "Lier ton compte Alumni"
+      title: "Relier ton compte Alumni"
       designation: "stage_configuration"
       authentication: "require_authenticated"
   - model: authentik_policies_expression.expressionpolicy
@@ -614,10 +615,10 @@ entries:
                 parked["agree"] = ak_call_policy("miconnect-alumni-names-agree", names=[asserted, user.name]).passing
                 plan.context[PARKED] = parked
                 plan.context.setdefault("prompt_data", {})["alumni_link_parked_notice"] = (
-                    f"<p>Tu viens de te connecter avec le compte <strong>Alumni</strong> de <strong>{escape(asserted or '?')}</strong>, "
-                    f"puis avec le CAS au compte MiConnect <strong>{escape(user.name)}</strong> ({escape(user.username)}). "
-                    "Les deux noms diffèrent : lier ce compte Alumni à ce compte MiConnect ?</p>"
-                    "<p>Si l'un des deux n'est pas le tien, ferme cette page : rien ne sera lié.</p>"
+                    f"<p>Compte Alumni : <strong>{escape(asserted or '?')}</strong>. "
+                    f"Compte de l'École : <strong>{escape(user.name)}</strong> ({escape(user.username)}). "
+                    "Les deux noms diffèrent : sont-ce bien tes deux comptes ?</p>"
+                    "<p>Sinon, ferme cette page : rien ne sera relié.</p>"
                 )
             elif offered:
                 mode = "proposed"
@@ -633,14 +634,14 @@ entries:
       expression: |-
         if request.context.get("prompt_data", {}).get("alumni_link_parked_confirm") is True:
             return True
-        ak_message("Coche la case pour lier ces deux comptes, ou ferme cette page pour ne rien lier.")
+        ak_message("Coche la case pour relier ces deux comptes, ou ferme cette page pour ne rien relier.")
         return False
   - model: authentik_stages_prompt.prompt
     identifiers:
       name: "miconnect-alumni-link-prompt-both"
     attrs:
       field_key: "alumni_link_parked_notice"
-      label: "Lier ton compte Alumni"
+      label: "Relier ton compte Alumni"
       type: "static"
       order: 1
       # The decide policy writes the page (both names) into the plan's prompt data, under this key.
@@ -650,7 +651,7 @@ entries:
       name: "miconnect-alumni-link-prompt-both-confirm"
     attrs:
       field_key: "alumni_link_parked_confirm"
-      label: "Oui, ces deux comptes sont les miens : lier mon compte Alumni à ce compte MiConnect."
+      label: "Oui, ce sont bien mes deux comptes : les relier."
       type: "checkbox"
       order: 2
       required: true
@@ -687,7 +688,7 @@ entries:
     identifiers:
       name: "miconnect-alumni-link-parked-refused"
     attrs:
-      deny_message: "Ton compte Alumni n'a pas été lié : ce compte MiConnect est déjà lié à un compte Alumni, ou ce compte Alumni l'est déjà à un autre compte. Rien n'a été modifié : contacte un administrateur si ce n'est pas normal."
+      deny_message: "Liaison impossible : l'un de ces comptes est déjà relié à un autre compte Alumni ou de l'École. Rien n'a changé. Écris à bureau@rootz-emse.fr si ce n'est pas normal."
   - model: authentik_policies_expression.expressionpolicy
     identifiers:
       name: "miconnect-alumni-link-parked-write"
@@ -781,14 +782,14 @@ entries:
       slug: "miconnect-alumni-link-done"
     attrs:
       name: "miconnect-alumni-link-done"
-      title: "Lier ton compte Alumni"
+      title: "Relier ton compte Alumni"
       designation: "stage_configuration"
       authentication: "require_authenticated"
   - model: authentik_stages_deny.denystage
     identifiers:
       name: "miconnect-alumni-link-resume-refused"
     attrs:
-      deny_message: "Ton compte Alumni n'a pas été lié : la connexion a changé pendant l'opération. Rien n'a été modifié. Reconnecte-toi au service, puis lie ton compte Alumni depuis tes paramètres MiConnect."
+      deny_message: "Ton compte Alumni n'a pas été relié : la connexion a changé en cours de route. Rien n'a changé. Reconnecte-toi au service, puis relie-le depuis tes paramètres MiConnect. Besoin d'aide : bureau@rootz-emse.fr."
   - model: authentik_policies_expression.expressionpolicy
     identifiers:
       name: "miconnect-alumni-link-resume-mismatch"
@@ -844,7 +845,8 @@ entries:
     identifiers:
       slug: "alumni"
     attrs:
-      name: "Mines Saint-Etienne Alumni"
+      # The button an alumnus must pick, named as such (owner, 2026-12-11).
+      name: "Ancien élève (compte Alumni)"
       # ENABLED WITH ITS VERIFICATION CERTIFICATE (2026-11-23). A SAML source without a verification
       # key pair verifies no signature at all (test-blueprints.sh refuses that shape), so
       # `verification_kp` and the two `signed_*` flags below are what make `enabled` safe.

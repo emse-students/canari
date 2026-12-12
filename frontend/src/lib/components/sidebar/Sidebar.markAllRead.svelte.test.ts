@@ -2,8 +2,10 @@
 /**
  * "TOUT MARQUER COMME LU" ON THE DISCUSSIONS AND COMMUNITIES LISTS (owner, 2026-12-09).
  *
- * Offered only while the list holds an unread item, absent before the session (no handler), and one
- * press calls the handler once.
+ * A HEADER ICON, NEVER A LIST ROW (owner, 2026-12-10): the row appeared with every unread message and
+ * pushed the list down. The button is always in the header next to the "+", disabled while nothing is
+ * unread (so its presence never changes), absent before the session (no handler), and one press calls
+ * the handler once.
  */
 import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 
@@ -76,26 +78,53 @@ const dm = (unread: number) =>
     ],
   ]);
 
+const header = () => document.querySelector<HTMLElement>('[data-sidebar-search-input]');
+
 describe('Discussions: Tout marquer comme lu', () => {
-  it('is absent with nothing unread, and without a handler', () => {
-    mountSidebar('chat', dm(0), { onMarkAllDiscussionsRead: vi.fn() });
-    expect(pill()).toBeNull();
-    document.body.innerHTML = '';
+  it('is absent without a handler', () => {
     mountSidebar('chat', dm(2), {});
     expect(pill()).toBeNull();
   });
 
-  it('is offered with an unread discussion and calls the handler once', () => {
+  it('is a header control beside the "+", and no list-flow row remains', () => {
+    mountSidebar('chat', dm(2), { onMarkAllDiscussionsRead: vi.fn() });
+    expect(pill()).not.toBeNull();
+    expect(document.querySelector('[data-mark-all-read-row]')).toBeNull();
+    const plus = document.querySelector(
+      '[data-guide-anchor="chat.new"], button[aria-label="' + m.chat_new_discussion_label() + '"]'
+    );
+    expect(plus).not.toBeNull();
+    expect(pill()!.parentElement).toBe(plus!.parentElement);
+    expect(pill()!.closest('.overflow-y-auto')).toBeNull();
+  });
+
+  it('is disabled with nothing unread and enabled otherwise, and stays the same element', () => {
+    const conversations = dm(0);
+    mountSidebar('chat', conversations, { onMarkAllDiscussionsRead: vi.fn() });
+    const before = pill()!;
+    const siblingsBefore = before.parentElement!.children.length;
+    expect(before.disabled).toBe(true);
+    for (const [k, v] of dm(2)) conversations.set(k, v);
+    flushSync();
+    // Structural no-shift: the same node, the same sibling count, and no row in the list flow.
+    expect(pill()).toBe(before);
+    expect(before.parentElement!.children.length).toBe(siblingsBefore);
+    expect(before.disabled).toBe(false);
+    expect(document.querySelector('[data-mark-all-read-row]')).toBeNull();
+    expect(header()).not.toBeNull();
+  });
+
+  it('calls the handler once, labelled by the Paraglide message', () => {
     const onMarkAllDiscussionsRead = vi.fn();
     mountSidebar('chat', dm(2), { onMarkAllDiscussionsRead });
-    expect(pill()?.textContent?.trim()).toBe(m.chat_mark_all_read());
+    expect(pill()!.getAttribute('aria-label')).toBe(m.chat_mark_all_read());
     pill()!.click();
     expect(onMarkAllDiscussionsRead).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('Discussions: the link offers only what the press would change', () => {
-  it('is absent when the only count is an undated row ahead of the server clock', () => {
+describe('Discussions: the button offers only what the press would change', () => {
+  it('is disabled when the only count is an undated row ahead of the server clock', () => {
     const map = new SvelteMap<string, Conversation>([
       [
         'me::peer',
@@ -116,7 +145,7 @@ describe('Discussions: the link offers only what the press would change', () => 
       ],
     ]);
     mountSidebar('chat', map, { onMarkAllDiscussionsRead: vi.fn() });
-    expect(pill()).toBeNull();
+    expect(pill()!.disabled).toBe(true);
   });
 });
 
@@ -134,9 +163,9 @@ describe('Communautes: Tout marquer comme lu', () => {
       ],
     ]);
 
-  it('is absent when no community has a badge', () => {
+  it('is disabled when no community has a badge', () => {
     mountSidebar('communities', salon(0), { onMarkAllCommunitiesRead: vi.fn() });
-    expect(pill()).toBeNull();
+    expect(pill()!.disabled).toBe(true);
   });
 
   it('is offered with an unread salon and calls the handler once', () => {
@@ -147,19 +176,15 @@ describe('Communautes: Tout marquer comme lu', () => {
     expect(onMarkAllCommunitiesRead).toHaveBeenCalledTimes(1);
   });
 
-  it('sits at the top of the list while a community is selected too', () => {
-    const onMarkAllCommunitiesRead = vi.fn();
+  it('sits in the community header, never in the list flow', () => {
     mountSidebar(
       'communities',
       salon(3),
-      { onMarkAllCommunitiesRead },
-      {
-        selectedCommunityWorkspaceId: 'w1',
-      }
+      { onMarkAllCommunitiesRead: vi.fn() },
+      { selectedCommunityWorkspaceId: 'w1' }
     );
-    const row = document.querySelector('[data-mark-all-read-row]');
-    expect(row).not.toBeNull();
     expect(document.querySelectorAll('[data-mark-all-read]')).toHaveLength(1);
-    expect(row!.nextElementSibling?.textContent ?? '').toContain('general');
+    expect(pill()!.closest('[data-community-header]')).not.toBeNull();
+    expect(document.querySelector('[data-mark-all-read-row]')).toBeNull();
   });
 });

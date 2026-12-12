@@ -1041,6 +1041,7 @@ export class IndexedDbStorage implements IStorage {
       kind,
       serverLastMessageAt,
       hasRealMessage,
+      admittedAt,
       ...rest
     } = r;
     const positive = (v: unknown): v is number =>
@@ -1069,6 +1070,8 @@ export class IndexedDbStorage implements IStorage {
       ...(positive(serverLastMessageAt) ? { serverLastMessageAt } : {}),
       // A boolean or nothing: absence is "never stated" (a legacy row).
       ...(typeof hasRealMessage === 'boolean' ? { hasRealMessage } : {}),
+      // A positive server time or nothing, like `nameAt`.
+      ...(positive(admittedAt) ? { admittedAt } : {}),
     };
   }
 

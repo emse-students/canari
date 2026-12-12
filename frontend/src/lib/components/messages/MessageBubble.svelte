@@ -1213,9 +1213,9 @@
             fill
           />
         </div>
-        <span class="truncate text-xs font-bold">{channelInvite.channelName}</span>
+        <span class="text-fade text-xs font-bold">{channelInvite.channelName}</span>
         {#if channelInvite.workspaceName && channelInvite.workspaceName !== channelInvite.channelName}
-          <span class="text-text-muted truncate text-xs font-medium"
+          <span class="text-text-muted text-fade text-xs font-medium"
             >· {channelInvite.workspaceName}</span
           >
         {/if}
@@ -1407,7 +1407,7 @@
             }}
             class="{isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? 'rounded-bubble p-0'
-              : 'px-3 py-2'} {bleedsMedia
+              : 'px-3 py-2'} {bleedsMedia && !mediaStack
               ? 'overflow-hidden'
               : ''} w-fit max-w-full cursor-pointer touch-pan-y transition-shadow duration-200 {isMobile
               ? 'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]'

@@ -4,9 +4,11 @@ import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import type { EventTime } from '$lib/utils/chat/visibleNotices';
 import type { CallEndTime } from '$lib/utils/chat/callSystemMessages';
 import { setCallRecordOwner } from '$lib/utils/chat/callRecordOwner';
+import { untilOwnMembershipCommitSettled } from '$lib/utils/chat/ownMembershipCommit';
 import type { CallFocusState } from '$lib/mobile/androidCallService';
 import { resolveServiceUrl } from '$lib/utils/apiUrl';
 import type { IMlsService } from '$lib/mls-client';
+import type { ServerCallRing } from '$lib/mls-client/IMlsService';
 import { holdLeafRefresh } from '$lib/mls-client/leafRefresh';
 import { canari } from '../proto/canari.js';
 import {
@@ -1129,6 +1131,44 @@ export class CallService {
   }
 
   /**
+   * RINGS A GROUP CALL THE SERVER SAYS IS RINGING IN A GROUP THIS DEVICE WAS JUST ADMITTED TO.
+   *
+   * The call's MLS `group_call` invite was sealed at the epoch before this device's leaf, so it can
+   * never be read here; the delivery service, told of the admission, hands the ids instead
+   * (`call_ring`, no MLS content, no key). It is raised through {@link handleCallSignal} as the
+   * invite it stands for, so the kill switch, the call permission, a block, a busy device and an
+   * ended call are decided in ONE place. A call this device already rings or holds is not rung twice
+   * (the invite may arrive after all, or the frame twice).
+   *
+   * Answering waits for the call's group to be current (`acceptCall`'s `awaitCallGroup`), which is
+   * what lets a member answer before its Welcome has been processed.
+   */
+  public async ringFromServer(
+    ring: ServerCallRing,
+    currentUserId: string,
+    currentDeviceId: string
+  ): Promise<void> {
+    appendLog(`[Call] server ring call=${ring.callId} group=${ring.groupId}`);
+    if (this.currentCallId === ring.callId) {
+      appendLog(`[Call] server ring call=${ring.callId} not rung - this device already holds it`);
+      return;
+    }
+    await this.handleCallSignal(
+      ring.callerId,
+      ring.groupId,
+      {
+        callId: ring.callId,
+        offerSdp: 'START',
+        hasVideo: ring.hasVideo,
+        ringTimeoutMs: ring.ringTimeoutMs,
+      } as canari.ICallMsg,
+      currentUserId,
+      currentDeviceId,
+      true
+    );
+  }
+
+  /**
    * JOINS A CALL THE USER ANSWERED ON A SYSTEM SURFACE (the Android ring, iOS CallKit), from the
    * facts that answer carries - never from the caller's MLS `call_invite`.
    *
@@ -1586,6 +1626,12 @@ export class CallService {
 
     try {
       this.callState.set('calling');
+      // NO CALL SIGNAL IS SEALED BEHIND THIS CLIENT'S OWN MEMBERSHIP COMMIT: an invitation of this
+      // client still being built would seal the invite at the old epoch, where its invitee is not a
+      // member and never receives it. Waits for the invitation's end (an event, no clock), BEFORE
+      // the initiate so the server's ring reads the new roster too (`ownMembershipCommit.ts`).
+      await untilOwnMembershipCommitSettled(groupId);
+      this.assertSetupLive(seq, 'after the own membership commit');
       // Get server-issued room ID and access token before connecting.
       const { roomId, roomToken, ringTimeoutMs } = await this.fetchInitiateCall(groupId, video);
       this.assertSetupLive(seq, 'after the initiate');
@@ -1888,7 +1934,7 @@ export class CallService {
       }
       const msg = String(e);
       appendLog(`[Call] acceptCall failed: ${msg}`);
-      showToast(describeCallFailure(e), 'warning');
+      showToast(describeCallFailure(e), 'error');
       this.endCall(true, undefined, false, true);
     }
   }
@@ -5455,7 +5501,7 @@ export class CallService {
       this.localMicSuspended.set(false);
       this.sendMicState(false);
     }
-    showToast(m.call_mic_was_suspended({ seconds }), 'warning');
+    showToast(m.call_mic_was_suspended({ seconds }), 'error');
   }
 
   /**
@@ -5499,7 +5545,7 @@ export class CallService {
     }
     if (state === 'refused') {
       appendLog('[Call] audio focus asked again and refused - the microphone stays held');
-      showToast(m.call_focus_still_taken(), 'warning');
+      showToast(m.call_focus_still_taken(), 'error');
       return;
     }
     const seconds = Math.max(1, Math.round((performance.now() - this.focusLostSince) / 1000));
@@ -5729,7 +5775,7 @@ export class CallService {
       } catch (e) {
         if (!this.sameCameraCall(call, 'switch')) return;
         appendLog(`[Call] ERROR camera switch to ${next} failed: ${String(e)} - the camera is off`);
-        showToast(m.call_camera_switch_failed(), 'warning');
+        showToast(m.call_camera_switch_failed(), 'error');
         await this.sendNoCamera('the switch failed');
         return;
       }
@@ -5889,7 +5935,7 @@ export class CallService {
     try {
       if (!canHoldVideoToVp8()) {
         appendLog('[Call] ERROR this engine cannot hold video to VP8 - the camera stays off');
-        showToast(m.call_camera_unavailable(), 'warning');
+        showToast(m.call_camera_unavailable(), 'error');
         return;
       }
       const facing = get(this.cameraFacing);
@@ -5903,7 +5949,7 @@ export class CallService {
       } catch (e) {
         if (!this.sameCameraCall(call, 'on')) return;
         appendLog(`[Call] WARN the camera could not open: ${String(e)} - it stays off`);
-        showToast(m.call_camera_unavailable(), 'warning');
+        showToast(m.call_camera_unavailable(), 'error');
         return;
       }
       // The call may have ended - and another begun - while the permission prompt was up.
@@ -6042,7 +6088,7 @@ export class CallService {
     this.releaseCameraTrack(track);
     this.isVideoOff.set(true);
     this.localStreamStore.set(this.localStream);
-    showToast(m.call_camera_unavailable(), 'warning');
+    showToast(m.call_camera_unavailable(), 'error');
     appendLog('[Call] camera sender removed - not VP8, never sent');
   }
 

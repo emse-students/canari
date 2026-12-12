@@ -1,8 +1,13 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { RefreshFailedError, SessionExpiredError, setToken } from '$lib/stores/auth';
+import {
+  RefreshFailedError,
+  SessionExpiredError,
+  SignOutInProgressError,
+  setToken,
+} from '$lib/stores/auth';
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { apiFetch } from '$lib/utils/apiFetch';
+import { apiFetch, RelativeApiUrlError, releaseParkedApiRequests } from '$lib/utils/apiFetch';
 import { isTransportFailure, TransportFailureError } from '$lib/utils/transportFailure';
 
 /**
@@ -145,6 +150,114 @@ describe('apiFetch while the browser reports no network', () => {
     }
   });
 
+  it('sends ONE refresh while the app is OFF screen and the OS cuts it, though the browser says online, and sends again at the foreground', async () => {
+    // Owner's Android log, 2026-12-09: an off-screen cold start sent 37 refreshes in 40 s, one per
+    // caller, each cut by the suspension; `navigator.onLine` was true, so the no-network gate was blind.
+    const edge = (foreground: boolean) => {
+      (window as unknown as Record<string, unknown>).__canariForeground = foreground;
+      window.dispatchEvent(new CustomEvent('canari:foreground', { detail: { foreground } }));
+    };
+    connectivity.browserReportsNoNetwork(); // installs the listeners
+    window.dispatchEvent(new Event('online'));
+    refreshStatus = 200;
+    await apiFetch(TARGET); // installs the suspension listener on a screen that answered
+    setToken(staleAccessToken());
+    fetchMock.mockClear();
+    refreshStatus = 0;
+    edge(false);
+    try {
+      const errors = [];
+      for (let i = 0; i < 5; i++) errors.push(await apiFetch(TARGET).catch((e: unknown) => e));
+
+      for (const e of errors) expect(e).toBeInstanceOf(TransportFailureError);
+      expect(callsTo('/api/auth/refresh')).toHaveLength(1);
+
+      refreshStatus = 200;
+      edge(true);
+      await expect(apiFetch(TARGET)).resolves.toHaveProperty('status', 200);
+      expect(callsTo('/api/auth/refresh')).toHaveLength(2);
+    } finally {
+      edge(true);
+    }
+  });
+
+  it('does not retry a GET whose deadline the suspension cut: it is replayed ONCE at the foreground', async () => {
+    // 1.9.2 log, 2026-12-09: five GETs sent on screen, the app left, each expired at 20 s and was
+    // retried into the same freeze; the answers all came in one burst at the return.
+    const edge = (foreground: boolean) => {
+      (window as unknown as Record<string, unknown>).__canariForeground = foreground;
+      window.dispatchEvent(new CustomEvent('canari:foreground', { detail: { foreground } }));
+    };
+    refreshStatus = 200;
+    await apiFetch(TARGET); // installs the suspension listener on a screen that answered
+    fetchMock.mockClear();
+    // The first target request hangs until its own deadline aborts it.
+    fetchMock.mockImplementationOnce(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('x', 'AbortError'))
+          );
+        })
+    );
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.useFakeTimers();
+    const pending = apiFetch(TARGET, { deadlineMs: 30 });
+    edge(false);
+    try {
+      await vi.advanceTimersByTimeAsync(450); // past the 250 ms floor of the stall retry
+
+      // Expired while hidden: no second request yet.
+      expect(callsTo('/api/social/feed')).toHaveLength(1);
+      edge(true);
+      await expect(pending).resolves.toHaveProperty('status', 200);
+      expect(callsTo('/api/social/feed')).toHaveLength(2);
+    } finally {
+      edge(true);
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a GET parked for the foreground when the session ends, and replays nothing', async () => {
+    const edge = (foreground: boolean) => {
+      (window as unknown as Record<string, unknown>).__canariForeground = foreground;
+      window.dispatchEvent(new CustomEvent('canari:foreground', { detail: { foreground } }));
+    };
+    refreshStatus = 200;
+    await apiFetch(TARGET); // installs the suspension listener on a screen that answered
+    fetchMock.mockClear();
+    fetchMock.mockImplementationOnce(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('x', 'AbortError'))
+          );
+        })
+    );
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.useFakeTimers();
+    const pending = apiFetch(TARGET, { deadlineMs: 30 });
+    const settled = pending.then(
+      () => 'resolved',
+      (e: unknown) => (e instanceof SignOutInProgressError ? 'signed-out' : 'other')
+    );
+    edge(false);
+    try {
+      await vi.advanceTimersByTimeAsync(450);
+      releaseParkedApiRequests();
+      await expect(settled).resolves.toBe('signed-out');
+      edge(true);
+      await vi.advanceTimersByTimeAsync(10);
+      // The foreground edge replays nothing for a session that is gone.
+      expect(callsTo('/api/social/feed')).toHaveLength(1);
+    } finally {
+      edge(true);
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('recovers from a STALE false: the spell refresh is sent, answered, and ends the spell', async () => {
     // WebKitGTK behind a full-tunnel VPN, or a WebView that missed `online` while suspended: the
     // browser says no network while the server is right there. Refusing on the flag alone would lock
@@ -267,5 +380,25 @@ describe('apiFetch onAuthorization - whose request the server answered', () => {
     expect(seen).toHaveLength(2);
     expect(seen[0]).toBe(fresh);
     expect(seen[1]).toMatch(/\.refreshed$/);
+  });
+});
+
+describe('apiFetch refuses a relative url', () => {
+  it('throws a typed error and sends nothing, so a native app never calls its own asset server', async () => {
+    // On Android (`http://tauri.localhost`) and iOS (`tauri://localhost`) `/api/...` resolves
+    // against the app shell, which answers 200: the reaction push never reached the API.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setToken(freshAccessToken());
+
+    const err = await apiFetch('/api/mls/notify-reaction', { method: 'POST' }).catch(
+      (e: unknown) => e
+    );
+
+    expect(err).toBeInstanceOf(RelativeApiUrlError);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(error.mock.calls.some(([m]) => String(m).includes('/api/mls/notify-reaction'))).toBe(
+      true
+    );
+    error.mockRestore();
   });
 });

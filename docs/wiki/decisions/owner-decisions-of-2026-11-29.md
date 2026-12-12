@@ -10,7 +10,7 @@ Recorded so no question answered here is asked again.
 
 2. **Videos are compressed on the device to 720p by default** (owner, 2026-11-29): they are sent uncompressed today. Native work
    (Android `MediaCodec`, iOS `AVAssetExportSession`, through Tauri) is planned in
-   [the backlog entry](../backlog.d/on-device-video-compression-to-720p.md).
+   the backlog entry.
 
 3. **The media cache has no age-based retention** (owner, 2026-11-29): the size cap with least-recently-used eviction is enough. An
    age rule could not evict a copy that may be the only one (principle 2), so it would free nothing more than the cap.
@@ -66,4 +66,4 @@ Recorded so no question answered here is asked again.
 
 Items 3 to 5 and 7 close a question, so no backlog entry follows. They do not settle the media cache's other parked question,
 whether the sole copies count against the cap ([open questions](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap---decided-owner-2026-12-06)):
-it stays parked there for the owner.
+it stays parked there for the owner (decided 2026-12-06, then re-decided 2026-12-10: [the local copy follows the cap](2026-12-10/media-cache-follows-the-cap.md)).
