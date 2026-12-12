@@ -6,6 +6,8 @@ reading-when: next-alpha
 reading-fixtures: a dev test account, a 15-20 MB video
 reading-procedure: Send a 15-20 MB video into a DM; PASS = it plays and media-service logs ONE "Chunk upload ... completed" and no "could not be" ERROR. Start a second and cancel it; PASS = ONE "Upload session ... cancelled", the admin panel's uploadStagingCount back to 0 within a minute, no "Upload staging ... not removed" WARN. Step 3 (an upload crossing a deploy restarts under a new id and completes) rides the alpha.4 deploy with the ringing-call entry.
 
+_2026-12-12: owner rule (c) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): read on production, read-only ([production evidence](../device-readings-1-10-1-prod-evidence.md)): no `Chunk upload ... completed` line in the window (about 60 h; 0 `could not be` ERROR, 0 `not removed` WARN), the legacy chunk route was not used; the entry stays._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._

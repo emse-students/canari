@@ -6,6 +6,8 @@ reading-when: now
 reading-fixtures: Mi 9T + one dev test account, read-only dev delivery log
 reading-procedure: Start forgot-PIN and cut the network during the pin-reset POST, restore it and sign in; PASS = the dev delivery log carries the "[PIN_RESET] fence of an attempt" line naming the attempt, the client log shows the settle before the salt read, and the new PIN works or the old one is kept with no half state and no lock-out.
 
+_2026-12-12: owner rule (c) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): read on production, read-only ([production evidence](../device-readings-1-10-1-prod-evidence.md)): no `[PIN_RESET]` line of any kind in the production window (about 60 h), so no reset ran; the item stays._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: restored; the lead takes this reading on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._
