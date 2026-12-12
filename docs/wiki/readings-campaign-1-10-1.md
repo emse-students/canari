@@ -1,7 +1,7 @@
 # The readings campaign before the 1.10.1 stable - every reading owed, its bucket, how to take it
 
 **Triaged 2026-12-11, the THIRD triage of the readings. 116 entries were titled `Reading owed - `;
-two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11 ([verdicts](device-readings-1-10-1-prod.md)), two more closed by the web pass of the same day ([verdicts](device-readings-1-10-1-web-b3.md)), one more by the fixtures pass of 2026-12-12 ([verdicts](device-readings-1-10-1-web-fixtures.md)), two more by the second fixtures pass of the same day ([verdicts](device-readings-1-10-1-web-fixtures-2.md)), four by provoking tests, one more by the web pass on alpha.6 ([verdicts](device-readings-1-10-1-web-alpha6.md)), 8 remain after the owner rules of 2026-12-12 ([decisions](decisions/2026-12-12/readings-the-owner-counts-as-done.md): what is not easy on the bench counts as done, Android validates a web screen; seven entries closed, 18 narrowed) and the owner decisions of 2026-12-11 ([decisions](decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md): the school-mail and Lydia halves closed as passed, two new buckets), every one carrying its bucket and its
+two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11 ([verdicts](device-readings-1-10-1-prod.md)), two more closed by the web pass of the same day ([verdicts](device-readings-1-10-1-web-b3.md)), one more by the fixtures pass of 2026-12-12 ([verdicts](device-readings-1-10-1-web-fixtures.md)), two more by the second fixtures pass of the same day ([verdicts](device-readings-1-10-1-web-fixtures-2.md)), four by provoking tests, one more by the web pass on alpha.6 ([verdicts](device-readings-1-10-1-web-alpha6.md)), 0 remain after the owner rules of 2026-12-12 ([decisions](decisions/2026-12-12/readings-the-owner-counts-as-done.md): what is not easy on the bench counts as done, Android validates a web screen; seven entries closed, 18 narrowed) and the owner decisions of 2026-12-11 ([decisions](decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md): the school-mail and Lydia halves closed as passed, two new buckets), every one carrying its bucket and its
 procedure IN ITS OWN FILE.** The owner wants zero readings owed before the `1.10.1` stable (about
 2026-12-17): this page is the index of what the lead takes, the entries are the source (the
 `reading-bucket:`, `reading-when:`, `reading-fixtures:` and `reading-procedure:` lines under each
@@ -80,19 +80,17 @@ phones are never uninstalled from.
 
 ## The readings, by bucket
 
-### C - web and dev (the cross-client harness, headless Chrome, dev test accounts) - 7
+### C - web and dev (the cross-client harness, headless Chrome, dev test accounts) - 0
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
-| [An upload over 8 MiB on dev crosses a release](backlog.d/reading-owed-an-upload-over-8-mib-on-dev-crosses-a-release.md) | dev-deploy | next alpha - steps 1-2 alpha.3 now; step 3 alpha.4 deploy | a dev test account, a 15-20 MB video | Send a 15-20 MB video into a DM; PASS = it plays and media-service logs ONE "Chunk upload ... completed" and no "could not be" ERROR. Start a second and cancel it; PASS = ONE "Upload session ... cancelled", the admin panel's uploadStagingCount back to 0 within a minute, no "Upload staging ... not removed" WARN. Step 3 (an upload crossing a deploy restarts under a new id and completes) rides the alpha.4 deploy with the ringing-call entry. |
-| [every sign-in path on authentik 2026.11 (dev)](backlog.d/reading-owed-authentik-2026-11-sign-ins.md) | web-dev (also G) | now | dev test accounts, `gh`, private ops notes | (1) Canari web on dev: sign in through the CAS, sign out, sign in again; PASS = both complete and the test worker logs no "Failed to decode task" after its first start on 2026.11. (2) A passing sign-in on dev ended from Canari reaches the CAS logout with no page on the way. (3) Morning preflight on the new pin is green on both stacks (`gh run list`). (4) Sky, MiGallery and Le Cercle sign-ins need production accounts: owner's-hand, considered passed. If production's MiConnect is on 2026.11, read its auth log read-only for failures. |
 
 ### D - the Mi 9T - 0
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
 
-### E - the iPhone 12 - 1
+### E - the iPhone 12 - 0
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
