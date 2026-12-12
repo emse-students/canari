@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: bench account in Libre/Classe, a game played to its end (adb taps or WDA)
-reading-procedure: Left on both phones: item 3 (five presses, each lit number really settles a cell and no hidden cell is lit), item 5 (HUD mines left ringed near the end), a Debutant game finished without guessing, the ranked path, item 10 (replay page full screen), item 9 in landscape. PASS per the entry's "What closes it".
+reading-procedure: Second emulator pass 2026-12-12 ([page](../device-readings-1-10-1-emulator-b2.md)) passed items 1, 2, 3, 8, 10 and 13, a Debutant game finished without guessing and the ranked path. Left: item 5 (HUD mines left ringed when only the total decides; it never arose in a 239-press game, so it needs a position built on purpose), item 9 in landscape (the emulator stays portrait, so a phone with auto-rotate), and the iPhone half. PASS per the entry's "What closes it".
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
