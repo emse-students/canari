@@ -5055,7 +5055,7 @@ push's cache is injected, and a take (a directory check since 1.8.4-alpha.8) eve
 day for the entries a foreground app almost never receives: Android's foreground guard skips MLS
 pushes while the activity is in front, so an entry written with the page alive is one whose decrypt
 straddled the return, or a reply sent natively at the PIN gate. Guard: `fcmCacheSignal.test.ts`.
-The Mi 9T reading owed is in [the backlog entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
+The Mi 9T reading was closed by a provoking test (2026-12-12): the refusal line, the take owed to the drain's end and the absence of the timer are asserted in `fcmCacheSignal.test.ts`.
 
 ### The kind of conversation is its own field, because a name could never carry it (2026-09-21)
 
