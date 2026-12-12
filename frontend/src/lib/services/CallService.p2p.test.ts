@@ -6942,6 +6942,28 @@ describe('a group call, client side (WP-GC2)', () => {
       expect(vi.mocked(showToast)).toHaveBeenCalledWith(m.call_group_membership_lost(), 'error');
     });
 
+    it('a group purged while the member list is still being read ends the call (the watch listens from the setup start)', async () => {
+      const service = newService();
+      let release!: (v: string[]) => void;
+      vi.mocked(fakeMls.getGroupMemberIdentities).mockImplementationOnce(
+        () => new Promise<string[]>((resolve) => (release = resolve))
+      );
+      server.seats = 4;
+      const started = service.startCall('group-1', false).catch(() => undefined);
+      await settle();
+      // handleDeleteGroupLocally keeps the MLS state: the purge is the only signal there is.
+      await announceGroupRemoved('group-1');
+      await settle();
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      release([]);
+      await started;
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('the conversation was deleted from this device'),
+        ])
+      );
+    });
+
     it('a purge of ANOTHER group leaves the call alone', async () => {
       const service = newService();
       await groupCaller(service);
@@ -6975,6 +6997,12 @@ describe('a group call, client side (WP-GC2)', () => {
           service as unknown as { whyLeftGroup(g: string): Promise<unknown> },
           'whyLeftGroup'
         );
+        // The retire listener itself is gone (its guard on the aborted signal would hide a leak from
+        // `whyLeftGroup`, so the entry point is the one watched).
+        const entered = vi.spyOn(
+          service as unknown as { leaveIfGroupGone(...a: unknown[]): Promise<boolean> },
+          'leaveIfGroupGone'
+        );
         announceConversationRetired('group-1', () => undefined);
         const leave = vi.spyOn(
           service as unknown as { leaveRemovedCall(...a: unknown[]): unknown },
@@ -6983,6 +7011,7 @@ describe('a group call, client side (WP-GC2)', () => {
         await announceGroupRemoved('group-1');
         await settle();
         expect(read).not.toHaveBeenCalled();
+        expect(entered).not.toHaveBeenCalled();
         expect(leave).not.toHaveBeenCalled();
       } finally {
         restoreGroupState();

@@ -13,8 +13,9 @@
  *  - **removed** (`purgeConversation` and `purgeLocalConversationRecord`: every path that deletes a
  *    conversation row outright): the group id is gone for good.
  *
- * A listener is registered by the outbox, which `conversations.ts` cannot import (the outbox imports
- * it), the same shape as `onConversationStored`. The announce is AWAITED, and NEVER WAITS ON A LANE:
+ * A follower is registered by the outbox (re-key and removal) and by a live call (removal only), none
+ * of which `conversations.ts` can import (the outbox imports it), the same shape as
+ * `onConversationStored`. The announce is AWAITED, and NEVER WAITS ON A LANE:
  * a writer can run inside the inbound drain, whose end a lane's first step waits for, so a follower
  * that waited on the lane would deadlock the pipeline. A listener that throws costs only itself and
  * says so.
@@ -27,7 +28,8 @@ import { appendLog } from '$lib/utils/sessionLog';
  *  - `forwarded`: this tab does not lead the outbox; the owed record is written and the leader moves;
  *  - `storage-failed`: `moveOutboxEntries` threw - the entries are STILL under the old group;
  *  - `follow-failed`: the entries moved but a take's sends or the mirror did not follow;
- *  - `unfollowed`: no follower is registered (no outbox in this page): nothing was moved.
+ *  - `unfollowed`: no follower that moves anything is registered (no outbox in this page; a follower
+ *    that only needs the removal does not count): nothing was moved.
  * Only `followed` lets a caller delete the old group.
  */
 export type RekeyOutcome =

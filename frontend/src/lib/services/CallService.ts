@@ -206,10 +206,12 @@ export interface CallChatNotifier {
    */
   onCallEndUnsent?: (callId: string) => void;
   /**
-   * Whether the conversation row of `groupId` is retired as removed: the DURABLE fact every removal
-   * path writes (a Remove commit, an announced exclusion, discovery's `markRemoved`, a repair that
-   * ended for good), and the one a call reads once the group's state is gone. False for a row that
-   * is not retired (a repair in flight) and for a group no row carries.
+   * Whether the conversation row of `groupId` is retired as removed: the durable fact the retiring
+   * paths write (an eviction on a server or outbound refusal, discovery's `markRemoved`, a
+   * self-leave, a repair that ended for good). A call reads it FIRST: a retired row is the removal
+   * whatever the MLS state says, held or dropped. False for a row that is not retired (a repair in
+   * flight) and for a group no row carries; a purge deletes the row, so it is heard as a group
+   * follower event instead.
    */
   isConversationRemoved?: (groupId: string) => boolean;
   /** The server accepted this device's hangup at `serverTimestamp`: patched onto the record. */
@@ -4885,12 +4887,16 @@ export class CallService {
     this.assertSetupLive(seq, 'after the worker took the keys');
     appendLog('[Call] E2E worker holds the group call keys');
     this.startKeyEpochWatch(groupId, callId);
-    // A row retired during the setup, with the group still held and active, fails no roll and wakes
-    // nothing: read the row once now. Silent when it is not retired, the ordinary start.
-    void this.leaveIfGroupGone(
+    // A row retired BEFORE the setup began, with the group still held and active, fails no roll and
+    // wakes nothing (the listener only hears a retirement that happens after it subscribed): read
+    // the row once now. A retirement DURING the setup does wake the listener. Silent when the row is
+    // not retired, the ordinary start.
+    this.leaveIfGroupGone(
       groupId,
       this.groupRemovalWatch?.signal,
       'checked at the watch start'
+    ).catch((e: unknown) =>
+      appendLog(`[Call] ERROR the watch-start membership check failed (${String(e)})`)
     );
   }
 
@@ -4986,9 +4992,9 @@ export class CallService {
   /**
    * THIS DEVICE WAS REMOVED from the call's group, learnt either from the exporter's refusal with
    * membership false (`CallKeyMembershipLostError`, the Remove commit applied and the state still
-   * held) or from the conversation row retired as removed (`whyLeftGroup`, the usual path: the state
-   * was dropped first and nothing else will ever wake the watch). No key can follow a group it is no longer in,
-   * and a removed member must leave the call rather than sit in it with a withdrawn key. The call
+   * held), from the conversation row retired as removed (`whyLeftGroup`), or from the group follower's
+   * `removed` (a purge: the conversation was deleted from this device, no row is left to read).
+   * No key can follow a group it is no longer in, and a removed member must leave the call rather than sit in it with a withdrawn key. The call
    * ends locally as a failure, at ERROR: no hangup notice (the group no longer accepts one from this
    * device) and no call record (it would be written into the conversation this device left).
    * `evidence` says which fact told it.
@@ -5033,7 +5039,7 @@ export class CallService {
    *    (a retirement on a server refusal, a self-leave or discovery's `markRemoved` happens with
    *    the state still held and active, and the server stops delivering to a non-member, so no
    *    frame will ever say more). A later Welcome is a new join: it re-activates the row and its
-   *    frame re-arms the call's watch;
+   *    frame belongs to a later call, this one has ended;
    * 2. `isGroupActive` false: a Remove commit applied with the state still held;
    * 3. otherwise null - including a state that is GONE with the row not retired, which is a repair in
    *    flight (fork recovery, a re-admission awaiting its Welcome): sending stays withdrawn and the

@@ -4991,7 +4991,7 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
   (1) the conversation row is retired as removed (the chat notifier's `isConversationRemoved`),
   WHATEVER the MLS state: a row retired on a server refusal or an outbound refusal (`recordEviction`
   misses), by discovery's `markRemoved` or by a self-leave is the removal even while the group state
-  is still held and active (a later Welcome is a new join, and its frame re-arms the watch);
+  is still held and active (a later Welcome is a new join, a later call: this one has ended);
   (2) `isGroupActive` false (the Remove commit applied, the state still held); (3) a throwing read
   (an unheld group) with the row NOT retired is a repair in flight (fork recovery, a re-admission
   awaiting its Welcome): `CallKeyExportError`, sending withdrawn, rejoined by the next group event.
@@ -5007,8 +5007,9 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
     fact a late reader could consult; the subscription taken at the setup start is what covers the
     setup window. This one is decisive by itself (the conversation was deleted from this device).
   A missing row alone stays non-decisive (a distribution group, a cold start before rows load). A
-  row retired during the setup with the state held wakes nothing, so the setup reads it once when
-  the watch starts. A removal ends the call locally (`leaveRemovedCall`: ERROR, toast
+  row retired BEFORE the setup began, with the state held, wakes nothing (the listener hears only
+  what happens after it subscribed), so the setup reads the row once when the watch starts; a
+  retirement DURING the setup does wake the listener. A removal ends the call locally (`leaveRemovedCall`: ERROR, toast
   `call_group_membership_lost`, no hangup notice, no call record written into the conversation the
   device left; nothing for a call already showing its ended summary). The toast says "removed from
   this conversation", slightly off for a self-leave. Anything else is `CallKeyExportError`: sending

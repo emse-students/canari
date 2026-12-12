@@ -33,7 +33,10 @@ import {
   buildCallAudioConstraints,
   configureCallAudioSenders,
 } from '../../../frontend/src/lib/utils/callAudio';
-import { deriveGroupCallKeys, type ExportSecret } from '../../../frontend/src/lib/utils/callKeys';
+import {
+  deriveGroupCallKeysAt,
+  type ExportSecretAtEpoch,
+} from '../../../frontend/src/lib/utils/callKeys';
 import {
   CallSfuLeg,
   sfuJoinFrame,
@@ -120,8 +123,14 @@ function send(frame: Record<string, unknown>) {
   sendFrame(ws, frame);
 }
 
-/** The stand-in exporter: HKDF-SHA256 of the run's shared secret, salted by the group, over label|context. */
-function stubExporter(secretHex: string): ExportSecret {
+/** The MLS epoch every page's stand-in group is at: all participants agree, so they derive one key id. */
+const STUB_EPOCH = 7;
+
+/**
+ * The stand-in exporter: HKDF-SHA256 of the run's shared secret, salted by the group, over
+ * label|context, reporting a fixed epoch the way `exportSecretAtEpoch` does (the key id comes from it).
+ */
+function stubExporter(secretHex: string): ExportSecretAtEpoch {
   const secret = Uint8Array.from(secretHex.match(/../g)!.map((h) => parseInt(h, 16)));
   return async (groupId, label, context, length) => {
     const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
@@ -131,7 +140,7 @@ function stubExporter(secretHex: string): ExportSecret {
       base,
       length * 8
     );
-    return new Uint8Array(bits);
+    return { secret: new Uint8Array(bits), epoch: STUB_EPOCH };
   };
 }
 
@@ -139,7 +148,7 @@ function stubExporter(secretHex: string): ExportSecret {
 async function keyWorker(): Promise<WorkerHandle> {
   note(`keying the worker for ${cfg.participants.length - 1} other participant(s)`);
   const h = startWorker();
-  const keys = await deriveGroupCallKeys(
+  const keys = await deriveGroupCallKeysAt(
     stubExporter(cfg.exporterSecret),
     cfg.groupId,
     cfg.roomId,
@@ -150,7 +159,7 @@ async function keyWorker(): Promise<WorkerHandle> {
   const receive = [...keys.receive].map(([peer, key]) => ({ peer, key: key.slice().buffer }));
   await keyCommand(
     h,
-    { type: 'setGroupKeys', send: sendKey, receive },
+    { type: 'setGroupKeys', send: sendKey, receive, keyId: keys.keyId },
     [sendKey, ...receive.map((r) => r.key)],
     'keyReady'
   );

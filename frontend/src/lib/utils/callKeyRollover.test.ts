@@ -174,7 +174,8 @@ describe('watchCallKeyEpoch', () => {
     await new Promise((r) => setTimeout(r, 0));
     // Armed on entry: the first round already tried once, and a repeating refusal does not spin.
     expect(rolls).toBe(1);
-    await new Promise((r) => setTimeout(r, 5));
+    // A spinning loop would roll again within these microtask turns, with no clock involved.
+    for (let i = 0; i < 50; i++) await Promise.resolve();
     expect(rolls).toBe(1);
     wake!();
     await new Promise((r) => setTimeout(r, 0));

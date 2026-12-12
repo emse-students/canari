@@ -35,7 +35,7 @@ export function frameAad(kind: CallMediaKind, clearHeader: Uint8Array): Uint8Arr
 }
 
 /** Bytes of a frame's IV that carry the KEY ID in a group call; the other 10 stay random. */
-export const CALL_KEY_ID_BYTES = 2;
+const CALL_KEY_ID_BYTES = 2;
 
 /** The largest key id: 16 bits, the width {@link CALL_KEY_ID_BYTES} gives it. */
 export const CALL_KEY_ID_MAX = 0xffff;
