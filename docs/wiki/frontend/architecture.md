@@ -864,6 +864,17 @@ never as a flag or a plugin argument. Three traps, all read in `@inlang/paraglid
   the vitest suites keep resolving the locale as before. It writes another outdir, hence another
   cache key, and never touches the app's folder.
 
+### The inlang plugins are local pinned dependencies, never a CDN (2026-12-12)
+
+`project.inlang/settings.json` `modules` named two jsdelivr URLs, and paraglide fetched them at every compile.
+When the fetch failed (release run of `v1.10.1-alpha.7`, iOS build) it only WARNED (`PluginImportError`),
+compiled what it could, and the build died later on a misleading rollup `MISSING_EXPORT "common_delete_button"`.
+The two plugins are now exact-pinned devDependencies and `modules` holds `./node_modules/...` paths (the SDK reads
+local paths from the file system, resolved from the frontend folder; the plugin files are self-contained
+bundles). `scripts/assert-paraglide-complete.mjs`, chained after both compile scripts, fails the compile when a key of
+`messages/fr.json` has no compiled output, so a plugin that cannot load stops the build at its cause.
+`.github/scripts/tests/paraglide-no-cdn.test.mjs` pins both.
+
 ## Mobile keyboard detection
 
 The root layout detects the virtual keyboard via `visualViewport`:

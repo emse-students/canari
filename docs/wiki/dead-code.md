@@ -66,7 +66,9 @@ What they cannot see is declared in `knip.json`:
 - `scripts/**` (run by hand or by the Makefile);
 - `ignoreUnresolved`: the generated `$lib/wasm`, `$lib/proto/canari` and `$lib/paraglide`, which are
   not in git;
-- `ignoreDependencies`: `emoji-picker-element-data` (read by `tools/emoji-data/sync.mjs`);
+- `ignoreDependencies`: `emoji-picker-element-data` (read by `tools/emoji-data/sync.mjs`), and the two
+  inlang plugins `@inlang/plugin-message-format` and `@inlang/plugin-m-function-matcher` (loaded by path
+  from `project.inlang/settings.json`, which knip does not read);
   `ignoreBinaries`: `wasm-pack`. **`husky` is deliberately NOT listed (2026-11-18):** this page said
   it was; #3623 removed the entry together with the unused `husky` devDependency and the page was not updated. Measured with `bun x knip --dependencies`: knip
   reports no unlisted or unused `husky`, because `frontend/package.json` does not depend on the
