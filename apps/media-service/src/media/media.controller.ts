@@ -1571,6 +1571,17 @@ export class MediaController {
     // server's read of the whole object before it knows the answer (and the status, the length and
     // the range), and no object is held in memory per reader.
     res.flushHeaders();
+    // The reader may have hung up while the store was being opened: `pipeline` onto a destroyed
+    // response THROWS (`Cannot pipe to a closed or destroyed stream`) before its callback can name
+    // it, and Nest's catch-all then printed an ERROR with a stack and no media id. A client going
+    // away is expected: say what happened at the level it deserves, release the store read, return.
+    if (res.destroyed || res.writableEnded) {
+      this.logger.warn(
+        `media ${id.slice(0, 8)}: the reader closed before the body started - the store read is stopped`
+      );
+      result.stream.destroy();
+      return;
+    }
     // `pipeline`, not `pipe`, for the reason of the live segments above: when the reader hangs up
     // it destroys BOTH ends, so the store's read (a socket to the object store) is released instead
     // of being left open until the whole object has been pulled for nobody.
