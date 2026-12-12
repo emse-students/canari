@@ -32,3 +32,5 @@ the first answered request does.
 1. Mi 9T on a build carrying #4553 (the current dev alpha): enable airplane mode, force-stop and cold-launch the app, unlock.
 2. Open the feed, a conversation with pictures and its shared-media panel, a reel and a comment thread with a picture (they fail as unreachable), then disable airplane mode and touch nothing.
 3. PASS: every failed picture draws within a few seconds; the log shows exactly ONE `link back` line for the episode and no `media waiting for the link` line after it.
+
+_2026-12-12: alpha.5 on the Mi 9T, [conversation half PASSED](../device-readings-1-10-1-mi9t-alpha5.md); owed: feed, shared-media panel, reel, comment thread._
