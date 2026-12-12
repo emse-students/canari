@@ -1,5 +1,8 @@
 import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
-import { InternalProfileNotificationsController } from './internal-profile-notifications.controller';
+import {
+  AlumniMergeDoneBody,
+  InternalProfileNotificationsController,
+} from './internal-profile-notifications.controller';
 import type { PostNotificationsService } from '../posts/post-notifications.service';
 import type { AdminQueuesService } from '../admin-queues/admin-queues.service';
 
@@ -115,7 +118,7 @@ describe('InternalProfileNotificationsController', () => {
 
     it('refuses a body without a recipient or a merge id', async () => {
       await expect(
-        controller.alumniMergeDone('shared-secret', { recipientId: 'u-9' })
+        controller.alumniMergeDone('shared-secret', { recipientId: 'u-9' } as AlumniMergeDoneBody)
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(createNotification).not.toHaveBeenCalled();
     });
