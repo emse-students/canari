@@ -4,7 +4,7 @@ target: 1.10.1
 reading-bucket: I
 reading-when: now
 reading-fixtures: large PDF, a non-video archive over 200 MB and a video over 200 MB pushed with adb
-reading-procedure: Emulator PARTIAL 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)): a 40 MB PDF showed "Lecture du fichier..." rising 0 to 100 percent; a 215 MB non-video archive showed the banner with the 200 Mo limit and one PickedFiles line "refused: ... over 200 MB". Left: a video over 200 MB (progress, the encoder prepares it and it sends), and a log saved to Downloads giving ONE [download] line.
+reading-procedure: Mi 9T alpha.6 PASSED the video over 200 MB (picked, "Préparation de la vidéo", sent as 22 Mo). Left: the rising percent of a tens-of-MB PDF on the phone (the copy ends within a second), a Google Photos cloud item, and a log saved to Downloads giving ONE [download] line.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -40,3 +40,5 @@ Built and unit-tested; the native half compiles and is read on the Mi 9T ([chat]
 4. Save a log to Downloads. PASS: one `[download]` line for the recorded size, none from Kotlin or Rust above debug.
 
 _2026-12-12: alpha.5, item 2 PASSED on the Mi 9T ([page](../device-readings-1-10-1-mi9t-alpha5.md)); owed: items 1, 3, 4, 5._
+
+_2026-12-12: alpha.6 on the Mi 9T, item 3 PASSED (285 MB video picked from Downloads, copied, "Préparation de la vidéo" shown, sent as a 22 MB video, then deleted; [page](../device-readings-1-10-1-mi9t-alpha6-b2.md)); the 42 MB PDF staged without error but its progress line was not caught in six samples; owed: items 1 (phone), 4, 5._

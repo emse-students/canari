@@ -4,7 +4,7 @@ target: 1.10.1
 reading-bucket: D
 reading-when: now
 reading-fixtures: bench account with pictures in a DM, a reel, a commented post
-reading-procedure: Airplane mode on, force-stop, cold launch and unlock; open the feed, a conversation, its shared-media panel, a reel, a comment thread; airplane off, touch nothing; PASS = every failed picture draws within seconds and the log has exactly ONE "link back" line and no "media waiting for the link" after it.
+reading-procedure: Mi 9T, airplane mode on, open the shared-media panel, a reel and a comment thread whose pictures were never loaded (a picture already seen is served from the cache and never fails); airplane off, touch nothing; PASS = every failed picture draws within seconds.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -34,3 +34,5 @@ the first answered request does.
 3. PASS: every failed picture draws within a few seconds; the log shows exactly ONE `link back` line for the episode and no `media waiting for the link` line after it.
 
 _2026-12-12: alpha.5 on the Mi 9T, [conversation half PASSED](../device-readings-1-10-1-mi9t-alpha5.md); owed: feed, shared-media panel, reel, comment thread._
+
+_2026-12-12: alpha.6 on the Mi 9T, the feed half PASSED: a never-loaded picture showed "Connexion impossible" offline and drew by itself about 4 seconds after airplane mode went off, with no touch ([page](../device-readings-1-10-1-mi9t-alpha6-b2.md)); the release build writes no console line to logcat, so the ONE "link back" line is unreadable there; owed: shared-media panel, reel, comment thread (need never-loaded media) and the log line (needs a debug build or the in-app log)._

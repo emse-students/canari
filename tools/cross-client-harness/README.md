@@ -283,6 +283,20 @@ commit per group and not one per member.
   exist, a backdated timestamp); (c) read it back; (d) undo it in the same sitting, read the
   undo back, and append `UNDONE` to the ledger. Groups a runner made go through
   `cleanup.mjs --only <ids> --expect N` (the product deletes them), never through SQL.
+- **A reader the post never told, for a repost reading (2026-12-12).** The push of an association
+  repost goes only to readers the original never reached, so the fixture needs a reader outside the
+  original association's audience (campus-restricted) and a second account that CAN read the
+  original and holds POST_AS_ASSO in the republishing association (platform-admin widening does not
+  count). Recipe: add that second account as a temporary member of the campus-restricted
+  association (ledger first), post the original as that association from a seat, wait one announce
+  sweep (about a minute; it tells everyone who can see the post), republish from the second
+  account, and read the phone's shade with `adb shell dumpsys notification` (the bell is read from
+  the accessibility tree). Undo: delete the post, remove the temporary member, read both back.
+- **A never-loaded picture for a media-redraw reading (2026-12-12).** A picture the webview has
+  already shown is served from its cache and never fails offline, so use media the phone has not
+  opened (a post of another account on a page not yet scrolled). The release build writes no
+  console line to logcat, so only the picture's redraw after `cmd connectivity airplane-mode
+  disable` can be timed there.
 
 ## Running it
 
@@ -1457,6 +1471,24 @@ Two environment traps worth repeating here, because they read as application bug
   broadcast until a manual launch, so any push-dependent check must use a swipe from recents or
   `am kill` - and `am kill` will not reclaim a foreground process, so go HOME first and assert the
   death.
+- **A raw `Input.dispatchMouseEvent` at an element's box does nothing when the box is outside the
+  viewport, and the page says nothing.** The forms editor's "Publier" / "Publier les modifications"
+  sits in the save bar at the END of a long form (measured on dev, 2026-12-12: box at y=1544 in a 905 px
+  viewport) and the calendar month editor's "Publier" at y=1224; a pointer sent there lands on nothing,
+  no request fires, and the run reads as "the button is dead". Scroll the element into view and click
+  its NEW box (`realClick` does), or `element.click()`. Both buttons were then read working: the forms
+  one posts `draft/publish`, the month one posts the two media uploads and `editor/publish`.
+- **Two buttons can carry one label.** The month editor's "Dépublier" opens a confirmation whose
+  confirm button is ALSO labelled "Dépublier" (`showConfirm` with `confirmLabel`), and a first
+  "Publier" on a form DRAFT with no closing date opens the closing-date offer instead of publishing
+  (offered once per page; "Publier les modifications" on a published form never asks). Read the
+  dialog after the first click, click the confirm button by its own box (the second match), and only
+  then expect `editor/unpublish` or `draft/publish`.
+- **An empty month-editor feed is not a failed load.** `editor/events` returns what a STUDENT of the
+  selected space is shown (`CalendarMonthsService.spaceEvents`): a validated event whose organiser's
+  audience rules do not reach that space is absent, whoever edits. Read the same month on a space the
+  organiser reaches before calling it empty (dev, Nov 2026: the same two events on both spaces tried,
+  the signed-in account's own agenda holding more).
 
 The browser report attributes every console line to the ORIGIN that emitted it (`consoleorigin.mjs`: execution-context origin, then the top stack frame, then a non-network log entry's url; a network entry's url names the resource and is never an emitter). Lines from a foreign origin (the identity provider's console during `login.mjs`) are removed from `unexplained` and REPORTED as `foreignOrigins`, a count per origin, mirroring the phone report's `foreign` bucket; an unattributable line is never forgiven (#1277).
 
