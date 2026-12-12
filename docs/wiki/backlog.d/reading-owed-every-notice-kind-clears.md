@@ -4,11 +4,13 @@ target: 1.10.1
 reading-bucket: E
 reading-when: now
 reading-fixtures: iPhone account gamma, a web seat, pymobiledevice3 syslog filtered on CanariPush
-reading-procedure: App backgrounded, a web seat sends a follow request; the banner lands, open the follow-request inbox; PASS = the banner is gone, syslog "notice banner(s) removed", a message banner kept as a control stays, the badge unchanged. Also a booking notice and a comment notice if time permits. Withdraw the request afterwards. Take it in the same sitting as the community-notice entry.
+reading-procedure: iPhone follow request and comment kinds PASS 2026-12-12; still owed: a booking notice (the organiser cancels a booking of the phone account) on the iPhone, and the follow request and booking on the Mi 9T. Original procedure: App backgrounded, a web seat sends a follow request; the banner lands, open the follow-request inbox; PASS = the banner is gone, syslog "notice banner(s) removed", a message banner kept as a control stays, the badge unchanged. Also a booking notice and a comment notice if time permits. Withdraw the request afterwards. Take it in the same sitting as the community-notice entry.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-11, iPhone 12 `1.10.1-alpha.3` on dev ([verdicts](../device-readings-1-10-1-iphone.md)): the COMMENT notice kind PASSES (the banner is removed when the notifications list is opened, syslog "1 notice banner(s) removed - their notice was seen", a message banner kept as the control stayed). The FOLLOW REQUEST kind could not be taken: a follow request is told once per pair and the bench pair had already been told, so a re-ask pushes nothing. Still owed: the follow request (needs a pair never asked before) and the booking notice._
+
+_2026-12-12, iPhone 12 `1.10.1-alpha.6` on dev ([verdicts](../device-readings-1-10-1-iphone-alpha6.md)): the FOLLOW REQUEST kind PASSES on the iPhone (three never-asked requesters, banners drawn with the app backgrounded; opening the notifications list logged `2 notice banner(s) removed - their notice was seen` and the follow banner left the shade, the message control kept). Only the BOOKING notice remains owed on both phones, and the follow request on the Mi 9T._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
