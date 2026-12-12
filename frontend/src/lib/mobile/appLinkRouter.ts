@@ -39,10 +39,7 @@ function routeAppLinks(urls: string[]): void {
       // through the engine's URL parser, whose non-special-scheme host handling varies by WebView.
       const own = parseOwnLink(url);
       const web = own ? null : new URL(url);
-      console.log(
-        '[hooks] Parsed link:',
-        own ? `own, name: ${own.name}` : `protocol: ${web?.protocol}`
-      );
+      console.log('[hooks] Parsed link:', own ? 'own scheme' : `protocol: ${web?.protocol}`);
 
       // Public web link (App Link / universal link): https://canari.emse.fr/posts/…
       if (web && (web.protocol === 'https:' || web.protocol === 'http:')) {

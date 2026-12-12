@@ -19,6 +19,13 @@ describe('parseOwnLink', () => {
     ).toBe('xyz');
   });
 
+  it('ignores outer whitespace and embedded tabs or newlines, as the URL parser does', () => {
+    expect(parseOwnLink(' fr.emse.canari://call\nback?code=1\t ')).toMatchObject({
+      name: 'callback',
+      search: '?code=1',
+    });
+  });
+
   it('returns null for any other scheme', () => {
     expect(parseOwnLink('https://canari.emse.fr/posts/1')).toBeNull();
     expect(parseOwnLink('other.app://callback')).toBeNull();

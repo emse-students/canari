@@ -24,7 +24,10 @@ export interface OwnLink {
  *
  * Returns null for a string of any other scheme (web links stay with `new URL`).
  */
-export function parseOwnLink(link: string): OwnLink | null {
+export function parseOwnLink(raw: string): OwnLink | null {
+  // What the URL parser does to every input before reading it: outer whitespace trimmed, tabs and
+  // newlines removed - so a link the engine routed is a link this routes.
+  const link = raw.trim().replace(/[\t\n\r]/g, '');
   if (!link.toLowerCase().startsWith(MOBILE_APP_PROTOCOL)) return null;
   let rest = link.slice(MOBILE_APP_PROTOCOL.length).replace(/^\/*/, '');
   let hash = '';

@@ -66,7 +66,7 @@ export function describeDeepLink(url: string): string {
   const own = parseOwnLink(url);
   if (own) {
     const count = own.pathname.split('/').filter(Boolean).length;
-    const name = own.name ? (/^[a-z0-9.-]{1,80}$/i.test(own.name) ? own.name : '[host]') : '';
+    const name = own.name ? (ROUTE_WORD_RE.test(own.name) ? own.name : '[host]') : '';
     const flags = `${own.search.length > 1 ? ' +query' : ''}${own.hash.length > 1 ? ' +fragment' : ''}`;
     return `${MOBILE_APP_PROTOCOL}//${name}${count > 0 ? `/[${count} seg]` : ''}${flags}`;
   }
