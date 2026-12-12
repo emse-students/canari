@@ -3680,6 +3680,8 @@
   "form_view_payment_failed_choice_note": "Votre réponse est enregistrée ({amount}) : réessayez le paiement en ligne, ou payez en direct auprès de l'organisateur, sans tout remplir à nouveau.",
   "form_view_payment_failed_cash_note": "Votre réponse est enregistrée ({amount}) : payez-la en direct auprès de l'organisateur, sans tout remplir à nouveau.",
   "form_view_payment_cash_switch_in_progress_note": "Le paiement en ligne n'aboutit pas ? Payez en direct auprès de l'organisateur : le paiement en ligne sera annulé.",
+  "form_view_payment_retry_open_note": "Vous avez quitté la page de Lydia sans payer ? Relancez le paiement : la demande en cours sera annulée et une nouvelle vous sera proposée.",
+  "form_view_payment_retry_open_button": "Payer à nouveau",
   "form_payment_cash_switched_heading": "Paiement en direct choisi",
   "form_payment_cash_switched_desc": "Réglez le montant auprès de l'organisateur : votre réponse compte dès qu'il valide le paiement.",
   "form_payment_cash_switched_desc_deadline": "Réglez le montant auprès de l'organisateur avant le {date} : votre réponse compte dès qu'il valide le paiement, et votre place est gardée jusque-là.",

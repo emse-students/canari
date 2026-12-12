@@ -1027,6 +1027,35 @@ maybe('Lydia refunds against PostgreSQL', () => {
     );
   });
 
+  // The receiver's delegation section draws its refund buttons from this read: the child's payments
+  // the receiver's Business took, by the same fact `refund` checks.
+  it("describes a delegate's payments for the receiver that took them, even after a revoke; nothing for a new one", async () => {
+    const list = randomUUID();
+    const newReceiver = randomUUID();
+    await ds.query(
+      `ALTER TABLE associations ADD COLUMN IF NOT EXISTS type varchar(20) NOT NULL DEFAULT 'association'`
+    );
+    await ds.query(
+      `INSERT INTO associations (id, name, type, "paymentParentAssociationId", "paymentDelegationStatus")
+       VALUES ($1, 'Liste', 'list', $2, 'approved')`,
+      [list, ASSO]
+    );
+    await ds.query(
+      `INSERT INTO associations (id, name, "lydiaAccountId") VALUES ($1, 'Autre', 'vendor-new')`,
+      [newReceiver]
+    );
+    const { record } = await boutiquePayment('other', 900, list);
+    await ds.query(
+      `UPDATE associations SET "paymentParentAssociationId" = $2, "paymentDelegationStatus" = 'approved' WHERE id = $1`,
+      [list, newReceiver]
+    );
+    const former = await service.describeDelegated(ASSO, list);
+    expect(former.standings).toMatchObject([
+      { purchaseRecordId: record.id, refundable: true, paidCents: 900 },
+    ]);
+    expect((await service.describeDelegated(newReceiver, list)).standings).toEqual([]);
+  });
+
   it('a replay of a refused refund answers 200 with its state, never a refund', async () => {
     const { record } = await boutiquePayment('other');
     const key = randomUUID();
