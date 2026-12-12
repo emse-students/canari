@@ -224,4 +224,14 @@ describe('Android window layout (anti-regression)', () => {
     const page = readFileSync(resolve(here, './screenOrientation.svelte.ts'), 'utf8');
     expect(page).toContain('canariOrientation');
   });
+
+  it('logs the publish before the WebView exists once, not on every insets pass', () => {
+    // The first publish is the page's ready signal; an unguarded line repeats per insets pass.
+    const block =
+      mainActivity.match(
+        /if \(px == publishedSafeArea\) return[\s\S]*?no WebView yet[\s\S]*?return\s*\}/
+      )?.[0] ?? '';
+    expect(block).toContain('if (!loggedSafeAreaBeforeWebView)');
+    expect(block).toContain('loggedSafeAreaBeforeWebView = true');
+  });
 });

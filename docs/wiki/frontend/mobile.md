@@ -6783,3 +6783,21 @@ the listener still passes the insets on untouched, so the keyboard mechanism is 
 they now read the variable. `safeAreaSingleSource.test.ts` fails on any `env(safe-area-inset-*)` outside
 `app.css`'s four definitions; `SafeAreaInsetsTest.kt` and `androidWindowLayout.test.ts` pin the native
 contract.
+
+**Read on the Android 15 emulator (WebView 124, the pull request's build, signed in), 2026-12-12:**
+`--safe-area-inset-top` 24px (the status bar, 63 px / 2.625), `header[data-guide-chrome]` top 24 (below
+the bar); the bottom nav's content ends at 891 = 915 - 24 (the surface runs under the gesture bar by
+design); keyboard open, `--safe-area-inset-bottom` 0px and the composer flush on the keyboard top
+(578 CSS px), closed again 24px; left and right 0 in portrait. Landscape was NOT taken: the activity is
+portrait by design and turns landscape only on a full-screen video, the live viewer and the
+broadcaster ([screen-orientation](screen-orientation.md)). The Mi 9T and landscape are one counted
+reading, `Reading owed - Mi 9T: the natively published Android insets` (target `1.10.1`, the earliest version, as the rule for readings requires).
+
+**The window before the first publish (known, brief).** The insets listener can run before the
+WebView exists, and a published value reaches only the document that holds it, so nothing can be
+published before the page: `publishSafeArea` skips those passes (one DEBUG line says so, once) and
+the page's ready signal (`ImeBridge.pageReady`, `forget = true`) is the defined first publish. Until
+it lands the document paints with the `:root` fallback from `env()`, which is 0 on the old WebViews
+that motivated this fix, so the very first paint can have the header at top 0 for the few frames
+before hydration. Publishing from `onPageStarted` was rejected: it runs on the outgoing document, so
+it would be a second source whose value the new document discards.

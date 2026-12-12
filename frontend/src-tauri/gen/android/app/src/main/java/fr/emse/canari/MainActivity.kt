@@ -288,6 +288,9 @@ class MainActivity : TauriActivity() {
     /** The safe area the page holds (`publishSafeArea`); null until one is sent, and after a new document. */
     private var publishedSafeArea: SafeAreaPx? = null
 
+    /** True once the "no WebView yet" decision of `publishSafeArea` was logged: it is logged once. */
+    private var loggedSafeAreaBeforeWebView = false
+
     /**
      * Publishes the window's system-bar and cutout insets to the page as CSS variables
      * (`safeAreaScript`): THE ONE SOURCE of the safe area on Android, because an older System WebView
@@ -300,7 +303,12 @@ class MainActivity : TauriActivity() {
         if (forget) publishedSafeArea = null
         if (px == publishedSafeArea) return
         val webView = liveWebView ?: run {
-            Log.d("MainActivity", "safe area $px: no WebView yet, published at the page's ready signal")  // log-safe: four inset sizes in px, numbers the shell computed
+            // Before the WebView exists the insets pass runs several times; the page's ready signal
+            // (`forget = true`) is the defined first publish, so say so once, not on every pass.
+            if (!loggedSafeAreaBeforeWebView) {
+                loggedSafeAreaBeforeWebView = true
+                Log.d("MainActivity", "safe area $px: no WebView yet, first published at the page's ready signal")  // log-safe: four inset sizes in px, numbers the shell computed
+            }
             return
         }
         publishedSafeArea = px
