@@ -486,11 +486,16 @@ change, the Graine key-group entries and seals, the missing-seed ask) is read ou
 `tabCommitDelegation.ts` and must have a caller that hands it over through `mlsGestureHost().handOver`
 (or `enterKeyGroupOnGesture`, which does); a gesture calling `delegateCommitToLeader` directly fails
 both that and the offender scan. (2) `BaseMlsService.twoTabCommit.test.ts`: the central guard is
-`runCommitTransaction` (plus the entry guards of `externalJoin` and `refreshOwnLeaf`); each service
+`runCommitTransaction` (`refreshOwnLeaf` also refuses at its own entry, and `externalJoin` ONLY there, at
+`BaseMlsService.ts` `externalJoin`: it does not pass through `runCommitTransaction`); each service
 method that stages a commit (`addMember`, `replaceMember`, `addMembersBulk`, `removeMember`,
 `removeMemberDevice`, `removeDepartedMembers`, `refreshOwnLeaf`, the external join) is refused,
 typed, in a follower and in a leader promoted in place, and with two tabs of one account on one group
-the leader reaches the commit once and the follower zero times. Mutation: removing the guard of
+the leader reaches the commit once and the follower zero times. The guard is read when a commit asks for the lock, so a lead lost
+afterwards is a third case, also tested: the checkpoint every commit awaits before its first request is
+refused as a follower's (`checkpointBody`), the stage is cleared as unsaved
+(`CommitStageNotSavedError`) and no request leaves, whether the lead goes before the lock is granted or
+during the stage (mutation: removing that refusal fails both). Mutation: removing the guard of
 `runCommitTransaction` fails 19 of the 23 tests (the leaf refresh survives only through its own entry
 guard); routing one gesture around the host fails two. A rename and a leave have no commit method of
 their own (the rename is a frame, the leave is a removal), so they are covered by the `emit-frame` and

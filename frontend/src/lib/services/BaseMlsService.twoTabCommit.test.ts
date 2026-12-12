@@ -13,6 +13,8 @@ vi.mock('$lib/mls-client/tabLeader', () => ({
 }));
 
 import { BaseMlsService } from './BaseMlsService';
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
+import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 import { FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
 import { noteMlsStateLoaded, resetStateAuthorityForTests } from '$lib/mls-client/stateAuthority';
 
@@ -128,4 +130,85 @@ describe('two tabs, one group: only the one that owns the state reaches a commit
     await expect(t.svc.removeMember('g', ['u2'])).rejects.toBeInstanceOf(FollowerTabCommitError);
     expect(t.reached.commits).toBe(1);
   });
+});
+
+/**
+ * THE GUARD IS READ WHEN A COMMIT ASKS FOR THE LOCK (`runCommitTransaction`), and the lead can leave
+ * between that and the request: a freeze releases the lock, the lead goes to a visible tab. What
+ * stops the commit then is the checkpoint every commit awaits BEFORE its first request
+ * (`checkpointStageBeforeSend`): `checkpointBody` refuses it as a follower's, the stage is cleared
+ * as unsaved (`CommitStageNotSavedError`) and `submitRecorded` is never called. Driven through the
+ * real attempt loop, the real checkpoint and the real refusal of an unsaved stage; only the stage,
+ * the lock and the transport are stubbed. The production path flushes through the active persister,
+ * whose put is refused by the write latch's `holdsNoLead` (`BaseMlsService.followerTabCheckpoint`).
+ */
+describe('a lead lost between asking for the lock and the request sends no commit', () => {
+  function lockedTab(flipAt: 'before-the-lock-is-granted' | 'during-the-stage' | 'never') {
+    const sent: string[] = [];
+    const writes: string[] = [];
+    const svc = Object.create(BaseMlsService.prototype) as BaseMlsService;
+    const flip = () => {
+      if (flipAt !== 'never') role.now = 'follower';
+    };
+    Object.assign(svc, {
+      userId: 'u',
+      currentDeviceKeyB64: 'k',
+      messageScheduler: { stampArrival: () => 0 },
+      commitBatches: { enqueue: () => false },
+      checkpointTurns: new CheckpointTurns(),
+      rowsOwed: new RowsOwedLedger(),
+      bulkIngestObservers: [],
+      owedSendBurns: new Map(),
+      unprovenSendRatchets: new Set(),
+      stateWritesEnded: false,
+      initSettled: true,
+      writeCheckpoint: async () => void writes.push('checkpoint'),
+      clearPendingCommit: async () => {},
+      runCommitUnderMlsLock: async (_g: string, run: () => Promise<unknown>) => {
+        if (flipAt === 'before-the-lock-is-granted') flip();
+        return run();
+      },
+      stageCommitAttemptLocked: async () => {
+        if (flipAt === 'during-the-stage') flip();
+        return { submission: { groupId: 'g', baseEpoch: 3 } };
+      },
+      refuseUnsentStage: BaseMlsService.prototype['refuseUnsentStage'],
+      checkpointStageBeforeSend: BaseMlsService.prototype['checkpointStageBeforeSend'],
+      checkpointStagesBeforeSend: BaseMlsService.prototype['checkpointStagesBeforeSend'],
+      persistCheckpoint: BaseMlsService.prototype.persistCheckpoint,
+      checkpointBody: BaseMlsService.prototype['checkpointBody'],
+      clearStageOf: BaseMlsService.prototype['clearStageOf'],
+      sayAdmits: () => {},
+      submitRecorded: async () => {
+        sent.push('request');
+        return { status: 'accepted' };
+      },
+      resolveFirstRequest: async () => 'accepted',
+      finishAcceptedCommit: async () => ({ ok: true }),
+    });
+    return { svc, sent, writes };
+  }
+
+  it('control: a tab that keeps the lead checkpoints, then sends exactly one request', async () => {
+    role.now = 'leader';
+    noteMlsStateLoaded(true);
+    const { svc, sent, writes } = lockedTab('never');
+    await svc.removeMember('g', ['u2']);
+    expect(writes).toEqual(['checkpoint']);
+    expect(sent).toEqual(['request']);
+  });
+
+  it.each(['before-the-lock-is-granted', 'during-the-stage'] as const)(
+    'the lead is lost %s: the stage is cleared as unsaved and no request leaves',
+    async (flipAt) => {
+      role.now = 'leader';
+      noteMlsStateLoaded(true);
+      const { svc, sent, writes } = lockedTab(flipAt);
+      await expect(svc.removeMember('g', ['u2'])).rejects.toMatchObject({
+        name: 'CommitStageNotSavedError',
+      });
+      expect(sent).toEqual([]);
+      expect(writes).toEqual([]);
+    }
+  );
 });

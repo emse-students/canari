@@ -209,15 +209,28 @@ describe('every commit-bearing gesture a tab can hand over is handed over THROUG
     );
   });
 
+  /**
+   * THE LIMIT OF THIS SCAN, stated: it reads source text, not types. A kind is covered when a file
+   * builds an op of that kind INLINE in the call (`handOver({ kind: 'x' ... })`), or builds it
+   * anywhere in a file that also calls `handOver` / `enterKeyGroupOnGesture` (a builder, or an op
+   * passed on as a variable). It proves that some caller of each kind exists and asks the host; it
+   * cannot prove that a given op value reaches the host and not a second door - the offender scan
+   * above closes that, since `delegateCommitToLeader` is named nowhere else.
+   */
   it.each(kinds)(
     '%s: some caller asks the host (mlsGestureHost().handOver, or the key-group entry that does)',
     (kind) => {
-      const door = new RegExp(
+      const inline = new RegExp(
         `(mlsGestureHost\\(\\)\\.handOver|enterKeyGroupOnGesture)\\(\\s*\\{[^}]{0,300}kind:\\s*'${kind}'`
       );
+      const builds = new RegExp(`kind:\\s*'${kind}'`);
+      const asksHost = /mlsGestureHost\(\)\.handOver\(|enterKeyGroupOnGesture\(/;
       const callers = sources
         .filter((f) => f.path !== 'src/lib/utils/chat/tabCommitDelegation.ts')
-        .filter((f) => door.test(withoutAnyComments(f.text)))
+        .filter((f) => {
+          const text = withoutAnyComments(f.text);
+          return inline.test(text) || (builds.test(text) && asksHost.test(text));
+        })
         .map((f) => f.path);
       expect(callers, `no gesture hands '${kind}' over through the host`).not.toEqual([]);
     }
