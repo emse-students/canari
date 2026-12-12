@@ -1,11 +1,11 @@
 ## Reading owed - The universal search - one bar for the whole app (owner, 2026-11-26)
 
 target: 1.10.1
-reading-bucket: D
+reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: Mi 9T, iPhone 12, web seats W1 and W2, post/comment/room/event/form fixtures
-reading-procedure: Open the search from the header magnifier on each tab; search a person, conversation, message word with and without accent, community, association, post, comment (one on a post W2 cannot see must NOT show for W2), room, event, form, setting; tap one row per section; a message row opens its conversation AT that message. PASS = every section answers, no message word in the network log (only People, Posts, Comments send the query), W2 finds none of W1's messages after sign-out/in, Mi 9T log has "[SEARCH] local index: N/N conversation(s) read in T ms" (record T), header pinned with the keyboard up, recents work.
+reading-procedure: Emulator half PARTIAL 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)): People, Communautes, Associations, Posts, Evenements, Salles and Parametres answered, the query left the device on exactly three requests (posts, directory, comments), the header stayed pinned with the keyboard up. Left: a message word with and without accent (an enrolled seat with readable history is needed), a message row opening its conversation AT that message, a comment W2 cannot see, the sign-out/in check, recents, the Mi 9T log "[SEARCH] local index" line with T, and the iPhone.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

@@ -1146,7 +1146,7 @@ The last participant to leave an answered group call now sends the `room-empty` 
 
 ### Changed - the group panel mutes a member who has no device in the conversation, and labels one still being added
 
-`GET mls/groups/:id/user-members` now answers `deviceState` (`active`, `joining`, `none`) per seat; the panel greys a seat with none ("Aucun appareil actif"), labels one whose Welcome is not opened yet ("En cours d'ajout"), and re-reads when a panel opens. Nothing reaps a seat ([backlog entry](docs/wiki/backlog.d/p2-the-group-panel-lists-22-roster-seats-that-hold-no-device.md)).
+`GET mls/groups/:id/user-members` now answers `deviceState` (`active`, `joining`, `none`) per seat; the panel greys a seat with none ("Aucun appareil actif"), labels one whose Welcome is not opened yet ("En cours d'ajout"), and re-reads when a panel opens. Nothing reaps a seat ([backlog entry](docs/wiki/device-readings-1-10-1-mi9t-alpha6.md)).
 
 ### Fixed - the Minesweeper lesson keeps its board on a short window, and its solved summary wraps at large text
 
@@ -3753,7 +3753,7 @@ About 90 exports and exported types that nothing imports lose their `export`, ei
 By the owner's decision, the seats of people with no device left were deleted (2026-11-15) and their
 remaining 1:1 and empty group conversations tombstoned through the product's own path (2026-11-17):
 no departed seat is left. The panel's handling of the seats that remain is still open
-([entry](docs/wiki/backlog.d/p2-the-group-panel-lists-22-roster-seats-that-hold-no-device.md)).
+([entry](docs/wiki/device-readings-1-10-1-mi9t-alpha6.md)).
 
 ### Changed - the docs no longer say dev cannot send push
 

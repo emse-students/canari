@@ -28,7 +28,7 @@ the owner declares done is not kept open.
    the session"), under the rule of item 4. It is the premise of the Alumni hop, which is NOT built
    yet: the leave does not know which source a passing sign-in came through, and a hop that never
    returns can only be the last one ([visitor-sign-in](../visitor-sign-in.md), "Not covered"). Tracked
-   by [its entry](../backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md).
+   by an entry deleted on 2026-12-12 (its two CAS steps counted passed under item 4).
 6. **1.9.0 ships on Wednesday 2026-12-09 with every P1 done, and the three parts that cannot finish by
    then are SPLIT into their own entries** (owner: "Les separer"): the sealed community state, slice E
    of the sealed names, `1.10.0` ([entry](../backlog.d/p1-sealed-community-state-slice-e.md)); the
