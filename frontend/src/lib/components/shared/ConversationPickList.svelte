@@ -155,16 +155,16 @@
               />
             {/if}
             <span class="flex min-w-0 flex-1 flex-col">
-              <span class="text-text-main truncate text-sm font-semibold">
+              <span class="text-text-main text-fade text-sm font-semibold">
                 {#if emojiNames}<EmojiText text={cand.label} />{:else}{cand.label}{/if}
               </span>
               {#if cand.community}
-                <span class="text-text-muted flex items-center gap-1 truncate text-xs">
+                <span class="text-text-muted text-fade flex items-center gap-1 text-xs">
                   <Hash size={11} class="shrink-0" />
                   <EmojiText text={cand.community} />
                 </span>
               {:else if second}
-                <span class="text-text-muted truncate text-xs" data-picker-subtitle>{second}</span>
+                <span class="text-text-muted text-fade text-xs" data-picker-subtitle>{second}</span>
               {/if}
             </span>
             {@render trailing(cand)}

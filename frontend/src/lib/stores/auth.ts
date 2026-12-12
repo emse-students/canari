@@ -79,7 +79,8 @@ import {
 import { DEADLINE_MS, RequestDeadlineError } from '$lib/utils/requestDeadline';
 import { trackedFetch } from '$lib/utils/trackedFetch';
 import { flushAndroidCookies } from '$lib/utils/androidCookies';
-import { onAppForegroundChange } from '$lib/utils/appForeground';
+import { isAppOnScreen, onAppForegroundChange } from '$lib/utils/appForeground';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { readApiJson, refusalOrigin, responseOrigin } from '$lib/utils/apiJson';
 import { revokedDeviceOfRefusal, type RevokedDeviceIdentity } from '$lib/utils/refusalCodes';
 import { setAvatarToken } from '$lib/utils/avatarUrl';
@@ -241,6 +242,13 @@ let _signOutsUnderway = 0;
  * later caller of the same spell is answered from (see `refresh`). Null when no spell is proven.
  */
 let _noNetworkSpellFailure: TransportFailureError | RequestDeadlineError | null = null;
+/**
+ * The spell's proof was a SUSPENSION cut (`isSuspendedFailure`), not the browser's `offline`: the
+ * app was off screen and the OS held the link (owner's Android log, 2026-12-09: 37 refreshes in 40 s
+ * across one off-screen cold start, `navigator.onLine` true all along). Such a spell holds while the
+ * app is OFF screen and ends at the foreground edge, which {@link endNoNetworkSpell} already hears.
+ */
+let _noNetworkSpellSuspended = false;
 
 /**
  * How long a refresh waits for its response head before it is a transport failure
@@ -287,6 +295,7 @@ let _refreshHeldForNoNetwork = false;
 function endNoNetworkSpell(reason: string): void {
   if (!_noNetworkSpellFailure) return;
   _noNetworkSpellFailure = null;
+  _noNetworkSpellSuspended = false;
   _refreshHeldForNoNetwork = false;
   alog(`refresh no-network spell ended (${reason}) - the next refresh is sent`);
 }
@@ -1473,11 +1482,16 @@ export async function refresh(fetchImpl: typeof fetch = fetch, why?: string): Pr
   // no network, is the fact every later caller is answered from, without a request. The spell ends
   // on the reconnect (the `online` event, or any request answered) and on the app's return to the
   // foreground - events, never a clock.
-  if (_noNetworkSpellFailure && connectivity.browserReportsNoNetwork()) {
+  if (
+    _noNetworkSpellFailure &&
+    (_noNetworkSpellSuspended ? !isAppOnScreen() : connectivity.browserReportsNoNetwork())
+  ) {
     if (!_refreshHeldForNoNetwork) {
       _refreshHeldForNoNetwork = true;
       alog(
-        'refresh not sent: the browser reports no network and this spell refresh got no answer - held until the reconnect or the foreground'
+        _noNetworkSpellSuspended
+          ? "refresh not sent: the app is off screen and this spell's refresh was cut by the suspension - held until the foreground"
+          : 'refresh not sent: the browser reports no network and this spell refresh got no answer - held until the reconnect or the foreground'
       );
     }
     throw _noNetworkSpellFailure;
@@ -1732,7 +1746,13 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
         ? e
         : new TransportFailureError(e);
     // The proof the spell gate in `refresh` answers later callers from - see there.
-    if (connectivity.browserReportsNoNetwork()) _noNetworkSpellFailure = failure;
+    // A cut the app's suspension made is a proof too, whatever `navigator.onLine` says: the next
+    // callers are answered from it until the app is back on screen, never one request each.
+    const cutBySuspension = isSuspendedFailure(failure);
+    if (cutBySuspension || connectivity.browserReportsNoNetwork()) {
+      _noNetworkSpellFailure = failure;
+      _noNetworkSpellSuspended = cutBySuspension;
+    }
     throw failure;
   }
 

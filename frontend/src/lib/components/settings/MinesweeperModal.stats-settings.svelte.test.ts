@@ -264,11 +264,20 @@ describe('the timed move log of a ranked game', () => {
       await flushMacrotask();
       flushSync();
     }
+    let last = first;
     for (const i of safe) {
       if (cell(i).className.includes('ms-hidden')) {
-        // 400 ms on average, never evenly: a metronome is a cheat (`cheat.ts`).
+        // 400 ms on average, never evenly: a metronome is a cheat (`cheat.ts`); and 200 ms more a cell travelled,
+        // as a hand pays for the distance (a time that ignores it is refused, `TRAVEL_SLOPE_FLOOR_MS`).
+        const travel = Math.hypot(
+          (i % reference.width) - (last % reference.width),
+          Math.floor(i / reference.width) - Math.floor(last / reference.width)
+        );
         now +=
-          200 + Math.floor(((Math.imul(safe.indexOf(i), 2654435761) >>> 0) / 4294967296) * 400);
+          200 +
+          Math.floor(((Math.imul(safe.indexOf(i), 2654435761) >>> 0) / 4294967296) * 400) +
+          Math.round(200 * travel);
+        last = i;
         cell(i).click();
         flushSync();
       }

@@ -173,11 +173,11 @@
                     />
                   {/if}
                 </span>
-                <span class="text-text-main line-clamp-2 w-full text-xs leading-tight">
+                <span class="text-text-main text-fade w-full text-xs leading-tight">
                   <EmojiText text={cand.label} />
                 </span>
                 {#if cand.community}
-                  <span class="text-text-muted text-2xs w-full truncate">
+                  <span class="text-text-muted text-2xs text-fade w-full">
                     <EmojiText text={cand.community} />
                   </span>
                 {/if}

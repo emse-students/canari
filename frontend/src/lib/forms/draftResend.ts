@@ -66,7 +66,7 @@ export function createAssociationOf(copy: FormDraftCopy): string | undefined {
  */
 export function tellCopyDropped(copy: Pick<FormDraftCopy, 'document'>): void {
   const title = copy.document.title?.trim() || m.form_draft_copy_untitled();
-  showToast(m.form_draft_copy_dropped({ title }), 'warning', 10_000);
+  showToast(m.form_draft_copy_dropped({ title }), 'error', { durationMs: 10_000 });
 }
 
 /** One pass for the running account; its failures are logged, never thrown. */

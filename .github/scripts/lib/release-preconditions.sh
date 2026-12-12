@@ -533,3 +533,43 @@ miconnect_preflight_gate() {
   fi
   hint "then re-run this release's preflight once it is green: gh run rerun ${GITHUB_RUN_ID:-<this run>}"
 }
+
+# Gate 9's loop (owner, 2026-12-11: a stable must not ship while a reading is owed). The backlog's
+# readings are entries titled `Reading owed - ...` that target a version; a stable ships the latest
+# alpha of its version, so one still open against it would ship unread. `plan.mjs --owed` reads the
+# TREE this script runs in (the alpha's, since gate 4 asserted the stable builds exactly that
+# commit), prints one `FAIL <version> still owes a reading: <file>` line per entry and exits 1.
+# `PLAN_SCRIPT` exists so the self-test can point it at a scratch tree. Needs the caller's printers
+# (`ok`, `refuse`, `hint`) and `VERSION`; any exit other than 0 and 1 (bun missing, a crash) is a
+# refusal too, because an unanswered question is not permission.
+owed_readings_gate() {
+  local script out rc line named=0
+  script="${PLAN_SCRIPT:-tools/backlog-plan/plan.mjs}"
+  out="$(bun "$script" --owed "$VERSION" 2>&1)"
+  rc=$?
+  case "$rc" in
+    0)
+      ok "$(tail -1 <<<"$out")"
+      ;;
+    1)
+      while IFS= read -r line; do
+        case "$line" in
+          FAIL*) refuse "${line#FAIL }"; named=$((named + 1)) ;;
+        esac
+      done <<<"$out"
+      # bun ALSO exits 1 for a script it cannot load, and that says nothing about readings: an exit 1
+      # that named no entry is an unanswered question, refused as such.
+      if [ "$named" -eq 0 ]; then
+        refuse "could not decide - plan.mjs --owed exited 1 and named no entry: $(tr '\n' ' ' <<<"$out" | cut -c1-300)"
+        return 0
+      fi
+      hint 'A stable ships its latest pre-release as it stands, so a reading still owed against this'
+      hint 'version would ship unread. Take it (the checklist is docs/wiki/plan.md, "Readings owed"),'
+      hint 'then delete the entry or re-target it to a later version in a pull request, and cut a NEW'
+      hint 'pre-release: the stable is built from the alpha tree, so a fix on main reaches it only that way.'
+      ;;
+    *)
+      refuse "could not decide - plan.mjs --owed exited $rc: $(tr '\n' ' ' <<<"$out" | cut -c1-300)"
+      ;;
+  esac
+}

@@ -673,6 +673,11 @@ export class WebMlsService extends BaseMlsService {
       this.pinResetElsewhereCallback?.();
       return;
     }
+    if (msg.type === 'call_ring') {
+      // A group call rings in a group this device was just admitted to (server-held call state).
+      this.routeCallRing(msg);
+      return;
+    }
     if (msg.type === 'key_packages_low') {
       // A claim left this device's one-time pool below half (delivery service, 2026-12-03): top it
       // up now rather than at the next connection.

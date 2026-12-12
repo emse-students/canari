@@ -162,7 +162,7 @@
             >
               <Avatar userId={row.userId} size="md" fallbackLabel={name} />
               <span class="min-w-0 flex-1">
-                <span class="text-text-main block truncate text-sm font-semibold">
+                <span class="text-text-main text-fade block text-sm font-semibold">
                   <EmojiText text={name} />
                 </span>
                 {#if row.own}

@@ -133,6 +133,10 @@ export function displayNameOf(userId) {
   return name;
 }
 
+// NOTE (sealed names, slice C): since slice C a group row carries NO stored name (slice D nulls the old
+// ones), and the group's name is MLS state no SQL can read. A lookup by name finds only a group an
+// older build named, so it answers null for a recent one; no id is available to this tool, so the
+// limitation is documented rather than worked around.
 /**
  * The id of the live group `name` that `memberUserId` belongs to. Ambiguity is a throw: two live
  * groups of one name would make every later read about one of them by chance.

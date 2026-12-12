@@ -1,36 +1,37 @@
 <script lang="ts">
   /**
-   * THE MEMBER DIRECTORY, OPEN TO EVERY SIGNED-IN MEMBER (owner, 2026-11-13).
+   * THE MEMBER DIRECTORY, OPEN TO EVERY SIGNED-IN MEMBER (owner, 2026-11-13), drawn like Google
+   * Contacts (owner, 2026-12-08).
    *
-   * One search field, compact rows, and before any search the reader's own class (the same query
-   * anyone may make). The server's answer does not depend on who asks beyond the review-cohort rule
-   * it already applies; this page only draws it (docs/wiki/profiles-and-access.md, D18).
+   * One search field, a view toggle, ONE row of filter chips (each opens its small menu), and the
+   * people: an A-Z LIST with letter sections and a side letter bar, or a GRID of photo cards, the
+   * choice remembered per account. A tap on a person opens the contact card. Before any search the
+   * reader's own class shows (the same query anyone may make). The server's answer does not depend on
+   * who asks beyond the review-cohort rule it already applies; this page only draws it
+   * (docs/wiki/profiles-and-access.md, D18).
    *
-   * FILTERS (owner, 2026-12-06): the campus is an inline two-value control on every width; the other
-   * filters sit inline on a wide screen and in a "Filtres" tray on a phone (NN/g, mobile faceted
-   * search). The formation is a closed picker over `FORMATIONS`. Every active filter is a removable
-   * chip, with one "clear" action. The association picker lists the READER'S directory (D37), not
-   * the whole catalogue.
+   * EVERY PAGE IS ASKED IN A-Z ORDER (`sort=name`, even with a name query), so letter sections and
+   * paging agree; a letter not loaded yet is reached by loading on until it appears or is passed
+   * (`grouping.ts`).
    *
    * NO TIMER DRIVES A SEARCH: it runs on submit (Enter, the phone's search key), when a filter is
-   * picked and when the tray applies, and a response that is not the LAST one asked for is dropped by a sequence number, so
+   * picked, and a response that is not the LAST one asked for is dropped by a sequence number, so
    * the order the network answers in never decides what is shown.
    */
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { page } from '$app/state';
-  import { Search, SlidersHorizontal, X } from '@lucide/svelte';
-  import { isPhoneViewport, onViewportChange, PHONE_VIEWPORT_QUERY } from '$lib/utils/viewport';
+  import { LayoutGrid, List, Search } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
-  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
-  import Modal from '$lib/components/shared/Modal.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
-  import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import DirectoryRow from '$lib/components/directory/DirectoryRow.svelte';
+  import DirectoryCard from '$lib/components/directory/DirectoryCard.svelte';
+  import DirectoryContactCard from '$lib/components/directory/DirectoryContactCard.svelte';
+  import DirectoryFilterChip from '$lib/components/directory/DirectoryFilterChip.svelte';
   import { Log } from '$lib/utils/Log';
   import { refusalCode } from '$lib/utils/apiRefusal';
   import { describeRefusalCode } from '$lib/utils/refusalCodes';
@@ -49,24 +50,37 @@
     type Post,
   } from '$lib/profile/miconnectProfile';
   import {
-    activeChips,
+    LETTER_TARGET_PX,
+    MAX_JUMP_PAGES,
+    OTHER_LETTER,
+    arrivedInLetterOrder,
+    groupByLetter,
+    letterStates,
+    needsMorePagesFor,
+    visibleLetters,
+  } from '$lib/directory/grouping';
+  import {
+    readDirectoryView,
+    rememberDirectoryView,
+    type DirectoryView,
+  } from '$lib/directory/viewPreference';
+  import {
     activeFilterCount,
     emptyFilters,
     filterIssues,
     hasCriteria,
     promoOf,
-    withoutFilter,
     withoutFilters,
     type DirectoryFilters,
-    type FilterKey,
   } from '$lib/directory/filters';
 
   const PAGE_SIZE = 30;
-  const trayPickerClass =
-    'border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2.5 text-left text-sm';
-  const inlinePickerClass =
-    'border-cn-border text-text-main flex w-40 items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2 text-left text-sm';
+  /** What "load on until the letter shows up" asks per page: the most the server answers. */
+  const JUMP_PAGE_SIZE = 50;
   const SUGGESTION_SIZE = 12;
+  /** The promo menu: the next classes down to 1980, newest first. */
+  const PROMO_FIRST_YEAR = 1980;
+  const PROMO_YEARS_AHEAD = 5;
 
   /**
    * What the last SUBMITTED search used; the chips and "load more" follow it. The search field
@@ -75,13 +89,10 @@
    */
   let filters = $state<DirectoryFilters>(emptyFilters());
   let queryDraft = $state('');
-  /** The inline promo field; copied into the search by a submit, and reset to what ran by `runSearch`. */
-  let promoDraft = $state<number | string | null>('');
-  /** A phone-sized screen: the filters other than the campus go to the tray. */
-  let narrow = $state(false);
-  /** The tray's working copy, committed by "Afficher les résultats". */
-  let draft = $state<DirectoryFilters>(emptyFilters());
-  let sheetOpen = $state(false);
+  /** The view this reader chose, remembered per account (read once the account is known). */
+  let view = $state<DirectoryView>('list');
+  /** The person whose contact card is open. */
+  let contact = $state<DirectoryUserRow | null>(null);
 
   let associations = $state<Association[]>([]);
   let results = $state<DirectoryUserRow[]>([]);
@@ -96,16 +107,27 @@
   let searched = $state(false);
   let suggestions = $state<DirectoryUserRow[]>([]);
   let seq = 0;
+  /** False once the page is torn down: a letter jump in flight stops there, never scrolling a gone page. */
+  let alive = true;
+  /** A letter jump that stopped at its page cap: its own line under the list, said not silently dropped. */
+  let jumpNote = $state('');
+  /** The window height, which sets how many letters the side bar can give a full tap target. */
+  let viewportHeight = $state(typeof window === 'undefined' ? 900 : window.innerHeight);
 
   const associationOptions = $derived<PickerOption[]>([
     { value: '', label: m.directory_filter_any() },
     ...associations.map((a) => ({ value: a.id, label: a.name })),
   ]);
-  /** The campus control's "no campus" key: a tab set needs a key for every state. */
-  const ANY_CAMPUS = 'any';
-  const campusItems = $derived<{ key: string; label: string }[]>([
-    { key: ANY_CAMPUS, label: m.directory_filter_any() },
-    ...CAMPUSES.map((c) => ({ key: c, label: campusLabel(c) })),
+  const campusOptions = $derived<PickerOption[]>([
+    { value: '', label: m.directory_filter_any() },
+    ...CAMPUSES.map((c) => ({ value: c, label: campusLabel(c) })),
+  ]);
+  const promoOptions = $derived<PickerOption[]>([
+    { value: '', label: m.directory_filter_any() },
+    ...Array.from(
+      { length: new Date().getFullYear() + PROMO_YEARS_AHEAD - PROMO_FIRST_YEAR + 1 },
+      (_, i) => String(new Date().getFullYear() + PROMO_YEARS_AHEAD - i)
+    ).map((year) => ({ value: year, label: m.directory_user_promo({ year: Number(year) }) })),
   ]);
   const formationOptions = $derived<PickerOption[]>([
     { value: '', label: m.directory_filter_any() },
@@ -118,24 +140,20 @@
   const queryIssue = $derived(
     filterIssues({ ...emptyFilters(), query: queryDraft }).query === true
   );
-  const promoIssue = $derived(
-    filterIssues({ ...emptyFilters(), promo: promoDraft }).promo === true
-  );
   const filterCount = $derived(activeFilterCount(filters));
-  const draftIssues = $derived(filterIssues(draft));
-  const chips = $derived(
-    activeChips(filters, (id) => associations.find((a) => a.id === id)?.name ?? null)
-  );
+  const groups = $derived(groupByLetter(results, (u) => u.displayName));
+  const hasMore = $derived(total > results.length);
+  const ordered = $derived(arrivedInLetterOrder(results, (u) => u.displayName));
+  const states = $derived(letterStates(groups, hasMore, ordered));
+  /** The bar is `100dvh - 8rem` tall (its max-height); each shown letter needs LETTER_TARGET_PX of it. */
+  const bar = $derived(visibleLetters(viewportHeight - 128));
+
+  onDestroy(() => {
+    alive = false;
+  });
 
   onMount(() => {
-    narrow = isPhoneViewport();
-    const stop = onViewportChange(PHONE_VIEWPORT_QUERY, (isNarrow) => {
-      Log.d('directory', 'viewport changed', { narrow: isNarrow });
-      narrow = isNarrow;
-      if (!isNarrow) sheetOpen = false;
-    });
     void start();
-    return stop;
   });
 
   async function start() {
@@ -144,6 +162,7 @@
       await goto(resolve('/login?returnTo=/directory'), { replace: true });
       return;
     }
+    view = readDirectoryView(me);
     void loadAssociations();
     void loadSuggestions(me);
     // The universal search's "Filtrer dans l'annuaire" arrives with the words it was showing.
@@ -152,6 +171,14 @@
       queryDraft = arrived;
       void runSearch({ ...filters, query: arrived });
     }
+  }
+
+  /** The toggle: draws the other view and remembers it for this account. */
+  function chooseView(next: DirectoryView) {
+    if (next === view) return;
+    Log.d('directory', 'view chosen', { view: next });
+    view = next;
+    rememberDirectoryView(currentUserId(), next);
   }
 
   async function loadAssociations() {
@@ -189,16 +216,17 @@
       campus: f.campus || undefined,
       post: f.post || undefined,
       associationId: f.associationId || undefined,
+      sort: 'name' as const,
     };
   }
 
   /** Runs `next` as the current search, replacing the results. */
   async function runSearch(next: DirectoryFilters) {
     filters = next;
-    promoDraft = next.promo;
     const mine = ++seq;
     error = '';
     moreError = '';
+    jumpNote = '';
     if (!hasCriteria(next)) {
       cleared = searched;
       searched = false;
@@ -226,7 +254,7 @@
     }
   }
 
-  async function loadMore() {
+  async function loadMore(limit = PAGE_SIZE) {
     if (loadingMore || loading) return;
     const mine = seq;
     loadingMore = true;
@@ -234,7 +262,7 @@
     try {
       const res = await searchDirectory({
         ...paramsOf(filters),
-        limit: PAGE_SIZE,
+        limit,
         offset: results.length,
       });
       if (mine !== seq) return;
@@ -251,15 +279,15 @@
 
   function submit(e: Event) {
     e.preventDefault();
-    if (queryIssue || promoIssue) return;
-    void runSearch({ ...filters, query: queryDraft, promo: promoDraft });
+    if (queryIssue) return;
+    void runSearch({ ...filters, query: queryDraft });
   }
 
-  /** A filter picked inline: an explicit act, so it searches at once with the name as typed. */
+  /** A filter picked from its chip's menu: an explicit act, so it searches at once with the name as typed. */
   function pick(patch: Partial<DirectoryFilters>) {
     Log.d('directory', 'filter picked', Object.keys(patch));
-    if (queryIssue || promoIssue) return;
-    void runSearch({ ...filters, query: queryDraft, promo: promoDraft, ...patch });
+    if (queryIssue) return;
+    void runSearch({ ...filters, query: queryDraft, ...patch });
   }
 
   function clearAll() {
@@ -267,22 +295,45 @@
     void runSearch(withoutFilters(filters));
   }
 
-  function openSheet() {
-    draft = { ...filters };
-    sheetOpen = true;
-  }
+  /** The anchor of a letter's section: the side bar's target. */
+  const sectionId = (letter: string) => `dir-letter-${letter === OTHER_LETTER ? 'other' : letter}`;
 
-  function applySheet() {
-    if (Object.keys(draftIssues).length > 0 || queryIssue) return;
-    Log.d('directory', 'tray applied');
-    sheetOpen = false;
-    void runSearch({ ...draft, query: queryDraft });
-  }
-
-  function removeChip(key: FilterKey) {
-    void runSearch(withoutFilter(filters, key));
+  /**
+   * Scrolls to a letter's section, first loading on while the pages are A-Z and have not reached it,
+   * at most {@link MAX_JUMP_PAGES} pages (then it stops and says so: an empty letter must not walk the
+   * whole directory). A page that fails or adds nothing ends the loop, said in the log, never
+   * retried. A new search or leaving the page ends the jump before it scrolls.
+   */
+  async function jumpTo(letter: string) {
+    Log.d('directory', 'letter jump', { letter, loaded: results.length, total });
+    const mine = seq;
+    jumpNote = '';
+    let pages = 0;
+    while (needsMorePagesFor(letter, groups, total > results.length, ordered)) {
+      if (pages >= MAX_JUMP_PAGES) {
+        Log.d('directory', 'letter jump stopped: page cap', { letter, pages });
+        jumpNote = m.directory_jump_capped({ letter });
+        break;
+      }
+      const before = results.length;
+      pages += 1;
+      await loadMore(JUMP_PAGE_SIZE);
+      if (!alive || mine !== seq) {
+        Log.d('directory', 'letter jump stopped: the search changed or the page left', { letter });
+        return;
+      }
+      if (results.length === before) {
+        Log.d('directory', 'letter jump stopped: no new page', { letter });
+        break;
+      }
+    }
+    await tick();
+    if (!alive || mine !== seq) return;
+    document.getElementById(sectionId(letter))?.scrollIntoView({ block: 'start' });
   }
 </script>
+
+<svelte:window bind:innerHeight={viewportHeight} />
 
 <PageContainer>
   <PageHeader title={m.directory_heading()} subtitle={m.directory_subtitle()} />
@@ -305,65 +356,80 @@
           class="[&_input]:pl-10"
         />
       </div>
-      {#if narrow}
+      <div class="flex shrink-0 gap-1" role="group" aria-label={m.directory_view_label()}>
         <Button
           icon
-          variant="secondary"
-          aria-label={filterCount > 0
-            ? m.directory_filters_btn_count({ count: filterCount })
-            : m.directory_filters_btn()}
-          onclick={openSheet}
-          data-directory-filters
+          variant={view === 'list' ? 'soft' : 'secondary'}
+          aria-label={m.directory_view_list()}
+          aria-pressed={view === 'list'}
+          data-directory-view="list"
+          onclick={() => chooseView('list')}
         >
-          <SlidersHorizontal size={18} />
+          <List size={18} />
         </Button>
-      {/if}
+        <Button
+          icon
+          variant={view === 'grid' ? 'soft' : 'secondary'}
+          aria-label={m.directory_view_grid()}
+          aria-pressed={view === 'grid'}
+          data-directory-view="grid"
+          onclick={() => chooseView('grid')}
+        >
+          <LayoutGrid size={18} />
+        </Button>
+      </div>
     </form>
 
-    <div class="flex flex-wrap items-end gap-x-3 gap-y-2" data-directory-filterbar>
-      <div class="w-72 max-w-full" data-directory-campus>
-        <SegmentedControl
-          items={campusItems}
-          value={filters.campus || ANY_CAMPUS}
-          label={m.directory_label_campus()}
-          activation="manual"
-          onSelect={(key) => pick({ campus: key === ANY_CAMPUS ? '' : (key as Campus) })}
-        />
-      </div>
-      {#if !narrow}
-        <div class="flex flex-wrap items-end gap-3" data-directory-inline>
-          <div class="w-28">
-            <Input
-              type="number"
-              min="1816"
-              aria-label={m.directory_label_promo()}
-              placeholder={m.directory_label_promo()}
-              error={promoIssue ? m.directory_issue_promo() : undefined}
-              bind:value={promoDraft as string | number}
-            />
-          </div>
-          <Picker
-            value={filters.formation}
-            options={formationOptions}
-            label={m.directory_label_formation()}
-            triggerClass={inlinePickerClass}
-            onValueChange={(v) => pick({ formation: v })}
-          />
-          <Picker
-            value={filters.post}
-            options={postOptions}
-            label={m.directory_label_post()}
-            triggerClass={inlinePickerClass}
-            onValueChange={(v) => pick({ post: v as Post | '' })}
-          />
-          <Picker
-            value={filters.associationId}
-            options={associationOptions}
-            label={m.directory_label_association()}
-            triggerClass={inlinePickerClass}
-            onValueChange={(v) => pick({ associationId: v })}
-          />
-        </div>
+    <div
+      class="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1"
+      role="group"
+      aria-label={m.directory_filters_title()}
+      data-directory-filterbar
+    >
+      <DirectoryFilterChip
+        filterKey="promo"
+        label={m.directory_filter_promo_any()}
+        value={promoOf(filters)?.toString() ?? ''}
+        options={promoOptions}
+        onValueChange={(v) => pick({ promo: v ? Number(v) : '' })}
+      />
+      <DirectoryFilterChip
+        filterKey="formation"
+        label={m.directory_filter_formation_any()}
+        value={filters.formation}
+        options={formationOptions}
+        onValueChange={(v) => pick({ formation: v })}
+      />
+      <DirectoryFilterChip
+        filterKey="campus"
+        label={m.directory_filter_campus_any()}
+        value={filters.campus}
+        options={campusOptions}
+        onValueChange={(v) => pick({ campus: v as Campus | '' })}
+      />
+      <DirectoryFilterChip
+        filterKey="post"
+        label={m.directory_filter_post_any()}
+        value={filters.post}
+        options={postOptions}
+        onValueChange={(v) => pick({ post: v as Post | '' })}
+      />
+      <DirectoryFilterChip
+        filterKey="associationId"
+        label={m.directory_filter_association_any()}
+        value={filters.associationId}
+        options={associationOptions}
+        onValueChange={(v) => pick({ associationId: v })}
+      />
+      {#if filterCount > 0}
+        <Button
+          variant="link"
+          class="shrink-0 whitespace-nowrap"
+          data-directory-clear
+          onclick={clearAll}
+        >
+          {m.directory_filters_clear()}
+        </Button>
       {/if}
     </div>
 
@@ -371,29 +437,21 @@
       <p class="text-red-err text-xs" role="alert">{m.directory_issue_query()}</p>
     {/if}
 
-    {#if chips.length > 0}
-      <ul class="flex flex-wrap gap-2" aria-label={m.directory_filters_title()}>
-        {#each chips as chip (chip.key)}
-          <li>
-            <Button
-              variant="soft"
-              size="compact"
-              aria-label={m.directory_chip_remove({ label: chip.label })}
-              data-directory-chip={chip.key}
-              onclick={() => removeChip(chip.key)}
-            >
-              {chip.label}
-              <X size={14} />
-            </Button>
-          </li>
-        {/each}
-        <li>
-          <Button variant="link" size="compact" data-directory-clear onclick={clearAll}>
-            {m.directory_filters_clear()}
-          </Button>
-        </li>
-      </ul>
-    {/if}
+    {#snippet people(users: DirectoryUserRow[])}
+      {#if view === 'grid'}
+        <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          {#each users as user (user.id)}
+            <DirectoryCard {user} onOpen={(u) => (contact = u)} />
+          {/each}
+        </ul>
+      {:else}
+        <ul class="space-y-0.5">
+          {#each users as user (user.id)}
+            <DirectoryRow {user} onOpen={(u) => (contact = u)} />
+          {/each}
+        </ul>
+      {/if}
+    {/snippet}
 
     {#if error}
       <p class="text-red-err text-sm" role="alert">{error}</p>
@@ -405,8 +463,8 @@
         aria-label={m.directory_loading_label()}
       >
         {#each [0, 1, 2, 3, 4] as i (i)}
-          <li class="flex items-center gap-3 px-2 py-2.5" data-directory-skeleton>
-            <div class="bg-cn-surface-alt h-12 w-12 shrink-0 animate-pulse rounded-full"></div>
+          <li class="flex items-center gap-4 px-3 py-2" data-directory-skeleton>
+            <div class="bg-cn-surface-alt h-14 w-14 shrink-0 animate-pulse rounded-full"></div>
             <div class="flex-1 space-y-2">
               <div class="bg-cn-surface-alt h-3.5 w-1/3 animate-pulse rounded-full"></div>
               <div class="bg-cn-surface-alt h-3 w-1/2 animate-pulse rounded-full"></div>
@@ -425,12 +483,62 @@
           {m.directory_empty_result()}
         </div>
       {:else}
-        <ul class="space-y-0.5">
-          {#each results as user (user.id)}
-            <DirectoryRow {user} />
-          {/each}
-        </ul>
-        {#if total > results.length}
+        {#if view === 'list'}
+          <div class="flex items-start gap-2" data-directory-list>
+            <div class="min-w-0 flex-1 space-y-2">
+              {#each groups as group (group.letter)}
+                <section
+                  aria-labelledby={sectionId(group.letter)}
+                  data-directory-section={group.letter}
+                >
+                  <h2
+                    id={sectionId(group.letter)}
+                    class="text-accent-text scroll-mt-4 px-3 py-1 text-base font-semibold"
+                  >
+                    {group.letter}
+                  </h2>
+                  <ul class="space-y-0.5">
+                    {#each group.items as user (user.id)}
+                      <DirectoryRow {user} onOpen={(u) => (contact = u)} />
+                    {/each}
+                  </ul>
+                </section>
+              {/each}
+            </div>
+            <nav
+              class="sticky top-4 flex max-h-[calc(100dvh-8rem)] shrink-0 flex-col self-start"
+              aria-label={m.directory_letters_label()}
+              data-directory-letters
+            >
+              {#each bar.letters as letter (letter)}
+                <Button
+                  variant="bare"
+                  class="text-text-muted hover:text-text-main text-2xs min-h-0 flex-none flex-col px-1.5 font-semibold disabled:opacity-30"
+                  style="height: {LETTER_TARGET_PX}px"
+                  aria-label={m.directory_letter_jump({ letter })}
+                  disabled={states[letter] === 'absent'}
+                  data-directory-letter={letter}
+                  onclick={() => void jumpTo(letter)}
+                >
+                  {letter}
+                  {#if bar.step > 1}<span aria-hidden="true" data-directory-letter-dot>·</span>{/if}
+                </Button>
+              {/each}
+            </nav>
+          </div>
+        {:else}
+          {@render people(results)}
+        {/if}
+        {#if jumpNote}
+          <p
+            class="text-text-muted pt-2 text-center text-xs"
+            role="status"
+            data-directory-jump-note
+          >
+            {jumpNote}
+          </p>
+        {/if}
+        {#if hasMore}
           <div class="flex justify-center pt-2">
             <Button variant="secondary" loading={loadingMore} onclick={() => void loadMore()}>
               {m.directory_load_more()}
@@ -449,11 +557,7 @@
         <h2 id="dir-suggest" class="text-text-muted mb-1 px-2 text-xs font-semibold">
           {m.directory_suggest_heading()}
         </h2>
-        <ul class="space-y-0.5">
-          {#each suggestions as user (user.id)}
-            <DirectoryRow {user} />
-          {/each}
-        </ul>
+        {@render people(suggestions)}
       </section>
     {:else}
       <p
@@ -466,66 +570,4 @@
   </div>
 </PageContainer>
 
-<Modal
-  open={narrow && sheetOpen}
-  title={m.directory_filters_title()}
-  onClose={() => (sheetOpen = false)}
-  footerEdge
->
-  <div class="space-y-4" data-directory-sheet>
-    <Input
-      type="number"
-      min="1816"
-      label={m.directory_label_promo()}
-      placeholder={m.directory_promo_placeholder()}
-      error={draftIssues.promo ? m.directory_issue_promo() : undefined}
-      bind:value={draft.promo as string | number}
-    />
-    <div>
-      <span class="text-text-muted mb-1 block text-xs font-semibold"
-        >{m.directory_label_formation()}</span
-      >
-      <Picker
-        value={draft.formation}
-        options={formationOptions}
-        label={m.directory_label_formation()}
-        triggerClass={trayPickerClass}
-        onValueChange={(v) => (draft.formation = v)}
-      />
-    </div>
-    <div>
-      <span class="text-text-muted mb-1 block text-xs font-semibold"
-        >{m.directory_label_post()}</span
-      >
-      <Picker
-        value={draft.post}
-        options={postOptions}
-        label={m.directory_label_post()}
-        triggerClass={trayPickerClass}
-        onValueChange={(v) => (draft.post = v as Post | '')}
-      />
-    </div>
-    <div>
-      <span class="text-text-muted mb-1 block text-xs font-semibold"
-        >{m.directory_label_association()}</span
-      >
-      <Picker
-        value={draft.associationId}
-        options={associationOptions}
-        label={m.directory_label_association()}
-        triggerClass={trayPickerClass}
-        onValueChange={(v) => (draft.associationId = v)}
-      />
-    </div>
-  </div>
-  {#snippet footer()}
-    <Button variant="ghost" onclick={() => (draft = withoutFilters(filters))}>
-      {m.directory_filters_reset()}
-    </Button>
-    <Button
-      variant="primary"
-      disabled={Object.keys(draftIssues).length > 0 || queryIssue}
-      onclick={applySheet}>{m.directory_filters_apply()}</Button
-    >
-  {/snippet}
-</Modal>
+<DirectoryContactCard user={contact} onClose={() => (contact = null)} />

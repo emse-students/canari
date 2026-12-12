@@ -18,6 +18,7 @@ import { RedisModule } from './common/redis';
 import { AdminQueueSignalModule } from './admin-queues/admin-queue-signal.service';
 import { createDataSource } from './common/synchronize-prerequisites';
 import { PG_SESSION_OPTIONS } from './common/pg-session-options';
+import { CanaquizModule } from './canaquiz/canaquiz.module';
 import { MinesweeperModule } from './minesweeper/minesweeper.module';
 import { CoorganisationModule } from './coorganisation/coorganisation.module';
 import { BookingsModule } from './bookings/bookings.module';
@@ -75,6 +76,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
     ModerationModule,
     InternalModule,
     PublicModule,
+    CanaquizModule,
     MinesweeperModule,
     // Event co-organisation by proposal (D39): registers the `coorganise` kind and the event port.
     CoorganisationModule,

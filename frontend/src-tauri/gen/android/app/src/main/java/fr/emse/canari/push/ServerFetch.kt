@@ -45,5 +45,15 @@ sealed interface ServerFetch {
          */
         fun ofThrowable(e: Throwable): ServerFetch =
             if (e is java.io.IOException) Unreachable(e.javaClass.simpleName) else Unreadable(e.javaClass.simpleName)
+
+        /**
+         * True only when a name did not resolve AND the OS reports no active network: the honest state
+         * of a push that arrives offline. An `UnknownHostException` alone proves nothing (a wrong
+         * baked host, a DNS misconfiguration and a private DNS all throw it with a network present),
+         * so with a network, or one the OS could not read (`null`), it stays a warning. A refused
+         * connection or a timeout is never this.
+         */
+        fun hasNoNetwork(e: Throwable, hasActiveNetwork: Boolean?): Boolean =
+            e is java.net.UnknownHostException && hasActiveNetwork == false
     }
 }

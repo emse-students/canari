@@ -524,13 +524,20 @@
             {:else if step.id === 'validation'}
               {#if view.pause}
                 <p class="text-red-err text-sm leading-relaxed" role="status">
-                  {m.asso_lydia_paused({
-                    date: formatPauseDate(view.pause.at),
-                    cause:
-                      view.pause.cause === 'request-blocked'
-                        ? m.asso_lydia_paused_blocked()
-                        : m.asso_lydia_paused_refused(),
-                  })}
+                  {#if view.pause.detail}
+                    {m.asso_lydia_paused_detail({
+                      reason: view.pause.detail,
+                      date: formatPauseDate(view.pause.at),
+                    })}
+                  {:else}
+                    {m.asso_lydia_paused({
+                      date: formatPauseDate(view.pause.at),
+                      cause:
+                        view.pause.cause === 'request-blocked'
+                          ? m.asso_lydia_paused_blocked()
+                          : m.asso_lydia_paused_refused(),
+                    })}
+                  {/if}
                 </p>
                 <p class="text-text-muted text-sm leading-relaxed">
                   {m.asso_lydia_paused_admin_check()}

@@ -48,6 +48,7 @@ function renderRow(flagged: boolean, props: Partial<ComponentProps<typeof MailRo
       active: false,
       offset: 0,
       armed: null,
+      side: null,
       onOpen: () => {},
       onToggle: () => {},
       onFlag: () => {},
@@ -61,6 +62,24 @@ function renderRow(flagged: boolean, props: Partial<ComponentProps<typeof MailRo
 }
 
 describe('MailRow', () => {
+  it('the revealed colour, icon and words follow the action set for the side', () => {
+    const revealed = (side: ComponentProps<typeof MailRow>['side'], offset: number) =>
+      renderRow(false, { side, offset, armed: side }).querySelector('[data-swipe-action]');
+    const archive = revealed('archive', -120)!;
+    expect(archive.className).toContain('bg-green-solid');
+    expect(archive.textContent).toContain(m.mail_action_archive());
+    const trash = revealed('trash', -120)!;
+    expect(trash.className).toContain('bg-red-solid');
+    expect(trash.textContent).toContain(m.mail_action_trash());
+    const flag = revealed('toggle_flag', 120)!;
+    expect(flag.className).toContain('bg-amber-warn');
+    expect(flag.textContent).toContain(m.mail_action_flag());
+    expect(revealed('toggle_read', 120)!.textContent).toContain(m.mail_action_unread());
+    expect(revealed('restore', -120)!.textContent).toContain(m.mail_action_restore());
+    // A side with no action draws nothing, even dragged.
+    expect(revealed(null, -120)).toBeNull();
+  });
+
   it('the star asks to flag an unflagged row and to unflag a flagged one', () => {
     const onFlag = vi.fn();
     const plain = renderRow(false, { onFlag });
@@ -124,6 +143,47 @@ describe('MailRow selection gestures (desktop, no long press)', () => {
     click(avatar, { shiftKey: true });
     expect(onRange).toHaveBeenCalledWith('c1');
     expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MailRow selection circle', () => {
+  const two = [
+    { address: 'a@b.fr', name: 'A' },
+    { address: 'c@d.fr', name: 'C' },
+  ];
+  const multi = { conversation: { ...conversation(false), senders: two } };
+
+  for (const [label, extra] of [
+    ['single face', {}],
+    ['two faces', multi],
+  ] as const) {
+    it(`${label}: selecting swaps the faces for an empty circle, selected fills it`, () => {
+      const idle = renderRow(false, extra);
+      expect(idle.querySelector('[data-mail-row-faces-box]')!.className).toContain(
+        'md:group-hover:hidden'
+      );
+      const selecting = renderRow(false, { ...extra, selecting: true });
+      const empty = selecting.querySelector('[data-mail-row-check]')!;
+      expect(empty.className).toContain('border-cn-border');
+      expect(empty.className).not.toContain('bg-accent');
+      expect(empty.querySelector('svg')).toBeNull();
+      expect(selecting.querySelector('[data-mail-row-faces-box]')!.className).toBe('hidden');
+      const picked = renderRow(false, { ...extra, selecting: true, selected: true });
+      const filled = picked.querySelector('[data-mail-row-check]')!;
+      expect(filled.className).toContain('bg-accent');
+      expect(filled.className).toContain('text-on-accent');
+      expect(filled.querySelector('svg')).not.toBeNull();
+      expect(picked.querySelector('li > div:last-of-type')!.className).toContain('bg-accent/20');
+    });
+  }
+
+  it('no opacity class lands on an avatar in any state', () => {
+    for (const props of [{}, { selecting: true }, { selecting: true, selected: true }]) {
+      const html = renderRow(false, props).querySelector(
+        '[data-mail-row-avatar] > span'
+      )!.outerHTML;
+      expect(html).not.toMatch(/opacity-/);
+    }
   });
 });
 
@@ -233,36 +293,9 @@ describe('MailRow is a Discussions row', () => {
     expect(box.className).toContain('px-3');
     expect(li.querySelector('[data-mail-row-avatar] span')!.innerHTML).toBeTruthy();
     const line2 = li.querySelector('[data-mail-row-line2]')!;
-    expect(line2.className).toContain('truncate');
+    expect(line2.className).toContain('text-fade');
     expect(line2.textContent!.replace(/\s+/g, ' ').trim()).toBe('Gala · hello');
     expect(line2.firstElementChild!.className).toContain('text-text-main');
     expect(line2.lastElementChild!.className).toContain('text-text-muted');
-  });
-});
-
-describe('MailRow avatar selection affordance', () => {
-  const check = (t: HTMLElement) => t.querySelector<HTMLElement>('[data-mail-row-check]')!;
-  const photo = (t: HTMLElement) =>
-    t.querySelector<HTMLElement>('[data-mail-row-avatar] .rounded-full')!;
-
-  it('idle: the photo is full and the check shows only on desktop hover, faint', () => {
-    const t = renderRow(false);
-    expect(photo(t).className).not.toMatch(/(^|\s)opacity-(50|60)(\s|$)/);
-    expect(photo(t).className).toContain('md:group-hover:opacity-60');
-    expect(check(t).className).toContain('opacity-0');
-    expect(check(t).className).toContain('md:group-hover:opacity-60');
-  });
-
-  it('selection mode: every row shows the faint check', () => {
-    const t = renderRow(false, { selecting: true });
-    expect(check(t).className).toMatch(/(^|\s)opacity-60(\s|$)/);
-    expect(photo(t).className).toMatch(/(^|\s)opacity-60(\s|$)/);
-  });
-
-  it('selected: the photo stays, faded, under a full-opacity check', () => {
-    const t = renderRow(false, { selected: true, selecting: true });
-    expect(photo(t)).toBeTruthy();
-    expect(photo(t).className).toMatch(/(^|\s)opacity-50(\s|$)/);
-    expect(check(t).className).toMatch(/(^|\s)opacity-100(\s|$)/);
   });
 });

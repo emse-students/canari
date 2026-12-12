@@ -385,7 +385,20 @@ export class UsersController {
       return { senders: {}, unknown: true };
     }
     const senders = await this.usersService.mailSendersOf(requesterId, lookedUp);
-    return senders === null ? { senders: {}, unknown: true } : { senders };
+    if (senders === null) {
+      this.logger.log(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)}: asked ${lookedUp.length}, the lookup could not tell - answered unknown`
+      );
+      return { senders: {}, unknown: true };
+    }
+    // COUNTS ONLY: an address, its digest or a member id is never written (the mailbox is the reader's).
+    // DISTINCT addresses: a screen names one sender many times, and `senders` has one key each.
+    const asked = new Set(lookedUp.map((a) => a.trim().toLowerCase())).size;
+    const matched = Object.keys(senders).length;
+    this.logger.log(
+      `[MAIL_SENDER] ${requesterId.slice(0, 8)}: asked ${asked}, matched ${matched}, unmatched ${asked - matched}`
+    );
+    return { senders };
   }
 
   /**
@@ -597,6 +610,17 @@ export class UsersController {
   @Get('me/notes')
   async getMyNotes(@Headers('x-user-id') userId: string) {
     return this.usersService.getNotes(userId);
+  }
+
+  /**
+   * Whether the caller still holds a notepad to move: `{ held }`, always 200. The client asks this
+   * before `me/notes`, so a device whose account has no notepad is answered, not refused
+   * (`users/notepad.ts`).
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('me/notepad-held')
+  async getMyNotepadHeld(@Headers('x-user-id') userId: string) {
+    return this.usersService.notepadHeld(userId);
   }
 
   /**

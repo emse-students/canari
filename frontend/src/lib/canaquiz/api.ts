@@ -1,0 +1,97 @@
+import { apiFetch } from '$lib/utils/apiFetch';
+import { socialUrl } from '$lib/utils/apiUrl';
+import { refusalFromResponse } from '$lib/utils/apiRefusalError';
+import { Log } from '$lib/utils/Log';
+import type { QuestionDraft } from './draft';
+
+/** A quiz as the list shows it. */
+export interface QuizSummary {
+  id: string;
+  title: string;
+  description: string | null;
+  defaultTimeLimitSec: number;
+  revision: number;
+  associationId: string | null;
+  ownerId: string;
+  questionCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A quiz with its questions, as the editor opens it. */
+export interface QuizDetail extends QuizSummary {
+  questions: QuestionDraft[];
+}
+
+/** What a save sends: `revision` only when editing, `associationId` only when creating. */
+export interface QuizSave {
+  title: string;
+  description: string | null;
+  defaultTimeLimitSec: number;
+  questions: QuestionDraft[];
+  associationId?: string;
+  revision?: number;
+}
+
+function base(): string {
+  const origin = socialUrl();
+  return origin ? `${origin}/api/canaquiz` : '/api/canaquiz';
+}
+
+/**
+ * Whether CanaQuiz is open on this estate. A `404` is the answer of the deploy lock (the routes do
+ * not exist there), so it is `false` and the screen draws "not available" - never an error. Any other
+ * refusal throws: a `500` is not an answer about the switch.
+ */
+export async function isCanaquizAvailable(): Promise<boolean> {
+  Log.d('CANAQUIZ', 'asking whether CanaQuiz is open on this estate');
+  const res = await apiFetch(`${base()}/status`);
+  if (res.status === 404) {
+    Log.i('CANAQUIZ', 'not available on this estate (404)');
+    return false;
+  }
+  if (!res.ok) throw await refusalFromResponse(res, 'CanaQuiz status failed');
+  return true;
+}
+
+/** The caller's quizzes: their own and those of the associations they manage. */
+export async function listQuizzes(): Promise<QuizSummary[]> {
+  Log.d('CANAQUIZ', 'listing my quizzes');
+  const res = await apiFetch(`${base()}/quizzes`);
+  if (!res.ok) throw await refusalFromResponse(res, 'Listing quizzes failed');
+  return res.json();
+}
+
+/** One quiz with its questions. */
+export async function getQuiz(id: string): Promise<QuizDetail> {
+  Log.d('CANAQUIZ', `reading quiz ${id.slice(0, 8)}`);
+  const res = await apiFetch(`${base()}/quizzes/${encodeURIComponent(id)}`);
+  if (!res.ok) throw await refusalFromResponse(res, 'Reading a quiz failed');
+  return res.json();
+}
+
+/** Creates a quiz; the answer is the saved quiz with its questions. */
+export async function createQuiz(save: QuizSave): Promise<QuizDetail> {
+  Log.d('CANAQUIZ', `creating a quiz of ${save.questions.length} questions`);
+  const res = await apiFetch(`${base()}/quizzes`, { method: 'POST', body: JSON.stringify(save) });
+  if (!res.ok) throw await refusalFromResponse(res, 'Creating a quiz failed');
+  return res.json();
+}
+
+/** Saves an edit on the revision the editor was opened on; a `409` means someone saved first. */
+export async function updateQuiz(id: string, save: QuizSave): Promise<QuizDetail> {
+  Log.d('CANAQUIZ', `saving quiz ${id.slice(0, 8)} on revision ${String(save.revision)}`);
+  const res = await apiFetch(`${base()}/quizzes/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(save),
+  });
+  if (!res.ok) throw await refusalFromResponse(res, 'Saving a quiz failed');
+  return res.json();
+}
+
+/** Retires a quiz. */
+export async function deleteQuiz(id: string): Promise<void> {
+  Log.d('CANAQUIZ', `deleting quiz ${id.slice(0, 8)}`);
+  const res = await apiFetch(`${base()}/quizzes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw await refusalFromResponse(res, 'Deleting a quiz failed');
+}

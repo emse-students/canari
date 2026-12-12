@@ -30,6 +30,10 @@
     "src/lib/leaveInAppBrowser/detect.ts": ["exports", "types"],
     "src/lib/leaveInAppBrowser/gate.ts": ["exports", "types"]
   },
-  "ignoreDependencies": ["emoji-picker-element-data"],
+  "ignoreDependencies": [
+    "emoji-picker-element-data",
+    "@inlang/plugin-message-format",
+    "@inlang/plugin-m-function-matcher"
+  ],
   "ignoreBinaries": ["wasm-pack"]
 }

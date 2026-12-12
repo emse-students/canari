@@ -117,7 +117,11 @@
     /** The composer's title ("Nouveau message", "Répondre", "Transférer"). */
     title: string;
     onClose: () => void;
-    onSent: () => void;
+    /**
+     * The message left the composer. An `undoable` outcome is announced by the screen (its "Annuler"
+     * needs the outbox and the composer's host); every other outcome is announced here.
+     */
+    onSent: (outcome: SendOutcome) => void;
     /** The mailbox is known unreachable (shown from the device copy): no directory lookups. */
     unreachable?: boolean;
   }
@@ -380,10 +384,11 @@
       const outcome = await sendMessage(outgoing());
       // Owed or held: the outbox holds it sealed now, so the composer's own copy is over as well.
       settleLocalCopy(outcome.kind === 'sent' ? 'sent' : `${outcome.kind} in the outbox`);
-      if (outcome.kind === 'sent') showToast(m.mail_sent(), 'info');
+      if (outcome.kind === 'undoable') Log.d('MAIL-UI', 'the send is inside its undo window');
+      else if (outcome.kind === 'sent') showToast(m.mail_sent(), 'info');
       else if (outcome.kind === 'queued') showToast(mailSendQueuedText(outcome.cause), 'info');
       else showToast(m.mail_outbox_uncertain_toast());
-      onSent();
+      onSent(outcome);
     } catch (err) {
       failure = classifyMailFailure(err).kind;
       Log.w('MAIL-UI', `send failed (${failure})`);
@@ -466,7 +471,7 @@
     <div class="flex min-h-full flex-col">
       {#if senders.length > 1}
         <div
-          class="border-cn-border flex flex-wrap items-center gap-1.5 border-b px-4 py-1.5 text-sm"
+          class="border-cn-border-field flex flex-wrap items-center gap-1.5 border-b px-4 py-1.5 text-sm"
           role="group"
           aria-label={m.mail_compose_from()}
           data-mail-from
@@ -522,7 +527,7 @@
           >
         </div>
       {/if}
-      <div class="border-cn-border border-b px-4 py-1.5">
+      <div class="border-cn-border-field border-b px-4 py-1.5">
         <Input
           id="mail-subject"
           bind:value={draft.subject}
@@ -627,7 +632,7 @@
             <li
               class="border-cn-border flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
             >
-              <span class="text-text-main max-w-48 truncate font-bold">{attachment.filename}</span>
+              <span class="text-text-main text-fade max-w-48 font-bold">{attachment.filename}</span>
               <span class="text-text-muted text-xs">{formatFileSize(attachment.size)}</span>
               <Button
                 variant="ghost"
@@ -645,7 +650,7 @@
               class="border-cn-border text-text-muted flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm"
               role="status"
             >
-              <span class="max-w-48 truncate font-bold">{pending.name}</span>
+              <span class="text-fade max-w-48 font-bold">{pending.name}</span>
               <span class="text-xs">{m.mail_compose_uploading()}</span>
             </li>
           {/each}

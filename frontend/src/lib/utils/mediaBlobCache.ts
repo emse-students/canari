@@ -14,10 +14,13 @@ import {
   MediaNotFoundError,
   MediaPurgedError,
   MediaUnreachableError,
+  markMediaCutIfSuspended,
   readMediaBody,
   resolveMediaCredential,
 } from './mediaErrors';
 import { noteMediaCacheHit } from './mediaTouch';
+import { suspensionStamp } from './suspensionEpoch';
+import { typeBareFetchRejection } from './transportFailure';
 import { mediaLoadHint } from './mediaLoadPolicy';
 import { readBodyUnderProgressDeadline } from './mediaBodyReader';
 import { GateRank, mediaRequestGate, type GateLane, type LoadHint } from './requestGate';
@@ -247,12 +250,17 @@ async function requestMedia<T = undefined>(
       };
       if (from !== undefined) headers.Range = `bytes=${from}-`;
       let res: Response;
+      const stamp = suspensionStamp();
       try {
         res = await fetch(url, { headers, signal });
       } catch (err) {
         // An abandoned load is not an unreachable link: its own abort goes up unchanged.
         if (signal?.aborted) throw err;
-        throw new MediaUnreachableError(err);
+        // A request the app's suspension cut is told at the throw (`suspensionEpoch.ts`), and only
+        // once typed: a bare fetch TypeError is the transport failure it says, nothing else is marked.
+        const typed = typeBareFetchRejection(err, url, { signal });
+        markMediaCutIfSuspended(stamp, typed);
+        throw new MediaUnreachableError(typed);
       }
       if (!res.ok && !(from !== undefined && res.status === 416)) {
         if (res.status === 410) throw new MediaPurgedError();
@@ -347,17 +355,19 @@ async function fetchCiphertext(
   if (typeof caches !== 'undefined' && ciphertext.byteLength > 0) {
     try {
       const cache = await caches.open(CIPHER_CACHE_NAME);
-      await cache.put(
-        cacheKey,
-        new Response(ciphertext, {
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'Content-Length': String(ciphertext.byteLength),
-          },
-        })
+      // The copy and its ledger record are written under one lock, then the cap is enforced
+      // (`mediaCacheLedger`): no pass can see the copy before its record exists.
+      await recordCipherWritten(cacheKey, ciphertext.byteLength, () =>
+        cache.put(
+          cacheKey,
+          new Response(ciphertext, {
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(ciphertext.byteLength),
+            },
+          })
+        )
       );
-      // After the copy is stored: the ledger records it, and the cap is enforced (`mediaCacheCap`).
-      await recordCipherWritten(cacheKey, ciphertext.byteLength);
     } catch {
       // Best-effort cache write.
     }

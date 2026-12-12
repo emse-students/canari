@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { internalPath } from '$lib/utils/internalPath';
+  import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
   import { forgetAvatarOutage } from '$lib/utils/userAvatarCache';
   import { resolve } from '$app/paths';
   import '../app.css';
@@ -15,6 +15,7 @@
   import { cancelRestore } from '$lib/navigation/scrollMemory';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
   import { onMount, tick, untrack } from 'svelte';
+  import { enforceMediaCacheCap } from '$lib/utils/mediaCacheLedger';
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
@@ -131,6 +132,7 @@
   import { m } from '$lib/paraglide/messages';
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
   import { Log } from '$lib/utils/Log';
+  import { TAB_FADE_CLASS, shouldFadeTabEntry } from '$lib/navigation/tabFade';
 
   let { children } = $props();
 
@@ -263,6 +265,9 @@
     // And the camera's volume-key and sensor flag a camera of the previous page may have left armed.
     initCameraHardware();
     themeStore.init();
+    // A device already over the media cache's cap comes under it now, not at its next download (the
+    // cache is device-wide, so no account is needed). Never throws; says one line only if it evicts.
+    void enforceMediaCacheCap();
     startTabIndicator();
     publishTextZoom();
     const disposeDynamicType = followIosDynamicType(isIosApp);
@@ -371,7 +376,7 @@
     if (inAppBrowser || dndAskDone || !isAndroidTauriRuntime() || !globalSession.isLoggedIn) return;
     dndAskDone = true;
     askCallChannelDndIfOwed(window, (message, action, onClose) =>
-      showToast(message, 'warning', DND_REGRANT_TOAST_MS, action, onClose)
+      showToast(message, 'error', { durationMs: DND_REGRANT_TOAST_MS, action, onDismiss: onClose })
     );
   });
 
@@ -496,6 +501,8 @@
    * `$state`: nothing renders from it, it is read once by the hook it was written for and cleared
    * there, and a reactive read would tie the hook to a render it does not run inside.
    */
+  /** Set by `onNavigate`: the navigation now settling is a swipe, which slides instead of fading. */
+  let navWasSwipe = false;
   let swipeNavSlide: { direction: SwipeNavDirection; href: string } | null = null;
 
   /**
@@ -753,6 +760,7 @@
     if (navigation.shallow && navigation.type === 'goto') return;
     const slide = swipeNavSlide;
     swipeNavSlide = null;
+    navWasSwipe = slide !== null;
     // The new page opens at its top BEFORE it mounts, so a scroll the page does itself on mount wins
     // by construction. In a swipe the view transition has captured the old page before its update
     // callback below runs, so the old snapshot never shows the jump.
@@ -855,6 +863,24 @@
    * `swipeEnterClass` was written - which `onNavigate` does BEFORE the route changes, so the class
    * landed on the page being left and had to be re-added when the path caught up.
    */
+  /** The one tab fade (`tabFade.ts`): restarted on every arrival at another tab. */
+  function playTabFade(nav: { from: { url: URL } | null; to: { url: URL } | null }) {
+    const wrap = pageScrollWrap;
+    if (!wrap) return;
+    wrap.classList.remove(TAB_FADE_CLASS);
+    const swiped = navWasSwipe;
+    navWasSwipe = false;
+    const play = shouldFadeTabEntry({
+      fromPath: nav.from ? appPathFromPathname(nav.from.url.pathname) : null,
+      toPath: nav.to ? appPathFromPathname(nav.to.url.pathname) : '',
+      swiped,
+    });
+    Log.d('TabFade', 'arrival', { play, swiped });
+    if (!play) return;
+    void wrap.offsetWidth; // restart the animation when the class is re-added
+    wrap.classList.add(TAB_FADE_CLASS);
+  }
+
   afterNavigate((nav) => {
     const { shallow, type } = nav;
     // The route has settled: its bottom surface is the one drawn now (`nativeGround.ts`).
@@ -865,6 +891,7 @@
     // ignores a shallow navigation of any type itself.
     onArrivedAtEntry(nav, pageScrollWrap);
     if (shallow && type === 'goto') return;
+    playTabFade(nav);
     if (!swipeEnterClass || !pageScrollWrap) return;
     const cls = swipeEnterClass;
     const wrap = pageScrollWrap;
@@ -923,7 +950,7 @@
        unconditionally and non-passively, which is what cost every scroll in the app its compositor. -->
   <div
     bind:this={appShell}
-    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-(--safe-area-inset-right) pl-(--safe-area-inset-left)"
   >
     <!-- ONE COLUMN FOR THE WINDOW-SCALE BANNERS. Both of these used to place themselves - `fixed top-0`
          at 120 and `fixed top-safe-area` at 50 - so when both were up the maintenance notice simply

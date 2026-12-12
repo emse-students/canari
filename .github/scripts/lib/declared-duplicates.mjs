@@ -331,6 +331,14 @@ export const DECLARED_GROUPS = [
  */
 export const ACKNOWLEDGED_IDIOMS = [
   {
+    what: "how a typed answer of a CanaQuiz is compared (`normalizeTypedAnswer`), editor and server",
+    why: "social-service and the frontend share no package, and the rule is four chained string calls. Both copies are pinned together by `libs/contracts/canaquiz-question.cases.json` (the accepted_duplicate cases) which each side runs, so a divergence fails a spec; docs/wiki/frontend/modules/canaquiz.md, \"One validator, two implementations\".",
+    files: [
+      "frontend/src/lib/canaquiz/validate.ts",
+      "apps/social-service/src/canaquiz/canaquiz-question.ts",
+    ],
+  },
+  {
     what: 'clearing a long-press timer the component owns',
     why: 'the shape is shared, the decision is not - one cancels a message action sheet, the other a Minesweeper flag, and neither would be wrong if the other changed. Extracting it would hand each component its own state back through an argument.',
     files: [

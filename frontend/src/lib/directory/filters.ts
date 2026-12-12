@@ -1,17 +1,14 @@
 /**
  * THE DIRECTORY'S FILTER MODEL: one value for what the reader asked, the request it becomes, and the
- * chips that say it back.
+ * count of what is active.
  *
  * Kept out of the page so the three questions a screen keeps asking - "is there anything to search
- * for", "what do I send", "what do I show as active" - have ONE answer each, tested without a DOM.
+ * for", "what do I send", "is anything active" - have ONE answer each, tested without a DOM.
  * The server refuses a request with no criterion (`USER_SEARCH_FILTER_REQUIRED`, a name needs two
  * characters), so {@link hasCriteria} is the same rule read on the client: a request the server is
  * certain to refuse is never made to learn that (docs/wiki/profiles-and-access.md, D18).
  */
 import type { Campus, Post } from '$lib/profile/miconnectProfile';
-import { FORMATIONS, campusLabel, formationLabel, postLabel } from '$lib/profile/miconnectProfile';
-import type { Formation } from '$lib/profile/miconnectProfile';
-import { m } from '$lib/paraglide/messages';
 
 /** What the reader typed and picked. Empty strings mean "no criterion". */
 export interface DirectoryFilters {
@@ -70,51 +67,18 @@ export function hasCriteria(filters: DirectoryFilters): boolean {
   );
 }
 
-/** The filters without the name: what the sheet edits, and what the chips count. */
-export type FilterKey = 'promo' | 'formation' | 'associationId' | 'campus' | 'post';
-
-/** One active filter, as a removable chip. */
-export interface FilterChip {
-  key: FilterKey;
-  label: string;
-}
-
-/** The active filters (never the name) as chips, in the order the sheet lists them. */
-export function activeChips(
-  filters: DirectoryFilters,
-  associationName: (id: string) => string | null
-): FilterChip[] {
-  const chips: FilterChip[] = [];
-  const promo = promoOf(filters);
-  if (promo !== undefined)
-    chips.push({ key: 'promo', label: m.directory_user_promo({ year: promo }) });
-  if (filters.formation.trim()) {
-    const raw = filters.formation.trim();
-    const known = (FORMATIONS as readonly string[]).includes(raw);
-    chips.push({ key: 'formation', label: known ? formationLabel(raw as Formation) : raw });
-  }
-  if (filters.associationId) {
-    chips.push({
-      key: 'associationId',
-      label: associationName(filters.associationId) ?? m.directory_label_association(),
-    });
-  }
-  if (filters.campus) chips.push({ key: 'campus', label: campusLabel(filters.campus) });
-  if (filters.post) chips.push({ key: 'post', label: postLabel(filters.post) });
-  return chips;
-}
-
-/** `filters` with one criterion cleared. */
-export function withoutFilter(filters: DirectoryFilters, key: FilterKey): DirectoryFilters {
-  return { ...filters, [key]: emptyFilters()[key] };
-}
-
 /** `filters` with every criterion cleared except the name: the chips' "clear" action. */
 export function withoutFilters(filters: DirectoryFilters): DirectoryFilters {
   return { ...emptyFilters(), query: filters.query };
 }
 
-/** How many filters (never the name) are set: the badge on the phone's "Filtres" button. */
+/** How many filters (never the name) are set: shows "clear all" only when there is something to clear. */
 export function activeFilterCount(filters: DirectoryFilters): number {
-  return activeChips(filters, () => null).length;
+  return [
+    promoOf(filters) !== undefined,
+    filters.formation.trim() !== '',
+    filters.associationId !== '',
+    filters.campus !== '',
+    filters.post !== '',
+  ].filter(Boolean).length;
 }

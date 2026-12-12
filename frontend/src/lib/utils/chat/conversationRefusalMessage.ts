@@ -7,7 +7,7 @@ import type {
   LostInvitationOutcome,
 } from '$lib/utils/chat/groupCreation';
 import { FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
-import { showToast } from '$lib/stores/toast.svelte';
+import { showErrors, showToast } from '$lib/stores/toast.svelte';
 import { getUserDisplayNameSync, resolveDisplayNames } from '$lib/utils/users/displayName';
 import { MemberRemovalNotCommittedError } from './memberRemovalError';
 import type { DelegationRefusal } from './tabCommitDelegation';
@@ -55,7 +55,7 @@ const DELEGATION_SENTENCES: Record<DelegationRefusal, () => string> = {
  */
 export function reportDelegationRefusal(reason: DelegationRefusal): void {
   console.warn(`[TAB-COMMIT] the member is told: a gesture handed to the main tab ended ${reason}`);
-  showToast(DELEGATION_SENTENCES[reason](), reason === 'leader-gone' ? 'warning' : undefined);
+  showToast(DELEGATION_SENTENCES[reason](), 'error');
 }
 
 /**
@@ -114,7 +114,7 @@ export function reportMemberRemovalFailure(e: unknown): 'recorded' | 'not-remove
  * ({@link reportMemberRemovalFailure}) and one the main tab ran for this tab say it.
  */
 export function reportMemberRemovalEnding(ending: 'recorded' | 'not-removed'): void {
-  if (ending === 'recorded') showToast(m.chat_group_remove_member_keys_pending(), 'warning');
+  if (ending === 'recorded') showToast(m.chat_group_remove_member_keys_pending(), 'error');
   else showToast(m.chat_group_remove_member_failed());
 }
 
@@ -196,7 +196,7 @@ export function reportBulkAdditionRefusal(
     invited.length > 0 && NAMES_THE_MISSING.has(reason)
       ? namedInviteSentence(reason, invited.map((id) => getUserDisplayNameSync(id, id)).join(', '))
       : INVITE_SENTENCES[reason]();
-  if (INVITE_WARNINGS.has(reason)) showToast(message, 'warning');
+  if (INVITE_WARNINGS.has(reason)) showToast(message, 'error');
   else showToast(message);
 }
 
@@ -240,25 +240,26 @@ async function reportLeftOut(
   if (conversation !== undefined) {
     showToast(
       m.chat_invite_resumed_left_out({ conversation, names: await namesOf(leftOut) }),
-      'warning'
+      'error'
     );
     return;
   }
   const unchecked = leftOut.filter((l) => l.why === 'unchecked');
   const noDevice = leftOut.filter((l) => l.why === 'no-device');
   const noKeyPackage = leftOut.filter((l) => l.why === 'no-key-package');
+  // ONE pill: there is never a stack, so a pill per reason would keep only the last (principle 2:
+  // the member is told every person left out).
+  const sentences: string[] = [];
   if (unchecked.length > 0) {
-    showToast(m.chat_invite_left_out_unchecked({ names: await namesOf(unchecked) }), 'warning');
+    sentences.push(m.chat_invite_left_out_unchecked({ names: await namesOf(unchecked) }));
   }
   if (noDevice.length > 0) {
-    showToast(m.chat_invite_left_out_no_device({ names: await namesOf(noDevice) }), 'warning');
+    sentences.push(m.chat_invite_left_out_no_device({ names: await namesOf(noDevice) }));
   }
   if (noKeyPackage.length > 0) {
-    showToast(
-      m.chat_invite_left_out_no_key_package({ names: await namesOf(noKeyPackage) }),
-      'warning'
-    );
+    sentences.push(m.chat_invite_left_out_no_key_package({ names: await namesOf(noKeyPackage) }));
   }
+  showErrors(sentences);
 }
 
 /**

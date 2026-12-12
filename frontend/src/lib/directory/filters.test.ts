@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { m } from '$lib/paraglide/messages';
 import {
-  activeChips,
   emptyFilters,
   filterIssues,
   hasCriteria,
   promoOf,
-  withoutFilter,
   withoutFilters,
   activeFilterCount,
   type DirectoryFilters,
@@ -57,38 +54,6 @@ describe('promoOf', () => {
     expect(promoOf(f({ promo: null }))).toBeUndefined();
     expect(promoOf(f({ promo: '' }))).toBeUndefined();
     expect(promoOf(f({ promo: '2025' }))).toBe(2025);
-  });
-});
-
-describe('activeChips', () => {
-  it('lists the active filters in sheet order and never the name', () => {
-    const chips = activeChips(
-      f({ query: 'zoe', promo: 2024, formation: ' ICM ', campus: 'gardanne', associationId: 'a1' }),
-      (id) => (id === 'a1' ? 'BDE' : null)
-    );
-    expect(chips.map((c) => c.key)).toEqual(['promo', 'formation', 'associationId', 'campus']);
-    expect(chips.find((c) => c.key === 'formation')?.label).toBe('ICM');
-    expect(chips.find((c) => c.key === 'associationId')?.label).toBe('BDE');
-  });
-
-  it('names the "Autre" formation with its localized label, and an unknown value as typed', () => {
-    const other = activeChips(f({ formation: 'Autre' }), () => null)[0].label;
-    expect(other).toBe(m.profile_formation_other());
-    expect(activeChips(f({ formation: 'GC' }), () => null)[0].label).toBe('GC');
-  });
-
-  it('falls back to a generic label for an association the list does not hold', () => {
-    const chips = activeChips(f({ associationId: 'gone' }), () => null);
-    expect(chips[0].label.length).toBeGreaterThan(0);
-  });
-});
-
-describe('withoutFilter', () => {
-  it('clears one criterion and keeps the rest', () => {
-    const next = withoutFilter(f({ query: 'zoe', promo: 2024, post: 'EMSE' }), 'promo');
-    expect(next.promo).toBe('');
-    expect(next.query).toBe('zoe');
-    expect(next.post).toBe('EMSE');
   });
 });
 

@@ -2,7 +2,8 @@
  * Hands the in-app log ({@link ./appLog}) to the member, as a text file, when they ask for it.
  *
  * USER-INITIATED ONLY. Nothing calls this but the Settings > About button: the log is never sent,
- * uploaded or attached automatically. The file goes through the same save path as every other
+ * uploaded or attached automatically (the "send to the team" button is a second, confirmed gesture
+ * that reuses {@link buildAppLogExport}). The file goes through the same save path as every other
  * download ({@link downloadDecryptedFile}): the browser's download on the web, the native save
  * dialog in the app (Android's document picker, iOS's Files picker, the desktop save panel), from
  * where the member sends it however they choose.
@@ -66,8 +67,17 @@ export function appLogFileName(version: string, now: Date): string {
   return `canari-log-${version}-${day}-${p(now.getHours())}${p(now.getMinutes())}.txt`;
 }
 
-/** Reads the log and offers it as a file. Failures are reported by the download wrapper. */
-export async function exportAppLog(): Promise<void> {
+/**
+ * Reads the log and formats it: THE ONE place the exported text is made. The save button
+ * ({@link exportAppLog}) and the send button ({@link ./appLogSend}) both take it from here, so what
+ * the member would have saved is exactly what the team receives - never a second formatter.
+ */
+export async function buildAppLogExport(): Promise<{
+  text: string;
+  version: string;
+  platform: string;
+  now: Date;
+}> {
   // The Android push service's lines since the last resume, taken INTO the log first so the file
   // carries them - redacted on the way in, like every line (`nativePushLog.ts`).
   await drainNativePushLog(appendLog);
@@ -75,12 +85,15 @@ export async function exportAppLog(): Promise<void> {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once, never stored
   const now = new Date();
   const version = getClientAppVersion();
+  const platform = platformLabel();
   console.info(`[APPLOG] exporting ${snapshot.lines} lines (${snapshot.text.length} chars)`);
-  const text = formatAppLogExport(snapshot, {
-    version,
-    platform: platformLabel(),
-    exportedAt: now,
-  });
+  const text = formatAppLogExport(snapshot, { version, platform, exportedAt: now });
+  return { text, version, platform, now };
+}
+
+/** Reads the log and offers it as a file. Failures are reported by the download wrapper. */
+export async function exportAppLog(): Promise<void> {
+  const { text, version, now } = await buildAppLogExport();
   await downloadDecryptedFile(
     new Blob([text], { type: 'text/plain;charset=utf-8' }),
     appLogFileName(version, now)

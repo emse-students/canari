@@ -21,6 +21,11 @@ export const LYDIA_READINESS_CAUSES: readonly LydiaReadinessCause[] = [
   'request-blocked',
 ];
 
+/** Whether `cause` is Lydia's own refusal of a Business (error 5 or 2701 on a real request). */
+export function isLydiaRefusalCause(cause: LydiaReadinessCause | null | undefined): boolean {
+  return cause === 'request-refused' || cause === 'request-blocked';
+}
+
 /** The tag of every readiness line: a transition, a replay and a revert. */
 export const LYDIA_READINESS_LOG_TAG = '[LYDIA-READINESS]';
 
@@ -31,7 +36,7 @@ export const LYDIA_READINESS_LOG_TAG = '[LYDIA-READINESS]';
  */
 export const PAYMENTS_NOT_ACTIVATED = 'PAYMENTS_NOT_ACTIVATED';
 
-/** The `code` of the same 409 when Lydia reported the Business BLOCKED (error 2701). */
+/** The `code` of the same 409 when Lydia itself refused the Business (error 5 or 2701 on a real request). */
 export const PAYMENTS_BLOCKED = 'PAYMENTS_BLOCKED';
 
 /**
@@ -48,20 +53,41 @@ export const LYDIA_ENROLMENT_IN_FLIGHT = 'LYDIA_ENROLMENT_IN_FLIGHT';
 export const LYDIA_ENROLMENT_PENDING = 'LYDIA_ENROLMENT_PENDING';
 
 /**
- * The typed 409 for a payment target that is not ready: `PAYMENTS_BLOCKED` when the target's last
- * readiness cause is Lydia's "blocked" answer, `PAYMENTS_NOT_ACTIVATED` otherwise. ONE builder for
- * `assertPaymentsReady`, `preparePurchase`, `decidePurchase` and the checkout refusals, so the payer
- * reads the same sentence whichever path refused.
+ * The longest refusal sentence kept (`lydiaReadinessDetail`, migration 207). Lydia's sentences are
+ * short; the cap only bounds what a hostile or broken answer can write.
+ */
+export const LYDIA_READINESS_DETAIL_MAX = 300;
+
+/**
+ * Lydia's refusal sentence as stored: control characters folded to spaces, trimmed, capped; null when
+ * nothing readable is left. DISPLAY ONLY - the decision is the typed cause, never this text.
+ */
+export function cleanLydiaRefusalDetail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  // oxlint-disable-next-line no-control-regex -- stripping control characters is the point
+  const text = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  // Capped on a code-point boundary, never through a surrogate pair.
+  return text ? Array.from(text).slice(0, LYDIA_READINESS_DETAIL_MAX).join('') : null;
+}
+
+/**
+ * The typed 409 for a payment target that is not ready: `PAYMENTS_BLOCKED` when Lydia ITSELF refused
+ * the Business (either `request-*` cause: error 5 or 2701 on a real `request/do`), and
+ * `PAYMENTS_NOT_ACTIVATED` otherwise (the Business is not validated yet: an enrolment in progress).
+ * The payer is told the two apart and never Lydia's sentence (owner, 2026-12-10); the managers read
+ * it on their payments card. ONE builder for `assertPaymentsReady`, `preparePurchase`,
+ * `decidePurchase` and the checkout refusals, so the payer reads the same sentence whichever path
+ * refused.
  */
 export function paymentsNotReady(
   cause: LydiaReadinessCause | null | undefined,
   delegated: boolean
 ): ConflictException {
-  if (cause === 'request-blocked') {
+  if (cause === 'request-blocked' || cause === 'request-refused') {
     return new ConflictException({
       code: PAYMENTS_BLOCKED,
       delegated,
-      message: 'Lydia reports the payment account of this association blocked',
+      message: 'Lydia refused the payment account of this association',
     });
   }
   return new ConflictException({

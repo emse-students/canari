@@ -26,9 +26,8 @@ each notice leads to something its reader can act on, comes once, and leaves whe
      its reader can open.
    - **Where the refund notice opens** (lead's reading): the taker's purchases (`achats`), or, for a
      delegate's payment (the taker is the RECEIVER of the form's association's delegation, not merely
-     another holder of the Business), the receiver's delegation section. The receiver has no button to refund a
-     delegate's payment yet (the API allows it, the screen does not show it), so that half is filed as
-     [its own entry](../backlog.d/the-receiver-cannot-refund-a-delegates-payment-from-the-screen.md).
+     another holder of the Business), the receiver's delegation section. The receiver's delegation section now carries the
+     refund button of a delegate's payment ([payments](../frontend/modules/payments.md#who-refunds-a-delegates-payment-the-account-that-took-it-owner-review-of-2967-2026-11-03)).
 
 2. **A delegation request: "Oui, sobrement"** (yes, soberly).
    - One bell row per request (`delegation_requested`) to the RECEIVER association's `MANAGE_PRODUCTS`

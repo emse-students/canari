@@ -1,4 +1,5 @@
 import { MOBILE_APP_PROTOCOL } from './appSiteAssociation';
+import type { OwnLink } from './ownSchemeLink';
 import {
   ADMIN_ALUMNI_DUPLICATES_ROUTE,
   ADMIN_MODERATION_ROUTE,
@@ -28,10 +29,9 @@ import { BOOKINGS_HREF } from '$lib/bookings/routes';
  * Returns null for a host this table does not own (chat, callback, payment and open have their own
  * handling) or for a host that needs an id and has none, so the caller can log instead of guessing.
  */
-export function appRouteForDeepLink(u: URL): AppPath | null {
-  if (u.protocol !== MOBILE_APP_PROTOCOL) return null;
+export function appRouteForDeepLink(u: OwnLink): AppPath | null {
   const id = decodeURIComponent(u.pathname.replace(/^\//, ''));
-  switch (u.host) {
+  switch (u.name) {
     case 'post': {
       if (!id) return null;
       // A comment, reply or mention push names the comment: the post page scrolls to it.
@@ -90,8 +90,8 @@ export function appRouteForDeepLink(u: URL): AppPath | null {
  * the id with `getAssociation` (`resolveNotificationHref`, the same path the notifications page
  * takes) before it can name a route.
  */
-export function proposalQueueAssociationId(u: URL): string | null {
-  if (u.protocol !== MOBILE_APP_PROTOCOL || u.host !== 'proposals') return null;
+export function proposalQueueAssociationId(u: OwnLink): string | null {
+  if (u.name !== 'proposals') return null;
   const id = decodeURIComponent(u.pathname.replace(/^\//, ''));
   return id || null;
 }

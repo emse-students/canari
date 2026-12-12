@@ -55,6 +55,7 @@
 - [Reporting and blocking](moderation-and-blocking.md) - the one report store, and what a block does and does not close
 - [The mail client](mail-client.md) - the school mailbox (RENATER Partage) inside Canari: TLS in the client, a blind relay for the web, the twelve decisions and the measurements (2026-11-27)
 - [Read receipt privacy](read-receipt-privacy.md) - every path that can move a salon's "Lu par", its evidence, and the closed chantier (2026-10-14)
+- [Sending the in-app log to the team](app-log-submission.md) - the confirmed "Envoyer mon journal a l'equipe" gesture, the admin-only read, the 5-a-day count, the 30-day sweep (2026-12-09)
 
 ### Frontend
 
@@ -104,6 +105,7 @@
 - [Live](frontend/modules/live.md) - Livestream plan (R4/C9): the user's 2026-10-15 decisions, open questions, work packages; not started
 - [Associations module](frontend/modules/associations.md) - Club management, members, calendar, shop, documents
 - [Forms module](frontend/modules/forms.md) - Form builder, submissions, cash/Stripe payments
+- [CanaQuiz module](frontend/modules/canaquiz.md) - Live quiz anyone can run: slicing, authoring model, where it lives, server-authoritative timing
 - [Forms capability audit, 2026-11-06](forms-capability-audit-2026-11-06.md) - what associations need and forms cannot do: the defects (a grid question cannot be submitted), the decided priced grid (`product_grid`: quantity steppers, prices per row/column per category, WP-G0..G5), and the other gaps ranked
 - [Calls revival plan](frontend/modules/calls-revival-plan.md) - draft 2026-10-15: decisive tests first, the endpoint x network x call-kind matrix, the App Review video, a server-side switch, WP-C0..C13
 - [Calendar module](frontend/modules/calendar.md) - Events, ICS export, global calendar
@@ -200,6 +202,7 @@
 - [Cross-client rig findings](cross-client-harness-findings.md) - Open findings about the instrument itself: debris sweep, the starting-point contract, duplicated helpers, the PIN-verifier strand, the two `canari-harness` directories
 - [Cross-client campaign](cross-client-campaign.md) - The campaign's design: the ladder, what it is allowed to contain, the standing rules, the preflight, and what does NOT exist
 - [The 1.4.1 campaign on dev](cross-client-campaign-1-4-1.md) - PLANNED: the verdict on the campaign documents, the rig gaps that block a dev run, the MLS core matrix that blocks the `1.4.1` stable (pathological cases included) and what runs after
+- [The readings campaign before the 1.10.1 stable](readings-campaign-1-10-1.md) - every reading owed, triaged 2026-12-11: its bucket (web/dev, Mi 9T, iPhone, school mail, production, build), its setup group, its procedure and what PASS looks like, why the two earlier triages did not stick, and the guard (triage in the entry, a ceiling, a stable gate)
 - [The 1.4.1 campaign - runners](cross-client-campaign-1-4-1-runners.md) - row by row, how each blocking row is run and recorded, the atom covering it, what is missing, who must be present, and the ten table-driven runners
 - [The previous machine's board, archived](cross-client-testing-archive.md) - every verdict taken between 2026-08-14 and 2026-08-30, against production, on a rig whose ledger was lost: where to look first when a re-run disagrees, and worth nothing as a gate
 - [The campaign on the iPhone](cross-client-ios.md) - Every board row classified for the iPhone 12 (runs with the adapter / needs a named observable / not an iOS row), the `phone-ios.mjs` adapter and what is still owed

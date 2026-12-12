@@ -773,11 +773,11 @@
             openInfo();
           }}
         >
-          <span class="block truncate text-base font-semibold">{dateTitle.date}</span>
-          <span class="block truncate text-xs text-white/75">{dateTitle.time}</span>
+          <span class="text-fade block text-base font-semibold">{dateTitle.date}</span>
+          <span class="text-fade block text-xs text-white/75">{dateTitle.time}</span>
         </button>
       {:else}
-        <p class="min-w-0 flex-1 truncate text-sm text-white/85">{title}</p>
+        <p class="text-fade min-w-0 flex-1 text-sm text-white/85">{title}</p>
       {/if}
     {/snippet}
 

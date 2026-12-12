@@ -29,7 +29,14 @@ const store = sealedDraftStore({ keyOf: ACCOUNT_KEY.mailLocalDraft, label: 'mail
 export type MailLocalDraft = Pick<
   OutgoingMessage,
   'to' | 'cc' | 'bcc' | 'subject' | 'text' | 'origin' | 'draftId' | 'suid'
->;
+> & {
+  /**
+   * Only a send TAKEN BACK from the outbox carries these ({@link takenBackDraftOf}): its uploads are
+   * minutes old, so they are kept with the text instead of costing the reader a re-attach.
+   */
+  attachments?: OutgoingMessage['attachments'];
+  forwardedParts?: OutgoingMessage['forwardedParts'];
+};
 
 /**
  * The slot of a composer inside its mailbox: the KIND it opened as (new, reply, reply_all, forward) and
@@ -48,6 +55,24 @@ export function localDraftOf(message: OutgoingMessage): MailLocalDraft {
   return { to, cc, bcc, subject, text, origin, draftId, suid };
 }
 
+/**
+ * The device copy a take-back leaves of a send leaving the outbox ({@link MailOutbox.cancelSend}):
+ * the typed fields plus its uploads. Written BEFORE the outbox entry is cleared, so the content is
+ * never in neither place.
+ */
+export function takenBackDraftOf(message: OutgoingMessage): MailLocalDraft {
+  return {
+    ...localDraftOf(message),
+    attachments: message.attachments,
+    forwardedParts: message.forwardedParts,
+  };
+}
+
+/** The slot a taken-back send is kept under: the one its composer reopens from. */
+export function takenBackSlot(message: OutgoingMessage): string {
+  return mailDraftSlot(message.origin ? message.origin.kind : 'new', message);
+}
+
 const isAddresses = (v: unknown): v is MailAddress[] =>
   Array.isArray(v) && v.every((a) => typeof a === 'object' && a !== null && 'address' in a);
 
@@ -62,8 +87,8 @@ function asMailDraft(raw: unknown): MailLocalDraft | null {
 
 /** The composer's view of the kept mails of ONE mailbox of ONE account. */
 export interface MailDraftStore {
-  /** Keeps the typed message (sealed); resolves once written or refused. Never throws. */
-  save(slot: string, draft: MailLocalDraft): Promise<void>;
+  /** Keeps the typed message (sealed); says whether it was written. Never throws. */
+  save(slot: string, draft: MailLocalDraft): Promise<boolean>;
   /** The kept draft of `slot`, or `null`. */
   load(slot: string): Promise<MailLocalDraft | null>;
   /** Forgets the draft of `slot`; wins over a write in flight. */
@@ -85,7 +110,8 @@ export function mailDraftStoreFor(
   return {
     async save(slot, draft) {
       const key = deviceKey();
-      if (key) await store.save(userId, key, fullSlot(slot), address, draft, storage);
+      if (!key) return false;
+      return store.save(userId, key, fullSlot(slot), address, draft, storage);
     },
     async load(slot) {
       const key = deviceKey();

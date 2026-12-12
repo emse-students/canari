@@ -335,11 +335,11 @@
             ? 'translate-x-0 opacity-100 [transition:color_200ms_ease-out,opacity_300ms_ease-out_75ms,transform_300ms_ease-out_75ms]'
             : '-translate-x-4 opacity-0 [transition:color_200ms_ease-out,opacity_300ms_ease-out,transform_300ms_ease-out]'}"
         >
-          <span class="block truncate text-sm leading-tight font-bold whitespace-nowrap">
+          <span class="text-fade block text-sm leading-tight font-bold whitespace-nowrap">
             {place.label()}
           </span>
           <span
-            class="mt-0.5 block truncate text-xs leading-snug font-medium whitespace-nowrap opacity-70"
+            class="text-fade mt-0.5 block text-xs leading-snug font-medium whitespace-nowrap opacity-70"
           >
             {place.description()}
           </span>
@@ -383,7 +383,7 @@
               ? 'translate-x-0 opacity-100 [transition:color_200ms_ease-out,opacity_300ms_ease-out_75ms,transform_300ms_ease-out_75ms]'
               : '-translate-x-4 opacity-0 [transition:color_200ms_ease-out,opacity_300ms_ease-out,transform_300ms_ease-out]'}"
           >
-            <span class="block truncate text-sm leading-tight font-bold whitespace-nowrap">
+            <span class="text-fade block text-sm leading-tight font-bold whitespace-nowrap">
               {m.nav_more_label()}
             </span>
           </span>
@@ -423,11 +423,11 @@
             ? 'translate-x-0 opacity-100 [transition:color_200ms_ease-out,opacity_300ms_ease-out_75ms,transform_300ms_ease-out_75ms]'
             : '-translate-x-4 opacity-0 [transition:color_200ms_ease-out,opacity_300ms_ease-out,transform_300ms_ease-out]'}"
         >
-          <span class="block truncate text-sm leading-tight font-bold whitespace-nowrap">
+          <span class="text-fade block text-sm leading-tight font-bold whitespace-nowrap">
             {m.settings_page_title()}
           </span>
           <span
-            class="mt-0.5 block truncate text-xs leading-snug font-medium whitespace-nowrap opacity-70"
+            class="text-fade mt-0.5 block text-xs leading-snug font-medium whitespace-nowrap opacity-70"
           >
             {m.nav_settings_desc()}
           </span>

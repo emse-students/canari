@@ -129,3 +129,12 @@ describe('a settings section is named for what it holds', () => {
     expect(resolveSeoForPath('/settings/nope').title).toBeTruthy();
   });
 });
+
+describe("a quiz's editor is named for what it is", () => {
+  it('resolves the editor title, noindex, and never the quiz id', () => {
+    const meta = resolveSeoForPath('/canaquiz/0b9f-quiz-id/edit');
+    expect(meta.title).toBe(m.canaquiz_editor_edit_title());
+    expect(meta.noindex).toBe(true);
+    expect(meta.title).not.toContain('0b9f-quiz-id');
+  });
+});

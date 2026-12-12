@@ -52,7 +52,7 @@ describe('saveReplayFlow', () => {
       }),
     });
     expect(await saveReplayFlow(post, d)).toBeNull();
-    expect(d.toast).toHaveBeenCalledWith('replay_save_gone', 'warning');
+    expect(d.toast).toHaveBeenCalledWith('replay_save_gone', 'error');
   });
   it('rethrows any other failure for the button to say', async () => {
     const d = deps({

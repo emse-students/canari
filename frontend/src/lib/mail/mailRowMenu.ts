@@ -6,12 +6,13 @@ export type MailRowMenuKey =
   | 'flag'
   | 'unflag'
   | 'archive'
+  | 'unarchive'
   | 'move'
   | 'trash';
 
 /**
  * The entries of a row's menu, in order: Ouvrir, lu / non lu, suivre / ne plus suivre, Archiver
- * (not in the archive), Deplacer vers, Supprimer. Each entry is the opposite of the row's state
+ * (in the archive: Remettre dans la boite de reception), Deplacer vers, Supprimer. Each entry is the opposite of the row's state
  * where it toggles, exactly as the action bar and the reader's star offer it.
  */
 export function mailRowMenuKeys(row: {
@@ -23,7 +24,7 @@ export function mailRowMenuKeys(row: {
     'open',
     row.unread ? 'read' : 'unread',
     row.flagged ? 'unflag' : 'flag',
-    ...(row.canArchive ? (['archive'] as const) : []),
+    row.canArchive ? 'archive' : 'unarchive',
     'move',
     'trash',
   ];

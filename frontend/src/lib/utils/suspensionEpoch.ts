@@ -40,7 +40,7 @@
  */
 import { onAppScreenChange, isAppOnScreen } from './appForeground';
 import { RequestDeadlineError } from './requestDeadline';
-import { TransportFailureError } from './transportFailure';
+import { TransportFailureError, typeBareFetchRejection } from './transportFailure';
 import { responseOrigin } from './apiJson';
 
 /** What a request noted when it started. */
@@ -150,7 +150,12 @@ function markExposedFailure(stamp: SuspensionStamp, failure: object): boolean {
   if (suspendedFailures.has(failure)) return true;
   install();
   const exposed = stamp.epoch !== epoch || stamp.offScreen;
-  if (!exposed || answeredSinceEdge) return false;
+  // WHILE THE APP IS STILL OFF SCREEN an exposed request is the suspension's whoever else was
+  // answered: the OS freezes sockets one by one, and an answer to ANOTHER request proves the link, not
+  // that this one was not parked (1.9.2 log, 2026-12-09: five GETs sent on screen, the app left, each
+  // expired at 20 s "slow, not unreachable" and was retried into the same freeze; every answer then
+  // arrived in one burst at the return). Once back on screen the first answer ends the window as before.
+  if (!exposed || (answeredSinceEdge && onScreen)) return false;
   suspendedFailures.add(failure);
   cutsThisSuspension++;
   if (cutsThisSuspension === 1) {
@@ -173,7 +178,10 @@ export function guardFetchAcrossSuspension<F extends typeof fetch>(fetchImpl: F)
       const res = await fetchImpl(input, init);
       if (responseOrigin(res) === 'gateway') noteAnswerAfterEdge();
       return res;
-    } catch (e) {
+    } catch (raw) {
+      // TYPED AT THE THROW: a bare `TypeError` from a fetch no conforming wrapper covers is the
+      // transport failure it says, and only a typed failure can be marked as the suspension's.
+      const e = typeBareFetchRejection(raw, input, init);
       markIfSuspended(stamp, e);
       throw e;
     }

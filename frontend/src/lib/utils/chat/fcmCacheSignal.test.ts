@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/utils/sessionLog', () => ({ appendLog: vi.fn() }));
 
+import { appendLog } from '$lib/utils/sessionLog';
 import {
   NATIVE_FCM_CACHE_EVENT,
   createFcmCacheTaker,
@@ -90,6 +91,21 @@ describe('createFcmCacheTaker', () => {
     expect(ran).toHaveLength(1);
   });
 
+  // The reading's step 2 (a return mid catch-up), provoked: the line the bench would grep, and the
+  // payment whose reason ChatBackgroundService logs as "<reason> - taking the cache".
+  it('says the refusal in the line a reading looks for, then pays with the reason it names', () => {
+    vi.mocked(appendLog).mockClear();
+    const state = { onScreen: true, catchingUp: true };
+    const { taker, ran, resume } = page(state);
+    resume();
+    expect(appendLog).toHaveBeenCalledWith(
+      '[FCM_CACHE] the return to the front - refused during a catch-up, owed to its end'
+    );
+    state.catchingUp = false;
+    taker.catchupEnded();
+    expect(ran).toEqual(['a catch-up ended with a take owed']);
+  });
+
   it('a drain ending off screen keeps the take owed, and the return pays it', () => {
     const state = { onScreen: true, catchingUp: true };
     const { taker, ran, resume } = page(state);
@@ -103,6 +119,21 @@ describe('createFcmCacheTaker', () => {
     resume();
     expect(ran).toHaveLength(1);
     expect(taker.owed).toBe(false);
+  });
+});
+
+describe('the five-second timer is gone', () => {
+  it('the page runs no periodic take: the cache is taken on the signal, the return and the login', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const source = readFileSync(
+      resolve(here, '../../components/layout/ChatBackgroundService.svelte'),
+      'utf8'
+    );
+    // A timer whose body touches the push cache would be the periodic take again.
+    expect(source).not.toMatch(/setInterval\([^;]*fcm/i);
+    expect(source).not.toContain('take_fcm_cache');
+    // The page's callers of the take: the gate's (the signal) and the return's step.
+    expect(source.match(/(?:void|await) flushFcmCache\(/g)).toHaveLength(2);
   });
 });
 

@@ -13,6 +13,7 @@
   } from '$lib/associations/api';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Plus, Trash2, ChevronDown, ShoppingBag } from '@lucide/svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import PayoutFeeHint from '$lib/components/payments/PayoutFeeHint.svelte';
   import CardTile from '$lib/components/shared/CardTile.svelte';
@@ -27,6 +28,8 @@
     type PriceMatrix,
   } from '$lib/pricing/priceMatrix';
   import { gridProblemMessage } from '$lib/pricing/gridProblem';
+  import { basePriceEditable, productIdentityEdits } from '$lib/associations/productIdentityEdits';
+  import { Log } from '$lib/utils/Log';
   import { formatAmount } from '$lib/forms/fillAnswers';
   import { fetchFormations, type FormationOption } from '$lib/pricing/criteriaOptions';
   import { fetchCotisationOptions, type MembershipTier } from '$lib/associations/api';
@@ -245,11 +248,30 @@
         productsError = gridProblemMessage(gridProblem);
         return;
       }
+      // Name, description and base price: the same form, the same save. Only what changed is sent.
+      const identity = productIdentityEdits(
+        product,
+        {
+          name: String(fd.get('name') ?? ''),
+          description: String(fd.get('description') ?? ''),
+          priceEuros: String(fd.get('priceEuros') ?? ''),
+        },
+        editingMatrix !== null
+      );
+      if ('problem' in identity) {
+        productsError =
+          identity.problem === 'name-required'
+            ? m.asso_boutique_edit_name_required()
+            : m.asso_boutique_edit_price_invalid();
+        return;
+      }
+      Log.d('ASSO', `saving settings of product ${product.id.slice(0, 8)}`);
       // A grid REPLACES the member price - two live mechanisms for "some people pay less" would
       // need an order between them, and the server has none by design. So the field it replaces is
       // cleared rather than left behind as a figure nothing charges.
       const gridded = editingMatrix !== null;
       const updated = await updateProduct(asso.id, product.id, {
+        ...identity.edits,
         allowRepeatPurchase: allowRepeat,
         maxPurchasesPerUser: maxPerUserRaw ? Number(maxPerUserRaw) : null,
         maxPurchasesTotal: maxTotalRaw ? Number(maxTotalRaw) : null,
@@ -653,6 +675,41 @@
                     void handleSaveProductSettings(product, e.currentTarget);
                   }}
                 >
+                  <div class="sm:col-span-2">
+                    <Input
+                      id="product-name-{product.id}"
+                      name="name"
+                      type="text"
+                      value={product.name}
+                      required
+                      label={m.asso_boutique_name_label()}
+                    />
+                  </div>
+                  <div class="sm:col-span-2">
+                    <Textarea
+                      id="product-description-{product.id}"
+                      name="description"
+                      value={product.description ?? ''}
+                      rows={2}
+                      placeholder={m.asso_boutique_description_placeholder()}
+                      label={m.asso_boutique_description_label()}
+                    />
+                  </div>
+                  {#if basePriceEditable(product, editingMatrix !== null)}
+                    <div class="space-y-1 sm:col-span-2">
+                      <Input
+                        id="product-price-{product.id}"
+                        name="priceEuros"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={(product.amountCents ?? 0) / 100}
+                        required
+                        label={m.asso_boutique_edit_price_label()}
+                      />
+                      <p class="text-text-muted text-xs">{m.asso_boutique_edit_price_hint()}</p>
+                    </div>
+                  {/if}
                   <label class="flex cursor-pointer items-center gap-2 text-sm sm:col-span-2">
                     <input
                       type="checkbox"

@@ -103,7 +103,19 @@ describe('lydiaEnrolmentView', () => {
       false
     );
     expect(v.steps[3].state).toBe('paused');
-    expect(v.pause).toEqual({ cause: 'request-refused', at: AT });
+    expect(v.pause).toEqual({ cause: 'request-refused', at: AT, detail: null });
+  });
+  it("carries Lydia's own sentence of the refusal for the managers' card", () => {
+    const v = lydiaEnrolmentView(
+      {
+        ...base,
+        lydiaAccountId: 'v',
+        responsable,
+        readiness: { cause: 'request-refused', at: AT, detail: 'Ce lieu est bloque' },
+      },
+      false
+    );
+    expect(v.pause).toEqual({ cause: 'request-refused', at: AT, detail: 'Ce lieu est bloque' });
   });
   it('paused after a blocked Business', () => {
     const v = lydiaEnrolmentView(

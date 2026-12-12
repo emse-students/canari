@@ -103,7 +103,7 @@
   }
 </script>
 
-<div class="border-cn-border flex flex-col border-b" data-mail-recipients={id}>
+<div class="border-cn-border-field flex flex-col border-b" data-mail-recipients={id}>
   <div class="flex flex-wrap items-center gap-1.5 px-4 py-1.5">
     <label for={id} class="text-text-muted w-10 shrink-0 text-sm font-semibold">{label}</label>
     {#each recipients as recipient (recipient.address)}
@@ -116,7 +116,7 @@
           initials={getInitials(displayNameOf(recipient))}
           class="text-2xs h-6 w-6 rounded-full"
         />
-        <span class="max-w-48 truncate" title={recipient.address}>{displayNameOf(recipient)}</span>
+        <span class="text-fade max-w-48" title={recipient.address}>{displayNameOf(recipient)}</span>
         <Button
           variant="bare"
           class="text-text-muted hover:text-text-main rounded-full p-0.5"
@@ -167,10 +167,10 @@
               class="h-8 w-8 shrink-0 rounded-full text-xs"
             />
             <span class="flex min-w-0 flex-col">
-              <span class="text-text-main truncate text-sm font-bold"
+              <span class="text-text-main text-fade text-sm font-bold"
                 >{displayNameOf(suggestion)}</span
               >
-              <span class="text-text-muted truncate text-xs">{suggestion.address}</span>
+              <span class="text-text-muted text-fade text-xs">{suggestion.address}</span>
             </span>
           </Button>
         </li>

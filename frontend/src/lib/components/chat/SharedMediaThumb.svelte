@@ -19,9 +19,11 @@
     media: MediaRef;
     /** Called when the thumbnail is clicked (opens the gallery lightbox). */
     onClick?: () => void;
+    /** What a tap does, when it is not "open the media" (the attachments tab shows the message). */
+    label?: string;
   }
 
-  let { media, onClick }: Props = $props();
+  let { media, onClick, label }: Props = $props();
 
   let blobUrl = $state<string | null>(null);
   /** Why the tile has no picture, typed at the throw; the viewer it opens offers the retry. */
@@ -94,7 +96,7 @@
   onclick={onClick}
   use:nearViewport={{ onnear: () => (isNear = true) }}
   class="focus-visible:ring-accent-icon relative aspect-square w-full overflow-hidden rounded-lg bg-black/5 transition-opacity outline-none hover:opacity-90 focus-visible:ring-2 dark:bg-white/10"
-  aria-label={failureLabel ?? m.chat_open_media_label()}
+  aria-label={failureLabel ?? label ?? m.chat_open_media_label()}
   title={failureLabel}
 >
   {#if failure}

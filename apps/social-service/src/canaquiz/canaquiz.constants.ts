@@ -1,0 +1,61 @@
+/**
+ * The bounds and typed codes of CanaQuiz authoring. Equal to `libs/contracts/canaquiz-limits.json`,
+ * which `canaquiz.constants.spec.ts` reads, and mirrored by `frontend/src/lib/canaquiz/limits.ts`
+ * (whose test reads the same file): the editor announces a bound before anyone saves, the server
+ * enforces it, and the two cannot drift.
+ */
+
+/** Most questions one quiz holds. */
+export const CANAQUIZ_MAX_QUESTIONS = 100;
+export const CANAQUIZ_MAX_TITLE_LENGTH = 120;
+export const CANAQUIZ_MAX_DESCRIPTION_LENGTH = 500;
+export const CANAQUIZ_MAX_PROMPT_LENGTH = 300;
+export const CANAQUIZ_MAX_ANSWER_TEXT_LENGTH = 100;
+export const CANAQUIZ_MIN_CHOICES = 2;
+export const CANAQUIZ_MAX_CHOICES = 6;
+export const CANAQUIZ_MAX_ACCEPTED_ANSWERS = 4;
+export const CANAQUIZ_MAX_TYPED_ANSWER_LENGTH = 20;
+export const CANAQUIZ_MAX_SLIDE_BODY_LENGTH = 500;
+export const CANAQUIZ_MIN_TIME_LIMIT_SEC = 5;
+export const CANAQUIZ_MAX_TIME_LIMIT_SEC = 120;
+export const CANAQUIZ_DEFAULT_TIME_LIMIT_SEC = 20;
+
+/** What a scored question may be worth, chosen by its creator. */
+export const CANAQUIZ_POINTS_STEPS: readonly number[] = [0, 1000, 2000];
+
+/** The kinds slice 1 holds. The column is a plain varchar: this list and the server validator are the only gate. */
+export const CANAQUIZ_SCORED_KINDS = ['multiple_choice', 'true_false', 'typed_answer'] as const;
+export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'slide'] as const;
+export const CANAQUIZ_KINDS = [...CANAQUIZ_SCORED_KINDS, ...CANAQUIZ_UNSCORED_KINDS] as const;
+export type CanaquizKind = (typeof CANAQUIZ_KINDS)[number];
+
+/** The typed codes a refusal carries; the client words them, never the server. */
+export const CANAQUIZ_INVALID = 'CANAQUIZ_INVALID';
+export const CANAQUIZ_ASSOCIATION_NOT_YOURS = 'CANAQUIZ_ASSOCIATION_NOT_YOURS';
+export const CANAQUIZ_REWRITE_OWNER_ONLY = 'CANAQUIZ_REWRITE_OWNER_ONLY';
+export const CANAQUIZ_REVISION_CONFLICT = 'CANAQUIZ_REVISION_CONFLICT';
+
+/** Why a question is refused (`reason` beside `CANAQUIZ_INVALID`); the list of the contract. */
+export const CANAQUIZ_REASONS = [
+  'too_many_questions',
+  'kind_unknown',
+  'prompt_required',
+  'prompt_too_long',
+  'points_invalid',
+  'time_limit_invalid',
+  'choices_count',
+  'choice_text',
+  'no_correct',
+  'one_correct_only',
+  'accepted_count',
+  'accepted_text',
+  'accepted_duplicate',
+  'slide_body',
+  'config_invalid',
+  'title_required',
+  'title_too_long',
+  'description_too_long',
+  'default_time_invalid',
+  'questions_not_list',
+] as const;
+export type CanaquizReason = (typeof CANAQUIZ_REASONS)[number];
