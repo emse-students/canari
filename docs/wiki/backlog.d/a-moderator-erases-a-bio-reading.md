@@ -5,7 +5,7 @@ reading-bucket: C
 reading-also: D
 reading-when: now
 reading-fixtures: W1 admin, W5 BDE moderator, 2 throwaway dev accounts, read-only dev SQL
-reading-procedure: Only what is left of the 2026-12-11 procedure: item 5 (account erasure of an actor and target pair, needs two throwaway accounts that can be erased) and the phone view of item 6.
+reading-procedure: Only item 5 is left: account erasure of an actor and target pair (needs two throwaway accounts that can be erased; sign-in is production MiConnect only, so the owner's yes is needed to create them).
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
@@ -28,3 +28,5 @@ Built 2026-11-30 ([moderation-and-blocking](../moderation-and-blocking.md#a-mode
 4. Record the result in device-verification and delete the entry.
 
 **Taken on dev, 2026-12-12.** Taken on dev: the BDE moderator's erasure wrote a bio_erasures row (actorRole bde-moderator, place BDE, toldAt set), the erased bio reads null for others. Verdicts: [device-readings-1-10-1-web-fixtures-2](../device-readings-1-10-1-web-fixtures-2.md).
+
+_2026-12-12: the phone view of item 6 PASSED on the Mi 9T (alpha.6, [page](../device-readings-1-10-1-mi9t-alpha6-b2.md)); owed: item 5 only._

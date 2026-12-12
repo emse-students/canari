@@ -283,6 +283,20 @@ commit per group and not one per member.
   exist, a backdated timestamp); (c) read it back; (d) undo it in the same sitting, read the
   undo back, and append `UNDONE` to the ledger. Groups a runner made go through
   `cleanup.mjs --only <ids> --expect N` (the product deletes them), never through SQL.
+- **A reader the post never told, for a repost reading (2026-12-12).** The push of an association
+  repost goes only to readers the original never reached, so the fixture needs a reader outside the
+  original association's audience (campus-restricted) and a second account that CAN read the
+  original and holds POST_AS_ASSO in the republishing association (platform-admin widening does not
+  count). Recipe: add that second account as a temporary member of the campus-restricted
+  association (ledger first), post the original as that association from a seat, wait one announce
+  sweep (about a minute; it tells everyone who can see the post), republish from the second
+  account, and read the phone's shade with `adb shell dumpsys notification` (the bell is read from
+  the accessibility tree). Undo: delete the post, remove the temporary member, read both back.
+- **A never-loaded picture for a media-redraw reading (2026-12-12).** A picture the webview has
+  already shown is served from its cache and never fails offline, so use media the phone has not
+  opened (a post of another account on a page not yet scrolled). The release build writes no
+  console line to logcat, so only the picture's redraw after `cmd connectivity airplane-mode
+  disable` can be timed there.
 
 ## Running it
 
