@@ -4,7 +4,7 @@ target: 1.10.1
 reading-bucket: I
 reading-when: now
 reading-fixtures: large PDF, a non-video archive over 200 MB and a video over 200 MB pushed with adb
-reading-procedure: Pick a PDF of tens of MB; PASS = "Lecture du fichier..." with a rising percent. A non-video over 200 MB; PASS = banner says too large with the 200 Mo limit and one PickedFiles line "refused: ... over 200 MB". A video over 200 MB; PASS = progress shows, the encoder prepares it and it sends. A log saved to Downloads gives ONE [download] line. If the system picker cannot be driven, record it.
+reading-procedure: Emulator PARTIAL 2026-12-12 ([emulator page](../device-readings-1-10-1-emulator.md)): a 40 MB PDF showed "Lecture du fichier..." rising 0 to 100 percent; a 215 MB non-video archive showed the banner with the 200 Mo limit and one PickedFiles line "refused: ... over 200 MB". Left: a video over 200 MB (progress, the encoder prepares it and it sends), and a log saved to Downloads giving ONE [download] line.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

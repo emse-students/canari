@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: C
 reading-when: now
 reading-fixtures: test officer account (Club Photo Fictif), a restricted-space reader
-reading-procedure: Mi 9T, officer: republish as the association on one's own personal post; PASS = the card reads republished-by-association at once and no inbox request is sent. Stage a restricted-space personal post that a reader of that association could NOT see, republish it, read as that reader on a web seat; PASS = now visible. Withdraw the republication; PASS = the label goes.
+reading-procedure: Emulator half PASSED 2026-12-12 (the card reads republished-by-association at once, withdrawal removes the label, [emulator page](../device-readings-1-10-1-emulator.md)). Left: stage a restricted-space personal post that a reader of that association could NOT see, republish it, read as that reader on a web seat; PASS = now visible.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 

@@ -5,7 +5,7 @@ reading-bucket: I
 reading-also: E
 reading-when: now
 reading-fixtures: a dev post with an audio file and a post with 5 pictures
-reading-procedure: Audio on both phones: voice-note strip with speed control and no native controls; plays, pauses, speed changes, another media pauses it. Grid viewer Download from a cell and from the "+N" cell; PASS = the save dialog proposes THAT file and after a swipe the new file's name, never the previous one. The Mi 9T save dialog can kill the app: reopen and continue.
+reading-procedure: Emulator grid half PASSED 2026-12-12 (Download from the +N cell proposed the fourth file, then after a swipe the fifth, from a plain cell the second; [emulator page](../device-readings-1-10-1-emulator.md)). Left: audio on both phones (voice-note strip with speed control and no native controls; plays, pauses, speed changes, another media pauses it; needs a dev post with an audio file), and the iPhone grid. The Mi 9T save dialog can kill the app: reopen and continue.
 
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
