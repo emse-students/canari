@@ -43,6 +43,7 @@ export const PRIVATE_PREFIXES = [
   '/bookings',
   // The CanaReels camera: a device, not a page.
   '/camera',
+  '/canaquiz',
   '/chat',
   '/communities',
   '/dashboard',
@@ -60,6 +61,8 @@ export const PRIVATE_PREFIXES = [
   '/mail',
   '/notifications',
   '/profile',
+  // The search page: its words come from the reader, never from a crawler.
+  '/search',
   '/settings',
   // Invite links carry a one-time token and now unfurl with the real community or group name.
   // Previewing for whoever holds the link is the point; being listed in a search index is not.
@@ -131,6 +134,7 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/account/purchases': () => m.purchases_heading(),
   '/admin': () => m.admin_title(),
   '/admin/agenda': () => adminTitle(m.admin_pending_agenda_label()),
+  '/admin/app-logs': () => adminTitle(m.admin_app_logs_label()),
   '/admin/carte': () => adminTitle(m.carte_card_label()),
   '/admin/cercle': () => adminTitle(m.admin_cercle_label()),
   '/admin/read-access': () => adminTitle(m.readaccess_nav_label()),
@@ -149,6 +153,9 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/associations/new': () => m.assoc_new_heading(),
   '/auth/callback': () => m.seo_auth_callback_title(),
   '/camera': () => m.reels_camera_title(),
+  '/canaquiz': () => m.canaquiz_title(),
+  '/canaquiz/character': () => m.canaquiz_char_title(),
+  '/canaquiz/new': () => m.canaquiz_editor_new_title(),
   '/login': () => m.seo_login_title(),
   '/directory': () => m.directory_heading(),
   // The dev-only preview of the mail screens (a 404 in every build).
@@ -166,6 +173,7 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/lists': () => m.list_heading(),
   '/lists/new': () => m.list_new_create_btn(),
   '/profile': () => m.seo_profile_title(),
+  '/search': () => m.search_label(),
   '/settings': () => m.settings_page_title(),
   '/settings/principes': () => m.settings_principles_label(),
 };
@@ -230,6 +238,16 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
     return appPageSeo(path, m.minesweeper_replay_open());
   }
 
+  // One game's rhythm profile (a global admin's page): named for what it is, never for the score id it carries.
+  if (path.startsWith('/games/profile/')) {
+    return appPageSeo(path, m.minesweeper_profile_open());
+  }
+
+  // One quiz's editor: named for what it is, never for the quiz id it carries.
+  if (/^\/canaquiz\/[^/]+\/edit$/.test(path)) {
+    return appPageSeo(path, m.canaquiz_editor_edit_title());
+  }
+
   // One lesson of the tutorial: named for the tutorial, never for the lesson id it carries.
   if (path.startsWith('/games/tutorial/')) {
     return appPageSeo(path, m.minesweeper_tutorial_title());
@@ -250,6 +268,12 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
     : null;
   if (profileSection) {
     return appPageSeo(path, profileSectionLabel(profileSection));
+  }
+
+  // One person's full publication list (`/profile/<id>/posts`): named for what it holds, never for
+  // the id it carries, and never indexed (an app page).
+  if (/^\/profile\/[^/]+\/posts$/.test(path)) {
+    return appPageSeo(path, m.profile_posts_heading());
   }
 
   const pageTitle = PAGE_TITLES[path];

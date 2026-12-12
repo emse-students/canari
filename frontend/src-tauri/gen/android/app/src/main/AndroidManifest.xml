@@ -473,7 +473,7 @@
             android:resource="@drawable/ic_notification" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="canari_messages_v2" />
+            android:value="canari_messages_v3" />
 
         <!-- A school-mail notice dismissed by the reader: it leaves the watch's shown list
              (MailShownNotices.kt). Reached only by the notice's own explicit delete intent. -->

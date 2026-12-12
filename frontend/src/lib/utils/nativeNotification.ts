@@ -26,6 +26,7 @@
  * **THE PLAIN PATH IS NOT DELETED, IT IS NOW WEB-ONLY** (and desktop, a different implementation
  * this session has not measured). It is the only builder those engines have.
  */
+import { invoke } from '@tauri-apps/api/core';
 
 import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
 import type { ConversationType } from '$lib/types';
@@ -118,7 +119,6 @@ export async function postNativeMessageNotification(
 ): Promise<boolean> {
   if (!isAndroidTauriRuntime()) return false;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     return await invoke<boolean>('notify_native_message', {
       groupId: notification.conversationId,
       senderId: notification.senderId,
@@ -183,7 +183,6 @@ export async function postNativeReactionNotification(
 ): Promise<boolean> {
   if (!isAndroidTauriRuntime()) return false;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     return await invoke<boolean>('notify_native_message', {
       groupId: reaction.conversationId,
       senderId: reaction.actorId,
@@ -255,7 +254,6 @@ export async function recordNativeReadElsewhere(
 ): Promise<boolean> {
   if (!isAndroidTauriRuntime()) return false;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const queued = await invoke<boolean>('record_read_elsewhere', {
       groupId: conversationId,
       at: Number.isFinite(at) ? Math.trunc(at) : 0,
@@ -294,7 +292,6 @@ export async function cancelNativeConversationNotifications(
 ): Promise<boolean> {
   if (!isIosTauriRuntime()) return false;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const queued = await invoke<boolean>('cancel_conversation_notifications', {
       groupId: conversationId,
       reason: event,
@@ -349,7 +346,6 @@ export async function endNativeConversationNotifications(conversationId: string)
     return cancelNativeConversationNotifications(conversationId, 'conversation_ended');
   if (!isAndroidTauriRuntime()) return true;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const queued = await invoke<boolean>('end_conversation_notifications', {
       groupId: conversationId,
       reason: 'conversation_ended',

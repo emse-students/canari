@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { playAppSound } from '$lib/utils/appSound';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import {
   createPaymentReader,
@@ -25,6 +26,8 @@ function screen() {
   };
 }
 
+vi.mock('$lib/utils/appSound', () => ({ playAppSound: vi.fn() }));
+beforeEach(() => vi.mocked(playAppSound).mockClear());
 afterEach(() => vi.restoreAllMocks());
 
 describe('readPaymentReturnOnce', () => {
@@ -81,6 +84,35 @@ describe('createPaymentReader', () => {
     const reader = createPaymentReader(read);
     await expect(reader.readOnce()).rejects.toBeInstanceOf(TypeError);
     await expect(reader.readOnce()).resolves.toBe('confirmed');
+  });
+});
+
+describe('the payment sound of a reader (one payment, one sound)', () => {
+  it('a shared read never sounds by itself', async () => {
+    await readPaymentReturnOnce(async () => ({ paymentStatus: 'paid' }));
+    expect(playAppSound).not.toHaveBeenCalled();
+  });
+  it('a checkout found already paid on its first read stays silent', async () => {
+    const reader = createPaymentReader(async () => ({ paymentStatus: 'paid' }));
+    await reader.readOnce();
+    expect(playAppSound).not.toHaveBeenCalled();
+  });
+  it('a checkout read pending then paid sounds exactly once', async () => {
+    const read = vi
+      .fn<() => Promise<Answer>>()
+      .mockResolvedValueOnce({ paymentStatus: 'pending' })
+      .mockResolvedValue({ paymentStatus: 'paid' });
+    const reader = createPaymentReader(read);
+    await reader.readOnce();
+    await reader.readOnce();
+    await reader.readOnce();
+    expect(playAppSound).toHaveBeenCalledTimes(1);
+    expect(playAppSound).toHaveBeenCalledWith('payment');
+  });
+  it('a checkout started on this page sounds on its first paid read', async () => {
+    const reader = createPaymentReader(async () => ({ paymentStatus: 'paid' }), true);
+    await reader.readOnce();
+    expect(playAppSound).toHaveBeenCalledTimes(1);
   });
 });
 

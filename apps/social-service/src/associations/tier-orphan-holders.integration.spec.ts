@@ -211,6 +211,8 @@ maybe('a tier deleted while people still hold it (PostgreSQL)', () => {
       assoRepo: ds.getRepository(Association),
       purchaseRecordService: new PurchaseRecordService(ds.getRepository(PurchaseRecord)),
       userTagService: tags,
+      // The tier delete hands its icon to the media delete queue; the queue has its own specs.
+      associationsService: { releaseMedia: () => Promise.resolve() },
       config: { get: () => undefined },
       httpService: {
         post: () => of({ data: { ok: true, url: 'https://pay.test/1', id: 'f'.repeat(32) } }),

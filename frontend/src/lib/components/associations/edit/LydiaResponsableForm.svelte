@@ -100,7 +100,7 @@
           id="lydia-resp-member-{mode}"
           bind:value={userId}
           disabled={sending}
-          class={controlClass()}
+          class={controlClass(false, 'default', false, true)}
         >
           {#each members as member (member.userId)}
             <option value={member.userId}>{memberLabel(member)}</option>

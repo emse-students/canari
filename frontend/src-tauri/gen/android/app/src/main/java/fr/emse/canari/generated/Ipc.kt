@@ -23,9 +23,9 @@ class Ipc(val webView: RustWebView, val webViewClient: RustWebViewClient) {
                 body?.let { m ->
                     // CANARI PATCH: a message from a WebView that is already destroyed has no page to
                     // answer and no URL to read (calling WebView.getUrl on it logs a cr_AwContents
-                    // stack), so it is dropped, and said once per message.
+                    // stack), so it is dropped, and said once per destroyed WebView.
                     if (webView.isDestroyed) {
-                        android.util.Log.w("Ipc", "message from a destroyed WebView dropped (the activity was recreated)")
+                        webView.logDroppedOnce("Ipc message")
                         return@let
                     }
                     val url = requestUrl(sourceOrigin, isMainFrame)

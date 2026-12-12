@@ -14,7 +14,7 @@ found what it missed:
 
 - **social**: comments, likes, reactions and poll votes left on OTHER people's posts (inside the
   `posts.comments` / `reactions` / `polls` JSONB, out of reach of any column statement); form
-  submissions (`userId`, `email`, `answers`), `form_respondents`, `form_reminders`, `opening_reminders`,
+  submissions (`userId`, `answers`; `email` is unmapped and no longer written, its DROP is the 1.10.0 backlog entry), `form_respondents`, `form_reminders`, `opening_reminders`,
   `post_notifications`, the three minesweeper tables, `document_reviewer_grants`,
   `webhook_deliveries.userId`, `product_checkouts.userId` (per row, `'[deleted]:' || id`, because
   of its partial unique index), `legacy_cotisations.claimedByUserId`, and about twenty authorship
@@ -153,8 +153,8 @@ nothing. It caught two defects the unit specs could not: `association_role_histo
   re-classed `association` by social BEFORE media's part runs.
 - **Anonymised to `[deleted]`** (NULL where the column allows and the meaning survives): rows that
   also belong to other people or are accounting records - purchase
-  records, webhook deliveries, a submission (its seat and payment fields stay; `userId`, `email` and
-  `answers` go), a form's owner, a consumed partnership code (NULL would hand the code to the next
+  records, webhook deliveries, a submission (its seat and payment fields stay; `userId` and
+  `answers` go; `email` is unmapped, no longer written, its DROP is the 1.10.0 backlog entry), a form's owner, a consumed partnership code (NULL would hand the code to the next
   student, and a constant would collide on the partial unique index `(cardId, claimedByUserId)`:
   the replacement is `[deleted]:<row id>`), reports filed by or about it, and every authorship
   column (`createdBy`, `grantedBy`, `decidedBy`, `republishedBy`, ...). In core, an admin's edit of

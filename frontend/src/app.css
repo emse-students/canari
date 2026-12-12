@@ -86,6 +86,7 @@
      panel it sits on, which is lighter in dark and darker in light. */
   --color-control-fill: var(--control-fill);
   --color-cn-border: var(--cn-border);
+  --color-cn-border-field: var(--cn-border-field);
   --color-text-main: var(--text-main);
   --color-text-muted: var(--text-muted);
   --color-green-ok: var(--green-ok);
@@ -164,6 +165,107 @@
   --color-pic-glass-lit: #fff3c4;
   --color-pic-flame: #ff8a1f;
   --color-pic-flame-core: #ffe27a;
+
+  /* ============================ THE CANAQUIZ CHARACTERS ============================
+     Fixed colours of the characters drawn in Le Pic's style (`CanaCharacter.svelte`, owner, 2026-12-10):
+     the same on every theme, like the `--color-pic-*` ones above. `skin-N`, `hair-N` and `outfit-N` are the
+     catalogue's choices (their order is the stored index, never reorder); the rest colour the hats,
+     outfits and accessories. Read as `var(--color-cq-<part>)`, never as a hex.
+     docs/wiki/frontend/modules/canaquiz.md, "Characters". */
+  --color-cq-skin-0: #f1c7a1;
+  --color-cq-skin-0-shade: #e9b992;
+  --color-cq-skin-1: #e0a67a;
+  --color-cq-skin-1-shade: #d39468;
+  --color-cq-skin-2: #b97a4f;
+  --color-cq-skin-2-shade: #a86a42;
+  --color-cq-skin-3: #8a5434;
+  --color-cq-skin-3-shade: #7a4a2d;
+  --color-cq-skin-4: #ffd9c2;
+  --color-cq-skin-4-shade: #f5c8ae;
+  --color-cq-skin-5: #9ee39a;
+  --color-cq-skin-5-shade: #82cf7e;
+  --color-cq-skin-6: #9fb4ff;
+  --color-cq-skin-6-shade: #889ff2;
+  --color-cq-skin-7: #ffb347;
+  --color-cq-skin-7-shade: #f29a2e;
+  --color-cq-hair-0: #2a1d17;
+  --color-cq-hair-1: #5b3a1e;
+  --color-cq-hair-2: #e8c15a;
+  --color-cq-hair-3: #c2502a;
+  --color-cq-hair-4: #ff6fae;
+  --color-cq-hair-5: #4f7bff;
+  --color-cq-hair-6: #3fcf8e;
+  --color-cq-hair-7: #f2f2f2;
+  --color-cq-outfit-0: #ff5a5f;
+  --color-cq-outfit-1: #7b5cff;
+  --color-cq-outfit-2: #12b5a5;
+  --color-cq-outfit-3: #f6c232;
+  --color-cq-outfit-4: #ff6fae;
+  --color-cq-outfit-5: #3b82f6;
+  --color-cq-armour: #a7b0c2;
+  --color-cq-armour-dark: #5c6578;
+  --color-cq-armour-lit: #c3cad8;
+  --color-cq-armour-shade: #8d97ab;
+  --color-cq-band-brown: #3b2416;
+  --color-cq-black: #111111;
+  --color-cq-blue: #4f7bff;
+  --color-cq-blush: #f08a7e;
+  --color-cq-brass: #c9a227;
+  --color-cq-cap-band: #dfe3ea;
+  --color-cq-chef-puff-shade: #eef1f5;
+  --color-cq-chef-shade: #e6eaf0;
+  --color-cq-coat: #f7f9fc;
+  --color-cq-coat-pocket: #dfe5ee;
+  --color-cq-coat-shade: #e6ebf2;
+  --color-cq-coat-tie: #4fb3ff;
+  --color-cq-collar-skin: #ffd0b0;
+  --color-cq-cowboy: #b87333;
+  --color-cq-cowboy-brim: #a0612c;
+  --color-cq-dark-grey: #333;
+  --color-cq-dino-belly: #c8f5d8;
+  --color-cq-dino-shade: #36b87c;
+  --color-cq-glasses-iron: #3a3f4c;
+  --color-cq-gold: #f6c232;
+  --color-cq-gold-shade: #d9a520;
+  --color-cq-green: #3fcf8e;
+  --color-cq-heart-rim: #d63384;
+  --color-cq-helmet: #9aa3b5;
+  --color-cq-helmet-shade: #7f899c;
+  --color-cq-hero-blue: #2f6bff;
+  --color-cq-hero-blue-shade: #2a5ee0;
+  --color-cq-horn-shade: #dbe1e8;
+  --color-cq-ink: #0b0e18;
+  --color-cq-lit-05: rgb(255 255 255 / 0.05);
+  --color-cq-lit-12: rgb(255 255 255 / 0.12);
+  --color-cq-mouth: #b5524a;
+  --color-cq-mouth-open: #8a2f2a;
+  --color-cq-navy: #151a2b;
+  --color-cq-navy-lit: #1c2236;
+  --color-cq-orange: #ff8a5b;
+  --color-cq-paper: #f4f6f8;
+  --color-cq-party-red: #ff5a5f;
+  --color-cq-party-red-shade: #e84a4f;
+  --color-cq-pink: #ff6fae;
+  --color-cq-pupil: #1b1f2e;
+  --color-cq-raincoat: #ffd400;
+  --color-cq-raincoat-seam: #e0b300;
+  --color-cq-raincoat-shade: #f2c500;
+  --color-cq-red: #e5484d;
+  --color-cq-red-shade: #c93a3f;
+  --color-cq-shade-06: rgb(0 0 0 / 0.06);
+  --color-cq-shade-12: rgb(0 0 0 / 0.12);
+  --color-cq-stripe-blue: #2a4bd0;
+  --color-cq-stripe-white: #eef2ff;
+  --color-cq-teal: #12b5a5;
+  --color-cq-top-hat: #1b1b22;
+  --color-cq-top-hat-lit: #2a2a35;
+  --color-cq-tuxedo: #16161c;
+  --color-cq-tuxedo-shirt-shade: #e9ecf1;
+  --color-cq-violet: #7b5cff;
+  --color-cq-white: #ffffff;
+  --color-cq-wizard: #6b3fd4;
+  --color-cq-wizard-shade: #5a32b8;
+  --color-cq-yellow-soft: #ffe066;
 
   /* ================================= THE BUBBLES =================================
      The outgoing bubble is the most identity-carrying surface in a chat application, and the
@@ -278,6 +380,44 @@
 @utility squircle {
   border-radius: var(--radius-squircle);
   corner-shape: squircle;
+}
+
+/* ONE-LINE TEXT FADES, IT IS NEVER CUT WITH AN ELLIPSIS (owner, 2026-12-10). `.text-fade` keeps the
+   text on ONE line and, only when it does not fit, fades its last 2em to transparent.
+   WHY ONLY ON OVERFLOW: `overflow: hidden` makes the box a scroll container; a scroll timeline on it
+   is INACTIVE while nothing overflows, so the animation (and its mask) does not apply, and becomes
+   active the moment the content is wider than the box. No script, no measuring, no resize observer.
+   The two keyframes are identical, so the mask is the same at every scroll position.
+   Where scroll-driven animations are missing (Firefox today) the mask is always on: a short text
+   ends well before the last 2em so it is untouched, only a text ending inside them is softened.
+   RTL: the fade is on the line's end, so `:dir(rtl)` flips the gradient. */
+@keyframes text-fade-on {
+  from,
+  to {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2em), transparent);
+  }
+}
+@keyframes text-fade-on-rtl {
+  from,
+  to {
+    mask-image: linear-gradient(to left, #000 calc(100% - 2em), transparent);
+  }
+}
+@utility text-fade {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  animation: text-fade-on linear both;
+  animation-timeline: scroll(self inline);
+  &:dir(rtl) {
+    animation-name: text-fade-on-rtl;
+  }
+  @supports not (animation-timeline: scroll()) {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2em), transparent);
+    &:dir(rtl) {
+      mask-image: linear-gradient(to left, #000 calc(100% - 2em), transparent);
+    }
+  }
 }
 
 /* ==========================================================================================
@@ -419,10 +559,16 @@
    * back to when the pin is released, which the leaf channel writes on a riding piece before the root
    * itself is released (`keyboardViewport.svelte.ts`, `keyboardLeafValues`). */
   --safe-area-inset-bottom-unpinned: env(safe-area-inset-bottom, 0px);
-  /* THE TOP PEER, for the same reason: on iOS WebKit reports env() as 0 here and the native side
-   * publishes the real status-bar height (canari_ios.mm), so every top consumer reads THIS. On
-   * Android and in a browser env() answers for itself. */
+  /* THE TOP PEER AND THE TWO SIDES, for the same reason: ONE SOURCE PER PLATFORM, and this block is
+   * the only place env(safe-area-inset-*) is read. A browser keeps these defaults (env() is right
+   * there). iOS WebKit reports env() as 0, so canari_ios.mm publishes all four inline on <html>;
+   * Android's WebView reports 0 on an edge-to-edge window on older System WebView builds
+   * (measured: Chrome 124, Android 15), so MainActivity publishes the window's own system-bar and
+   * cutout insets inline (`--safe-area-inset-top/-left/-right` and `-bottom-unpinned`, in CSS px).
+   * Every consumer reads the variable, never env() (`safeAreaSingleSource.test.ts`). */
   --safe-area-inset-top: env(safe-area-inset-top, 0px);
+  --safe-area-inset-left: env(safe-area-inset-left, 0px);
+  --safe-area-inset-right: env(safe-area-inset-right, 0px);
   /* NEUTRAL, DELIBERATELY. Every surface and text colour here used to be tinted navy, and the
      decision (user, 2026-09-08, choosing "straight Messenger neutrals" over a navy-tinted middle)
      is that the chrome carries NO hue at all and the yellow carries the whole identity on its own.
@@ -504,6 +650,11 @@
      and most of them have not been re-examined yet, so an input that has no fill of its own must
      not vanish outright. Take it down as surfaces get their fills. */
   --cn-border: rgba(0, 0, 0, 0.1);
+  /* A FIELD'S OWN BOUNDARY, for the line that is the ONLY affordance of a field (the quiet mail
+     fields, `Input quiet`): WCAG 1.4.11 asks 3:1 and `--cn-border` is 1.25:1 in light, 1.31:1 in
+     dark. Measured on `--cn-surface`: light 45% black = 3.36:1. Never a card or a divider -
+     `--cn-border` stays for those. `quietContrast.test.ts` asserts the ratio from this file. */
+  --cn-border-field: rgba(0, 0, 0, 0.45);
   /* ============================== THE CONTROLS ==============================
      ONE HEIGHT FOR EVERY CONTROL IN A ROW (owner, 2026-11-07: *"les boutons ne sont pas alignes, ont
      des hauteurs differentes et des styles differents"*): a button, a select and a text field are
@@ -727,6 +878,8 @@
   --cn-surface-card: #1c1c1c;
   /* Same reasoning as the light hairline above - see there. */
   --cn-border: rgba(255, 255, 255, 0.1);
+  /* Same purpose as the light `--cn-border-field`: dark 35% white on #121212 = 3.21:1. */
+  --cn-border-field: rgba(255, 255, 255, 0.35);
   /* Same reasoning as the light pair above - see there. */
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
@@ -1030,6 +1183,14 @@ img[src^='/emoji/'] {
   animation: motionFadeIn var(--motion-base) var(--motion-ease-out);
 }
 
+/* EVERY MAIN TAB ARRIVES WITH THIS FADE (`$lib/navigation/tabFade.ts`; owner, 2026-12-10). Added to the
+   page wrapper by the layout on a tap or a link that changes tab, never on a swipe (which slides) and
+   never inside a tab. The bottom bar is outside the wrapper. Reduced motion: the global rule at the
+   end of this file. */
+.page-scroll-wrap.tab-fade-in {
+  animation: motionFadeIn var(--motion-base) var(--motion-ease-out);
+}
+
 /* One new item arriving in a list that is already on screen. */
 .motion-pop-in {
   animation: motionPopIn var(--motion-base) var(--motion-ease-out);
@@ -1249,7 +1410,7 @@ html[data-swipe-nav]::view-transition-new(root) {
    page wrapper's box runs under the `fixed` bar, so the incoming page's snapshot - which paints its
    own background - covered the bar that `root` had drawn on the first frame, until the transition
    ended and the live DOM took over. A name of its own puts the bar in a group painted after the
-   pages (paint order), where it is on top from the first frame; the old capture is hidden and the
+   pages, kept on top by a z-index (below: paint order alone put the incoming page over it); the old capture stays under it (see below) and the
    new one does not animate, so the bar is never faded, morphed or left behind. Only while a swipe
    is under way: a bar with a permanent name would become a transition group of every navigation. */
 html[data-swipe-nav] #bottom-nav {
@@ -1257,12 +1418,39 @@ html[data-swipe-nav] #bottom-nav {
 }
 
 html[data-swipe-nav]::view-transition-group(bottom-nav),
+html[data-swipe-nav]::view-transition-old(bottom-nav),
 html[data-swipe-nav]::view-transition-new(bottom-nav) {
   animation: none;
+  mix-blend-mode: normal;
 }
 
-html[data-swipe-nav]::view-transition-old(bottom-nav) {
+/* ABOVE THE PAGES BY A Z-INDEX, NOT BY PAINT ORDER (owner, 2026-12-10, Mi 9T screen recording of
+   1.10.0-alpha.3: Discussions -> Menu, the incoming page covered the bar for ~200 ms). The groups are
+   ordered by when their name was first captured: every OLD capture in paint order, then the names that
+   exist only in the new state appended after them. `swipe-nav-in` is such a name - the wrapper wears
+   `swipe-nav-out` in the old state - so its group lands after `bottom-nav` and paints over the bar,
+   whatever the DOM order. Groups are positioned, so a z-index decides it outright. */
+html[data-swipe-nav]::view-transition-group(bottom-nav) {
+  z-index: 1;
+}
+
+/* THE BAR NEVER BLINKS (owner, 2026-12-10, 1.10.0-alpha.2: the bar blinks between two pages).
+   The old capture used to be `display: none`, which is right once the new one exists and WRONG
+   before: the update callback awaits `navigation.complete` (the destination's code and data), and
+   for that whole wait the group had only the old image - hidden - so the bar vanished, then
+   reappeared when the new capture was taken. The old capture now stays painted and the new one,
+   which is opaque like the bar, simply covers it from its first frame: one bar, always on screen,
+   no fade (`animation: none`) and no cross-blend. */
+/* ...but only when the destination draws a bar to cover it: toward a full-screen place (the camera)
+   there is no new capture, and the old one would float over the pages until the transition ends.
+   `+layout.svelte` sets `data-swipe-nav-bar` from `swipeDestinationDrawsBar`. */
+html[data-swipe-nav]:not([data-swipe-nav-bar])::view-transition-old(bottom-nav) {
   display: none;
+}
+
+html[data-swipe-nav] #bottom-nav,
+html[data-swipe-nav] #bottom-nav * {
+  transition: none;
 }
 
 html[data-swipe-nav='next']::view-transition-old(swipe-nav-out) {
@@ -1428,11 +1616,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 
 .ui-textarea::placeholder {
   color: color-mix(in srgb, var(--text-muted) 50%, transparent);
-}
-
-.ui-textarea:focus {
-  border-color: var(--cn-yellow);
-  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.15);
 }
 
 .ui-textarea:disabled {
@@ -1809,11 +1992,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   font-size: var(--text-base);
   font-weight: 700;
   text-align: right;
-}
-
-.price-input:focus {
-  outline: none;
-  border-bottom-color: var(--text-main);
 }
 
 /* The corner of a cell: makes it unavailable, or brings it back. */
@@ -2201,6 +2379,12 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   backdrop-filter: var(--glass-video-blur);
 }
 
+/* ONE SIDE INSET FOR THE PHONE CONVERSATION'S TOP AND BOTTOM CHROME (owner, 2026-12-09): the glass
+   header's back and menu pieces and the composer's "+" and Send sit this far from the screen edge. */
+:root {
+  --chat-side-inset: 0.75rem;
+}
+
 /* THE CONVERSATION'S CHROME FLOATS OVER THE THREAD IN THE PHONE APPS (`ChatArea` puts
    `.chat-glass-chrome` on the panel - `usesGlassChrome`; the website keeps it in the flow), so the
    thread scrolls under the header's glass. The layer lets touches through except on its own
@@ -2303,6 +2487,18 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 .keyboard-open .mobile-nav-inset,
 .mobile-convo-open .mobile-nav-inset,
 .fullscreen-place-open .mobile-nav-inset {
+  padding-bottom: 0;
+}
+
+/* WITH THE KEYBOARD UP, A PAGE RESERVES NOTHING FOR THE TAB BAR (owner, 2026-12-09, Android, Mail
+   search: a grey band, as high as the bar plus its inset, sat between the list and the keyboard).
+   The layout unmounts the bar while the keyboard is open, yet the wrapper kept
+   `pb-(--bottom-nav-reserve)`, space for a bar that is gone, on every tab page. The wrapper's own
+   `bottom` already ends it where the keyboard begins (rule "A PAGE ENDS ABOVE THE KEYBOARD" below,
+   for every page but the chat shell, /search included), so its padding is 0 here and nothing inside
+   adds the inset a second time: that would leave a keyboard-high dead band. Pinned by
+   `styles/keyboardBottomInset.test.ts`, which computes the effective bottom per case. */
+.keyboard-open .page-scroll-wrap {
   padding-bottom: 0;
 }
 
@@ -2420,14 +2616,27 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   );
 }
 
+/* /mail hides the phone header and paints the cn-surface itself, so on the phone the strip takes
+   that surface instead of staying the page ground (two-tone strip, #4609 review). `MailScreen`
+   sets `data-mail-phone` while it is mounted below the wide breakpoint. */
+:root[data-mail-phone]:not([data-banner-up]) .app-shell {
+  background: linear-gradient(
+    to bottom,
+    var(--cn-surface) var(--safe-area-inset-top, 0px),
+    transparent var(--safe-area-inset-top, 0px)
+  );
+}
+
 @media (width >= 48rem) {
   .mobile-nav-inset {
     padding-bottom: 0;
   }
 }
 
+/* The same reason for the scroll margin: with the keyboard up the bar is unmounted and the wrapper
+   ends at the keyboard, so nothing overlays the bottom edge that a focused field must clear. */
 html.keyboard-open .page-scroll-wrap {
-  scroll-padding-bottom: var(--bottom-nav-reserve);
+  scroll-padding-bottom: 0;
 }
 
 /* A PAGE ENDS ABOVE THE KEYBOARD (keyboard ride, 2026-11-14). In the Android app the keyboard
@@ -2471,8 +2680,8 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   left: 0;
   height: var(--app-viewport-height, 100dvh);
   padding-top: max(1rem, var(--safe-area-inset-top, 0px));
-  padding-right: max(1rem, env(safe-area-inset-right, 0px));
-  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, var(--safe-area-inset-right, 0px));
+  padding-left: max(1rem, var(--safe-area-inset-left, 0px));
   /* The backdrop keeps the whole window; its content keeps clear of what the keyboard covers of it
      (the Android app, where `--app-viewport-height` stays the full height). */
   padding-bottom: calc(
@@ -3460,18 +3669,32 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 
   /* The dividing borders BECOME the gutters. A gap and a line do the same job, and the reference
      uses the gap - which is also why the panels can be opaque with no outline at all. */
+  :root {
+    /* The gutter between two cards is two halves, one owned by each card. */
+    --panel-gutter: 0.75rem;
+    --panel-gutter-half: calc(var(--panel-gutter) / 2);
+  }
+
   .sidebar-panel {
-    height: calc(100% - 1.5rem);
-    margin: 0.75rem 0.375rem 0.75rem 0;
+    height: calc(100% - 2 * var(--panel-gutter));
+    margin: var(--panel-gutter) var(--panel-gutter-half) var(--panel-gutter) 0;
     border: none;
     border-radius: 0.75rem;
     overflow: hidden;
   }
 
+  /* WHY MAIL'S FOLDER AND LIST CARDS WERE HALF A GUTTER APART (owner, 2026-12-09): a `.sidebar-panel`
+     owns only the half toward the thread card that follows it (the rail's offset gives the other
+     side). Two of them in a row therefore met with one half. The second one takes the missing half
+     from the same token, so every pair is `--panel-gutter` apart. `mailPanelGutters.test.ts`. */
+  .sidebar-panel + .sidebar-panel {
+    margin-left: var(--panel-gutter-half);
+  }
+
   /* The third card. It carries `bg-transparent` in its own class list so that the thread can show
      the app background through it; the fill has to come from here, after that utility. */
   .chat-thread-panel {
-    margin: 0.75rem 0.75rem 0.75rem 0.375rem;
+    margin: var(--panel-gutter) var(--panel-gutter) var(--panel-gutter) var(--panel-gutter-half);
     border-radius: 0.75rem;
     /* `clip`, NOT `hidden`: hidden is still a scroll container, so a programmatic scroll of any
        descendant (scrollIntoView, focus) can move it and strand the header above the pane. Clip
@@ -3721,6 +3944,14 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   }
 
   /* The icon-only form: a square the height of the row, no side padding. */
+  /* The quiet form (`Input quiet`): a line in a hairline-separated form, no edge, no corner, no side
+     padding; the row height stays so the touch target does. */
+  .ui-control--quiet {
+    border-width: 0;
+    border-radius: 0;
+    padding-inline: 0;
+  }
+
   .ui-control--icon {
     width: var(--control-height);
     padding-inline: 0;
@@ -3729,4 +3960,23 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   .ui-control--icon.ui-control--compact {
     width: var(--control-height-compact);
   }
+}
+
+/* No focus outline on a text-entry field (owner, 2026-12-09): the caret is the signal. Buttons, links
+   and toggles keep their `focus-visible` rings. A readonly input has no caret, so it keeps the browser's own ring. */
+textarea:focus,
+input:not(
+    [readonly],
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='color'],
+    [type='file'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='image']
+  ):focus {
+  /* Transparent, not none: forced-colors mode still paints it, so keyboard focus stays visible there. */
+  outline: 2px solid transparent;
 }

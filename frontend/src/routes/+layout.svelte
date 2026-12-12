@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { internalPath } from '$lib/utils/internalPath';
+  import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
   import { forgetAvatarOutage } from '$lib/utils/userAvatarCache';
   import { resolve } from '$app/paths';
   import '../app.css';
@@ -15,6 +15,7 @@
   import { cancelRestore } from '$lib/navigation/scrollMemory';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
   import { onMount, tick, untrack } from 'svelte';
+  import { enforceMediaCacheCap } from '$lib/utils/mediaCacheLedger';
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
@@ -24,7 +25,9 @@
   import MobileHeader from '$lib/components/navigation/MobileHeader.svelte';
   import AppSidebar from '$lib/components/navigation/AppSidebar.svelte';
   import BottomNav from '$lib/components/navigation/BottomNav.svelte';
-  import { isFullScreenPlace } from '$lib/navigation/places';
+  import { mailTabVisible } from '$lib/mail/mailClient.svelte';
+  import { isFullScreenPlace, resolveActivePlaceId } from '$lib/navigation/places';
+  import { watchPlaceSeen } from '$lib/navigation/placeBadge.svelte';
   import NativeTabBar, { nativeTabBar } from '$lib/components/navigation/NativeTabBar.svelte';
   import { screenCover } from '$lib/actions/coversScreen.svelte';
   import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
@@ -100,6 +103,7 @@
     shouldIgnoreSwipeTarget,
     swipeDragResistancePx,
     transformTranslateXPx,
+    swipeDestinationDrawsBar,
     swipeNavSlideOriginPx,
     swipeNavTargetHref,
     swipeNavTransitionMs,
@@ -128,10 +132,13 @@
   import { m } from '$lib/paraglide/messages';
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
   import { Log } from '$lib/utils/Log';
+  import { TAB_FADE_CLASS, shouldFadeTabEntry } from '$lib/navigation/tabFade';
 
   let { children } = $props();
 
   const pathname = $derived(page.url.pathname);
+  // The tabs' "seen" baselines follow the place on screen (yellow dot, owner 2026-12-08).
+  watchPlaceSeen(() => resolveActivePlaceId(pathname));
   /** Read once: the platform does not change under a running app. */
   const isIosApp = isIosTauriRuntime();
   // No app chrome on a page a visitor without an account reads: login, the legal pages, and a
@@ -258,6 +265,9 @@
     // And the camera's volume-key and sensor flag a camera of the previous page may have left armed.
     initCameraHardware();
     themeStore.init();
+    // A device already over the media cache's cap comes under it now, not at its next download (the
+    // cache is device-wide, so no account is needed). Never throws; says one line only if it evicts.
+    void enforceMediaCacheCap();
     startTabIndicator();
     publishTextZoom();
     const disposeDynamicType = followIosDynamicType(isIosApp);
@@ -366,7 +376,7 @@
     if (inAppBrowser || dndAskDone || !isAndroidTauriRuntime() || !globalSession.isLoggedIn) return;
     dndAskDone = true;
     askCallChannelDndIfOwed(window, (message, action, onClose) =>
-      showToast(message, 'warning', DND_REGRANT_TOAST_MS, action, onClose)
+      showToast(message, 'error', { durationMs: DND_REGRANT_TOAST_MS, action, onDismiss: onClose })
     );
   });
 
@@ -491,7 +501,9 @@
    * `$state`: nothing renders from it, it is read once by the hook it was written for and cleared
    * there, and a reactive read would tie the hook to a render it does not run inside.
    */
-  let swipeNavSlide: { direction: SwipeNavDirection } | null = null;
+  /** Set by `onNavigate`: the navigation now settling is a swipe, which slides instead of fading. */
+  let navWasSwipe = false;
+  let swipeNavSlide: { direction: SwipeNavDirection; href: string } | null = null;
 
   /**
    * The neighbour asked for as soon as the gesture locks horizontal, so the page has its data by
@@ -512,8 +524,17 @@
     });
   });
 
+  /**
+   * The bar's gates, read the way `BottomNav` and `NativeTabBar` read them, so the swipe walks the
+   * places the bar draws (Mail included while its gate is open) and re-orders with it.
+   */
+  // Only the bars call `watchMailTab()`; the layout merely READS the gate. Harmless: the swipe is
+  // armed on a tab route, where a bar is mounted and already watching, and until the gate has been
+  // read it is shut, which is exactly what the bar draws too.
+  const swipeGates = $derived({ mail: mailTabVisible() });
+
   /** Whether this screen can swipe at all - `isSwipeNavArmed` owns the reasoning. */
-  const swipeNavArmed = $derived(isSwipeNavArmed(pathname, swipeNavViewport));
+  const swipeNavArmed = $derived(isSwipeNavArmed(pathname, swipeNavViewport, swipeGates));
 
   // A TAB'S LEFT EDGE IS THE SECTION SWIPE'S, NOT ANDROID'S BACK (Mi 9T, 2026-10-21: a swipe
   // started in the left 30 CSS px was taken as Back, 8 of 8 on the feed; owner 2026-10-24: on every
@@ -527,7 +548,8 @@
       swipeNavArmed,
       isKeyboardOpen,
       screenCover.covered,
-      isMobileConvoOpen
+      isMobileConvoOpen,
+      swipeGates
     )
   );
   $effect(() => {
@@ -543,7 +565,7 @@
   $effect(() => {
     if (inAppBrowser || !swipeNavArmed) return;
     for (const direction of ['next', 'prev'] as const) {
-      const href = swipeNavTargetHref(pathname, direction);
+      const href = swipeNavTargetHref(pathname, direction, swipeGates);
       if (href) {
         // ONCE PER DOCUMENT (`routeCodePreload.ts`): this effect re-runs on every arrival, and a
         // second preload of a route already loaded re-resolved its whole dependency list for nothing.
@@ -559,6 +581,7 @@
       pathname,
       mobileConvoOpen: isMobileConvoOpen,
       keyboardOpen: isKeyboardOpen,
+      gates: swipeGates,
     };
   }
 
@@ -644,8 +667,8 @@
       }
       return;
     }
-    const canNext = swipeNavTargetHref(pathname, 'next') !== null;
-    const canPrev = swipeNavTargetHref(pathname, 'prev') !== null;
+    const canNext = swipeNavTargetHref(pathname, 'next', swipeGates) !== null;
+    const canPrev = swipeNavTargetHref(pathname, 'prev', swipeGates) !== null;
     const offset = swipeDragResistancePx(updated.dragPx, null, canNext, canPrev);
     pageScrollWrap.classList.add('swipe-nav-dragging');
     pageScrollWrap.style.transform = `translate3d(${offset}px, 0, 0)`;
@@ -654,7 +677,11 @@
     // a cold `goto`, and the only way to hide that wait was to spend it animating the OLD page off
     // screen first - which is why the two pages were never on screen together. The direction can
     // still flip under the finger, so the preload follows the current sign rather than the release.
-    const previewHref = swipeNavTargetHref(pathname, updated.dragPx < 0 ? 'next' : 'prev');
+    const previewHref = swipeNavTargetHref(
+      pathname,
+      updated.dragPx < 0 ? 'next' : 'prev',
+      swipeGates
+    );
     if (previewHref && previewHref !== swipeNavPreloadedHref) {
       swipeNavPreloadedHref = previewHref;
       void preloadData(previewHref).catch((err) =>
@@ -687,7 +714,7 @@
    * preloaded - `onNavigate` reads how far the page has got when it takes over.
    */
   function commitSwipeNav(direction: SwipeNavDirection) {
-    const href = swipeNavTargetHref(pathname, direction);
+    const href = swipeNavTargetHref(pathname, direction, swipeGates);
     if (!href || !pageScrollWrap) {
       snapSwipeBack();
       return;
@@ -701,7 +728,7 @@
     const width = window.innerWidth;
     pageScrollWrap.style.transition = `transform ${swipeNavTransitionMs}ms ease-out`;
     pageScrollWrap.style.transform = `translate3d(${direction === 'next' ? -width : width}px, 0, 0)`;
-    swipeNavSlide = { direction };
+    swipeNavSlide = { direction, href };
     void goto(resolve(internalPath(href))).catch((err) => {
       console.error('[SwipeNav] navigation failed:', href, err);
       swipeNavSlide = null;
@@ -733,6 +760,7 @@
     if (navigation.shallow && navigation.type === 'goto') return;
     const slide = swipeNavSlide;
     swipeNavSlide = null;
+    navWasSwipe = slide !== null;
     // The new page opens at its top BEFORE it mounts, so a scroll the page does itself on mount wins
     // by construction. In a swipe the view transition has captured the old page before its update
     // callback below runs, so the old snapshot never shows the jump.
@@ -761,6 +789,8 @@
     const root = document.documentElement;
     root.style.setProperty('--swipe-nav-from', `${swipeNavSlideOriginPx(travelled)}px`);
     root.dataset.swipeNav = slide.direction;
+    // The bar's old capture stays painted only if the destination draws a bar to cover it (app.css).
+    if (swipeDestinationDrawsBar(slide.href)) root.dataset.swipeNavBar = '';
     wrap.classList.add('swipe-nav-capture-out');
 
     return new Promise<void>((resolve) => {
@@ -779,6 +809,7 @@
         .finally(() => {
           root.style.removeProperty('--swipe-nav-from');
           delete root.dataset.swipeNav;
+          delete root.dataset.swipeNavBar;
           wrap.classList.remove('swipe-nav-capture-out', 'swipe-nav-capture-in');
         });
     });
@@ -832,6 +863,24 @@
    * `swipeEnterClass` was written - which `onNavigate` does BEFORE the route changes, so the class
    * landed on the page being left and had to be re-added when the path caught up.
    */
+  /** The one tab fade (`tabFade.ts`): restarted on every arrival at another tab. */
+  function playTabFade(nav: { from: { url: URL } | null; to: { url: URL } | null }) {
+    const wrap = pageScrollWrap;
+    if (!wrap) return;
+    wrap.classList.remove(TAB_FADE_CLASS);
+    const swiped = navWasSwipe;
+    navWasSwipe = false;
+    const play = shouldFadeTabEntry({
+      fromPath: nav.from ? appPathFromPathname(nav.from.url.pathname) : null,
+      toPath: nav.to ? appPathFromPathname(nav.to.url.pathname) : '',
+      swiped,
+    });
+    Log.d('TabFade', 'arrival', { play, swiped });
+    if (!play) return;
+    void wrap.offsetWidth; // restart the animation when the class is re-added
+    wrap.classList.add(TAB_FADE_CLASS);
+  }
+
   afterNavigate((nav) => {
     const { shallow, type } = nav;
     // The route has settled: its bottom surface is the one drawn now (`nativeGround.ts`).
@@ -842,6 +891,7 @@
     // ignores a shallow navigation of any type itself.
     onArrivedAtEntry(nav, pageScrollWrap);
     if (shallow && type === 'goto') return;
+    playTabFade(nav);
     if (!swipeEnterClass || !pageScrollWrap) return;
     const cls = swipeEnterClass;
     const wrap = pageScrollWrap;
@@ -900,7 +950,7 @@
        unconditionally and non-passively, which is what cost every scroll in the app its compositor. -->
   <div
     bind:this={appShell}
-    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-(--safe-area-inset-right) pl-(--safe-area-inset-left)"
   >
     <!-- ONE COLUMN FOR THE WINDOW-SCALE BANNERS. Both of these used to place themselves - `fixed top-0`
          at 120 and `fixed top-safe-area` at 50 - so when both were up the maintenance notice simply

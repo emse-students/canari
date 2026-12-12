@@ -44,6 +44,7 @@ import {
   recordControlRefusal,
   setControlRetryExecutor,
 } from '$lib/utils/chat/controlRefusals.svelte';
+import { deleteStackMembers } from '$lib/utils/chat/mediaBatchGrouping';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { ChatMessage, Conversation } from '$lib/types';
 
@@ -155,6 +156,43 @@ describe('a refused delete', () => {
     // The queue took it: the refusal is gone BEFORE the follow-up, so a second tap does nothing.
     expect(await retryControlRefusal(key)).toBe(false);
     expect(outboxMock.enqueueOutboxMessage).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('a stack delete where one member is refused by the queue', () => {
+  it('tombstones the members the queue took, keeps the refused one with its own notice', async () => {
+    const { useMessaging } = await import('./useMessaging.svelte');
+    const messaging = useMessaging();
+    const { ctx, conversations } = ctxFor();
+    const convo = conversations.get('alice')!;
+    const own = (id: string) =>
+      ({ id, senderId: 'me', content: id, timestamp: new Date() }) as ChatMessage;
+    convo.messages = [own('m1'), own('m2'), own('m3')];
+    wire(messaging, ctx);
+    // The queue takes the first delete, refuses the second, takes the third.
+    outboxMock.enqueueOutboxMessage
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new OutboxEnqueueError('no storage'))
+      .mockResolvedValueOnce(undefined);
+    const stack = {
+      leadId: 'm1',
+      members: convo.messages.map((message) => ({ message, media: {} })),
+    } as never;
+
+    const tried = await deleteStackMembers(stack, (id) => messaging.handleDeleteMessage(id, ctx));
+
+    // Nothing threw: a refusal is a notice, not an exception, so every member was tried.
+    expect(tried).toEqual(['m1', 'm2', 'm3']);
+    const after = conversations.get('alice')!.messages;
+    expect(after.map((m) => !!m.isDeleted)).toEqual([true, false, true]);
+    // ONE notice, on the refused member only, and its Retry still deletes it.
+    expect(controlRefusalsFor('m1')).toEqual([]);
+    expect(controlRefusalsFor('m3')).toEqual([]);
+    const refused = controlRefusalsFor('m2');
+    expect(refused.map((r) => r.act.kind)).toEqual(['delete']);
+    expect(await retryControlRefusal(refused[0].key)).toBe(true);
+    expect(conversations.get('alice')!.messages[1].isDeleted).toBe(true);
+    expect(controlRefusalsFor('m2')).toEqual([]);
   });
 });
 

@@ -33,15 +33,8 @@
   import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
   import { Log } from '$lib/utils/Log';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
-  import RefundDialog from './RefundDialog.svelte';
-  import RefundCheckDialog from './RefundCheckDialog.svelte';
-  import {
-    lateAnswerNotice,
-    notRefundableHint,
-    refundStateLabel,
-    refundAwaitingManager,
-    statementCsv,
-  } from '$lib/associations/refundWording';
+  import PurchaseRefundCell from './PurchaseRefundCell.svelte';
+  import { statementCsv } from '$lib/associations/refundWording';
 
   interface Props {
     asso: Association;
@@ -110,19 +103,8 @@
   let refundView = $state<{ standings: RefundStanding[]; refunds: AssociationRefund[] } | null>(
     null
   );
-  /** The payment the refund dialog is open on, and the unconfirmed refund the check is open on. */
-  let refundTarget = $state<AssociationPurchase | null>(null);
-  let checkTarget = $state<{
-    refund: AssociationRefund;
-    buyer: string;
-    action: 'check' | 'record';
-  } | null>(null);
   let statementBusy = $state(false);
   let statementError = $state('');
-  const standingsById = $derived(
-    new Map((refundView?.standings ?? []).map((s) => [s.purchaseRecordId, s]))
-  );
-
   /** Reads every payment's refund standing; a 403 hides the refund controls, never the list. */
   async function loadRefunds() {
     try {
@@ -528,49 +510,14 @@
               <td class="px-4 py-3 text-right font-semibold tabular-nums">
                 {amountLabel(purchase)}
                 {#if refundView}
-                  {@const standing = standingsById.get(purchase.id)}
-                  {@const stateLabel = refundStateLabel(standing)}
-                  {@const waiting = refundAwaitingManager(standing, refundView.refunds)}
-                  {@const hint = notRefundableHint(standing)}
-                  {@const late = lateAnswerNotice(purchase.id, refundView.refunds)}
-                  {#if stateLabel}
-                    <span
-                      class="text-text-muted mt-1 block text-xs font-semibold"
-                      data-testid="refund-state">{stateLabel}</span
-                    >
-                  {/if}
-                  {#if late}
-                    <span
-                      class="text-red-err mt-1 block text-xs font-semibold"
-                      data-testid="refund-late">{late}</span
-                    >
-                  {/if}
-                  {#if waiting}
-                    <button
-                      type="button"
-                      onclick={() =>
-                        (checkTarget = { ...waiting, buyer: purchaseBuyerName(purchase) })}
-                      data-testid="refund-{waiting.action}-open"
-                      class="border-cn-border text-text-main hover:bg-cn-bg mt-1 rounded-full border px-2 py-0.5 text-xs font-semibold"
-                    >
-                      {waiting.action === 'record'
-                        ? m.asso_refund_record_button()
-                        : m.asso_refund_check_button()}
-                    </button>
-                  {:else if standing?.openRefund}
-                    <!-- A refund in progress: its result is coming, nothing to do and no new refund. -->
-                  {:else if standing?.refundable && standing.refundedCents < standing.paidCents}
-                    <button
-                      type="button"
-                      onclick={() => (refundTarget = purchase)}
-                      data-testid="refund-open"
-                      class="border-cn-border text-text-main hover:bg-cn-bg mt-1 rounded-full border px-2 py-0.5 text-xs font-semibold"
-                    >
-                      {m.asso_refund_button()}
-                    </button>
-                  {:else if hint}
-                    <span class="text-text-muted mt-1 block text-xs font-normal">{hint}</span>
-                  {/if}
+                  <PurchaseRefundCell
+                    associationId={asso.id}
+                    {purchase}
+                    {refundView}
+                    buyer={purchaseBuyerName(purchase)}
+                    item={purchaseItemLabel(purchase, productsById)}
+                    onSettled={reloadAfterRefund}
+                  />
                 {/if}
               </td>
             </tr>
@@ -595,30 +542,3 @@
     {/if}
   {/if}
 </div>
-
-{#if refundTarget}
-  {@const target = refundTarget}
-  {@const standing = standingsById.get(target.id)}
-  {#if standing}
-    <RefundDialog
-      associationId={asso.id}
-      purchase={target}
-      {standing}
-      buyer={purchaseBuyerName(target)}
-      item={purchaseItemLabel(target, productsById)}
-      onClose={() => (refundTarget = null)}
-      onSettled={reloadAfterRefund}
-    />
-  {/if}
-{/if}
-
-{#if checkTarget}
-  <RefundCheckDialog
-    associationId={asso.id}
-    refund={checkTarget.refund}
-    buyer={checkTarget.buyer}
-    action={checkTarget.action}
-    onClose={() => (checkTarget = null)}
-    onSettled={reloadAfterRefund}
-  />
-{/if}

@@ -24,10 +24,10 @@ afterEach(() => {
 
 const body = createRawSnippet(() => ({ render: () => '<div><button>Go</button></div>' }));
 
-async function open(phoneFullScreen: boolean, onClose = vi.fn()) {
+async function open(phoneFullScreen: boolean, onClose = vi.fn(), flushSheet = true) {
   const app = mount(ModalOverlay, {
     target: document.body,
-    props: { open: true, label: 'T', onClose, phoneFullScreen, children: body },
+    props: { open: true, label: 'T', onClose, phoneFullScreen, flushSheet, children: body },
   });
   flushSync();
   await tick();
@@ -42,12 +42,29 @@ function phoneClasses(el: HTMLElement): string[] {
 }
 
 describe('ModalOverlay phoneFullScreen', () => {
-  it('the default is a bottom sheet with a margin and a tint on a phone', async () => {
+  it('the default is a bottom sheet flush with the screen edge, the inset as inner padding', async () => {
     const { app, plate, panel } = await open(false);
-    expect(phoneClasses(plate)).toEqual(
-      expect.arrayContaining(['items-end', 'p-4', 'bg-black/40'])
+    expect(phoneClasses(plate)).toEqual(expect.arrayContaining(['items-end', 'bg-black/40']));
+    // No margin on a phone: the plate pads only the keyboard, the sheet sits at bottom 0.
+    expect(phoneClasses(plate).some((c) => /^p[xyt]?-/.test(c))).toBe(false);
+    expect(phoneClasses(plate)).toContain('pb-[var(--keyboard-occlusion-bottom,0px)]');
+    // The inset is INSIDE the sheet, with square bottom corners; centred dialogs keep their margin.
+    expect([...panel.classList]).toEqual(
+      expect.arrayContaining([
+        'max-sm:rounded-b-none',
+        'max-sm:w-full',
+        'max-sm:pb-[max(1rem,var(--safe-area-inset-bottom,0px))]',
+      ])
     );
+    expect([...plate.classList]).toEqual(expect.arrayContaining(['sm:items-center', 'sm:p-4']));
     expect(phoneClasses(panel).some((c) => c.startsWith('pt-'))).toBe(false);
+    unmount(app);
+  });
+
+  it('flushSheet={false} keeps the margined, rounded panel (compact menus, the boot gate)', async () => {
+    const { app, plate, panel } = await open(false, vi.fn(), false);
+    expect(phoneClasses(plate)).toContain('p-4');
+    expect([...panel.classList].some((c) => c.startsWith('max-sm:'))).toBe(false);
     unmount(app);
   });
 

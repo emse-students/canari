@@ -2,7 +2,7 @@
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { mobileNavPlaces, resolveActivePlaceId } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
-  import { placeBadge } from '$lib/navigation/placeBadge.svelte';
+  import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
   import { m } from '$lib/paraglide/messages';
   import { page } from '$app/state';
   import { preloadRouteOnView } from '$lib/actions/preloadRouteOnView';
@@ -55,6 +55,10 @@
   and pan and drops only the double tap; with it the click followed `touchend` by 27 ms (2026-10-15,
   community-open-budget).
 -->
+<!-- THE PILL FADES ITS COLOUR WITH ITS BACKGROUND (2026-12-09, a swipe between pages made the bar blink): the
+     background took 300 ms to follow the active place while the glyph's colour flipped at once, so for a few frames the
+     new tab drew an ink glyph on a still-bare bar (it vanished) and the old one a pale glyph on a still-yellow pill.
+     Both now run the same 200 ms, so the glyph is never the colour of what is behind it. -->
 <!-- THE ACTIVE PLACE IS AN INK GLYPH ON A YELLOW PILL (owner, 2026-11-09, option B): the accent
      alone is 1.66:1 on the bar and as a glyph only 3.37:1, so the cue is the pill AND the ink glyph
      (10.35:1 on it). The hit area stays the whole 44px+ column; the pill is only paint. -->
@@ -80,22 +84,20 @@
       >
         <span
           data-active-pill={isActive ? '' : undefined}
-          class="relative inline-flex h-8 w-14 items-center justify-center rounded-full motion-safe:transition-[transform,background-color] motion-safe:duration-300 {isActive
+          class="relative inline-flex h-8 w-14 items-center justify-center rounded-full motion-safe:transition-[transform,background-color,color] motion-safe:duration-200 {isActive
             ? 'bg-accent text-on-accent'
             : 'group-hover:scale-110'}"
         >
           <PlaceIcon size={24} strokeWidth={isActive ? 2.5 : 2} />
 
-          {#if badge > 0}
+          {#if badge.kind !== 'none'}
             <span
-              class="absolute -bottom-2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-red-500"
-              aria-label={place.id === 'dashboard'
-                ? m.admin_hub_pending_count({ count: badge })
-                : place.id === 'notifications'
-                  ? m.dashboard_unread_notifications_label({ count: badge })
-                  : place.id === 'mail'
-                    ? m.mail_unread_count_label({ count: badge })
-                    : m.chat_unread_messages_label({ count: badge })}
+              class="absolute -bottom-2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full {badge.kind ===
+              'seen'
+                ? 'bg-accent'
+                : 'bg-red-500'}"
+              data-badge-kind={badge.kind}
+              aria-label={placeBadgeLabel(place.id, badge)}
             ></span>
           {/if}
         </span>

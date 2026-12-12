@@ -36,6 +36,38 @@ const JOURNAL = [
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+/**
+ * The server, as far as this page sees it: the list is searched and filtered THERE (query string),
+ * the summary and the journal names have their own endpoints. A `handler` answers first, for the
+ * journal and failure cases of a test.
+ */
+function server(handler?: (url: string, init?: { method?: string }) => Response | undefined) {
+  return async (url: string, init?: { method?: string; body?: string }) => {
+    const custom = handler?.(url, init);
+    if (custom) return custom;
+    if (init?.method === 'PATCH') return json({ ok: true });
+    if (url.includes('/admin/people-summary')) return json({ total: USERS.length, admins: 2 });
+    if (url.includes('/admin/people/names')) {
+      const ids: string[] = JSON.parse(init!.body!).ids;
+      return json(USERS.filter((u) => ids.includes(u.id)));
+    }
+    if (url.includes('/admin/people?')) {
+      const q = new URL(url).searchParams;
+      const term = (q.get('q') ?? '').toLowerCase();
+      const rows = USERS.filter(
+        (u) =>
+          (q.get('admins') !== 'true' || u.admin) &&
+          (!term || u.displayName.toLowerCase().includes(term))
+      );
+      return json({ rows, next: null });
+    }
+    if (url.includes('/admin/flag-journal')) return json({ rows: JOURNAL, next: null });
+    return json({});
+  };
+}
+
+const listCalls = () => api.apiFetch.mock.calls.filter(([url]) => url.includes('/admin/people?'));
+
 const patches = () => api.apiFetch.mock.calls.filter(([, init]) => init?.method === 'PATCH');
 
 const mounted: (() => void)[] = [];
@@ -57,12 +89,7 @@ const switchOf = (row: HTMLElement) =>
   row.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
 
 beforeEach(() => {
-  api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
-    if (init?.method === 'PATCH') return json({ ok: true });
-    if (url.endsWith('/admin/list')) return json(USERS);
-    if (url.includes('/admin/flag-journal')) return json({ rows: JOURNAL, next: null });
-    return json({});
-  });
+  api.apiFetch.mockImplementation(server());
 });
 
 afterEach(() => {
@@ -128,11 +155,9 @@ describe('/admin/people flag change', () => {
 
   it('a failed write puts the switch back and says so', async () => {
     confirm.showConfirm.mockResolvedValue(true);
-    api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
-      if (init?.method === 'PATCH') return json({}, 500);
-      if (url.endsWith('/admin/list')) return json(USERS);
-      return json({ rows: JOURNAL, next: null });
-    });
+    api.apiFetch.mockImplementation(
+      server((_url, init) => (init?.method === 'PATCH' ? json({}, 500) : undefined))
+    );
     const target = await render();
     const ana = switchOf(rowOf(target, 'Ana Dupont'));
 
@@ -154,7 +179,7 @@ describe('/admin/people flag change', () => {
     expect(patches()).toHaveLength(0);
   });
 
-  it('"administrators only" hides the others, and the journal names who did what to whom', async () => {
+  it('"administrators only" asks the SERVER for them, and the journal names who did what to whom', async () => {
     const target = await render();
     expect(target.querySelectorAll('[data-testid="admin-user-row"]')).toHaveLength(3);
 
@@ -166,6 +191,7 @@ describe('/admin/people flag change', () => {
       expect(target.querySelectorAll('[data-testid="admin-user-row"]')).toHaveLength(2)
     );
     expect(target.textContent).not.toContain('Ana Dupont');
+    expect(listCalls().at(-1)![0]).toContain('admins=true');
 
     expect(target.querySelector('[data-testid="admin-flag-journal"]')!.textContent).toContain(
       m.admin_users_journal_granted({ actor: 'Moi Admin', target: 'Bob Martin' })
@@ -173,22 +199,24 @@ describe('/admin/people flag change', () => {
   });
 
   it('names an erased or unlisted actor and target, never a bare id', async () => {
-    api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
-      if (init?.method === 'PATCH') return json({ ok: true });
-      if (url.endsWith('/admin/list')) return json(USERS);
-      return json({
-        rows: [
-          {
-            id: 'j2',
-            actorId: '[deleted]',
-            targetId: 'ghost-uuid-1234',
-            action: 'removed',
-            at: '2026-12-02T10:00:00Z',
-          },
-        ],
-        next: null,
-      });
-    });
+    api.apiFetch.mockImplementation(
+      server((url) =>
+        url.includes('/admin/flag-journal')
+          ? json({
+              rows: [
+                {
+                  id: 'j2',
+                  actorId: '[deleted]',
+                  targetId: 'ghost-uuid-1234',
+                  action: 'removed',
+                  at: '2026-12-02T10:00:00Z',
+                },
+              ],
+              next: null,
+            })
+          : undefined
+      )
+    );
     const target = await render();
     const text = target.querySelector('[data-testid="admin-flag-journal"]')!.textContent!;
     expect(text).toContain(
@@ -209,12 +237,14 @@ describe('/admin/people flag change', () => {
       action: 'granted',
       at: '2026-11-01T10:00:00Z',
     };
-    api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
-      if (init?.method === 'PATCH') return json({ ok: true });
-      if (url.endsWith('/admin/list')) return json(USERS);
-      if (url.includes('cursor=CUR1')) return json({ rows: [older], next: null });
-      return json({ rows: JOURNAL, next: 'CUR1' });
-    });
+    api.apiFetch.mockImplementation(
+      server((url) => {
+        if (!url.includes('/admin/flag-journal')) return undefined;
+        return url.includes('cursor=CUR1')
+          ? json({ rows: [older], next: null })
+          : json({ rows: JOURNAL, next: 'CUR1' });
+      })
+    );
     const target = await render();
     const journal = () => target.querySelector('[data-testid="admin-flag-journal"]')!;
     expect(journal().querySelectorAll('li')).toHaveLength(1);
@@ -239,5 +269,53 @@ describe('/admin/people flag change', () => {
     const target = await render();
     const link = rowOf(target, 'Ana Dupont').querySelector('a')!;
     expect(link.getAttribute('href')).toContain('/admin/people/u-ana');
+  });
+
+  it('the search is sent on submit, never per keystroke, and the server narrows the list', async () => {
+    const target = await render();
+    const input = target.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const before = listCalls().length;
+
+    input.value = 'bob';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(listCalls()).toHaveLength(before);
+
+    target.querySelector<HTMLFormElement>('form[role="search"]')!.requestSubmit();
+    await vi.waitFor(() => expect(listCalls()).toHaveLength(before + 1));
+    expect(listCalls().at(-1)![0]).toContain('q=bob');
+    await vi.waitFor(() =>
+      expect(target.querySelectorAll('[data-testid="admin-user-row"]')).toHaveLength(1)
+    );
+  });
+
+  it('"show more" follows the people cursor and appends, and the counts come from the summary', async () => {
+    api.apiFetch.mockImplementation(
+      server((url) => {
+        if (!url.includes('/admin/people?')) return undefined;
+        return url.includes('cursor=P1')
+          ? json({ rows: [USERS[2]], next: null })
+          : json({ rows: USERS.slice(0, 2), next: 'P1' });
+      })
+    );
+    const target = await render();
+    expect(target.querySelectorAll('[data-testid="admin-user-row"]')).toHaveLength(2);
+    await vi.waitFor(() =>
+      expect(target.querySelector('[data-testid="admin-people-summary"]')!.textContent).toContain(
+        m.admin_people_summary({ total: 3, admins: 2 })
+      )
+    );
+
+    [...target.querySelectorAll('button')]
+      .find((b) => b.textContent!.includes(m.admin_people_load_more()))!
+      .click();
+    await vi.waitFor(() =>
+      expect(target.querySelectorAll('[data-testid="admin-user-row"]')).toHaveLength(3)
+    );
+    expect(
+      [...target.querySelectorAll('button')].some((b) =>
+        b.textContent!.includes(m.admin_people_load_more())
+      )
+    ).toBe(false);
   });
 });

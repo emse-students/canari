@@ -563,12 +563,18 @@ describe("a salon's own level gates the notification this client raises", () => 
     expect(warn.mock.calls.some((c) => String(c[0]).includes('raised as "all"'))).toBe(false);
   });
 
-  it('raises as all when the level cannot be read, and reads again on the next frame', async () => {
+  it('raises as all when the level cannot be read, and reads again once the counts answered', async () => {
     api.fetchChannelNotificationLevel.mockRejectedValue(new Error('boom'));
     const { ctx, sendSystemNotification } = makeContext('channel_abc');
     await useMessaging().addMessageToChat(PEER, 'hello', 'channel_abc', ctx, { messageId: 's8' });
     await vi.waitFor(() => expect(sendSystemNotification).toHaveBeenCalledTimes(1));
+    // Same failure episode: no new request on the next frame (one warning per episode).
     await useMessaging().addMessageToChat(PEER, 'again', 'channel_abc', ctx, { messageId: 's9' });
+    await vi.waitFor(() => expect(sendSystemNotification).toHaveBeenCalledTimes(2));
+    expect(api.fetchChannelNotificationLevel).toHaveBeenCalledTimes(1);
+    // The unread counts answered: the episode ends and the next frame asks again.
+    notificationPreferences.forgetChannelReadFailures();
+    await useMessaging().addMessageToChat(PEER, 'later', 'channel_abc', ctx, { messageId: 's10' });
     await vi.waitFor(() => expect(api.fetchChannelNotificationLevel).toHaveBeenCalledTimes(2));
   });
 });

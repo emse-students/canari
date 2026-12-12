@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { closeOpenIndexedDbStores } from '$lib/db';
 import { closeOutboxBlobStores } from '$lib/db/outboxBlob';
 import { forgetMirroredAvatars } from '$lib/utils/avatarMirror';
@@ -239,7 +240,6 @@ export async function wipeDeviceToFactory(): Promise<string[]> {
   const aliases = recordedKeystoreAliases();
 
   if (isTauriRuntime()) {
-    const { invoke } = await import('@tauri-apps/api/core');
     // The native session ends in the same hold as the sweep of its state: no manager or key of the
     // wiped account stays in this process. `clear_app_data` ends it again natively, by construction.
     await step('the native MLS state', async () => {

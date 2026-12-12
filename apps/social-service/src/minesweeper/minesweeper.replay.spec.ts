@@ -14,12 +14,13 @@ import type { Repository } from 'typeorm';
 import { MinesweeperService } from './minesweeper.service';
 import type { TimedMove } from './minesweeper.timings';
 import { CHALLENGE } from './engine/game';
-import { honestWin, readingOrderCheat } from './honest-play.it-fixture';
+import { HAND_MS_PER_CELL, handTime, honestWin, readingOrderCheat } from './honest-play.it-fixture';
 import type { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import type { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { QueryFailedError } from 'typeorm';
+import { packMoves } from './movePacking';
 
 const seed = '8601e326fcef5ef936a1c69d6ab6ac41';
 const [x, y] = [9, 16];
@@ -35,7 +36,7 @@ const challengeRow = (): MinesweeperChallenge =>
     width: CHALLENGE.width,
     height: CHALLENGE.height,
     mineCount: CHALLENGE.mineCount,
-    startedAt: new Date(Date.now() - 300_000),
+    startedAt: new Date(Date.now() - 3_600_000),
     expiresAt: new Date(Date.now() + 3_600_000),
     status: 'open',
     generatorVersion: 2,
@@ -102,7 +103,7 @@ function build() {
                 .filter((sc) => sc.userId === where.userId)
                 .sort((a, b) => a.durationMs - b.durationMs)[0] ?? null)
     ),
-    query: jest.fn(async (sql: string) =>
+    query: jest.fn(async (sql: string): Promise<unknown[]> =>
       sql.includes('"displayName"') ? [{ displayName: ' Ada ' }] : [{ cnt: 0 }]
     ),
   };
@@ -163,7 +164,8 @@ describe('submitting a timed log', () => {
     expect(result.accepted).toBe(true);
     expect(savedReplays).toHaveLength(1);
     expect(savedReplays[0].scoreId).toBe('score-1');
-    expect(savedReplays[0].moves).toEqual(moves);
+    expect(savedReplays[0].packedMoves).toBe(packMoves(moves));
+    expect(savedReplays[0].moves).toBeNull();
   }, 60_000);
 
   it('does not fail an honest win because its replay could not be stored, and says so', async () => {
@@ -377,8 +379,24 @@ describe('submitting a timed log', () => {
     const { service, challenges } = build();
     challenges.findOne.mockResolvedValue(challengeRow());
     const warn = jest.spyOn(Logger.prototype, 'warn');
-    // Ten moves a second all game long: a median gap under 120 ms, but under the limit of a hand.
-    const moves = honestWin(seed, 2, [x, y], 100);
+    // Fast moves to a neighbouring cell, slow ones across the board: a median gap under 120 ms, yet a time that
+    // follows distance (`impossible_travel_slope` otherwise) and a pace under every limit of a hand.
+    let at = 0;
+    let seedState = 12345;
+    const log = winningLog();
+    const moves = log.map((mv, i) => {
+      // An LCG, not the golden-ratio hash: that one is a single frequency, which the periodicity test refuses.
+      seedState = (seedState * 1664525 + 1013904223) % 4294967296;
+      const draw = seedState / 4294967296;
+      const d = i === 0 ? 0 : Math.hypot(mv.x - log[i - 1].x, mv.y - log[i - 1].y);
+      at +=
+        i === 0
+          ? 0
+          : d <= 1.5
+            ? 100 + Math.floor(draw * 15)
+            : Math.round(600 + Math.floor(draw * 400) + HAND_MS_PER_CELL * d);
+      return { ...mv, t: at };
+    });
     const result = await service.submit('user-1', 'challenge-1', {
       moves,
       claimedDurationMs: moves[moves.length - 1].t,
@@ -400,6 +418,136 @@ describe('submitting a timed log', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('reject impossible_pace'));
+    }, 60_000);
+
+    it('REFUSES a sustained pace no hand holds, though no second ever holds twelve moves (owner, 2026-12-09)', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      const log = winningLog();
+      // A move every 150 ms (6.7 a second): never twelve in one second, more than 150 in 30 s.
+      const moves = log.map((mv, i) => ({ ...mv, t: i * 150 }));
+      expect(moves.length).toBeGreaterThan(160);
+      await expect(
+        service.submit('user-1', 'challenge-1', {
+          moves,
+          claimedDurationMs: moves[moves.length - 1].t,
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('reject impossible_sustained_pace')
+      );
+    }, 60_000);
+
+    it('REFUSES a win where too many moves follow another cell in under 50 ms (owner, 2026-12-11)', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      // The honest win, every 25th move made 30 ms after the one before: 11 of 290 gaps (3.8%).
+      const honest = winningLog();
+      let at = 0;
+      const moves = honest.map((mv, i) => {
+        at += i === 0 ? 0 : i % 25 === 0 ? 30 : honest[i].t - honest[i - 1].t;
+        return { ...mv, t: at };
+      });
+      await expect(
+        service.submit('user-1', 'challenge-1', { moves, claimedDurationMs: at })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/reject impossible_double_taps .* moves=291 .* double_taps=11\/290/)
+      );
+    }, 60_000);
+
+    it('REFUSES a win whose time pays under 100 ms a cell of distance, and says the slope (owner, 2026-12-11)', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      // The honest win's cells, a hand's jitter around 400 ms plus only 60 ms a cell travelled.
+      const honest = winningLog();
+      let at = 0;
+      const moves = honest.map((mv, i) => {
+        const d = i === 0 ? 0 : Math.hypot(mv.x - honest[i - 1].x, mv.y - honest[i - 1].y);
+        at += i === 0 ? 0 : handTime(i, 400) - handTime(i - 1, 400) + Math.round(60 * d);
+        return { ...mv, t: at };
+      });
+      await expect(
+        service.submit('user-1', 'challenge-1', { moves, claimedDurationMs: at })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /reject impossible_travel_slope .* moves=291 .* slope=[0-9.]+ intercept=[0-9.]+/
+        )
+      );
+    }, 60_000);
+
+    it('REFUSES a whole game played faster than 3.5 moves a second, though no 30 s holds 150 moves (owner, 2026-12-10)', async () => {
+      const { service, challenges, savedChallenges } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      // The honest win's cells at a 260 ms mean gap: 3.86 moves a second over the game, about 115 in any 30 s.
+      const moves = winningLog().map((mv, i) => ({ ...mv, t: handTime(i, 260) }));
+      await expect(
+        service.submit('user-1', 'challenge-1', {
+          moves,
+          claimedDurationMs: moves[moves.length - 1].t,
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(savedChallenges[savedChallenges.length - 1]).toMatchObject({ status: 'rejected' });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/reject impossible_game_pace .* moves=291 .* pace=3\.86/)
+      );
+    }, 60_000);
+
+    it('ACCEPTS a rhythm far from every other player: the distance refusal was demoted (owner, 2026-12-10)', async () => {
+      const { service, challenges, scores } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      // Bursts of 105-125 ms and pauses of 0.9-1.3 s (a seeded LCG, never a clock): refused as
+      // `impossible_rhythm_distance` from 2026-12-09 to 2026-12-10, under every pace rule.
+      // Each move also pays a hand's time for the distance it travels (`impossible_travel_slope` otherwise).
+      let state = 12345;
+      let at = 0;
+      const log = winningLog();
+      const moves = log.map((mv, i) => {
+        state = (state * 1664525 + 1013904223) % 4294967296;
+        const draw = state / 4294967296;
+        const travel =
+          i === 0 ? 0 : HAND_MS_PER_CELL * Math.hypot(mv.x - log[i - 1].x, mv.y - log[i - 1].y);
+        at +=
+          i === 0
+            ? 0
+            : Math.round(
+                (draw < 0.6 ? 105 + Math.floor(draw * 20) : 900 + Math.floor(draw * 400)) + travel
+              );
+        return { ...mv, t: at };
+      });
+      const result = await service.submit('user-1', 'challenge-1', {
+        moves,
+        claimedDurationMs: moves[moves.length - 1].t,
+      });
+      expect(result.accepted).toBe(true);
+      // No reference is read on a submit any more.
+      expect(
+        scores.query.mock.calls.some(([sql]) => String(sql).includes('minesweeper_replays'))
+      ).toBe(false);
+    }, 60_000);
+
+    it('keeps the four review numbers of the win next to its score (owner, 2026-12-10)', async () => {
+      const { service, challenges, storedScores } = build();
+      challenges.findOne.mockResolvedValue(challengeRow());
+      const moves = winningLog();
+      await service.submit('user-1', 'challenge-1', {
+        moves,
+        claimedDurationMs: moves[moves.length - 1].t,
+      });
+      const score = storedScores.get('score-1')!;
+      expect(score.gamePace).toBeCloseTo(moves.length / (moves[moves.length - 1].t / 1000), 6);
+      expect(score.medianGapMs).toBeGreaterThan(200);
+      expect(score.gapShape).toBeGreaterThan(1);
+      // The fixture opens only what the numbers tell safe, never flags and never taps in vain: what a solver does.
+      expect(score.flagTapShare).toBe(0);
     }, 60_000);
 
     it('REFUSES hops between distant regions faster than a hand, though the pace never tops twelve a second', async () => {
@@ -427,8 +575,8 @@ describe('submitting a timed log', () => {
       const { service, challenges, savedChallenges } = build();
       challenges.findOne.mockResolvedValue(challengeRow());
       const warn = jest.spyOn(Logger.prototype, 'warn');
-      // The honest win, its moves exactly 150 ms apart: a program sleeping a fixed time between clicks.
-      const moves = winningLog().map((mv, i) => ({ ...mv, t: i * 150 }));
+      // The honest win, its moves exactly 400 ms apart: a program sleeping a fixed time between clicks.
+      const moves = winningLog().map((mv, i) => ({ ...mv, t: i * 400 }));
       await expect(
         service.submit('user-1', 'challenge-1', {
           moves,
@@ -729,6 +877,9 @@ describe('keeping what the client saw of its board (owner, 2026-12-07)', () => {
         domTampered: sent,
       });
       expect(storedScores.get('score-1')?.domTampered).toBe(kept);
+      // The fixture's log is machine-timed (one fixed gap): the correlation is stored, as a number, never NaN.
+      expect(typeof storedScores.get('score-1')?.travelRho).toBe('number');
+      expect(typeof storedScores.get('score-1')?.gapTail).toBe('number');
     },
     60_000
   );
@@ -755,7 +906,11 @@ describe('reading a replay', () => {
     storedScores.set('score-1', score);
     challenges.findOne.mockResolvedValue(challengeRow());
     const moves = winningLog().slice(0, 3);
-    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves });
+    replays.findOne.mockResolvedValue({
+      scoreId: 'score-1',
+      packedMoves: packMoves(moves),
+      moves: null,
+    });
     const replay = await service.replay('score-1', 'viewer-1', false);
     expect(replay).toEqual({
       scoreId: 'score-1',
@@ -770,11 +925,30 @@ describe('reading a replay', () => {
     });
   });
 
+  it('reads a replay stored before migration 204 from its jsonb log', async () => {
+    const { service, challenges, replays, storedScores } = build();
+    storedScores.set('score-1', score);
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const moves = winningLog().slice(0, 3);
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves });
+    expect((await service.replay('score-1', 'viewer-1', false)).moves).toEqual(moves);
+  });
+
+  it('refuses to invent a log when the packed text does not unpack', async () => {
+    const { service, challenges, replays, storedScores } = build();
+    storedScores.set('score-1', score);
+    challenges.findOne.mockResolvedValue(challengeRow());
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: 'AA', moves: null });
+    await expect(service.replay('score-1', 'viewer-1', false)).rejects.toThrow(
+      'The stored replay is unreadable'
+    );
+  });
+
   it('tells a global admin whether the server saw the game begin, and no one else', async () => {
     const { service, challenges, replays, storedScores } = build();
     storedScores.set('score-1', { ...score, witnessed: false } as MinesweeperScore);
     challenges.findOne.mockResolvedValue(challengeRow());
-    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves: [] });
     expect(await service.replay('score-1', 'admin-1', true)).toMatchObject({ witnessed: false });
     expect(await service.replay('score-1', 'viewer-1', false)).not.toHaveProperty('witnessed');
     // The admin read above logged at `log`; the next case asserts a member's read does not.
@@ -785,7 +959,7 @@ describe('reading a replay', () => {
     const { service, challenges, replays, storedScores } = build();
     storedScores.set('score-1', score);
     challenges.findOne.mockResolvedValue(challengeRow());
-    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves: [] });
     await service.replay('score-1', 'viewer-1', false);
     expect(readLog).toHaveBeenCalledWith(
       expect.stringContaining('replay read score=score-1 user=user-1 by=viewer-1')
@@ -797,7 +971,7 @@ describe('reading a replay', () => {
     const { service, challenges, replays, storedScores } = build();
     storedScores.set('score-1', score);
     challenges.findOne.mockResolvedValue(challengeRow());
-    replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+    replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves: [] });
     await service.replay('score-1', 'admin-1', true);
     expect(infoLog).toHaveBeenCalledWith(
       expect.stringContaining('replay read score=score-1 user=user-1 by=admin-1 admin')
@@ -827,7 +1001,7 @@ describe('reading a replay', () => {
       const ctx = build();
       ctx.storedScores.set('score-1', score);
       ctx.challenges.findOne.mockResolvedValue(challengeRow());
-      ctx.replays.findOne.mockResolvedValue({ scoreId: 'score-1', moves: [] });
+      ctx.replays.findOne.mockResolvedValue({ scoreId: 'score-1', packedMoves: null, moves: [] });
       (ctx.service as unknown as { bans: { count: () => Promise<number> } }).bans = {
         count: async () => (banned ? 1 : 0),
       };

@@ -44,6 +44,24 @@ export function alumniDuplicatePendingSql(f: string): string {
         AND (aq_m."markedAt" IS NOT NULL OR aq_m."completedAt" IS NOT NULL)))`;
 }
 
+/**
+ * WHAT THE ALUMNI DUPLICATES BADGE COUNTS (owner, 2026-12-09): every item an admin still owns, as ONE
+ * scalar - the flags that wait ({@link alumniDuplicatePendingSql}) with NO open merge of their
+ * duplicate, plus EVERY open merge (`alumni_merges` with no `completedAt`: a cancel and a completion
+ * both set it), requested or marked. A marked merge used to leave the count and wait, unseen, for the
+ * duplicate's next Alumni sign-in (two sat 1-2 weeks); it now counts until it closes, and is listed on
+ * the page under "Rattachements en cours". NO clock: an old row counts like a new one. A flag and its
+ * open merge are ONE item (the flag is excluded while the merge is open), so nothing counts twice; a
+ * manual merge of an account that was never flagged counts too.
+ */
+export function alumniQueueCountSql(): string {
+  return `((SELECT count(*) FROM alumni_duplicate_flags aq_f
+      WHERE ${alumniDuplicatePendingSql('aq_f')}
+        AND NOT EXISTS (SELECT 1 FROM alumni_merges aq_o
+          WHERE aq_o."duplicateUuid" = aq_f."duplicateUuid"::text AND aq_o."completedAt" IS NULL))
+    + (SELECT count(*) FROM alumni_merges aq_om WHERE aq_om."completedAt" IS NULL))::int`;
+}
+
 /** Report row `r` still waits for a moderator: neither reviewed nor dismissed. */
 export function reportPendingSql(r: string): string {
   return `${r}.status = 'pending'`;

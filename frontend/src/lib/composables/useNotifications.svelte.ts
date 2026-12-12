@@ -81,14 +81,16 @@ import {
 export const NOTIFICATION_ICON = 'ic_notification';
 
 /**
- * THE `_v2` CHANNELS CARRY THE PALETTE-A SOUNDS (2026-10-09), AND THE CALLS CHANNEL CANARI'S RING
+ * THE `_v3` CHANNELS CARRY THE PALETTE-A SOUNDS (2026-10-09), AND THE CALLS CHANNEL CANARI'S RING
  * (2026-11-01). A channel's sound is IMMUTABLE once Android has created it, so changing the sound
  * meant new ids; `CanariApplication` deletes the old `canari_messages` / `canari_mentions` /
  * `canari_reactions` / `canari_calls` at startup. The ids are the same strings in Kotlin, the
- * manifest and here, pinned by `notificationChannels.test.ts`.
+ * manifest and here, pinned by `notificationChannels.test.ts`. `_v3` (2026-12-09) because the `_v2`
+ * sounds were stored as NUMERIC resource ids that a later build renumbered: the ids now name the raw
+ * file instead ([sounds](../../../../docs/wiki/frontend/sounds.md)).
  */
-export const CHANNEL_MESSAGES = 'canari_messages_v2';
-export const CHANNEL_CALLS = 'canari_calls_v2';
+export const CHANNEL_MESSAGES = 'canari_messages_v3';
+export const CHANNEL_CALLS = 'canari_calls_v3';
 /**
  * The channel a message that NAMES the reader is filed on - `CanariApplication.ensureChannels`.
  *
@@ -104,13 +106,13 @@ export const CHANNEL_CALLS = 'canari_calls_v2';
  * decided by nothing the reader can see. Measured as NOTIF-16 on 2026-09-08: a mention over the
  * WebSocket landed on `canari_messages`, the same mention pushed landed on `canari_mentions`.
  */
-export const CHANNEL_MENTIONS = 'canari_mentions_v2';
+export const CHANNEL_MENTIONS = 'canari_mentions_v3';
 /**
- * The channel a REACTION to one of this account's messages is filed on (`canari_reactions_v2`,
+ * The channel a REACTION to one of this account's messages is filed on (`canari_reactions_v3`,
  * IMPORTANCE_DEFAULT: a sound and a shade entry, no heads-up). Named by the plain path below for
  * completeness only: on Android a reaction is posted by the native builder, never by the plugin.
  */
-export const CHANNEL_REACTIONS = 'canari_reactions_v2';
+export const CHANNEL_REACTIONS = 'canari_reactions_v3';
 
 export function useNotifications() {
   let lastNotificationAt = $state(0);
@@ -1066,6 +1068,8 @@ export function useNotifications() {
         // Never Android (its mail notices are native), but one shape for every Tauri post.
         largeBody: notice.body,
         icon: NOTIFICATION_ICON,
+        // iOS banner sounds are bundle file names (the plugin maps this to UNNotificationSound(named:)).
+        ...(isIosTauriRuntime() ? { sound: 'canari_gazouillis_mail.wav' } : {}),
       });
       return true;
     }

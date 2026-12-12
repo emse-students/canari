@@ -6,8 +6,10 @@ import {
   GROUP_REDIS_KEY_PREFIXES,
   deleteGroupOwnedRows,
   deleteGroupRedisKeys,
+  tombstoneGroups,
   totalGroupOwnedRows,
 } from './group-purge';
+import { Group } from '../entities/group.entity';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { QueuedPayload } from '../entities/queued-payload.entity';
 import { GroupMember } from '../entities/group-member.entity';
@@ -214,5 +216,32 @@ describe('deleteGroupRedisKeys', () => {
     await deleteGroupRedisKeys(redis, []);
 
     expect(calls).toEqual([]);
+  });
+});
+
+describe('tombstoneGroups and the group avatar', () => {
+  it('clears the avatar column of an ended group, so the delete queue finds it uncited', async () => {
+    const updates: Array<Record<string, unknown>> = [];
+    const tx = {
+      query: jest.fn().mockResolvedValue([]),
+      getRepository: (entity: unknown) => ({
+        update: jest.fn(async (_where: unknown, patch: Record<string, unknown>) => {
+          if (entity === Group) updates.push(patch);
+          return { affected: 1 };
+        }),
+        delete: jest.fn().mockResolvedValue({ affected: 0 }),
+      }),
+    };
+    const manager = {
+      transaction: jest.fn(async (work: (m: typeof tx) => Promise<unknown>) => work(tx)),
+    } as unknown as EntityManager;
+    const redis = {
+      scan: jest.fn().mockResolvedValue(['0', []]),
+      del: jest.fn(),
+    } as unknown as Redis;
+    await tombstoneGroups(manager, redis, ['g1']);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toHaveProperty('imageMediaId', null);
+    expect(updates[0].deletedAt).toBeInstanceOf(Date);
   });
 });

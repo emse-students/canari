@@ -42,9 +42,9 @@ class PushShowOutcomeTest {
 
     @Test
     fun `the line carries the outcome, the conversation and every OS setting by name`() {
-        val line = PushShowOutcome.line(Outcome.POSTED, "0123456789abcdef", "canari_messages_v2", OsState(true, false, 4, 2, 45, true))
+        val line = PushShowOutcome.line(Outcome.POSTED, "0123456789abcdef", "canari_messages_v3", OsState(true, false, 4, 2, 45, true))
         assertEquals(
-            "[PUSH_SHOW] outcome=posted conv=g:01234567 channel=canari_messages_v2" +
+            "[PUSH_SHOW] outcome=posted conv=g:01234567 channel=canari_messages_v3" +
                 " os: enabled=true paused=false importance=high dnd=priority bucket=restricted powerSave=true",
             line,
         )

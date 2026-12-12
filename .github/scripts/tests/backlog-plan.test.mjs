@@ -11,8 +11,13 @@
  *      the allowed set is written - every tier a real version number, no `later`);
  *   2. a reading (`Reading owed - ` title) targets anything but the earliest version;
  *   3. the page `render()` produces does not list every entry exactly once, under its own version,
- *      or loses the `Readings owed` anchor the wiki links to while readings exist;
- *   4. `docs/wiki/plan.md` is TRACKED. It is generated where it is read and gitignored
+ *      or loses the `Readings owed` anchor the wiki links to, even when none is owed;
+ *   4. a reading has no triage in its own file (`reading-bucket:`, `reading-when:`,
+ *      `reading-procedure:`), or the readings outnumber `READING_CEILING` (a ratchet), or the
+ *      stable-gate check (`owedAgainst`) stops seeing a reading that targets a version.
+ *      Third triage in a week, 2026-12-11: the count went 86 -> 134 because nothing recorded, in
+ *      the entry, what each reading was and how to take it. docs/wiki/readings-campaign-1-10-1.md.
+ *   5. `docs/wiki/plan.md` is TRACKED. It is generated where it is read and gitignored
  *      (2026-11-21): committed, it made every open pull request conflict with every merge, because
  *      two pull requests filing a new entry each insert at the same line of it. A page nobody
  *      commits cannot be stale in git, and cannot conflict. docs/wiki/cicd.md, "The plan page is
@@ -20,11 +25,11 @@
  *
  * Usage: bun .github/scripts/tests/backlog-plan.test.mjs [repo root]
  */
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { collect, PAGE, READING_TITLE, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
+import { collect, owedAgainst, PAGE, READING_CEILING, READING_TITLE, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
 
 const ROOT = resolve(process.argv[2] ?? join(import.meta.dirname, '..', '..', '..'));
 let failures = 0;
@@ -57,14 +62,15 @@ const misplaced = entries
 if (misplaced.length) no(`${misplaced.length} entr(ies) missing, doubled or misplaced on the page`, misplaced);
 else ok(`${sections.size} entries listed, each once, under the version it targets`);
 const readings = entries.some((e) => READING_TITLE.test(e.title));
-if (readings && !/^### Readings owed$/m.test(page)) no('readings exist and the page has no `### Readings owed` heading - every `plan.md#readings-owed` link is dead');
-else ok(readings ? 'the `Readings owed` anchor is there' : 'no reading, so no `Readings owed` anchor is owed');
+if (!/^### Readings owed$/m.test(page)) no('the page has no `### Readings owed` heading, readings or not - every `plan.md#readings-owed` link is dead');
+else ok(readings ? 'the `Readings owed` anchor is there' : 'no reading owed, and the `Readings owed` anchor is still there');
 
 // A reading keeps the severity it was filed with: `P2 - Reading owed - x` is a reading AND a P2.
 const scratch = mkdtempSync(join(tmpdir(), 'backlog-plan-'));
 try {
   mkdirSync(join(scratch, 'docs', 'wiki', 'backlog.d'), { recursive: true });
-  writeFileSync(join(scratch, 'docs', 'wiki', 'backlog.d', 'p2-x.md'), `## P2 - Reading owed - x\n\ntarget: ${TIERS[0]}\n`);
+  const tri = 'reading-bucket: C\nreading-when: now\nreading-procedure: Open the page on dev; PASS = it renders with no console error.\n';
+  writeFileSync(join(scratch, 'docs', 'wiki', 'backlog.d', 'p2-x.md'), `## P2 - Reading owed - x\n\ntarget: ${TIERS[0]}\n${tri}`);
   const sample = collect(scratch);
   const e = sample.entries[0];
   const listed = render(sample.entries).includes('[x](backlog.d/p2-x.md)');
@@ -73,6 +79,56 @@ try {
   } else ok('a `P2 - Reading owed - x` entry lands under Readings owed with its P2 kept');
 } finally {
   rmSync(scratch, { recursive: true, force: true });
+}
+
+console.log('\n--owed fails closed on a fragment it cannot read');
+// A reading whose `target:` line is malformed has target=null: it must not slip past the stable gate.
+const gate = mkdtempSync(join(tmpdir(), 'backlog-owed-'));
+try {
+  mkdirSync(join(gate, 'docs', 'wiki', 'backlog.d'), { recursive: true });
+  mkdirSync(join(gate, 'tools', 'backlog-plan'), { recursive: true });
+  copyFileSync(join(ROOT, 'tools', 'backlog-plan', 'plan.mjs'), join(gate, 'tools', 'backlog-plan', 'plan.mjs'));
+  writeFileSync(join(gate, 'docs', 'wiki', 'backlog.d', 'broken-reading.md'), '## Reading owed - broken\n\ntarget 1.10.1\n');
+  const run = () => spawnSync(process.execPath, [join(gate, 'tools', 'backlog-plan', 'plan.mjs'), '--owed', TIERS[0]], { encoding: 'utf8' });
+  const r = run();
+  if (r.status === 1 && r.stderr.includes('broken-reading.md')) ok('a reading with a malformed target line fails --owed, naming the fragment');
+  else no('a reading with a malformed target line did not fail --owed', [`status ${r.status}`, r.stderr, r.stdout]);
+  rmSync(join(gate, 'docs', 'wiki', 'backlog.d', 'broken-reading.md'));
+  const clean = run();
+  if (clean.status === 0) ok('an empty backlog passes --owed');
+  else no('an empty backlog failed --owed', [clean.stderr]);
+} finally {
+  rmSync(gate, { recursive: true, force: true });
+}
+
+console.log('\nevery reading carries its triage, the count has a ceiling, a stable is gated on its readings');
+const owedReadings = entries.filter((e) => e.reading);
+if (owedReadings.length > READING_CEILING) {
+  no(`${owedReadings.length} readings, the ceiling is ${READING_CEILING}`, ['Take readings (delete the entry) rather than file more; raising READING_CEILING in plan.mjs is a visible, reviewed act.']);
+} else ok(`${owedReadings.length} readings, within the ceiling of ${READING_CEILING}`);
+// Mutation checks on synthetic fixtures: each guard must fire when its input is wrong.
+const bare = mkdtempSync(join(tmpdir(), 'backlog-triage-'));
+try {
+  mkdirSync(join(bare, 'docs', 'wiki', 'backlog.d'), { recursive: true });
+  const w = (n, body) => writeFileSync(join(bare, 'docs', 'wiki', 'backlog.d', n), body);
+  w('p3-no-triage.md', `## P3 - Reading owed - y\n\ntarget: ${TIERS[0]}\n`);
+  w('p3-bad-bucket.md', `## P3 - Reading owed - z\n\ntarget: ${TIERS[0]}\nreading-bucket: B\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  const sample = collect(bare);
+  const named = (f) => sample.problems.some((p) => p.startsWith(f));
+  if (named('p3-no-triage.md') && named('p3-bad-bucket.md')) ok('a reading with no triage, or filed in a closed bucket, is refused');
+  else no('a reading with no triage (or bucket B) is not refused', sample.problems);
+  w('p3-bucket-f.md', `## P3 - Reading owed - f\n\ntarget: ${TIERS[0]}\nreading-bucket: F\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  w('p3-bucket-i.md', `## P3 - Reading owed - i\n\ntarget: ${TIERS[0]}\nreading-bucket: I\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  w('p3-bucket-t.md', `## P3 - Reading owed - t\n\ntarget: ${TIERS[0]}\nreading-bucket: T\nreading-when: now\nreading-procedure: ${'x'.repeat(50)}\n`);
+  const sample2 = collect(bare);
+  const named2 = (f) => sample2.problems.some((p) => p.startsWith(f));
+  if (named2('p3-bucket-f.md') && !named2('p3-bucket-i.md') && !named2('p3-bucket-t.md')) ok('bucket F is closed, the emulator bucket I and the provoking-test bucket T are accepted');
+  else no('buckets F (refused), I and T (accepted) are not as decided on 2026-12-11', sample2.problems);
+  const owed = owedAgainst(sample.entries, TIERS[0]).length;
+  if (owed === 2 && owedAgainst(sample.entries, TIERS[1]).length === 0) ok('the stable gate sees the readings that target its version, and only those');
+  else no('owedAgainst does not return the readings targeting the version', [String(owed)]);
+} finally {
+  rmSync(bare, { recursive: true, force: true });
 }
 
 console.log('\ndocs/wiki/plan.md is generated where it is read, never committed');

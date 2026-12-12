@@ -17,12 +17,17 @@ describe('the endpoints the admin person page uses are global-admin only', () =>
     return (Reflect.getMetadata('__guards__', proto[handler]) as unknown[]) ?? [];
   };
 
-  it.each(['listAll', 'adminFlagJournal', 'setProfile', 'setAdmin'])(
-    '%s runs NginxAuthGuard then GlobalAdminGuard',
-    (handler) => {
-      expect(guardsOn(handler)).toEqual([NginxAuthGuard, GlobalAdminGuard]);
-    }
-  );
+  it.each([
+    'adminPeople',
+    'adminPeopleSummary',
+    'adminPeopleNames',
+    'adminProfileChanges',
+    'adminFlagJournal',
+    'setProfile',
+    'setAdmin',
+  ])('%s runs NginxAuthGuard then GlobalAdminGuard', (handler) => {
+    expect(guardsOn(handler)).toEqual([NginxAuthGuard, GlobalAdminGuard]);
+  });
 
   const contextWith = (headers: Record<string, string>) =>
     ({ switchToHttp: () => ({ getRequest: () => ({ headers }) }) }) as unknown as ExecutionContext;

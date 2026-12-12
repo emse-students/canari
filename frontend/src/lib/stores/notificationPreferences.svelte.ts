@@ -42,7 +42,7 @@ import {
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { Log } from '$lib/utils/Log';
 
 let disabled = $state<NotificationCategory[]>([]);
@@ -67,11 +67,23 @@ let groupCalls = $state<Record<string, boolean>>({});
 let channelLevels = $state<Record<string, ConversationNotificationLevel>>({});
 /** One read in flight per salon: a burst of frames asks once, not once per frame. */
 const channelReads = new SvelteMap<string, Promise<ChannelLevelRead>>();
+/**
+ * Salons whose level read FAILED, remembered until the next unread-counts answer or a level change:
+ * a read that keeps failing would otherwise be re-asked, and warned about, on every inbound frame.
+ * One warning per failure episode (see {@link channelLevelReadFailed}).
+ */
+const channelReadFailed = new SvelteSet<string>();
 const channelKey = (id: string): string => id.replace(/^channel_/, '');
 /** Whether {@link groupLevels} has been answered by the server at least once this session. */
 let loaded = $state(false);
 /** Where the set in memory comes from - see {@link PreferencesSource}. */
 let source = $state<PreferencesSource>('default');
+/**
+ * Whether the LAST read of the set failed, and nothing has answered since. State, not a return value:
+ * a screen that kept the failure of one `load()` call kept its banner after the lifted latch read the
+ * set fine, and a read dropped by a sign-out was told apart from a failure by nobody.
+ */
+let readFailed = $state(false);
 /** The one read in flight: every caller that asks while it runs shares its answer. */
 let loadInFlight: Promise<boolean> | null = null;
 /** Names the read {@link loadInFlight} holds, so only that read clears it when it settles. */
@@ -288,9 +300,11 @@ export const notificationPreferences = {
     account = userId;
     offline = options.offline;
     loaded = false;
+    readFailed = false;
     // Defensive: `reset` already emptied it, and a salon level is read again per session anyway.
     channelLevels = {};
     channelReads.clear();
+    channelReadFailed.clear();
     const copy = readPersisted(userId);
     apply(copy ?? EMPTY_SET);
     source = copy ? 'persisted' : 'default';
@@ -312,6 +326,8 @@ export const notificationPreferences = {
     }
     offline = false;
     clearLatch();
+    // A read has started: the last failure is no longer the current word (no banner while it runs).
+    readFailed = false;
     const started = generation;
     const seq = ++loadSeq;
     // Started on the next microtask, so `loadInFlight` is set before the read can settle - even when
@@ -325,11 +341,13 @@ export const notificationPreferences = {
         }
         apply(snapshot);
         loaded = true;
+        readFailed = false;
         source = 'answered';
         persist();
         return true;
       } catch (e) {
         if (started !== generation) return false;
+        readFailed = true;
         console.warn(
           `[NOTIF_PREF] the settings read failed - deciding on the ${source} set, no read again until connectivity returns or the app comes back on screen`,
           e
@@ -342,6 +360,11 @@ export const notificationPreferences = {
     });
     loadInFlight = read;
     return read;
+  },
+
+  /** True when the last read of the set failed and no read has answered since (the settings banner). */
+  get readFailed(): boolean {
+    return readFailed;
   },
 
   /** Where the set in memory comes from (see {@link PreferencesSource}). */
@@ -512,6 +535,20 @@ export const notificationPreferences = {
    */
   rememberChannelLevel(channelId: string, level: ConversationNotificationLevel): void {
     channelLevels = { ...channelLevels, [channelKey(channelId)]: level };
+    // A level the member just set is a fresh fact: a failed read is worth another try.
+    channelReadFailed.delete(channelKey(channelId));
+  },
+
+  /**
+   * Forgets which salon level reads failed, so the next frame asks again. Called when the server's
+   * unread counts answer (the server is reachable again), which ends a failure episode.
+   */
+  forgetChannelReadFailures(): void {
+    if (channelReadFailed.size === 0) return;
+    Log.d(
+      `notificationPreferences: ${channelReadFailed.size} failed salon level read(s) forgotten`
+    );
+    channelReadFailed.clear();
   },
 
   /**
@@ -523,6 +560,8 @@ export const notificationPreferences = {
     const key = channelKey(channelId);
     const pending = channelReads.get(key);
     if (pending) return pending;
+    // Already failed in this episode and already warned: no new request, no new line.
+    if (channelReadFailed.has(key)) return Promise.resolve('failed');
     const started = generation;
     // On the next microtask, so the entry below is set before the read can settle.
     const read: Promise<ChannelLevelRead> = Promise.resolve().then(async () => {
@@ -536,7 +575,11 @@ export const notificationPreferences = {
         channelLevels = { ...channelLevels, [key]: level };
         return 'read';
       } catch (e) {
-        Log.d(`notificationPreferences.loadChannelLevel(${key}) failed`, e);
+        Log.w(
+          `notificationPreferences.loadChannelLevel(${key}) failed - not re-read until the next counts answer`,
+          e
+        );
+        channelReadFailed.add(key);
         return 'failed';
       } finally {
         if (channelReads.get(key) === read) channelReads.delete(key);
@@ -569,7 +612,9 @@ export const notificationPreferences = {
     groupCalls = {};
     channelLevels = {};
     channelReads.clear();
+    channelReadFailed.clear();
     loaded = false;
+    readFailed = false;
     loadInFlight = null;
     generation++;
   },

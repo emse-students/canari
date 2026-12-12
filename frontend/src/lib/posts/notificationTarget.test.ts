@@ -98,7 +98,11 @@ describe('notificationHref', () => {
 
   it('sends the answer to a profile correction request to the profile, never to a post of that id', () => {
     // `postId` is the REQUEST's id, which has no page: `/posts/<request id>` would be a 404.
-    for (const type of ['profile_correction_applied', 'profile_correction_refused']) {
+    for (const type of [
+      'profile_correction_applied',
+      'profile_correction_refused',
+      'alumni_merge_done',
+    ]) {
       expect(notificationHref({ type, postId: 'req-1' }), type).toBe('/profile');
     }
   });
@@ -111,7 +115,7 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(63);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(64);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
     // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
     // "Modifier les pseudos" (owner, 2026-12-01).
@@ -145,7 +149,7 @@ describe('notificationHref', () => {
         { type: 'delegation_requested', postId: 'receiver-1' },
         async () => 'bde-2027'
       )
-    ).resolves.toBe('/associations/bde-2027/edit/delegation');
+    ).resolves.toBe('/associations/bde-2027/edit/collection');
   });
 
   it("opens a refund owed in the taker's purchases, or its delegation section for a delegate's payment", async () => {
@@ -154,13 +158,13 @@ describe('notificationHref', () => {
         { type: 'form_paid_over_capacity_refund', postId: 'a1', meta: { delegated: false } },
         async () => 'bde-2027'
       )
-    ).resolves.toBe('/associations/bde-2027/edit/achats');
+    ).resolves.toBe('/associations/bde-2027/edit/sales');
     await expect(
       resolveNotificationHref(
         { type: 'form_paid_over_capacity_refund', postId: 'a1', meta: { delegated: true } },
         async () => 'bde-2027'
       )
-    ).resolves.toBe('/associations/bde-2027/edit/delegation');
+    ).resolves.toBe('/associations/bde-2027/edit/collection');
   });
 
   it("opens the form of a member's cash answer about to expire (owner decision of 2026-11-21)", () => {
@@ -188,7 +192,7 @@ describe('notificationHref', () => {
     async (type) => {
       await expect(
         resolveNotificationHref({ type, postId: 'list-1' }, async () => 'liste-2027')
-      ).resolves.toBe('/associations/liste-2027/edit/delegation');
+      ).resolves.toBe('/associations/liste-2027/edit/collection');
     }
   );
 
@@ -253,14 +257,14 @@ describe('resolveNotificationHref', () => {
     const lookup = vi.fn(async (id: string) => (id === 'assoc-1' ? 'bde' : 'other'));
     await expect(
       resolveNotificationHref({ type: 'repost_proposed', postId: 'assoc-1' }, lookup)
-    ).resolves.toBe('/associations/bde/edit/republications');
+    ).resolves.toBe('/associations/bde/edit/collaborations');
   });
 
   it('sends a co-organisation proposal to the same queue (D39)', async () => {
     const lookup = vi.fn(async () => 'club');
     await expect(
       resolveNotificationHref({ type: 'coorganise_proposed', postId: 'assoc-2' }, lookup)
-    ).resolves.toBe('/associations/club/edit/republications');
+    ).resolves.toBe('/associations/club/edit/collaborations');
     expect(lookup).toHaveBeenCalledWith('assoc-2');
   });
 
@@ -293,7 +297,7 @@ describe('resolveNotificationHref', () => {
       // `postId` is the ASSOCIATION's id.
       const lookup = vi.fn(async () => 'bde');
       await expect(resolveNotificationHref({ type, postId: 'assoc-9' }, lookup)).resolves.toBe(
-        '/associations/bde/edit/payments'
+        '/associations/bde/edit/collection'
       );
       expect(lookup).toHaveBeenCalledWith('assoc-9');
     }

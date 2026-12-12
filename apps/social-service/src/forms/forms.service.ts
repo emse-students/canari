@@ -102,6 +102,7 @@ import {
   PAYMENT_PRICE_CHANGED,
   ISSUE_UNKNOWN_STUCK_TAG,
   ISSUE_UNKNOWN_UNREADABLE_TAG,
+  namesRequest,
   oldRequestSettleable,
   resumableWhere,
   resumeRowRefusal,
@@ -320,6 +321,7 @@ import {
   coreRefusedRequest,
   mapCorePaymentError,
   lydiaReadinessRefusal,
+  lydiaRefusalDetail,
   PROVIDER_MAX_AMOUNT_CENTS,
   PROVIDER_MIN_AMOUNT_CENTS,
 } from '../common/core-payment-error';
@@ -3117,6 +3119,12 @@ export class FormsService {
      * server older than it, which the page reads as "no hold offered".
      */
     seatHold?: { secondsLeft: number } | null;
+    /**
+     * The caller's answer is `pending` on a request it NAMES that a retry can settle ("Payer à
+     * nouveau", `resumePayment`): carried to the page so it never offers what the route would refuse
+     * (a request being issued, one with no Business to settle it with). Absent from an older server.
+     */
+    openRetryable?: boolean;
   }> {
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
     if (!form)
@@ -3257,6 +3265,10 @@ export class FormsService {
       resumable: released.resumable,
       cashSwitchable: released.cashSwitchable,
       seatHold: await this.seatHoldOf(form, userId),
+      openRetryable:
+        submission?.paymentStatus === 'pending' && offers.resume
+          ? await this.openRetryableOf(form, submission.id)
+          : false,
       ...(withAnswers ? { myAnswers: this.ownAnswerViews(form, ownRows) } : {}),
     };
   }
@@ -3321,6 +3333,24 @@ export class FormsService {
     );
     const answer = { submissionId: row.id, amountCents: row.totalPaid };
     return { resumable: resume ? answer : null, cashSwitchable: cash ? answer : null };
+  }
+
+  /** Whether a `pending` answer's request is open and settleable, so a retry may be offered. */
+  private async openRetryableOf(form: Form, submissionId: string): Promise<boolean> {
+    const row = await this.submissionRepo.findOne({
+      where: { id: submissionId },
+      select: {
+        id: true,
+        paymentRequestId: true,
+        stripeSessionId: true,
+        lydiaVendorToken: true,
+        lydiaOrderRef: true,
+        paymentCancelOrigin: true,
+      },
+    });
+    const offered = !!row && namesRequest(row) && oldRequestSettleable(row, !!form.associationId);
+    this.logger.debug(`[Forms] check ${formTag(form)}: open-request retry offered=${offered}`);
+    return offered;
   }
 
   /**
@@ -3418,7 +3448,7 @@ export class FormsService {
     const guest = origin === 'guest';
     // A guest names nobody, whatever reached this call: the row and the payment are written with
     // no account and no stored address, by construction rather than by each caller's care.
-    if (guest) input = { ...input, userId: undefined, email: undefined };
+    if (guest) input = { ...input, userId: undefined };
     const form = await this.formRepo.findOne({ where: respondentFormWhere(id) });
     // A guest reaching a form that is not public is told it does not exist, as `getPublic` does.
     if (!form || (guest && !form.isPublic)) throw new NotFoundException('Form not found');
@@ -3795,7 +3825,6 @@ export class FormsService {
             manager.create(Submission, {
               formId: id,
               userId: null,
-              email: undefined,
               ...guestIdentity,
               respondentIdentity,
               answers: storedAnswers,
@@ -3822,7 +3851,6 @@ export class FormsService {
             priceLockedItemIds,
             respondentIdentity,
             totalPaid: totalCents,
-            email: input.email,
             paymentStatus: WAITING,
             paymentMethod:
               totalCents > 0 && form.allowCashPayment && input.paymentMethod === 'cash'
@@ -3861,7 +3889,6 @@ export class FormsService {
           // The retry is a new submit: what it carries of the respondent is read again with it.
           existingPending.respondentIdentity = respondentIdentity;
           existingPending.totalPaid = totalCents;
-          existingPending.email = input.email;
           // Its old request is settled (above), so the row stops naming it: a late report about it
           // changes nothing (`cancelPendingSubmission`). The new request's ids are written once the
           // provider answers; until then the row names NO request, which is what makes a concurrent
@@ -3886,7 +3913,6 @@ export class FormsService {
           const submission = manager.create(Submission, {
             formId: id,
             userId: input.userId ?? null,
-            email: input.email,
             ...guestIdentity,
             respondentIdentity,
             answers: storedAnswers,
@@ -4114,10 +4140,42 @@ export class FormsService {
     }
     // Who may answer, and at what price, judged NOW and before anything is cancelled at Lydia.
     await this.assertResumeQuote(form, row, callerId, 'resume');
+    // THE CAPACITY IS DECIDED BEFORE ANYTHING IS CANCELLED AT LYDIA: a refusal after the settle would
+    // have spent the payer's open request for nothing. An answer that holds its OWN seat (a live
+    // pending one, a promoted one within its hold) needs no free one. Advisory here; repeated under
+    // the lock below, which stays the decision.
+    // DECIDED ONCE, here: the settle below can outlast the hold, and a fact read again after it
+    // would flip (own seat before, none after) and refuse FORM_FULL once the request is cancelled.
+    // The locked decision reuses this value; a seat lapsing during the settle stays this retry's.
+    let holdsOwnSeat = false;
+    if (form.maxSubmissions) {
+      holdsOwnSeat =
+        (await this.submissionRepo.count({ where: holdLive })) > 0 ||
+        (await this.submissionRepo.count({
+          where: livePaymentDueWhere(form.id, { id: submissionId }),
+        })) > 0;
+      if (!holdsOwnSeat) {
+        const taken = await this.submissionRepo.manager.transaction('READ COMMITTED', (m) =>
+          countSeatsTaken(m, form.id, callerId)
+        );
+        if (taken >= form.maxSubmissions) {
+          this.logger.log(
+            `[Forms] resumePayment ${submissionId} refused before settling: ${formTag(form)} is full (${taken}/${form.maxSubmissions})`
+          );
+          throw formRefusal(FORM_FULL, 'Form is full');
+        }
+      }
+    }
     // The old request, settled at Lydia before anything new exists. A row naming none (its request
     // was never issued, `releaseUnissuedRow`) has nothing payable to settle - unless it holds an
     // order_ref, read above (`settleIssueUnknown`).
     if (row.paymentRequestId || row.stripeSessionId) {
+      if (row.paymentStatus === 'pending') {
+        // The payer left Lydia's page with the request open: this retry cancels it (or finds it paid).
+        this.logger.log(
+          `[Forms] resumePayment ${submissionId}: retry over a request still open within its hold, settling it first`
+        );
+      }
       const settled = await this.settleOpenRequest(row, form);
       if (settled === 'paid') {
         this.logger.log(
@@ -4134,11 +4192,10 @@ export class FormsService {
       await this.submissionRepo.manager.transaction('READ COMMITTED', async (manager) => {
         await this.assertAssociationLiveUnderLock(manager, form, 'submit');
         await lockFormSeats(manager, form.id);
-        // A promoted answer still within its hold holds its OWN seat: it needs no free one.
-        const ownSeat =
-          (await manager.count(Submission, {
-            where: livePaymentDueWhere(form.id, { id: submissionId }),
-          })) > 0;
+        // A promoted answer still within its hold, or a pending one whose request is retried within
+        // its hold, holds its OWN seat: it needs no free one (counting it would refuse the row
+        // against itself).
+        const ownSeat = holdsOwnSeat;
         // As in `submit`: the first in line takes every free place BEFORE this answer counts one.
         if (form.maxSubmissions && !ownSeat) {
           promotedHere = await promoteFromWaitlist(
@@ -5099,7 +5156,8 @@ export class FormsService {
         const reissue = await this.associationsService.revertLydiaReadinessAfterRefusal(
           connectAccountId,
           cause,
-          { path: opts.guest ? 'form-guest' : 'form', id: submissionId }
+          { path: opts.guest ? 'form-guest' : 'form', id: submissionId },
+          lydiaRefusalDetail(err)
         );
         if (!reissue) throw err;
         // A bridge's switch back (owner, 2026-11-13): error 5 on the Business a switch made
@@ -5189,10 +5247,12 @@ export class FormsService {
       );
       const cause = lydiaReadinessRefusal(err);
       if (cause && connectAccountId && !reverted) {
-        await this.associationsService.revertLydiaReadinessAfterRefusal(connectAccountId, cause, {
-          path: opts.guest ? 'form-guest' : 'form',
-          id: submissionId,
-        });
+        await this.associationsService.revertLydiaReadinessAfterRefusal(
+          connectAccountId,
+          cause,
+          { path: opts.guest ? 'form-guest' : 'form', id: submissionId },
+          lydiaRefusalDetail(err)
+        );
       }
       throw mapCorePaymentError(err, this.logger, 'Forms');
     }
@@ -8307,7 +8367,7 @@ export class FormsService {
     const oldMediaId = form.imageMediaId;
     await this.formRepo.update(formId, { imageMediaId: mediaId, imageUrl });
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.associationsService.deleteMediaBestEffort(oldMediaId, authorization);
+      await this.associationsService.releaseMedia(oldMediaId, 'a form banner was replaced');
     }
     return this.formRepo.findOne({ where: { id: formId } });
   }

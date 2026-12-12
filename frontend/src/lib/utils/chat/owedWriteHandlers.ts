@@ -26,6 +26,12 @@ import {
   type OwedWrite,
 } from './owedWrites';
 import type { ReportReason } from '$lib/moderation/reasons';
+import {
+  deliverPostReaction,
+  deliverPostVote,
+  OWED_POST_REACTION,
+  OWED_POST_VOTE,
+} from '$lib/posts/postSetWritesOwed';
 
 /** Owed kind of a salon edit; target is the edited message id. */
 export const OWED_SALON_EDIT = 'salon-edit';
@@ -162,10 +168,29 @@ const salonPoll: OwedHandler = async (entry: OwedWrite, userId: string) => {
   }
 };
 
+/** The session must be the account that owes the write: one account's write never goes under another's. */
+function assertSessionIs(userId: string): void {
+  if ((currentUserId() ?? '').toLowerCase() !== userId.toLowerCase()) {
+    throw new OwedWriteNotReadyError('the session is not this account');
+  }
+}
+
+const postReaction: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverPostReaction(entry, userId);
+};
+
+const postVote: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverPostVote(entry, userId);
+};
+
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_EDIT, salonEdit);
   registerOwedHandler(OWED_SALON_REACTION, salonReaction);
   registerOwedHandler(OWED_REPORT, report);
   registerOwedHandler(OWED_SALON_POLL, salonPoll);
+  registerOwedHandler(OWED_POST_REACTION, postReaction);
+  registerOwedHandler(OWED_POST_VOTE, postVote);
 }

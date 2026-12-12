@@ -41,6 +41,25 @@ size on the iPhone 12) keeps its old height with a `min-h-*` utility.
 An invalid field has a red halo, at rest and on focus, as well as the red edge: a 1 px red line alone
 reads as decoration.
 
+### No focus highlight on a text field (owner, 2026-12-09)
+
+A focused text-entry field looks like the resting one: no yellow border, glow, ring or fill ("le regard
+est deja la, pas besoin de le souligner"); the caret is the signal. It is done at the source:
+`controlClass` (Input, Select) and `.ui-textarea` carry no focus style, `app.css` ends with one
+transparent-outline rule for text inputs, and the hand-styled fields lost their `focus:` classes. The
+invalid halo is the one exception and is the same at rest and on focus. `focus-visible` rings stay on
+buttons, links, tabs and toggles. `contenteditable` editors (`MentionComposerInput`, behind
+`MarkdownComposerField`) carry only `outline-none`, and a caller's `editorClass` is a field class too.
+
+Guard: `ui/noFieldFocusHighlight.test.ts` reads Tailwind variants token by token (`focus:`,
+`focus-visible:`, `focus-within:`, `group-focus:`, `peer-focus:`, `has-[:focus]:`, `[&:focus]:`,
+`[&_input]:focus:` on a wrapper) on every `<input>`, `<textarea>`, `Input`, `Textarea`,
+`contenteditable` and `editorClass`/`inputClass` tag (a literal `type` of checkbox, radio, range,
+color, file, button, submit, reset or image is not a text field; a dynamic `type={}` is). It follows
+a class constant or helper those tags use, in the same file or exported from another `.ts` or
+`.svelte`, and reads every `<style>` block and stylesheet for a `:focus` rule that paints. The
+helpers are self-tested on synthetic sources.
+
 They are read by ONE class, `.ui-control` (with `--compact` and `--icon`), in the components layer
 of `app.css`. It carries geometry only; colour and type belong to each component. A call-site
 utility (`w-full`, `px-8`) still wins over it, but a call site should never spell a height, a
@@ -61,7 +80,7 @@ padding or a corner on a control: that is the drift this page exists to stop.
   `outline` variant (a 2 px black edge, the one in the screenshot) is gone: its three users are
   `secondary`.
 - **`Input.svelte`** - THE text field (there is no separate `Field`; a parallel one would be the
-  drift again). `density="compact"` for the dense case.
+  drift again). `density="compact"` for the dense case, `quiet` for a flat line in a hairline-separated form (the mail composer).
 - **`Select.svelte`** - a labelled `Picker` (the app's own sheet/popover, never the system's
   native select on Android). `Picker variant="field"` is the same box when no label is wanted.
   `Picker`'s field density now defaults to `default` (it used to default to compact, a 38 px box
@@ -150,12 +169,12 @@ Existing components, found before writing any: `ui/Button`, `ui/Input`, `ui/Sele
   governed by `touchTargets.test.ts`, which this page does not replace.
 - Switches and checkboxes are not controls in the sense of the three decisions.
 
-## The stock is drained to zero for 1.10.0 (owner, 2026-12-08)
+## The stock is drained to zero for 1.10.2 (owner, 2026-12-08, retargeted 2026-12-12)
 
 The ratchet above stops growth and nothing else: between 2026-11-07 and 2026-12-08 it moved from 263
 files and 833 raw controls to 251 and 787, because no one had planned to empty it. The owner confirmed
-the three decisions of 2026-11-07 (and the 8px corner) and chose to **drain the stock to ZERO before
-1.10.0**, one pull request per zone, ending with the deletion of `rawControlsRatchet.json` so the guard
+the three decisions of 2026-11-07 (and the 8px corner) and chose to **drain the stock to ZERO
+before 1.10.0** (it shipped without it; now 1.10.2), one pull request per zone, ending with the deletion of `rawControlsRatchet.json` so the guard
 becomes absolute ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). The zones,
 with their files and counts:
 
@@ -173,3 +192,21 @@ Pills (999px) are for chips, filters and badges only, never for a button. The sa
 mandatory component, a test, its own ratchet, its own drain entries) now covers the back arrow
 (`layout/PageHeader.svelte`, `backPatternGuard.test.ts`), then the empty state, the desktop page layout
 and the legal-page shell.
+
+## The quiet field's contrast (2026-12-08)
+
+The quiet `Input` has no box, so its placeholder and the hairline under it are the whole field. Measured
+from the real tokens of `app.css` (WCAG relative luminance, on `--cn-surface`; asserted by
+`components/ui/quietContrast.test.ts`, which reads both themes from the file):
+
+| What | Before | After | Bar |
+| --- | --- | --- | --- |
+| Typed text (`--text-main`) | 20.38 light, 15.00 dark | unchanged | 4.5 |
+| Placeholder | `--text-muted` at 60%: 2.49 light, 3.94 dark (both FAIL) | `--text-muted` alone: 5.60 light, 8.91 dark | 4.5 |
+| Field hairline | `--cn-border` (10%): 1.25 light, 1.31 dark (FAIL) | new `--cn-border-field`: 3.36 light (45% black), 3.21 dark (35% white) | 3 (1.4.11) |
+
+`--cn-border` stays for cards and dividers (it feeds hundreds of sites and must stay discreet);
+`border-cn-border-field` is for a line that is a field's only affordance. The quiet control is used by
+the mail composer and its recipient field only (the other `quiet` props in the tree belong to the video
+sound button, a different component), so no other screen changes. Not yet taken: dark screenshots of the
+composer at 390 and 1280 px, before and after (no mailbox is reachable from the worktree); owed as a reading.

@@ -60,11 +60,15 @@ What they cannot see is declared in `knip.json`:
 
 - `kit.config.js` (read by `vite.config.js`, which names the two adapters), `src/env.ts` (the
   SvelteKit 3 env declaration, read by `$app/env`), `src/lib/mlsServicePlatform.native.ts` (swapped
-  in by `platformMlsService()` in `vite.config.js` for the native build);
+  in by `platformMlsService()` in `vite.config.js` for the native build), and
+  `src/lib/workers/standIns/auth.ts` and `openExternal.ts` (linked by `worker.plugins`,
+  `workerStandIns.js`, never imported by name);
 - `scripts/**` (run by hand or by the Makefile);
 - `ignoreUnresolved`: the generated `$lib/wasm`, `$lib/proto/canari` and `$lib/paraglide`, which are
   not in git;
-- `ignoreDependencies`: `emoji-picker-element-data` (read by `tools/emoji-data/sync.mjs`);
+- `ignoreDependencies`: `emoji-picker-element-data` (read by `tools/emoji-data/sync.mjs`), and the two
+  inlang plugins `@inlang/plugin-message-format` and `@inlang/plugin-m-function-matcher` (loaded by path
+  from `project.inlang/settings.json`, which knip does not read);
   `ignoreBinaries`: `wasm-pack`. **`husky` is deliberately NOT listed (2026-11-18):** this page said
   it was; #3623 removed the entry together with the unused `husky` devDependency and the page was not updated. Measured with `bun x knip --dependencies`: knip
   reports no unlisted or unused `husky`, because `frontend/package.json` does not depend on the
@@ -126,3 +130,11 @@ silencing. A new one needs the same shape.
 
 Frontend only so far: the four NestJS apps are the next measurement to bring in (knip per app,
 same ratchet). Progress is the baseline file itself.
+
+## knip 6.51 sees exports used only inside their own file (2026-12-08)
+
+knip 6.50.0 to 6.51.1 (Dependabot, the frontend development dependencies) began reporting an export
+that is read only by its own file: nine of them (eight exports, one type), measured by running both
+versions on the same tree. Each was checked: no other file imports it, the `export` was never
+needed. The fix is the deletion of the `export` keyword, not a higher baseline. The baseline is
+unchanged.

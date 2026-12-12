@@ -11,6 +11,10 @@ import {
   mailtoMessage,
   quoteLines,
   replyMessage,
+  bodyWithoutQuote,
+  joinQuote,
+  quoteForDisplay,
+  splitQuote,
 } from './mailCompose';
 import type { MailMessage } from './mailTypes';
 
@@ -280,5 +284,37 @@ describe('mailtoMessage (second review, M-6)', () => {
   it('answers null for anything that is not a mailto link', () => {
     expect(mailtoMessage('https://example.test')).toBeNull();
     expect(mailtoMessage('MAILTO:a@b.test')?.to).toEqual([to('a@b.test')]);
+  });
+});
+
+describe('the quote apart from the field', () => {
+  it('split then join gives back exactly what replyMessage and forwardMessage built', () => {
+    for (const built of [replyMessage(original(), 'reply', SELF), forwardMessage(original())]) {
+      const { body, quote } = splitQuote(built);
+      expect(body).toBe('');
+      expect(quote.length).toBeGreaterThan(0);
+      expect(joinQuote(body, quote)).toBe(built.text);
+    }
+  });
+
+  it('a message without an origin has no quote (a mailto: body stays in the field)', () => {
+    const typed = { ...emptyMessage(), text: '\n\nhello' };
+    expect(splitQuote(typed)).toEqual({ body: '\n\nhello', quote: '' });
+  });
+
+  it('bodyWithoutQuote strips the quote once, and drops it when the text no longer ends with it', () => {
+    expect(bodyWithoutQuote('Hi\n\nQ', 'Q')).toEqual({ body: 'Hi', quote: 'Q' });
+    expect(bodyWithoutQuote('Hi\n\nQ edited', 'Q')).toEqual({ body: 'Hi\n\nQ edited', quote: '' });
+  });
+
+  it('quoteForDisplay removes the chevrons of a reply and splits a forward at its header', () => {
+    expect(quoteForDisplay('On x wrote:\n> a\n>> b\n> ', 'reply')).toEqual({
+      head: 'On x wrote:',
+      body: 'a\n> b\n',
+    });
+    expect(quoteForDisplay('H1\nH2\n\n> raw', 'forward')).toEqual({
+      head: 'H1\nH2',
+      body: '> raw',
+    });
   });
 });

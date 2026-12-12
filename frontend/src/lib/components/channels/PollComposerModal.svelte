@@ -136,7 +136,7 @@
         bind:value={question}
         maxlength="300"
         placeholder={m.channel_poll_question_placeholder()}
-        class="border-cn-border text-text-main focus:ring-accent/40 w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:ring-2 focus:outline-none"
+        class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
       />
     </div>
 

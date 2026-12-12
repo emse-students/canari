@@ -104,4 +104,20 @@ describe('an unproven answer is logged by its path, never its query', () => {
     expect(lines.some((l) => l.includes('/api/mls/mail/gravatar'))).toBe(true);
     expect(lines.join('\n')).not.toContain(hash);
   });
+
+  it("a marked image answer (the relay's face) is the API's: no 'not proven' line", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'debug').mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(' '));
+    });
+    const face = (headers: Record<string, string>) =>
+      vi.fn(
+        async () => new Response(new Uint8Array([0x89]), { status: 200, headers })
+      ) as unknown as typeof fetch;
+    await trackedFetch(face({ 'content-type': 'image/png', 'x-canari-api': '1' }), '/api/x', {});
+    expect(lines.filter((l) => l.includes('not proven'))).toEqual([]);
+    await trackedFetch(face({ 'content-type': 'image/png' }), '/api/x', {});
+    spy.mockRestore();
+    expect(lines.filter((l) => l.includes('not proven'))).toHaveLength(1);
+  });
 });

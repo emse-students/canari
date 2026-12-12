@@ -27,7 +27,6 @@ describe('submission responses - nothing a client could pay or cancel with', () 
     id: '11111111-1111-4111-8111-111111111111',
     formId: 'f1',
     userId: 'user-SECRET-owner',
-    email: 'payer@example.com',
     answers: { q1: ['a'] },
     totalPaid: 1500,
     paymentStatus: 'pending_cash',
@@ -112,7 +111,6 @@ describe('submission responses - nothing a client could pay or cancel with', () 
     assertNothingPrivate(response);
     expect(response).toMatchObject({
       userId: 'user-SECRET-owner',
-      email: 'payer@example.com',
       reference: null,
     });
   });

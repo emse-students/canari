@@ -120,6 +120,14 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        // CANARI PATCH: a destroyed WebView still reports its history to the activity it belonged to, and the
+        // app plugin then asks it canGoBack, which logs a cr_AwContents stack per call. Nobody is left to
+        // read that history (the new activity has its own WebView), so the report stops here.
+        val rustWebView = view as RustWebView
+        if (rustWebView.isDestroyed) {
+            rustWebView.logDroppedOnce("history change")
+            return
+        }
         super.doUpdateVisitedHistory(view, url, isReload)
         (view.context as? WryActivity)?.onWebViewHistoryChanged(view)
 

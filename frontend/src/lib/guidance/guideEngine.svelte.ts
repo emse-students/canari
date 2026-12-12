@@ -5,6 +5,7 @@ import type {
   GuideDefinition,
   GuideEndReason,
   GuideLayout,
+  GuideNewsItem,
   GuidePlacement,
   GuideStep,
 } from './guideTypes';
@@ -85,6 +86,8 @@ export interface GuideView {
   readonly anchorId: string | null;
   readonly title: () => string;
   readonly body: () => string;
+  /** A news step's one-line items; empty for every other step. */
+  readonly items: readonly GuideNewsItem[];
   readonly placement: GuidePlacement;
   /** 1-based, among the steps this layout shows. */
   readonly position: number;
@@ -136,7 +139,8 @@ export class GuideEngine {
       step,
       anchorId: byLayout(step.anchor, run.layout),
       title: byLayout(step.title, run.layout),
-      body: byLayout(step.body, run.layout),
+      body: step.body ? byLayout(step.body, run.layout) : () => '',
+      items: step.items ?? [],
       placement: byLayout(step.placement ?? 'auto', run.layout),
       position: run.index + 1,
       total: run.steps.length,
@@ -241,6 +245,7 @@ export class GuideEngine {
         this.#run = { ...run, index: i, shown: run.shown + 1 };
         this.#shownThisVisit = true;
         Log.d('guide', `${run.guide.id}: step ${step.id} (${i + 1}/${run.steps.length})`);
+        this.#recordOnShow(run.guide, run.steps.length);
         return;
       }
       Log.i('guide', `${run.guide.id}: step ${step.id} skipped - ${anchor} is no longer rendered`);
@@ -253,6 +258,18 @@ export class GuideEngine {
       return;
     }
     this.end('finished');
+  }
+
+  /**
+   * A ONE-STEP HINT IS READ BY BEING SHOWN. It is not modal and nothing ends it but the reader's
+   * own gesture or a navigation, so a reload, a closed tab or a killed app leaves the run open and
+   * recorded nothing - the hint then came back on every load (CanaReels, 2026-12-08). Recording at
+   * the first showing makes "once" durable; a multi-step hint or a tour still records at its end.
+   */
+  #recordOnShow(guide: GuideDefinition, stepCount: number): void {
+    if (guide.kind !== 'hint' || stepCount !== 1 || this.env.isSeen(guide.id)) return;
+    Log.i('guide', `${guide.id}: one-step hint recorded as seen when shown`);
+    this.env.markSeen(guide.id);
   }
 
   /** The reader's "Next" (or the last step's "Done"). */

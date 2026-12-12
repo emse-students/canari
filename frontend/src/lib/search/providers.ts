@@ -20,12 +20,26 @@ import { markdownToPlainText } from '$lib/seo/text';
 import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
 import type { SettingsSearchEntry } from '$lib/settings/settingsSections';
 import { directoryUserFacts } from '$lib/directory/userFacts';
+import { directConversationTitle } from '$lib/utils/chat/directConversationTitle';
+import { visibleNickname } from '$lib/utils/users/conversationNicknames.svelte';
+import type { ConversationFace } from '$lib/components/chat/ConversationAvatar.svelte';
 import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
 import { exactDate, timeAgo } from '$lib/utils/time';
 import { foldQuery, rankByLabels } from './rank';
 import { snippetAround } from './snippet';
 import type { LocalMessageIndex } from './localMessageIndex';
 import type { SearchHit, SearchProvider } from './types';
+
+/** One directory row as a result row: avatar, name, promo line (the people row of every search). */
+function personHit(u: DirectorySearchResult['users'][number]): SearchHit {
+  return {
+    key: u.id,
+    title: u.displayName?.trim() || getUserDisplayNameSync(u.id, m.user_unknown_label()),
+    subtitle: directoryUserFacts(u).join(' · ') || undefined,
+    href: `/profile/${encodeURIComponent(u.id)}`,
+    avatarUserId: u.id,
+  };
+}
 
 /** Personnes: the directory's own query, ranked by the server (`userSearch.ts`, trigram). */
 export function peopleProvider(deps: {
@@ -36,16 +50,44 @@ export function peopleProvider(deps: {
     source: 'server',
     async search({ query, limit }) {
       const res = await deps.searchDirectory({ q: query.trim(), limit });
-      return {
-        total: res.total,
-        hits: res.users.map((u) => ({
-          key: u.id,
-          title: u.displayName?.trim() || getUserDisplayNameSync(u.id, m.user_unknown_label()),
-          subtitle: directoryUserFacts(u).join(' · ') || undefined,
-          href: `/profile/${encodeURIComponent(u.id)}`,
-          avatarUserId: u.id,
-        })),
-      };
+      return { total: res.total, hits: res.users.map(personHit) };
+    },
+  };
+}
+
+/**
+ * THE PEOPLE OF THE CHAT LIST'S SEARCH (owner, 2026-12-09): the same directory query as
+ * {@link peopleProvider}, minus the reader, the people who already have a direct conversation (the
+ * Discussions rows above show those) and the accounts the reader blocked. A row does not open a
+ * profile: it starts the direct conversation through `start`, the "+" panel's own path.
+ */
+export function discussionPeopleProvider(deps: {
+  searchDirectory: (p: { q: string; limit: number }) => Promise<DirectorySearchResult>;
+  /** Everyone who already has a direct conversation with the reader. */
+  directPeers: () => Promise<string[]>;
+  /** The accounts the reader blocked. */
+  blocked: () => Promise<string[]>;
+  selfId: () => string;
+  start: (peerId: string) => void;
+}): SearchProvider {
+  return {
+    section: 'people',
+    source: 'server',
+    async search({ query, limit }) {
+      console.debug('[SEARCH] chat-list people: asking the directory');
+      const [res, peers, blocked] = await Promise.all([
+        deps.searchDirectory({ q: query.trim(), limit: limit + 10 }),
+        deps.directPeers(),
+        deps.blocked(),
+      ]);
+      const hidden = new Set(
+        [deps.selfId(), ...peers, ...blocked].map((id) => id.trim().toLowerCase())
+      );
+      const hits: SearchHit[] = res.users
+        .filter((u) => !hidden.has(u.id.trim().toLowerCase()))
+        .slice(0, limit)
+        .map((u) => ({ ...personHit(u), href: undefined, open: () => deps.start(u.id) }));
+      return { total: hits.length, hits };
     },
   };
 }
@@ -67,9 +109,10 @@ export interface DiscussionsDeps {
 
 /**
  * Discussions: conversation NAMES first (ranked, then most recent), then the MESSAGES holding every
- * typed word, newest first. Both read only what the device holds; the query never leaves it. The
- * names never wait for the message index: what it holds is answered now, flagged `partial` while it
- * fills.
+ * typed word, in the order the newest-first scan found them (an append never reorders). Both read
+ * only what the device holds; the query never leaves it. The names never wait for the message index:
+ * what it holds is answered now, flagged `partial` while a batch is being read, `more` while the scan
+ * rests with unread history, `complete` once everything was searched.
  */
 export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
   return {
@@ -86,27 +129,41 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
         key: `conversation/${c.meta.id}`,
         title: c.conversationType === 'self' ? deps.selfLabels()[0] : c.displayName,
         subtitle: c.lastActivityAt ? timeAgo(new Date(c.lastActivityAt).toISOString()) : undefined,
-        avatarUserId: conversationAvatar(c),
+        conversation: conversationFace(c),
         open: () => deps.open(c.meta.id),
       }));
       const index = deps.index();
       let messageHits: SearchHit[] = [];
       let messageTotal = 0;
       let partial = false;
+      let more = false;
+      let complete = false;
       if (index) {
-        // NEVER AWAITED: the names answer now, and the messages arrive as the index fills - it tells
-        // the search again as it reads (`LocalMessageIndex.filling`).
-        if (index.wants(conversations.map((c) => c.meta.id))) {
-          index
-            .refresh()
-            .catch((e: unknown) =>
-              console.error(`[SEARCH] the local index did not fill: ${String(e).slice(0, 200)}`)
-            );
-        }
-        partial = index.filling;
         const room = Math.max(0, limit - nameHits.length);
         const found = index.search(q, room);
         messageTotal = found.total;
+        // THE SCAN STOPS BY A PROOF, NEVER BY A CLOCK: the index reads one more batch only while the
+        // section holds fewer hits than it shows AND something is left unread. Each batch tells the
+        // search again (`onStoreChanged`), which lands here and decides again; a section that is full
+        // stops the scan, and "show more" (a larger `limit`) resumes it. NEVER AWAITED: the names
+        // and what is read answer now.
+        const exhausted = index.exhausted;
+        if (!exhausted && found.total < room) {
+          console.debug(
+            `[SEARCH] discussions: ${found.total}/${room} hit(s), reading the next batch`
+          );
+          index
+            .advance()
+            .catch((e: unknown) =>
+              console.error(`[SEARCH] the local index did not fill: ${String(e).slice(0, 200)}`)
+            );
+          partial = true;
+        } else if (!exhausted) {
+          console.debug(`[SEARCH] discussions: ${found.total}/${room} hit(s), the scan rests`);
+          more = true;
+        } else {
+          complete = true;
+        }
         messageHits = found.hits.flatMap((hit) => {
           const conv = byId.get(hit.conversationId);
           if (!conv) return [];
@@ -117,7 +174,7 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
               title,
               subtitle: timeAgo(new Date(hit.at).toISOString()),
               snippet: snippetAround(hit.text, q),
-              avatarUserId: conversationAvatar(conv),
+              conversation: conversationFace(conv),
               open: () => deps.open(hit.conversationId, hit.id),
             },
           ];
@@ -127,6 +184,8 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
         hits: [...nameHits, ...messageHits].slice(0, limit),
         total: nameHits.length + messageTotal,
         partial,
+        more,
+        complete,
       };
     },
   };
@@ -136,10 +195,28 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
  * A message row shows its CONVERSATION's face, the one its name row and the chat list show - never
  * the sender's. A sender's face is a request for that member's avatar (and name), so drawing it
  * would tell the server which members wrote the messages that matched (charter principle 1); the
- * conversation's face is one the chat list already loaded. A group shows the section's icon.
+ * conversation's face is one the chat list already loaded. An unnamed group's face is its
+ * members' ({@link ConversationFace.unnamed}).
  */
-function conversationAvatar(conv: HeldConversation): string | undefined {
-  return conv.conversationType === 'group' ? undefined : conv.contactId || undefined;
+function conversationFace(conv: HeldConversation): ConversationFace {
+  const direct = conv.conversationType === 'direct';
+  return {
+    conversationId: conv.meta.id,
+    contactName: conv.contactId,
+    // THE LIST'S OWN TITLE, so the initials and the name match the tile (nickname first).
+    displayName: direct
+      ? directConversationTitle({
+          nickname: visibleNickname(conv.meta.id, conv.contactId),
+          displayName: conv.displayName,
+          displayNameResolved: conv.displayNameResolved,
+          contactName: conv.contactId,
+          fallback: getUserDisplayNameSync(conv.contactId, conv.displayName),
+        })
+      : conv.displayName,
+    conversationType: conv.conversationType,
+    imageMediaId: conv.imageMediaId,
+    unnamed: conv.conversationType === 'group' && conv.unnamedGroup,
+  };
 }
 
 /** Communautés: the communities the reader belongs to and their salons, as the device holds them. */

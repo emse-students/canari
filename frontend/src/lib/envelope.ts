@@ -13,6 +13,7 @@ import type { MediaRef } from '$lib/media';
 import { stripInvisible } from '$lib/utils/users/visibleText';
 import { isReelMessage } from '$lib/reels/chatReel';
 import { isMediaLoudness } from '$lib/video/loudnessMeter';
+import { isMediaBatch } from '$lib/mediaBatch';
 import type { MessageReference } from '$lib/types';
 import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
 import { extractFirstUrl, gifPreviewUrl } from '$lib/utils/chat/messageDisplay';
@@ -418,6 +419,10 @@ export function parseEnvelope(content: string): MessageEnvelope {
                 : {}),
               // A video's or voice note's measured sound: kept only when it is one a player may apply.
               ...(isMediaLoudness(media.loudness) ? { loudness: media.loudness } : {}),
+              // The send this media belongs to: kept only as a whole batch (id and a count of 2+).
+              ...(isMediaBatch(media)
+                ? { batchId: media.batchId, batchCount: media.batchCount }
+                : {}),
             },
             caption: typeof obj.caption === 'string' ? obj.caption : undefined,
             replyTo: safeReplyTo(obj.replyTo),

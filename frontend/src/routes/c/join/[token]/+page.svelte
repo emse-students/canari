@@ -10,7 +10,7 @@
   import { refusalCode } from '$lib/utils/apiRefusal';
   import { openInvitedChannel } from '$lib/utils/chat/notificationRouting';
   import { currentUserId } from '$lib/stores/user';
-  import { apiAssetUrl } from '$lib/utils/apiUrl';
+  import { publicMediaSrc } from '$lib/utils/apiUrl';
   import { Users, LoaderCircle, CircleAlert } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -168,7 +168,7 @@
       >
         {#if preview.imageMediaId}
           <img
-            src={apiAssetUrl(`/api/media/public/${preview.imageMediaId}`)}
+            src={publicMediaSrc(preview.imageMediaId)}
             alt=""
             class="h-full w-full object-cover"
           />

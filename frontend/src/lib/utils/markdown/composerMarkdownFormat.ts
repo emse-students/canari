@@ -858,7 +858,7 @@ export async function applyComposerMarkdownFormat(
   if (!result) return;
   if (result.refused) {
     // The text stays as it is; the member is told, and the console already counted the shape.
-    showToast(m.md_toolbar_refused(), 'warning');
+    showToast(m.md_toolbar_refused(), 'error');
     return;
   }
 

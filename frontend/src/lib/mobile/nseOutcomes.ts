@@ -10,6 +10,7 @@
  *
  * Called at login and at every resume. Off iOS the command answers an empty list.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 
 /** The prefix every carried line is written under - what a reader of an exported log greps. */
@@ -50,7 +51,6 @@ export async function drainNseOutcomes(log: (line: string) => void): Promise<num
   if (!isTauriRuntime()) return 0;
   let lines: string[];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     lines = await invoke<string[]>('take_nse_outcomes');
   } catch (e) {
     log(`${NSE_OUTCOME_TAG} the extension's outcome log could not be taken: ${String(e)}`);

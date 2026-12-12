@@ -1,0 +1,11 @@
+{
+  "name": "canari-migration-baseline",
+  "private": true,
+  "type": "module",
+  "description": "Regenerates and verifies the per-service schema baselines (docs/wiki/infrastructure/migration-baseline.md)",
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@electric-sql/pglite-socket": "0.2.3",
+    "@electric-sql/pglite-tools": "0.5.3"
+  }
+}

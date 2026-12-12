@@ -2,6 +2,7 @@ import type { ConversationOutcome, ConversationRefusal } from './groupCreation';
 import {
   PENDING_CONTACT_KEY,
   PENDING_DIRECT_PEER_KEY,
+  notifyOpeningAskChanged,
   readCarriedConversation,
   type CarriedConversationKind,
 } from './selectionAcrossReload';
@@ -59,6 +60,7 @@ export function requestDirectConversationWith(
   storage: OpeningStorage
 ): void {
   storage.setItem(PENDING_DIRECT_PEER_KEY, JSON.stringify({ owner, peer: peerUserId }));
+  notifyOpeningAskChanged();
 }
 
 /** The stored person ask, or null when it is absent or not the shape this module writes. */

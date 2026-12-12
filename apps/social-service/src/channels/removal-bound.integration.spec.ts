@@ -19,8 +19,6 @@
  * `channel-unread-clear.integration.spec.ts` for why that order), dropped at the end.
  */
 import * as crypto from 'crypto';
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import { HttpException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
@@ -42,17 +40,12 @@ import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import type { RedisService } from '../common/redis';
+import { applyChannelSideTables } from '../common/testing/channel-schema.it-fixture';
 import { ACTIVITY_DUMP_SQL, untilWaiting } from '../common/lock-wait.it-fixture';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
-
-/** `distribution_departures`, as production gets it: every removal's roster write records into it. */
-const DEPARTURES_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '108_distribution_departures.sql'),
-  'utf8'
-);
 
 /**
  * The workspace of the suite, FRESH PER RUN: its removal lock (`community_removal:<id>`) is an advisory
@@ -138,7 +131,7 @@ maybe('a removal against PostgreSQL', () => {
     });
     await ds.initialize();
     await ds.synchronize();
-    await q(DEPARTURES_MIGRATION);
+    await applyChannelSideTables(q);
     // What an invitation asks before anything else: nobody here blocks anybody.
     await q(`CREATE TABLE user_blocks ("blockerId" varchar(255), "blockedId" varchar(255))`);
     service = new ChannelService(

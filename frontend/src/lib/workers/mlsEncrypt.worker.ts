@@ -1,52 +1,22 @@
-import { encryptMlsStateOnMainThread, loadMlsWasmModule } from '$lib/mls-client/mlsWasmLoader';
+import { createMlsEncryptHandler } from '$lib/mls-client/mlsEncryptWorkerHandler';
 import type {
   MlsEncryptErr,
   MlsEncryptOk,
   MlsEncryptRequest,
 } from '$lib/mls-client/mlsWorkerProtocol';
 
-/**
- * Some generated WASM glue paths still reference `window` unconditionally.
- * In worker context we alias it to globalThis to keep those paths functional.
- */
-const workerGlobal = globalThis as any;
-if (typeof workerGlobal.window === 'undefined') {
-  workerGlobal.window = workerGlobal;
-}
-
-let wasmReady: Promise<void> | null = null;
-
-/** Initialises the WASM module once per worker lifetime. */
-function ensureWasmReady(): Promise<void> {
-  if (!wasmReady) {
-    wasmReady = loadMlsWasmModule().then(() => undefined);
-  }
-  return wasmReady;
-}
-
 type EncryptWorkerScope = typeof self & {
-  onmessage: ((event: MessageEvent<MlsEncryptRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<MlsEncryptRequest>) => void | Promise<void>) | null;
   postMessage: (message: MlsEncryptOk | MlsEncryptErr, transfer?: Transferable[]) => void;
 };
 
 const workerScope = self as EncryptWorkerScope;
 
-workerScope.onmessage = async (event: MessageEvent<MlsEncryptRequest>) => {
+/** The seal itself is `mlsEncryptWorkerHandler.ts`, which the browser-wide MLS worker also runs inline. */
+const handle = createMlsEncryptHandler((message, transfer) =>
+  workerScope.postMessage(message, transfer)
+);
+workerScope.onmessage = (event: MessageEvent<MlsEncryptRequest>) => {
   if (event.origin && event.origin !== self.location.origin) return;
-  const msg = event.data;
-  if (!msg || msg.type !== 'encrypt') return;
-
-  const { plain, deviceKeyB64 } = msg.payload;
-  try {
-    await ensureWasmReady();
-    const encrypted = await encryptMlsStateOnMainThread(new Uint8Array(plain), deviceKeyB64);
-    const response: MlsEncryptOk = {
-      type: 'encrypt:ok',
-      payload: { encrypted: encrypted.slice().buffer },
-    };
-    workerScope.postMessage(response, [response.payload.encrypted]);
-  } catch (error) {
-    const message = String(error);
-    workerScope.postMessage({ type: 'encrypt:error', error: message });
-  }
+  return handle(event.data);
 };

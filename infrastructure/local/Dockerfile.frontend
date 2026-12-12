@@ -1425,10 +1425,10 @@ server {\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
     \n\
-    # MiConnect's push of a completed Alumni merge (D54): no session, a shared secret core-service checks\n\
-    # in constant time, rate-limited here (zone miconnect_hook). The body is a hint only - core-service\n\
-    # re-reads MiConnect before it acts.\n\
-    location = /api/hooks/miconnect/alumni-merge {\n\
+    # MiConnect's pushes: a completed Alumni merge (D54) and a NEW Alumni account (2026-12-09). No\n\
+    # session, a shared secret core-service checks in constant time, rate-limited here (zone\n\
+    # miconnect_hook). The body is a hint only - core-service re-reads MiConnect before it acts.\n\
+    location ~ "^/api/hooks/miconnect/(alumni-merge|alumni-account-created)\\z" {\n\
     limit_req zone=miconnect_hook burst=20 nodelay;\n\
     client_max_body_size 4k;\n\
     limit_req_status 429;\n\
@@ -1467,6 +1467,27 @@ server {\n\
     # time (~4300 a day on production, 2026-11-13): channel bodies are above the 16k default but small,\n\
     # so they stay in memory. The upload routes keep their own, deliberately.\n\
     client_body_buffer_size 128k;\n\
+    auth_request /internal/auth/verify;\n\
+    auth_request_set $user_id $upstream_http_x_user_id;\n\
+    auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
+    auth_request_set $global_admin $upstream_http_x_global_admin;\n\
+    auth_request_set $internal_token $upstream_http_x_internal_token;\n\
+    auth_request_set $session_id $upstream_http_x_session_id;\n\
+    proxy_set_header X-User-Id $user_id;\n\
+    proxy_set_header X-User-Logged-In $user_logged_in;\n\
+    proxy_set_header X-Global-Admin $global_admin;\n\
+    proxy_set_header X-Internal-Token $internal_token;\n\
+    proxy_set_header X-Session-Id $session_id;\n\
+    proxy_set_header X-Internal-Secret "";\n\
+    proxy_pass http://$target_social_service;\n\
+    proxy_set_header Host $host;\n\
+    proxy_set_header X-Real-IP $remote_addr;\n\
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
+    }\n\
+    \n\
+    # CanaQuiz authoring API (social-service): quizzes and their questions, 404 while CANAQUIZ_ENABLED is off
+    location /api/canaquiz {\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\

@@ -21,6 +21,8 @@ import { prefetchMlsWasmAtBoot } from '$lib/mls-client/wasmPrefetch';
 import { describeDeepLink } from '$lib/utils/logSanitize';
 import { installAppLinkClickHandler, isTauriRuntime } from '$lib/utils/openExternal';
 import { installConsoleIdTruncation } from '$lib/utils/logTruncate';
+import { installTauriCallbackAudit } from '$lib/utils/tauriCallbackAudit';
+import { installSvelteWarningAudit } from '$lib/utils/svelteWarningAudit';
 import { redactConsoleProse } from '$lib/utils/appLogRedact';
 import { captureConsoleLine, installAppLogFlushTriggers } from '$lib/utils/appLog';
 import { apiServiceOrigins } from '$lib/utils/apiUrl';
@@ -33,6 +35,8 @@ import { handleClientError } from '$lib/navigation/handleClientError';
 // log a store build keeps (docs/wiki/frontend/mobile.md#the-in-app-log).
 installConsoleIdTruncation(captureConsoleLine, redactConsoleProse);
 installAppLogFlushTriggers();
+installTauriCallbackAudit();
+installSvelteWarningAudit();
 
 // ════════════════════════════════════════════════════════════════════════════
 // THE BOOT BENCH OPENS HERE, NOT AT THE PIN

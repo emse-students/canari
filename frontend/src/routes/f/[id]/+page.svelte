@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { navigateExternal } from '$lib/utils/openExternal';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import { page } from '$app/state';
@@ -241,7 +242,6 @@
       });
       if (reply.checkoutUrl) {
         Log.d('PublicForm', `answer sent, to Lydia's payer page form=${form.id}`);
-        const { navigateExternal } = await import('$lib/utils/openExternal');
         await navigateExternal(reply.checkoutUrl);
         return;
       }

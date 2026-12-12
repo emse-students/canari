@@ -1,5 +1,9 @@
 import { redirect } from '@sveltejs/kit';
-import { editSectionHref, parseEditSection } from '$lib/associations/editSections';
+import {
+  editSectionHref,
+  parseEditSection,
+  resolveEditSection,
+} from '$lib/associations/editSections';
 import type { PageLoad } from './$types';
 
 /**
@@ -15,10 +19,11 @@ export const load: PageLoad = ({ params, url }) => {
   const slug = decodeURIComponent(params.slug ?? '');
   const legacy = url.searchParams.get('section');
   if (legacy !== null) {
-    redirect(307, editSectionHref(slug, parseEditSection(legacy)));
+    redirect(307, editSectionHref(slug, resolveEditSection(legacy)));
   }
   if (params.section && !parseEditSection(params.section)) {
-    redirect(307, editSectionHref(slug));
+    // An old segment goes to the section it moved to; an unknown one to the hub.
+    redirect(307, editSectionHref(slug, resolveEditSection(params.section)));
   }
   return {};
 };

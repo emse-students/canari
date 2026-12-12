@@ -10,7 +10,7 @@
     unreachableBytes,
     type BackendStorageUsage,
   } from '$lib/utils/backendStorage';
-  import { formatStorageBytes } from '$lib/utils/deviceStorage';
+  import { formatFileSize } from '$lib/utils/fileSize';
   import { HardDrive, Database, Server, RefreshCw, TriangleAlert } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { getLocale } from '$lib/paraglide/runtime';
@@ -130,7 +130,7 @@
       key: k.kind,
       label: KIND_LABEL[k.kind](),
       value: k.bytes,
-      valueLabel: m.admin_storage_bar_value({ size: formatStorageBytes(k.bytes), count: k.count }),
+      valueLabel: m.admin_storage_bar_value({ size: formatFileSize(k.bytes), count: k.count }),
       color: kindColor(k.kind),
     }))
   );
@@ -139,8 +139,8 @@
       const lower = i === 0 ? null : all[i - 1].upToBytes;
       const label =
         bucket.upToBytes === null
-          ? m.admin_storage_owners_bucket_over({ size: formatStorageBytes(lower ?? 0) })
-          : m.admin_storage_owners_bucket_under({ size: formatStorageBytes(bucket.upToBytes) });
+          ? m.admin_storage_owners_bucket_over({ size: formatFileSize(lower ?? 0) })
+          : m.admin_storage_owners_bucket_under({ size: formatFileSize(bucket.upToBytes) });
       return { key: String(i), label, value: bucket.owners, valueLabel: String(bucket.owners) };
     })
   );
@@ -149,7 +149,7 @@
       key: month.month,
       label: monthLabel(month.month, getLocale()),
       value: month.bytes,
-      valueLabel: formatStorageBytes(month.bytes),
+      valueLabel: formatFileSize(month.bytes),
     }))
   );
   const expiryBars = $derived<Bar[]>(
@@ -157,7 +157,7 @@
       key: e.bucket,
       label: EXPIRY_LABEL[e.bucket](),
       value: e.bytes,
-      valueLabel: m.admin_storage_bar_value({ size: formatStorageBytes(e.bytes), count: e.count }),
+      valueLabel: m.admin_storage_bar_value({ size: formatFileSize(e.bytes), count: e.count }),
       color: e.bucket === 'overdue' ? 'var(--chart-series-8)' : undefined,
     }))
   );
@@ -207,8 +207,8 @@
           </div>
           <p class="text-text-muted text-sm">
             {m.admin_storage_disk_used({
-              used: formatStorageBytes(usage.diskUsedBytes),
-              total: formatStorageBytes(usage.diskTotalBytes),
+              used: formatFileSize(usage.diskUsedBytes),
+              total: formatFileSize(usage.diskTotalBytes),
               percent: diskUsedPercent ?? 0,
             })}
           </p>
@@ -228,7 +228,7 @@
         </div>
         {#if usage.postgresBytes !== null}
           <p class="text-text-main text-2xl font-bold">
-            {formatStorageBytes(usage.postgresBytes)}
+            {formatFileSize(usage.postgresBytes)}
           </p>
         {:else}
           <p class="text-text-muted text-sm">{m.admin_storage_unavailable()}</p>
@@ -246,7 +246,7 @@
         </div>
         {#if usage.redisBytes !== null}
           <p class="text-text-main text-2xl font-bold">
-            {formatStorageBytes(usage.redisBytes)}
+            {formatFileSize(usage.redisBytes)}
           </p>
         {:else}
           <p class="text-text-muted text-sm">{m.admin_storage_unavailable()}</p>
@@ -270,7 +270,7 @@
         {#if media}
           <div>
             <p class="text-text-main text-2xl font-bold">
-              {formatStorageBytes(media.totalBytes)}
+              {formatFileSize(media.totalBytes)}
             </p>
             <p class="text-text-muted text-sm">
               {m.admin_storage_garage_object_count({ count: media.objectCount })}
@@ -316,10 +316,10 @@
               {@const pct = observatory.owners.percentiles}
               <p class="text-text-main text-sm font-semibold">
                 {m.admin_storage_owners_percentiles({
-                  p50: formatStorageBytes(pct.p50),
-                  p90: formatStorageBytes(pct.p90),
-                  p99: formatStorageBytes(pct.p99),
-                  max: formatStorageBytes(pct.max),
+                  p50: formatFileSize(pct.p50),
+                  p90: formatFileSize(pct.p90),
+                  p99: formatFileSize(pct.p99),
+                  max: formatFileSize(pct.max),
                 })}
               </p>
               <p class="text-text-muted text-sm">
@@ -347,7 +347,7 @@
               <p class="text-text-muted text-sm">
                 {m.admin_storage_owners_unattributed({
                   count: observatory.owners.unattributedCount,
-                  size: formatStorageBytes(observatory.owners.unattributedBytes),
+                  size: formatFileSize(observatory.owners.unattributedBytes),
                 })}
               </p>
             {/if}
@@ -396,7 +396,7 @@
                   <TriangleAlert size={16} class="mt-0.5 shrink-0" />
                   {m.admin_storage_media_retention_stalled({
                     count: retention.count,
-                    size: formatStorageBytes(retention.bytes),
+                    size: formatFileSize(retention.bytes),
                     age: Math.round(retention.oldestMs / DAY_MS),
                     days: retentionDays,
                   })}
@@ -405,7 +405,7 @@
                 <p class="text-text-muted text-sm">
                   {m.admin_storage_media_retention_pending({
                     count: retention.count,
-                    size: formatStorageBytes(retention.bytes),
+                    size: formatFileSize(retention.bytes),
                     days: retentionDays,
                   })}
                 </p>
@@ -429,14 +429,14 @@
                 <p class="text-text-main text-sm font-semibold">
                   {m.admin_storage_media_unreachable_some({
                     count: unreachableCount,
-                    size: formatStorageBytes(unreachable),
+                    size: formatFileSize(unreachable),
                   })}
                 </p>
                 {#if media.untrackedCount > 0}
                   <p class="text-text-muted text-sm">
                     {m.admin_storage_media_untracked({
                       count: media.untrackedCount,
-                      size: formatStorageBytes(media.untrackedBytes),
+                      size: formatFileSize(media.untrackedBytes),
                     })}
                   </p>
                 {/if}
@@ -444,7 +444,7 @@
                   <p class="text-text-muted text-sm">
                     {m.admin_storage_media_tombstoned({
                       count: media.tombstonedCount,
-                      size: formatStorageBytes(media.tombstonedBytes),
+                      size: formatFileSize(media.tombstonedBytes),
                     })}
                   </p>
                 {/if}
@@ -485,7 +485,7 @@
           <p class="text-text-muted text-sm">
             {m.admin_storage_replays({
               live: usage.replays.live,
-              size: formatStorageBytes(usage.replays.bytes),
+              size: formatFileSize(usage.replays.bytes),
               evictions: usage.replays.evictions,
             })}
           </p>
@@ -525,9 +525,9 @@
                   <div class="flex items-baseline justify-between gap-3">
                     <span class="text-text-main text-sm font-semibold">{row.table}</span>
                     <span class="text-text-muted text-sm">
-                      {formatStorageBytes(row.bytes)} &middot;
+                      {formatFileSize(row.bytes)} &middot;
                       {m.admin_storage_mls_table_live({
-                        size: formatStorageBytes(row.liveBytes),
+                        size: formatFileSize(row.liveBytes),
                       })} &middot;
                       {m.admin_storage_mls_table_rows({ rows: row.rows })}
                     </span>

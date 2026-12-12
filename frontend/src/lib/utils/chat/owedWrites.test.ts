@@ -11,6 +11,7 @@ import { TransportFailureError, TransientAnswerError } from '$lib/utils/transpor
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { SessionExpiredError } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
+import { playAppSound } from '$lib/utils/appSound';
 import {
   flushOwedWrites,
   forgetOwedWrite,
@@ -24,9 +25,12 @@ import {
   startOwedWrites,
 } from './owedWrites';
 
+vi.mock('$lib/utils/appSound', () => ({ playAppSound: vi.fn() }));
+
 const USER = 'User-A';
 
 beforeEach(() => {
+  vi.mocked(playAppSound).mockClear();
   localStorage.clear();
   connectivity.reset();
   resetOwedWritesForTest({ handlers: true });
@@ -107,6 +111,51 @@ describe('the durable owed writes', () => {
     registerOwedHandler('k', () => Promise.reject(make()));
     await flushOwedWrites(USER, 'test');
     expect(listOwedWrites(USER)).toHaveLength(1);
+  });
+
+  it('sounds "delivered" only for a write that was kept first, once, and never for one sent at once', async () => {
+    oweWrite(USER, { kind: 'now', target: 'a', payload: null });
+    registerOwedHandler('now', () => Promise.resolve());
+    await flushOwedWrites(USER, 'first try');
+    expect(playAppSound).not.toHaveBeenCalled();
+
+    oweWrite(USER, { kind: 'late', target: 'b', payload: null });
+    let up = false;
+    registerOwedHandler('late', () =>
+      up ? Promise.resolve() : Promise.reject(new TransportFailureError('offline'))
+    );
+    await flushOwedWrites(USER, 'no answer');
+    expect(playAppSound).not.toHaveBeenCalled();
+    up = true;
+    await flushOwedWrites(USER, 'back');
+    expect(playAppSound).toHaveBeenCalledTimes(1);
+    expect(playAppSound).toHaveBeenCalledWith('delivered');
+  });
+
+  it('sounds "delivered" ONCE for a sweep that delivers several kept writes', async () => {
+    let up = false;
+    registerOwedHandler('late', () =>
+      up ? Promise.resolve() : Promise.reject(new TransportFailureError('offline'))
+    );
+    for (const t of ['x', 'y', 'z']) oweWrite(USER, { kind: 'late', target: t, payload: null });
+    await flushOwedWrites(USER, 'no answer');
+    up = true;
+    await flushOwedWrites(USER, 'back');
+    expect(playAppSound).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not sound "delivered" for a write the server dropped after keeping it', async () => {
+    oweWrite(USER, { kind: 'late', target: 'c', payload: null });
+    let refuse = false;
+    registerOwedHandler('late', () =>
+      refuse
+        ? Promise.reject(new ApiRefusalError(403, null, 'forbidden'))
+        : Promise.reject(new TransportFailureError('offline'))
+    );
+    await flushOwedWrites(USER, 'no answer');
+    refuse = true;
+    await flushOwedWrites(USER, 'refused');
+    expect(playAppSound).not.toHaveBeenCalled();
   });
 
   it('a transient refresh answer is kept too', async () => {

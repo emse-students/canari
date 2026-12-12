@@ -29,7 +29,7 @@ object NotificationDeliveryState {
     private const val FILE = "notification_delivery_state.json"
 
     /** The messages and posts channels, by id - the two a missing notification is read from. */
-    private const val CHANNEL_MESSAGES = "canari_messages_v2"
+    private const val CHANNEL_MESSAGES = "canari_messages_v3"
     private const val CHANNEL_POSTS = "canari_social"
 
     /** `NotificationManager.IMPORTANCE_*` by name; any other value is `unspecified`. */

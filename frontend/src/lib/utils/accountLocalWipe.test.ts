@@ -74,6 +74,11 @@ vi.mock('$lib/services/biometric', () => ({
   },
 }));
 
+const purgeMedia = vi.fn(async (_u: string, _t: string): Promise<boolean> => true);
+vi.mock('$lib/utils/accountMediaCachePurge', () => ({
+  purgeMediaCachesOfAccount: (u: string, t: string) => purgeMedia(u, t),
+}));
+
 const AFTER_DELETE = { closeThisRunsHandles: true, expectNativeDatabase: false };
 
 const KEY_A = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
@@ -87,6 +92,7 @@ describe('wipeDeletedAccountLocalData', () => {
     keystore.clear();
     deleteKeyEntry.mockClear();
     invokeMock.mockClear();
+    purgeMedia.mockClear();
     localStorage.clear();
     sessionStorage.clear();
     vi.stubGlobal('indexedDB', {
@@ -183,6 +189,20 @@ describe('wipeDeletedAccountLocalData', () => {
       userId: 'user-a',
       expectDatabase: true,
     });
+  });
+
+  it('empties the device media caches for a deleted account and for a revoked one', async () => {
+    expect(await wipeDeletedAccountLocalData('user-a', AFTER_DELETE)).toEqual([]);
+    expect(purgeMedia).toHaveBeenCalledTimes(1);
+    expect(purgeMedia.mock.calls[0][0]).toBe('user-a');
+    await wipeDeletedAccountLocalData('user-c', { ...AFTER_DELETE, accountStillExists: true });
+    expect(purgeMedia).toHaveBeenCalledTimes(2);
+    expect(purgeMedia.mock.calls[1][0]).toBe('user-c');
+  });
+
+  it('reports a media cache purge that failed, so the wipe stays owed', async () => {
+    purgeMedia.mockRejectedValueOnce(new Error('denied'));
+    expect(await wipeDeletedAccountLocalData('user-a', AFTER_DELETE)).toEqual(['the media caches']);
   });
 
   it('reports a failing step and still runs the others', async () => {

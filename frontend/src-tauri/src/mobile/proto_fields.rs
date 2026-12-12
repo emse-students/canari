@@ -239,7 +239,10 @@ fn format_system_event_text(event: &str, data: &str, language: PushLanguage) -> 
         | "history_digest_request"
         | "history_pull"
         | "history_range"
-        | "history_state" => return None,
+        | "history_state"
+        // A silent name STATEMENT: it dates a group's name and rings nobody; the names copy learns it
+        // through [`name_statement_of`] (sealed-names.md).
+        | "groupNamed" => return None,
         _ => PushText::UnknownEvent(event),
     };
     Some(text.render(language))
@@ -349,6 +352,21 @@ fn graine_seeds(bytes: &[u8]) -> Option<Vec<serde_json::Value>> {
         }
     }
     Some(out)
+}
+
+/// The group-name statement a `SystemMsg` carries, in the shape `commands::group_names::read_name_statement`
+/// reads: `{"event", "data", "sentAt"}` for `groupRenamed` (a rename) and `groupNamed` (a silent
+/// statement), `None` for any other event. Only the plaintext the decrypt already produced is read: the
+/// author-signed `sentAt` rides with it so the receiver can bound the server's date.
+pub fn name_statement_of(event: &str, data: &str, sent_at: i64) -> Option<serde_json::Value> {
+    if event != "groupRenamed" && event != "groupNamed" {
+        return None;
+    }
+    log::debug!(
+        // log-safe: `event` is the frame's fixed kind word (groupNamed or groupRenamed), never the name.
+        "[PushBG] a name statement rides this frame: {event}"
+    );
+    Some(serde_json::json!({ "event": event, "data": data, "sentAt": sent_at }))
 }
 
 /// The `kind` of a decrypted frame that takes a reaction back: nothing to announce, ever.
@@ -526,12 +544,21 @@ pub fn extract_full_message_info(bytes: &[u8], language: PushLanguage) -> serde_
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_default();
         if !event.is_empty() {
+            let statement = name_statement_of(&event, &data, sent_at);
             if let Some(text) = format_system_event_text(&event, &data, language) {
-                return ok_message_json(text, message_id, sent_at, "system");
+                let mut out = ok_message_json(text, message_id, sent_at, "system");
+                if let Some(statement) = statement {
+                    out["nameStatement"] = statement;
+                }
+                return out;
             }
             // Silenced BY NAME (`format_system_event_text`): an event that is never news, named so
             // a salon push posts nothing rather than the generic line.
-            return serde_json::json!({ "ok": false, "kind": KIND_SILENT_EVENT });
+            let mut out = serde_json::json!({ "ok": false, "kind": KIND_SILENT_EVENT });
+            if let Some(statement) = statement {
+                out["nameStatement"] = statement;
+            }
+            return out;
         }
     }
 
@@ -1239,6 +1266,7 @@ mod tests {
             "history_pull",
             "history_range",
             "history_state",
+            "groupNamed",
         ] {
             assert!(
                 format_system_event_text(event, "{}", PushLanguage::French).is_none(),
@@ -1293,6 +1321,37 @@ mod tests {
         let info = extract_full_message_info(&msg, PushLanguage::French);
         assert_eq!(info["ok"], false);
         assert_eq!(info["kind"], KIND_SILENT_EVENT);
+    }
+
+    fn system_frame(event: &str, data: &str) -> Vec<u8> {
+        let mut system = Vec::new();
+        write_string_field(&mut system, 1, event);
+        write_string_field(&mut system, 2, data);
+        let mut msg = Vec::new();
+        write_bytes_field(&mut msg, 5, &system);
+        msg
+    }
+
+    #[test]
+    fn a_rename_carries_its_statement_and_a_silent_statement_rings_nobody() {
+        let data = r#"{"newName":"Les ROOTz"}"#;
+        let info =
+            extract_full_message_info(&system_frame("groupRenamed", data), PushLanguage::French);
+        assert_eq!(info["ok"], true);
+        assert_eq!(info["nameStatement"]["event"], "groupRenamed");
+        assert_eq!(info["nameStatement"]["data"], data);
+
+        let named = r#"{"name":"Les ROOTz"}"#;
+        let info =
+            extract_full_message_info(&system_frame("groupNamed", named), PushLanguage::French);
+        assert_eq!(info["ok"], false, "a statement is never a banner");
+        assert_eq!(info["kind"], KIND_SILENT_EVENT);
+        assert_eq!(info["nameStatement"]["event"], "groupNamed");
+
+        let other =
+            extract_full_message_info(&system_frame("edit_message", "{}"), PushLanguage::French);
+        assert!(other.get("nameStatement").is_none());
+        assert!(name_statement_of("memberAdded", "{}", 1).is_none());
     }
 
     #[test]

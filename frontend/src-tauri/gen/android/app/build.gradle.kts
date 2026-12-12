@@ -64,9 +64,10 @@ android {
             // Without this, R8 keeps EVERY resource, and therefore every class reachable from one -
             // which is how an unused UI library stayed in the DEX. `gradle.properties` already sets
             // `android.r8.optimizedResourceShrinking=true`, which did nothing at all while the
-            // shrinker itself was off. Safe mode is the default: a resource named through
-            // `Resources.getIdentifier` would still be kept, and this app has no such lookup
-            // anywhere (nor any `R.layout` reference - `activity_main.xml` says so itself).
+            // shrinker itself was off. The notification sounds are referenced BY NAME only (a channel
+            // sound URI, `ChannelSound.uri`), never through `R.raw`, so `res/raw/keep.xml` keeps the
+            // `canari_*` files deterministically and `notificationChannels.test.ts` asserts it
+            // (nor is there any `R.layout` reference - `activity_main.xml` says so itself).
             isShrinkResources = true
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }

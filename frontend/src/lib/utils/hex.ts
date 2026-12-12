@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { MlsResetUnsettledError, mlsStateLoadErrorOf } from '$lib/mls-client/mlsStateLoadError';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { endNativeMlsSession } from '$lib/utils/nativeMlsSession';
@@ -456,7 +457,6 @@ async function writeMlsState(
   if (latch?.isEnded()) return 'ended';
   if (isTauriRuntime()) {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       await invoke('save_mls_state', { userId, data: Array.from(bytes) });
       return 'written';
     } catch (e) {
@@ -718,7 +718,6 @@ const stateOrAbsent = (bytes: Uint8Array | null | undefined): Uint8Array | null 
  */
 export async function mlsStateSize(userId: string): Promise<number> {
   if (!isTauriRuntime()) return 0;
-  const { invoke } = await import('@tauri-apps/api/core');
   try {
     return await invoke<number>('mls_state_size', { userId });
   } catch (e) {
@@ -763,7 +762,6 @@ function resetRefusalOf(e: unknown): unknown {
  * step of a page that is gone, so a late commit of a reloaded page acts on nothing.
  */
 async function invokeResetStep<T>(command: string, args: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
   const { thisDocumentGeneration } = await import('$lib/services/pageGatewaySocket');
   const document = await thisDocumentGeneration();
   try {
@@ -851,7 +849,6 @@ export async function loadMlsState(userId: string): Promise<Uint8Array | null> {
 async function readMlsState(userId: string): Promise<Uint8Array | null> {
   if (isTauriRuntime()) {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       const res = await invoke<number[] | null>('load_mls_state', { userId });
       return res && Array.isArray(res) ? stateOrAbsent(Uint8Array.from(res)) : null;
     } catch (e) {

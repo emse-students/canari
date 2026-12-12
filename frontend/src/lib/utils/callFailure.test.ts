@@ -22,6 +22,19 @@ import {
 const SERVER_SENTENCE = 'calls/initiate failed (403): Groupe introuvable pour cet utilisateur';
 
 describe('describeCallFailure', () => {
+  it('says the two group refusals from their code, whatever the status or message', () => {
+    expect(
+      describeCallFailure(
+        new CallInitiateError('ring', 409, SERVER_SENTENCE, 'GROUP_CALL_ROOM_FULL')
+      )
+    ).toBe(m.call_room_full());
+    expect(
+      describeCallFailure(
+        new CallInitiateError('ring', 503, SERVER_SENTENCE, 'GROUP_CALL_RELAY_UNAVAILABLE')
+      )
+    ).toBe(m.call_group_relay_unavailable());
+  });
+
   it('reads a 404 as a group that has diverged, not as a missing item', () => {
     // The one deliberate departure from `describeApiRefusal`: its 404 line ("l'element n'existe
     // plus") is true and leaves the reader with nothing to do, while this one tells them the local

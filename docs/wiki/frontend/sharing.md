@@ -500,7 +500,7 @@ decorative glass play glyph (`VideoGlassGlyph`, no button), a reel as the 9:16 c
   viewport band (`nearViewport`); answers are cached (80, keyed viewer + post; a mounted card keeps
   its own copy, so an eviction costs only the next mount) and a post shared twice is one in-flight
   read, cleared on success and failure alike.
-- **One reel opener**: `SharedReelViewer` (lazy viewer, live token at the open) is what both this
+- **One reel opener**: `SharedReelViewer` (static `ReelViewer`, live token at the open) is what both this
   card and `LinkPreviewCard` mount; neither carries its own copy.
 - A post link typed inside a POST body (`PostContent`) keeps the generic card.
 
@@ -862,7 +862,7 @@ setup's, and the capture tells the gate before its thread starts), the plugin's
 `the_android_launch_sweep_leaves_a_pending_share_out_to_the_intake`,
 `ShareRulesTest.emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare` and `SharedOutGateTest`
 (a fresh task and a task recreated from recents whose share arrives by `onNewIntent` both keep it). Owed: the reading on the Mi 9T
-([backlog](../backlog.d/share-out-and-back-into-canari-reading.md)).
+(backlog).
 
 ## One copy helper, one share-failure path (2026-10-30)
 
@@ -895,3 +895,11 @@ Left generic on purpose: events (no address of their own - `/events` redirects t
 lives (opening one takes a seat, a preview must not). A 4xx is the server's ANSWER and the generic
 card is cached; a transport failure shows the same card but is not remembered, so the next card asks
 again. Both log at debug under `LINK_PREVIEW`. Tests: `canariLinkPreview.kinds.test.ts`.
+
+**A thumbnail URL is absolute (2026-12-09).** A community invite's image was the relative
+`/api/media/public/<id>`, which on `tauri://localhost` reaches no API (broken icon on iOS). Every
+public media id now goes through `publicMediaSrc` (`apiUrl.ts`, built on `mediaUrl()`), shared with
+`GroupAvatar` and the `/c/join` page. A card with no image, or whose image errors (logged under
+`LINK_PREVIEW`), draws the shared avatar placeholder with the community's initials
+(`CanariLinkPreview.placeholder`). Tests: `canariLinkPreview.communityInvite.test.ts`,
+`CanariLinkPreviewMedia.svelte.test.ts`.

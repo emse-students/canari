@@ -45,7 +45,7 @@
   const priced = $derived(showPriceModifier && !pricedByGrid);
 
   const fieldClass =
-    'w-full min-w-0 px-3 py-2.5 sm:px-4 sm:py-3 border-2 border-cn-border sm:border-black/10 dark:sm:border-white/10 rounded-xl sm:rounded-2xl text-sm sm:text-base text-text-main bg-(--cn-surface) outline-none transition-all placeholder:text-text-muted/50 focus:border-accent-icon focus:shadow-[0_0_0_4px_rgba(250,204,21,0.15)]';
+    'w-full min-w-0 px-3 py-2.5 sm:px-4 sm:py-3 border-2 border-cn-border sm:border-black/10 dark:sm:border-white/10 rounded-xl sm:rounded-2xl text-sm sm:text-base text-text-main bg-(--cn-surface) outline-none transition-all placeholder:text-text-muted/50';
 
   function addOption() {
     item.options = [

@@ -7,10 +7,27 @@ import {
   IsIn,
   IsInt,
   IsOptional,
+  IsString,
+  MaxLength,
   Max,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
+
+/** The pointer that made a game's trusted presses (`playContext.ts` of the frontend). */
+export const POINTER_TYPES = ['mouse', 'touch', 'pen', 'mixed'] as const;
+export type PointerType = (typeof POINTER_TYPES)[number];
+
+/** The kind of device a game was played on (`playContext.ts` of the frontend). */
+export const DEVICE_CLASSES = [
+  'android-app',
+  'ios-app',
+  'desktop-app',
+  'web-mobile',
+  'web-desktop',
+] as const;
+export type DeviceClass = (typeof DEVICE_CLASSES)[number];
 
 /** One timed dig / flag action from the client move log. */
 export class MinesweeperMoveDto {
@@ -42,12 +59,23 @@ export class MinesweeperMoveDto {
  * capped window below the server wall-clock (network / generation lag).
  */
 export class SubmitMinesweeperDto {
+  @ValidateIf((o: SubmitMinesweeperDto) => o.packedMoves === undefined)
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(20_000)
   @ValidateNested({ each: true })
   @Type(() => MinesweeperMoveDto)
   moves!: MinesweeperMoveDto[];
+
+  /**
+   * The log in `movePacking.ts`'s wire form, sent by builds since 1.9.3 in place of `moves` (a 20-40 KB JSON
+   * body was refused by a filter in front of the service). The controller unpacks it into `moves` before
+   * anything reads it; a text that does not unpack is a 400.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200_000)
+  packedMoves?: string;
 
   /** Local play timer from first dig to win: the scored time once the log is verified. */
   @Transform(({ value }) => Math.round(Number(value)))
@@ -77,4 +105,16 @@ export class SubmitMinesweeperDto {
   @IsOptional()
   @IsBoolean()
   domTampered?: boolean;
+
+  /**
+   * What the game was played with: the pointer of its trusted presses and the kind of device. CONTEXT a global admin
+   * reads on the profile page, never a reason to refuse or mark. Absent from builds that predate it.
+   */
+  @IsOptional()
+  @IsIn(POINTER_TYPES)
+  pointerType?: PointerType;
+
+  @IsOptional()
+  @IsIn(DEVICE_CLASSES)
+  deviceClass?: DeviceClass;
 }

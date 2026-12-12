@@ -353,6 +353,17 @@ jobs:
           echo "AAB: $AAB"
           echo "APK: $APK"
 
+      # The notification sounds are named by string only (ChannelSound.uri), so the resource shrinker
+      # keeps them only through res/raw/keep.xml; it may also rename them, so the gate counts the wavs.
+      - name: Check the built APK carries the seven notification sounds
+        env:
+          APK: ${{ steps.outputs.outputs.apk }}
+        run: |
+          set -euo pipefail
+          COUNT=$(unzip -Z1 "$APK" | grep -c '\.wav$' || true)
+          echo "wav files in the APK: $COUNT"
+          test "$COUNT" -ge 7 || { echo "::error::the release APK lost its notification sounds (res/raw/keep.xml)"; exit 1; }
+
       # BOTH ARTIFACTS MUST CARRY BOTH ABIs. A build that silently dropped one is a green gate and a
       # store that refuses part of the population, which is how the 32-bit phones were lost.
       - name: Check the built artifacts carry both ABIs

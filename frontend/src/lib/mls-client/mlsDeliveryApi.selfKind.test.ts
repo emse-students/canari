@@ -1,4 +1,5 @@
 import {
+  DirectConversationExistsError,
   MlsDeliveryApi,
   SelfConversationUnsupportedError,
   type MlsDeliveryFetch,
@@ -48,5 +49,31 @@ describe('createRemoteGroup, kind self', () => {
   it('an ordinary creation does not read the kind at all', async () => {
     const api = makeApi(async () => Response.json({ groupId: GROUP }));
     await expect(api.createRemoteGroup('Club', true)).resolves.toBe(GROUP);
+  });
+});
+
+describe('createRemoteGroup, a 1:1 the server already holds', () => {
+  it('throws the typed answer carrying the live group, without logging a failure', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = makeApi(async () =>
+      Response.json(
+        { code: 'DIRECT_CONVERSATION_EXISTS', message: 'exists', groupId: GROUP },
+        { status: 409 }
+      )
+    );
+    const answer = await api.createRemoteGroup('me::peer', false).catch((e: unknown) => e);
+    expect(answer).toBeInstanceOf(DirectConversationExistsError);
+    expect((answer as DirectConversationExistsError).groupId).toBe(GROUP);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('a 409 without its facts stays a plain failure', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = makeApi(async () => Response.json({ code: 'OTHER' }, { status: 409 }));
+    await expect(api.createRemoteGroup('me::peer', false)).rejects.toThrow(
+      'Failed to create remote group'
+    );
+    error.mockRestore();
   });
 });

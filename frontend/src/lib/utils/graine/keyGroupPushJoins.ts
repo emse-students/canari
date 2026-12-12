@@ -13,6 +13,7 @@
  * Taking clears the ledger, which is also what hands a refused or lost group back to the app's own
  * join: from this start on, the community loop owns it.
  */
+import { invoke } from '@tauri-apps/api/core';
 
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { channelScope, workspaceScope } from '$lib/mls-client/distributionScope';
@@ -127,7 +128,6 @@ export async function takeKeyGroupPushJoins(
   if (!isTauriRuntime()) return null;
   let entries: KeyGroupPushJoin[];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     entries = await invoke<KeyGroupPushJoin[]>('take_key_group_push_joins');
   } catch (e) {
     console.error('[KEY_GROUP_PUSH_JOIN] the push-join ledger could not be taken:', String(e));

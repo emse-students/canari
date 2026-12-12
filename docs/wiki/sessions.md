@@ -78,7 +78,7 @@ Android phone, two web devices. `previous` with a large `rotatedAgo` is a client
 generation behind: the server rotated, the answer never reached the awaited store write, and the
 device came back - when the user next opened the app, hours later - with the token it had sent. The
 60 s grace (`ROTATION_GRACE_SECONDS`) read that as a theft and revoked the session: a real sign-out,
-about 4 % of the iPhones on `1.8.3` in two days ([entry](backlog.d/p1-a-native-client-that-lost-a-rotation-answer-is-signed-out-as-a-replay.md)).
+about 4 % of the iPhones on `1.8.3` in two days ([entry](device-readings-1-10-1-prod.md)).
 iOS freezes the process with the request in flight; nothing on the client can guarantee a next
 refresh inside any fixed window.
 
@@ -247,6 +247,8 @@ line. That is exactly the lost answer this page fixes - the current token never 
 native builds older than `1.8.7`, which do not declare the receipt and were therefore still judged by
 the bare clock. A phone updates when its owner lets the store update it, so the fix reached none of the
 phones it was built for until they did.
+
+**Read after the stable carrying it (production `1.10.0`, ~34 h, read-only, 2026-12-11):** zero `replay detected` lines; eight `Refresh answered from the previous token` lines, all `protocol=receipt`, four with `rotatedAgo` over 60 s (309 s to 24290 s) - the lost answer, now answered instead of ending the session ([readings](device-readings-1-10-1-prod.md)).
 
 **The declaration had stopped deciding anything worth deciding.** Once the receipt rule took the floor
 ("never shorter than the clock", review of `e3affe0e2b`), it was the union of the two rules: answered

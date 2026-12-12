@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { confirmStore, resolveConfirm, showConfirm } from './confirm.svelte';
+import { confirmStore, resolveConfirm, showConfirm, showConfirmAnswer } from './confirm.svelte';
 
 /**
  * ONE SLOT MEANS EVERY DIALOG THAT LEAVES IT OWES AN ANSWER.
@@ -39,6 +39,17 @@ describe('the confirmation dialog store', () => {
     resolveConfirm(true);
     await expect(second).resolves.toBe(true);
     expect(confirmStore.pending).toBeNull();
+  });
+
+  it('tells a replaced dialog apart from a cancelled one', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = showConfirmAnswer('one');
+    void showConfirm('two');
+    await expect(first).resolves.toBe('replaced');
+    resolveConfirm(false);
+    const third = showConfirmAnswer('three');
+    resolveConfirm(false);
+    await expect(third).resolves.toBe('cancelled');
   });
 
   it('carries the labels the caller asked for, and falls back to the common ones', async () => {

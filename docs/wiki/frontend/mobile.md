@@ -148,6 +148,14 @@ on the three named buckets by name, never lists the app data directory. Same sha
 below: a destructive control reachable from a Settings page needs an allowlist of what it may
 touch, not a denylist of what to avoid.
 
+**The media caches and the wipes (2026-12-09).** The association-logo bucket is capped at 200 entries
+(`LOGO_CACHE_MAX_ENTRIES`, oldest written first) like the media bucket's byte cap. Deleting an account
+or revoking a device empties both buckets and the ledger through `purgeMediaCachesOfAccount`, but only
+when no other account lives on the install: the entries are keyed by content and the ledger holds no
+owner, so a per-account purge is impossible and a shared one would cut another account's cache. A
+sign-out keeps them. User avatars are not in Cache Storage. The test for "alone" fails CLOSED (review of #4675): the question is asked of every per-account key family in `localStorage` (`accountIdsIn`, so an account that signed in without a recorded device id counts) and of the native install list, and an unreadable store or any doubt means "not alone, keep", logged at warn. A purge that does run also revokes the idle decrypted and raw blob URLs (`dropIdleMediaBlobUrls`; the wipe does not always reload, held URLs are revoked by their holder on release) The decision:
+[media retention](../decisions/media-retention-2026-12-06.md) (2026-12-09 device-cache item).
+
 #### There is NO multi-statement transaction here, because the connection is not yours (WP-SQLTXN-1)
 
 `tauri-plugin-sql` opens the database with sqlx's `Pool::connect`, i.e. `PoolOptions::default()` and
@@ -671,8 +679,7 @@ not read (no storage, a discarded log, a failed read). A non-zero `G` is also ON
 gap, keyed durably by the record's key (`canari_applog_gaps_said`), so an export never repeats it. A
 seam that loses lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
 
-Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Reading owed:
-[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
+Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Closed 2026-12-11 (a many-trips soak test, mutation-proved).
 
 ### The push service's lines in the in-app log (2026-11-04)
 
@@ -926,6 +933,19 @@ still null) and a tap on the agenda or the moderation queue landed nowhere - the
 only because it publishes a target and lets a mounted effect route it. The router now routes nothing
 before `routerReady`, which the root layout resolves in its first `afterNavigate`: the same wait the
 iOS tap drain makes, for every branch. Test: `appLinkRouter.test.ts`.
+
+**OUR OWN SCHEME IS PARSED FROM THE STRING, NEVER BY THE ENGINE** (`parseOwnLink`,
+`$lib/mobile/ownSchemeLink.ts`, 2026-12-12). Sign-in on the Android 15 emulator was refused although
+the callback reached the app: the log read `Parsed URL protocol: fr.emse.canari: host:` (empty) and
+the link went to the unknown-host branch. Measured through the devtools forward: the emulator
+image's System WebView is Chromium 124, where `new URL('fr.emse.canari://callback/x?code=1')` gives
+host `""` and pathname `//callback/x` (a non-special scheme's host is not parsed); the bench phone's
+newer WebView parses an opaque host, so the same code worked there. The earlier `normalizeAppLink`
+(three slashes to two) could not help, the string was already the two-slash form. Now every consumer
+(the host tables in `appLinkRouter`, `appRouteForDeepLink`, `proposalQueueAssociationId`,
+`chatTargetOfLink`, `bannerRouteKey`, `describeDeepLink`) reads one `{name, pathname, search}` split
+from the string, for any run of slashes; only http(s) links go through `new URL`. Test:
+`appLinkRouter.test.ts` stubs `URL` as that engine, and fails if the router reads the host from it.
 
 The diagnosis is cheap when a cold start misbehaves, because each hop logs separately: the OS prints
 `START ... act=android.intent.action.VIEW dat=fr.emse.canari://chat/...`, the WebView prints
@@ -1442,18 +1462,19 @@ destination column is what the app opens, the coverage column is what a test or 
 | Notification | Channel | Destination field | App opens | Pinned by | Verdict |
 |---|---|---|---|---|---|
 | DM / group message | FCM + APNs (NSE) | `groupId` | `/chat`, conversation selected through `notifNav` (survives PIN, login, cold start) | NOTIF-7/7b `pending`; `notificationRouting` tests | routes; **no scroll to the message** (opens at the unread marker, by design) |
-| Message reaction | FCM + APNs | `groupId` | same conversation | NOTIF-15 | routes |
+| Message reaction | FCM + APNs | `groupId` | same conversation | NOTIF-15 ([read 2026-12-11](../device-verification.md#reaction-notification-reading-2026-12-11)) | routes |
 | Salon (community) message | FCM + APNs (NSE writes `chat/channel_<id>`) | `channelId` | `/communities`, channel selected, community derived by the sidebar | **NOTIF-7c / 7d `pending`** | routes by code; phone layout never read |
 | Mention, reply, comment on my post/comment | FCM + APNs | `postId` | `/posts/<id>` with comments open | `push-target.spec`, `deepLinkRoutes.test` | routes; **no comment anchor** (a long thread is not scrolled to the comment) |
 | Reaction to a post | FCM + APNs | `postId` | `/posts/<id>` | same | routes |
 | `association_post`, `followed_post`, `association_repost` | FCM + APNs | `postId` | `/posts/<id>` | same | routes |
-| `repost_proposed`, `coorganise_proposed` | FCM + APNs | none (`postId` is the RECEIVING association) | **was the feed `/posts`**; now `proposals/<associationId>` -> slug lookup -> `/associations/<slug>/edit/republications` | `push-target.spec`, `deepLinkRoutes.test` | **fixed on the branch**, never run on a phone |
+| `repost_proposed`, `coorganise_proposed` | FCM + APNs | none (`postId` is the RECEIVING association) | **was the feed `/posts`**; now `proposals/<associationId>` -> slug lookup -> `/associations/<slug>/edit/collaborations` | `push-target.spec`, `deepLinkRoutes.test` | **fixed on the branch**, never run on a phone |
 | `form_opening_soon`, `form_open` | FCM + APNs | `formId` | `/forms/<id>` | same | routes |
 | `form_paid_over_capacity` (organiser alert, 2026-10-22) | FCM + APNs | `target: 'form-responses'` + `formId` (wins over the plain `form/<id>`) -> `form-responses/<formId>` | `/forms?responses=<formId>`, that form's responses accordion opened | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test`, `page.responsesLink.svelte.test` | SWITCHED OFF until the floor covers #1911 ([forms](modules/forms.md#the-organiser-is-told-when-a-payment-lands-over-capacity-d3-built-2026-10-22-switched-off)); never run on a phone. A build older than this host's declaration drops the tap's link on Android (the app opens where it was) |
 | `booking_cancelled`, `booking_withdrawn`, `booking_added`, `booking_reminder` (WP-N, 2026-10-29) | FCM + APNs | `target: 'bookings'` (wins over `postId`, the booking) -> `bookings` | `/bookings` | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test` | SWITCHED OFF until the floor allows it ([bookings-chantier](../bookings-chantier.md#wp-n-as-built---the-bookings-notices-and-the-reminder-d53-2026-10-29)); never run on a phone. A build older than this host's declaration drops the tap's link on Android (the app opens where it was) |
 | `event_proposed` | FCM + APNs | `associationId`, `action` | `/admin/agenda` | same | routes (iOS read on hardware 2026-10-05) |
 | `event_validated/rejected/updated/deleted/pending` | FCM + APNs | same | `/calendar` | same | routes |
 | `profile_correction_applied/refused` | none (`skipPush`) | `requestId` | in-app row only, `/profile` | `notificationTarget.test` | no push by design |
+| `alumni_merge_done` | none (`skipPush`) | merge id | in-app row only, `/profile`; floor `1.10.1` | `notificationTarget.test` | no push by design ([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)) |
 | `live_cut`, `live_suspended`, `live_withdrawn` (WP-L8b, 2026-10-21) | FCM + APNs | `target: 'notifications'` (wins over `postId`, the live's or the member's id) | `/notifications`, where the inert row says it | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test` | never run on a phone; never muted by a category ([lives](../services/lives.md#the-three-pushes-a-broadcaster-gets-wp-l8b)) |
 
 A push whose target is `notifications`, tapped while `/notifications` is ALREADY the open page, is a `goto` to the same route: the page does not remount, so its `onMount` read never runs. The page re-reads on `afterNavigate` when the navigation lands on the route it left (`isReentryOfSameRoute`), once, and a fresh mount from another route is not a re-entry (fixed 2026-11-18; [entry, closed by the S5 readings](../device-verification.md#the-phone-readings-of-2026-11-18-s5-170-alpha12-the-alpha12-fixes-on-both-phones)).
@@ -1472,7 +1493,7 @@ PIN gate the iPhone opened the post after the PIN on a cold start (2026-10-05), 
 refresh then `abandon`; a form that is gone shows the forms page error state.
 
 **What the 2026-10-08 section navigation does to taps: nothing breaks.** The only association link a push can carry is the
-queue one, and `/associations/<slug>/edit/republications` is still a section key (`editSections.ts`, "old
+queue one, and `/associations/<slug>/edit/collaborations` is still a section key (`editSections.ts`, "old
 notifications link to it"); the legacy `?section=` form is redirected by `edit/[[section]]/+page.ts`. `/admin/agenda`
 exists. Nobody may reach a section they lack the right for: that is decided after the roster loads (`mayOpenEditSection`).
 
@@ -1541,6 +1562,11 @@ activity intent (`MAIN`), WebView state restore, history (the callback page alre
   `RustWebView.destroy()` in `isDestroyed`, and `Ipc` drops, with a `Log.w`, a message arriving after
   it, instead of calling `WebView.getUrl` (the `cr_AwContents` stack). Guard:
   `.github/scripts/tests/wry-ipc-destroyed-webview.test.mjs`.
+- **The history report stops at the destroyed WebView's client (2026-12-11).** The Mi 9T still logged
+  3-4 `cr_AwContents` stacks per recreation, from `RustWebViewClient.doUpdateVisitedHistory` ->
+  `TauriActivity.onWebViewHistoryChanged` -> `AppPlugin.updateCallback` (`canGoBack` on the dead view).
+  The client now returns early on `isDestroyed`, and both drops go through `RustWebView.logDroppedOnce`
+  (one line per destroyed WebView, a compare-and-set, no timer). Same guard test.
 
 **Why `fontScale|density` stay OUT of `configChanges`.** Declaring them would only hide the recreation
 for these two settings; any other recreation (locale, process death with
@@ -1812,7 +1838,7 @@ donate the leaving account's sender again. So:
   the sign-out's group delete and `deleteAll` both answered success from the APP process, the app's
   five share suggestions left the sheet, and two senders the extension had donated stayed:
   `INInteraction.delete` reaches what the CALLING bundle donated, and the extension is another
-  bundle ([the entry](../backlog.d/p2-the-share-sheet-still-offers-the-previous-account-s-sender-after-a-sign-out.md)).
+  bundle (the entry (entry deleted 2026-12-12)).
   So the extension keeps a ledger in the App Group store:
   - `message_donations_owner` names the account whose senders its group holds, written BEFORE
     every donation (`recordDonationsOwner`). A run donates nothing (no communication style, a
@@ -1892,7 +1918,7 @@ setting off still removes the share sheet's own suggestions.
 `CanariShowMessageNotification`) stays plain; the extension draws the push banners.
 **Compiled by CI only; owed on the iPhone 12** - Focus with Canari allowed lets a message through,
 Focus without it holds it back, the avatar shows, groups (and their mentions) show their name, a signed-out phone donates nothing
-([backlog](../backlog.d/ios-communication-notifications.md)).
+(backlog).
 
 ### The extension's copy of the state follows every write (2026-11-05)
 
@@ -2389,7 +2415,7 @@ halves agreeing field by field (`systemComponentsPatch.test.ts`); the Swift comp
   the content size, never during the user's own drag.
 - **The pill's title on two lines, its avatar without its disc, the dot clipped.** The configuration
   drew 17 pt and wrapped: the title now takes the web title's computed size (`[data-glass-title]`,
-  the patch's `titleSize`), bold, one line, truncated at the tail. `Avatar` puts the initials in a
+  the patch's `titleSize`), bold, one line, clipped and faded at its end (no ellipsis, 2026-12-11). `Avatar` puts the initials in a
   transparent `span` inside the disc, so the rasteriser now paints the first painted background up to
   the avatar node. And the bitmap is already round, so it is no longer sent `circular`: the plugin's
   second circular clip cut the presence dot, which sits past the inscribed circle.
@@ -3048,7 +3074,7 @@ on its edge (the range ignores a bottom inset since 2026-11-30, below), and leav
 **The frame is the keyboard's ONE inset, on both sides (2026-11-30).** On the iPhone 12
 (`1.8.0-alpha.6`, 2026-11-24) the page twice read `keyboard open 602px` for a 301 pt keyboard, the
 screen blank below a 195 px page and the native "+" stranded mid-screen until the keyboard hid
-([the entry](../backlog.d/p2-the-iphone-page-reads-a-doubled-keyboard-inset-and-stops-painting.md)).
+(the entry).
 Two sources had taken the keyboard off: the shell's frame and WebKit's own scroll-view inset. #4058
 detached WebKit's keyboard observers (`CanariDetachWebKitKeyboardInset`); three more pieces make the
 frame the only source whatever survives:
@@ -3282,6 +3308,8 @@ The fix rests on a defect in `showConfirm` that had to be closed with it: a seco
 overwrite the pending record INCLUDING its resolver, so the first promise never settled and any
 `await` on it waited for the rest of the process. The replaced dialog now answers `false`.
 
+**Two "Plus tard" end it (owner, 2026-12-08).** The rationale used to show at EVERY start: a decline stored nothing and the ladder runs once per process. `services/promptDeclinePolicy.ts` now keeps a decline COUNT per account on the device (`ACCOUNT_KEY.promptDeclines`, erased with the account's local data); at 2 the card never auto-shows again, and "Activer" ends it at once, granted or denied. No clock, no re-ask. The way back is Settings > Notifications (`PushPermissionSetting`, shown only in the app while the OS has the permission off; after an OS refusal it opens the app's system settings, since iOS never re-prompts and Android stops after two denials). A rationale replaced by another dialog before it was seen (`'replaced'`) is not counted as a decline. The card is `ConfirmDialog` on `ModalOverlay`. **The gap under it was the plate's margin plus the home-indicator inset (decided 2026-12-08, the iOS and Material sheet pattern, reversible):** on a phone every default bottom sheet is now flush with the screen's bottom edge, full width, bottom corners square, and `max(1rem, safe-area-inset-bottom)` is INNER padding, so the content clears the indicator and no page shows beneath. The design reference is silent on sheet margins. From `sm` up the centred dialog is unchanged; `phoneFullScreen` is unchanged; panels that are not sheets (`BootGate`, the mail menus) opt out with `flushSheet={false}` (`ModalOverlay.phoneFullScreen.svelte.test.ts`).
+
 ### Push notification handling
 
 `CanariFirebaseMessagingService.kt` - the single FCM handler:
@@ -3505,7 +3533,7 @@ pushed with the app in the background, then the app brought back - one line each
 `0 added, 2 upgraded`. That was a WARM resume, whose path already injected first; the owner's case is
 a page started anew (whether its native process survived is not in the log), and the reading owed
 is one:
-[the entry](../backlog.d/reading-owed-a-pushed-message-is-not-announced-again-at-a-cold-start-on-the-mi-9t.md).
+[the entry](../device-readings-1-10-1-mi9t-final.md).
 Tests: `AlertedMessageTest`, `SupersededLinesTest`, `ReadElsewhereMarksTest` (JVM),
 `announced_wire_tests` (Rust), `dismissedNotificationReplay.test.ts`, `startupOrder.test.ts`,
 `nativeNotification.test.ts`.
@@ -4017,6 +4045,51 @@ by design** (server-authoritative send, not the MLS outbox) - acknowledging or a
 the shade is a feature, not a repair ([backlog](../backlog.md)). The web has no service worker, so no
 web push actions exist.
 
+### How a reaction notifies its author - the one account
+
+**This is the ONE statement of the current truth** (read on the Mi 9T on 2026-12-11, 1:1 and group, 3 runs
+per state: [the reading](../device-verification.md#reaction-notification-reading-2026-12-11)); every
+other page links here. A reaction reaches its author by TWO independent triggers, deduplicated by
+identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never an in-app line:
+
+| Author's app | 1:1 and group (same rule) | Which trigger |
+|---|---|---|
+| Background, process alive | notification, `canari_reactions_v3`, title = the reactor, body "a réagi X à votre message" | the push (`type=social`, `reaction=true`) |
+| Killed (swiped away, evicted, OS-killed; FCM revives the process) | the same notification | the push |
+| Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
+| Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
+| Foreground, THAT conversation open | **nothing, by design** | the bubble on screen carries the reaction; both triggers stand down |
+| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/p3-a-conversation-created-offline-and-the-reaction-notice-are-not-owed.md) (`notifyReaction` is fire-and-forget) |
+
+A reaction by the author on their own message notifies nobody (the server drops it, MUT-13). A removal
+notifies nobody (a second tap on the same emoji toggles it off). On the web and desktop there is no
+push: only the frame trigger exists there.
+
+**The server half.** The reacting client sends the MLS control frame (silent) AND, when the target's
+author is not itself, `POST /api/mls/notify-reaction` (`notifyReaction`,
+`frontend/src/lib/utils/chat/reactionNotify.ts`, from `addReaction` in `utils/chat/messaging.ts`; a salon
+goes through `notifyReactionAuthor` in `useChannelWorkspaces.svelte.ts`). `notifyReaction` in
+`apps/chat-delivery-service/src/controllers/messaging.controller.ts` checks that the caller is a member
+(`assertCallerReactsIn`), drops an actor-is-author call, refuses a private conversation whose notification
+level is not `all` (a reaction is never a mention; a salon's level is not applied), and calls
+`sendPushToUser` with `type=social`, `reaction=true`, `groupId`, `messageId`, `emoji`, `senderId` (the
+actor), `deepLink` and the French legacy body. The push is content-free as to the message: an id, an
+emoji and the actor, never its text ([content-free-push](../protocols/content-free-push.md)). With
+`push_mode=wake` a `type=wake` message precedes it. Category `reactions` (`push-category.ts`).
+
+**The client half.** Android: `CanariFirebaseMessagingService.onMessageReceived` posts on
+`canari_reactions_v3` (one notification id and one key `reaction:<groupId>` per conversation: 1015 and 1016 on the bench) unless
+`ForegroundGuard.actsInForeground` holds, which logs `[PUSH_SHOW] outcome=suppressed-foreground-guard`.
+iOS: the NSE and `willPresent`, collapse id `reactionCollapseId`. Every client: `notifyInboundReaction`
+(`useMessaging`) asks the pure decision in `utils/chat/reactionNotification.ts`, which draws it when
+the conversation is off screen and the frame is LIVE (the app's foreground state is not a term).
+
+**Measured on Android only.** The iPhone was last read on `1.7.0-alpha.10` ([2026-11-18](../device-verification.md#the-phone-readings-of-2026-11-18-170-alpha10-the-iphone-broadcasting-and-reactions-in-a-group-a-salon-and-a-locked-iphone)); the code path is the same server push plus `reactionCollapseId`.
+
+**Decided 2026-11-14 vs shipped.** The privacy order said "DM reactions travel as an MLS frame, never as
+a plaintext push side channel" ([decisions](../decisions/owner-decisions-of-2026-11-14.md)); what ships
+is the frame PLUS the content-free-of-text push above. Nothing in that push is the message text.
+
 **Reaction notifications are at parity across the two platforms, and this is the list - do not
 re-derive it.** Both take the MESSAGE path rather than the social one, both use the stable
 per-conversation id and thread so a reaction replaces itself instead of stacking, both suppress
@@ -4026,21 +4099,18 @@ reaction), and both compose the sentence in the app's own Français/English rath
 readers. The push carries an id, an emoji and who reacted - never the message text, since the
 recipient is its author and already holds it.
 
-**THE FOREGROUND SUPPRESSION IS COARSER THAN ITS REASON, AND THAT IS A DEFECT (measured 2026-11-17).**
-The guard says the bubble on screen already carries the reaction, which is true only while THAT
-conversation is open; `MainActivity.isInForeground` (and iOS `willPresent`) is true on the feed and in
-any other conversation too. A message has a second trigger for exactly that case - the WebSocket frame,
-decided by `canSeeArrival` ([nativeNotification.ts](../../../frontend/src/lib/utils/nativeNotification.ts)) -
-and a reaction has none: its MLS frame is silent and `notifyInbound` never sees it. So a reaction that
-lands while the app is open anywhere notifies nobody, and the web and desktop are never told at all.
-Production, 2026-11-17: a reaction push left `sendPushToUser` for an Android account three seconds
-after that phone's app socket opened, and the socket closed 20 s later - the push was suppressed and
-nothing else could draw it. The rest of this paragraph's list is unchanged: in the background the
-reaction is posted on `canari_reactions_v2` (IMPORTANCE_DEFAULT: a sound and a shade entry, no
-heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
-notifications. Fixed for `1.7.1` by the frame trigger below ([below](#the-frame-trigger-of-a-reaction-2026-11-17)).
+**The foreground guard once covered every screen (measured 2026-11-17, fixed for `1.7.1`).** The guard
+says the bubble on screen already carries the reaction, which is true only while THAT conversation is
+open, yet `MainActivity.isInForeground` (and iOS `willPresent`) is true on the feed and in any other
+conversation too, and a reaction had no second trigger: a reaction that landed while the app was open
+anywhere notified nobody. The frame trigger below is that second trigger; the guard is unchanged. In the
+background the reaction is posted on `canari_reactions_v3` (IMPORTANCE_DEFAULT: a sound and a shade
+entry, no heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
+notifications.
 
 #### The frame trigger of a reaction (2026-11-17)
+
+**Matches the owner's rule of 2026-12-12 (checked against the code, [decision](../decisions/2026-12-12/the-owner-answers-of-2026-12-12.md)):** a LIVE reaction to my message raises a banner when I am elsewhere in the app, and nothing when I am already looking at that conversation, where the reaction shows under the message (Messenger's behaviour). `reactionTriggerRefusal` refuses on `arrivalSeen` (the conversation open, or its row in a list on screen, the message path's own predicate), and the foreground drops of the push (`MainActivity.isInForeground`, iOS `willPresent`) are covered by the frame trigger. One nuance, the same rule as a message: a conversation whose row is visible in a list on screen also counts as seen. A catch-up never announces.
 
 A reaction now has the second trigger a message has. Every applied reaction frame - the MLS path
 (`setupMessageHandler` -> `applyReactionFrame`, which returns what it changed and whose message it
@@ -4374,7 +4444,7 @@ Tests (JVM, `frontend/src-tauri/android-tests`): `ServerFetchTest`, `HeldFramesT
 `SupersededLinesTest` (including the insertion place), `PlaceholderRepliesTest` (including own lines
 skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-up, a yielding one and
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
-[the reading](../backlog.d/reading-owed-a-push-the-network-refused-is-replayed-on-the-mi-9t.md).
+[the reading](../device-readings-1-10-1-mi9t-final.md).
 
 ##### A wake-up push the network refused is held too (2026-12-03)
 
@@ -4985,7 +5055,7 @@ push's cache is injected, and a take (a directory check since 1.8.4-alpha.8) eve
 day for the entries a foreground app almost never receives: Android's foreground guard skips MLS
 pushes while the activity is in front, so an entry written with the page alive is one whose decrypt
 straddled the return, or a reply sent natively at the PIN gate. Guard: `fcmCacheSignal.test.ts`.
-The Mi 9T reading owed is in [the backlog entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
+The Mi 9T reading was closed by a provoking test (2026-12-12): the refusal line, the take owed to the drain's end and the absence of the timer are asserted in `fcmCacheSignal.test.ts`.
 
 ### The kind of conversation is its own field, because a name could never carry it (2026-09-21)
 
@@ -5349,7 +5419,7 @@ Tests: `SweepFailureLedgerTest` (runs that did not fail raise nothing, three rea
 notice on the third, a success resets the streak, a late request raises no second notice) and the
 two `cleanup_pending_db` tests in `background.rs` (no table is a success; exhausted and expired rows
 are pruned, the rest kept). The phone reading is
-[owed](../backlog.d/reading-owed-the-sync-notice-is-not-raised-by-a-deferral.md).
+[owed](../device-readings-1-10-1-mi9t-final.md).
 
 ### Outbox mirror
 
@@ -6298,7 +6368,7 @@ showed "not sticky," never why, and the actual gap (0.05px) was only visible by 
 
 | Workflow | Output |
 |---|---|
-| `release.yml` | the ONE entry point: eight gates, then the version bump, then the three arms below as jobs of the same run |
+| `release.yml` | the ONE entry point: nine gates, then the version bump, then the three arms below as jobs of the same run |
 | `ios.yml` | `.ipa` to App Store Connect (`altool`), then for a STABLE the App Store version created, the build attached and the whole thing submitted for review |
 | `android.yml` | `.aab` to Google Play - `internal` track for a pre-release, `production` for a stable |
 
@@ -6426,7 +6496,7 @@ Owner's report: a community message notified on one device and read on another l
 
 **iOS (same day).** The salon banner keeps `createdAt` in `userInfo` (the APNs payload spreads the push data at its root, and the extension keeps it; the wake path merges the fetched frame into it). If no delivered banner of the thread carries one, the removal falls back to the whole thread and logs it. `canari_push.mm` `channel_read` passes `readAt` to `CanariCancelConversationNotificationUpTo`: a delivered banner of the salon thread is removed only when its `createdAt` (ms, in `userInfo`) is at or below the read; a later or unstamped one is kept; no `readAt` removes the thread as before. The refusal half (a later delivery at or below the mark) cannot exist on iOS yet: an extension cannot withhold an alert push without Apple's filtering entitlement ([N1](../protocols/content-free-push.md)). Written without a compiler: `compile-ios-app` in CI is the gate.
 
-**Fix, at the source of the race and not with a timer.** The read instant travels with the signal: the client sends `{ at }` (the newest message read, a salon row's server `createdAt`) to `/read`, the server puts it on the push as `readAt` (only a positive integer, clamped to its own clock plus a minute with a WARN, so a far-future value cannot silence a salon; "mark all as read" sends none and keeps clearing the whole salon), and `ChannelReadFrame.readOf` turns it into a `ReadElsewhereMarks.Read` on the stamped clock. The service then calls `cancelConversationNotification(..., read)`, the same record-then-weigh path a socket read takes: the mark is recorded, so a post at or below it is refused, and a banner holding a newer line keeps it (a read of a middle message). A frame with no `readAt` (an older web client) is the old plain withdrawal. DMs and groups are unchanged (their read already carries a mark). Pinned by `ChannelReadFrameTest` (JVM), `channel.service.spec.ts` (`readAt` only when a positive integer), `ChannelService.readMark.test.ts` (the body) and `useMessaging.latePost.svelte.test.ts` (the arrival signal carries the instant); each fails without its line. The reading is owed on the Mi 9T: [backlog](../backlog.d/reading-owed-community-notice-goes-when-read-elsewhere.md).
+**Fix, at the source of the race and not with a timer.** The read instant travels with the signal: the client sends `{ at }` (the newest message read, a salon row's server `createdAt`) to `/read`, the server puts it on the push as `readAt` (only a positive integer, clamped to its own clock plus a minute with a WARN, so a far-future value cannot silence a salon; "mark all as read" sends none and keeps clearing the whole salon), and `ChannelReadFrame.readOf` turns it into a `ReadElsewhereMarks.Read` on the stamped clock. The service then calls `cancelConversationNotification(..., read)`, the same record-then-weigh path a socket read takes: the mark is recorded, so a post at or below it is refused, and a banner holding a newer line keeps it (a read of a middle message). A frame with no `readAt` (an older web client) is the old plain withdrawal. DMs and groups are unchanged (their read already carries a mark). Pinned by `ChannelReadFrameTest` (JVM), `channel.service.spec.ts` (`readAt` only when a positive integer), `ChannelService.readMark.test.ts` (the body) and `useMessaging.latePost.svelte.test.ts` (the arrival signal carries the instant); each fails without its line. The reading is owed on the Mi 9T: backlog.
 
 ## The group summary never alerts (measured on a Pixel 6a, 2026-10-09)
 
@@ -6538,7 +6608,7 @@ service's own log (`FcmLog`, the file the page takes into the in-app log as `[NA
 Tests: `ProcessExitLineTest` (the line, every documented reason named, the importance thresholds, the
 level table, once-only whichever records are read beside it, the seed from the old marker). The Kotlin
 compiles locally (`:app:compileArm64DebugKotlin`). Reading owed
-on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-the-last-process-died.md).
+on the Mi 9T: reading entry.
 
 ## The background join says WHY it failed (owner's log of 2026-11-27, 1.8.4)
 
@@ -6624,3 +6694,110 @@ The reading that proved the cause is in [device-verification](../device-verifica
 The background Welcome answer (`processWelcomeRequestBackground`) asks the server for the Redis add-lock. `acquireAddLock` used to return `null` for a held lock, an HTTP refusal and a phone that could not resolve the name alike, and the caller logged all three `Redis lock not acquired` and retried three times. It now returns an `AddLockAnswer` (`push/AddLockAnswer.kt`, JVM-tested by `AddLockAnswerTest`), classified where it is thrown: `Acquired`, `Held` (201, not acquired), `Answered(code)`, `Unreachable` (an `IOException`, via `ServerFetch.ofThrowable`), `Unreadable`. Only `Held` is retried; the others abort at once (a timeout or reset is transient, but one attempt is kept on purpose: the foreground path takes over the Welcome, so a clock-driven retry would only add load) with the typed answer in the log. A non-201 body is never read, so the `IOException` of an error stream is not mistaken for a network failure.
 
 The `FCM token registration failed HTTP 429` x3 of the 1.6.8 logs was already closed on the TS side: a 4xx (429 included) is a `refused` answer in `FINAL_FAILURES`, sent once and never laddered (`PushNotificationService.refusal.test.ts`, now with a 429 case). `refreshTokenOnBackend` (native) sends once and does not retry.
+
+## The seven lines of the 1.9.2 log (owner's Mi 9T, 2026-12-09)
+
+Each line was either explained and made one honest line, or fixed where it starts. None was muted.
+
+- **`[MAIL-HTTP] POST /service/soap failed HttpProtocolError: HTTP ended: inside a line`** (51 W,
+  about 70 ms after `[MAIL-WATCH] stop`). The watch closes its own channel; the read in flight then
+  ends. `ResponseReader.endedError` (`mail/http1.ts`) types that end `closed_by_us` AT the throw,
+  from the stream's own `end.kind`, never from a message; `exchange` logs it at debug. `classifyMailFailure` maps it to the `cancelled` kind (never `transport`): the watch loop ends its run, `checkOnce` logs it at info, the outbox treats it as a wait, and no screen offers a retry.
+- **`[GROUP_LABEL] ... undated stored name`** repeated at every cold start. The row is erased once
+  (`eraseStaleStoredName`, `chat/conversations.ts`), from a microtask because the reader runs inside
+  a `$derived` where Svelte 5 forbids a write.
+- **`[DELETE] groupDeleted notice ... NOT delivered`**. A 410 is an answer ("already done"): one quiet
+  line, no warning; any other failure is one warning, once.
+- **`[ConversationMediaPanel.download] media not shown`** x8 for one id. One load rejects every
+  waiter with the SAME error object, so `logMediaFailure` reports an error object once.
+- **`[nativeGround] no opaque ground at the bottom edge`** (7 W at a cold start). A hit test that
+  returns nothing is no evidence about the ground. Hidden document: debug and one re-read on
+  `visibilitychange`. Visible with an empty body: a `requestAnimationFrame` re-read until the layout
+  mounts a child. Visible with a mounted layout that still hits nothing: a warning, no polling. That a
+  notification-launched start is the hidden case is UNMEASURED (inferred from the cold-start log, not
+  read from `visibilityState`). A hit element with nothing
+  opaque under it still warns.
+- **`[download] the provider took N bytes but records 0`** (E). The Downloads provider records the
+  size from a close listener on its own thread, so asked right after the close the column can still
+  be the 0 it was created with. `write_staged_document` now also answers `onDisk` (a read
+  descriptor's own size). Whole file and lagging record: one warning; short file: the error.
+  What stays unmeasured: whether the column always catches up. The save dialog is the owner's hand.
+- **`[TAURI] Couldn't find callback id`** (20, a different id each time, one page, no reload,
+  after entering /mail). NOT established from source: the mail socket's channel and the invoke
+  response callbacks both unregister themselves in the runtime (`Channel` on its end marker,
+  `invoke` on its first answer), and the warning cannot be reproduced on the bench account
+  (no mailbox). `tauriCallbackAudit.ts` stamps each registration in the runtime's exposed registry (the Error is kept unread: its stack is formatted only when the runtime warns),
+  and when the runtime warns it adds ONE info line (the runtime's own warning is the accusation) naming the id's age and the frames that registered
+  it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
+  command answered twice. The next log decides the owner; muting the line would hide it.
+
+## The lines of the 1.10.0 log (owner's Mi 9T, 2026-12-10)
+
+Six recurring lines, read against `main` (the build that wrote the log predates #4691).
+
+- **`[MAIL-HTTP] POST /service/soap failed HttpProtocolError: HTTP ended: inside a line`** (79 W, after
+  `[MAIL-WATCH] stop`). Already fixed by #4691 (`closed_by_us` typed at the throw, section above); the 1.10.0 build was cut before it.
+  The one real case (`[MAIL-SOCKET] ended {"kind":"failed"}`, then the same error, then `[MAIL-UI] the thread did not open (transport)`)
+  is reported properly: `MailThread.load` keeps the failure, draws the retry button and warns once with the kind.
+- **`last-visible measure: row N (...) is drawn but has no msg- element`** (107 W). The hidden members
+  of a multi-media stack (#4670) are rows of `messageRows` but only the lead is drawn, so they have no
+  element by design. `stackLeadOfMembers` and `boxElementId` (`utils/chat/mediaBatchGrouping.ts`) send
+  the measure to the lead's element; a row with no element at all still warns. No `NaN` source exists in
+  that line (the index is an integer and the id is sliced), so none was changed.
+- **`[TAURI] Couldn't find callback id N`** (30 W). NOT established: the log predates the audit line of
+  #4691 (id age and registering frames), so the next log decides. Nothing was changed.
+- **Svelte `derived_inert`** (8 W). The warning has no component; `svelteWarningAudit.ts` adds one info
+  line with the reading frames (the warning is synchronous with the read). The fix follows the next log;
+  the entry stays in `backlog.d/the-1-5-1-pixel-log-...`.
+- **`CanariFCM: fetchAvatar: transport failure ... (UnknownHostException) -> initials`** (6 W). One
+  request per push, no retry. `UnknownHostException` alone is NOT proof of offline (a wrong baked host,
+  a DNS misconfiguration, a private DNS all throw it with a network present): it is info only when the OS
+  also reports no active network (`ServerFetch.hasNoNetwork(e, hasActiveNetwork)`, `ConnectivityManager.activeNetwork == null`);
+  with a network, or one the OS could not read, and for any other `IOException`, it stays a warning.
+- **`refresh x transport ... Failed to fetch`** (37). The one visibility state of PR #4671 (suspension-cut
+  refresh opens the no-network spell; the bare `TypeError` is typed and marked suspended) covers the
+  class; whether all 37 fall while hidden is read from the next log once it merges.
+- **`POST /api/users/mail-senders` had no outcome line.** core-service now logs one `[MAIL_SENDER]` line per
+  call (asked DISTINCT addresses, matched, unmatched; never an address, digest or id) and the client's `[MAIL-FACE]` line adds the
+  unmatched count (`users.mail-senders.spec.ts`, `mailSenderFaces.svelte.test.ts`).
+
+## The Android safe area comes from the window, not the WebView (2026-12-12)
+
+**Measured** on an Android 15 emulator (System WebView Chrome/124.0.6367.219, dev-debug build, CDP):
+`env(safe-area-inset-top)` and `-bottom` both computed to `0px` on an edge-to-edge window, and
+`header[data-guide-chrome]` had `top: 0` - the header was drawn under the status bar at every font
+scale. The HyperOS reading above (`safe-area-inset-bottom` 0 with the keyboard closed) is the same
+class: whether `env()` is non-zero depends on the WebView build, not on the window.
+
+**One source per platform.** `app.css`'s `:root` defines `--safe-area-inset-top/-left/-right` and
+`--safe-area-inset-bottom-unpinned` from `env()` (a browser keeps them; iOS publishes all four inline,
+`canari_ios.mm`). On Android `MainActivity.publishSafeArea` writes the same four inline on `<html>`
+from `WindowInsetsCompat` `systemBars() | displayCutout()`, divided by the density
+(`keyboard/SafeAreaInsets.kt`), from the existing insets listener (on change only) and again at
+`ImeBridge.pageReady` (a new document has none of the inline values). The bottom goes under the
+`-unpinned` name because the keyboard store owns `--safe-area-inset-bottom` (it pins it to 0 under an
+overlay keyboard and restores the unpinned value, see [keyboard-and-send-motion](keyboard-and-send-motion.md));
+the listener still passes the insets on untouched, so the keyboard mechanism is unchanged. No
+"env() is 0" heuristic anywhere: a platform reads its one source. Left and right were read from raw
+`env()` in five places (root layout, `CallOverlay`, `ReelSlide`, `sideSafeArea.ts`, one `app.css` rule);
+they now read the variable. `safeAreaSingleSource.test.ts` fails on any `env(safe-area-inset-*)` outside
+`app.css`'s four definitions; `SafeAreaInsetsTest.kt` and `androidWindowLayout.test.ts` pin the native
+contract.
+
+**Read on the Android 15 emulator (WebView 124, the pull request's build, signed in), 2026-12-12:**
+`--safe-area-inset-top` 24px (the status bar, 63 px / 2.625), `header[data-guide-chrome]` top 24 (below
+the bar); the bottom nav's content ends at 891 = 915 - 24 (the surface runs under the gesture bar by
+design); keyboard open, `--safe-area-inset-bottom` 0px and the composer flush on the keyboard top
+(578 CSS px), closed again 24px; left and right 0 in portrait. Landscape was NOT taken: the activity is
+portrait by design and turns landscape only on a full-screen video, the live viewer and the
+broadcaster ([screen-orientation](screen-orientation.md)). The Mi 9T and landscape are one counted
+reading, `Reading owed - Mi 9T: the natively published Android insets` (target `1.10.1`, the earliest version, as the rule for readings requires).
+
+**The window before the first publish (known, brief).** The insets listener can run before the
+WebView exists, and a published value reaches only the document that holds it, so nothing can be
+published before the page: `publishSafeArea` skips those passes (one DEBUG line says so, once) and
+the page's ready signal (`ImeBridge.pageReady`, `forget = true`) is the defined first publish. Until
+it lands the document paints with the `:root` fallback from `env()`, which is 0 on the old WebViews
+that motivated this fix, so the very first paint can have the header at top 0 for the few frames
+before hydration. Publishing from `onPageStarted` was rejected: it runs on the outgoing document, so
+it would be a second source whose value the new document discards.

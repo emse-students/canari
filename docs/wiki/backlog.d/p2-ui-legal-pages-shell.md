@@ -1,6 +1,6 @@
 ## P2 - The legal pages get the app's shell (header, tab bar), not a beige gradient
 
-target: 1.10.0
+target: 1.10.2
 
 Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md), item 6). The legal pages
 (`routes/legal/cgu`, `privacy`, `child-safety`, `miconnect`, drawn by

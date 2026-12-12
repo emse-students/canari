@@ -43,6 +43,8 @@ flags apps/media-service production "--prod --audit-level=moderate $MINIO"
 flags apps/media-service full "--audit-level=moderate $MINIO"
 flags libs/handoff production '--prod --audit-level=moderate'
 flags libs/handoff full '--audit-level=moderate'
+flags tools/migration-baseline production '--prod --audit-level=moderate'
+flags tools/migration-baseline full '--audit-level=moderate'
 
 if grep -q -- '--prod' <<<"$(audit_flags frontend production)"; then
   echo "FAIL the frontend is audited --prod: svelte, kit and protobufjs are devDependencies that SHIP"

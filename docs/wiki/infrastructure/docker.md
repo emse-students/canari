@@ -150,7 +150,7 @@ the media gone. Restoring those five would have resurrected them; keeping the vo
 alive. Deleting it was the only reading that honours the deletions.
 
 One copy is deliberately left standing: restic snapshots taken before 2026-08-14 still hold
-`infrastructure_minio_data`, and they age out on the repository's own 14d/8w/6m schedule. That is a
+`infrastructure_minio_data`, and they age out on the repository's own 14d/8w schedule (the 6 monthly points ended 2026-12-09). That is a
 backup under a stated policy, which is a different thing from a live volume any container could
 mount - but it does mean "deleted" is only final once those snapshots expire.
 

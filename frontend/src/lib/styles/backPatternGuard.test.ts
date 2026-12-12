@@ -33,8 +33,10 @@ import {
 
 const RATCHET_PATH = resolve(import.meta.dirname, 'backPatternRatchet.json');
 
-/** The one component allowed to draw the arrow. */
+/** The component allowed to place the arrow. */
 const HEADER = 'src/lib/components/layout/PageHeader.svelte';
+/** The arrow itself, which the header and the search page place. */
+const ARROW = 'src/lib/components/layout/BackArrow.svelte';
 
 type Ratchet = Record<string, BackPatternCounts>;
 
@@ -48,7 +50,7 @@ function readRatchet(): Ratchet {
 function scan(): Ratchet {
   const found: Ratchet = {};
   for (const file of sourceFiles({ under: 'src', extensions: ['svelte'], tests: 'exclude' })) {
-    if (file.path === HEADER) continue;
+    if (file.path === HEADER || file.path === ARROW) continue;
     const counts = backControlsIn(file.text);
     if (totalBackControls(counts) > 0) found[file.path] = counts;
   }

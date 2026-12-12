@@ -103,7 +103,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation((cls: string) => `${cls}@${themeStore.isDark ? 'dark' : 'light'}`);
   themeStore.setPreference('light');
-  badges.placeBadge.mockReset().mockReturnValue(0);
+  badges.placeBadge.mockReset().mockReturnValue({ kind: 'none', count: 0 });
   nativeTabBar.status = 'pending';
   core.invoke.mockReset().mockResolvedValue(undefined);
   core.addPluginListener
@@ -166,7 +166,9 @@ describe('NativeTabBar', () => {
   });
 
   it('redraws for the dark theme, and sends the badges again - a reconfiguration clears them', async () => {
-    badges.placeBadge.mockImplementation((id: string) => (id === 'chat' ? 1 : 0));
+    badges.placeBadge.mockImplementation((id: string) =>
+      id === 'chat' ? { kind: 'new', count: 1 } : { kind: 'none', count: 0 }
+    );
     await mountBar({ visible: true });
     plugin.setBadge.mockClear();
 
@@ -183,8 +185,17 @@ describe('NativeTabBar', () => {
     expect(plugin.setBadge).toHaveBeenCalledWith('chat', '');
   });
 
+  it('draws the native dot only for a NEW badge: a seen (yellow) one has no native colour', async () => {
+    badges.placeBadge.mockImplementation((id: string) =>
+      id === 'chat' ? { kind: 'seen', count: 4 } : { kind: 'none', count: 0 }
+    );
+    await mountBar({ visible: true });
+    expect(plugin.setBadge).toHaveBeenCalledWith('chat', undefined);
+    expect(plugin.setBadge).not.toHaveBeenCalledWith('chat', '');
+  });
+
   it('sends no badge for the Mail tab before the plugin holds it (unknown tab id)', async () => {
-    badges.placeBadge.mockReturnValue(1);
+    badges.placeBadge.mockReturnValue({ kind: 'new', count: 1 });
     await mountBar({ visible: true });
     // The reconfiguration for the 5th tab is held in flight: places already lead the bar.
     let release!: () => void;
@@ -523,9 +534,44 @@ describe('NativeTabBar', () => {
     }
   });
 
-  it('reserves the space the plugin measures, not the web bar’s --bottom-nav-height', async () => {
+  it('reserves the space the plugin measures, exactly', async () => {
     await mountBar({ visible: true });
     expect(document.documentElement.style.getPropertyValue('--bottom-nav-reserve')).toBe('83px');
+  });
+
+  it('a short first measure is re-taken when the safe area settles, and every consumer ends on the settled number', async () => {
+    const { currentNativeTabBarInset } = await import('$lib/navigation/nativeTabBarState.svelte');
+    const callbacks: Array<() => void> = [];
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: () => void) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      // Read before UIKit applied the home-indicator inset: 49 instead of 83.
+      plugin.getTabBarInsets.mockResolvedValue({ bottom: 49 });
+      await mountBar({ visible: true });
+      const reserve = () => document.documentElement.style.getPropertyValue('--bottom-nav-reserve');
+      expect(reserve()).toBe('49px');
+      expect(currentNativeTabBarInset()).toBe(49);
+
+      // The inset settles: the probe's box changes, the bar is measured again.
+      plugin.getTabBarInsets.mockResolvedValue({ bottom: 83 });
+      callbacks.forEach((cb) => cb());
+      for (let i = 0; i < 4; i++) {
+        await tick();
+        await Promise.resolve();
+      }
+      expect(reserve()).toBe('83px');
+      expect(nativeTabBar.inset).toBe(83);
+      expect(currentNativeTabBarInset()).toBe(83);
+    } finally {
+      globalThis.ResizeObserver = original;
+    }
   });
 
   it('publishes the band as state too, so a floating panel ends above the bar (iPhone 12, 2026-11-16)', async () => {
@@ -547,7 +593,9 @@ describe('NativeTabBar', () => {
   });
 
   it('draws the unread dot as an empty badge, and sends nothing that did not change', async () => {
-    badges.placeBadge.mockImplementation((id: string) => (id === 'chat' ? 3 : 0));
+    badges.placeBadge.mockImplementation((id: string) =>
+      id === 'chat' ? { kind: 'new', count: 3 } : { kind: 'none', count: 0 }
+    );
     await mountBar({ visible: true });
 
     expect(plugin.setBadge).toHaveBeenCalledWith('chat', '');
@@ -579,7 +627,7 @@ describe('NativeTabBar', () => {
     plugin.configureTabBar.mockReturnValue(new Promise<void>((r) => (answerConfigure = r)));
     core.invoke.mockClear();
     plugin.setBadge.mockClear();
-    badges.placeBadge.mockReturnValue(1);
+    badges.placeBadge.mockReturnValue({ kind: 'new', count: 1 });
     await mountBar({ visible: false });
 
     expect(callsOf(HIDE)).toHaveLength(0);

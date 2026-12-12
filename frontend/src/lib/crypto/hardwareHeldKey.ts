@@ -13,6 +13,7 @@
  * Mechanism and the reasoning: docs/wiki/frontend/modules/auth.md, "The at-rest key on a phone is
  * held by the hardware".
  */
+import { invoke } from '@tauri-apps/api/core';
 
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 
@@ -65,7 +66,6 @@ export function hardwareHeldKeyApplies(): boolean {
 }
 
 async function tauriInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
   return invoke<T>(cmd, args);
 }
 

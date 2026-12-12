@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Bell } from '@lucide/svelte';
   import { onMount } from 'svelte';
-  import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
+  import { acquireUnreadPoll } from '$lib/notifications/unreadPoll';
   import { m } from '$lib/paraglide/messages';
 
   /*
@@ -26,12 +26,12 @@
    * none of the rest.
    *
    * What stays here is the only thing the header owes: the unread COUNT, and the poll that keeps it
-   * honest while the user is on some other page.
+   * honest while the user is on some other page (the poll is `acquireUnreadPoll`, shared with the
+   * desktop rail, which is mounted in the same page: ONE interval, not one per bar).
    */
 
   onMount(() => {
-    void postNotifStore.load();
-    return createPausableInterval(() => void postNotifStore.load(), 60_000);
+    return acquireUnreadPoll();
   });
 </script>
 

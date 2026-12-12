@@ -947,7 +947,7 @@ app's one request deadline (`requestDeadline.ts`) and the connectivity reading. 
 `pin_attempts_throttled`, classified at the throw (`pinThrottle.ts`), its `Retry-After` shown as the
 minute to retry at, rounded up, never a countdown (row 12). The password sign-in link reads "Se
 connecter avec un mot de passe", not "Connexion externe (service-account)" (row 25). Row 19 (salt
-rotation between two devices) is [an entry](../../backlog.d/p2-pin-salt-two-devices-what-the-code-does-and-does-not-show.md).
+rotation between two devices) is [an entry](../../device-readings-1-10-1-mi9t-final.md).
 
 **The same audit: the gate's states (rows 15, 16, 18).** A first setup asks the PIN twice: "Confirmez
 votre PIN"; a second entry that differs is emptied and the confirmation asked again, and "Choisir un
@@ -1382,7 +1382,7 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
 #### The attempt fence (2026-12-02)
 
 The salt alone could not answer two questions a lost `pin-reset` answer raises
-([backlog](../../backlog.d/p2-pin-salt-two-devices-what-the-code-does-and-does-not-show.md)): is the
+([backlog](../../device-readings-1-10-1-mi9t-final.md)): is the
 request still IN FLIGHT (it could land after the rollback and delete the PIN under the state just
 put back), and did a changed salt come from THIS attempt or from another device's reset? Each reset
 is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_attempt`, migration
@@ -1549,11 +1549,13 @@ fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   ([visitor-sign-in](../../visitor-sign-in.md)).
 
   **What the account-only wipe leaves in the browser, stated** (review of #4427): it removes the
-  account's message database, its vault slot and its per-account `localStorage` keys, and keeps what
-  the browser shares between accounts, which the owner's account also uses: the media cache
-  (`canari-media-ciphertext-v1`, CIPHERTEXT only - each blob's key lived in the wiped database, so
-  what stays is unreadable, though its sizes and count remain), the association logo cache
-  (`canari-association-logos-v1`, public images), the in-app log (it may name the account's ids and
+  account's message database, its vault slot and its per-account `localStorage` keys, and, since 2026-12-09
+  (`accountMediaCachePurge.ts`, step `the media caches`), the media cache (`canari-media-ciphertext-v1`
+  with its ledger, plus `canari-association-logos-v1`) WHEN NO OTHER ACCOUNT lives on the install
+  (the entries name contents, not owners, so none can be attributed to one account; with another
+  account present they are kept, capped, and the skip is logged; an unreadable store counts as "another account is there", warned, and an account with no recorded device id still counts, review of #4675). It keeps what the browser shares
+  between accounts: those caches in that case (CIPHERTEXT only - each blob's key lived in the wiped
+  database, so what stays is unreadable, though its sizes and count remain), the in-app log (it may name the account's ids and
   conversation ids) and the preferences shared by the install. The whole-browser
   reset, when no other account is recorded, takes all of them. Tracked by
   [the passing-computer metadata entry](../../backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).

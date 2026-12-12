@@ -7,20 +7,20 @@ import {
   mailSwipeOffset,
   mailSwipePhase,
   mailSwipeSides,
+  DEFAULT_MAIL_SWIPE_SETTING,
+  mailSwipeActionFor,
+  parseMailSwipeChoice,
 } from './mailGestures';
 
 /** The row swipe as arithmetic: what is drawn before letting go is what letting go does. */
 
 describe('mailSwipeSides', () => {
-  it('right archives and left trashes, in an ordinary folder', () => {
-    expect(mailSwipeSides('inbox', false)).toEqual({ right: 'archive', left: 'trash' });
-    expect(mailSwipeSides(null, false)).toEqual({ right: 'archive', left: 'trash' });
+  it('right toggles read and left archives, in an ordinary folder', () => {
+    expect(mailSwipeSides(false)).toEqual({ right: 'toggle_read', left: 'archive' });
   });
 
-  it('nothing to archive in the archive folder, nothing to trash in the trash or spam', () => {
-    expect(mailSwipeSides(null, true)).toEqual({ right: null, left: 'trash' });
-    expect(mailSwipeSides('trash', false)).toEqual({ right: 'archive', left: null });
-    expect(mailSwipeSides('junk', false)).toEqual({ right: 'archive', left: null });
+  it('in the archive folder the left swipe puts the mail back, read state still toggles', () => {
+    expect(mailSwipeSides(true)).toEqual({ right: 'toggle_read', left: 'unarchive' });
   });
 });
 
@@ -37,21 +37,69 @@ describe('mailSwipePhase', () => {
 });
 
 describe('mailSwipeOffset and mailSwipeAction', () => {
-  const sides = mailSwipeSides('inbox', false);
+  const sides = mailSwipeSides(false);
 
   it('clamps the drawn travel, and arms each side past the trigger only', () => {
     expect(mailSwipeOffset(500, sides)).toBe(MAIL_SWIPE_MAX_DRAG_PX);
     expect(mailSwipeOffset(-500, sides)).toBe(-MAIL_SWIPE_MAX_DRAG_PX);
     expect(mailSwipeAction(MAIL_SWIPE_TRIGGER_PX - 1, sides)).toBeNull();
-    expect(mailSwipeAction(MAIL_SWIPE_TRIGGER_PX, sides)).toBe('archive');
-    expect(mailSwipeAction(-MAIL_SWIPE_TRIGGER_PX, sides)).toBe('trash');
+    expect(mailSwipeAction(MAIL_SWIPE_TRIGGER_PX, sides)).toBe('toggle_read');
+    expect(mailSwipeAction(-MAIL_SWIPE_TRIGGER_PX, sides)).toBe('archive');
   });
 
   it('a side with no action does not move the row, so it can never arm', () => {
-    const inTrash = mailSwipeSides('trash', false);
-    expect(mailSwipeOffset(-300, inTrash)).toBe(0);
-    expect(mailSwipeAction(mailSwipeOffset(-300, inTrash), inTrash)).toBeNull();
-    const inArchive = mailSwipeSides(null, true);
-    expect(mailSwipeOffset(300, inArchive)).toBe(0);
+    const none = { right: 'toggle_read', left: null } as const;
+    expect(mailSwipeOffset(-300, none)).toBe(0);
+    expect(mailSwipeAction(mailSwipeOffset(-300, none), none)).toBeNull();
+  });
+});
+
+describe('the swipe setting', () => {
+  it('the defaults are the old behaviour exactly, in every folder', () => {
+    expect(DEFAULT_MAIL_SWIPE_SETTING).toEqual({ left: 'archive', right: 'toggle_read' });
+    expect(mailSwipeSides(false, DEFAULT_MAIL_SWIPE_SETTING)).toEqual(mailSwipeSides(false));
+    expect(mailSwipeSides(true)).toEqual({ right: 'toggle_read', left: 'unarchive' });
+    expect(mailSwipeSides(false, undefined, true)).toEqual({
+      right: 'toggle_read',
+      left: 'archive',
+    });
+  });
+
+  it('maps each choice to its action for each side', () => {
+    const sides = mailSwipeSides(false, { left: 'trash', right: 'toggle_flag' });
+    expect(sides).toEqual({ left: 'trash', right: 'toggle_flag' });
+    expect(mailSwipeSides(false, { left: 'move', right: 'archive' })).toEqual({
+      left: 'move',
+      right: 'archive',
+    });
+  });
+
+  it('"none" disables that side: it neither moves the row nor arms', () => {
+    const sides = mailSwipeSides(false, { left: 'none', right: 'toggle_read' });
+    expect(sides.left).toBeNull();
+    expect(mailSwipeOffset(-300, sides)).toBe(0);
+    expect(mailSwipeAction(mailSwipeOffset(-300, sides), sides)).toBeNull();
+    const rightOff = mailSwipeSides(false, { left: 'archive', right: 'none' });
+    expect(mailSwipeOffset(300, rightOff)).toBe(0);
+  });
+
+  it('archive becomes unarchive in the archive folder, on either side', () => {
+    expect(mailSwipeActionFor('archive', true, false)).toBe('unarchive');
+    expect(mailSwipeActionFor('archive', false, false)).toBe('archive');
+    expect(mailSwipeSides(true, { left: 'toggle_read', right: 'archive' })).toEqual({
+      left: 'toggle_read',
+      right: 'unarchive',
+    });
+  });
+
+  it('delete becomes a restore in the Trash, never a permanent delete', () => {
+    expect(mailSwipeActionFor('trash', false, true)).toBe('restore');
+    expect(mailSwipeActionFor('trash', false, false)).toBe('trash');
+  });
+
+  it('a stored value that is not a choice parses to null', () => {
+    expect(parseMailSwipeChoice('toggle_flag')).toBe('toggle_flag');
+    expect(parseMailSwipeChoice('delete')).toBeNull();
+    expect(parseMailSwipeChoice(3)).toBeNull();
   });
 });

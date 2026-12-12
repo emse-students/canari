@@ -75,3 +75,18 @@ describe('posts load', () => {
     expect(ensureBlocksLoaded).not.toHaveBeenCalled();
   });
 });
+
+describe('posts load: the search lives on its own page', () => {
+  it('forwards /posts?q=words to /search?q=words before the feed is asked for anything', async () => {
+    const thrown = await run('?q=gala').catch((e: unknown) => e);
+    expect(thrown).toMatchObject({ status: 307, location: '/search?q=gala' });
+    expect(listPosts).not.toHaveBeenCalled();
+    expect(ensureBlocksLoaded).not.toHaveBeenCalled();
+  });
+
+  it('forwards the old magnifier link /posts?search=1 to /search', async () => {
+    const thrown = await run('?search=1').catch((e: unknown) => e);
+    expect(thrown).toMatchObject({ status: 307, location: '/search' });
+    expect(listPosts).not.toHaveBeenCalled();
+  });
+});

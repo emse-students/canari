@@ -1,6 +1,14 @@
-## Reading owed - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
+## P2 - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
 
-target: 1.9.1
+target: 1.10.2
+
+**How to verify the fix:** Signed in as gamma, delta (and beta) DM gamma while the app is killed ("donation ledger: owner recorded"); sign gamma out; Photos > Share at once and 2 min later; sign in as alpha and have delta DM alpha once. PASS = syslog (CanariNSE) "the donations of an account no longer signed in are erased" and within a minute no person suggestion from gamma's senders. If the line is present and senders stay, the cause is the system cache: keep the entry open with that evidence. Re-admit the device afterwards.
+
+_2026-12-12: a DEFECT, not a reading: its reading FAILED on 2026-12-11 (still open), so the owner's rule (a) of 2026-12-12 does not close it; moved to `1.10.2` as a P2 to fix (lead)._
+
+_2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
+
+_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 _2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
 
@@ -16,7 +24,7 @@ _2026-11-26: moved to 1.8.3 when 1.8.2 shipped, after the reading below._
 
 _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 
-**Seen on the iPhone 12, `1.8.0-alpha.6`** ([sitting](../device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)), reading row 6 of [iPhone message banners as communication notifications](ios-communication-notifications.md). Not fixed here.
+**Seen on the iPhone 12, `1.8.0-alpha.6`** ([sitting](../device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)), reading row 6 of iPhone message banners as communication notifications. Not fixed here.
 
 **What was seen.** `gamma` had received DMs from `delta` all day, so the notification extension had donated `delta` as a sender. `gamma` signed out from the dashboard: the app logged the sign-out (`logout 200`, `[SHARE] fenced at epoch 2 (signed out)`, `[Push] sign-out ended this device's push registration (ios)`, `signout: MiConnect end-session browser ended (cancelled)`). From Photos, Share on a photo: the share sheet still showed a person suggestion "Canari Test Delta" with the Canari badge, **90 s after the sign-out and again about 3 min after it**. The rule of this feature (the donations "leave with the account", [mobile](../frontend/mobile.md#communication-notifications-owner-2026-11-21)) says the next account's share sheet offers none of the previous account's senders.
 
@@ -109,3 +117,12 @@ If the erase line is in step 4 and `beta` stays, (2b) holds: the entry stays ope
 **Deferred past the `1.8.4` stable (2026-12-01):** steps 2 to 5 need a sign-out of the bench iPhone, which would discard its 31 MB MLS state and device slot. This is not a regression, so it does not block the stable. A reading always sits in the earliest planned version (`plan.mjs` refuses any other), so its `target:` stays `1.8.4` until that version ships. It then moves to `1.8.5` with the tier list.
 
 **2026-12-07, the reading that closes it (lead):** #4185 shipped in 1.8.3, and the alpha.9 reading of 2026-12-01 was PARTIAL (steps 2-5 deferred). On the bench iPhone 12, sign `gamma` out after DMs and let another account receive one push: the syslog shows `[CanariNSE] the donations of an account no longer signed in are erased` and the share sheet shows no leftover sender. Re-admit the iPhone afterwards (a sign-out discards its MLS state).
+
+**Procedure for the lead (2026-12-10: the bench, the web and dev; nothing here needs the owner's hand).**
+
+1. iPhone 12 on the current TestFlight build, signed in as account gamma; delta sends gamma a DM while the app is killed (syslog on `CanariNSE` shows `donation ledger: owner recorded`).
+2. Sign gamma out from the dashboard, sign in as alpha, send alpha one DM so a push runs the extension.
+3. PASS: syslog shows `[CanariNSE] the donations of an account no longer signed in are erased`, and within a minute Photos > Share offers no person suggestion for gamma's senders.
+4. Re-admit the device afterwards (a sign-out discards its MLS state). Costliest reading of the list: take it last.
+
+_2026-12-11: read again on the iPhone 12 (1.10.1-alpha.3, dev, [readings](../device-readings-1-10-1-iphone-b2.md)): STILL FAILS, same shape as before. A DM was delivered while the app was killed (`donation ledger` and `communication style applied`), the account was signed out offline, the network came back and a delivered push made the extension log `the donations of an account no longer signed in are erased`; the Safari share sheet at about 30 s and at 2 min STILL offered the previous account's contact. Caveat: the sender of the pre-sign-out DM was never itself offered before the sign-out, so the offered contact may come from an earlier donation; pin it with a sender never seen before in the next reading._

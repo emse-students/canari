@@ -18,8 +18,20 @@
  * is suspended the moment the last oscillator ends and a reverb tail would be cut.
  */
 
-/** The five events that have a sound of their own. */
-export type SoundName = 'message' | 'mention' | 'reaction' | 'send' | 'read';
+/** The twelve events that have a sound of their own. */
+export type SoundName =
+  | 'message'
+  | 'mention'
+  | 'reaction'
+  | 'send'
+  | 'read'
+  | 'mail'
+  | 'comment'
+  | 'payment'
+  | 'confirm'
+  | 'callEnd'
+  | 'error'
+  | 'delivered';
 
 /** One oscillator of a sound, `offset` seconds after the sound starts. */
 export interface VoiceSpec {
@@ -42,7 +54,20 @@ export interface VoiceSpec {
 /** What the prototype's volume slider was left at while it was listened to and chosen. */
 export const MASTER_GAIN = 0.6;
 
-export const SOUND_NAMES: readonly SoundName[] = ['message', 'mention', 'reaction', 'send', 'read'];
+export const SOUND_NAMES: readonly SoundName[] = [
+  'message',
+  'mention',
+  'reaction',
+  'send',
+  'read',
+  'mail',
+  'comment',
+  'payment',
+  'confirm',
+  'callEnd',
+  'error',
+  'delivered',
+];
 
 interface VoiceInput {
   path: [number, number][];
@@ -159,6 +184,170 @@ export const GAZOUILLIS: Record<SoundName, VoiceSpec[]> = {
     peak: 0.1,
     send: 0.5,
   }),
+  /** New school mail - "Trois pas": three rising steps (owner, 2026-12-09). */
+  mail: [
+    ...voice(0, {
+      path: [
+        [0, 1800],
+        [0.05, 1850],
+      ],
+      dur: 0.1,
+      vib: 20,
+      vibHz: 28,
+      peak: 0.15,
+    }),
+    ...voice(0.1, {
+      path: [
+        [0, 2250],
+        [0.05, 2300],
+      ],
+      dur: 0.1,
+      vib: 20,
+      vibHz: 28,
+      peak: 0.15,
+    }),
+    ...voice(0.2, {
+      path: [
+        [0, 2700],
+        [0.06, 2760],
+      ],
+      dur: 0.16,
+      vib: 20,
+      vibHz: 28,
+      peak: 0.14,
+    }),
+  ],
+  /** A comment or reply on the reader's own post or comment - "Ti-ti-rou". */
+  comment: [
+    ...voice(0, {
+      path: [
+        [0, 2500],
+        [0.04, 2300],
+      ],
+      dur: 0.07,
+      peak: 0.14,
+    }),
+    ...voice(0.08, {
+      path: [
+        [0, 2500],
+        [0.04, 2300],
+      ],
+      dur: 0.07,
+      peak: 0.14,
+    }),
+    ...voice(0.17, {
+      path: [
+        [0, 2100],
+        [0.07, 2900],
+      ],
+      dur: 0.13,
+      vib: 30,
+      vibHz: 30,
+      peak: 0.15,
+    }),
+  ],
+  /** A Lydia payment confirmed - "Le long sifflet". */
+  payment: [
+    ...voice(0, {
+      path: [
+        [0, 1900],
+        [0.12, 2600],
+      ],
+      dur: 0.16,
+      vib: 20,
+      vibHz: 24,
+      peak: 0.14,
+    }),
+    ...voice(0.16, {
+      path: [
+        [0, 2600],
+        [0.3, 2550],
+      ],
+      dur: 0.36,
+      vib: 28,
+      vibHz: 24,
+      peak: 0.13,
+      partial: 2,
+    }),
+  ],
+  /** A booking or a form validated - "Pi-rou". */
+  confirm: [
+    ...voice(0, {
+      path: [
+        [0, 2800],
+        [0.06, 2300],
+      ],
+      dur: 0.09,
+      peak: 0.12,
+    }),
+    ...voice(0.1, {
+      path: [
+        [0, 2300],
+        [0.07, 2900],
+      ],
+      dur: 0.12,
+      vib: 25,
+      vibHz: 30,
+      peak: 0.13,
+    }),
+  ],
+  /** A call ended - "Deux descentes". */
+  callEnd: [
+    ...voice(0, {
+      path: [
+        [0, 2400],
+        [0.08, 1900],
+      ],
+      dur: 0.12,
+      peak: 0.13,
+    }),
+    ...voice(0.14, {
+      path: [
+        [0, 2000],
+        [0.09, 1500],
+      ],
+      dur: 0.14,
+      peak: 0.12,
+    }),
+  ],
+  /** A failed send or action, after the reader's own gesture - "L'interrogation". */
+  error: [
+    ...voice(0, {
+      path: [
+        [0, 1200],
+        [0.07, 1500],
+      ],
+      dur: 0.1,
+      peak: 0.13,
+    }),
+    ...voice(0.1, {
+      path: [
+        [0, 1500],
+        [0.12, 1000],
+      ],
+      dur: 0.16,
+      peak: 0.13,
+    }),
+  ],
+  /** An owed write finally delivered - "Pip-pip". */
+  delivered: [
+    ...voice(0, {
+      path: [
+        [0, 3300],
+        [0.03, 3320],
+      ],
+      dur: 0.06,
+      peak: 0.09,
+    }),
+    ...voice(0.09, {
+      path: [
+        [0, 3300],
+        [0.03, 3320],
+      ],
+      dur: 0.08,
+      peak: 0.08,
+    }),
+  ],
 };
 
 /** Seconds from a sound's start to the end of its last voice. */
@@ -273,7 +462,7 @@ const RING_MELODY: [number, number, number, number, number][] = [
  * {@link RING_PERIOD_S} seconds.
  *
  * Rendered offline by `tools/notification-sounds/render.mjs`, never hand-copied: the 5 s loop to
- * `res/raw/canari_ring.wav` (the Android `canari_calls_v2` channel and the native in-app ring) and
+ * `res/raw/canari_ring.wav` (the Android `canari_calls_v3` channel and the native in-app ring) and
  * `static/sounds/canari_ring.wav` (the web in-app ring, looped on the tone output), and a 25 s
  * stretch of the same loop for CallKit's `ringtoneSound` on the iPhone. The render folds every
  * sample past the loop's end - the cadence's room tail - back onto its start, so `loop` playback

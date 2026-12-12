@@ -447,6 +447,8 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-}
       # What one member may upload per rolling 24 hours, in bytes; unset = the service's default (2 GB).
       MEDIA_MEMBER_DAILY_UPLOAD_BYTES: ${MEDIA_MEMBER_DAILY_UPLOAD_BYTES:-}
+      # Orphan reconciler: off (dry-run report only) until the report has been read.
+      MEDIA_ORPHAN_RECLAIM_APPLY: ${MEDIA_ORPHAN_RECLAIM_APPLY:-}
       # The estate's exact origin list, the one chat-gateway reads: it names the dev-server pair,
       # which this service accepts on no other ground (cors-origins.ts). Production passes none.
       ALLOW_ORIGIN: ${ALLOW_ORIGIN:-https://dev.canari-emse.fr}
@@ -628,6 +630,10 @@ services:
     expose:
       - "3014"
     environment:
+      # Media delete queue and unclassified-object pass: off (dry-run report only) by default.
+      MEDIA_RECLAIM_APPLY: ${MEDIA_RECLAIM_APPLY:-}
+      MEDIA_CLASSIFY_APPLY: ${MEDIA_CLASSIFY_APPLY:-}
+      MEDIA_DELETE_OUTBOX_APPLY: ${MEDIA_DELETE_OUTBOX_APPLY:-}
       # Bun keeps a resolved address 30 s by default: a recreated mesh would be dialled at its old one
       # that long. The resolver lifetime instead (deploy-replace.test.sh holds them equal).
       BUN_CONFIG_DNS_TIME_TO_LIVE_SECONDS: "2"
@@ -653,6 +659,8 @@ services:
       # THE LIVE SWITCH (docs/wiki/services/lives.md): every live route answers 404 unless this is
       # exactly `true`. render-env.sh writes `true` on both estates; lives_mode closes them at runtime.
       LIVE_ENABLED: ${LIVE_ENABLED:-false}
+      # CanaQuiz authoring routes: 404 unless exactly `true` (docs/wiki/frontend/modules/canaquiz.md).
+      CANAQUIZ_ENABLED: ${CANAQUIZ_ENABLED:-false}
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on dev, `false` on
       # production until the amount format Lydia signs is measured.

@@ -219,7 +219,7 @@ describe('S5: the surfaces outside the page render are each classified', () => {
     AppSidebar: /\{#if [^}]*!heldForCall\}\s*<AppSidebar/,
     Navbar: /\{#if [^}]*!heldForCall\}\s*<Navbar/,
     MobileHeader:
-      /\{#if [^}]*!heldForCall\}\s*<Navbar \/>\s*\{#if !isMobileConvoOpen\}\s*<MobileHeader/,
+      /\{#if [^}]*!heldForCall\}\s*<Navbar \/>\s*\{#if !isMobileConvoOpen[^}]*\}\s*<MobileHeader/,
     BottomNav: /const showBottomNav = \$derived\([^)]*!heldForCall\s*\)/,
     NativeTabBar: /<NativeTabBar\s+visible=\{[^}]*!heldForCall\}/,
     AnnouncementModal: /\{#if !heldForCall\}\s*<AnnouncementModal/,

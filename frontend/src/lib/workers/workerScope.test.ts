@@ -35,6 +35,7 @@ import { build, type Plugin } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { sourceFiles } from '../../test/sourceTree';
+import { workerStandIns } from '../../../workerStandIns.js';
 
 const FRONTEND = resolvePath(import.meta.dirname, '../../..');
 
@@ -192,7 +193,7 @@ async function bundle(path: string): Promise<{ dir: string } | { error: string }
       configFile: false,
       root: FRONTEND,
       logLevel: 'silent',
-      plugins: [noPageRuntime()],
+      plugins: [workerStandIns(), noPageRuntime()],
       resolve: { alias: { $lib: join(FRONTEND, 'src/lib') } },
       build: {
         outDir: dir,

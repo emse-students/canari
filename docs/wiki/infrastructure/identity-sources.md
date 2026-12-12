@@ -8,7 +8,7 @@ attribute and claim NAMES and SHAPES were read, never the values. Configuration 
 [authentik](authentik.md); the profile model is on [profiles-and-access](../profiles-and-access.md).
 
 ```
-  CAS EMSE (OIDC)  --\                              /--> Canari, Sky, MiGallery, Le Cercle,
+  "Élève ou personnel" (CAS, OIDC)  --\                              /--> Canari, Sky, MiGallery, Le Cercle,
                       >-- MiConnect account -------<      MinoWiki, the Reseau console
   Alumnforce (SAML) --/   (username, name, e-mail,  \--> their own claims (below), never the
                            attributes.profile, ...)       raw source data

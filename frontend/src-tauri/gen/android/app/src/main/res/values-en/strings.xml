@@ -5,6 +5,8 @@
     <string name="notif_channel_messages_desc">Notifications for messages received through Canari</string>
     <string name="notif_channel_social_name">Canari social activity</string>
     <string name="notif_channel_social_desc">Reactions and comments on your posts</string>
+    <string name="notif_channel_comments_name">Comments</string>
+    <string name="notif_channel_comments_desc">Comments and replies on your posts and your comments</string>
     <string name="notif_channel_forms_name">Form reminders</string>
     <string name="notif_channel_forms_desc">Reminders before a form opens</string>
     <string name="notif_channel_calls_name">Canari calls</string>

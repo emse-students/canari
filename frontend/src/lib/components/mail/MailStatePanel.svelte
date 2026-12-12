@@ -22,9 +22,20 @@
     children?: Snippet;
     /** `error` reads as an alert to assistive technology; `info` as a plain status. */
     tone?: 'error' | 'info';
+    /** The glyph turns: a wait that ends by itself (the mailbox is opening), not a state to act on. */
+    spin?: boolean;
   }
 
-  let { Icon, title, text, onRetry, busy = false, children, tone = 'info' }: Props = $props();
+  let {
+    Icon,
+    title,
+    text,
+    onRetry,
+    busy = false,
+    children,
+    tone = 'info',
+    spin = false,
+  }: Props = $props();
 </script>
 
 <div
@@ -36,7 +47,7 @@
     class="bg-cn-surface-alt text-text-muted flex h-14 w-14 items-center justify-center rounded-full"
     aria-hidden="true"
   >
-    <Icon size={26} />
+    <Icon size={26} class={spin ? 'animate-spin' : undefined} />
   </span>
   <p class="text-text-main text-base font-bold">{title}</p>
   {#if text}

@@ -41,10 +41,12 @@
  *
  * A kind with no handler registered (a build older than the entry) is kept, with a warning.
  */
+import { playAppSound } from '$lib/utils/appSound';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { MutedError } from '$lib/moderation/muteCheck';
 import { SalonNotLoadableError } from '$lib/utils/graine/salonSendGate';
 
 /** One owed write as it is kept on the device. */
@@ -80,6 +82,8 @@ export type OwedHandler = (entry: OwedWrite, userId: string) => Promise<void>;
  */
 export function isTerminalRefusal(error: unknown): boolean {
   if (error instanceof SalonNotLoadableError) return true;
+  // Moderation said no (`assertNotMuted`): repeating would be refused again until a moderator lifts it.
+  if (error instanceof MutedError) return true;
   if (!(error instanceof ApiRefusalError)) return false;
   const status = error.status;
   return status < 500 && status !== 401 && status !== 408 && status !== 429;
@@ -100,7 +104,14 @@ const handlers = new Map<string, OwedHandler>();
  * write, and the older one's answer must never reach it (it would revert an edit still owed).
  */
 const listeners = new Map<string, (outcome: OwedOutcome) => void>();
-const inFlight = new Set<string>();
+/** The deliveries this page is running, by `user|key`: a tap on the same key waits for them. */
+const inFlight = new Map<string, Promise<void>>();
+/**
+ * The writes (`userId|clientId`) whose delivery was tried and KEPT in this page life: the ones that
+ * make the "delivered" sound when they finally go through. A write delivered at its first attempt
+ * is just sent, and says nothing (principle 3).
+ */
+const keptOnce = new Set<string>();
 /** The entries of an account whose storage refused the write: kept in memory, loudly. */
 const memoryOnly = new Map<string, Map<string, OwedWrite>>();
 
@@ -185,6 +196,14 @@ export function isWriteOwed(userId: string, kind: string, target: string): boole
   return readAll(userId).some((e) => e.key === key);
 }
 
+/**
+ * Whether `entry` is STILL the write owed under its key: a later write replaces it, and a delivery
+ * of the older one must then neither settle nor draw anything over the newer state.
+ */
+export function isOwedEntryCurrent(userId: string, entry: OwedWrite): boolean {
+  return readAll(userId).some((e) => e.key === entry.key && e.clientId === entry.clientId);
+}
+
 /** The writes owed by `userId`, in the order they were owed. */
 export function listOwedWrites(userId: string): OwedWrite[] {
   return readAll(userId);
@@ -230,11 +249,15 @@ function settle(userId: string, entry: OwedWrite): void {
   );
 }
 
-async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
+/**
+ * One delivery attempt. True when a write that had been KEPT after a failure was finally delivered
+ * (the caller sounds once per sweep, never per write).
+ */
+async function deliverOne(userId: string, entry: OwedWrite): Promise<boolean> {
   const handler = handlers.get(entry.kind);
   if (!handler) {
     console.warn(`[OWED] ${entry.key} kept: no handler for kind "${entry.kind}" in this build`);
-    return;
+    return false;
   }
   const lk = listenerKey(userId, entry.clientId);
   try {
@@ -242,63 +265,95 @@ async function deliverOne(userId: string, entry: OwedWrite): Promise<void> {
   } catch (error) {
     if (error instanceof OwedWriteNotReadyError) {
       console.log(`[OWED] ${entry.key} kept for the next trigger: ${error.message}`);
-      return;
+      keptOnce.add(lk);
+      return false;
     }
     if (isTransportFailure(error)) {
       console.warn(`[OWED] ${entry.key} kept: no answer (${String(error)})`);
-      return;
+      keptOnce.add(lk);
+      return false;
     }
     if (!isTerminalRefusal(error)) {
       console.warn(
         `[OWED] ${entry.key} kept for the next trigger: not a verdict (${String(error)})`
       );
-      return;
+      keptOnce.add(lk);
+      return false;
     }
     console.error(`[OWED] ${entry.key} DROPPED: the server refused it - ${String(error)}`);
     settle(userId, entry);
+    keptOnce.delete(lk);
     const live = listeners.get(lk);
     listeners.delete(lk);
     live?.({ kind: 'dropped', error });
-    return;
+    return false;
   }
   console.log(`[OWED] ${entry.key} delivered (client id ${entry.clientId})`);
   settle(userId, entry);
+  // Finally delivered after having been kept: the CALLER sounds, once per sweep.
+  const wasKept = keptOnce.delete(lk);
   const live = listeners.get(lk);
   listeners.delete(lk);
   live?.({ kind: 'sent' });
+  return wasKept;
 }
 
 /**
  * One attempt at every owed write of `userId`, independent of each other. An entry already being
- * delivered by this page is skipped. `why` names the trigger in the log.
+ * delivered by this page is skipped. `why` names the trigger in the log; `onlyKey` limits the
+ * attempt to one entry (a tap settling its own write must not wait for another's salon to load).
  */
-export async function flushOwedWrites(userId: string, why: string): Promise<void> {
+export async function flushOwedWrites(
+  userId: string,
+  why: string,
+  onlyKey?: string
+): Promise<void> {
   // Offline nothing can be answered: the reconnect is the trigger that matters, so say nothing.
   if (connectivity.isOffline) {
     console.debug(`[OWED] flush (${why}) skipped: the device is offline`);
     return;
   }
-  const entries = readAll(userId).filter((e) => !inFlight.has(`${userId}|${e.key}`));
+  // A tap on a key whose older write is being delivered waits for that delivery (and for the
+  // replacement it re-flushes), so the tap reports ITS OWN outcome and never a guess.
+  if (onlyKey !== undefined) {
+    for (let running = inFlight.get(`${userId}|${onlyKey}`); running;) {
+      console.debug(`[OWED] flush (${why}): ${onlyKey} is being delivered, waiting for it`);
+      await running;
+      const next = inFlight.get(`${userId}|${onlyKey}`);
+      running = next === running ? undefined : next;
+    }
+  }
+  const entries = readAll(userId).filter(
+    (e) => (onlyKey === undefined || e.key === onlyKey) && !inFlight.has(`${userId}|${e.key}`)
+  );
   if (entries.length === 0) return;
   console.log(`[OWED] flush (${why}): ${entries.length} owed write(s) of this account`);
+  let deliveredAfterKept = 0;
   await Promise.all(
-    entries.map(async (entry) => {
+    entries.map((entry) => {
       const flight = `${userId}|${entry.key}`;
-      inFlight.add(flight);
-      try {
-        await deliverOne(userId, entry);
-      } catch (e) {
-        console.error(`[OWED] ${entry.key} threw on delivery:`, e);
-      } finally {
-        inFlight.delete(flight);
-        // A write that replaced this one while it was in flight was skipped as "in flight": it goes now.
-        const replacement = readAll(userId).find(
-          (e) => e.key === entry.key && e.clientId !== entry.clientId
-        );
-        if (replacement) void flushOwedWrites(userId, 'replaced during a delivery');
-      }
+      const run = (async () => {
+        try {
+          if (await deliverOne(userId, entry)) deliveredAfterKept++;
+        } catch (e) {
+          console.error(`[OWED] ${entry.key} threw on delivery:`, e);
+        } finally {
+          inFlight.delete(flight);
+          // A write that replaced this one while it was in flight was skipped as "in flight": it goes now.
+          const replacement = readAll(userId).find(
+            (e) => e.key === entry.key && e.clientId !== entry.clientId
+          );
+          if (replacement) void flushOwedWrites(userId, 'replaced during a delivery');
+        }
+      })();
+      inFlight.set(flight, run);
+      return run;
     })
   );
+  if (deliveredAfterKept > 0) {
+    console.log(`[OWED] flush (${why}): ${deliveredAfterKept} kept write(s) delivered, one sound`);
+    playAppSound('delivered');
+  }
 }
 
 /**
@@ -338,6 +393,7 @@ export function stopOwedWrites(): void {
 export function resetOwedWritesForTest(opts: { handlers?: boolean } = {}): void {
   stopOwedWrites();
   inFlight.clear();
+  keptOnce.clear();
   memoryOnly.clear();
   if (opts.handlers) handlers.clear();
 }

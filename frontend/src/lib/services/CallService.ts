@@ -1,11 +1,14 @@
+import { playAppSound } from '$lib/utils/appSound';
 import { writable, get } from 'svelte/store';
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import type { EventTime } from '$lib/utils/chat/visibleNotices';
 import type { CallEndTime } from '$lib/utils/chat/callSystemMessages';
 import { setCallRecordOwner } from '$lib/utils/chat/callRecordOwner';
+import { untilOwnMembershipCommitSettled } from '$lib/utils/chat/ownMembershipCommit';
 import type { CallFocusState } from '$lib/mobile/androidCallService';
 import { resolveServiceUrl } from '$lib/utils/apiUrl';
 import type { IMlsService } from '$lib/mls-client';
+import type { ServerCallRing } from '$lib/mls-client/IMlsService';
 import { holdLeafRefresh } from '$lib/mls-client/leafRefresh';
 import { canari } from '../proto/canari.js';
 import {
@@ -22,6 +25,7 @@ import {
 } from '../proto/codec';
 import EncryptionWorker from '../workers/encryption.worker?worker';
 import { appendLog } from '$lib/utils/sessionLog';
+import { Log } from '$lib/utils/Log';
 import { flushAppLogAtMilestone } from '$lib/utils/appLog';
 import { resolveMlsPublicUrls } from '$lib/mls-client/mlsDeliveryHttp';
 import { apiFetch } from '$lib/utils/apiFetch';
@@ -57,9 +61,18 @@ import {
   type CallRole,
   type GroupCallKeys,
 } from '$lib/utils/callKeys';
-import { GROUP_CALL_VERSION, roomTokenSeats } from '$lib/utils/callRoomToken';
+import {
+  GROUP_CALL_VERSION,
+  RoomTokenModeUnsupportedError,
+  roomTokenMode,
+  roomTokenSeats,
+  type CallRoomMode,
+} from '$lib/utils/callRoomToken';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { createCallCloudflareApi } from '$lib/utils/callCloudflareApi';
 import { CallLeg, ONE_TO_ONE_LEG, peerAwayCauseOf, peerUserOf } from './callLeg';
 import { CallRoomOccupancy } from './callRoomOccupancy';
+import { CallRelayRoom, type CallRelayRoomOwner, type CallTransformScope } from './callRelayRoom';
 import { callMediaKind, type CallTransformOptions } from '$lib/utils/callFrameAad';
 import {
   CallE2eBypassedError,
@@ -502,6 +515,17 @@ export class CallService {
    * an empty room and its `roomEmpty` hangup are read from it.
    */
   private readonly room = new CallRoomOccupancy();
+  /**
+   * How this call's media travels, as its room token says (`roomTokenMode`): `p2p` until a token
+   * said otherwise. `cloudflare` = ONE connection to the relay, no call socket ({@link relay}).
+   */
+  private roomMode: CallRoomMode = 'p2p';
+  /**
+   * The Cloudflare relay's room of this call (WP-GC4 client), or null: set once the seat is being
+   * taken, cleared by `cleanup`. A call through it has NO legs - its tiles, its E2E evidence and
+   * its seat count are the room's.
+   */
+  private relay: CallRelayRoom | null = null;
   /** The signalling socket dropped after the room was joined and has not been resumed yet. */
   private signallingLost = false;
   /** Resume attempts since the loss; reset when a resume is joined. See the attempt budget. */
@@ -1107,6 +1131,44 @@ export class CallService {
   }
 
   /**
+   * RINGS A GROUP CALL THE SERVER SAYS IS RINGING IN A GROUP THIS DEVICE WAS JUST ADMITTED TO.
+   *
+   * The call's MLS `group_call` invite was sealed at the epoch before this device's leaf, so it can
+   * never be read here; the delivery service, told of the admission, hands the ids instead
+   * (`call_ring`, no MLS content, no key). It is raised through {@link handleCallSignal} as the
+   * invite it stands for, so the kill switch, the call permission, a block, a busy device and an
+   * ended call are decided in ONE place. A call this device already rings or holds is not rung twice
+   * (the invite may arrive after all, or the frame twice).
+   *
+   * Answering waits for the call's group to be current (`acceptCall`'s `awaitCallGroup`), which is
+   * what lets a member answer before its Welcome has been processed.
+   */
+  public async ringFromServer(
+    ring: ServerCallRing,
+    currentUserId: string,
+    currentDeviceId: string
+  ): Promise<void> {
+    appendLog(`[Call] server ring call=${ring.callId} group=${ring.groupId}`);
+    if (this.currentCallId === ring.callId) {
+      appendLog(`[Call] server ring call=${ring.callId} not rung - this device already holds it`);
+      return;
+    }
+    await this.handleCallSignal(
+      ring.callerId,
+      ring.groupId,
+      {
+        callId: ring.callId,
+        offerSdp: 'START',
+        hasVideo: ring.hasVideo,
+        ringTimeoutMs: ring.ringTimeoutMs,
+      } as canari.ICallMsg,
+      currentUserId,
+      currentDeviceId,
+      true
+    );
+  }
+
+  /**
    * JOINS A CALL THE USER ANSWERED ON A SYSTEM SURFACE (the Android ring, iOS CallKit), from the
    * facts that answer carries - never from the caller's MLS `call_invite`.
    *
@@ -1409,9 +1471,29 @@ export class CallService {
         `${from} says a ${group ? 'group' : '1:1'} call, the invite rang a ${expected === 'group' ? 'group' : '1:1'} one`
       );
     }
+    let mode: CallRoomMode;
+    try {
+      mode = roomTokenMode(roomToken);
+    } catch (e) {
+      throw new CallE2eSetupError(`${from} carried a room mode this build cannot read`, {
+        cause: e,
+      });
+    }
+    // The SFU flavour (call-service's relay over the call socket) has no owner in this service yet:
+    // a token naming it is refused, typed, rather than joined as a mesh the relay would then refuse
+    // `mode-mismatch`. A server only signs it for a build declaring `groupCallVersion` 2.
+    if (mode === 'sfu') {
+      throw new CallE2eSetupError(`${from} signed the SFU relay, which this build does not carry`, {
+        cause: new RoomTokenModeUnsupportedError(mode),
+      });
+    }
+    if (mode !== 'p2p' && !group) {
+      throw new CallE2eSetupError(`${from} signed the ${mode} relay for a call with no seat cap`);
+    }
+    this.roomMode = mode;
     this.groupCall = group;
     this.isGroupCall.set(group);
-    if (group) appendLog(`[Call] group call (${seats} seats, from ${from})`);
+    if (group) appendLog(`[Call] group call (${seats} seats, ${mode}, from ${from})`);
   }
 
   /**
@@ -1544,6 +1626,12 @@ export class CallService {
 
     try {
       this.callState.set('calling');
+      // NO CALL SIGNAL IS SEALED BEHIND THIS CLIENT'S OWN MEMBERSHIP COMMIT: an invitation of this
+      // client still being built would seal the invite at the old epoch, where its invitee is not a
+      // member and never receives it. Waits for the invitation's end (an event, no clock), BEFORE
+      // the initiate so the server's ring reads the new roster too (`ownMembershipCommit.ts`).
+      await untilOwnMembershipCommitSettled(groupId);
+      this.assertSetupLive(seq, 'after the own membership commit');
       // Get server-issued room ID and access token before connecting.
       const { roomId, roomToken, ringTimeoutMs } = await this.fetchInitiateCall(groupId, video);
       this.assertSetupLive(seq, 'after the initiate');
@@ -1559,7 +1647,7 @@ export class CallService {
       this.installBackgroundHandler();
       await this.setupEncryption(groupId, roomId, 'caller', seq);
       // The caller joins first, so the relay makes it the initiator when the callee arrives.
-      await this.connectSignalling(roomId, seq);
+      await this.joinRoom(roomId, seq);
       // Before the ring: a call that ended while the socket joined must ring nobody.
       this.assertSetupLive(seq, 'after the join');
       // A 1:1 call's peer connection is built NOW and gathers its candidates through the ring, its
@@ -1808,7 +1896,7 @@ export class CallService {
       this.assertSetupLive(seq, 'after the parallel setup');
       this.adoptIceServers(ice);
       this.installBackgroundHandler();
-      await this.timedStep('join', () => this.connectSignalling(callId, seq));
+      await this.timedStep('join', () => this.joinRoom(callId, seq));
       this.assertSetupLive(seq, 'after the join');
       if (this.endIfAnsweredIntoEmptyRoom(callId)) return;
       if (opts.awaitCallGroup) {
@@ -1846,7 +1934,7 @@ export class CallService {
       }
       const msg = String(e);
       appendLog(`[Call] acceptCall failed: ${msg}`);
-      showToast(describeCallFailure(e), 'warning');
+      showToast(describeCallFailure(e), 'error');
       this.endCall(true, undefined, false, true);
     }
   }
@@ -2106,7 +2194,14 @@ export class CallService {
       // when the summary closes.
       this.writeEndReport();
       this.endedAt.set(Date.now());
+      const wasConnected = get(this.callState) === 'incall';
       this.callState.set('ended');
+      // `ended` releases the call's hold on the app's sound (callSoundGate), so the closing sound is
+      // played AFTER it, and only for a call that was connected (a ring cancelled has nothing to close).
+      if (wasConnected) {
+        appendLog('[Call] the call is over - the call-end sound');
+        playAppSound('callEnd');
+      }
       this.clearEndedSummaryTimer();
       this.endedSummaryTimer = window.setTimeout(() => {
         this.endedSummaryTimer = null;
@@ -2169,7 +2264,12 @@ export class CallService {
       active,
       callId: active ? (this.currentCallId ?? undefined) : undefined,
       groupId: active ? (this.currentGroupId ?? undefined) : undefined,
-    }).catch(() => {});
+    }).catch((e: unknown) => {
+      // A presence write that never landed is what leaves a sibling believing this device is in a call.
+      const message = String(e);
+      appendLog(`[Call] WARN call presence (active=${active}) not published - ${message}`);
+      Log.w('CallService', `call presence (active=${active}) not published: ${message}`);
+    });
   }
 
   /** The pending close of the ended summary; cleared by `cleanup` so it cannot cut a LATER call's summary short. */
@@ -2266,6 +2366,23 @@ export class CallService {
       leg.pc = null;
     }
     this.legs.clear();
+    // The relay's seat goes back (the proxy prunes it after 30 s otherwise), not awaited: the call
+    // is over for this device, and a refusal is logged by the room.
+    const relay = this.relay;
+    this.relay = null;
+    this.roomMode = 'p2p';
+    if (relay) {
+      void relay
+        .leave()
+        .then((others) => {
+          appendLog(
+            `[Call] relay seat given back (${others === null ? 'count unknown' : `${others} other seat(s)`})`
+          );
+        })
+        .catch((err: unknown) => {
+          appendLog(`[Call] ERROR the relay seat could not be given back: ${String(err)}`);
+        });
+    }
     this.groupCall = false;
     this.isGroupCall.set(false);
     this.groupTiles.set([]);
@@ -2662,6 +2779,153 @@ export class CallService {
     for (const init of pending) {
       await this.addRemoteIceCandidate(leg, init);
     }
+  }
+
+  /**
+   * Joins the call's room the way its token says (`roomMode`): the call socket for a mesh,
+   * the Cloudflare relay's proxy for a call through it. The one seam both flavours enter by.
+   */
+  private joinRoom(roomId: string, seq: number): Promise<void> {
+    if (this.roomMode === 'cloudflare') return this.joinRelayRoom(roomId, seq);
+    return this.connectSignalling(roomId, seq);
+  }
+
+  /**
+   * Takes this device's seat in the Cloudflare relay's room (WP-GC4 client): the connection is made
+   * and this device's tracks are added with their encrypt transforms in THIS task, then the proxy
+   * seats, pushes and pulls whoever is there. No socket exists in such a call, so nothing here can
+   * resume one: the room's failure is {@link onRelayFailed}, once. Resolves once the join settled.
+   */
+  private async joinRelayRoom(callId: string, seq: number): Promise<void> {
+    appendLog(`[Call] joining the Cloudflare relay room of ${callId}`);
+    const token = this.currentRoomToken;
+    const self = this.selfUserId;
+    if (!token || !self || !this.localStream || !this.iceServers) {
+      throw new CallE2eSetupError(
+        `the relay room needs a token, a user, a microphone and ICE servers (${token ? 'token' : 'no token'}, ${self ? 'user' : 'no user'}, ${this.localStream ? 'media' : 'no media'}, ${this.iceServers ? 'ice' : 'no ice'})`
+      );
+    }
+    const micSwitch = this.micSwitch;
+    // The microphone goes out raw or through RNNoise, as on a mesh leg: the transform belongs to
+    // the SENDER, so a later `replaceTrack` between the two keeps it in the path.
+    const tracks = this.localStream
+      .getTracks()
+      .map((t) => (t.kind === 'audio' && micSwitch ? micSwitch.trackToSend() : t));
+    this.transformEpoch += 1;
+    const room = new CallRelayRoom(
+      self,
+      this.transformEpoch,
+      { stream: this.localStream, tracks },
+      createCallCloudflareApi(callId, token),
+      this.relayOwner(callId)
+    );
+    this.relay = room;
+    try {
+      room.open();
+    } catch (e) {
+      this.relay = null;
+      throw new CallE2eSetupError('a local track could not be sent encrypted to the relay', {
+        cause: e,
+      });
+    }
+    await room.join();
+    this.assertSetupLive(seq, 'after the relay seat');
+    appendLog(`[Call] relay room of ${callId} joined`);
+  }
+
+  /** What the relay room asks of this service: ITS transform attach, codec hold and screen state. */
+  private relayOwner(callId: string): CallRelayRoomOwner {
+    /** The room of THIS call: an event of a room replaced or ended since is dropped, named. */
+    const current = (what: string): boolean => {
+      if (this.relay && this.currentCallId === callId) return true;
+      appendLog(`[Call] [cf] ${what} of call ${callId} after it ended - ignored`);
+      return false;
+    };
+    return {
+      createPeerConnection: () =>
+        new RTCPeerConnection({
+          iceServers: this.iceServers ?? [],
+          iceTransportPolicy: CALL_ICE_TRANSPORT_POLICY,
+        }),
+      holdVideoCodec: (transceiver, kind) => this.holdVideoToVp8(transceiver, kind),
+      attachSenderTransform: (scope, sender, kind, videoCodec, how) =>
+        this.attachSenderTransform(scope, sender, kind, videoCodec, how),
+      attachReceiverTransform: (scope, receiver, kind, videoCodec) =>
+        this.attachReceiverTransform(scope, receiver, kind, videoCodec),
+      senderCreated: (sender, track) => {
+        // A track muted by the OS (or not producing yet) starts sending with no negotiation.
+        track.onunmute = () => this.syncE2eProven();
+        if (track.kind === 'audio') this.micSwitch?.attachSender(sender, 'relay');
+      },
+      cameraRefused: (track) => {
+        appendLog(`[Call] [cf] the camera is not sent (VP8 not held): ${track.id}`);
+        track.stop();
+        this.isVideoOff.set(true);
+      },
+      onJoined: (others) => {
+        if (!current('seat')) return;
+        this.room.joined(others ?? undefined);
+        this.markAnswered('this device took its seat in the relay');
+      },
+      onOthers: (others) => {
+        if (current('seat count')) this.room.restated(others);
+      },
+      onTiles: (tiles) => {
+        if (!current('tiles')) return;
+        this.groupTiles.set(
+          tiles.map((t) => ({
+            userId: t.userId,
+            stream: t.stream,
+            micSuspended: false,
+            connected: true,
+          }))
+        );
+        const mix = new MediaStream();
+        const streams: RemoteStreams = new Map();
+        for (const t of tiles) {
+          streams.set(t.userId, t.stream);
+          for (const track of t.stream.getAudioTracks()) mix.addTrack(track);
+        }
+        this.remoteStreams.set(streams);
+        this.remoteAudioMix.set(mix);
+        if (tiles.length > 0) this.onRelayPeerArrived();
+      },
+      onConnectionState: (state) => {
+        if (!current(`connection ${state}`) || state !== 'connected') return;
+        const callState = get(this.callState);
+        if (callState === 'calling' || callState === 'incoming') this.callState.set('incall');
+        if (get(this.connectedAt) === null) {
+          this.connectedAt.set(Date.now());
+          void flushAppLogAtMilestone('first connection');
+        }
+      },
+      onFailed: (error) => {
+        if (current('failure')) this.onRelayFailed(error);
+      },
+    };
+  }
+
+  /**
+   * The first media of another participant reached this device through the relay: the answer a mesh
+   * reads from `PeerReady` - the ring is over, `ring_ms` closes.
+   */
+  private onRelayPeerArrived(): void {
+    if (this.peerArrived) return;
+    this.peerArrived = true;
+    this.syncRingingOut('another participant is in the relay room');
+    this.clearRingTimer();
+    this.markAnswered('a participant is in the relay room');
+  }
+
+  /**
+   * The relay room cannot go on (a refused seat or step, a failed connection): the call ends, said
+   * from the proxy's refusal code when there is one (a full room, an unavailable relay), never from
+   * its message.
+   */
+  private onRelayFailed(error: Error): void {
+    appendLog(`[Call] ERROR the relay room failed: ${error.message}`);
+    const cause = error.cause instanceof ApiRefusalError ? error.cause : error;
+    this.failCall('relay room failed', cause);
   }
 
   /**
@@ -4717,6 +4981,14 @@ export class CallService {
    * call's worker, or from a peer connection since rebuilt, is logged and lends nothing.
    */
   private noteE2eEvidence(worker: Worker, side: string, epoch: number, mediaKind: string): void {
+    const relay = this.relay;
+    if (relay && relay.epoch === epoch && this.encryptionWorker === worker) {
+      // The relay's ONE connection is its own leg of evidence: proven when both sides were seen.
+      if (side === 'sender' || side === 'receiver') {
+        if (relay.noteEvidence(side) && this.syncE2eProven()) this.onE2eFirstProof();
+      }
+      return;
+    }
     const leg = this.legOfEpoch(epoch);
     if (this.encryptionWorker !== worker || !leg) {
       appendLog(
@@ -4756,14 +5028,19 @@ export class CallService {
     mediaKind: string,
     failures: number
   ): void {
+    const relay = this.relay;
     const leg = this.legOfEpoch(epoch);
-    if (this.encryptionWorker !== worker || !leg) {
+    const relayReceiverSeen =
+      relay && relay.epoch === epoch && this.encryptionWorker === worker
+        ? relay.receiverProven
+        : null;
+    if (this.encryptionWorker !== worker || (!leg && relayReceiverSeen === null)) {
       appendLog(
         `[Call] E2E undecryptable ${mediaKind} receiver of a stale transform (epoch ${epoch}, current ${this.transformEpoch}) - ignored`
       );
       return;
     }
-    if (leg.e2eReceiverSeen) {
+    if (leg ? leg.e2eReceiverSeen : relayReceiverSeen) {
       appendLog(
         `[Call] ERROR E2E ${mediaKind} receiver: ${failures} frame(s) failed and none decrypted, while another receiver of this call decrypts - not a key mismatch`
       );
@@ -4786,6 +5063,11 @@ export class CallService {
     if (leg.e2eProven) return;
     leg.e2eProven = true;
     if (!this.syncE2eProven()) return;
+    this.onE2eFirstProof();
+  }
+
+  /** The claim turned on in this call: `connect_ms` closes, and the log says so. */
+  private onE2eFirstProof(): void {
     // connect_ms: the answer to the FIRST proof of the call (a claim withdrawn and earned again is
     // not a second connect).
     if (this.connectMs === null && this.answeredAt !== null) {
@@ -4804,6 +5086,10 @@ export class CallService {
   private syncE2eProven(): boolean {
     let any = false;
     let all = true;
+    if (this.relay) {
+      any = true;
+      all = this.relay.proven;
+    }
     for (const leg of this.legs.values()) {
       if (!leg.pc || leg.awaitingPeer) continue;
       any = true;
@@ -4944,7 +5230,7 @@ export class CallService {
    * engine's frame metadata names no codec on WebKit (`utils/callVideoFrame.ts`, `framesAsVp8`).
    */
   private transformOptions(
-    leg: CallLeg,
+    leg: CallTransformScope,
     side: 'sender' | 'receiver',
     trackKind: string,
     videoCodec: string | undefined
@@ -4978,7 +5264,7 @@ export class CallService {
    * (CALL-E2E-BYPASS-MI9T, 2026-10-20). THROWS when the worker holds no key.
    */
   private attachSenderTransform(
-    leg: CallLeg,
+    leg: CallTransformScope,
     sender: RTCRtpSender,
     mediaKind: string,
     videoCodec: string | undefined,
@@ -4997,7 +5283,7 @@ export class CallService {
 
   /** Attaches the E2E decrypt transform to a receiver: synchronous and throwing, like the sender. */
   private attachReceiverTransform(
-    leg: CallLeg,
+    leg: CallTransformScope,
     receiver: RTCRtpReceiver,
     mediaKind: string,
     videoCodec: string | undefined
@@ -5215,7 +5501,7 @@ export class CallService {
       this.localMicSuspended.set(false);
       this.sendMicState(false);
     }
-    showToast(m.call_mic_was_suspended({ seconds }), 'warning');
+    showToast(m.call_mic_was_suspended({ seconds }), 'error');
   }
 
   /**
@@ -5259,7 +5545,7 @@ export class CallService {
     }
     if (state === 'refused') {
       appendLog('[Call] audio focus asked again and refused - the microphone stays held');
-      showToast(m.call_focus_still_taken(), 'warning');
+      showToast(m.call_focus_still_taken(), 'error');
       return;
     }
     const seconds = Math.max(1, Math.round((performance.now() - this.focusLostSince) / 1000));
@@ -5489,7 +5775,7 @@ export class CallService {
       } catch (e) {
         if (!this.sameCameraCall(call, 'switch')) return;
         appendLog(`[Call] ERROR camera switch to ${next} failed: ${String(e)} - the camera is off`);
-        showToast(m.call_camera_switch_failed(), 'warning');
+        showToast(m.call_camera_switch_failed(), 'error');
         await this.sendNoCamera('the switch failed');
         return;
       }
@@ -5649,7 +5935,7 @@ export class CallService {
     try {
       if (!canHoldVideoToVp8()) {
         appendLog('[Call] ERROR this engine cannot hold video to VP8 - the camera stays off');
-        showToast(m.call_camera_unavailable(), 'warning');
+        showToast(m.call_camera_unavailable(), 'error');
         return;
       }
       const facing = get(this.cameraFacing);
@@ -5663,7 +5949,7 @@ export class CallService {
       } catch (e) {
         if (!this.sameCameraCall(call, 'on')) return;
         appendLog(`[Call] WARN the camera could not open: ${String(e)} - it stays off`);
-        showToast(m.call_camera_unavailable(), 'warning');
+        showToast(m.call_camera_unavailable(), 'error');
         return;
       }
       // The call may have ended - and another begun - while the permission prompt was up.
@@ -5802,7 +6088,7 @@ export class CallService {
     this.releaseCameraTrack(track);
     this.isVideoOff.set(true);
     this.localStreamStore.set(this.localStream);
-    showToast(m.call_camera_unavailable(), 'warning');
+    showToast(m.call_camera_unavailable(), 'error');
     appendLog('[Call] camera sender removed - not VP8, never sent');
   }
 

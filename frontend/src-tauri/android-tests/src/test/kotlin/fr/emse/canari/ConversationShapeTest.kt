@@ -104,4 +104,20 @@ class ConversationShapeTest {
             )
         }
     }
+
+    @Test
+    fun `an undeclared kind is a group when the device holds a name for it, never a direct message titled by its sender`() {
+        // The server knows no group name (sealed names, slice C): the payload's name is empty, and a
+        // payload that declares no kind used to read as a direct message.
+        assertFalse(ConversationShape.isGroup("", "Alice", null))
+        assertEquals(true, ConversationShape.resolveDeclared(null, deviceHoldsGroupName = true))
+        assertTrue(ConversationShape.isGroup("", "Alice", ConversationShape.resolveDeclared(null, true)))
+    }
+
+    @Test
+    fun `a declared kind wins over what the device holds, and neither stays unknown`() {
+        assertEquals(false, ConversationShape.resolveDeclared(false, deviceHoldsGroupName = true))
+        assertEquals(true, ConversationShape.resolveDeclared(true, deviceHoldsGroupName = false))
+        assertEquals(null, ConversationShape.resolveDeclared(null, deviceHoldsGroupName = false))
+    }
 }

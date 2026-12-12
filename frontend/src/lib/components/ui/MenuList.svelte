@@ -104,6 +104,23 @@
               <span class="text-text-muted text-xs">{item.description}</span>
             {/if}
           </span>
+          {#if item.badge?.kind === 'new'}
+            <span
+              data-badge-kind="new"
+              role="img"
+              aria-label={item.badge.label}
+              class="text-2xs inline-flex shrink-0 items-center justify-center rounded-full bg-red-500 px-2 py-0.5 leading-none font-bold text-white"
+            >
+              {item.badge.count > 99 ? '99+' : item.badge.count}
+            </span>
+          {:else if item.badge?.kind === 'seen'}
+            <span
+              data-badge-kind="seen"
+              role="img"
+              aria-label={item.badge.label}
+              class="bg-accent h-2.5 w-2.5 shrink-0 rounded-full"
+            ></span>
+          {/if}
           {#if item.selected}
             <Check size={16} aria-hidden="true" class="text-cn-dark shrink-0" />
           {/if}

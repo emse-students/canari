@@ -4,6 +4,8 @@
     "kit.config.js",
     "src/env.ts",
     "src/lib/mlsServicePlatform.native.ts",
+    "src/lib/workers/standIns/auth.ts",
+    "src/lib/workers/standIns/openExternal.ts",
     "scripts/**/*.{ts,js,mjs}"
   ],
   "project": ["src/**/*.{ts,js,svelte}", "scripts/**/*.{ts,js,mjs}"],
@@ -28,6 +30,10 @@
     "src/lib/leaveInAppBrowser/detect.ts": ["exports", "types"],
     "src/lib/leaveInAppBrowser/gate.ts": ["exports", "types"]
   },
-  "ignoreDependencies": ["emoji-picker-element-data"],
+  "ignoreDependencies": [
+    "emoji-picker-element-data",
+    "@inlang/plugin-message-format",
+    "@inlang/plugin-m-function-matcher"
+  ],
   "ignoreBinaries": ["wasm-pack"]
 }

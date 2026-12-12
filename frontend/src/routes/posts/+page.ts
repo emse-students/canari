@@ -1,3 +1,8 @@
+import { redirect } from '@sveltejs/kit';
+import { resolve } from '$app/paths';
+import { internalPath } from '$lib/utils/internalPath';
+import { Log } from '$lib/utils/Log';
+import { searchPagePath } from '$lib/search/searchPagePath';
 import { listPosts, DEFAULT_POST_FEED, parsePostFeed } from '$lib/posts/api';
 import { settings } from '$lib/stores/settingsStore.svelte';
 import type { PageLoad } from './$types';
@@ -8,6 +13,17 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import { ensureBlocksLoaded } from '$lib/follows/followState.svelte';
 
 export const load: PageLoad = async ({ url }) => {
+  // THE SEARCH HAS A PAGE OF ITS OWN (owner, 2026-12-08). `/posts?q=words` is the URL the SEO
+  // `SearchAction` advertised and `/posts?search=1` the header's old magnifier: both are forwarded to
+  // `/search` BEFORE anything of the feed is asked for, so a deep link lands on the page directly, with
+  // no feed drawn first and no request wasted. A legacy shim with a removal condition:
+  // docs/wiki/legacy-compatibility.md#the-feed-address-forwards-a-search-link-to-search-2026-12-08
+  const searchTarget = searchPagePath(url);
+  if (searchTarget) {
+    Log.d('POSTS', 'a search link on the feed address is forwarded to the search page');
+    redirect(307, resolve(internalPath(searchTarget)));
+  }
+
   // THE URL WINS, THEN THE REMEMBERED TAB, THEN THE DEFAULT (user, 2026-09-10: *"L'onglet du fil
   // doit survivre a une autre session"*). The order is the whole design: a link someone was sent
   // names its own feed and must not be overridden by what this reader last looked at, while an

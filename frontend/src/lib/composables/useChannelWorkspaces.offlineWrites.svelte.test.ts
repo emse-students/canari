@@ -113,6 +113,19 @@ afterEach(() => {
 });
 
 describe('a salon edit', () => {
+  it("withdraws the proof of the salon's last message at once: an edited row is never a stored preview", async () => {
+    connectivity.notifyServerUnreachable('test');
+    const ctx = makeContext();
+    ctx.conversations.set(SALON, {
+      ...ctx.conversations.get(SALON)!,
+      serverLastMessageId: 'srv-mine',
+    });
+
+    await useChannelWorkspaces().editChannelMessage(SALON, 'srv-mine', 'changed', ctx);
+
+    expect(ctx.conversations.get(SALON)!.serverLastMessageId).toBeUndefined();
+  });
+
   it('SURVIVES A KILL: owed offline, the page dies, the next session sends it under the same row id', async () => {
     connectivity.notifyServerUnreachable('test');
     sendChannelEdit.mockResolvedValue(undefined);

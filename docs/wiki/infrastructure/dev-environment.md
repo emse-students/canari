@@ -210,7 +210,7 @@ job is chosen by its own name. In order:
 1. Find `postgres` and `redis` by compose LABEL, and refuse unless each reports project
    `canari-dev`, a readonly constant. The script names no production project at all, so there is
    nothing to invert.
-2. Refuse a database with no schema (`require_orm_schema`), naming the schema-only restore below.
+2. Refuse a database holding tables but no schema (`require_orm_schema`); an EMPTY one is built from the baselines by step 4.
 3. Stop the application services (not the datastores, not Garage); terminate leftover backends.
 4. Apply the migrations of the checkout - `dev-deployed`, the commit dev's images were built from -
    through the deploy's own loop. Normally none; after a schema-only restore, the ones production
@@ -243,11 +243,13 @@ verification.
 
 ### A virgin dev database: the SCHEMA-ONLY restore, owner-run
 
-A reset needs a schema, and the migration set cannot build one
-([the order below](#a-virgin-dev-estate-is-seeded-not-migrated---and-this-is-the-order)). Dev's
-schema came with the old copy, so a LOST dev volume is the one case that reads production - **its
-schema and its ledger, never a row**. `require_orm_schema` names this procedure on dev. It is a
-production read the owner runs on the box, through Bash (a binary pipe does not survive PowerShell):
+**SUPERSEDED for a virgin dev database (2026-12-10): an EMPTY dev database builds its own schema from the
+baselines** ([migration-baseline](migration-baseline.md)), so a lost dev volume needs no production read:
+deploy, then run the `dev-reset` job. What remains below is kept for a dev database that holds tables but no
+schema (empty it first, or use this). The migration FILES alone still cannot build a schema
+([the order below](#a-virgin-dev-estate-is-seeded-not-migrated---and-this-is-the-order)). The restore reads
+production - **its schema and its ledger, never a row** - and is run by the owner on the box, through Bash
+(a binary pipe does not survive PowerShell):
 
 ```sh
 PROD_PG=$(docker ps --filter label=com.docker.compose.project=canari-prod \
@@ -320,6 +322,31 @@ why a defect its own comment describes word for word could ship to the other one
 ### Payments on dev are switched ON by hand (2026-10-21)
 
 `platform_config.payment_provider` is `lydia` on dev since 2026-10-21, set in the dev database so the Lydia sandbox end-to-end could run, and `echecs-fictif` is linked to a validated sandbox Business (the fictional seed ships no link). A reset of the dev data puts the provider back to `disabled` and drops the link: payments then answer "not ready" and boutique products are created withheld, which is the designed behaviour, not a regression. See [lydia-api](../lydia-api.md) and [payments](../frontend/modules/payments.md).
+
+## 3b. The reading fixtures on dev (2026-12-11)
+
+The 1.10.1 readings need accounts in given roles. Everything below is a fictional-seed account or a
+reversible `association_members` row on dev; no id lives in this repository (the ids are on the
+private allowlist next to the harness state). A dev reset to the seed drops the four written rows,
+which are re-created by the INSERTs below.
+
+| Fixture | Status | Account or seat | Readings it serves |
+| --- | --- | --- | --- |
+| Non-admin institution manager | WRITTEN | Canari Test Delta, role "ZZ bench institution manager", POST_AS_ASSO only, in "Institution Banc Evenements"; the admin step grants MANAGE_MEMBERS | institution chooses each post's spaces (iPhone), institution manages its own members |
+| Second institution member | WRITTEN | Canari Test Zeta, plain "Membre", same institution | institution manages its own members |
+| BDE moderator, non-admin | EXISTS | Canari Test Delta, "ZZ bench moderator" (MODERATE) in BDE Fictif, seat W5 | bio-erase readings, report notice reaches a moderator, community nickname readings |
+| Association manager | EXISTS | Canari Test Beta, President of Club photo (W2); Canari Test Delta, Secretaire of Club d'Echecs Fictif and President of Club randonnee (W5) | forms, payments and product-grid readings |
+| MANAGE_FORMS-only holder | WRITTEN | Canari Test Beta, perm 17 in Club d'Echecs Fictif | form left open, forms test send |
+| Creator without the forms flag | WRITTEN | Canari Test Zeta, perm 3 in Club d'Echecs Fictif | form left open |
+| Cash-option form with a seat cap | MADE BY THE PROCEDURE | an organiser creates it in the app on Club d'Echecs Fictif (Delta) | payment-queue notices, cash half of "Payer en direct" |
+| Lydia sandbox Business | CANNOT | the Club d'Echecs Fictif link is stale (no key, no enrolled Business); a validated sandbox Business needs the owner's Lydia console | the Lydia halves only: owner-hand, considered passed (owner, 2026-12-07) |
+| Salon 502 backoff | NO FIXTURE | `fault.mjs status-unsent 502` on a web seat, or stop and start the dev social-service (private notes) | salon texts held by a 502 |
+| Fake-media seat for calls | NO FIXTURE | `launch.mjs start w2 --fake-media --launch` (W3 and W5 also work) | call ring candidates, answer on the ring |
+| A replay of a few minutes | MADE BY THE PROCEDURE | a broadcast from a fake-media seat with the replay kept; none exists today | replay seek |
+
+Undo for each WRITTEN row: delete that `association_members` row (the role and account are above).
+
+**Seats (2026-12-12).** Five distinct fictional accounts (Alpha the platform admin, Beta, Gamma, Delta, Zeta) are claimed by the seats W1 to W9 through the `clients` entries of the harness accounts file ([how a seat is claimed](../../../tools/cross-client-harness/README.md#claiming-a-seat-reading-the-dev-database-writing-a-reversible-dev-fixture)); W6 and W9 had no claim until then, which is why ADM-11 and ADM-12 could not run. **Gamma is BDE staff** ("Secretaire BDE": a moderator of its members' comments), so a reading that needs a publisher who is NOT a moderator uses Zeta. A reading that needs five distinct reporters inserts four `content_reports` rows with fictional reporter ids and files the fifth through a seat; undo: delete the rows by `contentId`.
 
 ## 4. The version gap, and the one kind of evidence that lifts a ceiling
 
@@ -596,14 +623,15 @@ builds a table no delta creates.
 
 1. **Deploy.** `render-env.sh`, then `up -d`. Postgres, redis and garage come up healthy; the
    application services crash-loop on the empty database, which is expected.
-2. **`apply_migrations` REFUSES, and names the remedy.** `require_orm_schema` asks
-   `to_regclass('public.dm_group_members')` once, before touching any file, and on dev names the
-   SCHEMA-ONLY restore and the `dev-reset` job. On production the
+2. **`apply_migrations` BUILDS the schema from the baselines (since 2026-12-10), or REFUSES and names the
+   remedy.** On an EMPTY database each baseline runs in one transaction with its ledger row. For tables
+   without the schema, `require_orm_schema` asks `to_regclass('public.dm_group_members')` once, before
+   touching any file, and on dev names the empty-and-redeploy remedy and the `dev-reset` job. On production the
    same absence prints that the schema is GONE and not to deploy. This is the
    "never learn by failing what a fact could have told you" rule applied to a deploy: the
    discriminator is known before the loop, so it belongs before the loop.
-3. **The owner runs the [schema-only restore](#a-virgin-dev-database-the-schema-only-restore-owner-run).**
-   Production's schema and `schema_migrations` arrive together, no row - every delta is already
+3. **Only for a damaged database: the [schema-only restore](#a-virgin-dev-database-the-schema-only-restore-owner-run),
+   owner-run.** Production's schema and `schema_migrations` arrive together, no row - every delta is already
    recorded.
 4. **Run `scheduled.yml`'s `dev-reset` job.** It applies what production has not seen, loads the
    seed, brings the containers back and proves `/api/version`. It reads its tree at `dev-deployed`,

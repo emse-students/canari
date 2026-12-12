@@ -36,6 +36,8 @@ vi.mock('$lib/stores/auth', async (importOriginal) => ({
 vi.mock('$lib/paraglide/messages', () => ({
   m: {
     channel_action_community_load: vi.fn(() => 'Loading communities'),
+    chat_mark_all_read_failed: vi.fn(() => 'mark-all-failed'),
+    channel_action_community_mark_read: vi.fn(() => 'Marking community read'),
     channel_action_message_react: vi.fn(() => 'Reacting'),
     channel_action_channels_reorder: vi.fn(() => 'Reordering channels'),
     channel_action_community_reorder: vi.fn(() => 'Reordering communities'),
@@ -90,6 +92,7 @@ const createChannel = vi.fn();
 const renameChannel = vi.fn();
 const reorderChannels = vi.fn();
 const reorderWorkspaces = vi.fn();
+const clearWorkspaceUnread = vi.fn();
 const inviteToChannel = vi.fn();
 const deleteChannel = vi.fn();
 
@@ -106,6 +109,7 @@ vi.mock('$lib/services/ChannelService', async (importOriginal) => ({
     renameChannel = renameChannel;
     reorderChannels = reorderChannels;
     reorderWorkspaces = reorderWorkspaces;
+    clearWorkspaceUnread = clearWorkspaceUnread;
     inviteToChannel = inviteToChannel;
     deleteChannel = deleteChannel;
     // Every listing asks the unread counts at its end; a fake without them logged a TypeError there.
@@ -2455,6 +2459,24 @@ describe('useChannelWorkspaces - a live removal is noted for the pages in hand',
   });
 });
 
+describe('useChannelWorkspaces - a deleted message is never the salon preview', () => {
+  it('clears the salon last-message id when that very row is removed live', () => {
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    ctx.conversations.set('channel_c1', {
+      id: 'channel_c1',
+      messages: [],
+      serverLastMessageId: 'row-last',
+    } as never);
+
+    store.handleChannelMessageDeleted({ channelId: 'c1', messageId: 'row-other' }, ctx);
+    expect(ctx.conversations.get('channel_c1')?.serverLastMessageId).toBe('row-last');
+
+    store.handleChannelMessageDeleted({ channelId: 'c1', messageId: 'row-last' }, ctx);
+    expect(ctx.conversations.get('channel_c1')?.serverLastMessageId).toBeUndefined();
+  });
+});
+
 describe('useChannelWorkspaces - the key-group version a load hands each pass', () => {
   // The version is what a converged pass is recorded against (`keyGroupConvergence.ts`), so it must
   // be read BEFORE the pass reads anything, and the checks that guard the pass - the session, a
@@ -2698,4 +2720,106 @@ describe('useChannelWorkspaces - a creation yields to a gesture made while it ra
       }
     });
   }
+});
+
+describe('useChannelWorkspaces - markAllCommunitiesRead (owner, 2026-12-09)', () => {
+  it('clears each community that has a badge with ONE request and skips the others', async () => {
+    listUserWorkspaces.mockResolvedValue([
+      makeWorkspaceDto('ws1', 'Alpha', 'alpha'),
+      makeWorkspaceDto('ws2', 'Beta', 'beta'),
+    ]);
+    listChannels.mockImplementation(async (id: string) =>
+      id === 'ws1'
+        ? [makeChannelDto('a1', 'one'), makeChannelDto('a2', 'two')]
+        : [makeChannelDto('b1', 'one')]
+    );
+    clearWorkspaceUnread.mockReset().mockResolvedValue({});
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    const row = (id: string, unreadCount: number) => ({
+      id,
+      unreadCount,
+      messages: [{ id: `${id}-m`, senderId: 'peer', timestamp: new Date(5_000), isOwn: false }],
+    });
+    ctx.conversations.set('channel_a1', row('channel_a1', 2) as never);
+    ctx.conversations.set('channel_a2', row('channel_a2', 1) as never);
+    ctx.conversations.set('channel_b1', row('channel_b1', 0) as never);
+
+    await store.markAllCommunitiesRead(ctx);
+
+    expect(clearWorkspaceUnread).toHaveBeenCalledTimes(1);
+    expect(clearWorkspaceUnread.mock.calls[0][0]).toBe('ws1');
+    expect((ctx.conversations.get('channel_a1') as { unreadCount: number }).unreadCount).toBe(0);
+    expect((ctx.conversations.get('channel_a2') as { unreadCount: number }).unreadCount).toBe(0);
+  });
+
+  it('one refused community never drops the others, and ONE toast is raised', async () => {
+    listUserWorkspaces.mockResolvedValue([
+      makeWorkspaceDto('ws1', 'Alpha', 'alpha'),
+      makeWorkspaceDto('ws2', 'Beta', 'beta'),
+      makeWorkspaceDto('ws3', 'Gamma', 'gamma'),
+    ]);
+    listChannels.mockImplementation(async (id: string) => [makeChannelDto(`${id}-c`, 'one')]);
+    clearWorkspaceUnread.mockReset().mockImplementation(async (id: string) => {
+      if (id === 'ws1') throw new Error('refused');
+      return {};
+    });
+    vi.mocked(showToast).mockClear();
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    for (const id of ['ws1', 'ws2', 'ws3']) {
+      ctx.conversations.set(`channel_${id}-c`, {
+        id: `channel_${id}-c`,
+        unreadCount: 1,
+        messages: [{ id: `${id}-m`, senderId: 'peer', timestamp: new Date(5_000), isOwn: false }],
+      } as never);
+    }
+
+    await expect(store.markAllCommunitiesRead(ctx)).resolves.toBeUndefined();
+
+    expect(clearWorkspaceUnread).toHaveBeenCalledTimes(3);
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('mark-all-failed', 'error');
+  });
+
+  it('a community whose clear THROWS is logged and counted; the others still go out', async () => {
+    listUserWorkspaces.mockResolvedValue([
+      makeWorkspaceDto('ws1', 'Alpha', 'alpha'),
+      makeWorkspaceDto('ws2', 'Beta', 'beta'),
+    ]);
+    listChannels.mockImplementation(async (id: string) => [makeChannelDto(`${id}-c`, 'one')]);
+    clearWorkspaceUnread.mockReset().mockResolvedValue({});
+    vi.mocked(showToast).mockClear();
+    const log = vi.fn((line: string) => {
+      if (line.includes('community ws1:') && line.includes('upTo=')) throw new Error('log boom');
+    });
+    const store = useChannelWorkspaces();
+    const ctx = makeContext({ log });
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    for (const id of ['ws1', 'ws2']) {
+      ctx.conversations.set(`channel_${id}-c`, {
+        id: `channel_${id}-c`,
+        unreadCount: 1,
+        messages: [{ id: `${id}-m`, senderId: 'peer', timestamp: new Date(5_000), isOwn: false }],
+      } as never);
+    }
+
+    await expect(store.markAllCommunitiesRead(ctx)).resolves.toBeUndefined();
+
+    expect(clearWorkspaceUnread).toHaveBeenCalledWith('ws2', expect.any(Number));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('community alpha clear threw'));
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('mark-all-failed', 'error');
+  });
+
+  it('sends nothing when no community has a badge', async () => {
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Alpha', 'alpha')]);
+    listChannels.mockResolvedValue([makeChannelDto('a1', 'one')]);
+    clearWorkspaceUnread.mockReset();
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    await store.markAllCommunitiesRead(ctx);
+    expect(clearWorkspaceUnread).not.toHaveBeenCalled();
+  });
 });

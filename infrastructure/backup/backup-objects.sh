@@ -38,11 +38,13 @@ ENV_FILE="$INFRA_DIR/.env"
 # shellcheck source=backup-config.sh
 . "$SCRIPT_DIR/backup-config.sh"
 
-# Retention: 14 full days (aligned with the tar), then one point per week and per month so a
-# corruption discovered late is still recoverable.
+# Retention: 14 full days (aligned with the tar), then one point per week for 8 weeks and NO
+# monthly point: a file erased from the server leaves the backups in about 2 months (owner,
+# 2026-12-09, docs/wiki/decisions/2026-12-09/media-backups-keep-about-two-months.md). It was 6
+# monthly points. The first prune after this change removes the older monthly snapshots.
 KEEP_DAILY="${RESTIC_KEEP_DAILY:-14}"
 KEEP_WEEKLY="${RESTIC_KEEP_WEEKLY:-8}"
-KEEP_MONTHLY="${RESTIC_KEEP_MONTHLY:-6}"
+KEEP_MONTHLY="${RESTIC_KEEP_MONTHLY:-0}"
 
 log() { printf '[backup-objects] %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 fail() { printf '[backup-objects] ERROR %s\n' "$*" >&2; exit 1; }

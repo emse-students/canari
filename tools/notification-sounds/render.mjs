@@ -14,7 +14,7 @@
  * - far under what a notification channel plays at. All three files are scaled by ONE common factor
  * so the loudest reaches -3 dBFS, which keeps the relative levels the palette was chosen with
  * (a reaction stays softer than a message). Files are 44.1 kHz mono 16-bit WAV, the tail trimmed where
- * it falls under -70 dBFS. Only message, mention and reaction ship: send and read are in-app tones.
+ * it falls under -70 dBFS. Only message, mention, reaction, mail, comment and confirm ship (the kinds that have an OS notification): the rest are in-app tones.
  *
  * THE CALLER'S RINGBACK is rendered here too (`RINGBACK_PHRASE` of the same palette file), into
  * `frontend/static/sounds/canari_ringback.wav`: one exact loop, at its own lower level - see the
@@ -52,7 +52,7 @@ const CALLKIT_OUT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   '../../frontend/src-tauri/gen/apple/CallSounds'
 );
-const SHIPPED = ['message', 'mention', 'reaction'];
+const SHIPPED = ['message', 'mention', 'reaction', 'mail', 'comment', 'confirm'];
 const PEAK_TARGET = 0.7; // -3 dBFS
 const REVERB_SECONDS = 0.9;
 const WET = 0.18;

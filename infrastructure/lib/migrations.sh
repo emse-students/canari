@@ -26,6 +26,9 @@
 # The owner's hold, shared with the release preflight.
 # shellcheck source-path=SCRIPTDIR source=migration-hold.sh
 . "$(dirname "${BASH_SOURCE[0]}")/migration-hold.sh"
+# The per-service baselines: what a database past them, fresh, or half-way does (migration-baseline.sh).
+# shellcheck source-path=SCRIPTDIR source=migration-baseline.sh
+. "$(dirname "${BASH_SOURCE[0]}")/migration-baseline.sh"
 
 # The ledger, keyed by repo-relative path. Without it every file replays on every deploy, which
 # silently reverts admin changes made after a one-shot data backfill - migrations 004 and 016 are
@@ -71,11 +74,10 @@ require_orm_schema() {
   present="$(psql -At -c "SELECT to_regclass('public.${ORM_SENTINEL_TABLE}') IS NOT NULL" || true)"
   [ "$present" = "t" ] && return 0
 
-  printf '::error::the %s database has no schema - %s is absent, and no migration in this repository creates it (the ORM does, and it is disabled outside development). The migration files are deltas; they cannot bootstrap an empty database.\n' \
+  printf '::error::the %s database has no usable schema - %s is absent and no baseline is about to build one (a baseline builds the schema only on an EMPTY database; the migration files are deltas and cannot bootstrap one).\n' \
     "$ENVIRONMENT" "$ORM_SENTINEL_TABLE"
   if [ "$ENVIRONMENT" = "dev" ]; then
-    printf '::error::give it a schema first: the owner runs the SCHEMA-ONLY restore in docs/wiki/infrastructure/dev-environment.md (no production row is copied, only the schema and the %s ledger), then the "dev-reset" job of scheduled.yml loads the fictional seed.\n' \
-      "$MIGRATION_LEDGER_TABLE"
+    printf '::error::this dev database holds tables but not the schema (or a baseline row without it): EMPTY it (drop the public schema, ledger included) and deploy again, the baselines then build it; the "dev-reset" job of scheduled.yml loads the fictional seed. Details: docs/wiki/infrastructure/dev-environment.md.\n'
   else
     printf '::error::this is production and its schema is GONE. Do not deploy. Restore a backup.\n'
   fi
@@ -155,11 +157,29 @@ require_owner_approvals() {
 # pass unnoticed. Bare, a deploy under `set -e` stops on the first failure; a caller without errexit
 # reads the status on the next line.
 apply_migrations() {
-  local migrations applied skipped migration checksum recorded ledger status
+  local migrations pending applied skipped migration checksum recorded ledger status
   psql -q -c "CREATE TABLE IF NOT EXISTS ${MIGRATION_LEDGER_TABLE} (filename TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
-  require_orm_schema
+
+  # THE LEDGER IS READ ONCE, AND AN UNREADABLE LEDGER IS A REFUSAL. Read as empty, it would make
+  # every historic DROP a request - a refusal for the wrong reason, naming eighty files. It is read
+  # BEFORE the schema guard now, because a baseline is decided from it (migration-baseline.sh).
+  if ! ledger="$(psql -At -c "SELECT filename FROM ${MIGRATION_LEDGER_TABLE}" </dev/null)"; then
+    printf '::error::the %s ledger of the %s database could not be read, so nobody can say which migrations are new - refusing, NOTHING was applied.\n' \
+      "$MIGRATION_LEDGER_TABLE" "$ENVIRONMENT"
+    return 1
+  fi
+
+  plan_baselines "$ledger"
   status=$?
   [ "$status" -eq 0 ] || return 1
+
+  # A baseline about to run on a FRESH database builds the schema the guard looks for, so the guard
+  # stands aside for exactly that case and for no other.
+  if [ -z "$BASELINE_TO_APPLY" ]; then
+    require_orm_schema
+    status=$?
+    [ "$status" -eq 0 ] || return 1
+  fi
 
   migrations="$(find apps/*/src/migrations -name '*.sql' 2>/dev/null | sort || true)"
   if [ -z "$migrations" ]; then
@@ -167,16 +187,22 @@ apply_migrations() {
     return 0
   fi
 
-  # THE LEDGER IS READ ONCE, AND AN UNREADABLE LEDGER IS A REFUSAL. Read as empty, it would make
-  # every historic DROP a request - a refusal for the wrong reason, naming eighty files.
-  if ! ledger="$(psql -At -c "SELECT filename FROM ${MIGRATION_LEDGER_TABLE}" </dev/null)"; then
-    printf '::error::the %s ledger of the %s database could not be read, so nobody can say which migrations are new - refusing, NOTHING was applied.\n' \
-      "$MIGRATION_LEDGER_TABLE" "$ENVIRONMENT"
-    return 1
-  fi
-  require_owner_approvals "$migrations" "$ledger"
+  # What the hold examines and the loop applies: the files NO baseline covers.
+  pending=""
+  while IFS= read -r migration; do
+    [ -z "$migration" ] && continue
+    grep -qxF "$migration" <<<"$BASELINE_SKIP" || pending="${pending}${migration}"$'\n'
+  done <<<"$migrations"
+
+  require_owner_approvals "$pending" "$ledger"
   status=$?
   [ "$status" -eq 0 ] || return 1
+
+  apply_baselines
+  status=$?
+  [ "$status" -eq 0 ] || return 1
+
+  warn_edited_replaced
 
   applied=0
   skipped=0
@@ -211,6 +237,6 @@ apply_migrations() {
     psql <"$migration"
     psql -q -c "INSERT INTO ${MIGRATION_LEDGER_TABLE} (filename, checksum) VALUES ('$migration', '$checksum') ON CONFLICT (filename) DO UPDATE SET checksum = EXCLUDED.checksum"
     applied=$((applied + 1))
-  done 3<<<"$migrations"
+  done 3<<<"$pending"
   printf 'migrations: %s applied, %s already recorded\n' "$applied" "$skipped"
 }

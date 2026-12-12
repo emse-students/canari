@@ -26,7 +26,7 @@
 #   - the caller is the editor account (the flow's group binding, and the policy again);
 #   - `changes` (at most 16 KiB of strict JSON) names only `name` (one line, at most 201 characters) and
 #     `attributes`, and `attributes` only `profile` (an object whose known keys have their types) and
-#     the three merge-mark keys (a string, or null to remove the key) - the ALLOWLIST;
+#     the seven merge-mark keys (`MARK` below: a string, or null to remove the key) - the ALLOWLIST;
 #   - the target is exactly one account, a person (internal or external) and not a superuser (no
 #     superuser group on its ancestry);
 #   - a merge-mark key is written on an `alumni-` account only (the only accounts a mark is for).

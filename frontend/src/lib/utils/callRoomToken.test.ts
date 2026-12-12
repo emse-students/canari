@@ -34,6 +34,12 @@ describe('roomTokenMode (WP-GC4 client)', () => {
     expect(roomTokenMode(token({ room_id: 'r', sub: 'u', max_seats: 8, mode: 'sfu' }))).toBe('sfu');
   });
 
+  it('reads the Cloudflare relay when chat-delivery signed `mode: cloudflare`', () => {
+    expect(roomTokenMode(token({ room_id: 'r', sub: 'u', max_seats: 8, mode: 'cloudflare' }))).toBe(
+      'cloudflare'
+    );
+  });
+
   it('answers p2p for a token with no mode: the mesh, and every 1:1 call', () => {
     expect(roomTokenMode(token({ room_id: 'r', sub: 'u', max_seats: 4 }))).toBe('p2p');
     expect(roomTokenMode(token({ room_id: 'r', sub: 'u' }))).toBe('p2p');
@@ -43,13 +49,13 @@ describe('roomTokenMode (WP-GC4 client)', () => {
   it('refuses a well-formed mode it does not speak with its own error, carrying the mode', () => {
     let caught: unknown;
     try {
-      roomTokenMode(token({ max_seats: 8, mode: 'cloudflare' }));
+      roomTokenMode(token({ max_seats: 8, mode: 'quic-relay' }));
     } catch (e) {
       caught = e;
     }
     expect(caught).toBeInstanceOf(RoomTokenModeUnsupportedError);
     expect(caught).not.toBeInstanceOf(RoomTokenUnreadableError);
-    expect((caught as RoomTokenModeUnsupportedError).mode).toBe('cloudflare');
+    expect((caught as RoomTokenModeUnsupportedError).mode).toBe('quic-relay');
   });
 
   it('refuses a mode that is not a string, and a token it cannot read, never guessing a relay', () => {

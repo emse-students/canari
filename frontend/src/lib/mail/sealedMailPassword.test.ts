@@ -38,7 +38,7 @@ describe('the remembered mailbox password', () => {
     await rememberMailPassword(USER, KEY_A, REMEMBERED);
     const raw = localStorage.getItem(ACCOUNT_KEY.mailSealedPassword(USER))!;
     expect(raw).not.toContain('p4ssw0rd');
-    expect(raw).not.toContain('ada');
+    expect(raw).not.toContain('ada@etu');
     expect(JSON.parse(raw)).toMatchObject({ v: 1 });
     expect(await readRememberedMailPassword(USER, KEY_A)).toEqual({
       kind: 'opened',

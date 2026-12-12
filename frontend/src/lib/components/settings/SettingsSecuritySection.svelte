@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { KeyRound, Monitor, CircleCheck, FingerprintPattern, LogIn, Clock } from '@lucide/svelte';
+  import {
+    KeyRound,
+    Monitor,
+    CircleCheck,
+    FingerprintPattern,
+    LogIn,
+    Clock,
+    Pencil,
+    Settings2,
+  } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import { globalSession as session, appendLog } from '$lib/stores/globalChatSingleton.svelte';
@@ -211,7 +220,7 @@
           }}
           class="text-text-main focus-visible:ring-text-muted inline-flex shrink-0 items-center gap-2 rounded-xl bg-black/5 px-4 py-2 text-sm font-bold transition-all outline-none hover:bg-black/10 focus-visible:ring-2 active:scale-95 dark:bg-white/10 dark:hover:bg-white/20"
         >
-          <KeyRound size={16} strokeWidth={2.5} />
+          <Pencil size={16} strokeWidth={2.5} />
           <span class="hidden sm:inline">{m.profile_pin_change_btn()}</span>
         </button>
       </div>
@@ -341,7 +350,7 @@
           onclick={() => (showDevicePanel = true)}
           class="text-text-main focus-visible:ring-text-muted relative inline-flex shrink-0 items-center gap-2 rounded-xl bg-black/5 px-4 py-2 text-sm font-bold transition-all outline-none hover:bg-black/10 focus-visible:ring-2 active:scale-95 dark:bg-white/10 dark:hover:bg-white/20"
         >
-          <Monitor size={16} strokeWidth={2.5} />
+          <Settings2 size={16} strokeWidth={2.5} />
           <span class="hidden sm:inline">{m.profile_devices_manage_btn()}</span>
           {#if deviceCount > 1}
             <span

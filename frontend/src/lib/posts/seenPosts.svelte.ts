@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import {
   isSeenTrend,
   noteSeen,
@@ -170,15 +171,18 @@ onLocalCopiesOpen((access) => {
       if (added > 0 || aged > 0) revision++;
       // What the device copy held may be missing from the native file (a reinstall, a lost file, a
       // move of the data): the native readers are handed the merged record again.
-      if (added > 0) {
-        dirty = true;
-        scheduleWrite();
-      }
+      if (added > 0) dirty = true;
       console.log(
         `[SEEN_TREND] ${added} post(s) drawn from the device copy, ${aged} aged out, ${withheldRows.size} withheld and ${keptRows.size} kept row(s)`
       );
     }
     mergedFor = access.userId;
+    // A note made before this merge was held back by writeRecord (it would have replaced the sealed
+    // copy with a partial record): it is written now, merged.
+    if (dirty) {
+      console.log('[SEEN_TREND] writing the record held back until the device copy was merged');
+      scheduleWrite();
+    }
     revision++;
     if (lastAnswer) seenPostsStore.decideRows(lastAnswer.rows, lastAnswer.coversAll);
   })();
@@ -302,6 +306,11 @@ export const seenPostsStore = {
 async function writeRecord(): Promise<void> {
   const who = owner;
   if (!who || !dirty || getSavedUserId() !== who) return;
+  if (awaitingCopy(who)) {
+    // Writing now would replace the sealed copy with a partial record; the merge schedules the write.
+    console.log('[SEEN_TREND] write held back: the device copy is not merged yet');
+    return;
+  }
   dirty = false;
   if (isMobileTauriRuntime()) await mirrorToNative(who);
   await writeLocalCopy(
@@ -313,7 +322,6 @@ async function writeRecord(): Promise<void> {
 /** Hands the record to the native readers; a failure keeps the record dirty for the next write. */
 async function mirrorToNative(who: string): Promise<void> {
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     // The native file prunes by AGE, always: a push reads it, and a post past the trend window can
     // never be announced again. (The in-memory record waits for a full bell answer: `ageRecord`.)
     const now = Date.now();
@@ -356,7 +364,6 @@ export async function forgetSeenPosts(userId: string): Promise<void> {
   while (inFlight) await inFlight;
   if (!isMobileTauriRuntime()) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const removed = await invoke<boolean>('forget_seen_posts', { userId: who });
     console.log(`[SEEN_TREND] sign-out: native copy ${removed ? 'removed' : 'absent'}`);
   } catch (e) {

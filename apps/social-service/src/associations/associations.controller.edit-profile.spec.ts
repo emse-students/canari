@@ -130,7 +130,7 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
     }
     const body = { name: 'Nouveau nom', description: 'Texte', contactEmail: 'bureau@example.org' };
     await controller.update(ASSO, 'member', undefined, body);
-    expect(service.update).toHaveBeenCalledWith(ASSO, body);
+    expect(service.update).toHaveBeenCalledWith(ASSO, body, 'member');
   });
 
   it('answers neutralEventColor only to the writer of it, never in a plain profile save', async () => {
@@ -169,7 +169,7 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
   it('lets that holder archive, the archive asking MANAGE_MEMBERS alone', async () => {
     const { controller, service } = harness(F.MANAGE_MEMBERS);
     await controller.update(ASSO, 'member', undefined, { archived: true });
-    expect(service.update).toHaveBeenCalledWith(ASSO, { archived: true });
+    expect(service.update).toHaveBeenCalledWith(ASSO, { archived: true }, 'member');
   });
 
   it("keeps an institution's archive to the platform admin, MANAGE_MEMBERS holder or not (2026-12-02)", async () => {
@@ -183,7 +183,7 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
     // Its profile stays its own; the platform admin archives it.
     await controller.update(ASSO, 'member', undefined, { name: 'x' });
     await controller.update(ASSO, 'admin', 'true', { archived: true });
-    expect(service.update).toHaveBeenCalledWith(ASSO, { archived: true });
+    expect(service.update).toHaveBeenCalledWith(ASSO, { archived: true }, 'admin');
     expect(service.kindOf).toHaveBeenCalledTimes(2);
   });
 
@@ -212,7 +212,7 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
     expect(service.update).not.toHaveBeenCalled();
 
     await controller.update(ASSO, 'admin', 'true', dto);
-    expect(service.update).toHaveBeenCalledWith(ASSO, dto);
+    expect(service.update).toHaveBeenCalledWith(ASSO, dto, 'admin');
   });
 
   it('refuses parentAssociationId to every member, and sends a platform admin change to the dependency (2.7)', async () => {
@@ -239,7 +239,7 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
     service.mayAct.mockResolvedValue(true);
     await controller.update(ASSO, 'admin', 'true', { name: 'Liste', parentAssociationId: null });
     expect(spaces.setParent).toHaveBeenCalledWith(ASSO, null, { userId: 'admin' });
-    expect(service.update).toHaveBeenCalledWith(ASSO, { name: 'Liste' });
+    expect(service.update).toHaveBeenCalledWith(ASSO, { name: 'Liste' }, 'admin');
   });
 
   /**

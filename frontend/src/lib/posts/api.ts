@@ -707,11 +707,13 @@ export async function searchComments(
  */
 export async function listPublishedBy(
   publisher: ProfilePublisher,
-  cursor: string | null
+  cursor: string | null,
+  limit?: number
 ): Promise<{ posts: PostEntity[]; nextCursor: string | null }> {
   const issuedAt = nextPostSequence();
   const q = publishedByQuery(publisher, {
     cursor,
+    limit,
     withReplays: serverLiveReplaysMode() === 'on',
   });
   const page = await request<{ posts: PostEntity[]; nextCursor: string | null }>(

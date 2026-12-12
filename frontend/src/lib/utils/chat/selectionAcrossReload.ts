@@ -61,6 +61,33 @@ export interface CarriedConversation {
 /** The storage the value travels through - `sessionStorage` in the app, a fake in the tests. */
 export type CarriedStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
+/**
+ * THE ASK IS A SIGNAL, NOT ONLY A VALUE IN STORAGE. A page already mounted when an ask is written
+ * (the press on a mini panel row of the chat page itself) never saw storage change: its landing
+ * effect re-ran only on the conversation map, so the ask waited for the next remount - a tab switch
+ * minutes later - and opened a conversation the reader had left (owner log 1.9.2, 2026-12-09:
+ * `[SELECT] ... from=pending-open` after tab switches). Every write and every drop of an ask calls
+ * the listeners, so the mounted page consumes a new ask at once and sees a superseded one go.
+ */
+const askListeners = new Set<() => void>();
+
+/** Registers a listener run whenever an ask is written or dropped; returns its unsubscribe. */
+export function onOpeningAskChanged(listener: () => void): () => void {
+  askListeners.add(listener);
+  return () => askListeners.delete(listener);
+}
+
+/** Tells the listeners an ask was written or dropped. One failing listener never blocks the rest. */
+export function notifyOpeningAskChanged(): void {
+  for (const listener of askListeners) {
+    try {
+      listener();
+    } catch (e) {
+      console.warn(`[OPEN] an ask listener failed: ${String(e)}`);
+    }
+  }
+}
+
 /** Writes a carried conversation. */
 function writeCarried(storage: CarriedStorage, value: CarriedConversation): void {
   storage.setItem(PENDING_CONTACT_KEY, JSON.stringify(value));
@@ -148,6 +175,7 @@ export function claimCarriedConversationForThisLoad(
  */
 export function requestConversationOpening(key: string, storage: CarriedStorage): void {
   writeCarried(storage, { kind: 'open', key, load: TAB_ID });
+  notifyOpeningAskChanged();
 }
 
 /** Names the open conversation key, or '' when none is open. Registered by the singleton module. */
@@ -220,6 +248,7 @@ export function dropCarriedConversation(
     const carried = parseCarriedConversation(raw);
     if (carried) dropped.push(`carried ${carried.kind} of ${carried.key.slice(0, 8)}...`);
     if (rawDirect !== null) dropped.push('DM ask');
+    notifyOpeningAskChanged();
     if (dropped.length === 0) return;
     console.log(
       `[SELECT] ${dropped.join(' and ')} dropped - ${pick.label} ${pick.how === 'picked' ? 'picked' : 'landing published'} first (from=${pick.from})`

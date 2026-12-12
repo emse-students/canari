@@ -1,4 +1,5 @@
 import { m } from '$lib/paraglide/messages';
+import { assertJsonLeafBudget } from '$lib/utils/jsonLeafBudget';
 import { statusLabels } from './paymentStatus';
 import type { WaitlistView } from './waitlist';
 import type { SeatHoldView } from './seatHold';
@@ -701,6 +702,8 @@ export async function checkSubmission(
    * seat, nothing else answering for them). Absent from a server older than it: no action.
    */
   cashSwitchable?: ResumableAnswer | null;
+  /** The pending answer's open request can be settled by a retry ("Payer à nouveau"); absent from an older server: not offered. */
+  openRetryable?: boolean;
   /**
    * The caller's live seat hold on this capped form ("Reserver ma place", `seatHold.ts`), or null.
    * Absent from a server older than it: the page then offers no hold.
@@ -782,7 +785,6 @@ export interface Submission {
   userId: string | null;
   firstName: string | null;
   lastName: string | null;
-  email: string | null;
   answers: Record<string, unknown>;
   totalPaid: number;
   paymentStatus: string;
@@ -1241,7 +1243,6 @@ export interface PendingCashSubmission {
   formId: string;
   /** Null on a GUEST's answer, from a public form's link: there is no account to name. */
   userId: string | null;
-  email: string | null;
   /** The reference a paying guest was given; null on a member's row. */
   reference?: string | null;
   /** What a guest typed when the public form asked for it (migration 138); null otherwise. */
@@ -1347,7 +1348,6 @@ export async function editFormAnswer(
 export async function submitForm(
   id: string,
   payload: {
-    email?: string;
     /** Where the payment request goes when Lydia is the provider. Never stored by Canari. */
     payerEmail?: string;
     answers: any;
@@ -1453,10 +1453,12 @@ export interface GuestReceipt {
  * limit on asking Lydia).
  */
 export async function confirmGuestReceipt(receipt: string): Promise<GuestReceipt> {
-  const res = await fetch(`${socialUrl()}/api/public/forms/receipts/confirm`, {
+  const url = `${socialUrl()}/api/public/forms/receipts/confirm`;
+  const body = JSON.stringify({ receipt });
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ receipt }),
+    body,
   });
   if (!res.ok) throw await refusal(res, 'Receipt could not be read');
   return res.json();
@@ -1469,10 +1471,12 @@ export async function confirmGuestReceipt(receipt: string): Promise<GuestReceipt
  * as `confirmGuestReceipt`; a refusal is a `SocialApiError` carrying its typed code.
  */
 export async function switchGuestReceiptToCash(receipt: string): Promise<GuestReceipt> {
-  const res = await fetch(`${socialUrl()}/api/public/forms/receipts/switch-to-cash`, {
+  const url = `${socialUrl()}/api/public/forms/receipts/switch-to-cash`;
+  const body = JSON.stringify({ receipt });
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ receipt }),
+    body,
   });
   if (!res.ok) throw await refusal(res, 'Payment could not be switched to cash');
   return res.json();
@@ -1521,11 +1525,16 @@ export async function submitPublicForm(
     declaredCampus?: string;
   }
 ): Promise<PublicSubmitReply> {
-  const res = await fetch(`${socialUrl()}/api/public/forms/${encodeURIComponent(id)}/submit`, {
+  const url = `${socialUrl()}/api/public/forms/${encodeURIComponent(id)}/submit`;
+  const body = JSON.stringify(payload);
+  // A guest has no session, so this plain `fetch` is not under `trackedFetch`: the leaf guard is
+  // called here directly (`jsonLeafBudget.ts`).
+  assertJsonLeafBudget('POST', url, body);
+  const res = await fetch(url, {
     method: 'POST',
     // Named, as a member's submit is (`submitForm`).
     headers: withClientVersionHeader({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
+    body,
   });
   if (!res.ok) throw await refusal(res, 'Submission failed');
   return res.json();

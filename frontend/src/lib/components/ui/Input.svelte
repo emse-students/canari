@@ -27,6 +27,11 @@
     /** `compact` (2rem) is for a dense toolbar only; the default is the row height, 2.5rem. */
     density?: ControlDensity;
     /**
+     * A flat line with no box, fill or focus glow, for a hairline-separated form such as the mail
+     * composer. An invalid quiet field falls back to the boxed look so the error stays visible.
+     */
+    quiet?: boolean;
+    /**
      * The fixed name (Paraglide, from the caller) of the show / hide button of a `password` field:
      * given, an eye at the field's right end reveals what was typed, and its state is
      * `aria-pressed`, never a changing label. Omit it where the secret must never be shown.
@@ -50,6 +55,7 @@
     error,
     invalid = false,
     density = 'default',
+    quiet = false,
     reveal,
     class: className = '',
     oninput,
@@ -91,7 +97,7 @@
       {required}
       aria-invalid={isInvalid || undefined}
       aria-errormessage={error ? `${uniqueId}-error` : undefined}
-      class="{controlClass(isInvalid, density)} {revealable ? 'pr-12' : ''}"
+      class="{controlClass(isInvalid, density, quiet)} {revealable ? 'pr-12' : ''}"
       {oninput}
       {onkeydown}
       {...noLearning}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { playAppSound } from '$lib/utils/appSound';
+  import { navigateExternal } from '$lib/utils/openExternal';
   import { safeInternalPath } from '$lib/utils/internalPath';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
   import { resolve } from '$app/paths';
@@ -40,7 +42,7 @@
     selectionsTouched,
   } from '$lib/forms/answersDraft';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
-  import { failedPaymentOffer } from '$lib/forms/paymentResume';
+  import { failedPaymentOffer, openPaymentRetryOffered } from '$lib/forms/paymentResume';
   import { overCapacityDescription } from '$lib/forms/paymentReturn';
   import { intlLocale } from '$lib/utils/intlLocale';
   import {
@@ -88,6 +90,8 @@
   import { isFormBlock, questionItemsOf, questionNumbers } from '$lib/forms/formBlocks';
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
+  import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
+  import { mayRunServerAction } from '$lib/utils/needsConnection';
   import ProductGridOrderBar from '$lib/components/forms/ProductGridOrderBar.svelte';
   import PaymentMethodChoice from '$lib/components/forms/PaymentMethodChoice.svelte';
   import DeclaredIdentityFields from '$lib/components/forms/DeclaredIdentityFields.svelte';
@@ -229,8 +233,12 @@
    * server named it (`cashSwitchable`), or null. "Payer en direct" moves THAT answer to cash.
    */
   let cashSwitchable = $state<ResumableAnswer | null>(null);
+  /** The server says the pending answer's open request can be settled by a retry (`check`). */
+  let openRetryable = $state(false);
   /** Which send the payer's e-mail prompt is for: a new answer, or the resume of the released one. */
   let payerPromptFor = $state<'submit' | 'resume'>('submit');
+  /** The answer the resume's address prompt is for (the released one, or the pending one retried). */
+  let resumePromptTarget = $state<string | null>(null);
   let formFull = $state(false);
   /**
    * The caller's seat hold ("Reserver ma place"): when it ends on the browser's monotonic clock
@@ -488,6 +496,7 @@
     ownStatus = null;
     ownSubmissionId = null;
     cashSwitchable = null;
+    openRetryable = false;
     payerPromptFor = 'submit';
     formFull = false;
     holdEndsAtMs = null;
@@ -626,6 +635,7 @@
       adoptSeatHold(submission.seatHold);
       adoptWaitlist(submission);
       cashSwitchable = submission.cashSwitchable ?? null;
+      openRetryable = submission.openRetryable ?? false;
       slices = cursusSlicesOf(submission);
       hiddenItemIds = hidden ?? [];
       maySubmit = allowed ?? true;
@@ -765,11 +775,13 @@
     pendingCheckout = {
       submissionId,
       checkoutUrl,
-      reader: createPaymentReader(() =>
-        confirmSubmissionPayment(submissionId).then((answer) => {
-          paidOverCapacityInLine = answer.waitlisted === true;
-          return answer;
-        })
+      reader: createPaymentReader(
+        () =>
+          confirmSubmissionPayment(submissionId).then((answer) => {
+            paidOverCapacityInLine = answer.waitlisted === true;
+            return answer;
+          }),
+        checkoutUrl !== null
       ),
     };
   }
@@ -848,6 +860,7 @@
       // (`cashSwitchable`), rather than re-filled.
       resumable = check.resumable ?? null;
       cashSwitchable = check.cashSwitchable ?? null;
+      openRetryable = check.openRetryable ?? false;
       if (outcome === 'error') {
         submitted = check.hasSubmitted;
         if (!submitted) shownAnswer = null;
@@ -956,7 +969,6 @@
     const url = pendingCheckout?.checkoutUrl;
     Log.d('FormView', `reopen checkout: ${url ? 'yes' : 'no address kept'}`);
     if (!url) return;
-    const { navigateExternal } = await import('$lib/utils/openExternal');
     await navigateExternal(url).catch((err: unknown) =>
       console.error('[FormView] reopening the payer page failed:', err)
     );
@@ -1091,6 +1103,7 @@
       Log.d('FormView', 'submit held: a preview sends nothing');
       return;
     }
+    if (!mayRunServerAction('form submit')) return;
     if (refusedWhileUploading()) return;
     if (isNotOpenYet) {
       error = form.opensAt
@@ -1128,7 +1141,6 @@
     try {
       const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
       const res = await submitFormService(form.id, {
-        email: '',
         ...(payerEmail ? { payerEmail } : {}),
         answers: visibleAnswers(visibleItems, selections),
         ...declaredPayload(askedDeclared, declared),
@@ -1166,10 +1178,10 @@
         } else {
           console.warn('[FormView] a checkout came back without its submission id');
         }
-        const { navigateExternal } = await import('$lib/utils/openExternal');
         await navigateExternal(res.checkoutUrl);
       } else {
         submitted = true;
+        playAppSound('confirm');
         // The answer took the seat the hold kept: the server spent the hold with it.
         holdEndsAtMs = null;
         holdLapsed = false;
@@ -1406,6 +1418,7 @@
       formFull = check.formFull;
       resumable = check.resumable ?? null;
       cashSwitchable = check.cashSwitchable ?? null;
+      openRetryable = check.openRetryable ?? false;
       adoptWaitlist(check);
     } catch (err) {
       console.warn(
@@ -1436,11 +1449,15 @@
    * handed to Lydia exactly as a new answer's checkout is. A refusal is worded from its code (a payment
    * already in progress, a full or closed form) and the server's offer is read again.
    */
-  async function resumePayment(payerEmail?: string): Promise<void> {
-    const target = resumable;
-    if (!form || !target || submitting) return;
-    Log.d('FormView', `resume payment of ${target.submissionId}`);
+  async function resumePayment(payerEmail?: string, retryOf?: string): Promise<void> {
+    const targetId = retryOf ?? resumable?.submissionId;
+    if (!form || !targetId || submitting) return;
+    Log.d(
+      'FormView',
+      `resume payment of ${targetId}${retryOf && retryOf !== resumable?.submissionId ? ' (open request retried)' : ''}`
+    );
     if (!payerEmail && activePaymentProvider.current === 'lydia') {
+      resumePromptTarget = targetId;
       payerPromptFor = 'resume';
       askingPayerEmail = true;
       return;
@@ -1450,7 +1467,7 @@
     const formShown = form.id;
     try {
       const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
-      const res = await resumeSubmissionPayment(target.submissionId, {
+      const res = await resumeSubmissionPayment(targetId, {
         ...(payerEmail ? { payerEmail } : {}),
         ...formCheckoutCallbacks(),
       });
@@ -1463,7 +1480,6 @@
         paymentPending = true;
         ownStatus = null;
         watchCheckout(res.submissionId, res.checkoutUrl);
-        const { navigateExternal } = await import('$lib/utils/openExternal');
         await navigateExternal(res.checkoutUrl);
       } else {
         // The previous request was found PAID while settling it: no new one was issued.
@@ -1483,6 +1499,7 @@
         if (form?.id !== formShown) return;
         resumable = check.resumable ?? null;
         cashSwitchable = check.cashSwitchable ?? null;
+        openRetryable = check.openRetryable ?? false;
         formFull = check.formFull;
         submitted = check.hasSubmitted;
         adoptWaitlist(check);
@@ -1517,6 +1534,7 @@
   async function switchToCash(submissionId: string): Promise<void> {
     if (!form || submitting) return;
     Log.d('FormView', `switch to cash of ${submissionId}`);
+    if (!mayRunServerAction('form switch to cash')) return;
     error = '';
     submitting = true;
     const formShown = form.id;
@@ -1525,6 +1543,7 @@
       if (form?.id !== formShown) return;
       resumable = null;
       cashSwitchable = null;
+      openRetryable = false;
       paymentRetry = null;
       paymentPending = false;
       pendingCheckout = null;
@@ -1547,6 +1566,7 @@
         if (form?.id !== formShown) return;
         resumable = check.resumable ?? null;
         cashSwitchable = check.cashSwitchable ?? null;
+        openRetryable = check.openRetryable ?? false;
         formFull = check.formFull;
         // A form full with a list open: the person joins it by the ordinary send (`joinOffered`).
         adoptWaitlist(check);
@@ -1568,6 +1588,18 @@
    * "Payer en direct" beside a payment still in progress: the form takes cash and this page knows
    * the pending answer. The server judges the rest (open, the hold, the request at Lydia).
    */
+  const retryOfferedWhilePending = $derived(
+    openPaymentRetryOffered({
+      paymentPending,
+      watching: !!pendingCheckout,
+      serverOffers: openRetryable,
+      editing: !!editing,
+      closed: isClosed,
+      notOpenYet: isNotOpenYet,
+      paymentsPaused: !!form?.paymentsPaused,
+      preview,
+    })
+  );
   const cashOfferedWhilePending = $derived(
     !!form?.allowCashPayment && !!pendingCheckout && paymentPending && !isClosed && !preview
   );
@@ -1655,6 +1687,22 @@
 
 <!-- "Payer en direct" beside a card payment still pending: the server cancels the request first. -->
 {#snippet cashWhilePending()}
+  {#if retryOfferedWhilePending && pendingCheckout}
+    {@const target = pendingCheckout.submissionId}
+    <div class="mt-2 flex flex-col items-center gap-2" data-testid="form-payment-retry-pending">
+      <p class="text-text-muted text-center text-xs">{m.form_view_payment_retry_open_note()}</p>
+      <Button
+        variant="secondary"
+        requiresServer
+        aria-describedby="form-needs-connection"
+        disabled={submitting}
+        loading={submitting}
+        onclick={() => void resumePayment(undefined, target)}
+      >
+        {m.form_view_payment_retry_open_button()}
+      </Button>
+    </div>
+  {/if}
   {#if cashOfferedWhilePending && pendingCheckout}
     {@const target = pendingCheckout.submissionId}
     <div
@@ -1666,6 +1714,8 @@
       </p>
       <Button
         variant="secondary"
+        requiresServer
+        aria-describedby="form-needs-connection"
         disabled={submitting}
         loading={submitting}
         onclick={() => void switchToCash(target)}
@@ -1692,6 +1742,8 @@
   <Button
     variant="primary"
     class="shrink-0"
+    requiresServer={!preview}
+    aria-describedby="form-needs-connection"
     disabled={preview ||
       submitting ||
       isNotOpenYet ||
@@ -1748,7 +1800,7 @@
   <PayerEmailPrompt
     onSubmit={(email) => {
       askingPayerEmail = false;
-      if (payerPromptFor === 'resume') void resumePayment(email);
+      if (payerPromptFor === 'resume') void resumePayment(email, resumePromptTarget ?? undefined);
       else void handleSubmit(email);
       payerPromptFor = 'submit';
     }}
@@ -2286,6 +2338,9 @@
       ? 'sticky bottom-0 z-50 md:pb-5'
       : ''}"
   >
+    {#if !preview}
+      <NeedsConnectionNote id="form-needs-connection" class="mb-2 justify-center" />
+    {/if}
     {#if preview && shownTestReport}
       <p
         class="border-cn-border/60 bg-cn-surface text-text-main mb-2 rounded-2xl border px-4 py-3 text-sm shadow-lg"

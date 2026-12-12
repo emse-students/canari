@@ -44,8 +44,9 @@ interface LydiaFluxFigures {
   refundedCents: number;
   refundCount: number;
   fluxCents: number;
-  excludedCents: number;
-  excludedCount: number;
+  /** Of the payments, those on a historical account: counted, informational. */
+  historicalCents: number;
+  historicalCount: number;
   untraceableCents: number;
   untraceableCount: number;
 }

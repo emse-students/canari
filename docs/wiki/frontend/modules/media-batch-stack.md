@@ -1,0 +1,107 @@
+# Media batch stack - the photos of one send, drawn as one item
+
+Owner, 2026-12-09 ([one stack](../../decisions/2026-12-09/media-of-one-send-show-as-one-stack.md), [no thumbnail download button](../../decisions/2026-12-09/thumbnail-download-button-removed.md)).
+Principle 2 of the [charter](../../../principes.md): nothing is lost, the grouping is display only.
+
+## How a multi-media send travels (the finding)
+
+A media message is ONE MLS application message holding ONE file (`MediaMsg`, one `mediaId`, one key).
+Several files picked together are SEVERAL messages, enqueued by `handleSendChat` one millisecond
+apart (`sentAt = tappedAt + index`), the caption and the reply on the first only. Nothing in the
+payload said "same send", and the encryption, the keys and the MLS layer are untouched by this
+feature.
+
+## What was added
+
+- `MediaMsg.batch_id` (19, a random id per send) and `batch_count` (20, at least 2), both optional
+  (`libs/proto/canari.proto`). `assignMediaBatch` (`mediaBatch.ts`) gives every photo and video of a
+  send the same pair, at the tap; audio and documents stay out, and a lone photo gets nothing.
+- The pair rides the outbox payload (`OutboxMediaPayload`), the placeholder envelope (so the stack
+  forms at the tap, not at delivery), `buildMediaMessage` (outbox and salon paths), the stored
+  envelope and the received decode (`mediaBatchFromProto`). A half-declared pair (no id, count under
+  2) reads as a media sent alone.
+- A reader groups by the SHARED ID, never by a clock: `collapseMediaBatches`
+  (`utils/chat/mediaBatchGrouping.ts`) merges consecutive rows with the same sender and the same id.
+  A date or hour separator, another member's message or a row that cannot be stacked ends the run.
+- `ChatMessageGroups` draws the lead (the first message) with the stack; the other members are not
+  rows. The photo fan and the pill are in `MessageMediaRenderer`; a tap opens `ConversationMediaViewer`
+  on the send's own items (not the conversation gallery).
+
+## The photo fan (a stack with no caption)
+
+Owner, 2026-12-10 (validated on a mockup; replaces the three flat sheets of 1.10.0). A stack WITHOUT
+a caption is drawn as a uniform fan, by `stackSheets` / `stackFanPadding` (`mediaBatchGrouping.ts`)
+and `MessageMediaRenderer`. A stack WITH a caption (`bleed`) keeps its own path, untouched here.
+
+- **Angles:** one constant, `STACK_FAN_MAX_ANGLE` = 14 degrees. With n = min(count, 4) cards, card j
+  sits at -14 + j * 28 / (n - 1): n=2 gives -14, +14; n=3 gives -14, 0, +14; n=4 gives -14, -4.667,
+  +4.667, +14. Photo 1 is the front card at +14, the others behind it in order; only the front card
+  is the real picture, the cards behind are decoration. The pill (the count of the send) stays on
+  the front card.
+- **Pivot:** every card turns about its bottom centre (`transform-origin: 50% 100%`), no scale-down.
+  The card is 192 px wide (`w-48`) and at most 224 px tall (`max-h-56`), so a fan fits a 351 px
+  phone bubble.
+- **Spread:** each transform is `rotate(calc(<a>deg * var(--s, 1)))`. On desktop hover the wrapper's
+  CSS sets `--s: 1.7`; on touch the wrapper sets it while a finger is DOWN (pointerdown to
+  pointerup/cancel/leave, mouse excluded). A `.25s` transition animates it; under
+  `prefers-reduced-motion` there is no transition and no spread. A tap still opens the viewer.
+- **Hit area:** the wrapper (a grid whose side columns are the rest padding) is what is hovered or
+  pressed, and the back cards take no pointer events. There is NO overhang element: an invisible
+  span past the box caught taps, long-presses and reply swipes meant for the neighbouring message.
+  A finger lifted anywhere (window `pointerup`/`pointercancel`) or a lost pointer capture closes a
+  press spread, so it cannot stay open. Reduced motion: no spread, no log per press.
+- **Layout box:** `stackFanPadding(width, height, count)` is the room the cards turned by 14 degrees
+  need around the front card; `stackCardHeight` takes the declared shape, else the measured one,
+  else the tallest card (224 px), so an old undeclared media is never padded too little. The wrapper
+  is a grid `minmax(0, x) 192px minmax(0, x)`: in a bubble narrower than the fan the side room
+  shrinks first and the card stays centred at 192 px. A test turns every card of 2, 3 and 4 and
+  asserts no corner leaves the padded box at rest. The SPREAD (23.8 degrees) overflows the box
+  transiently, so neither the wrapper nor the media wrapper above it has `overflow-hidden`.
+
+## Edge cases and what was chosen
+
+- **One media:** an ordinary media, no stack. A run of one is no stack.
+- **Mixed photo and video:** stacked together. Audio, a document and a CanaReel never stack.
+- **Pending or sending member:** stacked; the pill pulses while a member is queued, sending or has no
+  blob yet, and the viewer leaves out members with no blob. Progress, cancel and retry keep their
+  place on the front sheet for the lead.
+- **Failed (`error`, `unconfirmed`) member:** keeps its OWN bubble, so its retry and discard stay
+  reachable as today; it ends the run, so the others stack around it.
+- **Deleted member:** a tombstone belongs to one message, so it keeps its own row and ends the run.
+- **Reactions, replies, forward, edit, pin (owner, 2026-12-09):** a send behaves like ONE message.
+  A long-press on the stack acts on the whole batch, addressed to the lead (the first message of
+  the send). The full-screen viewer reacts to the lead too, whichever photo is on screen
+  (`onReactSend`, bound to the lead by the bubble). The stack SHOWS the aggregate of every member's
+  reactions (`stackReactions`, the same convergent merge), so a reaction an old client put on any
+  member stays visible. The caption and the reply quote are the lead's. Read receipts ("seen by")
+  of any member are drawn once, under the stack.
+- **Delete:** deleting the stack (its author, or a moderator) deletes EVERY member, so no N-1
+  photos stay re-stacked under a new lead. There is no batch deletion in the server or MLS, so it
+  is one deletion per member through the existing path, in one loop in thread order that AWAITS each
+  member and logs per member (`deleteStackMembers`); a member whose deletion throws or rejects does
+  not stop the others. It is withheld while a member still awaits its server id. Cancelling one
+  in-flight upload never takes this route: it deletes that message alone (`onDeleteOne`).
+  **Tombstones:** the deleted stack leaves N "deleted" rows, one per member. A tombstone replaces the
+  message body, so the batch id is gone, and keeping it through every tombstone path and the stored
+  row is not a small change; folding them by a time gap is a clock heuristic and is refused (owner
+  rule: identity from durable state, never a clock). N rows is accepted.
+- **Stability:** the grouping never depends on the visible slice: the render window is widened to
+  whole runs (`sliceAlignedToBatchRuns`), and the row key is the batch id, so a member arriving
+  late changes neither the key nor the reactions. The pill shows
+  `max(members seen, batch_count)` (`stackCount`).
+- **Download:** the round button on every thumbnail is gone. Per-photo download lives in the
+  viewer's bar (the photo on screen); the long-press sheet and the hover menu download the lead's
+  photo or video, once decrypted; never a reel.
+
+## Old clients
+
+An older client skips fields 19 and 20 as unknown and shows the same photos as separate messages, as
+before: nothing breaks and nothing is retired ([legacy-compatibility](../../legacy-compatibility.md#media-batch-fields-19-and-20-2026-12-09)).
+
+## Tests
+
+`mediaBatch.test.ts`, `proto/codec.mediaBatch.test.ts` (round trip and an old reader),
+`utils/chat/mediaBatchGrouping.test.ts`, `utils/chat/buildMediaMessage.batch.test.ts`,
+`components/chat/ChatMessageGroups.mediaStack.svelte.test.ts`,
+`components/messages/MessageMediaRenderer.stack.svelte.test.ts` (pill, viewer on the batch, no
+thumbnail download, download in the viewer, the long-press sheet and the hover menu).

@@ -22,7 +22,6 @@
   import { formatFileSize } from '$lib/utils/fileSize';
   import { isPdfAttachment } from '$lib/utils/pdfThumbnail';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
-  import { isPhotoRef } from '$lib/utils/portablePicture';
   import PdfThumbnail from '$lib/components/shared/PdfThumbnail.svelte';
   import PdfViewerModal from '$lib/components/shared/PdfViewerModal.svelte';
   import AppLink from '$lib/components/shared/AppLink.svelte';
@@ -32,6 +31,22 @@
   import { buildViewerSequence, viewerItemKey } from '$lib/utils/chat/viewerSequence';
   import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
   import { Log } from '$lib/utils/Log';
+  import { measuredMediaSize } from '$lib/utils/mediaSizeCache';
+  import {
+    stackCount,
+    stackSheets,
+    stackFolder,
+    stackFanPadding,
+    stackFanColumns,
+    stackCardHeight,
+    stackFanTransform,
+    STACK_FAN_MAX_ANGLE,
+    STACK_FAN_SPREAD,
+    STACK_CARD_WIDTH,
+    stackInFlight,
+    stackViewerItems,
+    type MediaBatchStack,
+  } from '$lib/utils/chat/mediaBatchGrouping';
   import { nearViewport } from '$lib/actions/nearViewport';
   import ChatReelTile from './ChatReelTile.svelte';
   import UploadAction from './UploadAction.svelte';
@@ -78,6 +93,16 @@
      * name. Printing `segment.value` here is what showed a raw `@[64-hex]` under a photo.
      */
     textSegments?: Array<{ type: 'text' | 'link'; value: string }>;
+    /**
+     * The stack this message leads (`collapseMediaBatches`): the photos and videos of one send,
+     * drawn as sheets behind this one with a count, a tap opening the viewer on THEM. Absent = an
+     * ordinary media.
+     */
+    mediaStack?: MediaBatchStack;
+    /** A stack's viewer reacts to the WHOLE send (the lead), like the long-press does. */
+    onReactSend?: (emoji: string) => void;
+    /** The emojis the reader already put on the send (highlighted in the viewer's bar). */
+    reactedByMe?: string[];
     /** Called when the user clicks a link inside the caption. */
     onNavigateLink?: (e: MouseEvent) => void;
     /**
@@ -145,6 +170,9 @@
 
   let {
     mediaRef = null,
+    mediaStack,
+    onReactSend,
+    reactedByMe,
     blobUrl = null,
     failure = null,
     onRetry,
@@ -180,6 +208,30 @@
    * intent, never by the file name or the bytes - a picked clip stays an ordinary video.
    */
   const isReel = $derived(isReelMessage(mediaRef));
+  /** The photo fan (no caption): the stack drawn as turned cards. A caption keeps its own path. */
+  const fanned = $derived(!!mediaStack && !bleed);
+  /** True while a finger or pen is DOWN on the fan: the touch twin of hover, it spreads the fan. */
+  let fanPressed = $state(false);
+  /** A reader who asked for less motion gets no spread, hover or press. */
+  function prefersReducedMotion(): boolean {
+    return (
+      typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  }
+  function onFanPress(e: PointerEvent) {
+    if (e.pointerType === 'mouse') return; // a mouse spreads on hover, in CSS
+    if (prefersReducedMotion()) return; // no spread for this reader: nothing to log per press
+    fanPressed = true;
+  }
+  function onFanRelease() {
+    fanPressed = false;
+  }
+  /** The fan's wrapper padding, from the front card's own shape, so the layout box holds the cards. */
+  const fanPad = $derived.by(() => {
+    if (!fanned || !mediaRef || !mediaStack) return { x: 0, top: 0, bottom: 0 };
+    const height = stackCardHeight(mediaRef, measuredMediaSize(mediaRef.mediaId || undefined));
+    return stackFanPadding(STACK_CARD_WIDTH, height, mediaStack.members.length);
+  });
   let showReelViewer = $state(false);
   /**
    * The conversation the viewer was opened from, copied at the tap: props are live, and a 410 that
@@ -260,8 +312,24 @@
     if (showLightbox) return;
     const own = ownViewerItem();
     if (!own || !blobUrl) return;
-    viewerItems = [own];
     viewerStartKey = viewerItemKey(own);
+    if (mediaStack) {
+      // A STACK OPENS ON ITS OWN SEND, not on the conversation's gallery: the reader swipes between
+      // the photos and videos sent together. The lead is this bubble's own item (it carries the
+      // caption); a member still uploading has no blob to open and is left out.
+      const items = stackViewerItems(mediaStack).map((item) =>
+        viewerItemKey(item) === viewerStartKey ? own : item
+      );
+      const opensOnStack = items.some((item) => viewerItemKey(item) === viewerStartKey);
+      Log.d(
+        'MessageMediaRenderer',
+        `viewer opened on a stack of ${mediaStack.members.length}: ${items.length} item(s)${opensOnStack ? '' : ', lead not viewable, single item kept'}`
+      );
+      viewerItems = opensOnStack ? items : [own];
+      showLightbox = true;
+      return;
+    }
+    viewerItems = [own];
     showLightbox = true;
     if (!loadSequence) return;
     const ownKey = viewerItemKey(own);
@@ -371,12 +439,18 @@
   {/if}
 {/snippet}
 
+<!-- A finger lifted OFF the fan (or a gesture the browser took over) must still close it: the
+     document sees every release, whatever element it lands on. -->
+<svelte:window onpointerup={onFanRelease} onpointercancel={onFanRelease} />
+
 {#if mediaRef}
   <!-- THE ROW'S ONE ELEMENT THAT ALWAYS EXISTS WHEN THERE IS MEDIA, which is why the viewport
        hook lives here and the download it gates lives in `MessageBubble`: that component renders
        a dozen mutually exclusive branches and has no root of its own to observe. -->
   <div
-    class="overflow-hidden {bleed ? '-mx-3 -mt-2' : 'rounded-3xl'}"
+    class="{bleed ? (mediaStack ? '' : 'overflow-hidden') : fanned ? '' : 'overflow-hidden'} {bleed
+      ? '-mx-3 -mt-2'
+      : 'rounded-3xl'}"
     use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
@@ -406,150 +480,242 @@
         {onRetryUpload}
       />
     {:else if mediaRef.type === 'image' || mediaRef.type === 'video'}
-      <MediaFrame
-        width={mediaRef.width}
-        height={mediaRef.height}
-        measureKey={mediaRef.mediaId || undefined}
-        fallbackAspect={mediaRef.type === 'video' ? 16 / 9 : undefined}
-        placeholder={mediaRef.type === 'image' || !blobUrl ? mediaRef.placeholder : undefined}
-        class="group/media max-w-full {bleed ? 'w-68' : 'w-56 rounded-3xl'} {frameSurfaceClass}"
-      >
-        {#snippet children(frame)}
-          {#if blobUrl && mediaRef.type === 'image'}
-            <button
-              type="button"
-              onclick={openLightbox}
-              onpointerdown={(e) => e.stopPropagation()}
-              aria-label={m.msg_open_image_fullscreen_label()}
-              class="absolute inset-0 block"
-            >
-              <img
-                src={blobUrl}
-                alt={mediaRef.fileName ?? m.msg_shared_image_alt()}
-                onload={frame.onLoad}
-                class="h-full w-full cursor-zoom-in object-cover object-center transition-transform duration-500 md:group-hover/media:scale-[1.02]"
-              />
-            </button>
-
-            <button
-              type="button"
-              onclick={(e) => {
-                e.stopPropagation();
-                downloadBlob(blobUrl!, mediaRef.fileName ?? 'image', isPhotoRef(mediaRef));
-              }}
-              class="absolute right-2.5 bottom-2.5 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white shadow-lg transition-all duration-300 outline-none hover:scale-110 hover:bg-black/70 focus:opacity-100 md:opacity-0 md:group-hover/media:opacity-100"
-              aria-label={m.msg_download_image_label()}
-              title={m.common_download_label()}
-            >
-              <Download size={16} strokeWidth={2.5} />
-            </button>
-          {:else if blobUrl}
-            <!-- CANARI'S PLAYER, NOT THE ENGINE'S (2026-10-01): played when asked, its sound its
+      {#snippet pictureFrame()}
+        <MediaFrame
+          width={mediaRef.width}
+          height={mediaRef.height}
+          measureKey={mediaRef.mediaId || undefined}
+          fallbackAspect={mediaRef.type === 'video' ? 16 / 9 : undefined}
+          placeholder={mediaRef.type === 'image' || !blobUrl ? mediaRef.placeholder : undefined}
+          class="group/media max-w-full {bleed
+            ? 'w-68'
+            : fanned
+              ? 'max-h-56! w-48 rounded-3xl'
+              : 'w-56 rounded-3xl'} {frameSurfaceClass}"
+        >
+          {#snippet children(frame)}
+            {#if blobUrl && mediaRef.type === 'image'}
+              <button
+                type="button"
+                onclick={openLightbox}
+                onpointerdown={(e) => e.stopPropagation()}
+                aria-label={m.msg_open_image_fullscreen_label()}
+                class="absolute inset-0 block"
+              >
+                <img
+                  src={blobUrl}
+                  alt={mediaRef.fileName ?? m.msg_shared_image_alt()}
+                  onload={frame.onLoad}
+                  class="h-full w-full cursor-zoom-in object-cover object-center transition-transform duration-500 md:group-hover/media:scale-[1.02]"
+                />
+              </button>
+            {:else if blobUrl}
+              <!-- CANARI'S PLAYER, NOT THE ENGINE'S (2026-10-01): played when asked, its sound its
                  own, a tap opening the viewer (`VideoPlayer` `chat`). ITS OWN SHAPE, NEVER
                  CROPPED (user, 2026-10-02): CONTAINED in the frame, so past the height ceiling it
                  letterboxes on the black rather than losing its edges. -->
-            <div class="absolute inset-0">
-              <VideoPlayer
-                variant="chat"
-                src={blobUrl}
-                loudness={mediaRef?.loudness}
-                onOpen={openViewer}
-                {onActions}
-                onMetadata={frame.onLoad}
-                openLabel={m.msg_open_video_fullscreen_label()}
-                class="h-full w-full"
-                videoClass="h-full w-full object-contain object-center"
-              />
-            </div>
-          {:else if failure}
-            <!-- `compact`: the frame of a 4:1 panorama is 56 px tall, and the failure must fit the
+              <div class="absolute inset-0">
+                <VideoPlayer
+                  variant="chat"
+                  src={blobUrl}
+                  loudness={mediaRef?.loudness}
+                  onOpen={openViewer}
+                  {onActions}
+                  onMetadata={frame.onLoad}
+                  openLabel={m.msg_open_video_fullscreen_label()}
+                  class="h-full w-full"
+                  videoClass="h-full w-full object-contain object-center"
+                />
+              </div>
+            {:else if failure}
+              <!-- `compact`: the frame of a 4:1 panorama is 56 px tall, and the failure must fit the
                  box the picture would have had rather than re-shape the row. The frame's own
                  `overflow-hidden` rounds this layer's corners. -->
-            <div
-              class="absolute inset-0 flex items-center justify-center border border-dashed p-2 {glassBoxClass}"
-            >
-              <MediaLoadFailure
-                cause={failure}
-                expiredLabel={mediaRef.type === 'video'
-                  ? m.msg_video_expired_label()
-                  : m.msg_media_expired_label()}
-                otherLabel={mediaRef.type === 'video'
-                  ? m.msg_video_load_error()
-                  : m.msg_image_load_error()}
-                {onRetry}
-                tone={failureTone}
-                compact
-              />
-            </div>
-          {:else if uploadFailed}
-            <div
-              class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-2 text-center"
-              role="alert"
-            >
-              <CircleAlert size={22} class="text-red-500" />
-              <p class="text-2xs leading-tight font-semibold">{uploadFailedLabel}</p>
-              {#if onCancelUpload}
-                <button
-                  type="button"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    onCancelUpload();
-                  }}
-                  aria-label={m.upload_delete_label()}
-                  title={m.upload_delete_label()}
-                  class="ui-icon-button rounded-xl outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
-                >
-                  <Trash2 size={18} strokeWidth={2.5} />
-                </button>
-              {/if}
-            </div>
-          {:else if orphan}
-            <div
-              class="text-text-main absolute inset-0 flex flex-col items-center justify-center gap-2 p-2 text-center"
-              role="alert"
-            >
-              <CircleAlert size={22} class="text-red-500" />
-              <p class="text-2xs leading-tight font-semibold">{m.media_orphan_label()}</p>
-              {@render orphanDelete()}
-            </div>
-          {:else if upload}
-            <!-- THE SENDER'S OWN UPLOAD: the real figure and the two buttons, over the same frame
+              <div
+                class="absolute inset-0 flex items-center justify-center border border-dashed p-2 {glassBoxClass}"
+              >
+                <MediaLoadFailure
+                  cause={failure}
+                  expiredLabel={mediaRef.type === 'video'
+                    ? m.msg_video_expired_label()
+                    : m.msg_media_expired_label()}
+                  otherLabel={mediaRef.type === 'video'
+                    ? m.msg_video_load_error()
+                    : m.msg_image_load_error()}
+                  {onRetry}
+                  tone={failureTone}
+                  compact
+                />
+              </div>
+            {:else if uploadFailed}
+              <div
+                class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-2 text-center"
+                role="alert"
+              >
+                <CircleAlert size={22} class="text-red-500" />
+                <p class="text-2xs leading-tight font-semibold">{uploadFailedLabel}</p>
+                {#if onCancelUpload}
+                  <button
+                    type="button"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      onCancelUpload();
+                    }}
+                    aria-label={m.upload_delete_label()}
+                    title={m.upload_delete_label()}
+                    class="ui-icon-button rounded-xl outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
+                  >
+                    <Trash2 size={18} strokeWidth={2.5} />
+                  </button>
+                {/if}
+              </div>
+            {:else if orphan}
+              <div
+                class="text-text-main absolute inset-0 flex flex-col items-center justify-center gap-2 p-2 text-center"
+                role="alert"
+              >
+                <CircleAlert size={22} class="text-red-500" />
+                <p class="text-2xs leading-tight font-semibold">{m.media_orphan_label()}</p>
+                {@render orphanDelete()}
+              </div>
+            {:else if upload}
+              <!-- THE SENDER'S OWN UPLOAD: the real figure and the two buttons, over the same frame
                  the picture will fill, so nothing moves when it lands. -->
-            <div
-              class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-2 text-center"
-              role="status"
-            >
-              <UploadAction view={upload} onCancel={onCancelUpload} onRetry={onRetryUpload} />
-              <p class="text-2xs leading-tight font-semibold opacity-70">
-                {uploadCaption(upload, mediaRef.size)}
-              </p>
-            </div>
-          {:else if videoDeferred && mediaRef.type === 'video'}
-            <!-- A BIG VIDEO WAITS FOR A TAP (`shouldAutoLoadMedia`): the size is said, nothing moves
+              <div
+                class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-2 text-center"
+                role="status"
+              >
+                <UploadAction view={upload} onCancel={onCancelUpload} onRetry={onRetryUpload} />
+                <p class="text-2xs leading-tight font-semibold opacity-70">
+                  {uploadCaption(upload, mediaRef.size)}
+                </p>
+              </div>
+            {:else if videoDeferred && mediaRef.type === 'video'}
+              <!-- A BIG VIDEO WAITS FOR A TAP (`shouldAutoLoadMedia`): the size is said, nothing moves
                  when it loads, and the photos around it are not queued behind it. -->
-            <Button
-              variant="bare"
-              onclick={(e) => {
-                e.stopPropagation();
-                onLoadVideo?.();
-              }}
-              aria-label={m.msg_video_load_label({ size: formatFileSize(mediaRef.size) })}
-              class="absolute inset-0 flex flex-col items-center justify-center gap-1 text-white/90"
+              <Button
+                variant="bare"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  onLoadVideo?.();
+                }}
+                aria-label={m.msg_video_load_label({ size: formatFileSize(mediaRef.size) })}
+                class="absolute inset-0 flex flex-col items-center justify-center gap-1 text-white/90"
+              >
+                <span class="rounded-full bg-black/50 p-3"><Play size={28} /></span>
+                <span class="text-2xs font-semibold">{formatFileSize(mediaRef.size)}</span>
+              </Button>
+            {:else}
+              <div class="absolute inset-0 flex animate-pulse items-center justify-center">
+                {#if mediaRef.type === 'video'}
+                  <VideoIcon size={32} class="opacity-20" />
+                {:else}
+                  <ImageIcon size={32} class="opacity-20" />
+                {/if}
+              </div>
+            {/if}
+          {/snippet}
+        </MediaFrame>
+      {/snippet}
+      {#if mediaStack && fanned}
+        <!-- A FAN OF PHOTOS (owner, 2026-12-10): the cards fill [-14, +14] degrees uniformly about
+             their bottom centre, the front photo at +14 and the others behind it in order. The
+             wrapper's padding (stackFanPadding) is the room the turned corners need AT REST, inside
+             the layout box: nothing is clipped (no overflow-hidden here or above) and the bubble
+             does not move when the fan appears. Hover, or a finger down, multiplies every angle by
+             --s (1.7): the wrapper is the hit area and the spread fan stays inside its hover, so it
+             never flickers; the back cards take no pointer events. The count is said once, by the
+             pill, on the front card. -->
+        <div
+          data-media-stack={mediaStack.members.length}
+          data-media-fan
+          data-pressed={fanPressed}
+          class="media-fan relative grid w-fit max-w-full"
+          style="grid-template-columns: {stackFanColumns(
+            fanPad.x
+          )}; padding: {fanPad.top}px 0 {fanPad.bottom}px{fanPressed
+            ? `; --s: ${STACK_FAN_SPREAD}`
+            : ''}"
+          onpointerdowncapture={onFanPress}
+          onpointerleave={onFanRelease}
+          onlostpointercapture={onFanRelease}
+        >
+          <div class="relative col-start-2">
+            {#each stackSheets(mediaStack.members.length) as sheet (sheet.depth)}
+              <div
+                aria-hidden="true"
+                data-media-stack-sheet={sheet.depth}
+                data-angle={sheet.angle}
+                class="media-fan-card border-cn-border pointer-events-none absolute inset-0 rounded-3xl border {sheet.depth ===
+                1
+                  ? 'bg-cn-surface-alt'
+                  : 'bg-control-fill'}"
+                style="transform: {sheet.transform}"
+              ></div>
+            {/each}
+            <div
+              data-media-fan-front
+              class="media-fan-card relative"
+              style="transform: {stackFanTransform(STACK_FAN_MAX_ANGLE)}"
             >
-              <span class="rounded-full bg-black/50 p-3"><Play size={28} /></span>
-              <span class="text-2xs font-semibold">{formatFileSize(mediaRef.size)}</span>
-            </Button>
-          {:else}
-            <div class="absolute inset-0 flex animate-pulse items-center justify-center">
-              {#if mediaRef.type === 'video'}
-                <VideoIcon size={32} class="opacity-20" />
-              {:else}
-                <ImageIcon size={32} class="opacity-20" />
-              {/if}
+              {@render pictureFrame()}
+              <span
+                data-media-stack-count
+                role="img"
+                aria-label={m.msg_media_stack_count_label({ count: stackCount(mediaStack) })}
+                class="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-black/60 px-2 text-xs font-bold text-white shadow-lg {stackInFlight(
+                  mediaStack
+                )
+                  ? 'animate-pulse'
+                  : ''}"
+              >
+                {stackCount(mediaStack)}
+              </span>
             </div>
-          {/if}
-        {/snippet}
-      </MediaFrame>
+          </div>
+        </div>
+      {:else if mediaStack}
+        <div
+          data-media-stack={mediaStack.members.length}
+          data-media-stack-style="folder"
+          class="group/pile relative w-fit max-w-full before:absolute before:inset-x-0 before:bottom-full before:hidden before:h-(--zone) before:content-[''] hover:before:block"
+          style="padding-top: {stackFolder(mediaStack.members.length)
+            .reserveRem}rem; --zone: {stackFolder(mediaStack.members.length).hoverZoneRem}rem"
+        >
+          <!-- THE FOLDER (owner, 2026-12-10): under a caption the loose fan would break the
+               bubble's edge-to-edge media, so the next photos peek ABOVE the front one as
+               straight, narrower tabs inside the bubble's own box. The height they take is
+               reserved by the padding above (stackFolder), so the row's height never changes. -->
+          {#each stackFolder(mediaStack.members.length).tabs as tab (tab.depth)}
+            <div
+              aria-hidden="true"
+              data-media-stack-tab={tab.depth}
+              class="border-cn-border pointer-events-none absolute rounded-t-2xl border border-b-0 motion-safe:transition-transform motion-safe:duration-450 motion-safe:ease-[cubic-bezier(.2,.8,.2,1)] motion-safe:group-hover/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] motion-safe:group-active/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] {tab.depth ===
+              1
+                ? 'bg-cn-surface-alt'
+                : 'bg-control-fill'}"
+              style="top: {tab.topRem}rem; bottom: 0; left: {tab.insetPercent}%; right: {tab.insetPercent}%; --lift: {tab.liftRem}rem; --tilt: {tab.tiltDeg}deg"
+            ></div>
+          {/each}
+          <div class="rounded-t-bubble relative overflow-hidden">
+            {@render pictureFrame()}
+            <span
+              data-media-stack-count
+              role="img"
+              aria-label={m.msg_media_stack_count_label({ count: stackCount(mediaStack) })}
+              class="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-black/60 px-2 text-xs font-bold text-white shadow-lg {stackInFlight(
+                mediaStack
+              )
+                ? 'animate-pulse'
+                : ''}"
+            >
+              {stackCount(mediaStack)}
+            </span>
+          </div>
+        </div>
+      {:else}
+        {@render pictureFrame()}
+      {/if}
       <!-- ================= AUDIO ================= -->
     {:else if mediaRef.type === 'audio'}
       {#if blobUrl}
@@ -799,5 +965,23 @@
     startKey={viewerStartKey}
     onClose={closeLightbox}
     known={{ key: viewerStartKey, url: blobUrl }}
+    onReact={mediaStack ? onReactSend : undefined}
+    reactedEmojis={reactedByMe}
   />
 {/if}
+
+<style>
+  .media-fan-card {
+    transform-origin: 50% 100%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .media-fan-card {
+      transition: transform 0.25s ease;
+    }
+    @media (hover: hover) {
+      .media-fan:hover {
+        --s: 1.7;
+      }
+    }
+  }
+</style>

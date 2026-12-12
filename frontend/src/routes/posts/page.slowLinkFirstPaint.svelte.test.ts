@@ -34,6 +34,10 @@ vi.mock('$lib/stores/user', () => ({
 vi.mock('$lib/stores/unlockPath.svelte', () => ({ unlockUnattendedFor: () => unattended.for }));
 // The token never comes: the session refresh is still on the wire.
 vi.mock('$lib/stores/auth', () => ({ getToken: () => new Promise(() => {}) }));
+vi.mock(
+  '$lib/components/posts/SchoolMailActivationCard.svelte',
+  async () => import('../../test/stubs/EmptyStub.svelte')
+);
 vi.mock('$lib/posts/feedStore', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/feedStore')>()),
   loadStoredFeed,

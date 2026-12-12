@@ -3,7 +3,7 @@ import { AdminQueuesService } from './admin-queues.service';
 import { AdminQueuesController } from './admin-queues.controller';
 import {
   LOCK_REPORT_SUBJECT_SQL,
-  alumniDuplicatePendingSql,
+  alumniQueueCountSql,
   reportAlreadyToldSql,
 } from './admin-queue-sql';
 import { REPORT_REGULATORS_SQL } from './admin-queue-signal.service';
@@ -124,8 +124,8 @@ describe('AdminQueuesService', () => {
         agenda: 4,
         'alumni-duplicates': 3,
       });
-      // The count reads the ONE predicate the bell gate and the announcement read.
-      expect(query.mock.calls[0][0]).toContain(alumniDuplicatePendingSql('adf'));
+      // The count reads the ONE queue definition: the waiting flags plus every open merge.
+      expect(query.mock.calls[0][0]).toContain(alumniQueueCountSql());
       expect(associations.isContentModerator).not.toHaveBeenCalled();
       expect(query.mock.calls[0][1]).toEqual(['adm', true]);
     });

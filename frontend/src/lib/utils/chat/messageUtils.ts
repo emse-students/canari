@@ -21,6 +21,7 @@ import {
   mediaEncodingFromProto,
   mediaReelFromProto,
   mediaLoudnessFromProto,
+  mediaBatchFromProto,
   mediaKindToType,
   mediaPlaceholderFromProto,
   type IAppMessage,
@@ -209,6 +210,8 @@ export function appMsgToEnvelope(
             ...mediaReelFromProto(msg.media),
             // The measured sound of a video; absent before 2026-11-11, and played as it is then.
             ...mediaLoudnessFromProto(msg.media),
+            // The send this media belongs to; absent for a media sent alone and before the field.
+            ...mediaBatchFromProto(msg.media),
           },
           msg.media.caption || undefined,
           mediaReplyTo

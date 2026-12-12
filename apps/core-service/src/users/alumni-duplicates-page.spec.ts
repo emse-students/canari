@@ -50,7 +50,7 @@ describe('the Alumni duplicates page and the admin queue', () => {
     return { controller, alumniMerge, alumniQueue };
   }
 
-  it('reconciles the queue with the FLAGGABLE subset of what it lists, from the database clock: an account with no candidate is on the page, not in the queue', async () => {
+  it('reconciles the queue with the flaggable accounts the page lists, from the database clock', async () => {
     const { controller, alumniQueue } = make();
     expect(await controller.listAlumniDuplicates()).toEqual(listing);
     expect(alumniQueue.reconcile).toHaveBeenCalledWith([DUP], start);

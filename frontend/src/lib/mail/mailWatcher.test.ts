@@ -212,6 +212,10 @@ async function setup(
   const notified: NewMail[][] = [];
   const pauses: number[] = [];
   const ended: string[] = [];
+  /** How many times the live list was told of a change. */
+  const live = { changes: 0, throws: false };
+  /** Makes the next `notify` calls reject (a defect: it is documented never to throw). */
+  const notifyFails = { count: 0 };
   /** Runs at each pause: a test that ends a failure streak does it HERE, since every fake answers
    *  in a microtask and a loop of failures would otherwise never yield to `vi.waitFor`. */
   const hooks: { onPause: ((count: number) => void) | null } = { onPause: null };
@@ -223,6 +227,10 @@ async function setup(
       session,
       openWaitChannel: () => new ZimbraSoapClient(zimbra.openStream),
       notify: async (fresh) => {
+        if (notifyFails.count > 0) {
+          notifyFails.count--;
+          throw new Error('notify failed');
+        }
         // As `postMailNotices` does on iOS: listed BEFORE it is posted.
         await shown?.list({ kind: 'single', ids: fresh.map((m) => Number(m.id)) });
         notified.push(fresh);
@@ -233,11 +241,29 @@ async function setup(
         hooks.onPause?.(pauses.length);
       },
       onRunEnded: (reason) => ended.push(reason),
+      onChanged: () => {
+        live.changes++;
+        if (live.throws) throw new Error('handler failed');
+      },
       store,
       shown,
     });
   const call: MailCall = (body) => session.call(body);
-  return { box, zimbra, session, watcher, notified, pauses, ended, call, store, hooks, switchOn };
+  return {
+    box,
+    zimbra,
+    session,
+    watcher,
+    notified,
+    pauses,
+    ended,
+    call,
+    store,
+    hooks,
+    switchOn,
+    live,
+    notifyFails,
+  };
 }
 
 const ids = (batches: NewMail[][]) => batches.map((b) => b.map((m) => m.id));
@@ -294,6 +320,76 @@ describe('the new-mail watcher', () => {
     const first = notified[0][0];
     expect(first).toMatchObject({ conversationId: '-12', subject: 'Subject 12' });
     expect(first.from).toEqual({ address: 's12@emse.fr', name: 'Sender 12' });
+    await w.stop('test');
+  });
+
+  it('THE LIVE LIST: a notify that rejects loses neither the change nor the cursor - the retry tells the list once', async () => {
+    const { box, watcher, notified, live, notifyFails, pauses } = await setup();
+    box.items = [{ id: 10, unread: false }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    notifyFails.count = 1;
+    box.items.push({ id: 11, unread: true });
+    box.change();
+    // The failure is a retried failure (a pause on the ladder), changePending stays set ...
+    await vi.waitFor(() => expect(pauses.length).toBeGreaterThan(0));
+    // ... and the retry's delta read succeeds, so the list is told exactly once.
+    await vi.waitFor(() => expect(live.changes).toBe(1));
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    // The cursor was written before the notice: the one that failed is not posted twice.
+    expect(ids(notified)).toEqual([]);
+    expect(live.changes).toBe(1);
+    await w.stop('test');
+  });
+
+  it('THE LIVE LIST: a change the wait reports is told once its delta is read, never at the start', async () => {
+    const { box, watcher, notified, live } = await setup();
+    box.items = [{ id: 10, unread: false }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    expect(live.changes).toBe(0);
+    box.items.push({ id: 11, unread: true });
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(1));
+    expect(ids(notified)).toEqual([['11']]);
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    // A change that only flags a mail still refreshes the list (flags, deletions), notifying nothing.
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(2));
+    expect(ids(notified)).toEqual([['11']]);
+    await w.stop('test');
+  });
+
+  it('THE LIVE LIST WORKS WITH NOTIFICATIONS OFF: the change is told, no delta is read, no cursor is written', async () => {
+    const { box, zimbra, watcher, notified, live, switchOn } = await setup();
+    switchOn.on = false;
+    box.items = [{ id: 10, unread: true }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.items.push({ id: 11, unread: true });
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(1));
+    expect(notified).toEqual([]);
+    expect(await cursorOf()).toBeNull();
+    expect(zimbra.soapNames).not.toContain('SearchRequest');
+    await w.stop('test');
+  });
+
+  it('a live-list handler that throws never ends the run', async () => {
+    const { box, watcher, live, ended } = await setup();
+    live.throws = true;
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(1));
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.change();
+    await vi.waitFor(() => expect(live.changes).toBe(2));
+    expect(ended).toEqual([]);
     await w.stop('test');
   });
 
@@ -451,6 +547,22 @@ describe('the new-mail watcher', () => {
     await vi.waitFor(() => expect(box.waiting).toBe(true));
     expect(zimbra.soapNames.filter((n) => n === 'SearchRequest')).toHaveLength(2);
     await w.stop('test');
+  });
+
+  it('a wait cut by someone else (closed_by_us, signal live) reopens and never ends the run', async () => {
+    const { box, zimbra, watcher, pauses, ended } = await setup();
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    // A Retry press restarted the connection under the watch: our own end kind, a live signal.
+    zimbra.streams[zimbra.streams.length - 1].finish({ kind: 'closed_by_us' });
+    await vi.waitFor(() => expect(pauses).toEqual([retryDelayMs(1)]));
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    expect(w.active).toBe(true);
+    expect(ended).toEqual([]);
+    await w.stop('test');
+    // With the signal aborted, the same end is the run's own stop.
+    expect(w.active).toBe(false);
   });
 
   it('the delta is read over the run own connection, so a stop ends it too', async () => {

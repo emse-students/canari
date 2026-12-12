@@ -388,7 +388,7 @@
                 id="lydia-cashier-role-{cashier.id}"
                 bind:value={newRole}
                 disabled={busy}
-                class={controlClass()}
+                class={controlClass(false, 'default', false, true)}
               >
                 {#each LYDIA_ADDABLE_CASHIER_ROLES as role (role)}
                   <option value={role}>{roleName(role)} - {roleHint(role)}</option>
@@ -481,7 +481,7 @@
                 id="lydia-cashier-member"
                 bind:value={addUserId}
                 disabled={busy}
-                class={controlClass()}
+                class={controlClass(false, 'default', false, true)}
               >
                 {#each members as member (member.userId)}
                   <option value={member.userId}>{memberLabel(member)}</option>
@@ -497,7 +497,7 @@
               id="lydia-cashier-add-role"
               bind:value={addRole}
               disabled={busy}
-              class={controlClass()}
+              class={controlClass(false, 'default', false, true)}
             >
               {#each LYDIA_ADDABLE_CASHIER_ROLES as role (role)}
                 <option value={role}>{roleName(role)} - {roleHint(role)}</option>

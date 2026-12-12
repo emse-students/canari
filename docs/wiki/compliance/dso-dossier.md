@@ -114,7 +114,7 @@ Destinataires hors de l'association, pour Canari :
    avis est bienvenu) ; pas de contrôle d'âge dans l'application, la population étant celle de
    l'École.
 5. **Sauvegardes** : les bases sont gardées 14 jours, les fichiers (chiffrés côté client) jusqu'à
-   6 mois ; le chiffrement des sauvegardes de bases est en cours.
+   environ 2 mois ; le chiffrement des sauvegardes de bases est en cours.
 6. **Journaux** : 90 jours au plus, mise en oeuvre en cours.
 7. **Droits** : procédure manuelle par e-mail, réponse sous 30 jours, avec un registre des demandes
    ([data-subject-requests](data-subject-requests.md)). Violations : procédure et registre

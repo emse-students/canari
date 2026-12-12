@@ -28,6 +28,18 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
     @Volatile var isDestroyed = false
         private set
 
+    private val droppedLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * CANARI PATCH: says ONCE per destroyed WebView (so once per activity recreation) why a call aimed
+     * at it was dropped; the later ones are the same event and stay silent. A deterministic guard, not a timer.
+     */
+    fun logDroppedOnce(what: String) {
+        if (droppedLogged.compareAndSet(false, true)) {
+            android.util.Log.w("RustWebView", "$what from a destroyed WebView dropped (the activity was recreated); further drops of this WebView are not logged")
+        }
+    }
+
     init {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true

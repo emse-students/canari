@@ -15,6 +15,7 @@
 import { canari } from './canari.js';
 import type { MediaRef } from '$lib/media';
 import { isMediaLoudness, type MediaLoudness } from '$lib/video/loudnessMeter';
+import { isMediaBatch, type MediaBatch } from '$lib/mediaBatch';
 import { SEGMENTED_MEDIA_ENCODING } from '$lib/mediaSegmented';
 import { fromBase64, fromHex, toBase64 } from '$lib/utils/hex';
 
@@ -166,6 +167,24 @@ export function mediaLoudnessFromProto(media: IMediaMsg): { loudness?: MediaLoud
     samplePeakDbfs: Number(raw.samplePeakDbfs ?? 0),
   };
   return isMediaLoudness(loudness) ? { loudness } : {};
+}
+
+/**
+ * The `MediaMsg.batch_id` / `batch_count` fields of a media sent together with others, to spread into
+ * `mkMedia` - written ONLY for a batch of at least 2, so a media sent alone encodes byte for byte as
+ * before.
+ */
+export function mediaBatchProtoField(batch?: Partial<MediaBatch>): { batchId?: string; batchCount?: number } {
+  return isMediaBatch(batch) ? { batchId: batch.batchId, batchCount: batch.batchCount } : {};
+}
+
+/**
+ * A decoded media's batch as the `MediaRef` carries it, or nothing: absent (every message before it),
+ * an empty id, or a count under 2 all read as a media sent alone.
+ */
+export function mediaBatchFromProto(media: IMediaMsg): Partial<MediaBatch> {
+  const batch = { batchId: media.batchId ?? '', batchCount: Number(media.batchCount ?? 0) };
+  return isMediaBatch(batch) ? batch : {};
 }
 
 /**

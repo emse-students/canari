@@ -337,17 +337,13 @@ export class PartnershipsService {
     const saved = await this.cardRepo.save(card);
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.associationsService.deleteMediaBestEffort(oldMediaId, authorization);
+      await this.associationsService.releaseMedia(oldMediaId, 'a partner icon was replaced');
     }
     return saved;
   }
 
   /** Removes a partnership card's decorative icon, reverting it to the Handshake fallback. */
-  async clearCardIcon(
-    associationId: string,
-    cardId: string,
-    authorization: string | undefined
-  ): Promise<PartnershipCard> {
+  async clearCardIcon(associationId: string, cardId: string): Promise<PartnershipCard> {
     const card = await this.cardRepo.findOne({ where: { id: cardId, associationId } });
     if (!card) throw partnershipNotFound();
     const oldMediaId = card.iconMediaId;
@@ -355,8 +351,8 @@ export class PartnershipsService {
     card.iconUrl = null;
     const saved = await this.cardRepo.save(card);
 
-    if (oldMediaId && authorization?.startsWith('Bearer ')) {
-      await this.associationsService.deleteMediaBestEffort(oldMediaId, authorization);
+    if (oldMediaId) {
+      await this.associationsService.releaseMedia(oldMediaId, 'a partner icon was removed');
     }
     return saved;
   }

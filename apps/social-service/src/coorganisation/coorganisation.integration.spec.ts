@@ -29,6 +29,7 @@ import {
 } from '../associations/entities/association-member.entity';
 import { AssociationCalendarEvent } from '../associations/entities/association-calendar-event.entity';
 import { AssociationCalendarEventCoOwner } from '../associations/entities/association-calendar-event-co-owner.entity';
+import { AssociationDocument } from '../associations/entities/association-document.entity';
 import { Form } from '../forms/entities/form.entity';
 import { Submission } from '../forms/entities/submission.entity';
 import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
@@ -157,6 +158,8 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         Form,
         Submission,
         FormSeatHold,
+        // The vault documents an association delete reads, and the erasure anonymises.
+        AssociationDocument,
       ],
       synchronize: false,
       extra: { options: `-c search_path=${schema},public`, application_name: schema },
@@ -202,6 +205,13 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     await q(`CREATE TABLE association_follows (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "followerUserId" varchar(255) NOT NULL, "associationId" uuid NOT NULL)`);
     await q(migration('151_opening_reminders.sql'));
+    // What an association delete reads and queues for the media delete queue (its stored images and
+    // vault documents): the delete's own statements name these tables.
+    await q(`CREATE TABLE association_products (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "associationId" uuid NOT NULL, "iconMediaId" varchar)`);
+    await q(`CREATE TABLE partnership_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "associationId" uuid NOT NULL, "iconMediaId" varchar)`);
+    await q(migration('205_media_delete_outbox.sql'));
     for (const [id, name] of [
       [A1, 'Organiser'],
       [A2, 'Legacy'],
@@ -978,9 +988,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       const upload = jest
         .spyOn(media, 'uploadLogoToMedia')
         .mockResolvedValue('media-partner' as never);
-      const cleanup = jest
-        .spyOn(media, 'deleteMediaBestEffort')
-        .mockResolvedValue(undefined as never);
+      const cleanup = jest.spyOn(media, 'releaseMedia').mockResolvedValue(undefined as never);
       try {
         const tier = await associations.assertMayRegulateEvent('coEd', false, A3, P);
         expect(tier.side).toBe('partner');
@@ -1001,7 +1009,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         );
         expect(await posterOf()).toEqual({ imageMediaId: 'media-partner', status: 'validated' });
 
-        await associations.clearEventImage(A3, P, 'Bearer t', tier);
+        await associations.clearEventImage(A3, P, tier);
         expect(await posterOf()).toEqual({ imageMediaId: null, status: 'validated' });
         expect(upload).toHaveBeenCalledTimes(1);
         expect(cleanup).toHaveBeenCalledTimes(1);

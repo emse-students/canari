@@ -51,6 +51,7 @@ import {
   openWatchChannel,
   pageFactsSettled,
   pauseUntilRetry,
+  watchModeOf,
   watcherShouldRun,
 } from './mailWatch.svelte';
 import {
@@ -74,6 +75,7 @@ const facts = (over: Partial<Parameters<typeof watcherShouldRun>[0]> = {}) => ({
   mailKnown: true,
   versionSettled: true,
   wanted: true,
+  liveList: false,
   state: 'ready' as MailSessionState['kind'],
   passwordReason: null as PasswordAskReason | null,
   eligible: true,
@@ -628,5 +630,29 @@ describe('pageFactsSettled (review of #4213, P3-5: a reload costs no native sign
     expect(pageFactsSettled(facts({ eligible: false }))).toBe(true);
     expect(pageFactsSettled(facts({ state: 'needs_password' }))).toBe(true);
     expect(pageFactsSettled(facts({ state: 'ready' }))).toBe(true);
+  });
+});
+
+describe('the run purpose (the live list, owner 2026-12-08)', () => {
+  it('the open screen runs the watch with the switch OFF, as a live-only run', () => {
+    expect(watcherShouldRun(facts({ wanted: false, liveList: false }))).toBe(false);
+    expect(watcherShouldRun(facts({ wanted: false, liveList: true }))).toBe(true);
+    expect(watchModeOf(facts({ wanted: false, liveList: true }), false)).toBe('live');
+  });
+
+  it('the switch on is the notification watch, screen or not', () => {
+    expect(watchModeOf(facts({ wanted: true, liveList: false }), false)).toBe('watch');
+    expect(watchModeOf(facts({ wanted: true, liveList: true }), false)).toBe('watch');
+  });
+
+  it('a native owner (Android) leaves the page a live-only run, on screen only', () => {
+    expect(watchModeOf(facts({ wanted: true, liveList: false }), true)).toBeNull();
+    expect(watchModeOf(facts({ wanted: true, liveList: true }), true)).toBe('live');
+  });
+
+  it('never runs when another fact is false, screen open or not', () => {
+    expect(watchModeOf(facts({ liveList: true, state: 'needs_password' }), false)).toBeNull();
+    expect(watchModeOf(facts({ liveList: true, mailOn: false }), false)).toBeNull();
+    expect(watchModeOf(facts({ liveList: true, loopAllowed: false }), false)).toBeNull();
   });
 });

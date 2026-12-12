@@ -649,7 +649,9 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       `INSERT INTO profile_correction_requests ("userId", status) VALUES ('a', 'pending'), ('b', 'refused')`
     );
     // core-service's Alumni duplicates (migrations 028, 029, 031): one waiting, one marked for a
-    // merge, one whose mark was cancelled (waits again), one resolved - two of the four count.
+    // merge, one whose mark was cancelled (waits again), one resolved; then an open merge of an
+    // account never flagged (a manual one), a flag whose merge is only REQUESTED, and a COMPLETED
+    // merge. EVERY open merge counts, marked or not, with no clock (owner, 2026-12-09).
     await client.query(
       `CREATE TABLE IF NOT EXISTS alumni_merges ("duplicateUuid" varchar(36) NOT NULL,
          "markedAt" timestamptz, "completedAt" timestamptz, "cancelledAt" timestamptz);
@@ -659,11 +661,16 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     await client.query(
       `INSERT INTO alumni_duplicate_flags ("duplicateUuid", "resolvedAt") VALUES
          ('00000000-0000-4000-8000-000000000a01', NULL), ('00000000-0000-4000-8000-000000000a02', NULL),
-         ('00000000-0000-4000-8000-000000000a03', NULL), ('00000000-0000-4000-8000-000000000a04', now())`
+         ('00000000-0000-4000-8000-000000000a03', NULL), ('00000000-0000-4000-8000-000000000a04', now()),
+         ('00000000-0000-4000-8000-000000000a06', NULL)`
     );
     await client.query(
-      `INSERT INTO alumni_merges ("duplicateUuid", "markedAt", "cancelledAt") VALUES
-         ('00000000-0000-4000-8000-000000000a02', now(), NULL), ('00000000-0000-4000-8000-000000000a03', now(), now())`
+      `INSERT INTO alumni_merges ("duplicateUuid", "markedAt", "completedAt", "cancelledAt") VALUES
+         ('00000000-0000-4000-8000-000000000a02', now() - interval '20 days', NULL, NULL),
+         ('00000000-0000-4000-8000-000000000a03', now(), now(), now()),
+         ('00000000-0000-4000-8000-000000000a05', now(), NULL, NULL),
+         ('00000000-0000-4000-8000-000000000a06', NULL, NULL, NULL),
+         ('00000000-0000-4000-8000-000000000a07', now(), now(), NULL)`
     );
     // Migration 192: which items each staff member has already seen (the navigation bar's dot).
     await client.query(migration('192_admin_queue_seen.sql'));
@@ -704,13 +711,14 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(await queues.pendingCounts('seVal', false)).toEqual({ agenda: 1 });
       // A member with no tier is told nothing - not even that a queue is empty.
       expect(await queues.pendingCounts('seStudent', false)).toEqual({});
-      // The platform admin: every pending item of all four (the duplicates: the waiting one and the
-      // one whose mark was cancelled; the marked and the resolved ones are not pending).
+      // The platform admin: every pending item of all four (the duplicates: the waiting flag, the
+      // one whose mark was cancelled, and EVERY open merge - the old marked one, the manual one with
+      // no flag, the requested one; the resolved flag and the completed merge are not pending).
       expect(await queues.pendingCounts('anyone', true)).toEqual({
         'profile-corrections': 1,
         moderation: 8,
         agenda: 3,
-        'alumni-duplicates': 2,
+        'alumni-duplicates': 5,
       });
 
       // WHAT THE NAVIGATION BAR'S DOT COUNTS (owner, 2026-12-01, migration 192): the pending items the

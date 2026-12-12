@@ -25,14 +25,14 @@
 # `code-analysis.yml`. `libs/handoff` (2026-11-17) holds the source copies of the vendored sign-in
 # handoff modules and their `jose`; nothing audited it before.
 # shellcheck disable=SC2034  # read by the files that source this one
-AUDIT_TREES=(frontend apps/core-service apps/social-service apps/media-service apps/chat-delivery-service libs/handoff)
+AUDIT_TREES=(frontend apps/core-service apps/social-service apps/media-service apps/chat-delivery-service libs/handoff tools/migration-baseline)
 
 # audit_install_flags <tree>: how the audit job installs the tree (the premises read `node_modules`).
 # The frontend runs its scripts (Tauri and the WASM glue need them); every service skips them.
 audit_install_flags() {
   case "$1" in
     frontend) echo '--frozen-lockfile' ;;
-    apps/* | libs/handoff) echo '--frozen-lockfile --ignore-scripts' ;;
+    apps/* | libs/handoff | tools/migration-baseline) echo '--frozen-lockfile --ignore-scripts' ;;
     *) echo "::error::audit_install_flags: $1 is not an audited tree" >&2; return 1 ;;
   esac
 }
@@ -48,7 +48,7 @@ audit_ignores() {
     # Nothing to ignore (picomatch's GHSA-fc5q-39xc-vjpf was withdrawn on 2026-11-18, cicd.md).
     apps/core-service | apps/social-service | apps/chat-delivery-service | frontend) ;;
     # jose only, a runtime dependency: nothing to ignore.
-    libs/handoff) ;;
+    libs/handoff | tools/migration-baseline) ;;
     *) echo "::error::audit_ignores: $tree is not an audited tree" >&2; return 1 ;;
   esac
   local out=() id
@@ -62,7 +62,7 @@ audit_flags() {
   ignores="$(audit_ignores "$tree" "$closure")" || return 1
   case "$tree" in
     frontend) ;;
-    apps/* | libs/handoff)
+    apps/* | libs/handoff | tools/migration-baseline)
       [ "$closure" = production ] && flags+=(--prod)
       flags+=(--audit-level=moderate) ;;
   esac

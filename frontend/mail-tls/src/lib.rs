@@ -98,6 +98,13 @@ impl From<rustls::Error> for MailTlsError {
 
 /// The crypto provider: ring, the one rustls ships that builds for both wasm32-unknown-unknown and
 /// native (mail-client-transport.md#the-crypto-provider).
+///
+/// rustls 0.23.48 deprecated `ring::default_provider` ("no support for post-quantum algorithms").
+/// The only provider with post-quantum groups is aws-lc-rs, which does not build for
+/// wasm32-unknown-unknown, the target this crate exists for, and rustls offers no other ring entry
+/// point (its signature-algorithm table is private). The allow is scoped to this one call and is
+/// the documented cost: the mail session key exchange is classical (X25519 / P-256 / P-384).
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

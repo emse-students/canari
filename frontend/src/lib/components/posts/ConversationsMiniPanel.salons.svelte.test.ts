@@ -118,7 +118,6 @@ it('mixes a recent salon among the conversations, newest first, and omits a mute
   expect(ids).toEqual([GENERAL, GROUP]);
   const title = m.post_conversations_salon_title({ salon: 'general', community: 'Club Demo' });
   expect(document.body.textContent).toContain(title);
-  expect(document.body.textContent).toContain(m.post_conversations_salon_preview_unloaded());
   expect(document.body.textContent).not.toContain('noisy');
 });
 

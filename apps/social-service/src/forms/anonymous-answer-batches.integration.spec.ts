@@ -251,11 +251,11 @@ maybe('anonymous answers stored in batches, against PostgreSQL (migration 178)',
       [formId]
     );
     expect(Number(clocks[0].exact)).toBe(0);
-    const rows: { userId: string | null; email: string | null; answers: unknown }[] =
-      await ds.query(`SELECT "userId", email, answers FROM submissions WHERE "formId" = $1`, [
-        formId,
-      ]);
-    expect(rows.every((row) => row.userId === null && row.email === null)).toBe(true);
+    const rows: { userId: string | null; answers: unknown }[] = await ds.query(
+      `SELECT "userId", answers FROM submissions WHERE "formId" = $1`,
+      [formId]
+    );
+    expect(rows.every((row) => row.userId === null)).toBe(true);
   });
 
   it('still refuses a second answer from the same account while its first waits', async () => {

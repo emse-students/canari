@@ -366,8 +366,23 @@ export interface Conversation {
    */
   serverLastMessageAt?: number;
   /**
+   * SALONS ONLY, in memory only: the id of the salon's newest visible row, as the server's
+   * unread-counts answer last said (`lastId`). It is the PROOF a stored copy's row is the salon's
+   * current last message (`storedSalonPreview.ts`): cleared the moment that row is removed live
+   * (`markChannelMessageDeleted`), so a deleted message is never a preview.
+   */
+  serverLastMessageId?: string;
+  /**
    * Whether a real message was ever held, restored from `ConversationMeta.hasRealMessage`: the tier of
    * a stub whose messages are not loaded yet (`conversationHasActivity`). Absent: not stated.
    */
   hasRealMessage?: boolean;
+  /**
+   * The SERVER time (Unix ms) of the Welcome that admitted this account to the group: the instant the
+   * group became this account's, written once by the Welcome path and never moved by the group sweep.
+   * With `startedAt` it keys a group that holds no real message (`conversationRecency`): the later of
+   * the two, so a group created weeks ago and joined today sits at the top of the list, on every device.
+   * Absent: not admitted by a Welcome here (created by this account, or a row from before the field).
+   */
+  admittedAt?: number;
 }

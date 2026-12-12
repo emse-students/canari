@@ -47,7 +47,8 @@ describe('PageHeader back arrow', () => {
     const root = open({ backHref: '/settings' });
     const arrow = root.querySelector('[data-page-back]')!;
     const title = root.querySelector('h1')!;
-    expect(arrow.parentElement).toBe(title.parentElement!.parentElement);
+    // The arrow sits in a `display: contents` wrapper, so its row is the wrapper's parent.
+    expect(arrow.parentElement!.parentElement).toBe(title.parentElement!.parentElement);
     expect(arrow.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

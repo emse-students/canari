@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Headers,
+  Logger,
   Param,
   Post,
   Query,
@@ -16,6 +17,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { BanMinesweeperUserDto } from './dto/ban-minesweeper-user.dto';
 import { StartMinesweeperDto } from './dto/start-minesweeper.dto';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
+import { unpackMoves } from './movePacking';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
 
@@ -24,6 +26,8 @@ import { RouteParams } from '../common/route-params';
 @Controller('minesweeper')
 @UseGuards(NginxAuthGuard)
 export class MinesweeperController {
+  private readonly logger = new Logger(MinesweeperController.name);
+
   constructor(private readonly minesweeperService: MinesweeperService) {}
 
   /** Issues a seeded challenge; server clock starts here. */
@@ -53,6 +57,15 @@ export class MinesweeperController {
     @Param('id') challengeId: string,
     @Body() dto: SubmitMinesweeperDto
   ) {
+    if (dto.packedMoves !== undefined) {
+      const moves = unpackMoves(dto.packedMoves);
+      if (!moves) throw new BadRequestException('packedMoves is not a valid move log');
+      dto.moves = moves;
+    } else {
+      // The removal condition of docs/wiki/legacy-compatibility.md reads this line at INFO level, which
+      // production keeps: it falls silent once no build sends the `moves` array any more.
+      this.logger.log(`[LEGACY] submit carries the moves array (${dto.moves?.length ?? 0})`);
+    }
     return this.minesweeperService.submit(userId, challengeId, dto);
   }
 
@@ -134,6 +147,16 @@ export class MinesweeperController {
   }
 
   // ---- Moderation: global admins only (`X-Global-Admin`, set by nginx from the JWT claim) ----
+
+  /**
+   * The rhythm of one game against the same player's others and everybody else's, for a moderator judging a cheat
+   * (owner, 2026-12-09). Global admins only: it is evidence about a person.
+   */
+  @Get('scores/:scoreId/profile')
+  @UseGuards(GlobalAdminGuard)
+  profile(@Headers('x-user-id') adminId: string, @Param('scoreId') scoreId: string) {
+    return this.minesweeperService.profile(scoreId, adminId);
+  }
 
   /** Removes one verified score. The player keeps their others. */
   @Delete('scores/:scoreId')

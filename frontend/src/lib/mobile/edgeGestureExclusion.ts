@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
-import { MOBILE_SWIPE_PLACES, swipeNavTargetHref } from '$lib/utils/swipeNavigation';
+import type { PlaceGates } from '$lib/navigation/places';
+import { swipePlaces, swipeNavTargetHref } from '$lib/utils/swipeNavigation';
 
 /** The JavaScript interface `MainActivity` registers as `canariGestures` (Android only). */
 type GestureBridge = {
@@ -121,11 +122,12 @@ export function wantsTabLeftEdgeExclusion(
   swipeNavArmed: boolean,
   keyboardOpen: boolean,
   screenCovered: boolean,
-  mobileConvoOpen: boolean
+  mobileConvoOpen: boolean,
+  gates: PlaceGates
 ): boolean {
   if (!swipeNavArmed || keyboardOpen || screenCovered || mobileConvoOpen) return false;
-  const isTabRoot = MOBILE_SWIPE_PLACES.some((place) => place.href === pathname);
-  return isTabRoot && swipeNavTargetHref(pathname, 'prev') !== null;
+  const isTabRoot = swipePlaces(gates).some((place) => place.href === pathname);
+  return isTabRoot && swipeNavTargetHref(pathname, 'prev', gates) !== null;
 }
 
 /**

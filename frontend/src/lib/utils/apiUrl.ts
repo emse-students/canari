@@ -68,6 +68,17 @@ export function mediaUrl(): string {
   return resolveServiceUrl((import.meta as any).env?.VITE_MEDIA_URL, 'http://localhost:3011');
 }
 
+/**
+ * The absolute URL of a PUBLIC media object by id (`/api/media/public/<id>`), for an `<img src>`.
+ *
+ * THE ONE BUILDER. A relative `/api/media/public/<id>` resolves against the page origin, which in
+ * the native apps is `tauri://localhost` and reaches no API: the image is a broken icon. It goes
+ * through `mediaUrl()` like every other media path (same-origin on the web, `VITE_MEDIA_URL` native).
+ */
+export function publicMediaSrc(mediaId: string): string {
+  return `${mediaUrl()}/api/media/public/${encodeURIComponent(mediaId)}`;
+}
+
 /** The five services whose origins the Tauri fetch routing treats as first-party. */
 export type ApiServiceName = 'core' | 'social' | 'gateway' | 'delivery' | 'media';
 

@@ -362,7 +362,7 @@ try:
 
     # E - nobody outside the boxes gets in (D12), and is told why.
     said = refused("e2e-e", "Lea BERNARD", {"campus": "saint-etienne", "is_student": False, **BOXES_OFF})
-    assert any("coche au moins une case" in text for text in said), said
+    assert any("Coche au moins une case" in text for text in said), said
 
     # F - an impossible entry year is refused WITH a message, not silently.
     said = refused("e2e-f", "Tom ROBERT", {"campus": "saint-etienne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ICM", "attributes.promo": 1800})
@@ -372,7 +372,7 @@ try:
     # above opened on page one).
     client = start_alumni("90001")
     route = step(client)
-    check(route.get("component") == "ak-stage-prompt" and field_keys(route) == ["alumni_route"], f"an Alumni identity is asked whether it has a School account first ({field_keys(route)})")
+    check(route.get("component") == "ak-stage-prompt" and field_keys(route) == ["alumni_route", "alumni_route_help"], f"an Alumni identity is asked whether it has a School account first ({field_keys(route)})")
     # ...and "I have one" leaves for the CAS-only sign-in, then the link MiConnect proposes; with no
     # application in the plan, the link flow has no `next` (test-consent-flow.py step 11 drives the
     # path from an application back to it).
@@ -491,6 +491,10 @@ try:
     check([b.policy.name for b in rule.bindings.all()] == ["miconnect-alumni-merge-is-the-event"], "the push rule is bound to its one policy")
     transport = NotificationTransport.objects.get(name=PUSH)
     check(transport.mode == "webhook" and transport.send_once and transport.webhook_url.endswith("/api/hooks/miconnect/alumni-merge") and transport.webhook_mapping_body and transport.webhook_mapping_headers, f"the push transport is a send-once webhook to Canari's hook ({transport.mode}, {transport.webhook_url})")
+    created_rule = NotificationRule.objects.get(name="miconnect-alumni-account-created-push")
+    check(created_rule.destination_event_user and [b.policy.name for b in created_rule.bindings.all()] == ["miconnect-alumni-account-created-is-the-event"], "the account-created push rule sends to the event's user and passes its one action only")
+    created_transport = NotificationTransport.objects.get(name="miconnect-alumni-account-created-push")
+    check(created_transport.mode == "webhook" and created_transport.send_once and created_transport.webhook_url.endswith("/api/hooks/miconnect/alumni-account-created") and created_transport.webhook_mapping_headers_id == transport.webhook_mapping_headers_id, "the account-created transport is a send-once webhook to Canari's hook, with the merge push's headers (one secret)")
     stub = PushStub()
     secret = os.environ["MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET"]
     pushed = []
@@ -566,7 +570,7 @@ try:
         duplicate.refresh_from_db()
         check(
             last.get("component") == "ak-stage-access-denied"
-            and "contacte un administrateur" in (last.get("error_message") or "")
+            and "bureau@rootz-emse.fr" in (last.get("error_message") or "")
             and signed_in_as is None
             and link.user_id == duplicate.pk
             and duplicate.attributes.get("alumni_merge_into")

@@ -8,6 +8,8 @@
     <string name="notif_channel_messages_desc">Notifications de messages reçus via Canari</string>
     <string name="notif_channel_social_name">Activité sociale Canari</string>
     <string name="notif_channel_social_desc">Réactions et commentaires sur vos publications</string>
+    <string name="notif_channel_comments_name">Commentaires</string>
+    <string name="notif_channel_comments_desc">Commentaires et réponses sur vos publications et vos commentaires</string>
     <string name="notif_channel_forms_name">Rappels de formulaires</string>
     <string name="notif_channel_forms_desc">Rappels avant l\'ouverture des formulaires</string>
     <string name="notif_channel_calls_name">Appels Canari</string>

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 /**
  * THE PHONE HEADER'S MAGNIFIER IS DRAWN ON `/posts` ONLY (owner, 2026-12-08), by the same `onPosts`
- * predicate as the `+` and the bell: the chat list has its own filter field, so the global search
- * is opened from the home page.
+ * predicate as the `+` (the bell is on every tab, see `phoneHeaderControls`): the chat list has its
+ * own filter field, so the global search is opened from the home page.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
@@ -48,14 +48,14 @@ function header(pathname: string) {
 describe('the phone header magnifier', () => {
   it('is drawn with the "+" on the home page', () => {
     const t = header('/posts');
-    expect(t.querySelector('a[href="/posts?search=1"]')).not.toBeNull();
+    expect(t.querySelector('a[href="/search"]')).not.toBeNull();
     expect(t.querySelector('a[href="/posts?compose=1"]')).not.toBeNull();
   });
 
   it('is not drawn on the other tabs', () => {
     for (const path of ['/chat', '/communities', '/profile']) {
       const t = header(path);
-      expect(t.querySelector('a[href="/posts?search=1"]')).toBeNull();
+      expect(t.querySelector('a[href="/search"]')).toBeNull();
       unmountAll();
     }
   });

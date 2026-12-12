@@ -117,6 +117,7 @@ import type {
   BaseRefreshOutcome,
   DecryptedApplication,
   DeliveredWelcome,
+  ServerCallRing,
   IncomingDeliveryMeta,
   OneDeviceAddResult,
   OwnCommitState,
@@ -221,7 +222,7 @@ import {
   type MlsStateWriteLatch,
 } from '$lib/utils/hex';
 import { m } from '$lib/paraglide/messages';
-import { showPinnedToast } from '$lib/stores/toast.svelte';
+import { showToast } from '$lib/stores/toast.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import {
   MAX_REFUSED_ROTATION_RELOADS,
@@ -720,6 +721,8 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** Called on a `pin_reset_elsewhere` frame - see `IMlsService.onPinResetElsewhere`. */
   protected pinResetElsewhereCallback: (() => void) | null = null;
+  /** Called on a `call_ring` frame - see `IMlsService.onCallRing`. */
+  protected callRingCallback: ((ring: ServerCallRing) => void) | null = null;
   /** Called on a `key_packages_low` frame - see `IMlsService.onKeyPackagesLow`. */
   protected keyPackagesLowCallback: ((usable: number | null) => void) | null = null;
 
@@ -2132,6 +2135,46 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see deviceRevokedCallback */
   onDeviceRevoked(callback: () => void): void {
     this.deviceRevokedCallback = callback;
+  }
+
+  /** @see callRingCallback */
+  onCallRing(callback: (ring: ServerCallRing) => void): void {
+    this.callRingCallback = callback;
+  }
+
+  /**
+   * Routes a `call_ring` control frame - the ONE copy for the web and the native dispatcher. The
+   * server sends it to a device admitted to a group WHILE a group call rings there: the call's MLS
+   * invite was sealed at the epoch before this device's leaf, so it cannot be read, and the server
+   * says what it knows instead (ids and flags only, never a key). A frame missing a field is
+   * dropped and said so: a ring built from a guess would open a call that does not exist.
+   */
+  protected routeCallRing(frame: Record<string, unknown>): void {
+    const { groupId, callId, callerId, ringTimeoutMs } = frame;
+    if (
+      typeof groupId !== 'string' ||
+      typeof callId !== 'string' ||
+      typeof callerId !== 'string' ||
+      typeof ringTimeoutMs !== 'number' ||
+      !Number.isFinite(ringTimeoutMs) ||
+      !groupId ||
+      !callId ||
+      !callerId
+    ) {
+      console.warn('[WS RCV] call_ring dropped - a field is missing or malformed');
+      return;
+    }
+    if (!this.callRingCallback) {
+      console.warn('[WS RCV] call_ring arrived before the session registered its handler');
+      return;
+    }
+    this.callRingCallback({
+      groupId,
+      callId,
+      callerId,
+      hasVideo: frame.hasVideo === true,
+      ringTimeoutMs,
+    });
   }
 
   /** @see keyPackagesLowCallback */
@@ -5642,9 +5685,9 @@ export abstract class BaseMlsService implements IMlsService {
    * looks alive. The reload is the member's to take, once the other tabs are closed.
    */
   protected tellMemberThisPageEnded(): void {
-    showPinnedToast(m.mls_page_ended_other_tab_writing(), 'error', {
-      label: m.common_reload_button(),
-      run: () => this.reloadDocument(),
+    showToast(m.mls_page_ended_other_tab_writing(), 'error', {
+      pinned: true,
+      action: { label: m.common_reload_button(), run: () => this.reloadDocument() },
     });
   }
 
@@ -6106,6 +6149,11 @@ export abstract class BaseMlsService implements IMlsService {
     kind: 'conversation' | 'self' = 'conversation',
     opts: { replaceUnheld?: boolean } = {}
   ): Promise<string> {
+    // PARKED BEFORE THE SERVER ROW, not only before the native group (`createGroup`): a start killed
+    // while parked must leave NOTHING behind. Parked after `createRemoteGroup`, the row would
+    // already stand with no local state and no seat - the zero-member row the server's 1:1 rule
+    // has to ignore. The start flow runs `createRemoteGroup` first, so this is its gate.
+    while (this.handOff) await this.handOff.takenBack;
     return this.delivery.createRemoteGroup(name, isGroup, kind, opts);
   }
 
@@ -6164,8 +6212,12 @@ export abstract class BaseMlsService implements IMlsService {
     return this.delivery.setGroupImage(groupId, mediaId);
   }
 
-  async deleteGroupOnServer(groupId: string, kind?: 'self'): Promise<void> {
-    return this.delivery.deleteGroupOnServer(groupId, kind);
+  async deleteGroupOnServer(
+    groupId: string,
+    kind?: 'self',
+    onlyIfUnseated?: boolean
+  ): Promise<void> {
+    return this.delivery.deleteGroupOnServer(groupId, kind, onlyIfUnseated);
   }
 
   async removeMemberFromServer(groupId: string, userId: string): Promise<void> {
@@ -7157,6 +7209,11 @@ export abstract class BaseMlsService implements IMlsService {
       );
       throw new FollowerTabCommitError(groupId);
     }
+    // A NEW GROUP IS NEW NATIVE STATE: created while the state is handed to the background engines,
+    // it is absent from the checkpoint they start from and the return's reload reads the page as
+    // diverged (`epoch-regression`, 2026-12-09). Parked like every other operation, resumed by the
+    // reload. Checked with no await before the call.
+    while (this.handOff) await this.handOff.takenBack;
     await this.createGroupImpl(groupId);
   }
 

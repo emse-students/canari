@@ -11,6 +11,7 @@
   import { Log } from '$lib/utils/Log';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import MailNotificationsSetting from './MailNotificationsSetting.svelte';
+  import PushPermissionSetting from './PushPermissionSetting.svelte';
 
   /**
    * One switch per notification category, per ACCOUNT: the choice is stored server-side, which
@@ -41,11 +42,13 @@
     },
   };
 
-  let loadError = $state(false);
+  /** The store's own verdict: cleared by the next answered read, never kept by one call's result. */
+  const loadError = $derived(notificationPreferences.readFailed);
   let saveError = $state(false);
 
-  onMount(async () => {
-    loadError = !(await notificationPreferences.load());
+  onMount(() => {
+    Log.d('SETTINGS', 'notifications section opened - reading the set');
+    void notificationPreferences.load();
   });
 
   async function toggle(category: NotificationCategory) {
@@ -111,6 +114,7 @@
   {/if}
 
   <div class="space-y-5">
+    <PushPermissionSetting />
     {#each NOTIFICATION_CATEGORIES as category (category)}
       {@const on = notificationPreferences.isEnabled(category)}
       <div data-category={category}>

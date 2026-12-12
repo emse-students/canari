@@ -118,6 +118,10 @@ const ROUTES: Record<string, Disposition> = {
   'minesweeper/minesweeper.controller.ts#listBans': {
     exempt: 'the list of the bans: each ban is journaled when it is taken',
   },
+  'minesweeper/minesweeper.controller.ts#profile': {
+    exempt:
+      'a read of the rhythm of a game for a global admin; the replay read it sits beside is logged at warn, and no one is acted on',
+  },
   'minesweeper/minesweeper.controller.ts#ban': { journals: ['game_banned'] },
   'minesweeper/minesweeper.controller.ts#unban': { journals: ['game_unbanned'] },
   'channels/community-nicknames.controller.ts#clearReported': { journals: ['nickname_cleared'] },

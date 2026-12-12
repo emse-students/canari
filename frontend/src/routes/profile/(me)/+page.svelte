@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { Camera } from '@lucide/svelte';
+  import { Camera, Pencil } from '@lucide/svelte';
   import ProfileHeader from '$lib/components/profile/ProfileHeader.svelte';
   import SectionHub from '$lib/components/navigation/SectionHub.svelte';
   import ProfileSummaryLine from '$lib/components/profile/ProfileSummaryLine.svelte';
   import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
   import { useMyProfile } from '$lib/profile/myProfileModel.svelte';
   import { profileHubRows } from '$lib/profile/profileSections';
+  import ProfileView from '$lib/components/profile/ProfileView.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import { OWN_PROFILE_EDIT_HREFS, ownHubRows } from '$lib/profile/ownProfileView';
   import { m } from '$lib/paraglide/messages';
   import AvatarChoiceModal from '$lib/components/profile/AvatarChoiceModal.svelte';
   import { refreshOwnAvatarOnServer } from '$lib/avatarChoice/api';
@@ -44,12 +47,15 @@
   const displayFallbackName = $derived(profile?.displayName || m.profile_default_name());
 
   // A count only once its list has arrived, so the row never says "0" for a list still loading.
+  // What the shared view does not draw (birthday, followers, subscriptions, the app's settings).
   const rows = $derived(
-    profileHubRows({
-      memberships: model.membershipsLoading ? null : model.memberships,
-      careerCount: model.roleHistoryLoading ? null : model.roleHistory.length,
-      hasSponsorship: model.hasSponsorship,
-    })
+    ownHubRows(
+      profileHubRows({
+        memberships: model.membershipsLoading ? null : model.memberships,
+        careerCount: model.roleHistoryLoading ? null : model.roleHistory.length,
+        hasSponsorship: model.hasSponsorship,
+      })
+    )
   );
 </script>
 
@@ -80,6 +86,13 @@
         <ProfileSummaryLine userId={profile!.id} {profile} self />
         <ProfileMinesweeperBadge userId={profile!.id} />
       {/snippet}
+      {#snippet actions()}
+        <!-- The one own action, in the slot "Suivre" and "Message" hold on someone else's profile. -->
+        <Button href={OWN_PROFILE_EDIT_HREFS.bio} class="flex-1 sm:flex-none" data-profile-edit>
+          <Pencil size={16} class="shrink-0" />
+          <span class="whitespace-nowrap">{m.profile_edit_action()}</span>
+        </Button>
+      {/snippet}
     </ProfileHeader>
   {/key}
   <AvatarChoiceModal
@@ -87,6 +100,16 @@
     onClose={() => (choosingPhoto = false)}
     onChanged={photoChanged}
     onGalleryOpened={() => watchReturnFromGallery(returnedFromGallery)}
+  />
+
+  <ProfileView
+    {profile}
+    memberships={model.memberships}
+    roleHistory={model.roleHistory}
+    parrainage={model.parrainage}
+    extrasLoading={model.membershipsLoading || model.roleHistoryLoading || model.parrainageLoading}
+    editHrefs={OWN_PROFILE_EDIT_HREFS}
+    onRoleHistoryChanged={() => model.reloadRoleHistory()}
   />
 
   <SectionHub {rows} label={m.profile_hub_label()} />

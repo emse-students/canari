@@ -2368,6 +2368,74 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       );
     });
 
+    describe('an accepted admission is told to the calls service (a call ringing for the newcomer)', () => {
+      let told: jest.Mock;
+      beforeEach(() => {
+        told = jest.fn().mockResolvedValue(undefined);
+        (service as unknown as { calls: unknown }).calls = { onMembersAdmitted: told };
+      });
+
+      it('tells it the accepted admissions only, with the committer', async () => {
+        tables({
+          keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+          devices: [ownDevice],
+        });
+        fanOut();
+
+        await commit({ admits: [{ userId: 'user-2', deviceId: 'phone-2' }] }, 'user-1');
+
+        expect(told).toHaveBeenCalledTimes(1);
+        expect(told).toHaveBeenCalledWith(
+          'group-1',
+          [{ userId: 'user-2', deviceId: 'phone-2' }],
+          'user-1'
+        );
+      });
+
+      it('tells it nothing for a commit that admits nobody', async () => {
+        tables({ keyPackages: [ownKey], devices: [ownDevice] });
+        fanOut();
+
+        await commit({}, 'user-1');
+
+        expect(told).not.toHaveBeenCalled();
+      });
+
+      it('tells it nothing for a rejected commit', async () => {
+        tables({
+          keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+          devices: [ownDevice],
+        });
+        fanOut();
+
+        // A sender that is not the caller is refused before the epoch moves.
+        await expect(
+          commit({ admits: [{ userId: 'user-2', deviceId: 'phone-2' }] }, 'user-3')
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        // A stale base epoch is refused too.
+        await commit(
+          { baseEpoch: 4, admits: [{ userId: 'user-2', deviceId: 'phone-2' }] },
+          'user-1'
+        ).catch(() => undefined);
+
+        expect(told).not.toHaveBeenCalled();
+      });
+
+      it('never fails the commit when the calls service throws', async () => {
+        told.mockRejectedValue(new Error('redis down'));
+        tables({
+          keyPackages: [ownKey, { userId: 'user-2', deviceId: 'phone-2' }],
+          devices: [ownDevice],
+        });
+        fanOut();
+
+        await expect(
+          commit({ admits: [{ userId: 'user-2', deviceId: 'phone-2' }] }, 'user-1')
+        ).resolves.toMatchObject({ accepted: true });
+        await new Promise((r) => setImmediate(r));
+      });
+    });
+
     // THE INCIDENT OF 2026-12-02 (production `1.8.4`): a new web device was admitted by a member's
     // phone within seconds, reported its join, and two members connecting 11 and 27 minutes later
     // drained the ask it had stored before and each REPLACED its leaf. The gate used to drop only the

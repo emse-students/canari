@@ -260,7 +260,7 @@ Messenger. Android rides both directions since 2026-11-14 (section 6), with the 
 **What the iPhone said** (`1.8.0-alpha.6`, iPhone 12): twice the page read `keyboard open 602px` with a
 `clientHeight` of 195 and stayed blank, the native "+" stranded mid-screen, until the keyboard hid; and a
 streamed rise showed ~300 ms of the "+" mid-screen over an unpainted page
-([the entry](../backlog.d/p2-the-iphone-page-reads-a-doubled-keyboard-inset-and-stops-painting.md)).
+(the entry).
 
 **Why.** WKWebView observes `UIKeyboardWillShow`, `WillHide`, `WillChangeFrame` and `DidChangeFrame`
 itself, and on each insets and scrolls its own scroll view by the keyboard's overlap of its frame at that
@@ -306,7 +306,7 @@ the wiring (the close arming the ride, a rise or a press ending it, the refusals
 
 The owner, 2026-11-14: Messenger stays the reference for the layout, Google Messages for the motion -
 the thread and the composer rise and fall WITH the keys, frame by frame
-(the study and its build specification: the backlog entry `keyboard-motion-like-android-messages`, merged with its own docs PR). On Android that needed a new
+(the study and its build specification, since delivered and removed from the backlog). On Android that needed a new
 contract, because no ride can hide a WebView resize (above).
 
 **The native half (`MainActivity`, `keyboard/ImeAnnouncement.kt`).**

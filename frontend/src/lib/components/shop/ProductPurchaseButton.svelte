@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { playAppSound } from '$lib/utils/appSound';
+  import { navigateExternal } from '$lib/utils/openExternal';
   import { onMount } from 'svelte';
   import { refusalStatus } from '$lib/utils/apiRefusal';
   import { Log } from '$lib/utils/Log';
@@ -107,13 +109,13 @@
     if (view === 'waiting') return;
     pending = null;
     settled = view;
+    if (view === 'paid') playAppSound('payment');
   }
 
   /** Lydia's payer page again, for a payer who came back before confirming. */
   async function reopenCheckout(): Promise<void> {
     const url = pending?.checkoutUrl;
     if (!url) return;
-    const { navigateExternal } = await import('$lib/utils/openExternal');
     await navigateExternal(url).catch((err: unknown) =>
       console.error('[ProductPurchase] reopening the payer page failed:', err)
     );
@@ -153,7 +155,6 @@
         shopCheckoutCallbacks(product.id),
         payerEmail
       );
-      const { navigateExternal } = await import('$lib/utils/openExternal');
       if (isMobileTauri()) {
         // BEFORE the hand-off: the browser may open and the call still reject, or resolve after the
         // app already returned to the screen - neither may lose the watch.

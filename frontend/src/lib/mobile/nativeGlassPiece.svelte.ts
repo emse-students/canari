@@ -248,7 +248,7 @@ export function nativeGlassPiece(node: HTMLElement, initial: NativeGlassPiecePar
         ? await glyphPng(p.icon, foreground)
         : undefined;
     // The title's size is the web title's own (`[data-glass-title]`), so the two pills set the same
-    // type; native draws it bold on one line, truncated like the web's `truncate`.
+    // type; native draws it bold on one line, clipped and faded at its end like the web's `text-fade` (never an ellipsis).
     const titleNode = p.title ? node.querySelector<HTMLElement>('[data-glass-title]') : null;
     const titleSize = titleNode ? parseFloat(getComputedStyle(titleNode).fontSize) : NaN;
     const menu = p.items

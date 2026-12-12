@@ -170,7 +170,7 @@
     >
       <p class="text-text-muted text-sm">{m.profile_corrections_refuse_help()}</p>
       <textarea
-        class="bg-cn-surface focus:ring-accent/50 min-h-24 w-full rounded-xl border border-black/10 px-3 py-2 text-sm outline-none focus:ring-2 dark:border-white/10"
+        class="bg-cn-surface min-h-24 w-full rounded-xl border border-black/10 px-3 py-2 text-sm outline-none dark:border-white/10"
         bind:value={note}
         maxlength={CORRECTION_NOTE_MAX}
         placeholder={m.profile_corrections_note_placeholder()}></textarea>

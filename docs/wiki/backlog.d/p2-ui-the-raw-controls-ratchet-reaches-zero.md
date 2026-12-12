@@ -1,6 +1,6 @@
 ## P2 - The raw-controls ratchet reaches zero and its file is deleted, the guard becoming absolute
 
-target: 1.10.0
+target: 1.10.2
 
 The last step of the controls drain ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)): once the eight zone entries
 (`p2-controls-drain-*`) have shipped, `frontend/src/lib/styles/rawControlsRatchet.json` is empty. In

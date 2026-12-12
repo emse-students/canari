@@ -1,0 +1,5 @@
+# A dedicated dark-mode pass in 1.10.0 (contrast, shadows, glass)
+
+Owner, 2026-12-09. A dedicated dark-mode pass lands in `1.10.0` (contrast, shadows, glass), with before and after
+screenshots shown to the owner, entry
+[dark-mode-pass-contrast-shadows-glass](../../backlog.d/dark-mode-pass-contrast-shadows-glass.md).

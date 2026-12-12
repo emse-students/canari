@@ -165,6 +165,11 @@ export function getConvRequest(id: string): Body {
   return { GetConvRequest: { _jsns: MAIL, c: { id, fetch: 'all', html: 1 } } };
 }
 
+/** `GetConvRequest` without bodies: only the conversation's messages and the folder each is in. */
+export function getConvMessagesRequest(id: string): Body {
+  return { GetConvRequest: { _jsns: MAIL, c: { id } } };
+}
+
 /** `GetMsgRequest`: one message, with its HTML body (defanged by Zimbra). */
 export function getMsgRequest(id: string): Body {
   return { GetMsgRequest: { _jsns: MAIL, m: { id, html: 1 } } };
@@ -206,6 +211,15 @@ export function conversationConstraint(role: string | null): string {
     .map(([, letter]) => letter)
     .join('');
   return `-${letters}`;
+}
+
+/**
+ * The folder roles whose messages a conversation action listed from `role`'s folder leaves alone:
+ * the SAME set as {@link conversationConstraint}, as roles, so a client can name the messages the
+ * action will take (an undo moves exactly those back, by message id).
+ */
+export function conversationExcludedRoles(role: string | null): string[] {
+  return Object.keys(TCON_LETTERS).filter((folder) => folder !== role);
 }
 
 /**
@@ -314,4 +328,23 @@ export function waitSetRequest(waitSet: string, seq: string, timeoutSeconds: num
 /** `DestroyWaitSetRequest`: releases the wait set on the server (it also lapses by itself). */
 export function destroyWaitSetRequest(waitSet: string): Body {
   return { DestroyWaitSetRequest: { _jsns: MAIL, waitSet } };
+}
+
+/**
+ * `FolderActionRequest` marking every item of `folderId` read, in ONE request (`op=read` on a
+ * folder is the server's own "mark all read": never one request per message).
+ */
+export function folderReadRequest(folderId: string): Body {
+  return { FolderActionRequest: { _jsns: MAIL, action: { op: 'read', id: folderId } } };
+}
+
+/**
+ * `FolderActionRequest` deleting every item of `folderId` for good, in ONE request (`op=empty`; with
+ * `recursive` its subfolders go too, as the webmail's "Empty Trash" does). Only Trash and Junk are
+ * ever asked (`canEmpty`).
+ */
+export function folderEmptyRequest(folderId: string): Body {
+  return {
+    FolderActionRequest: { _jsns: MAIL, action: { op: 'empty', id: folderId, recursive: true } },
+  };
 }

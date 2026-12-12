@@ -144,7 +144,7 @@
             <UserName
               userId={member.userId}
               scope={nicknameScope}
-              class="text-text-main group-hover:text-accent-text truncate text-sm font-bold transition-colors"
+              class="text-text-main group-hover:text-accent-text text-fade text-sm font-bold transition-colors"
             />
           </div>
         {/each}
@@ -180,7 +180,7 @@
             <UserName
               userId={member.userId}
               scope={nicknameScope}
-              class="text-text-main group-hover:text-accent-text truncate text-sm font-medium transition-colors"
+              class="text-text-main group-hover:text-accent-text text-fade text-sm font-medium transition-colors"
             />
           </div>
         {/each}

@@ -13,7 +13,7 @@
  * closed union so the compiler makes every exit name itself, and a new exit cannot forget to.
  */
 export type SignOutCause =
-  /** The person tapped "Se deconnecter" in the navbar or on the dashboard (`signOutByChoice`). */
+  /** The person tapped "Se deconnecter" in the navbar, on the dashboard or at the foot of the settings hub (`signOutByChoice`, through `createGuardedSignOut`). */
   | 'chosen'
   /** The PIN gate's own "Se deconnecter" - the one exit of a gate that cannot be dismissed. */
   | 'pin-gate'

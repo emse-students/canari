@@ -504,7 +504,7 @@
   );
 
   /** Whether the linked association's KIND sells at all: the payment switch and the options' price offer both read it. */
-  const associationSells = $derived(!association || kindHasSection(association.type, 'payments'));
+  const associationSells = $derived(!association || kindHasSection(association.type, 'shop'));
 
   /** A save refused on a question opens that question: a folded card hides its own error. */
   let reveal = $state<{ id: string } | null>(null);

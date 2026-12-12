@@ -41,6 +41,8 @@ export function setMailNotificationsWanted(
   if (on) store.setItem(ACCOUNT_KEY.mailNotifications(userId), '1');
   else store.removeItem(ACCOUNT_KEY.mailNotifications(userId));
   values.set(userId, on);
+  // A switch that was ever set settles the first-opening card for good.
+  if (!promptAnswered(userId, store)) answerMailNotifPrompt(userId, store);
 }
 
 /**
@@ -49,4 +51,59 @@ export function setMailNotificationsWanted(
  */
 export function forgetMailNotificationsSwitch(userId: string): void {
   values.delete(userId);
+  prompted.delete(userId);
+}
+
+/** The accounts whose first-opening card was answered in this document (reactive, like the switch). */
+const prompted = new SvelteMap<string, boolean>();
+
+/** Whether `userId` already answered the first-opening card, or ever set the switch, on this device. */
+function promptAnswered(userId: string, store: Storage): boolean {
+  const known = prompted.get(userId);
+  if (known !== undefined) return known;
+  try {
+    return store.getItem(ACCOUNT_KEY.mailNotifPrompt(userId)) === '1';
+  } catch (err) {
+    // Unreadable: treated as answered, so a broken storage never nags at every opening.
+    Log.w('MAIL-WATCH', `ERROR: the first-opening card state could not be read (${String(err)})`);
+    return true;
+  }
+}
+
+/**
+ * Whether the first-opening card "be told of new mail?" is due: the switch is off AND was never set
+ * nor the card answered on this device. DURABLE state, no timer: a pure read, so a `$derived` may call it.
+ */
+export function mailNotifPromptDue(userId: string, store: Storage = localStorage): boolean {
+  return !mailNotificationsWanted(userId, store) && !promptAnswered(userId, store);
+}
+
+/** Records that `userId` answered the first-opening card ("later" or a turn-on): never shown again. */
+export function answerMailNotifPrompt(userId: string, store: Storage = localStorage): void {
+  Log.i('MAIL-WATCH', 'the first-opening notification card is answered - never shown again');
+  prompted.set(userId, true);
+  try {
+    store.setItem(ACCOUNT_KEY.mailNotifPrompt(userId), '1');
+  } catch (err) {
+    Log.w('MAIL-WATCH', `ERROR: the card's answer was not kept on this device (${String(err)})`);
+  }
+}
+
+/**
+ * Turning the switch on, the ONE gesture the settings row and the first-opening card share: asks the
+ * OS or browser notification permission FROM this gesture (never from the watcher), turns the switch
+ * on when granted, and returns `'blocked'` when the device refuses (the switch stays off).
+ */
+export async function turnOnMailNotifications(
+  userId: string,
+  askPermission: () => Promise<boolean>,
+  store: Storage = localStorage
+): Promise<'on' | 'blocked'> {
+  Log.d('MAIL-WATCH', 'turning the new-mail notifications on: asking the permission');
+  if (!(await askPermission())) {
+    Log.i('SETTINGS', 'new-mail notifications not turned on: the device refuses notifications');
+    return 'blocked';
+  }
+  setMailNotificationsWanted(userId, true, store);
+  return 'on';
 }

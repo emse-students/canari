@@ -15,11 +15,14 @@
     approveDelegatedChild,
     rejectDelegatedChild,
     listChildPurchases,
+    listChildRefunds,
     exportChildPurchases,
     type Association,
     type PaymentDelegationState,
     type DelegatedChild,
     type AssociationPurchase,
+    type AssociationRefund,
+    type RefundStanding,
   } from '$lib/associations/api';
   import {
     activePaymentProvider,
@@ -40,6 +43,9 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { providerRefusalMessage } from '$lib/associations/paymentRefusal';
   import { formatAmount } from '$lib/forms/fillAnswers';
+  import { refusalStatus } from '$lib/utils/apiRefusal';
+  import { Log } from '$lib/utils/Log';
+  import PurchaseRefundCell from './PurchaseRefundCell.svelte';
 
   interface Props {
     asso: Association;
@@ -61,6 +67,13 @@
   let children = $state<DelegatedChild[]>([]);
   /** Per-child accounting rows, loaded lazily on expand. */
   let childPurchases = $state<Record<string, AssociationPurchase[]>>({});
+  /**
+   * Per-child refund standings of the payments THIS association's Business took. Absent for a
+   * member without MANAGE_PAYOUT_ACCOUNT (the route answers 403): no refund control is drawn then.
+   */
+  let childRefunds = $state<
+    Record<string, { standings: RefundStanding[]; refunds: AssociationRefund[] }>
+  >({});
   let expandedChildId = $state<string | null>(null);
   let childLoading = $state<string | null>(null);
   /** Set of child ids with an approve/reject/export in flight. */
@@ -160,6 +173,32 @@
     }
   }
 
+  /** Reads a child's refund standings; a 403 hides the refund controls, never the rows. */
+  async function loadChildRefunds(childId: string) {
+    Log.d('ASSO', `delegated refunds of ${childId.slice(0, 8)}: reading`);
+    try {
+      childRefunds = { ...childRefunds, [childId]: await listChildRefunds(asso.id, childId) };
+    } catch (e) {
+      const { [childId]: _dropped, ...rest } = childRefunds;
+      childRefunds = rest;
+      if (refusalStatus(e) === 403) {
+        Log.d('ASSO', 'delegated refunds hidden: not a payout manager of this association');
+      } else {
+        console.error('[ASSO] loading the delegated refunds failed:', e);
+      }
+    }
+  }
+
+  /** After a refund or a check: the child's rows and their refund states are read again. */
+  async function reloadChild(childId: string) {
+    try {
+      childPurchases = { ...childPurchases, [childId]: await listChildPurchases(asso.id, childId) };
+    } catch (e) {
+      console.error('[ASSO] reloading the delegated purchases failed:', e);
+    }
+    await loadChildRefunds(childId);
+  }
+
   async function toggleAccounting(childId: string) {
     if (expandedChildId === childId) {
       expandedChildId = null;
@@ -170,7 +209,11 @@
     childLoading = childId;
     error = '';
     try {
-      childPurchases = { ...childPurchases, [childId]: await listChildPurchases(asso.id, childId) };
+      const [rows] = await Promise.all([
+        listChildPurchases(asso.id, childId),
+        loadChildRefunds(childId),
+      ]);
+      childPurchases = { ...childPurchases, [childId]: rows };
     } catch (e) {
       error = m.common_load_error();
       expandedChildId = null;
@@ -411,6 +454,16 @@
                               </td>
                               <td class="px-3 py-2 text-right font-semibold tabular-nums">
                                 {formatAmount(purchase.amountCents)}
+                                {#if childRefunds[child.associationId]}
+                                  <PurchaseRefundCell
+                                    associationId={asso.id}
+                                    {purchase}
+                                    refundView={childRefunds[child.associationId]}
+                                    buyer={purchaseBuyerName(purchase)}
+                                    item={purchase.productName}
+                                    onSettled={() => void reloadChild(child.associationId)}
+                                  />
+                                {/if}
                               </td>
                             </tr>
                           {/each}

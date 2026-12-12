@@ -147,7 +147,7 @@
   const FORM_ID = 'change-pin-form';
 
   const inputClass =
-    'w-full rounded-xl border border-cn-border/60 bg-white/5 dark:bg-black/20 px-4 py-3 text-center text-lg tracking-[0.3em] font-mono focus:border-accent-icon focus:ring-2 focus:ring-accent/30 focus:outline-none transition-all placeholder:tracking-normal placeholder:text-text-muted/50 disabled:opacity-50';
+    'w-full rounded-xl border border-cn-border/60 bg-white/5 dark:bg-black/20 px-4 py-3 text-center text-lg tracking-[0.3em] font-mono focus:outline-none transition-all placeholder:tracking-normal placeholder:text-text-muted/50 disabled:opacity-50';
 </script>
 
 <Modal {open} {title} {onClose} footerEdge {gate}>

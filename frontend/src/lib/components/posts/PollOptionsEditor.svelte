@@ -54,7 +54,7 @@
         bind:value={option.label}
         maxlength="150"
         placeholder={m.poll_option_placeholder({ position: index + 1 })}
-        class="border-cn-border/70 bg-cn-surface text-text-main focus:border-accent-icon focus:ring-accent/25 w-full rounded-xl border px-4 py-2.5 text-sm font-medium shadow-sm transition-all outline-none focus:ring-2"
+        class="border-cn-border/70 bg-cn-surface text-text-main w-full rounded-xl border px-4 py-2.5 text-sm font-medium shadow-sm transition-all outline-none"
       />
       <button
         type="button"

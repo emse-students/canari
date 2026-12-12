@@ -89,3 +89,15 @@ describe('the profile links to the admin person page', () => {
     expect(target.querySelector('[data-testid="profile-open-in-admin"]')).toBeNull();
   });
 });
+
+describe('the two action buttons never squeeze each other (2026-12-08)', () => {
+  it('both refuse to shrink below their label, so "Suivre" and "Message" cannot overlap', async () => {
+    admin.on = false;
+    const target = await render();
+    const follow = target.querySelector<HTMLElement>('[data-follow-status]');
+    expect(follow).not.toBeNull();
+    const buttons = [...target.querySelectorAll<HTMLElement>('button.flex-1')];
+    expect(buttons).toHaveLength(2);
+    for (const b of buttons) expect(b.className).toContain('min-w-fit');
+  });
+});

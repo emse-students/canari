@@ -26,6 +26,7 @@ const check = (what, holds, source, upstream) => {
 };
 
 const ipc = readFileSync(join(KOTLIN, 'Ipc.kt'), 'utf8');
+const client = readFileSync(join(KOTLIN, 'RustWebViewClient.kt'), 'utf8');
 const webview = readFileSync(join(KOTLIN, 'RustWebView.kt'), 'utf8');
 
 check(
@@ -40,10 +41,29 @@ check(
     const guard = s.indexOf('webView.isDestroyed');
     const read = s.indexOf('requestUrl(sourceOrigin, isMainFrame)');
     const after = guard === -1 ? '' : s.slice(guard, read);
-    return guard !== -1 && read > guard && /Log\.w\(/.test(after) && /return@let/.test(after);
+    return guard !== -1 && read > guard && /logDroppedOnce\(/.test(after) && /return@let/.test(after);
   },
   ipc,
   'body?.let { m -> val url = requestUrl(sourceOrigin, isMainFrame) }'
+);
+
+// The history path: the destroyed view's client reported to the old activity, whose app plugin asked it
+// canGoBack (the other cr_AwContents stack, Mi 9T 2026-12-11). The report stops at the client.
+const historyGuard = (s) => {
+  const fn = s.indexOf('override fun doUpdateVisitedHistory');
+  const guard = s.indexOf('isDestroyed', fn);
+  const report = s.indexOf('onWebViewHistoryChanged(view)', fn);
+  const between = guard === -1 ? '' : s.slice(guard, report);
+  return fn !== -1 && guard !== -1 && report > guard && /logDroppedOnce\(/.test(between) && /return\s/.test(between + ' ');
+};
+const upstreamClient =
+  'override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { (view.context as? WryActivity)?.onWebViewHistoryChanged(view) }';
+check('the client stops a destroyed WebView reporting its history, logged', historyGuard, client, upstreamClient);
+check(
+  'the drop is logged once per destroyed WebView, by a compareAndSet',
+  (s) => /fun logDroppedOnce\([^)]*\)\s*\{\s*if \(droppedLogged\.compareAndSet\(false, true\)\)/.test(s),
+  webview,
+  'class RustWebView { fun logDroppedOnce(what: String) { Log.w("x", what) } }'
 );
 
 // The tracked generated copies are what an Android build compiles until build.rs rewrites them from the
@@ -67,6 +87,13 @@ check(
   },
   genIpc,
   'body?.let { m -> val url = requestUrl(sourceOrigin, isMainFrame) }'
+);
+
+check(
+  'the generated RustWebViewClient.kt carries the history guard',
+  historyGuard,
+  readFileSync(join(GENERATED, 'RustWebViewClient.kt'), 'utf8'),
+  upstreamClient
 );
 
 console.log(failures === 0 ? '\nthe destroyed-WebView guard holds' : `\n${failures} check(s) failed`);

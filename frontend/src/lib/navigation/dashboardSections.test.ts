@@ -19,7 +19,6 @@ function groups(memberships: Association[], over: Partial<DashboardFacts> = {}) 
   const facts = {
     userId: 'u',
     displayName: null,
-    unreadNotifications: 0,
     mayOpenAdmin: false,
     adminPending: 0,
     adminScope: { title: () => 'Admin' },
@@ -98,5 +97,43 @@ describe('the Administration row badge (owner, 2026-11-18)', () => {
 
   it('draws nothing when nothing waits', () => {
     expect(adminRow({ adminPending: 0 })?.badge).toBeUndefined();
+  });
+});
+
+describe('the Menu grid (owner, 2026-12-09)', () => {
+  it('draws two headed tile groups, campus life then services, in the owner order', () => {
+    const gs = groups([]);
+    const tiles = gs.filter((g) => g.layout === 'grid');
+    expect(tiles.map((g) => g.key)).toEqual(['campus', 'services']);
+    expect(tiles.every((g) => g.heading)).toBe(true);
+    expect(tiles[0].rows.map((r) => r.key)).toEqual([
+      'calendar',
+      'associations',
+      'lists',
+      'institutions',
+      'directory',
+    ]);
+    expect(tiles[1].rows.map((r) => r.key)).toEqual(['shop', 'forms', 'bookings', 'games']);
+  });
+
+  it('keeps identity, managed, admin, review and account as rows, and Notifications is gone', () => {
+    const gs = groups([org({ slug: 'bde' })], {
+      mayOpenAdmin: true,
+      isReviewer: true,
+      adminScope: { title: () => 'Admin', description: () => '' },
+    });
+    for (const g of gs.filter((x) => x.layout === 'list')) {
+      expect(['identity', 'managed', 'admin', 'review', 'account']).toContain(g.key);
+    }
+    expect(gs.flatMap((g) => g.rows).map((r) => r.key)).not.toContain('notifications');
+  });
+
+  it('every tile is a link with a glyph', () => {
+    for (const g of groups([]).filter((x) => x.layout === 'grid')) {
+      for (const r of g.rows) {
+        expect(r.href).toBeTruthy();
+        expect(r.icon).toBeDefined();
+      }
+    }
   });
 });

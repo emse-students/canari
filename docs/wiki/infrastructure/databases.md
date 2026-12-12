@@ -125,6 +125,8 @@ real core-service signing and verifying against a live database; a browser accep
 
 ### Migrations
 
+A FRESH database is built from the per-service baselines (`apps/*/src/baseline/baseline.sql`, frozen at a stable tag) and then the migrations newer than that tag: [migration-baseline](migration-baseline.md). The rest of this section is about the files themselves.
+
 NestJS services use TypeORM. In development `synchronize: true` auto-syncs the schema from the
 entities; in production `synchronize: false`, so **every entity change needs a hand-written SQL file**
 in that service's `src/migrations/` directory or the column simply will not exist in production.

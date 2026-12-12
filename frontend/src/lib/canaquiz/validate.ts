@@ -1,0 +1,119 @@
+import {
+  KINDS,
+  MAX_ACCEPTED_ANSWERS,
+  MAX_ANSWER_TEXT_LENGTH,
+  MAX_CHOICES,
+  MAX_PROMPT_LENGTH,
+  MAX_SLIDE_BODY_LENGTH,
+  MAX_TIME_LIMIT_SEC,
+  MAX_TYPED_ANSWER_LENGTH,
+  MIN_CHOICES,
+  MIN_TIME_LIMIT_SEC,
+  POINTS_STEPS,
+  SCORED_KINDS,
+  type QuestionKind,
+  type QuizReason,
+} from './limits';
+
+/**
+ * How a typed answer is compared: case, repeated spaces and punctuation are ignored, accents stay
+ * significant. The server's `normalizeTypedAnswer` is the same function and the contract cases hold
+ * them equal; the editor uses it to catch a repeated accepted answer before the save.
+ */
+export function normalizeTypedAnswer(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const textOf = (v: unknown): string | null => (typeof v === 'string' ? v.trim() : null);
+
+/** The reason a choice list breaks the rules, or null. */
+function choicesReason(config: Record<string, unknown>, withCorrect: boolean): QuizReason | null {
+  if (typeof config.multi !== 'boolean' || !Array.isArray(config.answers)) return 'config_invalid';
+  const answers = config.answers as unknown[];
+  if (answers.length < MIN_CHOICES || answers.length > MAX_CHOICES) return 'choices_count';
+  for (const a of answers) {
+    const text = isRecord(a) ? textOf(a.text) : null;
+    if (!text || text.length > MAX_ANSWER_TEXT_LENGTH) return 'choice_text';
+  }
+  if (withCorrect) {
+    const correct = answers.filter((a) => isRecord(a) && a.correct === true).length;
+    if (correct === 0) return 'no_correct';
+    if (config.multi === false && correct > 1) return 'one_correct_only';
+  }
+  return null;
+}
+
+/**
+ * The first rule a question breaks, or null when the server would accept it. The SAME order as the
+ * server's `validateQuestion` (`libs/contracts/canaquiz-question.cases.json` runs both), so the
+ * editor shows what the save would refuse, without a round trip.
+ */
+export function questionReason(input: {
+  kind?: unknown;
+  prompt?: unknown;
+  points?: unknown;
+  timeLimitSec?: unknown;
+  config?: unknown;
+}): QuizReason | null {
+  const kind = input.kind;
+  if (typeof kind !== 'string' || !(KINDS as readonly string[]).includes(kind)) {
+    return 'kind_unknown';
+  }
+  const prompt = textOf(input.prompt);
+  if (!prompt) return 'prompt_required';
+  if (prompt.length > MAX_PROMPT_LENGTH) return 'prompt_too_long';
+
+  const scored = (SCORED_KINDS as readonly string[]).includes(kind);
+  const points = input.points;
+  if (typeof points !== 'number' || !POINTS_STEPS.includes(points) || (!scored && points !== 0)) {
+    return 'points_invalid';
+  }
+  const limit = input.timeLimitSec;
+  if (limit !== null && limit !== undefined) {
+    if (
+      kind === 'slide' ||
+      typeof limit !== 'number' ||
+      !Number.isInteger(limit) ||
+      limit < MIN_TIME_LIMIT_SEC ||
+      limit > MAX_TIME_LIMIT_SEC
+    ) {
+      return 'time_limit_invalid';
+    }
+  }
+  if (!isRecord(input.config)) return 'config_invalid';
+  const config = input.config;
+  switch (kind as QuestionKind) {
+    case 'multiple_choice':
+      return choicesReason(config, true);
+    case 'poll':
+      return choicesReason(config, false);
+    case 'true_false':
+      return typeof config.correct === 'boolean' ? null : 'config_invalid';
+    case 'typed_answer': {
+      if (!Array.isArray(config.accepted)) return 'config_invalid';
+      const accepted = config.accepted as unknown[];
+      if (accepted.length < 1 || accepted.length > MAX_ACCEPTED_ANSWERS) return 'accepted_count';
+      const texts: string[] = [];
+      for (const a of accepted) {
+        const text = textOf(a);
+        if (!text || text.length > MAX_TYPED_ANSWER_LENGTH || !normalizeTypedAnswer(text)) {
+          return 'accepted_text';
+        }
+        texts.push(text);
+      }
+      return new Set(texts.map(normalizeTypedAnswer)).size === texts.length
+        ? null
+        : 'accepted_duplicate';
+    }
+    case 'slide': {
+      const body = config.body === undefined ? '' : textOf(config.body);
+      return body === null || body.length > MAX_SLIDE_BODY_LENGTH ? 'slide_body' : null;
+    }
+  }
+}

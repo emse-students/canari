@@ -5,6 +5,8 @@
  * none for one already reacted to, nothing at all for a conversation's reel (no `likerId`), a
  * failure said as the card says it, and the server's answer handed to the cards behind.
  */
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import ReelViewer from './ReelViewer.svelte';
@@ -32,6 +34,7 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/posts/api')>()),
   addReaction: vi.fn(),
   removeReaction: vi.fn(),
+  getPost: vi.fn(async () => ({ id: 'a', reactions: {}, polls: [] })),
 }));
 vi.mock('$lib/moderation/muteCheck', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/moderation/muteCheck')>()),
@@ -65,11 +68,13 @@ function reel(id: string, reactions: Record<string, string> = {}): PostEntity {
 const mounted: Record<string, unknown>[] = [];
 
 beforeEach(() => {
+  signInForOwedWrites('alice');
   vi.mocked(addReaction).mockReset();
   vi.mocked(removeReaction).mockReset();
   vi.mocked(showToast).mockReset();
 });
 afterEach(() => {
+  signOutOfOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
 });
@@ -145,13 +150,13 @@ it('a like the server did not record is said as the card says it, and a later do
   // The gesture's clock and window are faked: the second double tap comes after the first's quiet.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   try {
-    vi.mocked(addReaction).mockRejectedValueOnce(new Error('refused'));
+    vi.mocked(addReaction).mockRejectedValueOnce(new ApiRefusalError(400, 'REFUSED', 'refused'));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await render(reel('a'), 'alice');
 
     await doubleTap('a');
 
-    expect(showToast).toHaveBeenCalledWith(m.post_reaction_error(), 'error');
+    expect(showToast).toHaveBeenCalledWith(m.post_reaction_not_applied(), 'error');
 
     // Rolled back: the reel carries no reaction again, so the next double tap sends one.
     vi.mocked(addReaction).mockResolvedValue({ ok: true, reactions: { alice: "J'aime" } });

@@ -20,6 +20,7 @@
  * landing is abandoned (channel revoked, unknown conversation once the map has settled).
  */
 import type { LandingCause } from '$lib/utils/chat/selectionCause';
+import { appendLog } from '$lib/utils/sessionLog';
 import { dropCarriedConversation } from '$lib/utils/chat/selectionAcrossReload';
 import { advanceSelectionTurn } from '$lib/utils/chat/selectionTurn';
 
@@ -36,6 +37,8 @@ let landingSeq = $state(0);
 let arrivedSeq = $state(0);
 /** The landing whose route request has SETTLED (the `goto` promise ended, arrived or not), 0 for none. */
 let routingSettledSeq = $state(0);
+/** The landing whose OWN route request (`goto`) has been issued, 0 for none: see `routing`. */
+let routingStartedSeq = $state(0);
 
 export const notifNav = {
   get pending(): string | null {
@@ -55,6 +58,9 @@ export const notifNav = {
    */
   navigate(id: string, from: LandingCause) {
     landingSeq += 1;
+    // THE TAP'S ID is the landing number: every line of this landing's way to the screen carries
+    // `[TAP #n]`, so one grep gives the timeline (tap, router ready, selected, rows drawn).
+    appendLog(`[TAP #${landingSeq}] ${from} on ${id.slice(0, 8)}`);
     pendingConvoId = id;
     landingFrom = from;
     advanceSelectionTurn();
@@ -78,6 +84,23 @@ export const notifNav = {
   /** Whether the CURRENT landing's route request has ended - the page it ended on is the answer. */
   get routingSettled(): boolean {
     return routingSettledSeq === landingSeq;
+  },
+  /**
+   * True while the CURRENT landing's own route request is in flight: issued by the landing effect,
+   * not yet settled. It is the fact a thread's overlay close asks to tell the navigation the
+   * landing asked for (which must keep it) from the reader walking away by hand (which ends it) -
+   * `enRoute` cannot say so, it stays true for the whole wait for the arrival.
+   */
+  get routing(): boolean {
+    return (
+      pendingConvoId !== null &&
+      routingStartedSeq === landingSeq &&
+      routingSettledSeq !== landingSeq
+    );
+  },
+  /** Records that the landing `seq` issued its own route request; call it right BEFORE the `goto`. */
+  markRoutingStarted(seq: number) {
+    if (seq === landingSeq) routingStartedSeq = seq;
   },
   /** Records that the route request of landing `seq` ended; a request of an older landing is ignored. */
   markRoutingSettled(seq: number) {

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { Log } from '$lib/utils/Log';
 import { FakeStream } from '../../test/mailFakes';
 import { Http1Connection, HttpProtocolError, MAX_BODY_BYTES, serializeRequest } from './http1';
 
@@ -220,5 +221,37 @@ describe('Http1Connection, the edges', () => {
         kind: 'malformed',
       });
     }
+  });
+});
+
+describe('Http1Connection, a close ordered by this device', () => {
+  it('is typed closed_by_us and logged at debug, never as a failure', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const inFlight = http.request({ method: 'POST', path: '/service/soap', body: utf8('w') });
+    const settled = expect(inFlight).rejects.toMatchObject({
+      name: 'HttpProtocolError',
+      kind: 'closed_by_us',
+    });
+    await Promise.resolve();
+    stream.close();
+    await settled;
+    expect(warn).not.toHaveBeenCalled();
+    expect(http.usable).toBe(false);
+    warn.mockRestore();
+  });
+
+  it('a peer end under the same read is still ended and still warned', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const inFlight = http.request({ method: 'POST', path: '/service/soap', body: utf8('w') });
+    const settled = expect(inFlight).rejects.toMatchObject({ kind: 'ended' });
+    await Promise.resolve();
+    stream.finish({ kind: 'peer_closed' });
+    await settled;
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 });

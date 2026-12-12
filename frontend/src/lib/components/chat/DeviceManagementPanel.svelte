@@ -432,7 +432,7 @@
                         bind:value={editingName}
                         placeholder={m.chat_device_name_placeholder()}
                         maxlength="80"
-                        class="text-text-main placeholder:text-text-muted bg-cn-surface focus:ring-accent-icon flex-1 rounded-lg border border-black/10 px-3 py-1.5 text-sm focus:ring-2 focus:outline-none dark:border-white/10"
+                        class="text-text-main placeholder:text-text-muted bg-cn-surface flex-1 rounded-lg border border-black/10 px-3 py-1.5 text-sm focus:outline-none dark:border-white/10"
                       />
                       <Button onclick={() => void saveName()}>
                         {m.common_ok_button()}

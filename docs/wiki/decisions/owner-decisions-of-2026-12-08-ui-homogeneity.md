@@ -1,4 +1,4 @@
-# The owner's decisions of 2026-12-08: the UI-homogeneity programme for 1.10.0
+# The owner's decisions of 2026-12-08: the UI-homogeneity programme for 1.10.2
 
 Recorded so no question answered here is asked again. The owner reviewed screenshots of every screen
 (web on a phone and on a desktop, Android, iOS) and approved six recommendations. Charter principle 7,
@@ -8,7 +8,7 @@ right where they stand.
 ## The calendar
 
 1. **The visible bugs are 1.9.2 work**, done by other workers: not part of this programme.
-2. **Items 2 to 6 below ship in 1.10.0 (~Dec 30)**, as the entries listed under "The plan".
+2. **Items 2 to 6 below were to ship in 1.10.0 (~Dec 30); 1.10.0 shipped on 2026-12-10 without them and the owner moved them to 1.10.2 (2026-12-12)**, as the entries listed under "The plan".
 
 ## The six recommendations, and what the owner answered
 
@@ -64,7 +64,7 @@ backlog.
 
 ## The plan
 
-Every entry targets `1.10.0` ([plan](../plan.md)):
+Every entry targets `1.10.2` (1.10.0 shipped on 2026-12-10 without them; owner, 2026-12-12, brought the dormant drafts to 1.10.2) ([plan](../plan.md)):
 
 - eight zone entries, `backlog.d/p2-controls-drain-<n>-of-8-*.md` (787 raw controls in 251 files in all);
 - [the empty state](../backlog.d/p2-ui-empty-state-component-and-its-migration.md);

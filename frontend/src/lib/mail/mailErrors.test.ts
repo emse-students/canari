@@ -99,6 +99,11 @@ describe('classifyMailFailure', () => {
       kind: 'transport',
       code: 'http-ended',
     });
+    // Our own cancel is its own kind: no consumer may take it for a transport failure.
+    expect(classifyMailFailure(new HttpProtocolError('closed_by_us', 'x'))).toMatchObject({
+      kind: 'cancelled',
+      code: 'http-closed_by_us',
+    });
     expect(classifyMailFailure(new MailTlsError('incompatible', 'x'))).toMatchObject({
       kind: 'incompatible',
       code: 'tls-incompatible',

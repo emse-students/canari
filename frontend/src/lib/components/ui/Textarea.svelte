@@ -62,7 +62,7 @@
     {rows}
     aria-invalid={isInvalid || undefined}
     aria-errormessage={error ? `${uniqueId}-error` : undefined}
-    class="ui-textarea {isInvalid ? 'border-red-err! focus:border-red-err!' : ''}"
+    class="ui-textarea {isInvalid ? 'border-red-err!' : ''}"
     {oninput}
     {...rest}></textarea>
   {#if error}

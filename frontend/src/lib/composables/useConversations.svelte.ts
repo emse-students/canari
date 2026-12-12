@@ -19,6 +19,7 @@ import { foldForSearch } from '$lib/utils/textFold';
 import type { IStorage, StoredMessage } from '$lib/db';
 import type { IMlsService } from '$lib/mlsService';
 import { Log } from '$lib/utils/Log';
+import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
 import type {
   AddMessageToChatOptions,
   MessageBatchOrigin,
@@ -28,6 +29,7 @@ import type {
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import {
   chat_group_remove_member_confirm,
+  chat_mark_all_read_failed,
   chat_system_removed_from_group,
   chat_unopenable_start_again_failed,
   common_delete_button,
@@ -50,6 +52,7 @@ import { createLoadGenerations } from '$lib/utils/chat/loadGenerations';
 import { whenSalonEntryDecided } from '$lib/utils/graine/salonSendGate';
 import { salonKeysNow } from '$lib/utils/graine/salonReadGate';
 import { watchSalonRemovals } from '$lib/utils/chat/salonRemovals';
+import { readStoredSalonPage } from '$lib/utils/chat/storedSalonPage';
 import type { ChannelPollMeta } from '$lib/services/ChannelService';
 import { applyChannelReactionFrame } from '$lib/stores/reactionStore.svelte';
 import { takeOwedLiveDecision } from '$lib/utils/chat/owedLiveFrames';
@@ -137,17 +140,25 @@ import {
   type DelegatedOutcome,
   type DelegatedRemovalResult,
 } from '$lib/utils/chat/tabCommitDelegation';
+import { holdOwnMembershipCommit } from '$lib/utils/chat/ownMembershipCommit';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalError';
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
+import { channelSearchMatches } from '$lib/utils/chat/threadSearch';
 import { comparePageKeys, oldestPageKey } from '$lib/db/messagePayload';
 import { parseReadWatermarks } from '$lib/utils/chat/readState';
+import { markAllDiscussionsReadLocally, saveClearedRows } from '$lib/utils/chat/discussionsRead';
+import { serverTimeSeen } from '$lib/utils/chat/serverClock';
 import { mergeMessagePage } from '$lib/utils/chat/messageMerge';
 import { settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { nextEchoMessages } from '$lib/utils/chat/salonEcho';
 import { clearUnsentSalonTexts } from '$lib/utils/chat/salonUnsent';
 import { conversationBeingRead } from '$lib/utils/chat/arrivalRuntime';
-import { noteSalonOpened, reconcileSalonUnreadFromServer } from '$lib/utils/chat/salonUnread';
+import {
+  noteSalonOpened,
+  reconcileSalonUnreadFromServer,
+  withdrawAllSalonLastMessageProofs,
+} from '$lib/utils/chat/salonUnread';
 import {
   flushSalonReadMarks,
   forgetDmReadMark,
@@ -173,6 +184,8 @@ import {
   type OverlayClose,
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import { mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
+import type { FcmCacheInjection } from '$lib/utils/chat/fcmCache';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
 import { currentEntryKey, memoryFor } from '$lib/navigation/historyEntry';
@@ -274,6 +287,11 @@ export function useConversations() {
   // instead of resurrecting stale rows from their own snapshot. Reset at sign-out
   // (`invalidateRestores`), when the map is cleared.
   let conversationsRestored = $state(false);
+  // True once THIS session's restore SUCCEEDED, replay included: every row's `unreadCount` is then
+  // the derived one (`publishBootCount`), not the 0 a restored row starts at. Set false when a pass
+  // begins (its rows restart at 0) and at sign-out. The seen-dot baseline reads it: a total
+  // observed before it is "not counted yet", never "everything was read".
+  let unreadCountsPublished = $state(false);
   /**
    * How many startup/resume passes that can still ADD a conversation are running.
    *
@@ -440,7 +458,13 @@ export function useConversations() {
    */
   async function noteLiveStreamTransition(connected: boolean, ctx: ConversationContext) {
     invalidateChannelHistoryCache();
-    if (!connected) return;
+    if (!connected) {
+      // A delete or an edit made while the stream is down reaches this device by no path, and a
+      // stored copy would stay drawn over it: nothing is proven again until the answer that follows
+      // the return (below). Deterministic, no timer.
+      withdrawAllSalonLastMessageProofs(conversations);
+      return;
+    }
     // WHAT ARRIVED WHILE THE SOCKET WAS DOWN reached no salon row and so raised no badge. The server
     // counted it against the reader's marks; ask before anything else, for every salon.
     const { channelService } = await import('$lib/services/ChannelService');
@@ -478,9 +502,22 @@ export function useConversations() {
   }
 
   /** The state every way out of a thread ends: the selection, the drawer, the landing, the salon. */
-  function leaveThread() {
+  function leaveThread(reason: 'back' | 'navigation' = 'back') {
     // Backing out of the thread ends any landing, or the target would be re-selected instantly.
-    endLandingUnlessTarget(null);
+    // A NAVIGATION out of the thread ends it too, EXCEPT while the landing's OWN route request is in
+    // flight (`notifNav.routing`, set around that `goto` alone): then the navigation is that
+    // request (a tap on a notification while another conversation is open drains this very overlay
+    // in `beforeNavigate`), and ending the landing
+    // there lost the tap - the page arrived on the right tab with nothing selected and nothing
+    // logged (Mi 9T, 2026-12-09). Once the landing has ARRIVED, a navigation is the reader walking
+    // away by hand and releases it, or a later return to the tab would re-open the target.
+    if (reason === 'back' || !notifNav.routing) endLandingUnlessTarget(null);
+    else if (notifNav.pending) {
+      Log.d(
+        'conversations',
+        `a navigation closed the thread; the landing for ${notifNav.pending.slice(0, 8)}... stays pending`
+      );
+    }
     selectedContact = null;
     isConversationDrawerOpen = false;
     threadLeftListener?.();
@@ -519,7 +556,7 @@ export function useConversations() {
       // MEASURED ON AN ANDROID HANDSET 2026-09-21: after the tap, the first Back press left the app
       // in the foreground still showing the conversation, and the second exited. Nothing on screen
       // said a press had been consumed at all.
-      leaveThread();
+      leaveThread(reason ?? 'back');
     };
     pushHistoryOverlay(mobileConvoHistoryClose);
   }
@@ -938,19 +975,15 @@ export function useConversations() {
       Log.d('CHANNEL', `${salonTag} stored page not drawn - rows already on screen`);
       return;
     }
-    let stored: Awaited<ReturnType<NonNullable<ConversationContext['storage']>['getMessagesPage']>>;
-    try {
-      stored = await ctx.storage.getMessagesPage(
-        channelConversationId,
-        ctx.deviceKeyB64,
-        INITIAL_MESSAGES_PAGE
-      );
-    } catch (e) {
-      ctx.log(
-        `[CHANNEL] stored page of ${salonTag} not read - the server page draws it: ${String(e)}`
-      );
-      return;
-    }
+    const stored = await readStoredSalonPage({
+      storage: ctx.storage,
+      salonId: channelConversationId,
+      deviceKeyB64: ctx.deviceKeyB64,
+      limit: INITIAL_MESSAGES_PAGE,
+      log: ctx.log,
+    });
+    // A store that cannot be read costs the early draw (said by the helper): the server page draws.
+    if (!stored) return;
     // An empty stored page is every first open of a salon: nothing to draw is no event, and the
     // server page that follows is what draws (and logs) the salon.
     if (stored.length === 0) return;
@@ -1534,18 +1567,10 @@ export function useConversations() {
       // Edits first, THEN the match: a search must find the words a message holds now, not the ones
       // it was first sent with.
       const decodedAll = applyChannelEdits(decodedPlain, searchEdits, ctx.log);
-      const matches: { id: string; ts: number }[] = [];
-      for (const message of decodedAll) {
-        let text = message.content;
-        try {
-          text = getPreviewText(parseEnvelope(message.content));
-        } catch {
-          /* fall back to the raw content */
-        }
-        if (foldForSearch(text).includes(q)) {
-          matches.push({ id: message.id, ts: message.timestamp.getTime() });
-        }
-      }
+      // A notice is never a match: the one rule lives in `channelSearchMatches`.
+      const matches = channelSearchMatches(decodedAll, q, (content) =>
+        getPreviewText(parseEnvelope(content))
+      );
 
       // Merge the full fetched history into the conversation (union by id, keeping optimistic/pending
       // local messages) so a hit older than the loaded page is present and scrollable.
@@ -1611,6 +1636,8 @@ export function useConversations() {
     owedArchives: Set<string>;
     /** Unsubscribes the one reconnect listener that replays {@link owedArchives}; null when none is armed. */
     owedReconnectOff: (() => void) | null;
+    /** Unsubscribes the one return-to-screen listener that replays {@link owedArchives}; null when none is armed. */
+    owedForegroundOff: (() => void) | null;
   }
 
   function newRestoreGeneration(id: number): RestoreGeneration {
@@ -1624,6 +1651,7 @@ export function useConversations() {
       // A `SvelteSet` only because the lint asks for one in a `.svelte.ts`; nothing renders it.
       owedArchives: new SvelteSet(),
       owedReconnectOff: null,
+      owedForegroundOff: null,
     };
   }
 
@@ -1656,6 +1684,25 @@ export function useConversations() {
     });
   }
 
+  /** The archives owed to the next return to screen: an EVENT, and the same set the reconnect drains. */
+  function oweArchiveReplaysAtForeground(
+    gen: RestoreGeneration,
+    ctx: ConversationContext,
+    ids: string[]
+  ): void {
+    for (const id of ids) gen.owedArchives.add(id);
+    if (gen.owedForegroundOff) return;
+    gen.owedForegroundOff = onAppScreenChange((onScreen) => {
+      if (!onScreen) return;
+      gen.owedForegroundOff?.();
+      gen.owedForegroundOff = null;
+      const owed = [...gen.owedArchives];
+      gen.owedArchives.clear();
+      if (gen.retired || owed.length === 0) return;
+      void replayOwedArchives(gen, ctx, owed);
+    });
+  }
+
   /**
    * Replays each owed archive in turn - serialised, as the restore's own phase 2 is.
    *
@@ -1670,9 +1717,26 @@ export function useConversations() {
     ctx: ConversationContext,
     ids: string[]
   ): Promise<void> {
+    // NO DRAWING WHILE HIDDEN: the replay decrypts and draws a page per archive, and an OS that
+    // froze the app mid-way cuts every probe it sends. What is owed waits for the return to screen.
+    if (!isAppOnScreen()) {
+      ctx.log(
+        `[CATCHUP] link back off screen - ${ids.length} archive replay(s) owed to the return`
+      );
+      oweArchiveReplaysAtForeground(gen, ctx, ids);
+      return;
+    }
     ctx.log(`[CATCHUP] link back - replaying ${ids.length} archive(s) skipped while it was down`);
     for (let i = 0; i < ids.length; i++) {
       if (gen.retired) return;
+      if (!isAppOnScreen()) {
+        const rest = ids.slice(i);
+        ctx.log(
+          `[CATCHUP] the app left the screen - ${rest.length} archive replay(s) owed to the return`
+        );
+        oweArchiveReplaysAtForeground(gen, ctx, rest);
+        return;
+      }
       if (connectivity.isOffline) {
         const rest = ids.slice(i);
         ctx.log(
@@ -1712,6 +1776,8 @@ export function useConversations() {
     retired.retired = true;
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
+    retired.owedForegroundOff?.();
+    retired.owedForegroundOff = null;
     retired.owedArchives.clear();
     // The ending account's loads in flight are never joined by the next login's opens.
     discussionLoadsInFlight.clear();
@@ -1726,6 +1792,7 @@ export function useConversations() {
     // session's to set, and a reader asking before then (the share-sheet suggestions, a deep-link
     // landing) must wait for that session's restore rather than trust the one that left.
     conversationsRestored = false;
+    unreadCountsPublished = false;
     Log.i(
       'RESTORE',
       `generation ${retired.id} retired (running=${retired.running !== null}, queued asks=${retired.queuedAsks})`
@@ -1801,6 +1868,8 @@ export function useConversations() {
     // The restore supersedes any local preview: from here the map is the session's.
     landingPreviewKey = null;
     landingPreviewOwner = null;
+    // The rows are rebuilt at 0 below: their counts are not the real ones until the pass says so.
+    unreadCountsPublished = false;
     // THE CLIENT THIS PASS RESTORED INTO, named once: asking `ensureMls()` again at the end would
     // CREATE a client if a sign-out retired this one meanwhile.
     let mlsService: IMlsService | null = null;
@@ -1829,6 +1898,8 @@ export function useConversations() {
       // the client it would wake belongs to the account that left.
       if (!gen.retired) {
         conversationsRestored = true;
+        // Only a pass that ran to its end published every count; a failed one left rows at 0.
+        unreadCountsPublished = restored;
         // A frame that reached the handler while this map was still empty was left in the server
         // queue rather than dropped. The restore finishing is what makes it readable, so it is the
         // trigger to ask again - there is no timer waiting to notice.
@@ -1867,7 +1938,9 @@ export function useConversations() {
    * Called by the login the moment it holds both the device key and the open store - on the vault
    * path that is BEFORE the token refresh and the revocation answer, which the user decided to
    * allow (2026-10-12) on the condition that a refused login removes everything drawn
-   * ({@link discardLandingPreview}). It reads, it never sends or writes: see `landingPreview.ts`.
+   * ({@link discardLandingPreview}). THE DRAW reads, it never sends or writes: see
+   * `landingPreview.ts`. The one write is the push cache's, and it comes AFTER the draw and only
+   * once the server has confirmed the device (`takePushCache`).
    *
    * It only ever ADDS a row the map does not hold: a warm session, or a restore that already ran,
    * owns the row and is left alone. And it marks the row as a preview only while no session owns
@@ -1889,6 +1962,16 @@ export function useConversations() {
      * read, so a withdrawal never has to wait for a read in flight: the read lands on nothing.
      */
     isCurrent?: () => boolean;
+    /**
+     * Takes the native push cache into the store, once per login (`sessionAuth`), and answers what
+     * it wrote - or `null` when the take is refused (device not confirmed, login withdrawn, signed
+     * out). Asked AFTER the draw, never before it, and only for a conversation target: it writes
+     * plaintext, which the draw never does, so it waits for the server's confirmation of the device.
+     * The tapped message the notification carried (decrypted natively, no MLS) is then merged into
+     * the drawn row. The write goes through the store's own writer and its compare-and-set
+     * (`fcmCache.ts`); the login's later merge is idempotent by message id.
+     */
+    takePushCache?: () => Promise<FcmCacheInjection | null>;
   }): Promise<void> {
     const targetId = notifNav.pending;
     if (!targetId) return;
@@ -1902,6 +1985,7 @@ export function useConversations() {
     });
     if (typeof preview === 'string') {
       input.log(`[LANDING_PREVIEW] nothing drawn for ${targetId.slice(0, 8)} (${preview})`);
+      await drawPushedMessages(input, targetId);
       return;
     }
     // The landing may have been left, or another source may have written the row, while the store
@@ -1928,10 +2012,71 @@ export function useConversations() {
       landingPreviewOwner = input.owner ?? null;
     }
     input.log(
-      `[LANDING_PREVIEW] ${targetId.slice(0, 8)} drawn from the local store ` +
+      `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${targetId.slice(0, 8)} drawn from the local store ` +
         `(${preview.messageCount} message(s); store open ${input.storeOpenMs ?? '?'} ms, ` +
         `read ${Math.round(performance.now() - readStart)} ms) ${sessionUp ? 'after' : 'before'} ` +
         'the session is up'
+    );
+    await drawPushedMessages(input, targetId);
+  }
+
+  /**
+   * Draws the messages the push cache carried for the landing target, once the take is allowed.
+   *
+   * Memory only: the take already wrote them through the store's writer, and nothing here persists.
+   * A row the target had none of (a correspondent the device has no conversation with) is built
+   * from the placeholder the take wrote, and is a preview like any other while no session owns the
+   * map. Idempotent by message id, so the login's later merge of the same take adds nothing.
+   */
+  async function drawPushedMessages(
+    input: {
+      userId: string;
+      isSessionUp: () => boolean;
+      owner?: number;
+      isCurrent?: () => boolean;
+      log: (msg: string) => void;
+      takePushCache?: () => Promise<FcmCacheInjection | null>;
+    },
+    targetId: string
+  ): Promise<void> {
+    if (isChannelConversationId(targetId) || !input.takePushCache) return;
+    const takeStart = performance.now();
+    let taken: FcmCacheInjection | null;
+    try {
+      taken = await input.takePushCache();
+    } catch (e) {
+      input.log(`[LANDING_PREVIEW] push cache not taken for the draw: ${String(e)}`);
+      return;
+    }
+    if (!taken) {
+      input.log(
+        `[LANDING_PREVIEW] push cache not taken: the device is not confirmed or the login ended`
+      );
+      return;
+    }
+    if (input.isCurrent && !input.isCurrent()) {
+      input.log(
+        `[LANDING_PREVIEW] ${targetId.slice(0, 8)} pushed message(s) not drawn: login withdrawn`
+      );
+      return;
+    }
+    if (notifNav.pending !== targetId) return;
+    const mine = taken.messages.filter((msg) => msg.conversationId === targetId);
+    if (mine.length === 0) return;
+    const hadRow = conversations.has(targetId);
+    const merged = mergeFcmMessagesIntoConversations(
+      mine,
+      conversations as Map<string, Conversation>,
+      input.userId,
+      taken.placeholders
+    );
+    if (!hadRow && conversations.has(targetId) && !input.isSessionUp()) {
+      landingPreviewKey = targetId;
+      landingPreviewOwner = input.owner ?? null;
+    }
+    input.log(
+      `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${merged} pushed message(s) drawn after the device was confirmed ` +
+        `(${Math.round(performance.now() - takeStart)} ms)`
     );
   }
 
@@ -1948,6 +2093,19 @@ export function useConversations() {
     if (landingPreviewKey !== key) return;
     selectedContact = key;
     ensureMobileConvoHistory();
+  }
+
+  /**
+   * Marks a salon row drawn from the rail (`drawSalonFromRail`) as the landing's preview while no
+   * session owns the map, so it is selected without acting ({@link previewSelect}) and removed
+   * again by the same paths as any preview ({@link discardLandingPreview}): a refused login, a
+   * landing left. No login owns it - it was drawn by the landing itself, at router-ready.
+   */
+  function adoptRailPreview(key: string, log: (msg: string) => void) {
+    if (!conversations.has(key)) return;
+    landingPreviewKey = key;
+    landingPreviewOwner = null;
+    log(`[LANDING_PREVIEW] ${key.slice(0, 8)} drawn from the rail before the session is up`);
   }
 
   /** The session is up and now owns the previewed row: it stays, and stops being a preview. */
@@ -1973,7 +2131,7 @@ export function useConversations() {
   ) {
     const key = landingPreviewKey;
     if (key === null) return;
-    if (owner !== undefined && owner !== landingPreviewOwner) {
+    if (owner !== undefined && landingPreviewOwner !== null && owner !== landingPreviewOwner) {
       log(
         `[LANDING_PREVIEW] ${key.slice(0, 8)} kept: drawn by another login than the one ending (${reason})`
       );
@@ -1993,6 +2151,22 @@ export function useConversations() {
       selectedContact = null;
     }
     log(`[LANDING_PREVIEW] ${key.slice(0, 8)} removed from screen: ${reason}`);
+  }
+
+  /**
+   * ONE O(1) STORE READ: is `messageId` still stored in the conversation? `null` when the store
+   * cannot say (a channel keeps nothing locally, or there is no storage), so the caller does not
+   * treat "unknown" as "deleted". Used by a jump from outside the thread to tell a deleted message
+   * at once instead of paging the whole history to learn it.
+   */
+  async function isMessageStored(
+    conversationId: string,
+    messageId: string,
+    ctx: ConversationContext
+  ): Promise<boolean | null> {
+    if (isChannelConversationId(conversationId) || !ctx.storage) return null;
+    const row = await ctx.storage.getMessage(conversationId, messageId, ctx.deviceKeyB64);
+    return row !== null;
   }
 
   /**
@@ -3051,11 +3225,19 @@ export function useConversations() {
       // A FOLLOWER TAB HANDS THE INVITATION TO THE LEADER (`tabCommitDelegation.ts`) and reports
       // the leader's answer exactly as its own.
       if (getTabLeadership() === 'follower') {
-        const answer = await delegateCommitToLeader({
-          kind: 'invite',
-          groupId: convo.id,
-          memberIds: normalized,
-        });
+        // The follower's own calls wait for the leader's commit too (`ownMembershipCommit.ts`).
+        const lower = holdOwnMembershipCommit(convo.id);
+        const answer = await (async () => {
+          try {
+            return await delegateCommitToLeader({
+              kind: 'invite',
+              groupId: convo.id,
+              memberIds: normalized,
+            });
+          } finally {
+            lower();
+          }
+        })();
         if (answer.status === 'refused') {
           reportDelegationRefusal(answer.reason);
           return;
@@ -3666,7 +3848,35 @@ export function useConversations() {
 
   // ── Exposed API ───────────────────────────────────────────────────────────
 
+  /**
+   * "Tout marquer comme lu" on the Discussions list: every DM, group and self thread with a badge is
+   * covered LOCALLY (count-only seed) and saved. It sends NO read receipt - the reader cleared a
+   * badge, nobody learns they looked (principle 1; `read-receipt-privacy.md`). A failed save is said.
+   */
+  async function markAllDiscussionsRead(ctx: ConversationContext): Promise<void> {
+    Log.d('READ', 'mark all discussions read: requested');
+    const me = ctx.userId.toLowerCase();
+    const changed = markAllDiscussionsReadLocally(conversations, me, serverTimeSeen(me));
+    // The other tabs of this browser drop the badge too: the selection form of the tab channel (no
+    // mark), which zeroes it only when nothing newer arrived there. No receipt, no network.
+    for (const key of changed) {
+      const row = conversations.get(key);
+      publishConversationRead(
+        key,
+        row?.lastMessageAt ?? 0,
+        undefined,
+        row?.localReadSeed ?? undefined
+      );
+    }
+    await saveClearedRows(
+      changed,
+      (key) => saveConversation(key, ctx),
+      () => showToast(chat_mark_all_read_failed(), 'error')
+    );
+  }
+
   return {
+    markAllDiscussionsRead,
     /** The leader half of a follower tab's gestures - registered by the session (`tabCommitDelegation`). */
     delegatedCommitExecutors,
     /** Reactive SvelteMap of all conversations keyed by conversation name. */
@@ -3674,6 +3884,14 @@ export function useConversations() {
     /** True once the initial IndexedDB restore finished; the map is then authoritative. */
     get conversationsRestored() {
       return conversationsRestored;
+    },
+    /**
+     * True once this session's restore ran to its end and published every row's real unread count
+     * (stored page and replay). Before it a 0 means "not counted yet"; the tab's seen baseline waits
+     * on it (`navigation/placeBadge`).
+     */
+    get unreadCountsPublished() {
+      return unreadCountsPublished;
     },
     /**
      * True once every pass that can add a conversation has finished - the restore AND the FCM
@@ -3697,6 +3915,7 @@ export function useConversations() {
     },
     previewLandingTarget,
     previewSelect,
+    adoptRailPreview,
     endLandingPreview,
     discardLandingPreview,
 
@@ -3795,6 +4014,7 @@ export function useConversations() {
     forgetUnconfirmedSalonDraws,
     /** Prepends an older page of messages from IndexedDB to the conversation. */
     loadOlderMessages,
+    isMessageStored,
     /** Asks a peer for the page below what this device holds, once the local store is exhausted. */
     requestOlderFromPeers,
     /** Selects a conversation without a ctx (clears unread badge). */

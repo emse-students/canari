@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
@@ -39,8 +40,46 @@ export function heldGroupNames(
   return names;
 }
 
+const isDateMs = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+
+/** The date a held name carries, by group id (Rust `NameStanding`): the native copy compares it. */
+export type GroupNameStandings = Record<
+  string,
+  { at: number; statement?: true; renameAt?: number }
+>;
+
+/**
+ * The dated standing of each name {@link heldGroupNames} holds - what lets the native push path,
+ * which may learn a newer name while the app is closed, tell a stale restatement from a newer name
+ * it learned (`nameRankFields` semantics: a rename has no `renameAt`, an answer carries one).
+ */
+export function heldGroupStandings(
+  conversations: Iterable<[string, Conversation]>
+): GroupNameStandings {
+  const rows = [...conversations];
+  const held = heldGroupNames(rows);
+  const standings: GroupNameStandings = {};
+  for (const [id, row] of rows) {
+    // A date that is not a whole positive millisecond count dates nothing (the native copy holds integers).
+    if (!(id in held) || !isDateMs(row.nameAt)) continue;
+    const answer = row.nameFromStatement === true && isDateMs(row.nameRenameAt);
+    standings[id] = {
+      at: row.nameAt,
+      ...(row.nameFromStatement === true ? { statement: true as const } : {}),
+      ...(answer ? { renameAt: row.nameRenameAt } : {}),
+    };
+  }
+  return standings;
+}
+
 /** The set waiting to be written, with the account it belongs to. */
-let owed: { owner: string; names: Record<string, string>; signature: string } | null = null;
+let owed: {
+  owner: string;
+  names: Record<string, string>;
+  standings: GroupNameStandings;
+  signature: string;
+} | null = null;
 /** The signature last written, by account. */
 let written: { owner: string; signature: string } | null = null;
 /** The write in flight, if any - there is never more than one. */
@@ -67,11 +106,11 @@ function ownerOf(account: string | null | undefined): string | null {
 }
 
 /** A stable text of a name set, to tell an unchanged set from a changed one. */
-function signatureOf(names: Record<string, string>): string {
+function signatureOf(names: Record<string, string>, standings: GroupNameStandings): string {
   return JSON.stringify(
     Object.keys(names)
       .sort()
-      .map((id) => [id, names[id]])
+      .map((id) => [id, names[id], standings[id] ?? null])
   );
 }
 
@@ -84,7 +123,8 @@ function signatureOf(names: Record<string, string>): string {
  */
 export async function mirrorGroupNames(
   account: string,
-  names: Record<string, string>
+  names: Record<string, string>,
+  standings: GroupNameStandings = {}
 ): Promise<void> {
   const who = ownerOf(account);
   if (!who) return;
@@ -92,12 +132,12 @@ export async function mirrorGroupNames(
     Log.d('GroupNameMirror', 'the account signed out - its copy is not written again');
     return;
   }
-  const signature = signatureOf(names);
+  const signature = signatureOf(names, standings);
   if (written?.owner === who && written.signature === signature) {
     owed = null;
     return;
   }
-  owed = { owner: who, names, signature };
+  owed = { owner: who, names, standings, signature };
   await flushGroupNameMirror();
 }
 
@@ -107,10 +147,10 @@ async function writeOwed(): Promise<void> {
   if (!batch) return;
   owed = null;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const answer = await invoke<GroupNamesStored>('store_group_names', {
       userId: batch.owner,
       names: batch.names,
+      standings: batch.standings,
     });
     if (answer.outcome === 'noKey') {
       // KEPT OWED, said on the transition only: Rust says the key's absence once too, and a line
@@ -171,7 +211,6 @@ export async function forgetGroupNameMirror(userId: string): Promise<void> {
   // A WRITE ALREADY IN FLIGHT LANDS BEFORE THE REMOVAL, never after it.
   while (inFlight) await inFlight;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const removed = await invoke<boolean>('forget_group_names', { userId: who });
     Log.d('GroupNameMirror', `sign-out: native copy ${removed ? 'removed' : 'absent'}`);
   } catch (e) {

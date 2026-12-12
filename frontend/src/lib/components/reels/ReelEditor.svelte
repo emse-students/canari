@@ -688,7 +688,7 @@
           bind:this={draftInput}
           bind:value={draft}
           maxlength="80"
-          class="focus-visible:ring-accent-icon min-w-0 flex-1 rounded-lg bg-white/15 px-3 py-2 text-base outline-none focus-visible:ring-2"
+          class="min-w-0 flex-1 rounded-lg bg-white/15 px-3 py-2 text-base outline-none"
           placeholder={m.reels_editor_text_placeholder()}
           aria-label={m.reels_editor_text_label()}
         />

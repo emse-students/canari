@@ -55,6 +55,7 @@
 - [Reporting and blocking](moderation-and-blocking.md) - the one report store, and what a block does and does not close
 - [The mail client](mail-client.md) - the school mailbox (RENATER Partage) inside Canari: TLS in the client, a blind relay for the web, the twelve decisions and the measurements (2026-11-27)
 - [Read receipt privacy](read-receipt-privacy.md) - every path that can move a salon's "Lu par", its evidence, and the closed chantier (2026-10-14)
+- [Sending the in-app log to the team](app-log-submission.md) - the confirmed "Envoyer mon journal a l'equipe" gesture, the admin-only read, the 5-a-day count, the 30-day sweep (2026-12-09)
 
 ### Frontend
 
@@ -104,6 +105,7 @@
 - [Live](frontend/modules/live.md) - Livestream plan (R4/C9): the user's 2026-10-15 decisions, open questions, work packages; not started
 - [Associations module](frontend/modules/associations.md) - Club management, members, calendar, shop, documents
 - [Forms module](frontend/modules/forms.md) - Form builder, submissions, cash/Stripe payments
+- [CanaQuiz module](frontend/modules/canaquiz.md) - Live quiz anyone can run: slicing, authoring model, where it lives, server-authoritative timing
 - [Forms capability audit, 2026-11-06](forms-capability-audit-2026-11-06.md) - what associations need and forms cannot do: the defects (a grid question cannot be submitted), the decided priced grid (`product_grid`: quantity steppers, prices per row/column per category, WP-G0..G5), and the other gaps ranked
 - [Calls revival plan](frontend/modules/calls-revival-plan.md) - draft 2026-10-15: decisive tests first, the endpoint x network x call-kind matrix, the App Review video, a server-side switch, WP-C0..C13
 - [Calendar module](frontend/modules/calendar.md) - Events, ICS export, global calendar
@@ -123,6 +125,7 @@
 - [Container logs](infrastructure/logging.md) - the bounded json-file stanza on every service, and the per-deploy archive that keeps a log past the container a deploy recreates, and the privacy policy's 90-day ceiling: what is enforced, what is only reported
 - [DSI log retention request](infrastructure/dsi-log-retention-request.md) - what the shared host logs that names a client (journald, nginx and the host's security tooling), the exact setting asked of the DSI for each, and the request in French, drafted 2026-10-16 and not sent
 - [Host WAF body limit](infrastructure/host-waf-body-limit.md) - the school-managed firewall refuses large request bodies; why every upload body stays under 8 MiB
+- [Request body ceiling](infrastructure/request-body-ceiling.md) - the host WAF refuses a JSON body of more than 1000 leaves; the counting rule, the CI guard that reads every NestJS body DTO, the baseline of debts and the audit of the Rust services
 - [Nginx routing](infrastructure/nginx.md) - Route table (source of truth), auth_request
 - [Authentik (OIDC)](infrastructure/authentik.md) - Identity provider, OIDC flow, deployment
 - [MiConnect sign-in paths](infrastructure/miconnect-sign-in-paths.md) - every way into MiConnect (CAS, Alumni, the routing page, the link step, Settings) on one diagram, what each asks before and after the 2026-11-25 fix, why each change is safe, and what remains
@@ -130,11 +133,13 @@
 - [CAS callback without state](infrastructure/cas-callback-state.md) - school CAS sign-ins that return with no code: pinned cookie, setting, measurements
 - [Mino access](infrastructure/mino-access.md) - who may enter Wiki.js (the D43 gate since 2026-11-27) and its permissions, driven by Authentik groups; Archives MINO (Omeka) retired, and the removal order
 - [MiConnect profiles and access](profiles-and-access.md) - the reform decided 2026-09-29: affiliations, spaces, who reaches which app, and the production state it was measured against
+- [The MiConnect console in Canari](miconnect-console.md) - the 1.10.0 design (owner, 2026-12-08): admin-only writes through MiConnect's API for profile, groups, activation, links and merges
 - [What Canari serves without an account](anonymous-surface.md) - the owner's rule of 2026-11-02 (the public showcase is the ceiling) and every anonymous route, page head and sitemap entry with its verdict: closed, stripped or kept, and why
 - [Spaces, audiences and dependencies (proposal)](spaces-and-audiences-reform.md) - PROPOSAL 2026-11-02, for the owner to decide: audience and dependencies as two independent axes with two admin panels, a two-level dependency (an association or list under at most one BDE) and one governor per space, institution-only item narrowing, events and partnerships validated per governor slice, associations vs lists vs institutions compared, the work packages and the owner's open questions
 - [Cloudflare edge](infrastructure/cloudflare-edge.md) - the zone configured by hand with no representation in git: what lives there, how to read it, and the tunnel token rotation
 - [Upstream reachability](infrastructure/upstream-reachability.md) - the 15-minute report for a public name whose tunnel has no connector (gallery, dev, legacy, production), and the `--protocol http2` decision
 - [Databases](infrastructure/databases.md) - PostgreSQL, Redis, Garage
+- [The migration baselines](infrastructure/migration-baseline.md) - one generated schema file per service, frozen at a stable tag: how a fresh database is built, what a deploy does with it, how it is proven equal to the chain
 - [Backup system](infrastructure/backup.md) - Daily cron, offsite rsync
 - [Host OS updates](infrastructure/host-updates.md) - the four boxes' security updates, the `#clear` without which the policy is decorative, the 30-second `502` this scope does NOT incur, and the daily run that fails on a finding
 - [Dev environment](infrastructure/dev-environment.md) - `dev.canari-emse.fr`: what keeps it apart from production, the full copy and its three strips, the declared version gap, and the one kind of evidence that lifts a merge ceiling
@@ -172,6 +177,7 @@
 ### Development & operations
 
 - [Durable rules](durable-rules.md) - the constraints, grouped by area, each linked to the page carrying its reasoning
+- [Build warnings](build-warnings.md) - the build prints ZERO warnings: the dynamic-import policy, the Tauri core import style, the chunk-size limit and why lines print twice
 - [Plan](plan.md) - every open backlog entry under the version it is planned for, GENERATED in every checkout from each entry's `target:` line and never committed (generated: `bun tools/backlog-plan/plan.mjs`); the readings owed are its checklist
 - [Roadmap](roadmap.md) - how the plan is ordered, the dated commitments, and the log of every replanning and milestone
 - [Backlog](backlog.md) - the rules every entry follows, and the table of what only the user can do
@@ -196,6 +202,7 @@
 - [Cross-client rig findings](cross-client-harness-findings.md) - Open findings about the instrument itself: debris sweep, the starting-point contract, duplicated helpers, the PIN-verifier strand, the two `canari-harness` directories
 - [Cross-client campaign](cross-client-campaign.md) - The campaign's design: the ladder, what it is allowed to contain, the standing rules, the preflight, and what does NOT exist
 - [The 1.4.1 campaign on dev](cross-client-campaign-1-4-1.md) - PLANNED: the verdict on the campaign documents, the rig gaps that block a dev run, the MLS core matrix that blocks the `1.4.1` stable (pathological cases included) and what runs after
+- [The readings campaign before the 1.10.1 stable](readings-campaign-1-10-1.md) - every reading owed, triaged 2026-12-11: its bucket (web/dev, Mi 9T, iPhone, school mail, production, build), its setup group, its procedure and what PASS looks like, why the two earlier triages did not stick, and the guard (triage in the entry, a ceiling, a stable gate)
 - [The 1.4.1 campaign - runners](cross-client-campaign-1-4-1-runners.md) - row by row, how each blocking row is run and recorded, the atom covering it, what is missing, who must be present, and the ten table-driven runners
 - [The previous machine's board, archived](cross-client-testing-archive.md) - every verdict taken between 2026-08-14 and 2026-08-30, against production, on a rig whose ledger was lost: where to look first when a re-run disagrees, and worth nothing as a gate
 - [The campaign on the iPhone](cross-client-ios.md) - Every board row classified for the iPhone 12 (runs with the adapter / needs a named observable / not an iOS row), the `phone-ios.mjs` adapter and what is still owed

@@ -177,6 +177,15 @@ export const DECLARED_GROUPS = [
     ],
   },
   {
+    what: 'the packed move log of a Minesweeper submit, client and server',
+    compare: 'exact',
+    why: 'the client packs the log and the server unpacks it: the two halves of one wire format, so a drift corrupts every ranked win. The file imports nothing, which is what lets the copies be identical.',
+    files: [
+      'frontend/src/lib/minesweeper/movePacking.ts',
+      'apps/social-service/src/minesweeper/movePacking.ts',
+    ],
+  },
+  {
     what: 'the one name precedence, on the server side',
     compare: 'exact',
     why: 'one question - "what is this person called" - answered by a push notification title, a ring banner, a member list and a post notification, across two services. A third implementation exists in the frontend and CANNOT be a copy (different runtime, localized fallback), so the two halves of the guarantee are different mechanisms: identical text here, identical ANSWERS through libs/contracts/user-display-name.cases.json, which the two specs (chat-delivery and the frontend) read - the social-service copy is proven by being these bytes. The file declares the minimal row shape itself rather than the model on either side, which is what lets the copies be identical.',
@@ -321,6 +330,14 @@ export const DECLARED_GROUPS = [
  * would be HARMLESS. If a divergence would be a defect, it is a declared group instead.
  */
 export const ACKNOWLEDGED_IDIOMS = [
+  {
+    what: "how a typed answer of a CanaQuiz is compared (`normalizeTypedAnswer`), editor and server",
+    why: "social-service and the frontend share no package, and the rule is four chained string calls. Both copies are pinned together by `libs/contracts/canaquiz-question.cases.json` (the accepted_duplicate cases) which each side runs, so a divergence fails a spec; docs/wiki/frontend/modules/canaquiz.md, \"One validator, two implementations\".",
+    files: [
+      "frontend/src/lib/canaquiz/validate.ts",
+      "apps/social-service/src/canaquiz/canaquiz-question.ts",
+    ],
+  },
   {
     what: 'clearing a long-press timer the component owns',
     why: 'the shape is shared, the decision is not - one cancels a message action sheet, the other a Minesweeper flag, and neither would be wrong if the other changed. Extracting it would hand each component its own state back through an argument.',

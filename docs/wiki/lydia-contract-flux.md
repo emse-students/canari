@@ -96,8 +96,8 @@ glance.
 **Which association the total comes from** (owner, 2026-11-14: *"L'admin devrait aussi voir, si
 possible, quel montant sur le total vient de quelle association"*): under the total, one row per
 association - a list has its own row - with its payments, its refunds, its net flux and its share of
-the total, sorted by flux descending, and what of its payments is NOT counted and why (on a Business
-Canari did not enrol, a historical account; or with no identifiable Business). A payment belongs to
+the total, sorted by flux descending, and how much of its payments came from a HISTORICAL account (counted, shown for information),
+and what is NOT counted (a payment with no identifiable Business). A payment belongs to
 the association its record was written for (`purchase_records."associationId"`), a refund to its
 `lydia_refunds."associationId"`. `measureLydiaFlux` measures BY association and the totals are the
 SUMS of those rows - one query, one definition of the flux, asserted by both specs.
@@ -109,8 +109,8 @@ anniversary falls on the 28th in a common year. Before the first anniversary the
 **The flux** is measured by social-service (`measureLydiaFlux`,
 `apps/social-service/src/associations/lydia-contract-flux.ts`, `GET internal/payments/lydia-flux`):
 the payments Lydia confirmed within the year, MINUS the refunds Lydia executed within the year, TTC,
-across every association, **on the Businesses Canari's enrolment created only**. The window's bounds
-are Paris midnights.
+across every association, **on whichever Business took the payment, enrolled or historical** (owner,
+2026-12-08, see the discriminator below). The window's bounds are Paris midnights.
 
 - **A payment** is a `purchase_records` row, `paymentMethod = 'online'`, status `paid`,
   `paid_not_granted` or `refunded` (refunded since: the money WAS collected, and the refund is
@@ -126,11 +126,18 @@ are Paris midnights.
 
 ### Enrolled or historical: the discriminator
 
-Payments collected on an association's HISTORICAL account (one it held with Lydia before Canari's
-enrolment, collecting through a [bridge](frontend/modules/payments.md#a-historical-account-collects-until-the-enrolled-business-is-validated-owner-2026-11-13))
-belong to that association's own earlier contract with Lydia, never to this partnership. Two durable
-facts decide it, neither a date nor an association's current columns (a bridge swaps them, an unlink
-clears them):
+**DECIDED 2026-12-08, SUPERSEDING the rule of 2026-11-14.** The first rule excluded payments collected
+on an association's HISTORICAL account (one it held with Lydia before Canari's enrolment, collecting
+through a [bridge](frontend/modules/payments.md#a-historical-account-collects-until-the-enrolled-business-is-validated-owner-2026-11-13))
+as belonging to that association's own earlier contract. **Lydia then confirmed to the owner that
+payments collected on a historical account since the partnership was signed DO count towards the
+yearly flux target** ([decisions](decisions/owner-decisions-of-2026-12-08.md)). So the flux is every
+Lydia payment Canari issued and Lydia confirmed within the contract year, minus the refunds executed
+in it, whichever Business took it. The window stays the contract year from
+`lydia_contract_anniversary`, which the owner confirmed IS the start date: no new setting, no
+migration.
+
+What remains of the two durable facts is INFORMATION, never a filter:
 
 1. **Which Business took the payment** is the purchase record's own `"lydiaVendorToken"` (social
    migration 169), written with the record at the settlement - the paid attempt's token for a
@@ -138,27 +145,29 @@ clears them):
    answer is deleted or its form retired (owner, 2026-11-14: *"Ca doit aussi survivre a la
    suppression d'un formulaire."*). Migration 169 backfilled every earlier record from the same
    trace. A record without it (written by an older image during a rollout) is read through the row
-   that issued it - `product_checkouts."vendorToken"`, `submissions."lydiaVendorToken"`, the trace a
-   refund follows ([refunds](frontend/modules/payments.md#refunds-from-canari-enrolment-lot-4)) -
-   and counted at WARN as `recordWithoutToken`. Nothing deletes a record: no foreign key reaches it,
-   a form is only soft-deleted (`retireForms`; `submissions_form_fk` is `RESTRICT`), and **a paid
-   answer is never deleted** - `FormsService.deleteSubmission` refuses `paid` and `paid_over_capacity`
-   in the DELETE's own WHERE with a typed 409 `FORM_ANSWER_PAID` (`libs/contracts/form-answers.json`),
-   and the manager is told to refund or cancel it instead. A `pending` answer is cancelled first
-   (`cancelSubmission`: its request settled at Lydia), so no payment lands on a deleted answer.
-2. **Whether Canari's enrolment created that Business** is `lydia_enrolled_businesses` (social
-   migration 168), written by `AssociationsService.setLydiaAccountId` in the transaction that links
-   the Business - the ONE link path, called only by core-service's onboarding right after
-   `business/create` (the paste route is retired). The pending Business of a bridge is recorded the
-   same way. A row is never deleted: an unlinked or switched-away Business stays enrolled, so the
-   payments it took keep counting in their year.
+   that issued it - `product_checkouts."vendorToken"`, `submissions."lydiaVendorToken"` - and
+   counted at WARN as `recordWithoutToken`. Nothing deletes a record, and **a paid answer is never
+   deleted** (`FormsService.deleteSubmission` refuses `paid` and `paid_over_capacity` with a typed
+   409 `FORM_ANSWER_PAID`).
+2. **Whether the Business is historical** is read from `lydia_enrolled_businesses` (social migration
+   168, written by `AssociationsService.setLydiaAccountId`, the ONE link path) and the bridges
+   (`historicalVendorToken`, migration 167): a Business is historical when it has no ledger row or a
+   bridge holds it as an association's historical account. Only the counter's breakdown reads it:
+   `historicalCents` and `historicalCount`, on the whole measure and on each association's row, are a
+   SUBSET of `paidCents` and `paymentCount`, so the admin still sees how much of each association's
+   flux came from a historical account.
 
-A payment counts when its Business is in the ledger AND no bridge holds it as a historical account
-(`historicalVendorToken`, migration 167) - the bridge's own fact wins, so a historical account never
-counts even if a ledger row names it by mistake; such a contradiction is logged at ERROR. A payment
-on any other Business is reported as `excluded` (shown on the counter). A Lydia payment no row ties to
-a Business (a form answer before migration 120, a boutique purchase before 101) is counted nowhere
-and logged at ERROR as `untraceable`.
+**What happened to `excluded`.** The category is gone, renamed `historical` and counted. A Business
+that is neither enrolled nor any bridge's historical account CAN exist (a linked account that predates
+the ledger and carries no dashboard URL, with no bridge opened yet: the backfill left it out on
+purpose); it is shown as historical, a presumption the figure only informs on, with no second
+category and no fallback. Its refunds count like any other: a refund is no longer filtered by its
+Business. The ledger-vs-bridge contradiction ERROR is deleted: with no filter, a Business both
+recorded as enrolled and held by a bridge changes nothing in the total and is simply shown as
+historical, so the log accused something nobody needs to act on.
+
+**Unchanged: a payment no row ties to a Business** (a form answer before migration 120, a boutique
+purchase before 101) is `untraceable`, counted nowhere and logged at ERROR.
 
 **The backfill (migration 168, HELD for the owner).** Businesses linked before the ledger existed are
 backfilled once, from an ALLOWLIST: an association's active `lydiaAccountId` only when it carries the
@@ -189,14 +198,14 @@ SELECT a.id, a.name, (SELECT count(*) FROM lydia_cashiers c WHERE c."vendorToken
  WHERE a."lydiaAccountId" IS NOT NULL AND a."lydiaDashboardUrl" IS NOT NULL;
 ```
 
-A Business left out is reported as `excluded` on the counter, and a person who knows it was enrolled
-adds it by hand (`INSERT INTO lydia_enrolled_businesses ("vendorToken", "associationId") VALUES (...)`).
+A Business left out is shown as `historical` on the counter (still counted), and a person who knows it
+was enrolled adds it by hand (`INSERT INTO lydia_enrolled_businesses ("vendorToken", "associationId") VALUES (...)`).
 A Business enrolled and unlinked before the migration is not recovered: no table names it.
 
 **A Business put into a bridge BY HAND** (the second step of
 [opening a bridge](frontend/modules/payments.md#a-historical-account-collects-until-the-enrolled-business-is-validated-owner-2026-11-13),
 for a Business created before the bridge existed) does not pass through `setLydiaAccountId`, so the
-same transaction inserts its ledger row; otherwise its payments are `excluded`.
+same transaction inserts its ledger row; otherwise its payments are shown as `historical`.
 
 ### What the counter cannot see
 

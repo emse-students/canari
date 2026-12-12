@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * `?compose=1` AND `?search=1` SURVIVE THEIR OWN STRIP.
+ * `?compose=1` SURVIVES ITS OWN STRIP (`?search=1` and `?q=` are forwarded to `/search` by `+page.ts`).
  *
  * The feed performs each command and strips it with a `goto`. That `goto` is a navigation, and the
  * root layout's `beforeNavigate` closes every open overlay (`drainHistoryOverlayStack`). SvelteKit
@@ -48,6 +48,10 @@ vi.mock('$lib/stores/user', () => ({
   fetchMyProfile: () => Promise.resolve({}),
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));
+vi.mock(
+  '$lib/components/posts/SchoolMailActivationCard.svelte',
+  async () => import('../../test/stubs/EmptyStub.svelte')
+);
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
   listPosts: () => Promise.resolve([]),
@@ -130,12 +134,39 @@ describe('the feed commands of the app header', () => {
     expect(composer()).not.toBeNull();
   });
 
-  it('?search=1 opens the search field, and it stays open once the command is stripped', async () => {
-    open('search=1');
+  it('draws NO search row: the tab row is the first element of the column (owner, 2026-12-09)', async () => {
+    open('feed=all');
     await settle();
 
-    expect(goto.mock.calls[0][0]).not.toContain('search');
-    expect(document.getElementById('posts-search')!.classList.contains('hidden')).toBe(false);
+    expect(document.querySelector('[data-search-row]')).toBeNull();
+    expect(document.querySelector('[data-feed-search-row]')).toBeNull();
+    expect(document.getElementById('posts-search')).toBeNull();
+    const tabs = document.querySelector('[data-feed-tabs-collapsible]') as HTMLElement;
+    expect(tabs).not.toBeNull();
+    // On a phone the first thing the column draws is the tab row: every sibling before it is the
+    // `md`-up page heading (`hidden`), holding no field (its magnifier is a link, tested below).
+    const before: Element[] = [];
+    for (let el = tabs.previousElementSibling; el; el = el.previousElementSibling) before.push(el);
+    expect(before.length).toBeGreaterThan(0);
+    for (const el of before) {
+      expect(el.classList.contains('hidden'), el.outerHTML.slice(0, 80)).toBe(true);
+      expect(el.querySelector('input, [data-search-row]')).toBeNull();
+    }
+    // It cancels the column's top padding because nothing visible precedes it.
+    expect(tabs.className).toContain('-mt-(--page-column-top)');
+    expect(tabs.querySelector('input')).toBeNull();
+  });
+
+  it('the desktop heading has a magnifier that opens /search (the phone one lives in the app header)', async () => {
+    open('feed=all');
+    await settle();
+
+    const heading = document.querySelector('.hidden.md\\:block') as HTMLElement;
+    expect(heading).not.toBeNull();
+    const link = heading.querySelector('a[href="/search"]') as HTMLAnchorElement;
+    expect(link).not.toBeNull();
+    expect(link.getAttribute('aria-label')).toBeTruthy();
+    expect(link.getAttribute('title')).toBe(link.getAttribute('aria-label'));
   });
 
   it('drops the command, without accusing, when another navigation overtakes the strip', async () => {

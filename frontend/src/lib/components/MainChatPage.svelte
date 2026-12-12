@@ -14,13 +14,13 @@
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { foldForSearch } from '$lib/utils/textFold';
+  import { isSearchHit } from '$lib/utils/chat/threadSearch';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { clearMessageJumpWhenLeavingChat } from '$lib/utils/chat/pendingMessageJump';
   import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
   import { takeConversationToReopen } from '$lib/navigation/reopenConversation';
-  import { fade } from 'svelte/transition';
   import { m } from '$lib/paraglide/messages';
-  import { showToast } from '$lib/stores/toast.svelte';
+  import { showErrors, showToast } from '$lib/stores/toast.svelte';
   import { flushOwedDmReadMarks } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
   import { registerLeavingFlush } from '$lib/utils/backgroundFlush';
@@ -320,11 +320,13 @@
         contactName: c.contactName ?? c.id,
         conversationType: c.conversationType,
         directPeerId: c.directPeerId,
+        nameAt: c.nameAt ?? null,
       },
       session.userId ?? ''
     );
     return {
       displayName: pres.displayName,
+      unnamedGroup: pres.unnamedGroup === true,
       contactName: c.contactName ?? pres.contactId,
       isGroup: (c.conversationType ?? 'group') === 'group',
     };
@@ -385,6 +387,24 @@
   const messageText = $derived(messaging.draftFor(convs.selectedContact));
 
   /** Message pending forwarding (opens ForwardMessageModal when non-null). */
+  /** The thread, for the one thing the side panels ask of it: "take me to that message". */
+  let chatArea = $state<ReturnType<typeof ChatArea> | undefined>();
+
+  /**
+   * AN ATTACHMENT ITEM WAS TAPPED: leave the panel and land on the message that carried it. The
+   * panel closes FIRST, so on a phone (where it covers the thread) the reader sees the jump, and the
+   * thread's own `jumpToMessage` pages older history in when the message is far back.
+   */
+  function openMessageFromPanel(messageId: string) {
+    console.log(`[MEDIA_PANEL] closing the panel to show message ${messageId.slice(0, 8)}...`);
+    convs.closeSidePanel();
+    if (!chatArea) {
+      console.warn('[MEDIA_PANEL] no thread mounted to jump in: the tap has no effect');
+      return;
+    }
+    void chatArea.jumpToMessage(messageId);
+  }
+
   let forwardingMessage = $state<ChatMessage | null>(null);
 
   /**
@@ -630,6 +650,12 @@
       // Absent before the session: the rail's hold menu is not offered over a preview (F1).
       onMarkCommunityRead: session.isLoggedIn
         ? (workspaceId: string) => void channels.markCommunityRead(workspaceId, channelsCtx())
+        : undefined,
+      onMarkAllDiscussionsRead: session.isLoggedIn
+        ? () => void convs.markAllDiscussionsRead(convCtx())
+        : undefined,
+      onMarkAllCommunitiesRead: session.isLoggedIn
+        ? () => void channels.markAllCommunitiesRead(channelsCtx())
         : undefined,
       onReorderChannels: (
         workspaceSlug: string,
@@ -1290,7 +1316,7 @@
   /** Reports held sends that will never go: toast for the member, log line for the reader. */
   function reportUnsent(dropped: { what: string }[], why: string, notice: string) {
     if (dropped.length === 0) return;
-    showToast(notice, 'error', 8000);
+    showToast(notice, 'error', { durationMs: 8000 });
     log(
       `[LANDING_PREVIEW] ${dropped.length} held send(s) NOT sent (${why}): ` +
         dropped.map((h) => h.what).join(', ')
@@ -1493,17 +1519,20 @@
     );
     // Signed out meanwhile: nobody is here to be told, and the next account must not be.
     if (!stillWanted()) return;
-    if (lost > 0) showToast(m.share_items_lost({ count: lost }), 'error');
+    // ONE pill for both sentences: a second showToast would replace the first, and a lost file is
+    // not to go unsaid.
+    const told: string[] = [];
+    if (lost > 0) told.push(m.share_items_lost({ count: lost }));
     if (tooLarge.length > 0 && limits) {
-      showToast(
+      told.push(
         m.chat_media_too_large({
           size: (tooLarge[0].size / 1024 / 1024).toFixed(1),
           limit: Math.round(limits.maxBytes / 1024 / 1024),
-        }),
-        'error'
+        })
       );
       log(`[SHARE] ${tooLarge.length} shared file(s) over the upload ceiling, deleted unread`);
     }
+    showErrors(told);
   }
 
   /** Opens the forward picker for a given message. */
@@ -1604,17 +1633,11 @@
     }
     if (!session.storage) return null;
     const msgs = await session.storage.getMessages(conversationId, session.deviceKeyB64);
-    return msgs
-      .filter((m) => !m.isDeleted && foldForSearch(messageSearchText(m.content)).includes(q))
-      .map((m) => m.id);
+    return msgs.filter((m) => isSearchHit(m, q, messageSearchText)).map((m) => m.id);
   }
 
   function messageSearchText(content: string): string {
-    try {
-      return getPreviewText(parseEnvelope(content));
-    } catch {
-      return content;
-    }
+    return getPreviewText(parseEnvelope(content));
   }
 
   /**
@@ -1647,7 +1670,7 @@
           if (outcome.kind === 'owed') {
             log(`[PIN] pinned=${next} of ${messageId.slice(0, 8)} kept, sent on reconnect`);
             // Memory only, on purpose (a pin replayed tomorrow would overwrite the community's): said.
-            showToast(m.channel_owed_memory_only(), 'warning');
+            showToast(m.channel_owed_memory_only(), 'error');
             return;
           }
           if (outcome.kind === 'sent') return;
@@ -1663,7 +1686,7 @@
           );
           showToast(
             describeApiRefusal(status, m.channel_action_pin()) ?? m.channel_pin_error(),
-            'warning'
+            'error'
           );
         }
       );
@@ -1719,7 +1742,7 @@
         if (outcome.kind === 'owed') {
           log(`[POLL] vote on ${messageId.slice(0, 8)} kept, sent on reconnect`);
           // Memory only, on purpose (a vote replayed tomorrow may meet a closed poll): said.
-          showToast(m.channel_owed_memory_only(), 'warning');
+          showToast(m.channel_owed_memory_only(), 'error');
           return;
         }
         if (outcome.kind === 'sent') return;
@@ -1738,7 +1761,7 @@
         );
         showToast(
           describeApiRefusal(status, m.channel_action_poll_vote()) ?? m.channel_poll_vote_error(),
-          'warning'
+          'error'
         );
       }
     );
@@ -1761,7 +1784,7 @@
       log(`[POLL] close refused (status=${status ?? 'none'}): ${String(e)}`);
       showToast(
         describeApiRefusal(status, m.channel_action_poll_close()) ?? m.channel_poll_close_error(),
-        'warning'
+        'error'
       );
     }
   }
@@ -1800,7 +1823,7 @@
     if (!convo) return;
     if (convo.conversationType !== 'direct' && convo.conversationType !== 'group') return;
     if (convo.lifecycle !== 'active') {
-      showToast(m.chat_call_session_not_ready(), 'warning');
+      showToast(m.chat_call_session_not_ready(), 'error');
       return;
     }
     session.callService.startCall(convo.id, video).catch((e: unknown) => {
@@ -1809,7 +1832,7 @@
       // carried in prose, and one that had already rotted: NOTHING in this client throws either
       // sentence. `describeCallFailure` reads the status `CallInitiateError` now carries.
       log(`[CALL] startCall failed: ${String(e)}`);
-      showToast(describeCallFailure(e), 'warning');
+      showToast(describeCallFailure(e), 'error');
     });
   }
 </script>
@@ -1823,7 +1846,7 @@
   swap, and reported `no stable element` about a screen where the thing was plainly there
   (`openChannel`, 2026-09-05). Same one-attribute cost as `data-conversation-tile`, same reason.
 -->
-<div class="app-layout" data-route-mode={routeMode} in:fade>
+<div class="app-layout" data-route-mode={routeMode}>
   {#if session.isLoggedIn || isLocalPreview || isWorkspacePreview}
     <!-- NO BANNERS HERE ANY MORE, and the two that were are why this comment exists. Both said what
          another banner was already saying: "En attente de connexion" duplicated `OfflineBanner` at
@@ -1861,6 +1884,7 @@
           </div>
         {/snippet}
         <ChatArea
+          bind:this={chatArea}
           currentUserId={session.userId}
           conversation={activeConversation}
           localPreview={isLocalPreview}
@@ -1881,6 +1905,7 @@
           onClosePoll={isSelectedChannel ? handleClosePoll : undefined}
           onOpenMedia={() => convs.toggleSidePanel('media')}
           onSearchAll={searchConversation}
+          onMessageStored={(id, messageId) => convs.isMessageStored(id, messageId, convCtx())}
           onInviteMembers={(ids) => void convs.inviteMembersToCurrentGroup(ids, convCtx())}
           onBack={convs.goBackToMenu}
           onOpenConversations={convs.openConversationDrawer}
@@ -1938,12 +1963,8 @@
           }}
           onDelete={isSelectedChannel
             ? (msgId) =>
-                void channels.deleteChannelMessage(
-                  convs.selectedContact ?? '',
-                  msgId,
-                  channelsCtx()
-                )
-            : (msgId) => void messaging.handleDeleteMessage(msgId, msgCtx())}
+                channels.deleteChannelMessage(convs.selectedContact ?? '', msgId, channelsCtx())
+            : (msgId) => messaging.handleDeleteMessage(msgId, msgCtx())}
           onDeleteReelEverywhere={isSelectedChannel
             ? undefined
             : (msgId) =>
@@ -1957,7 +1978,7 @@
                         done: run.ended,
                         skipped: run.skipped,
                       }),
-                      'warning'
+                      'error'
                     );
                 })}
           onEdit={isSelectedChannel
@@ -2030,10 +2051,12 @@
             conversationId={selectedConversationId}
             {loadSharedContent}
             {nicknameScope}
+            onOpenMessage={openMessageFromPanel}
           />
         {:else if sidePanelKind === 'conversation'}
           <ChatGroupPanel
             effectiveDisplayName={activeView?.displayName ?? ''}
+            unnamedGroup={activeView?.unnamedGroup ?? false}
             contactName={activeView?.contactName ?? ''}
             groupId={activeConversation?.id ?? ''}
             inviteName={inviteLinkName(activeConversation)}

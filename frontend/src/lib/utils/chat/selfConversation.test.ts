@@ -83,7 +83,7 @@ describe('the row of "Mes notes"', () => {
 
   it("is drawn with the reader's own label", () => {
     const pres = resolveConversationListPresentation(
-      { id: SELF_GROUP, name: '', contactName: '', conversationType: 'self' },
+      { id: SELF_GROUP, name: '', contactName: '', conversationType: 'self', nameAt: null },
       ME
     );
     expect(pres).toEqual({

@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import type { StoredGraineSession } from '$lib/db/types';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 
@@ -35,7 +36,6 @@ export async function mirrorGraineSeed(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('store_graine_seed', {
       seed: {
         channelId: session.channelId,
@@ -71,7 +71,6 @@ export async function forgetGraineChannelMirror(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('forget_graine_channel', { channelId, userId: accountId });
   } catch (e) {
     console.warn(
@@ -101,7 +100,6 @@ export async function forgetGraineMirroredSessions(
 ): Promise<void> {
   if (!isTauriRuntime() || sessionIds.length === 0) return;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('forget_graine_sessions', { sessionIds, userId: accountId });
   } catch (e) {
     console.warn(

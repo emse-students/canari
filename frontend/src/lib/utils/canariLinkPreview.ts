@@ -12,6 +12,7 @@ import { formWindowState, isClosedForm } from '$lib/forms/formWindow';
 import { formatFormOpensAt } from '$lib/posts/postComposerDraft';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { avatarUrl } from '$lib/utils/avatarUrl';
+import { publicMediaSrc } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { getPost, isReel } from '$lib/posts/api';
 import { getGroupInvitePreview } from '$lib/mls/groupInvites';
@@ -178,12 +179,16 @@ async function fetchProfilePreview(userId: string): Promise<CanariLinkPreview> {
 
 async function fetchCommunityInvitePreview(token: string): Promise<CanariLinkPreview> {
   const preview = await channelService.getInvitePreview(token);
+  const communityName = preview.workspaceName?.trim() || m.link_label_community();
   return {
     kind: 'route',
     categoryLabel: m.link_label_community_invite(),
-    title: preview.workspaceName?.trim() || m.link_label_community(),
+    title: communityName,
     subtitle: preview.valid ? m.link_preview_join_community() : m.link_preview_invite_invalid(),
-    imageUrl: preview.imageMediaId ? `/api/media/public/${preview.imageMediaId}` : null,
+    imageUrl: preview.imageMediaId ? publicMediaSrc(preview.imageMediaId) : null,
+    // The invite preview response carries no workspace id (name, slug, image id only), so the hue
+    // is seeded with the token and may differ from `GroupAvatar`'s community colour.
+    placeholder: { seed: token, name: communityName },
   };
 }
 

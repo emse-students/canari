@@ -7,10 +7,13 @@
  * device; the decrypted message index lives only while words are typed and is dropped on clear.
  */
 import type { DiscussionsWiring } from './wiring';
-import type { SearchHit } from './types';
+import { MIN_QUERY_LENGTH, type SearchHit } from './types';
+import { isTransportFailure, transportFailureEvidence } from '$lib/utils/transportFailure';
 
 /** The rows the filter lists at most: a list to scan, not a page to scroll for ever. */
 const CHAT_SEARCH_LIMIT = 50;
+/** The people offered under the conversations: a few to pick from, not a directory page. */
+const CHAT_PEOPLE_LIMIT = 8;
 
 /** The reactive state of the filter, driven by the sidebar's header field. */
 export class ChatListSearch {
@@ -18,11 +21,23 @@ export class ChatListSearch {
   query = $state('');
   /** The rows for the settled words: names first, then messages. */
   hits = $state<SearchHit[]>([]);
+  /**
+   * Members matching the words who have no direct conversation yet (owner, 2026-12-09); a row
+   * starts the conversation. Empty while the words are shorter than the search minimum.
+   */
+  people = $state<SearchHit[]>([]);
   /** The device is still reading messages: more rows may arrive. */
   partial = $state(false);
   /** A search failed; the field says so rather than showing an empty list as an answer. */
   failed = $state(false);
 
+  /** A people request is out: "no results" must not claim an answer the directory has not given. */
+  peopleLoading = $state(false);
+
+  /** The words {@link people} answers: a re-run for the same words (the index read further) keeps them. */
+  private peopleFor = '';
+  /** SINGLE-FLIGHT: at most one people request is out; the words typed meanwhile wait for it. */
+  private peopleInFlight = false;
   private wiring: Promise<DiscussionsWiring> | null = null;
   private generation = 0;
 
@@ -45,6 +60,10 @@ export class ChatListSearch {
       this.clear();
       return;
     }
+    // THE PEOPLE ROWS ANSWER THE WORDS THEY WERE ASKED FOR: once the words move on they are dropped,
+    // so a tap can never start a conversation with someone who no longer matches.
+    // The words are reset WITH the rows: a stored answer and the words it answers never disagree.
+    if (value.trim() !== this.peopleFor) this.dropPeople();
     void this.run();
   }
 
@@ -54,6 +73,7 @@ export class ChatListSearch {
     this.query = '';
     this.generation++;
     this.hits = [];
+    this.dropPeople();
     this.partial = false;
     this.failed = false;
     this.wiring
@@ -85,6 +105,8 @@ export class ChatListSearch {
       this.fail(mine, e);
       return;
     }
+    // The people are asked at once, in parallel: the device's rows never wait on the directory.
+    void this.runPeople(ready);
     try {
       const answer = await ready.provider.search({
         query: this.query,
@@ -99,11 +121,69 @@ export class ChatListSearch {
     }
   }
 
+  /**
+   * The members with no conversation yet, SINGLE-FLIGHT: one request at a time, and when it returns
+   * with the words moved on, one more for the latest words only (no timer decides anything). A
+   * failure is logged and leaves the list as the conversations answered it: the people are an
+   * addition, never the reason the search failed.
+   */
+  private async runPeople(ready: DiscussionsWiring): Promise<void> {
+    if (this.peopleInFlight) {
+      console.debug('[CHAT-SEARCH] people request in flight: the latest words wait for it');
+      return;
+    }
+    this.peopleInFlight = true;
+    try {
+      for (;;) {
+        const words = this.query.trim();
+        if (!ready.people || words.length < MIN_QUERY_LENGTH) {
+          this.dropPeople();
+          return;
+        }
+        if (words === this.peopleFor) return;
+        this.dropPeople();
+        this.peopleLoading = true;
+        let hits: SearchHit[];
+        try {
+          hits = (await ready.people.search({ query: words, limit: CHAT_PEOPLE_LIMIT })).hits;
+        } catch (e) {
+          if (isTransportFailure(e)) {
+            // Offline or unreachable is expected, not a defect: the conversations answer stands.
+            console.debug(
+              `[CHAT-SEARCH] the people search got no answer (${transportFailureEvidence(e as Error)})`
+            );
+          } else {
+            console.error(`[CHAT-SEARCH] the people search failed: ${String(e).slice(0, 200)}`);
+          }
+          this.dropPeople();
+          return;
+        }
+        if (this.query.trim() !== words) {
+          console.debug('[CHAT-SEARCH] people answer dropped: the words moved on');
+          continue;
+        }
+        this.people = hits;
+        this.peopleFor = words;
+        return;
+      }
+    } finally {
+      this.peopleInFlight = false;
+      this.peopleLoading = false;
+    }
+  }
+
+  /** The ONE place the people are emptied: rows and the words they answer go together. */
+  private dropPeople(): void {
+    this.people = [];
+    this.peopleFor = '';
+  }
+
   /** Shows a failure, unless a newer run already replaced this one. */
   private fail(mine: number, e: unknown): void {
     if (mine !== this.generation) return;
     console.error(`[CHAT-SEARCH] the search failed: ${String(e).slice(0, 200)}`);
     this.hits = [];
+    this.dropPeople();
     this.failed = true;
   }
 }

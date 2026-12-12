@@ -98,3 +98,19 @@ describe('the "Envoyer a..." picker order (lead, 2026-11-12)', () => {
     expect(forwardPickerOrder('ali')).toBe('alphabetical');
   });
 });
+
+describe('shareCandidates - unnamed groups', () => {
+  it('flags a group with no name of its own so its row draws the members faces, and not a named one', () => {
+    const cands = shareCandidates({
+      conversations: [convo('g-named', 'Bureau', 2000), convo('g-bare', '', 1000)],
+      currentUserId: ME,
+      workspaces: [],
+      peerNames: {},
+      query: '',
+      order: 'recent',
+    });
+    const flag = (id: string) => cands.find((c) => c.conversation.id === id)?.unnamedGroup;
+    expect(flag('g-named')).toBe(false);
+    expect(flag('g-bare')).toBe(true);
+  });
+});

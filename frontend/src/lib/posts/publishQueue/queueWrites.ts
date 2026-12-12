@@ -64,10 +64,13 @@ export async function queueEdit(
 }
 
 /**
- * Queues a COMMENT on `postId` carrying one picture, ALREADY PREPARED by the composer (compressed
- * under the comment preset, its dimensions read: `prepared`), so the queue never prepares it a
- * second time under the post preset. The comment's id is minted here and sent as its client id.
- * Resolves once the comment and its picture are on the device.
+ * Queues a COMMENT on `postId`: the comment is on the device and the queue sends it under its client
+ * id (`comment-client-id.ts`), so a repeat of one whose answer was lost is the same row. It may carry
+ * one picture, ALREADY PREPARED by the composer (compressed under the comment preset, its dimensions
+ * read: `picture` and `dims`), so the queue never prepares it a second time under the post preset; a
+ * comment of text alone is the same record with no media - what a tap offline, or one that got no
+ * answer, becomes (`PostCommentThread.add`). `id` is the id the caller already sent the comment
+ * under, minted here when none was. Resolves once the comment is on the device.
  *
  * @returns the comment's id.
  */
@@ -76,24 +79,31 @@ export async function queueComment(
   comment: {
     postId: string;
     payload: QueuedCommentPayload;
-    picture: File;
+    picture?: File;
     dims?: { width: number; height: number };
+    id?: string;
   }
 ): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = comment.id ?? crypto.randomUUID();
   const { picture, dims } = comment;
-  const media: QueuedMedia = {
-    name: picture.name,
-    type: picture.type,
-    size: picture.size,
-    prepared: {
-      name: picture.name,
-      type: picture.type,
-      size: picture.size,
-      ...(dims ? { width: dims.width, height: dims.height } : {}),
-    },
-  };
-  appendLog(`[PUBLISH-QUEUE] comment ${id} on post ${comment.postId} queued with its picture`);
+  const media: QueuedMedia[] = picture
+    ? [
+        {
+          name: picture.name,
+          type: picture.type,
+          size: picture.size,
+          prepared: {
+            name: picture.name,
+            type: picture.type,
+            size: picture.size,
+            ...(dims ? { width: dims.width, height: dims.height } : {}),
+          },
+        },
+      ]
+    : [];
+  appendLog(
+    `[PUBLISH-QUEUE] comment ${id} on post ${comment.postId} queued ${picture ? 'with its picture' : 'as text'}`
+  );
   await enqueuePost(
     userId,
     {
@@ -102,10 +112,10 @@ export async function queueComment(
       queuedAt: Date.now(),
       postId: comment.postId,
       payload: comment.payload,
-      media: [media],
+      media,
       landing: null,
     },
-    [picture]
+    picture ? [picture] : []
   );
   return id;
 }

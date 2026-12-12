@@ -214,6 +214,7 @@
         role="presentation"
         class="relative w-full overflow-hidden rounded-xl select-none"
         style="height:120px; background: linear-gradient(to bottom, transparent, #000), linear-gradient(to right, #fff, hsl({h}deg 100% 50%)); cursor:crosshair;"
+        data-owns-horizontal-swipe
         onmousedown={startSvDrag}
         ontouchstart={(e) => {
           e.preventDefault();
@@ -234,6 +235,7 @@
         role="presentation"
         class="relative w-full rounded-full select-none"
         style="height:14px; background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00); cursor:pointer;"
+        data-owns-horizontal-swipe
         onmousedown={startHueDrag}
         ontouchstart={(e) => {
           e.preventDefault();
@@ -266,7 +268,7 @@
             onHexInput({ target: { value: '#' + raw } } as unknown as Event);
           }}
           maxlength={6}
-          class="border-cn-border bg-cn-bg text-text-main focus:ring-accent-icon min-w-0 flex-1 rounded-lg border px-2 py-1 font-mono text-xs focus:ring-1 focus:outline-none"
+          class="border-cn-border bg-cn-bg text-text-main min-w-0 flex-1 rounded-lg border px-2 py-1 font-mono text-xs focus:outline-none"
           placeholder="rrggbb"
           spellcheck="false"
         />

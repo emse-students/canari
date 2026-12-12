@@ -411,6 +411,17 @@ message MediaMsg {
   // measure nothing; the file is never altered. Absent on every message written before it and on a
   // silent video: played as it is. A reader that does not know the field plays the video as it is.
   MediaLoudness loudness = 18;
+  // The SEND this media belongs to, when one gesture sent several photos or videos together: every
+  // media of that send is its own message and carries the same id (a random UUID made once by the
+  // sender), so a reader groups them by a fact and never by a clock. Display only: it changes no key,
+  // no blob and no delivery, and each media stays a message of its own (reply, reaction, delete).
+  // Empty (absent, and every message written before it) is a media sent alone. A reader that does not
+  // know the field shows each media as a separate item - softer than the promise, never broken.
+  string batch_id = 19;
+  // How many media that send held (at least 2 when `batch_id` is set), so a reader draws the count
+  // before every member has arrived. 0 = not declared; a reader treats a batch of fewer than 2 as a
+  // media sent alone.
+  uint32 batch_count = 20;
 }
 
 // What a video's sound measured, at send (see `MediaMsg.loudness`).

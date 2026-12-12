@@ -79,6 +79,10 @@ describe.each(CASES)('$guide.id', ({ guide, route, files, anchors }) => {
   });
 });
 
+it('points the CanaReels hint BESIDE its icon, so the bubble never sits on the first post', () => {
+  expect(reelsHint.steps[0].placement).toBe('left');
+});
+
 describe('the feed tabs hint replaces the (i) button', () => {
   it('has no (i) button left, and keeps the three explanations as its three steps', () => {
     expect(src('lib/components/posts/FeedTabRow.svelte')).not.toContain('FeedTabsInfo');

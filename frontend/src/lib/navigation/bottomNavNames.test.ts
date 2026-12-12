@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import {
   APP_PLACES,
+  desktopNavPlaces,
   mobileNavPlaces,
   resolveActivePlaceId,
   shownPlaces,
@@ -71,8 +72,31 @@ describe('every tab the bottom bar draws has a name it does not show', () => {
 
   it('the name is the FULL one now that no cell has to hold it', () => {
     expect(asLocale('fr', () => APP_PLACES.find((p) => p.id === 'dashboard')!.label())).toBe(
-      'Tableau de bord'
+      'Menu'
     );
+    expect(asLocale('en', () => APP_PLACES.find((p) => p.id === 'dashboard')!.label())).toBe(
+      'Menu'
+    );
+  });
+
+  it('the desktop rail is the phone places, Notifications, Agenda, then the Menu (owner, 2026-12-09)', () => {
+    expect(desktopNavPlaces({ mail: false }).map((p) => p.id)).toEqual([
+      'posts',
+      'communities',
+      'chat',
+      'notifications',
+      'calendar',
+      'dashboard',
+    ]);
+    expect(desktopNavPlaces({ mail: true }).map((p) => p.id)).toEqual([
+      'posts',
+      'communities',
+      'chat',
+      'mail',
+      'notifications',
+      'calendar',
+      'dashboard',
+    ]);
   });
 
   it('every place has a name, drawn here or not', () => {
@@ -87,5 +111,17 @@ describe('every tab the bottom bar draws has a name it does not show', () => {
     for (const place of drawn) {
       expect(resolveActivePlaceId(place.href)).toBe(place.id);
     }
+  });
+});
+
+describe('the desktop rail active state', () => {
+  it('lights the Menu on the places that live in it, and leaves the rail places alone', async () => {
+    const { railActivePlaceId } = await import('./places');
+    for (const href of ['/shop', '/forms', '/bookings']) {
+      expect(railActivePlaceId(resolveActivePlaceId(href))).toBe('dashboard');
+    }
+    expect(railActivePlaceId(resolveActivePlaceId('/notifications'))).toBe('notifications');
+    expect(railActivePlaceId(resolveActivePlaceId('/dashboard'))).toBe('dashboard');
+    expect(railActivePlaceId(null)).toBeNull();
   });
 });

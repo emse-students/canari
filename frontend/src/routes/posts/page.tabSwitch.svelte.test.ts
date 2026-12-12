@@ -34,6 +34,10 @@ vi.mock('$lib/stores/user', () => ({
   fetchMyProfile: () => Promise.resolve({}),
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));
+vi.mock(
+  '$lib/components/posts/SchoolMailActivationCard.svelte',
+  async () => import('../../test/stubs/EmptyStub.svelte')
+);
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
   listPosts: () => Promise.resolve([]),

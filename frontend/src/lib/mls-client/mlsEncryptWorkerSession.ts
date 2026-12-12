@@ -183,7 +183,7 @@ export async function encryptMlsStateOffThread(
 export async function sealWebMlsState(
   plain: Uint8Array,
   deviceKeyB64: string,
-  options: { v2: boolean; useEncryptWorker: boolean }
+  options: { v2: boolean; useEncryptWorker: boolean; workerFactory?: () => Worker }
 ): Promise<Uint8Array> {
   logSealFormatOnce(options.v2 ? 'framed v2 (WebCrypto AES-GCM)' : 'legacy (WASM ChaCha20)');
   if (options.v2) {
@@ -194,5 +194,8 @@ export async function sealWebMlsState(
     }
     return sealMlsStateBlobV2(plain, deviceKeyB64);
   }
-  return encryptMlsStateOffThread(plain, deviceKeyB64, { enabled: options.useEncryptWorker });
+  return encryptMlsStateOffThread(plain, deviceKeyB64, {
+    enabled: options.useEncryptWorker,
+    workerFactory: options.workerFactory,
+  });
 }

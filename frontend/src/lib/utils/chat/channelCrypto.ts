@@ -24,7 +24,7 @@ import { channelReactionOf } from './messageReactions';
 import { postSealedChannelMessage, type SalonPost } from './channelPost';
 
 /** A channel message row decrypted and decoded into the fields the chat UI renders. */
-export interface DecodedChannelMessage {
+interface DecodedChannelMessage {
   id: string;
   senderId: string;
   content: string;

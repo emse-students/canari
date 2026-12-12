@@ -24,6 +24,14 @@ vi.mock('$lib/posts/sharePost', () => ({
 }));
 
 let native = false;
+vi.mock('$lib/utils/chat/groupTreeMembers', async (orig) => ({
+  ...(await orig<object>()),
+  unnamedGroupFaceIds: () => ['ann', 'bob'],
+}));
+vi.mock('$lib/utils/userAvatarCache', () => ({
+  resolveUserAvatarDisplay: async () => ({ kind: 'none' as const }),
+  releaseUserAvatarDisplay: () => {},
+}));
 vi.mock('$lib/sharing/shareOut', () => ({ canShareOut: () => native }));
 vi.mock('$lib/utils/users/displayName', () => ({
   resolveUserDisplayName: async () => null,
@@ -122,6 +130,15 @@ describe('PostShareSheet', () => {
     expect(cellNames()).toEqual(['Envoyer à New', 'Envoyer à Old']);
   });
 
+  it('fades a long conversation name on one line instead of cutting it with an ellipsis', () => {
+    open();
+    const name = [...document.querySelectorAll('button[aria-label^="Envoyer"] span')].find(
+      (s) => s.textContent?.trim() === 'New'
+    );
+    expect(name?.className).toContain('text-fade');
+    expect(name?.className).not.toMatch(/truncate|line-clamp/);
+  });
+
   it('sends the post into the tapped conversation and closes', () => {
     const onClose = open();
     button('New').click();
@@ -182,5 +199,25 @@ describe('PostShareSheet', () => {
     open();
     button('Partager via').click();
     expect(sharePostLinkOut).toHaveBeenCalledWith('p1');
+  });
+});
+
+describe('PostShareSheet - unnamed groups', () => {
+  it('draws the members faces for a group with no name, and not for a named one', async () => {
+    const { globalConvs } = await import('$lib/stores/globalChatSingleton.svelte');
+    const [id, bare] = convo('g-bare', '', 5);
+    globalConvs.conversations.set(id, bare);
+    try {
+      open();
+      const cell = (aria: string) =>
+        [...document.querySelectorAll('[data-share-grid] li button')].find((b) =>
+          (b.getAttribute('aria-label') ?? '').includes(aria)
+        );
+      const faces = [...document.querySelectorAll('[data-unnamed-group-face]')];
+      expect(faces.length).toBeGreaterThanOrEqual(2);
+      expect(cell('New')?.querySelector('[data-unnamed-group-face]')).toBeNull();
+    } finally {
+      globalConvs.conversations.delete(id);
+    }
   });
 });

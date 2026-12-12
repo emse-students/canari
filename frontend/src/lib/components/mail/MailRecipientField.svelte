@@ -39,6 +39,8 @@
 
   /** The shortest text the directory is asked about. */
   const MIN_QUERY = 2;
+  /** More than a screen holds: the list scrolls (`max-h` on the list), so a long answer stays reachable. */
+  const MAX_SUGGESTIONS = 20;
 
   async function ask(value: string) {
     const ticket = ++asked;
@@ -55,7 +57,9 @@
       const found = await api.directory(value);
       if (ticket !== asked) return;
       const chosen = new Set(recipients.map((r) => r.address.toLowerCase()));
-      suggestions = found.filter((s) => !chosen.has(s.address.toLowerCase())).slice(0, 6);
+      suggestions = found
+        .filter((s) => !chosen.has(s.address.toLowerCase()))
+        .slice(0, MAX_SUGGESTIONS);
     } catch (err) {
       if (ticket !== asked) return;
       suggestions = [];
@@ -99,7 +103,7 @@
   }
 </script>
 
-<div class="border-cn-border flex flex-col border-b" data-mail-recipients={id}>
+<div class="border-cn-border-field flex flex-col border-b" data-mail-recipients={id}>
   <div class="flex flex-wrap items-center gap-1.5 px-4 py-1.5">
     <label for={id} class="text-text-muted w-10 shrink-0 text-sm font-semibold">{label}</label>
     {#each recipients as recipient (recipient.address)}
@@ -112,7 +116,7 @@
           initials={getInitials(displayNameOf(recipient))}
           class="text-2xs h-6 w-6 rounded-full"
         />
-        <span class="max-w-48 truncate" title={recipient.address}>{displayNameOf(recipient)}</span>
+        <span class="text-fade max-w-48" title={recipient.address}>{displayNameOf(recipient)}</span>
         <Button
           variant="bare"
           class="text-text-muted hover:text-text-main rounded-full p-0.5"
@@ -127,8 +131,8 @@
       {id}
       type="email"
       bind:value={text}
-      density="compact"
-      class="min-w-32 flex-1 [&_input]:border-transparent [&_input]:bg-transparent"
+      quiet
+      class="min-w-32 flex-1"
       autocomplete="off"
       oninput={(e) => void ask(e.currentTarget.value)}
       {onkeydown}
@@ -144,7 +148,8 @@
       id="{id}-suggestions"
       role="listbox"
       aria-label={m.mail_directory_label()}
-      class="bg-cn-surface flex flex-col pb-1"
+      class="bg-cn-surface flex max-h-[40dvh] touch-pan-y flex-col overflow-y-auto pb-1"
+      data-mail-suggestions
     >
       <li class="text-text-muted px-4 py-1 text-xs font-bold" role="presentation">
         {m.mail_directory_title()}
@@ -162,10 +167,10 @@
               class="h-8 w-8 shrink-0 rounded-full text-xs"
             />
             <span class="flex min-w-0 flex-col">
-              <span class="text-text-main truncate text-sm font-bold"
+              <span class="text-text-main text-fade text-sm font-bold"
                 >{displayNameOf(suggestion)}</span
               >
-              <span class="text-text-muted truncate text-xs">{suggestion.address}</span>
+              <span class="text-text-muted text-fade text-xs">{suggestion.address}</span>
             </span>
           </Button>
         </li>

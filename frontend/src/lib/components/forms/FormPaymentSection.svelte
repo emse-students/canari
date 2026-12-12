@@ -73,7 +73,7 @@
     /** Whether that association has finished its payment setup and can actually be paid. */
     associationCanBePaid: boolean;
     /**
-     * Whether the linked association's KIND sells at all (`kindHasSection(type, 'payments')`): a
+     * Whether the linked association's KIND sells at all (`kindHasSection(type, 'shop')`): a
      * list or an institution collects nothing, so no price is offered for its forms. A form that
      * already carries one stays readable, frozen.
      */

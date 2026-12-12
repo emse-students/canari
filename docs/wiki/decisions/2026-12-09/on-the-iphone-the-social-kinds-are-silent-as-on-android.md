@@ -1,0 +1,3 @@
+# On the iPhone the social kinds are silent, as on Android
+
+Owner, 2026-12-09. Posts, likes, new followers and similar social kinds carry NO `sound` in their APNs payload (the key is omitted, never `"default"`) and their local twin posts none; they still show as banners. Messages, mentions, message reactions, forms and comments keep their sound. Principle 3 (your attention is not for sale). The lead aligned with Android as a reversible choice: payment and Lydia notices are on the same silent social channel (`canari_social`), so they are silent on the iPhone too. Mechanism: [sounds](../../frontend/sounds.md#seven-more-gazouillis-and-what-stays-silent-owner-2026-12-09).

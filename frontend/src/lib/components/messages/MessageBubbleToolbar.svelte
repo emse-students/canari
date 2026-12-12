@@ -1,8 +1,10 @@
 <script lang="ts">
+  import Button from '../ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
     Reply,
     Forward,
+    Download,
     FaceSlightlySmilingPlus,
     Pencil,
     Trash2,
@@ -26,6 +28,8 @@
     onReply?: () => void;
     /** Called when the forward button is clicked. Omit to hide the button. */
     onForward?: () => void;
+    /** Called when "Telecharger" is chosen (a decrypted photo or video). Omit to hide the item. */
+    onDownload?: () => void;
     /** Called when a quick-reaction emoji is clicked. Omit to hide the reaction button. */
     onReact?: (emoji: string) => void;
     /** Emojis the current user already reacted with (highlights them in the quick bar). */
@@ -54,6 +58,7 @@
     showEmojiPicker,
     onReply,
     onForward,
+    onDownload,
     onReact,
     userReactions = [],
     onToggleEmojiPicker,
@@ -72,7 +77,7 @@
   // A media message's edit is its caption's, so it is offered too (owner, 2026-11-11).
   const canEdit = $derived(!isDeleted && isOwn && !!onEdit);
   const canDelete = $derived(!isDeleted && (isOwn || canModerate) && !!onDelete);
-  const hasMenu = $derived(!!onForward || !!onPin || canEdit || canDelete);
+  const hasMenu = $derived(!!onForward || !!onDownload || !!onPin || canEdit || canDelete);
 
   /**
    * The strip stays put while either popover is open, otherwise it follows the row's hover.
@@ -366,6 +371,21 @@
             <Forward size={16} />
             {m.msg_forward_label()}
           </button>
+        {/if}
+        {#if onDownload}
+          <Button
+            variant="bare"
+            role="menuitem"
+            onclick={(e) => {
+              e.stopPropagation();
+              closeAll();
+              onDownload?.();
+            }}
+            class="text-text-main flex items-center gap-2.5 px-3 py-2 text-sm hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Download size={16} />
+            {m.common_download_label()}
+          </Button>
         {/if}
         {#if onPin}
           <button

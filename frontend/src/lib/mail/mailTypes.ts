@@ -52,7 +52,7 @@ export interface ConversationSummary {
   date: number;
   messageCount: number;
   unreadCount: number;
-  /** The senders, newest first, as Zimbra lists them. */
+  /** The senders, OLDEST first, as Zimbra lists them (`rowParticipants` reverses them for the row). */
   senders: MailAddress[];
   flags: ItemFlags;
 }

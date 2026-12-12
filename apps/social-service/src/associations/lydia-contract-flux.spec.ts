@@ -1,8 +1,8 @@
 /**
  * `measureLydiaFlux` on canned rows: the flux is paid minus refunded, association by association,
  * PostgreSQL's bigint strings are read as numbers, the totals are the SUMS of the per-association
- * rows (one definition of the flux), and a payment counted nowhere or a ledger row a bridge
- * contradicts ACCUSES at ERROR. The SQL itself is proven against PostgreSQL in
+ * rows (one definition of the flux), a historical-account payment is counted AND shown, and a
+ * payment counted nowhere ACCUSES at ERROR. The SQL itself is proven against PostgreSQL in
  * lydia-contract-flux.integration.spec.ts. Every number and id is made up for the test.
  */
 import { Logger } from '@nestjs/common';
@@ -26,12 +26,11 @@ function fakeQuery(
 const zero = {
   paidCents: '0',
   paymentCount: 0,
-  excludedCents: '0',
-  excludedCount: 0,
+  historicalCents: '0',
+  historicalCount: 0,
   untraceableCents: '0',
   untraceableCount: 0,
   recordWithoutToken: 0,
-  contradictionCount: 0,
 };
 
 describe('measureLydiaFlux', () => {
@@ -55,8 +54,8 @@ describe('measureLydiaFlux', () => {
           associationId: B,
           paidCents: '10000',
           paymentCount: 2,
-          excludedCents: '500',
-          excludedCount: 1,
+          historicalCents: '500',
+          historicalCount: 1,
         },
       ],
       [{ associationId: B, refundedCents: '345', refundCount: 1 }],
@@ -72,8 +71,8 @@ describe('measureLydiaFlux', () => {
       refundedCents: 345,
       refundCount: 1,
       fluxCents: 12_000,
-      excludedCents: 500,
-      excludedCount: 1,
+      historicalCents: 500,
+      historicalCount: 1,
       untraceableCount: 0,
     });
     // Sorted by flux, descending; a list has its own row.
@@ -81,7 +80,7 @@ describe('measureLydiaFlux', () => {
       ['Beta', 'list', 9_655],
       ['Alpha', 'association', 2_345],
     ]);
-    for (const k of ['paidCents', 'refundedCents', 'fluxCents', 'excludedCents'] as const) {
+    for (const k of ['paidCents', 'refundedCents', 'fluxCents', 'historicalCents'] as const) {
       expect(measure.byAssociation.reduce((n, s) => n + s[k], 0)).toBe(measure[k]);
     }
     expect(query).toHaveBeenCalledWith(expect.any(String), ['2031-03-05', '2032-03-05']);
@@ -95,16 +94,10 @@ describe('measureLydiaFlux', () => {
     );
   });
 
-  it('accuses a payment counted nowhere and a ledger row a bridge contradicts', async () => {
-    const query = fakeQuery(
-      [{ ...zero, associationId: A, untraceableCount: 2, contradictionCount: 1 }],
-      []
-    );
+  it('accuses a payment counted nowhere', async () => {
+    const query = fakeQuery([{ ...zero, associationId: A, untraceableCount: 2 }], []);
     await measureLydiaFlux(query, '2031-03-05', '2032-03-05', logger);
     const lines = error.mock.calls.map((c) => String(c[0])).join('\n');
     expect(lines).toContain('2 Lydia payment(s) name no Business');
-    expect(lines).toContain(
-      "1 payment(s) on a Business recorded as enrolled AND held as a bridge's"
-    );
   });
 });

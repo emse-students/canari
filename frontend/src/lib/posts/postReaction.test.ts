@@ -3,39 +3,11 @@
  * announcement that carries a like given in the reel viewer to the cards on screen.
  */
 import { describe, expect, it, vi } from 'vitest';
-import {
-  onPostReactions,
-  publishPostReactions,
-  sendPostReaction,
-  toggledReactions,
-} from './postReaction';
-import { addReaction, removeReaction } from '$lib/posts/api';
+import { onPostReactions, publishPostReactions, toggledReactions } from './postReaction';
 
-vi.mock('$lib/posts/api', () => ({ addReaction: vi.fn(), removeReaction: vi.fn() }));
 vi.mock('$lib/moderation/muteCheck', () => ({
-  assertNotMuted: vi.fn(() => Promise.resolve()),
   cachedMuteStatus: vi.fn(() => null),
 }));
-
-describe('sendPostReaction', () => {
-  it("hands back the server's tally with its map, so no caller keeps a stale one", async () => {
-    vi.mocked(addReaction).mockResolvedValue({
-      ok: true,
-      reactions: { reader: "J'aime" },
-      otherReactionCounts: { "J'aime": 4 },
-    });
-    expect(await sendPostReaction('p1', "J'aime", false)).toEqual({
-      reactions: { reader: "J'aime" },
-      otherReactionCounts: { "J'aime": 4 },
-    });
-    // Taken back: the answer's tally - or its absence, for a reader nothing is withheld from.
-    vi.mocked(removeReaction).mockResolvedValue({ ok: true, reactions: {} });
-    expect(await sendPostReaction('p1', "J'aime", true)).toEqual({
-      reactions: {},
-      otherReactionCounts: undefined,
-    });
-  });
-});
 
 describe('toggledReactions', () => {
   it('adds a reaction, replaces another, and takes the same one back', () => {

@@ -130,7 +130,7 @@
         bind:value={query}
         placeholder={m.chat_search_discussion_placeholder()}
         aria-label={m.chat_search_discussion_label()}
-        class="border-cn-border text-text-main focus:border-accent-icon w-full rounded-xl border bg-(--cn-surface) py-2.5 pr-3 pl-9 text-sm outline-none"
+        class="border-cn-border text-text-main w-full rounded-xl border bg-(--cn-surface) py-2.5 pr-3 pl-9 text-sm outline-none"
       />
     </div>
 
@@ -168,15 +168,16 @@
                       id={cand.conversation.id}
                       imageMediaId={cand.conversation.imageMediaId}
                       name={cand.label}
+                      unnamed={cand.unnamedGroup}
                       fill
                     />
                   {/if}
                 </span>
-                <span class="text-text-main line-clamp-2 w-full text-xs leading-tight">
+                <span class="text-text-main text-fade w-full text-xs leading-tight">
                   <EmojiText text={cand.label} />
                 </span>
                 {#if cand.community}
-                  <span class="text-text-muted text-2xs w-full truncate">
+                  <span class="text-text-muted text-2xs text-fade w-full">
                     <EmojiText text={cand.community} />
                   </span>
                 {/if}

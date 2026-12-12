@@ -100,6 +100,8 @@ translucency. The layout and the reasons are in [chat](modules/chat.md#the-conve
 | iOS 16-25 app (the deployment target is 16.0) | native CLASSIC `UITabBar`, full width, the system's default translucent material - reads as a flat dark band in dark mode | `.glass-chrome`: every iOS WebKit from 16 has `-webkit-backdrop-filter`, so the CSS glass is drawn; the `@supports not` branch never runs on an iPhone |
 | Android app, website | web `BottomNav`, opaque on purpose (no content needs blurring under it) | `.glass-chrome`, opaque under `@supports not (backdrop-filter)` (Chrome/WebView before 76) or `prefers-reduced-transparency` |
 
+**THE RESERVE IS THE MEASURE, RE-TAKEN WHEN THE SAFE AREA SETTLES (2026-12-08).** The last row of every scrolling page sat under the native bar on the iPhone (owner's screenshots, light and dark): the plugin's measure is taken as the bar is configured, and a read before UIKit applies the home-indicator inset comes short (cause inferred from the code, to be read on the phone). A floor over that number was tried and refused: it patched a stale read (a fallback), left `nativeTabBar.inset` and the guided tour's band on the raw number, and would add a gap under the iOS 26 pill if the pill is truly smaller. `NativeTabBar` now observes a hidden probe whose height is `env(safe-area-inset-bottom)` and measures the bar again when it changes; ONE number (`publishInsets`) feeds `--bottom-nav-reserve`, `nativeTabBar.inset` and the tour band. `NativeTabBar.svelte.test.ts` holds the stale-then-settled path. The conversation header is glass again in the phone apps (2026-12-09, [chat](modules/chat.md)).
+
 The bottom reservation is ONE fact per bar: the web bar's `--bottom-nav-reserve` is its own height plus the home-indicator strip, and the native bar overwrites that variable with the plugin's MEASURED inset (`getTabBarInsets`: 83 px for the classic bar on a notched iPhone, `NativeTabBar.svelte.test.ts`), so an opaque classic bar sits flush on the content exactly as the glass pill does. The two fallbacks set only `--glass-*` paint variables (`postsPanelOffset.test.ts` refuses a length there), so the opaque chrome keeps the translucent chrome's geometry. **The report of 2026-11-22** (an iPhone without Liquid Glass: a black band between the header and the tab pill, the first tab clipped to "...ations") was a build from `1.6.0`-`1.6.8` - its labels were "Associations / Suivis / Mon espace", which `1.6.9` renamed. Both symptoms were that build's on EVERY phone, glass or not: the tab row did not cancel the column's top padding (32 px under the header, 8 px since `1.6.9`, #3220, now cancelled with the token itself), and the three labels overflowed at 390 px (fitted in `1.6.9`). Measured on dev 2026-11-22 at 390x844 with the classic bar and the opaque fallback simulated: pill 8 px under the header, content running under the bar to the screen's edge, no tab row overflow at 390, 375, 360 or 320 px. No iPhone below iOS 26 is on the bench, so that measure stands as the only one ([closed readings](../device-verification.md#readings-closed-on-2026-11-23---no-hand-can-take-them)).
 
 **AND THE VIDEO PLAYER'S CONTROLS, 2026-11-09 (owner: *"du liquid glass, de belles choses"*)** - they float over moving pixels, so they qualify, with their own sibling material `.glass-video`: a DARK tint (black 28 %, both themes - a video is dark whatever the theme), a 12 px blur instead of 18 px (it sits over a decoder), a specular top rim and a sheen. White glyphs; the brand yellow only on the played part of a scrubber and the sound-on glyph. Only short-lived or small pieces wear it (a play disc, a 28 px speaker, the lightbox bar while shown), a hidden one is unmounted rather than made transparent, and it flattens under the same fallbacks plus `prefers-contrast: more`, and on Android until the Mi 9T measurement ([video-player](modules/video-player.md#the-glass)).
@@ -1585,6 +1587,16 @@ class attribute that spans lines is how the 2026-09-13 overlay sweep left two co
 
 Every value here was read off the running app, not off the Tailwind docs: `max-w-4xl` 896,
 `max-w-5xl` 1024, `max-w-[42.5rem]` 680, `max-w-2xl` 672, `max-w-md` 448.
+
+### 17.11 The shop wall is wider, and still `auto-fill` (2026-12-06, corrected 2026-12-08)
+
+A shop tile (`ProductCard`, `MembershipCard`) carries a title, a badge, five amount chips and a
+full-width button, so it has its own wall, `SHOP_CARD_GRID` in `layout/cardGrid.ts`, with a 24rem
+minimum instead of 15rem. On 2026-12-06 it was also switched to `auto-fit` so that "a lone product
+spans the full width"; that is exactly the 17.3 defect again, and the owner's reading on
+2026-12-08 was a single recharge tile stretched across a 1600px page. It is `auto-fill` again:
+empty tracks are kept and a lone tile stays 24-32rem wide. `cardGrid.test.ts` now refuses
+`auto-fit` in the shop wall as it does in `CARD_GRID`.
 
 ## 18. One association, one colour - the defect that was two right answers
 
@@ -3519,7 +3531,7 @@ No key fingerprint or technical id on a normal screen: the waiting device's own 
 - `banner-notice` (`#f59e0b`) is the one fixed strong warning strip and stays: it is a warning colour with ink text, not an accent.
 - Dead tokens found by the sweep: `cn-accent` (text, border, bg) never existed in the theme, so those classes painted nothing; they now map to the accent tokens.
 
-**The active place is an ink glyph on a yellow pill** (board variant B). The accent alone is 1.66:1 on the bar and `accent-icon` as a bare glyph only 3.37:1 on white, 3.06 on the page grey, so the cue is the pill plus the ink glyph (10.35:1). Web bottom nav: the icon box is a 56 x 32 px `rounded-full` span, `bg-accent text-on-accent` when active (the hit area stays the whole column, the pill is paint; `motion-safe:` transition). Feed tabs: the sliding pill is the solid `bg-accent` and the selected label `text-on-accent`. **Feed tab widths come from the labels (`flex-auto`) but a tab may shrink to any width (`min-w-0`, `[overflow-wrap:anywhere] break-words hyphens-auto`, as the Thème control's segment), so no tab overflows at any font scale** (`font_scale` 2.0, 1.8.1-alpha.2: the `min-w-min` floor made the row scroll and the centred middle tab hid "Organisations" under the start fade as "rganisations"; equal thirds would hyphenate "Organisa-tions" while "Campus" has room, which `flex-auto` avoids; a row still crowded at its longest words drops ONE text step by measurement (`data-compact`, re-decided on every tab or row resize, never by viewport width), and only then scrolls, the selected tab revealed whole with the fade's width kept clear before its first letter; no scroll-snap, which would re-snap the programmatic reveal; it never breaks a word). **An OPAQUE indicator under a label states the order: the scroller `isolate`, the indicator `z-0`, every label `z-1`, and the indicator moves by a 2D `translateX`, never `translate3d`** (iPhone 12, `1.6.9-alpha.4`: the yellow pill was drawn OVER its own label, and only there, because the iPhone's larger text overflows the row, turning on the `scrollFades` mask; iOS WebKit then painted the permanently composited `translate3d` pill over the later, uncomposited labels. The same overpaint existed under the old 20 % tint and only tinted the labels, which is why the accent change surfaced it. Not reproduced in desktop WebKit, which does not composite overflow scrolling the iOS way; guarded by `FeedTabRow.svelte.test.ts`, the iPhone reading owed). **Native tab bar (iOS Liquid Glass / Android system bar): the selected pill is drawn by the system and is not ours to colour, so only the selected glyph bitmap is ours, `accent-icon` (`TAB_ICON_CLASSES.selected`); the ink-on-yellow pill exists on the web bars only.**
+**The active place is an ink glyph on a yellow pill** (board variant B). The accent alone is 1.66:1 on the bar and `accent-icon` as a bare glyph only 3.37:1 on white, 3.06 on the page grey, so the cue is the pill plus the ink glyph (10.35:1). Web bottom nav: the icon box is a 56 x 32 px `rounded-full` span, `bg-accent text-on-accent` when active (the hit area stays the whole column, the pill is paint; `motion-safe:` transition). Feed tabs: the sliding pill is the solid `bg-accent` and the selected label `text-on-accent`. **Feed tab widths come from the labels (`flex-auto`) and a tab never shrinks nor breaks a word (`shrink-0 whitespace-nowrap`; Android emulator at 130 % text, 2026-12-12: "Organisa-tions", "Cam-pus" - this reverses the 1.8.1-alpha.2 rule that wrapped labels inside a word): when the row is crowded it drops ONE text step by measurement (`data-compact`, re-decided on every tab or row resize, never by viewport width), and then scrolls sideways under the `scrollFades` mask, the selected tab revealed whole with the fade width kept clear before its first letter; no scroll-snap, which would re-snap the programmatic reveal. **An OPAQUE indicator under a label states the order: the scroller `isolate`, the indicator `z-0`, every label `z-1`, and the indicator moves by a 2D `translateX`, never `translate3d`** (iPhone 12, `1.6.9-alpha.4`: the yellow pill was drawn OVER its own label, and only there, because the iPhone's larger text overflows the row, turning on the `scrollFades` mask; iOS WebKit then painted the permanently composited `translate3d` pill over the later, uncomposited labels. The same overpaint existed under the old 20 % tint and only tinted the labels, which is why the accent change surfaced it. Not reproduced in desktop WebKit, which does not composite overflow scrolling the iOS way; guarded by `FeedTabRow.svelte.test.ts`, the iPhone reading owed). **Native tab bar (iOS Liquid Glass / Android system bar): the selected pill is drawn by the system and is not ours to colour, so only the selected glyph bitmap is ours, `accent-icon` (`TAB_ICON_CLASSES.selected`); the ink-on-yellow pill exists on the web bars only.**
 
 **Emoji on yellow.** Noto's face is `#fde030` to `#f4a223` with no outline, 1.0 to 1.3:1 against the fill, so a face dissolves on `bg-accent`. Chrome therefore never puts an emoji on the SOLID fill: a selected reaction is the 20 % tint (`bg-accent/20`), and an emoji-only message is already drawn naked, without its bubble. A text message with an emoji inside the own (yellow) bubble is unchanged and still has the problem; it is the bubble colour, a content decision outside this sweep.
 
@@ -3590,7 +3602,7 @@ Decided after the owner reviewed every screen on web, Android and iOS
   [controls](controls.md)), with an accessible label from Paraglide (`common_back`, or `common_back_to`
   naming the parent). The system back gesture or button does the same thing. On native the navigation
   bar is OPAQUE, not a floating pill.
-- **ONE component draws it: `layout/PageHeader.svelte`** (`backHref` is the explicit parent route the
+- **ONE component draws the arrow: `layout/BackArrow.svelte`**, placed by `layout/PageHeader.svelte` (and by the search page, whose header is a field, not a title) (`backHref` is the explicit parent route the
   page passes). The arrow is a link carrying `data-back-link`: `navigation/backToOrigin.ts` makes it a
   history step only when the app itself navigated here from another section, and leaves it as the
   explicit parent link on a cold open, a shared link or a reload. Deterministic, never a guess.
@@ -3609,3 +3621,36 @@ Decided after the owner reviewed every screen on web, Android and iOS
   master-detail shell over `PageContainer`, [entry](../backlog.d/p2-ui-desktop-layout-shell-and-its-migration.md).
 - **The button corner stays 8px** (owner, 2026-12-08, confirming 2026-11-07): `rounded-lg`, the
   `--radius-lg` step. 999px is for chips, filters and badges only.
+
+## 30. One-line text fades, it is never cut with an ellipsis
+
+Owner, 2026-12-10 ([decision](../decisions/2026-12-10/one-line-text-fades-never-an-ellipsis.md)). A
+line that does not fit on ONE line fades out over its last `2em`; **no `text-overflow: ellipsis`, no
+`truncate`, in the main lists**. Multi-line clamps (`line-clamp-2`) stay as they are, and the
+message search-hit rows are outside this change.
+
+**The utility is `.text-fade` in `app.css`, one copy.** It sets `overflow: hidden`,
+`white-space: nowrap` and a mask gradient. **The fade shows only when the text overflows**, with no
+script: `overflow: hidden` makes the box a scroll container, a `scroll(self inline)` timeline is
+INACTIVE while nothing overflows (so the animation carrying the mask does not apply) and becomes
+active as soon as the content is wider (Chrome 115+, Safari 26). A short name therefore never
+fades. Where scroll-driven animations are missing (Firefox today) the mask is always on: a text
+ends well before the last `2em` unless it nearly fills the line, so only that rare case is softened,
+and the failure is cosmetic, not a cut. `:dir(rtl)` flips the gradient. The box needs `min-w-0`
+when it is a flex child.
+
+**Search placeholders are short** (`chat_list_search_placeholder` is "Rechercher" / "Search", the
+mail one "Rechercher un mail"): the cut the owner saw was on a DESKTOP, in the Discussions sidebar,
+which is `md:w-80` = 320 px wide at every window width (1280 and 1920 alike), so the field is about
+240 px, and about 190 px of text once the magnifier inset is taken (the same budget as a 360 px
+phone). The field's type is `text-base` (16 px, the field's own, not the sidebar's 15 px body), left
+as it is: the text was the problem, not the size. Shorten the text before shrinking the type; if a size must drop,
+use a `--text-*` step. `textFade.test.ts` holds the utility, its users and the placeholder lengths.
+
+**The last two ellipses (2026-12-11).** The revealed author line (`RevealedAuthorLine.svelte`) uses
+`.text-fade`. The iOS conversation pill's title is drawn by the native button: `titleLineBreakMode`
+is `.byClipping` and `CanariButton.layoutSubviews` (system-components patch, `ButtonComponent.swift`)
+puts a `CAGradientLayer` mask on the title's label, over its last `2em`, only when the measured text
+is wider than the label, mirrored for right-to-left. Every layout pass decides it from the measure,
+so no timer. NOT YET READ ON A DEVICE: the label is found by walking the subviews, which the
+configuration API does not expose. The "Ajouter un commentaire..." placeholder is not a name and stays.

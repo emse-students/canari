@@ -1,8 +1,10 @@
+import type { DeviceClass, DominantPointer } from './playContext';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
+import { packMoves } from './movePacking';
 import type { ReplaySource, TimedMove } from './replay';
 
 export interface MinesweeperChallengeResponse {
@@ -44,7 +46,17 @@ export interface MinesweeperStanding {
 }
 
 /** Why the server asks a moderator to read a score of the top (`minesweeper.review.ts`). */
-export type ReviewReason = 'unwitnessed' | 'low_odds' | 'repeated_rejections' | 'dom_tampered';
+export type ReviewReason =
+  | 'unwitnessed'
+  | 'low_odds'
+  | 'repeated_rejections'
+  | 'dom_tampered'
+  | 'no_travel_time'
+  | 'no_long_pauses'
+  | 'fast_game_pace'
+  | 'fast_median_gap'
+  | 'narrow_rhythm'
+  | 'no_flags_or_chords';
 
 export interface LeaderboardEntry {
   /** The score row itself - what a global admin's "remove this score" names. */
@@ -159,6 +171,17 @@ export async function startMinesweeperChallenge(): Promise<MinesweeperChallengeR
 }
 
 /**
+ * What goes with a win besides its log, each field absent from a build that did not measure it: whether something
+ * drew on the board (`domAudit.ts`), and what the game was played with (`playContext.ts`). Context for a moderator,
+ * never a reason the server refuses.
+ */
+export interface SubmitContext {
+  domTampered?: boolean;
+  pointerType?: DominantPointer;
+  deviceClass?: DeviceClass;
+}
+
+/**
  * Submits a timed move log for server-side replay verification. The last move's `t` is the game
  * length (`claimedDurationMs`): the server refuses a log that does not end where the game did.
  */
@@ -166,14 +189,18 @@ export async function submitMinesweeperChallenge(
   challengeId: string,
   moves: TimedMove[],
   claimedDurationMs: number,
-  domTampered?: boolean
+  context: SubmitContext = {}
 ): Promise<MinesweeperSubmitResponse> {
+  const { domTampered, pointerType, deviceClass } = context;
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
     body: JSON.stringify({
-      moves,
+      // Packed (`movePacking.ts`): the JSON log was 20-40 KB and a filter in front of the service refused it.
+      packedMoves: packMoves(moves),
       claimedDurationMs,
       ...(domTampered === undefined ? {} : { domTampered }),
+      ...(pointerType === undefined ? {} : { pointerType }),
+      ...(deviceClass === undefined ? {} : { deviceClass }),
     }),
   });
   if (!res.ok) {
@@ -312,6 +339,60 @@ export interface MinesweeperReplayData extends ReplaySource {
 export async function fetchMinesweeperReplay(scoreId: string): Promise<MinesweeperReplayData> {
   const res = await apiFetch(`${minesweeperBase()}/scores/${encodeURIComponent(scoreId)}/replay`);
   if (!res.ok) throw await refusalFromResponse(res, 'Failed to load the replay');
+  return res.json();
+}
+
+/** One feature of a game's rhythm, with where it stands among the others' games. */
+export interface MinesweeperProfileMetric {
+  key:
+    | 'medianGapMs'
+    | 'p95GapMs'
+    | 'longShare'
+    | 'fastShare'
+    | 'peakRate'
+    | 'travelRho'
+    | 'gapTail';
+  value: number | null;
+  /** The 5th, 50th and 95th percentile of the OTHER players' games; null with none. */
+  others: { p5: number; p50: number; p95: number } | null;
+  /** The same for the same player's other games. */
+  own: { p5: number; p50: number; p95: number } | null;
+  /** The share of the other players' games strictly below this value (0..1); null when unknown. */
+  rank: number | null;
+}
+
+/** A game's rhythm against the same player's others and everybody else's (a global admin's read). */
+export interface MinesweeperProfile {
+  scoreId: string;
+  userId: string;
+  displayName: string;
+  durationMs: number;
+  moveCount: number;
+  tooShort: boolean;
+  /** The shared edges of the histograms, in ms (one more than there are bins). */
+  edges: number[];
+  /** Shares of the gaps per bin, summing to 1; `own` and `others` are null with no such game. */
+  game: number[];
+  own: number[] | null;
+  others: number[] | null;
+  ownGames: number;
+  otherGames: number;
+  metrics: MinesweeperProfileMetric[];
+  /** Kolmogorov-Smirnov distances (0 identical, 1 disjoint) of this game's gaps to each reference. */
+  ks: { vsOwn: number | null; vsOthers: number | null };
+  witnessed: boolean | null;
+  honestOdds: number | null;
+  /** What the game was played with (`playContext.ts`); null for a build that did not say. Context, never a mark. */
+  pointerType: DominantPointer | null;
+  deviceClass: DeviceClass | null;
+  /** The account's wins over the ranked challenges it started (a win not yet sent counts as not won). */
+  account: { started: number; won: number; winRate: number | null };
+}
+
+/** The rhythm of one game against the others (global admin only; 404 when no replay was kept). */
+export async function fetchMinesweeperProfile(scoreId: string): Promise<MinesweeperProfile> {
+  const res = await apiFetch(`${minesweeperBase()}/scores/${encodeURIComponent(scoreId)}/profile`);
+  if (!res.ok) throw await refusalFromResponse(res, 'Failed to load the profile');
   return res.json();
 }
 

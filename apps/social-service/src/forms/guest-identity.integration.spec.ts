@@ -218,6 +218,5 @@ maybe("a guest's name and e-mail, against PostgreSQL (migration 138)", () => {
     expect(lastCheckout?.payerEmail).toBe('payer@x.fr');
     const [row] = await stored(formId);
     expect(row.guestEmail).toBeNull();
-    expect(row.email).toBeNull();
   });
 });

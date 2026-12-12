@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const net = vi.hoisted(() => ({
   urls: [] as string[],
-  answer: (_url: string): Response | Promise<Response> => new Response(null, { status: 404 }),
+  answer: (_url: string): Response | Promise<Response> => noFace(),
 }));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(async (url: string) => {
@@ -50,10 +50,18 @@ const settle = async () => {
 beforeEach(() => {
   forgetMailGravatarFaces();
   net.urls = [];
-  net.answer = () => new Response(null, { status: 404 });
+  net.answer = () => noFace();
   logs.warned = [];
   switchState.on = true;
 });
+
+/** The relay's answer for a sender with no Gravatar: 200, JSON. */
+function noFace(): Response {
+  return new Response(JSON.stringify({ found: false }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
 
 describe('mailGravatarFaces', () => {
   it("hashes the trimmed, lowercased address with SHA-256 - Gravatar's key", async () => {
@@ -78,7 +86,15 @@ describe('mailGravatarFaces', () => {
     expect(net.urls).toHaveLength(1);
   });
 
-  it('holds a 404 as "no face", silently', async () => {
+  it('a 404 is "no such route": the initials, and said', async () => {
+    net.answer = () => new Response(null, { status: 404 });
+    wantGravatar('jane.doe@example.com', on);
+    await settle();
+    expect(gravatarFaceOf('jane.doe@example.com')).toBeNull();
+    expect(logs.warned).toHaveLength(1);
+  });
+
+  it('holds a 200 JSON `{ found: false }` as "no face", silently', async () => {
     wantGravatar('jane.doe@example.com', on);
     await settle();
     expect(gravatarFaceOf('jane.doe@example.com')).toBeNull();
@@ -165,7 +181,7 @@ describe('mailGravatarFaces', () => {
     wantGravatar('jane.doe@example.com', on);
     await settle();
     expect(gravatarFaceOf('jane.doe@example.com')).toBeUndefined();
-    net.answer = () => new Response(null, { status: 404 });
+    net.answer = () => noFace();
     wantGravatar('jane.doe@example.com', on);
     await settle();
     expect(net.urls).toHaveLength(2);
@@ -204,7 +220,7 @@ describe('mailGravatarFaces', () => {
     flushSync();
     expect(reads).toBe(settled);
     // Another face asks: the throttled one is offered again (its effect re-runs and asks).
-    net.answer = () => new Response(null, { status: 404 });
+    net.answer = () => noFace();
     wantGravatar('john.roe@example.com', on);
     await settle();
     flushSync();
@@ -221,7 +237,7 @@ describe('mailGravatarFaces', () => {
     await settle();
     expect(net.urls).toHaveLength(1);
     hooks.reader.forEach((f) => f());
-    net.answer = () => new Response(null, { status: 404 });
+    net.answer = () => noFace();
     wantGravatar('john.roe@example.com', on);
     await settle();
     expect(net.urls).toHaveLength(2);

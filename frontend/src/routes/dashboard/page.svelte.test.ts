@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 /**
- * THE DASHBOARD HUB, PER READER. Pinned: a member sees identity, Explorer and Compte; a manager
- * adds "Mes associations" (live memberships holding a right, lists under `/lists`); staff add the
- * admin group and the directory; the notification row carries the store's unread count; signing
- * out is the last row of Compte, a button in the danger tone. Every row but that one is a link.
+ * THE DASHBOARD HUB, PER READER. Pinned: a member sees identity, the campus and service tiles
+ * (a grid, Notifications is the bell and not among them) and Compte; a manager adds "Mes
+ * associations" (live memberships holding a right, lists under `/lists`); staff add the admin
+ * group; signing out is the last row of Compte, a button in the danger tone. Every entry but that
+ * one is a link.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
@@ -12,7 +13,6 @@ const state = vi.hoisted(() => ({
   mayOpenAdmin: false,
   globalAdmin: false,
   reviewer: false,
-  unread: 0,
   memberships: [] as unknown[],
   /** When set, the membership probe waits for `release()`: a cold cache on a slow link. */
   hold: null as null | Promise<void>,
@@ -22,7 +22,6 @@ const state = vi.hoisted(() => ({
   adminHangs: false,
 }));
 const signOutByChoice = vi.hoisted(() => vi.fn());
-const loadNotifs = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/stores/auth', () => ({ signOutByChoice }));
 // The badges' store is pinned by its own test; here it answers nothing, so no request leaves.
@@ -35,14 +34,6 @@ vi.mock('$lib/stores/user', () => ({
   currentUserId: () => 'u-1',
   getSavedDisplayName: () => 'Ada Lovelace',
   isGlobalAdmin: () => state.globalAdmin,
-}));
-vi.mock('$lib/stores/postNotifStore.svelte', () => ({
-  postNotifStore: {
-    get unread() {
-      return state.unread;
-    },
-    load: loadNotifs,
-  },
 }));
 vi.mock('$lib/associations/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/associations/api')>()),
@@ -89,14 +80,12 @@ beforeEach(() => {
     mayOpenAdmin: false,
     globalAdmin: false,
     reviewer: false,
-    unread: 0,
     memberships: [],
     hold: null,
     reviewerFails: false,
     adminHangs: false,
   });
   signOutByChoice.mockReset().mockResolvedValue(undefined);
-  loadNotifs.mockReset().mockResolvedValue(undefined);
   vi.spyOn(console, 'debug').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -117,8 +106,8 @@ async function render() {
 
 /** The rows, in page order, as `key -> href` (`null` for an action row). */
 function rows(): [string, string | null][] {
-  return [...document.querySelectorAll<HTMLElement>('[data-hub-row]')].map((el) => [
-    el.dataset.hubRow!,
+  return [...document.querySelectorAll<HTMLElement>('[data-hub-row],[data-hub-tile]')].map((el) => [
+    el.dataset.hubRow ?? el.dataset.hubTile!,
     el.getAttribute('href'),
   ]);
 }
@@ -127,22 +116,21 @@ const groupHeadings = () =>
   [...document.querySelectorAll('section h2')].map((h) => h.id.replace('group-', ''));
 
 describe('dashboard hub', () => {
-  it('shows a member identity, Explorer and Compte, and nothing of a manager or of staff', async () => {
+  it('shows a member identity, the two tile groups and Compte, and nothing of a manager or of staff', async () => {
     state.memberships = [asso({ isAdmin: false })];
     await render();
-    expect(groupHeadings()).toEqual(['explore', 'account']);
+    expect(groupHeadings()).toEqual(['campus', 'services', 'account']);
     expect(keys()).toEqual([
       'profile',
       'calendar',
       'associations',
       'lists',
       'institutions',
+      'directory',
       'shop',
       'forms',
       'bookings',
       'games',
-      'notifications',
-      'directory',
       'settings',
       'sign-out',
     ]);
@@ -161,7 +149,7 @@ describe('dashboard hub', () => {
     ];
     await render();
     // One group per kind, never mixed: associations, then lists.
-    expect(groupHeadings()).toEqual(['explore', 'managed', 'managedLists', 'account']);
+    expect(groupHeadings()).toEqual(['campus', 'services', 'managed', 'managedLists', 'account']);
     const inGroup = (g: string) =>
       [...document.querySelectorAll(`section[aria-labelledby="group-${g}"] [data-hub-row]`)].map(
         (e) => e.getAttribute('data-hub-row')
@@ -181,29 +169,24 @@ describe('dashboard hub', () => {
     state.reviewer = true;
     await render();
     // The admin group has no visible heading: its one row already says it.
-    expect(groupHeadings()).toEqual(['explore', 'account']);
+    expect(groupHeadings()).toEqual(['campus', 'services', 'account']);
     expect(rows()).toContainEqual(['admin', '/admin']);
     expect(document.querySelector('section[aria-labelledby="group-admin"]')).toBeNull();
     // Documents sits with the probed groups, above Compte: arriving, it never pushes sign-out.
     expect(keys().slice(-4)).toEqual(['admin', 'documents', 'settings', 'sign-out']);
   });
 
-  it('carries the unread notification count from the store, and no pill at zero', async () => {
-    state.unread = 3;
+  it('draws the campus and service entries as tiles, and no Notifications entry', async () => {
     await render();
-    const badge = document.querySelector('[data-hub-row="notifications"] [data-hub-badge]');
-    expect(badge?.textContent?.trim()).toBe('3');
-    // The pill is hidden from assistive technology; a sentence is read in its place.
-    expect(badge?.getAttribute('aria-hidden')).toBe('true');
-    const said = document.querySelector('[data-hub-row="notifications"] [data-hub-badge-label]');
-    expect(said?.classList.contains('sr-only')).toBe(true);
-    expect(said?.textContent).toContain('3');
-    expect(document.querySelectorAll('[data-hub-badge]')).toHaveLength(1);
-  });
-
-  it('asks the notification store to load on mount, so a cold open has a count', async () => {
-    await render();
-    expect(loadNotifs).toHaveBeenCalledOnce();
+    expect(document.querySelectorAll('[data-hub-tile]')).toHaveLength(9);
+    expect(document.querySelector('[data-hub-tile="notifications"]')).toBeNull();
+    expect(document.querySelector('[data-hub-row="notifications"]')).toBeNull();
+    expect(
+      document.querySelector('section[aria-labelledby="group-campus"] [data-hub-tile="calendar"]')
+    ).not.toBeNull();
+    expect(
+      document.querySelector('section[aria-labelledby="group-services"] [data-hub-tile="shop"]')
+    ).not.toBeNull();
   });
 
   it('draws Compte at once and reserves NO space for the probed groups, so Compte only moves down', async () => {
@@ -211,7 +194,7 @@ describe('dashboard hub', () => {
     state.hold = new Promise<void>((r) => (release = r));
     state.mayOpenAdmin = true;
     await render();
-    expect(keys().slice(-3)).toEqual(['directory', 'settings', 'sign-out']);
+    expect(keys().slice(-3)).toEqual(['games', 'settings', 'sign-out']);
     // While waiting: a screen-reader status only, out of the flow - nothing that could collapse
     // later and pull sign-out up under a finger.
     const pending = document.querySelector('[data-dashboard-pending]');

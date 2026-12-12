@@ -19,33 +19,20 @@
   import BdeDependentsCard from '$lib/components/associations/edit/BdeDependentsCard.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { resolveUserDisplayName, rosterDisplayName } from '$lib/utils/users/displayName';
+  import { FolderLock } from '@lucide/svelte';
+  import EditSectionHub from '$lib/components/associations/edit/EditSectionHub.svelte';
+  import { buildEditHub, editSectionLabel } from '$lib/associations/editSectionView';
   import {
-    Users,
-    CreditCard,
-    Building2,
-    TriangleAlert,
-    FolderLock,
-    ClipboardList,
-    Users as UsersIcon,
-    HandCoins,
-    Share2,
-    Handshake,
-    Inbox,
-    Globe,
-    CalendarClock,
-  } from '@lucide/svelte';
-  import SectionHub from '$lib/components/navigation/SectionHub.svelte';
-  import type { Crumb, HubIcon, HubRow } from '$lib/components/navigation/breadcrumb';
-  import {
-    EDIT_SECTIONS_BY_KIND,
     editRights,
     editTrail,
+    kindHasBlock,
     kindHasSection,
     editSectionHref,
     mayEnterEditArea,
+    mayOpenEditBlock,
     mayOpenEditSection,
     parseEditSection,
-    visibleEditSections,
+    refusedSectionTarget,
     type EditSection,
   } from '$lib/associations/editSections';
   import AssociationDocumentManager from '$lib/components/associations/AssociationDocumentManager.svelte';
@@ -58,7 +45,7 @@
   import EditFormsTab from '$lib/components/associations/edit/EditFormsTab.svelte';
   import EditBookingsTab from '$lib/components/bookings/organiser/EditBookingsTab.svelte';
   import EditCotisationsTab from '$lib/components/associations/edit/EditCotisationsTab.svelte';
-  import EditDelegationTab from '$lib/components/associations/edit/EditDelegationTab.svelte';
+  import EditCollectionTab from '$lib/components/associations/edit/EditCollectionTab.svelte';
   import EditPartnershipsTab from '$lib/components/associations/edit/EditPartnershipsTab.svelte';
   import EditProposalsTab from '$lib/components/associations/edit/EditProposalsTab.svelte';
   import {
@@ -67,7 +54,6 @@
   } from '$lib/associations/activePaymentProvider.svelte';
   import { wordingFor } from '$lib/associations/kindWording';
   import { setPageTitle } from '$lib/seo/pageTitle.svelte';
-  import LydiaBusinessOnboardingForm from '$lib/components/associations/edit/LydiaBusinessOnboardingForm.svelte';
   import { m } from '$lib/paraglide/messages';
 
   let asso = $state<Association | null>(null);
@@ -139,8 +125,8 @@
   let canManageForms = $derived(rights.forms);
   let canManagePartnerships = $derived(rights.partnerships);
   /**
-   * The proposal queue: republications (D38) and co-organisations (D39). The section key stays
-   * `republications`: notifications already in people's lists deep-link to it.
+   * The proposal queue: republications (D38) and co-organisations (D39), the `collaborations`
+   * section; the old `republications` segment redirects to it.
    */
   let canHandleProposals = $derived(rights.proposals);
   /**
@@ -150,11 +136,8 @@
    */
   let canManagePayoutAccount = $derived(rights.payoutAccount);
 
-  /** Paiements tab: boutique and/or the payment account. */
-  let canManagePaymentsSection = $derived(canManagePayoutAccount || canManageProducts);
-
   /**
-   * The Danger tab holds TWO controls the server rights DIFFERENTLY, and gating the tab on the
+   * The archive section holds TWO controls the server rights DIFFERENTLY, and gating the tab on the
    * stricter of the two hid the other one from everybody entitled to it.
    *
    * Archiving is `PATCH :id { archived }`, which the server admits through
@@ -166,7 +149,7 @@
    * BDE member holding the power to administer associations found the section absent (reported
    * 2026-09-09).
    *
-   * The tab therefore opens on the right to ARCHIVE, and the delete card carries its own tier.
+   * The section therefore opens on the right to ARCHIVE, and the delete card carries its own tier.
    */
   let canArchiveAssociation = $derived(rights.archive);
   /**
@@ -181,62 +164,7 @@
    * global admin alone (`INSTITUTION_DELETE_ADMIN_ONLY`): `rights.delete` carries both rules.
    */
   let canDeleteAssociation = $derived(rights.delete);
-  /**
-   * The audience tab (WP-B): the server admits a global admin, or a BDE star writing an association
-   * or a list of its own campus; an institution's audience is a global admin's alone
-   * (`AUDIENCE_INSTITUTION_ADMIN_ONLY`). A member of the association is never enough.
-   */
-  let canEditAudience = $derived(rights.audience);
-
   const slug = $derived((page.params as Record<string, string>).slug);
-
-  const SECTION_ICONS: Record<EditSection, HubIcon> = {
-    profile: Building2,
-    members: Users,
-    payments: CreditCard,
-    documents: FolderLock,
-    achats: UsersIcon,
-    cotisations: HandCoins,
-    delegation: Share2,
-    formulaires: ClipboardList,
-    reservations: CalendarClock,
-    partnerships: Handshake,
-    republications: Inbox,
-    audience: Globe,
-    danger: TriangleAlert,
-  };
-
-  /** The localized name of a section; a message must be read at render time, hence a function. */
-  function sectionLabel(section: EditSection): string {
-    switch (section) {
-      case 'profile':
-        return m.asso_edit_tab_profile();
-      case 'members':
-        return m.common_members_label();
-      case 'payments':
-        return m.asso_edit_tab_payments();
-      case 'documents':
-        return m.asso_edit_tab_documents();
-      case 'achats':
-        return m.asso_edit_tab_achats();
-      case 'cotisations':
-        return m.asso_edit_tab_cotisations();
-      case 'delegation':
-        return m.asso_edit_tab_delegation();
-      case 'formulaires':
-        return m.asso_edit_tab_formulaires();
-      case 'reservations':
-        return m.bookings_tab_label();
-      case 'partnerships':
-        return m.asso_edit_tab_partenariats();
-      case 'republications':
-        return m.asso_edit_tab_proposals();
-      case 'audience':
-        return m.asso_edit_tab_audience();
-      case 'danger':
-        return m.asso_edit_tab_danger();
-    }
-  }
 
   /** The path to this page (see `editTrail`); every crumb is a link. */
   let crumbs = $derived(
@@ -245,33 +173,19 @@
       directoryHref: words.directoryHref,
       asso: asso?.name,
       edit: words.editTitle(),
-      section: editSection ? sectionLabel(editSection) : undefined,
+      section: editSection ? editSectionLabel(editSection) : undefined,
     })
   );
 
-  /** One hub row per section the reader may open; a count only where the roster already has it. */
-  let hubRows = $derived(
-    visibleEditSections(rights, EDIT_SECTIONS_BY_KIND[asso?.type ?? 'association']).map(
-      (section): HubRow => ({
-        key: section,
-        href: editSectionHref(slug, section),
-        label: sectionLabel(section),
-        icon: SECTION_ICONS[section],
-        // The first-time help points at the rows the reader holds the right to open: the hub draws
-        // a row only then (`visibleEditSections`), so the anchor follows the right, not a copy of it.
-        guideAnchor:
-          section === 'members'
-            ? 'asso.edit.members'
-            : section === 'audience'
-              ? 'asso.edit.audience'
-              : undefined,
-        summary:
-          section === 'members'
-            ? m.asso_edit_hub_members_summary({ count: members.length })
-            : undefined,
-        tone: section === 'danger' ? 'danger' : 'default',
-      })
-    )
+  /** The headed groups of sections the reader may open, and the bottom zone (see `buildEditHub`). */
+  let hubView = $derived(
+    buildEditHub({
+      slug,
+      base: '/associations',
+      kind: asso?.type ?? 'association',
+      rights,
+      memberCount: members.length,
+    })
   );
 
   // A segment is user input: once the rights are known, a section its reader may not open is
@@ -288,8 +202,9 @@
   $effect(() => {
     if (loading || !asso || !editSection || !mayEnterArea) return;
     if (!kindHasSection(asso.type, editSection) || !mayOpenEditSection(editSection, rights)) {
-      console.warn('[associations/edit] section refused, back to the hub', editSection);
-      void goto(resolve(internalPath(editSectionHref(slug))), { replace: true });
+      const target = refusedSectionTarget(asso.type, editSection, rights);
+      console.warn('[associations/edit] section refused, moving on', editSection, target ?? 'hub');
+      void goto(resolve(internalPath(editSectionHref(slug, target))), { replace: true });
     }
   });
 
@@ -308,7 +223,7 @@
 
   onMount(async () => {
     // Fetched on arrival, not on the first click of the payments tab: a deep link
-    // (`/edit/payments`) draws that section with no click at all.
+    // (`/edit/collection`) draws that section with no click at all.
     void loadActivePaymentProvider();
     await loadData();
   });
@@ -366,7 +281,7 @@
 </script>
 
 <PageContainer width="tool">
-  <PageHeader title={editSection ? sectionLabel(editSection) : words.editTitle()} {crumbs} />
+  <PageHeader title={editSection ? editSectionLabel(editSection) : words.editTitle()} {crumbs} />
 
   <div class="space-y-6">
     {#if loading}
@@ -387,7 +302,7 @@
       {/if}
 
       {#if editSection === null}
-        <SectionHub rows={hubRows} label={m.asso_edit_hub_label()} />
+        <EditSectionHub view={hubView} label={m.asso_edit_hub_label()} />
         {#if asso?.type === 'association' && asso.isBDE}
           <BdeDependentsCard {asso} isGlobalAdmin={isGlobalAdminUser} />
         {/if}
@@ -400,54 +315,11 @@
           canEditParent={rights.parent}
           onUpdated={(a) => (asso = keepPaymentsReady(a, asso))}
         />
-      {/if}
-
-      {#if editSection === 'payments' && canManagePaymentsSection && asso}
-        <div class="space-y-6">
-          {#if canManagePayoutAccount && activePaymentProvider.current === null}
-            <!-- Provider unknown: no provider-specific card until it is. -->
-            <div class="border-cn-border bg-cn-surface space-y-4 rounded-2xl border p-6 shadow-sm">
-              <h2 class="text-text-main flex items-center gap-2 text-lg font-bold">
-                <CreditCard size={20} />
-                {m.asso_payments_section_title()}
-              </h2>
-              {#if activePaymentProvider.failed}
-                <p class="text-red-err text-sm" role="alert">{m.asso_payments_provider_error()}</p>
-                <button
-                  type="button"
-                  onclick={() => void loadActivePaymentProvider()}
-                  class="border-cn-border text-text-main hover:bg-cn-bg rounded-xl border px-4 py-2.5 text-sm font-bold"
-                >
-                  {m.asso_payments_provider_retry()}
-                </button>
-              {:else}
-                <p class="text-text-muted text-sm">{m.asso_payments_provider_loading()}</p>
-              {/if}
-            </div>
-          {:else if canManagePayoutAccount && activePaymentProvider.current === 'lydia'}
-            <LydiaBusinessOnboardingForm
-              {asso}
-              onValidated={() => {
-                if (asso) asso = { ...asso, lydiaOnboardingComplete: true };
-                void rereadPaymentsReady();
-              }}
-              onDisconnected={() => {
-                if (asso) asso = { ...asso, lydiaOnboardingComplete: false };
-                void rereadPaymentsReady();
-              }}
-            />
-          {:else if canManagePayoutAccount && activePaymentProvider.current === 'disabled'}
-            <!-- Payments declared OFF platform-wide: the existing "not configured" state, never an
-                 onboarding flow. -->
-            <div class="border-cn-border bg-cn-surface space-y-4 rounded-2xl border p-6 shadow-sm">
-              <h2 class="text-text-main flex items-center gap-2 text-lg font-bold">
-                <CreditCard size={20} />
-                {m.asso_payments_section_title()}
-              </h2>
-              <p class="text-amber-warn-text text-sm">{m.asso_payments_unavailable()}</p>
-            </div>
-          {/if}
-        </div>
+        <!-- The audience (the old "Public" page) is a block of the profile: the platform admin's,
+             a BDE star's for what it governs, never a member's own right. -->
+        {#if kindHasBlock(asso.type, 'audience') && mayOpenEditBlock('audience', rights)}
+          <EditAudienceTab {asso} isGlobalAdmin={isGlobalAdminUser} />
+        {/if}
       {/if}
 
       {#if editSection === 'members' && rights.members}
@@ -469,32 +341,47 @@
         </div>
       {/if}
 
-      {#if editSection === 'achats' && canManageProducts && asso}
+      {#if editSection === 'sales' && canManageProducts && asso}
         <EditAchatsTab {asso} />
       {/if}
 
-      {#if editSection === 'cotisations' && (canManageMembers || canManageProducts) && asso}
+      {#if editSection === 'membership' && (canManageMembers || canManageProducts) && asso}
         <EditCotisationsTab bind:asso {canManageMembers} {canManageProducts} />
       {/if}
 
-      {#if editSection === 'payments' && canManagePaymentsSection && asso && canManageProducts}
-        <EditBoutiqueTab {asso} {onlinePaymentsReady} {canManagePayoutAccount} />
-      {/if}
-
-      {#if editSection === 'delegation' && canManageProducts && asso}
-        <EditDelegationTab {asso} />
-      {/if}
-
-      {#if editSection === 'formulaires' && canManageForms && asso}
-        <EditFormsTab
+      {#if editSection === 'shop' && canManageProducts && asso}
+        <EditBoutiqueTab
           {asso}
           {onlinePaymentsReady}
-          canManagePayoutAccount={canManagePayoutAccount && kindHasSection(asso.type, 'payments')}
-          onGoToPayments={() => goto(resolve(internalPath(editSectionHref(slug, 'payments'))))}
+          {canManagePayoutAccount}
+          collectionHref={resolve(internalPath(editSectionHref(slug, 'collection')))}
+          membershipHref={resolve(internalPath(editSectionHref(slug, 'membership')))}
         />
       {/if}
 
-      {#if editSection === 'reservations' && rights.bookings && asso}
+      {#if editSection === 'collection' && mayOpenEditSection('collection', rights) && asso}
+        <EditCollectionTab
+          {asso}
+          showLydia={kindHasBlock(asso.type, 'lydia') && mayOpenEditBlock('lydia', rights)}
+          showDelegation={kindHasBlock(asso.type, 'delegation') &&
+            mayOpenEditBlock('delegation', rights)}
+          onLydiaChanged={(complete) => {
+            if (asso) asso = { ...asso, lydiaOnboardingComplete: complete };
+            void rereadPaymentsReady();
+          }}
+        />
+      {/if}
+
+      {#if editSection === 'forms' && canManageForms && asso}
+        <EditFormsTab
+          {asso}
+          {onlinePaymentsReady}
+          canManagePayoutAccount={canManagePayoutAccount && kindHasBlock(asso.type, 'lydia')}
+          onGoToPayments={() => goto(resolve(internalPath(editSectionHref(slug, 'collection'))))}
+        />
+      {/if}
+
+      {#if editSection === 'bookings' && rights.bookings && asso}
         <EditBookingsTab associationId={asso.id} />
       {/if}
 
@@ -502,15 +389,11 @@
         <EditPartnershipsTab {asso} />
       {/if}
 
-      {#if editSection === 'republications' && canHandleProposals && asso}
+      {#if editSection === 'collaborations' && canHandleProposals && asso}
         <EditProposalsTab {asso} />
       {/if}
 
-      {#if editSection === 'audience' && canEditAudience}
-        <EditAudienceTab {asso} isGlobalAdmin={isGlobalAdminUser} />
-      {/if}
-
-      {#if editSection === 'danger' && canArchiveAssociation}
+      {#if editSection === 'archive' && canArchiveAssociation}
         <EditDangerTab
           {asso}
           kind={asso.type}

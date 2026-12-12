@@ -54,7 +54,13 @@
   import { playModeIcon, playModeLabel, playModeShortLabel } from '$lib/minesweeper/modeLabels';
   import MinesweeperModeModal from '../games/MinesweeperModeModal.svelte';
   import MinerLamp from '../games/MinerLamp.svelte';
-  import type { TimedMove } from '$lib/minesweeper/replay';
+  import { cloneBoard, type TimedMove } from '$lib/minesweeper/replay';
+  import {
+    createPointerTally,
+    deviceClass,
+    dominantPointer,
+    notePress,
+  } from '$lib/minesweeper/playContext';
   import MinesweeperCell from './MinesweeperCell.svelte';
   import {
     HAPTIC_FLAG,
@@ -63,6 +69,7 @@
     HAPTIC_WIN,
     haptic,
   } from '$lib/minesweeper/haptics';
+  import { LongPress } from '$lib/minesweeper/longPress';
   import type { Insets } from '$lib/minesweeper/view';
   import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
@@ -80,7 +87,13 @@
   import { resolve } from '$app/paths';
   import { SAFE_LEFT, SAFE_RIGHT, sideSafePadding } from '$lib/utils/sideSafeArea';
   import { loadFlagPrimary, saveFlagPrimary } from '$lib/minesweeper/controls';
-  import { cheatVerdict, createCheatWatch, watchMove, watchReveal } from '$lib/minesweeper/cheat';
+  import {
+    GAME_PACE_MIN_MOVES,
+    cheatVerdict,
+    createCheatWatch,
+    watchMove,
+    watchReveal,
+  } from '$lib/minesweeper/cheat';
   import { springTrap } from '$lib/minesweeper/trap';
   import {
     createInputWitness,
@@ -131,8 +144,15 @@
   let board = $state.raw<MinesweeperBoard>(createBoard(DEFAULT_CONFIG));
   /** One view object per cell, replaced only when that cell changed (see `cellViews.ts`). */
   let cellViews = $state.raw(EMPTY_CELL_VIEWS);
-  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-  let longPressed = false;
+  /** The one long-press implementation (`longPress.ts`), shared with the lesson grid. */
+  const longPress = new LongPress({
+    delayMs: () => settings.longPressMs,
+    onFire: (cell) => {
+      pressRing = null;
+      buzz(HAPTIC_LONG_PRESS);
+      secondaryAction(cell % board.width, Math.floor(cell / board.width));
+    },
+  });
   /** Where the long-press progress ring is drawn (viewport coordinates), null when none is pending. */
   let pressRing = $state<{ x: number; y: number } | null>(null);
 
@@ -205,6 +225,8 @@
   let cheatWatch = createCheatWatch();
   /** The last trusted input and the digs made with none behind them (`trust.ts`): a script's digs have no hand. */
   let inputWitness = createInputWitness();
+  /** The trusted presses of this game per pointer kind (`playContext.ts`), sent with a ranked win as context. */
+  let pointerTally = createPointerTally();
   /** The grid of cells, audited for anything the game did not draw (`domAudit.ts`). */
   let gridEl: HTMLElement | null = $state(null);
   /** Something other than the game drew on the board during this game: evidence for a moderator, never a verdict. */
@@ -295,16 +317,13 @@
     transitionMs: () => viewTransitionMs,
     onViewGesture: (kind) => {
       clearLongPressTimer();
-      if (kind === 'pan') longPressed = false;
+      if (kind === 'pan') longPress.fired = false;
     },
     onRelease: () => {
       // A finger lifted before the long press fired is a tap, not a hold.
-      if (!longPressed) clearLongPressTimer();
+      if (!longPress.fired) clearLongPressTimer();
     },
   });
-
-  /** Cell under the pointer that is being held for a long press. */
-  let pressedCell: number | null = null;
 
   function stopTimer() {
     if (timerHandle) {
@@ -347,6 +366,7 @@
     moves = [];
     cheatWatch = createCheatWatch();
     inputWitness = createInputWitness();
+    pointerTally = createPointerTally();
     domTampered = false;
     rankedDigs = 0;
     submitMessage = null;
@@ -544,6 +564,8 @@
       moves,
       claimedDurationMs,
       domTampered,
+      pointerType: dominantPointer(pointerTally) ?? undefined,
+      deviceClass: deviceClass(),
     });
     submitPending = true;
     winRank = null;
@@ -582,7 +604,10 @@
       const trusted = isTrustedEvent(e);
       noteInput(inputWitness, trusted, performance.now());
       const shape = pointerShape(e);
-      if (shape) noteShape(inputWitness, trusted, shape);
+      if (shape) {
+        noteShape(inputWitness, trusted, shape);
+        notePress(pointerTally, trusted, shape.type, shape.pointerType);
+      }
     };
     for (const type of INPUT_EVENTS)
       window.addEventListener(type, seeInput, { capture: true, passive: true });
@@ -651,16 +676,13 @@
   }
 
   function clearLongPressTimer() {
-    if (longPressTimer) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
+    longPress.cancel();
     pressRing = null;
-    pressedCell = null;
   }
 
   /**
-   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, or reveals
+   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, a whole game
+   * won faster than a hand plays, or reveals
    * the numbers could not have told safe, past one chance in a million; or `trust.ts`: digs no trusted input came before) has a mine put under the cell it is
    * about to open (`trap.ts`), so the game is lost the way an unlucky one is. Nothing is said, and the line below
    * is deliberately plain: the console is where a cheater reads. The server judges the same evidence on the
@@ -676,7 +698,13 @@
       boardTampered(vp.layerEl ?? null, gridEl, board.cells.length)
     )
       domTampered = true;
-    if (cheatVerdict(cheatWatch) === null && !scriptedInput(inputWitness)) return;
+    // The whole-game pace is judged on the move that wins (`cheatVerdict`): a dry run on a copy says whether this one does.
+    const wins =
+      board.minesPlaced &&
+      cheatWatch.moveCount >= GAME_PACE_MIN_MOVES &&
+      revealCell(cloneBoard(board), index % board.width, Math.floor(index / board.width)).status ===
+        'won';
+    if (cheatVerdict(cheatWatch, wins) === null && !scriptedInput(inputWitness)) return;
     if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
   }
 
@@ -748,9 +776,8 @@
       vp.justPanned = false;
       return;
     }
-    if (longPressed) {
-      // The long-press timer already ran secondary action; swallow the trailing click/pointerup.
-      longPressed = false;
+    if (longPress.consumeFired()) {
+      // The long press already ran the secondary action; swallow the trailing click.
       return;
     }
     if (settings.doubleTapZoom && vp.lastPointerType === 'touch' && !shortPressFlags(i)) {
@@ -765,33 +792,34 @@
     e.preventDefault();
     // A touch long press already ran the secondary action (its flag is cleared by the next
     // pointerdown or the swallowed click), and the synthetic contextmenu it raises must not run it twice.
-    if (longPressed || vp.lastPointerType === 'touch') return;
+    if (longPress.fired || vp.lastPointerType === 'touch') return;
     const i = cellIndexOf(e);
     if (i === null) return;
     clearLongPressTimer();
     secondaryAction(i % board.width, Math.floor(i / board.width));
   }
 
-  /** Touch only: arms the long press on the cell under the finger and shows its progress ring. */
+  /** The shared leave rule (`LongPress.leave`), plus the ring this board draws. */
+  function handleGridPointerLeave() {
+    longPress.leave();
+    pressRing = null;
+  }
+
+  /**
+   * Arms the long press on the cell under a finger, a pen or the mouse's left button and shows its
+   * progress ring. Any press first forgets a previous hold's fired flag, so a hold released off the
+   * grid (no click) cannot swallow the next click or right-click.
+   */
   function handleGridPointerDown(e: PointerEvent) {
-    if (e.pointerType !== 'touch' || vp.pointerCount > 0) return;
+    if (vp.pointerCount > 0) return;
+    longPress.fired = false;
+    if (!LongPress.arms(e)) return;
     const i = cellIndexOf(e);
     if (i === null) return;
-    longPressed = false;
     clearLongPressTimer();
-    pressedCell = i;
     const rect = vp.viewportEl?.getBoundingClientRect();
     if (rect) pressRing = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    longPressTimer = setTimeout(() => {
-      longPressTimer = null;
-      pressRing = null;
-      const cell = pressedCell;
-      pressedCell = null;
-      if (cell === null) return;
-      longPressed = true;
-      buzz(HAPTIC_LONG_PRESS);
-      secondaryAction(cell % board.width, Math.floor(cell / board.width));
-    }, settings.longPressMs);
+    longPress.arm(i);
   }
 </script>
 
@@ -857,6 +885,7 @@
           onclick={handleGridClick}
           oncontextmenu={handleGridContextMenu}
           onpointerdown={handleGridPointerDown}
+          onpointerleave={handleGridPointerLeave}
         >
           {#each cellViews.views as cell, i (i)}
             <MinesweeperCell

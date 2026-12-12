@@ -1072,6 +1072,42 @@ describe('LydiaPaymentProvider - the log of a Lydia answer', () => {
     await post('/request/state', {});
     expect(lines.join(' | ')).toContain('unrecognised answer');
   });
+
+  it('logs a request/state answer carrying a state as an outcome, without a warn or values', async () => {
+    const lines: string[] = [];
+    jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation((m: unknown) => void lines.push(String(m)));
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation((m: unknown) => {
+      lines.push(String(m));
+    });
+    mockedAxios.post.mockReset();
+    warn.mockClear();
+    mockedAxios.post
+      .mockResolvedValueOnce({ data: { state: '6', signature: 'sig-secret' } })
+      .mockResolvedValueOnce({ data: { signature: 'sig-secret' } });
+    const provider = new LydiaPaymentProvider({
+      LYDIA_ENV: 'homologation',
+      LYDIA_PROVIDER_TOKEN: 'provider-token',
+    });
+    const post = (p: string, k: string) =>
+      (
+        provider as unknown as {
+          postForm(p: string, f: object, a: string[], t: number, k: string): Promise<unknown>;
+        }
+      ).postForm(p, {}, [], 1000, k);
+
+    await post('/api/request/state', 'state');
+    expect(warn).not.toHaveBeenCalled();
+    expect(lines.join(' | ')).toContain('/api/request/state -> state 6 (fields: state,signature)');
+    expect(lines.join(' | ')).not.toContain('sig-secret');
+
+    // A request/state answer with no `state` is still an unknown shape: warned, redacted.
+    await post('/api/request/state', 'state');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(lines.join(' | ')).toContain('unrecognised answer');
+    expect(lines.join(' | ')).not.toContain('sig-secret');
+  });
 });
 
 describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {

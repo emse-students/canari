@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { currentUserId } from '$lib/stores/user';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
@@ -141,7 +142,6 @@ async function writePending(): Promise<void> {
   pendingRestated.clear();
   sessionWriteOwed = false;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const held = await invoke<number>('store_conversation_nicknames', {
       userId,
       changes: [...changes.values()],
@@ -197,7 +197,6 @@ export async function forgetNicknameMirror(userId: string): Promise<void> {
   // completing once the copy is gone would recreate it after the sign-out.
   while (inFlight) await inFlight;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     const removed = await invoke<boolean>('forget_conversation_nicknames', { userId: who });
     Log.d('NicknameMirror', `sign-out: native copy ${removed ? 'removed' : 'absent'}`);
   } catch (e) {

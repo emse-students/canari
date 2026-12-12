@@ -43,7 +43,9 @@ import fr.emse.canari.keyboard.ImeAnswer
 import fr.emse.canari.keyboard.imeAnswerOf
 import fr.emse.canari.keyboard.imeAnnouncementScript
 import fr.emse.canari.keyboard.imeCssPx
+import fr.emse.canari.keyboard.SafeAreaPx
 import fr.emse.canari.keyboard.rideableImeAnimation
+import fr.emse.canari.keyboard.safeAreaScript
 import fr.emse.canari.keyboard.sampleImeCurve
 import fr.emse.canari.orientation.OrientationMode
 import fr.emse.canari.orientation.TURN_SIZE_STOP_SCRIPT
@@ -277,8 +279,41 @@ class MainActivity : TauriActivity() {
             if (imeAnnouncements.shouldAnnounce(ime)) {
                 announceIme(ime, imeAnimationCapture.take(), "the keyboard moved")
             }
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            publishSafeArea(SafeAreaPx(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right), "insets changed")
             insets
         }
+    }
+
+    /** The safe area the page holds (`publishSafeArea`); null until one is sent, and after a new document. */
+    private var publishedSafeArea: SafeAreaPx? = null
+
+    /** True once the "no WebView yet" decision of `publishSafeArea` was logged: it is logged once. */
+    private var loggedSafeAreaBeforeWebView = false
+
+    /**
+     * Publishes the window's system-bar and cutout insets to the page as CSS variables
+     * (`safeAreaScript`): THE ONE SOURCE of the safe area on Android, because an older System WebView
+     * reports `env(safe-area-inset-*)` as 0 on an edge-to-edge window and the header drew under the
+     * status bar (measured 2026-12-12, Chrome 124 on Android 15). Sent only when the value changed
+     * or the page is a new document (`forget`); the system bars are NOT withdrawn while the keyboard
+     * is up (the page pins the bottom itself, `keyboardSafeAreaBottomOverride`).
+     */
+    private fun publishSafeArea(px: SafeAreaPx, why: String, forget: Boolean = false) {
+        if (forget) publishedSafeArea = null
+        if (px == publishedSafeArea) return
+        val webView = liveWebView ?: run {
+            // Before the WebView exists the insets pass runs several times; the page's ready signal
+            // (`forget = true`) is the defined first publish, so say so once, not on every pass.
+            if (!loggedSafeAreaBeforeWebView) {
+                loggedSafeAreaBeforeWebView = true
+                Log.d("MainActivity", "safe area $px: no WebView yet, first published at the page's ready signal")  // log-safe: four inset sizes in px, numbers the shell computed
+            }
+            return
+        }
+        publishedSafeArea = px
+        Log.d("MainActivity", "safe area: $px px -> page told ($why)")  // log-safe: four inset sizes in px, numbers the shell computed
+        webView.evaluateJavascript(safeAreaScript(px, resources.displayMetrics.density), null)
     }
 
     /** What the page holds of the keyboard's inset, and what is on its way (`ImeAnnouncements`). */
@@ -534,6 +569,13 @@ class MainActivity : TauriActivity() {
                 val ime = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
                 imeAnnouncements.forgetPage()
                 announceIme(ime, null, "the page said it is ready")
+                // A new document has none of the inline variables the previous one held.
+                val bars = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                if (bars == null) {
+                    Log.w("MainActivity", "safe area: no root insets at the page's ready signal - published on the first insets pass")
+                } else {
+                    publishSafeArea(SafeAreaPx(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right), "the page said it is ready", forget = true)
+                }
             }
         }
     }

@@ -60,7 +60,20 @@ describe('sealed names, slice C', () => {
 
   describe('POST mls/groups', () => {
     function controller() {
-      const groupRepo = { create: jest.fn((v: unknown) => v), save: jest.fn() };
+      const save = jest.fn(async (v: unknown) => v);
+      const tx = {
+        query: jest.fn(),
+        getRepository: () => ({
+          find: jest.fn(async () => []),
+          create: (v: unknown) => v,
+          save,
+        }),
+      };
+      const groupRepo = {
+        create: jest.fn((v: unknown) => v),
+        save,
+        manager: { transaction: async (run: (t: unknown) => unknown) => run(tx) },
+      };
       const messaging = { deviceAddressability: jest.fn() };
       const c = new GroupsController(
         groupRepo as never,
@@ -108,7 +121,7 @@ describe('sealed names, slice C', () => {
 
       expect(groupRepo.save.mock.calls[0][0]).toMatchObject({ name: 'alice::bob', isGroup: false });
       expect(dm).toMatchObject({ name: 'alice::bob', isGroup: false });
-      expect(groupRepo.save.mock.calls[1][0].name).toBeUndefined();
+      expect((groupRepo.save.mock.calls[1][0] as { name?: string }).name).toBeUndefined();
       expect(group).toMatchObject({ name: '', isGroup: true });
     });
   });

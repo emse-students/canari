@@ -253,7 +253,7 @@ class MailWatchTest {
 
     @Test
     fun `the heads-up mail channel is a new id that supersedes the DEFAULT one`() {
-        assertEquals(listOf("canari_mail"), SUPERSEDED_MAIL_CHANNEL_IDS)
+        assertEquals(listOf("canari_mail_v2", "canari_mail"), SUPERSEDED_MAIL_CHANNEL_IDS)
         assertFalse(MAIL_CHANNEL_ID in SUPERSEDED_MAIL_CHANNEL_IDS)
     }
 

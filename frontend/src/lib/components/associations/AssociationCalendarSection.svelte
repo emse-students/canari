@@ -50,6 +50,7 @@
   import { toDatetimeLocalValue } from '$lib/utils/dates';
   import { daySquareDate, formatEventDateTimeRange } from '$lib/calendar/feedEvents';
   import { createAgendaMonth } from '$lib/calendar/agendaMonth.svelte';
+  import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
   import { pushHistoryOverlay, closeHistoryOverlayFromUi } from '$lib/utils/historyOverlayStack';
   import CalendarScheduleList from '$lib/components/calendar/CalendarScheduleList.svelte';
   import { createEventPoster } from '$lib/calendar/eventPoster.svelte';
@@ -108,6 +109,7 @@
    * club, and appear in the management section below rather than on the grid.
    */
   const agenda = createAgendaMonth({
+    copyKey: () => `association:${associationId}:${canEdit}`,
     load: ({ from, to }) =>
       listAssociationCalendarEvents(associationId, {
         from,
@@ -432,6 +434,9 @@
     </div>
   {/snippet}
 
+  {#if agenda.fromCopy}
+    <SavedCopyNotice />
+  {/if}
   {#if agenda.loadError}
     <div class="border-red-err/30 bg-red-err/10 text-red-err rounded-xl border px-4 py-3 text-sm">
       {agenda.loadError}

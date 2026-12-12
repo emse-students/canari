@@ -1,7 +1,6 @@
 <script lang="ts">
   import { intlLocale } from '$lib/utils/intlLocale';
   import {
-    votePoll,
     getPost,
     pinPost as pinPostApi,
     unpinPost as unpinPostApi,
@@ -34,9 +33,16 @@
     DOUBLE_TAP_REACTION,
     onPostReactions,
     reactionRefusedLocally,
-    sendPostReaction,
     toggledReactions,
   } from '$lib/posts/postReaction';
+  import {
+    applyOwedToPost,
+    onPostPolls,
+    postWritesOwed,
+    tapPostReaction,
+    tapPostVote,
+  } from '$lib/posts/postSetWritesOwed';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { doubleTapLike } from '$lib/actions/doubleTapLike';
   import { shownPost } from '$lib/actions/shownPost';
   import { seenPostsStore } from '$lib/posts/seenPosts.svelte';
@@ -405,7 +411,16 @@
     actionMessage = optionIds.length === 0 ? m.post_vote_retire() : m.post_vote_enregistre();
     const token = ledger.begin(['polls']);
     try {
-      await votePoll(localPost.id, pollId, { optionIds });
+      // ONE PATH: the answer is owed to the device first and attempted at once (postSetWritesOwed).
+      const result = await tapPostVote(currentUserId, localPost.id, pollId, optionIds);
+      if (result === 'pending') {
+        actionMessage = m.post_vote_owed();
+        errorMessage = '';
+      } else if (result === 'dropped') {
+        // The server refused it and said so (a toast): the polls go back to what it holds.
+        localPost = ledger.rollback(localPost, 'polls', previousPolls, token);
+        actionMessage = '';
+      }
     } catch (err) {
       Log.d('PostCard.submitVote failed', err);
       // Only the polls go back, and to the newest served tally if one arrived meanwhile.
@@ -440,8 +455,20 @@
     try {
       // Still never sent to a server certain to refuse it: when nothing is known, this asks -
       // behind a picker that has already closed and a tally that has already moved.
-      const served = await sendPostReaction(localPost.id, reactionType, wasReacted);
-      localPost = { ...localPost, ...served };
+      // ONE PATH: the target state is owed to the device first and attempted at once
+      // (postSetWritesOwed); the server's tally comes back through `onPostReactions` below.
+      const result = await tapPostReaction(
+        currentUserId,
+        localPost.id,
+        wasReacted ? null : reactionType
+      );
+      if (result === 'pending') {
+        actionMessage = m.post_reaction_owed();
+        errorMessage = '';
+      } else if (result === 'dropped') {
+        // Refused and told (a toast): back to what the server holds.
+        localPost = ledger.rollback(localPost, 'reactions', prevReactions, token);
+      }
     } catch (err) {
       // NOT ALWAYS MODERATION. `assertNotMuted()` ASKS the server, so a dropped radio used to tell
       // the reader they are restricted by moderation, which is false and is about them.
@@ -488,6 +515,32 @@
       localPost = { ...localPost, ...served };
     })
   );
+
+  $effect(() =>
+    onPostPolls(postId, (polls) => {
+      ledger.answered(['polls']);
+      localPost = { ...localPost, polls };
+    })
+  );
+
+  // A like or a vote tapped offline and not yet sent - maybe before a kill - is shown as the reader
+  // left it, and said to be pending, instead of the server's older copy.
+  $effect(() => {
+    const id = postId;
+    untrack(() => {
+      const owed = currentUserId ? postWritesOwed(currentUserId, id) : [];
+      if (owed.length === 0) return;
+      Log.d('PostCard.owed', `${id}: ${owed.length} owed write(s) laid over the copy`);
+      localPost = applyOwedToPost(localPost, currentUserId, owed);
+      // The STATE is always the reader's. The "kept" note only when nothing can deliver it now: online
+      // the session-start flush is already sending it, and saying "pending" would be a guess.
+      if (connectivity.isOffline) {
+        actionMessage = owed.some((e) => e.kind === 'post-vote')
+          ? m.post_vote_owed()
+          : m.post_reaction_owed();
+      }
+    });
+  });
 
   /** Enters edit mode (shows EditPostForm in place of PostContent). */
   function startEditPost() {

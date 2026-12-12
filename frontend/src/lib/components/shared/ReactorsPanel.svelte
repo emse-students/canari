@@ -106,10 +106,10 @@
     </p>
     <ul class="space-y-0.5">
       {#each shownIds as userId (userId)}
-        <li class="truncate"><EmojiText text={nameOf(userId)} /></li>
+        <li class="text-fade"><EmojiText text={nameOf(userId)} /></li>
       {/each}
       {#if hidden > 0}
-        <li class="truncate text-white/60 italic">{m.reactors_and_others({ count: hidden })}</li>
+        <li class="text-fade text-white/60 italic">{m.reactors_and_others({ count: hidden })}</li>
       {/if}
     </ul>
   </div>

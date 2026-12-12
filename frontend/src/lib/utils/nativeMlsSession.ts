@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 
 /** Why the native MLS session ends - carried to the native log line, never branched on. */
@@ -34,6 +35,5 @@ export async function endNativeMlsSession(
   console.debug(
     `[MLS] ending the native MLS session (${reason}, state files ${opts.sweepState ? 'swept' : 'kept'})`
   );
-  const { invoke } = await import('@tauri-apps/api/core');
   await invoke('terminer_session_mls', { reason, sweepState: opts.sweepState });
 }

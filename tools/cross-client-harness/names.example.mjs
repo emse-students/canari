@@ -114,7 +114,8 @@ export const DEV_AUTHENTIK = { url: "<https://... dev's VITE_AUTHENTIK_URL>", cl
 // account but the fourth then has more than one device in the large group.
 // W9 IS THE FIFTH ACCOUNT'S ONLY SEAT (ADM-11, ADM-12): the row revokes every device of that account, so no
 // other row may rest on it.
-export const PORTS = { W1: 9224, W2: 9223, A1: 9333, W3: 9225, W4: 9226, W5: 9227, W6: 9228, W7: 9229, W8: 9230, W9: 9231, A2: 9335, I1: 9444 };
+// E1 AND E2 ARE THE TWO EMULATOR SEATS (README, "Emulator seats"): their adb serials are fixed in phone-platform.mjs.
+export const PORTS = { W1: 9224, W2: 9223, A1: 9333, W3: 9225, W4: 9226, W5: 9227, W6: 9228, W7: 9229, W8: 9230, W9: 9231, A2: 9335, I1: 9444, E1: 9340, E2: 9342 };
 
 /**
  * WHICH PHYSICAL PHONE EACH ANDROID NAME IS - and it is REQUIRED as soon as two are attached.
@@ -153,7 +154,7 @@ export const UDID_OF = { I1: "<UDID of the iPhone>" };
  * So route by DEVICE, never by the one constant that happens to be a URL. `SITE` remains what the
  * browsers load and what a link points at; it is not where the phone runs.
  */
-export const ORIGIN = { W1: SITE, W2: SITE, W3: SITE, W4: SITE, W5: SITE, W6: SITE, W7: SITE, W8: SITE, W9: SITE, A1: "http://tauri.localhost", A2: "http://tauri.localhost", I1: "tauri://localhost" };
+export const ORIGIN = { W1: SITE, W2: SITE, W3: SITE, W4: SITE, W5: SITE, W6: SITE, W7: SITE, W8: SITE, W9: SITE, A1: "http://tauri.localhost", A2: "http://tauri.localhost", I1: "tauri://localhost", E1: "http://tauri.localhost", E2: "http://tauri.localhost" };
 
 /**
  * Which account key in `test-accounts.json` each device is logged in as.
@@ -167,6 +168,9 @@ export const ACCOUNT_OF = {
   W1: "<owner key>",
   A1: "<owner key>",
   I1: "<owner key>",
+  // The emulator seats: the owner and the peer, the pair every two-client row reads.
+  E1: "<owner key>",
+  E2: "<peer key>",
   W3: "<owner key>",
   W6: "<owner key>",
   W2: "<peer key>",

@@ -16,6 +16,9 @@ export const reelsHint: GuideDefinition = {
     {
       id: 'reels',
       anchor: 'posts.reels',
+      // BESIDE the icon, never below it: the icon is the last control of the feed's tab row, so
+      // `auto` took "below" and the bubble sat on the first post of the feed (2026-12-08).
+      placement: 'left',
       icon: Clapperboard,
       title: m.guide_hint_reels_title,
       body: m.guide_hint_reels_body,

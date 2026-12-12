@@ -228,11 +228,18 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
                 // length from this column, so a document recorded shorter than it is reads back
                 // short (or empty) when it is picked again - in Canari's own composer included.
                 val recordedBytes = recordedSize(uri)
+                // WHAT THE FILE HOLDS, asked of the document itself (an fstat of a read descriptor),
+                // which no provider cache stands between: the column above is the provider's record,
+                // updated by its close listener on its own thread, so asked this soon after the close
+                // it may still be the 0 it was created with (Mi 9T, 2026-12-08). The pair tells a
+                // lagging record from a short file.
+                val onDiskBytes = onDiskSize(uri)
                 // ONE FACT, ONE ACCUSING LINE: this is the origin and says it at debug; the page is the
                 // layer that knows what the member saved and accuses once (`fileDownload.ts`).
-                Log.d(TAG, "writeDocument: $written bytes written, stream closed, provider records $recordedBytes")
+                Log.d(TAG, "writeDocument: $written bytes written, stream closed, provider records $recordedBytes, file holds $onDiskBytes")
                 val answer = JSObject().put("written", written)
                 if (recordedBytes != null) answer.put("recorded", recordedBytes)
+                if (onDiskBytes != null) answer.put("onDisk", onDiskBytes)
                 invoke.resolve(answer)
             } catch (e: Exception) {
                 Log.e(TAG, "writeDocument failed: ${e.javaClass.simpleName}")
@@ -251,6 +258,17 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
         }
     } catch (e: Exception) {
         Log.w(TAG, "writeDocument: the provider's size could not be read: ${e.javaClass.simpleName}")
+        null
+    }
+
+    /**
+     * The bytes the document of `uri` holds, from a read descriptor's own size (not the provider's
+     * column), or null when it cannot be opened (logged).
+     */
+    private fun onDiskSize(uri: Uri): Long? = try {
+        activity.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.takeIf { n -> n >= 0 } }
+    } catch (e: Exception) {
+        Log.w(TAG, "writeDocument: the document's own size could not be read: ${e.javaClass.simpleName}")
         null
     }
 

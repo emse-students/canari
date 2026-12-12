@@ -117,6 +117,7 @@ describe('AlumniMergeService', () => {
       error: jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined),
     };
     (axios.get as jest.Mock).mockReset();
+    (axios.post as jest.Mock).mockReset().mockResolvedValue({ data: {} });
   });
   afterEach(() => Object.values(log).forEach((s) => s.mockRestore()));
 
@@ -307,8 +308,8 @@ describe('AlumniMergeService', () => {
       username: 'alumni-0002',
       attributes: { profile: { cursus: [{ formation: 'ICM', promo: 1999 }] } },
     });
-    // Nobody on the CAS side bears this name: no candidate - listed to attach by hand or dismiss, but
-    // not flaggable (never announced, never counted; the lead's reading of D55, 2026-11-27).
+    // Nobody on the CAS side bears this name: no candidate - NOT listed (owner, 2026-12-09: having
+    // such an account is normal, it is no duplicate), never flagged, announced nor counted.
     const stranger = person({ pk: 4, uuid: 'y', username: 'alumni-0003', name: 'Other One' });
     const { service } = make({
       accounts: {
@@ -334,8 +335,6 @@ describe('AlumniMergeService', () => {
       },
       // D55: one with a candidate but no name-and-promo match is listed after, for a manual merge.
       { duplicate: expect.objectContaining({ uuid: 'x' }), targets: [] },
-      // No candidate at all: listed last, in "to attach by hand", and not flaggable.
-      { duplicate: expect.objectContaining({ uuid: 'y' }), targets: [] },
     ]);
   });
 
@@ -734,6 +733,49 @@ describe('AlumniMergeService', () => {
       expect(log.warn).not.toHaveBeenCalledWith(expect.stringContaining('by the reconciler'));
     });
 
+    it('tells the merge TARGET, once, that it is done (in-app notice via social-service)', async () => {
+      const { service } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup', [TARGET_UUID]: 'canari-target' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
+      expect((axios as unknown as { post: jest.Mock }).post).toHaveBeenCalledTimes(1);
+      expect((axios as unknown as { post: jest.Mock }).post).toHaveBeenCalledWith(
+        expect.stringContaining('internal/notifications/alumni-merge-done'),
+        { recipientId: 'canari-target', mergeId: 'row-0' },
+        expect.objectContaining({ headers: expect.any(Object) })
+      );
+      // Already closed: a second push closes nothing and tells nobody again.
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
+      expect((axios as unknown as { post: jest.Mock }).post).toHaveBeenCalledTimes(1);
+    });
+
+    it('a notice that fails is logged at error and never undoes the merge', async () => {
+      (axios.post as jest.Mock).mockRejectedValue(new Error('ECONNREFUSED'));
+      const { service, rows } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup', [TARGET_UUID]: 'canari-target' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      await expect(service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0')).resolves.toEqual({
+        completed: true,
+      });
+      expect(rows[0].completedAt).not.toBeNull();
+      expect(log.error).toHaveBeenCalledWith(expect.stringContaining('merge-done notice'));
+    });
+
+    it('tells nobody when the target has no Canari account', async () => {
+      const { service } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
+      expect((axios as unknown as { post: jest.Mock }).post).not.toHaveBeenCalled();
+      expect(log.log).toHaveBeenCalledWith(expect.stringContaining('nobody to tell'));
+    });
+
     it('reads the target from the closing UPDATE: one erased after the proof yields erase jobs', async () => {
       const { service, rows, erasure, siteJobs } = make({
         accounts: merged(),
@@ -757,6 +799,24 @@ describe('AlumniMergeService', () => {
       );
       expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('target was erased meanwhile'));
       expect(log.error).not.toHaveBeenCalledWith(expect.stringContaining('differs'));
+    });
+
+    it('tells nobody when the target was erased meanwhile (and says why)', async () => {
+      const { service, rows, erasure } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup', [TARGET_UUID]: 'canari-target' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      erasure.requestErasure.mockImplementation(async () => {
+        rows[0].targetUuid = DELETED_ACCOUNT;
+        rows[0].targetSubject = null;
+      });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0', {
+        duplicateSubject: 'sub-duplicate',
+        targetSubject: 'sub-target',
+      });
+      expect((axios as unknown as { post: jest.Mock }).post).not.toHaveBeenCalled();
+      expect(log.log).toHaveBeenCalledWith(expect.stringContaining('no done notice sent'));
     });
 
     it('refuses a duplicate that still exists: nothing written, at error', async () => {
@@ -1057,6 +1117,22 @@ describe('AlumniMergeService', () => {
       expect(byPush.rows[0].completedAt).not.toBeNull();
       await byPush.service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
       expect(byPush.flagsDropped).toEqual([DUP_UUID]);
+    });
+
+    it("tells the admins' badges when a merge CLOSES, since every open merge counts until then (owner, 2026-12-09), and not when nothing closed", async () => {
+      const queue = { changed: jest.fn(async () => undefined) };
+      const { service, rows } = make({
+        accounts: merged(),
+        canari: { [DUP_UUID]: 'canari-dup' },
+        rows: [{ markedAt: new Date(), ...subjects }],
+      });
+      Object.assign(service, { queue });
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
+      expect(rows[0].completedAt).not.toBeNull();
+      expect(queue.changed).toHaveBeenCalledTimes(1);
+      // A replay closes nothing: no recount.
+      await service.completeFromPush(DUP_UUID, TARGET_UUID, 'row-0');
+      expect(queue.changed).toHaveBeenCalledTimes(1);
     });
 
     it('a cancelled mark drops no flag: the duplicate waits again', async () => {

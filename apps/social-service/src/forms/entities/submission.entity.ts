@@ -29,9 +29,6 @@ export class Submission {
   @Index()
   userId: string | null;
 
-  @Column({ nullable: true })
-  email: string;
-
   @Column('jsonb', { default: {} })
   answers: Record<string, any>;
 

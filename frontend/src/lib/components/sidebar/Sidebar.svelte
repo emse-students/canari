@@ -17,6 +17,7 @@
   import GroupAvatar from '../shared/GroupAvatar.svelte';
   import ConversationTile from '../chat/ConversationTile.svelte';
   import SidebarHeaderControls from './SidebarHeaderControls.svelte';
+  import SidebarMarkAllReadButton from './SidebarMarkAllReadButton.svelte';
   import SidebarChatSearchResults from './SidebarChatSearchResults.svelte';
   import { ChatListSearch } from '$lib/search/chatListSearch.svelte';
 
@@ -43,9 +44,11 @@
     recentDirectPeers,
     resolveConversationListPresentation,
   } from '$lib/utils/chat/conversations';
+  import { openConversationInPlace } from '$lib/utils/chat/heldConversations';
   import { pullToRefresh } from '$lib/actions/pullToRefresh';
   import type { Conversation } from '$lib/types';
   import { channelUnreadCount, communityHasUnread } from '$lib/utils/unreadTotal';
+  import { hasUnreadDiscussions } from '$lib/utils/chat/discussionsRead';
   import { m } from '$lib/paraglide/messages';
   import { moveById } from '$lib/utils/chat/channelOrder';
   import { createChannelPressTracker } from '$lib/utils/chat/channelPressGesture';
@@ -180,6 +183,10 @@
      * the menu is not offered at all.
      */
     onMarkCommunityRead?: (workspaceId: string) => void;
+    /** "Tout marquer comme lu" over the Discussions list: local only, no receipt. Absent before the session. */
+    onMarkAllDiscussionsRead?: () => void;
+    /** The same over every community: one clear per community, no receipt. Absent before the session. */
+    onMarkAllCommunitiesRead?: () => void;
     /** Callback fired when a salon manager rearranges a community's salons (drag or keyboard). */
     onReorderChannels?: (workspaceSlug: string, newOrder: ChannelItem[]) => void;
     /** Callback fired when the user selects a direct or group conversation. */
@@ -246,6 +253,8 @@
     onDeleteWorkspace,
     onReorderCommunities,
     onMarkCommunityRead,
+    onMarkAllDiscussionsRead,
+    onMarkAllCommunitiesRead,
     onReorderChannels,
     onSelectConversation,
     onOpenSelfConversation,
@@ -292,7 +301,18 @@
    * wired on the first typed word so a sidebar that is never searched loads none of it.
    */
   const chatSearch = new ChatListSearch(async (onStoreChanged) =>
-    (await import('$lib/search/wiring')).wireDiscussionsSearch(onStoreChanged)
+    (await import('$lib/search/wiring')).wireDiscussionsSearch(
+      onStoreChanged,
+      // A person found by the search starts the direct conversation THROUGH THE "+" PANEL'S OWN PATH.
+      (peerId) => handleStartDirect(peerId),
+      // A conversation found by the search is selected as a tile tap selects it: this page is already
+      // the chat page, so a pending ask would wait for a landing that never comes.
+      (id, messageId) =>
+        openConversationInPlace(id, messageId, {
+          has: (key) => conversations.has(key),
+          select: (key) => onSelectConversation(key),
+        })
+    )
   );
   $effect(() => () => chatSearch.destroy());
 
@@ -437,6 +457,7 @@
             contactName: convo.contactName,
             conversationType: convo.conversationType,
             directPeerId: convo.directPeerId,
+            nameAt: convo.nameAt ?? null,
           },
           currentUserId
         ),
@@ -552,6 +573,8 @@
       const outcome = await create();
       if (!outcome.ok) {
         newChatError = conversationRefusalMessage(outcome.reason);
+        // Started from the search, no panel is open to read it: say it where the reader is.
+        if (!showNewChatModal) showToast(newChatError, 'error');
         return;
       }
       closeNewChatModal();
@@ -576,7 +599,7 @@
     const value = channelName.trim();
     if (!value) return;
     if (!selectedCommunityWorkspaceId) {
-      showToast(m.sidebar_select_community_first(), 'warning');
+      showToast(m.sidebar_select_community_first(), 'error');
       return;
     }
     onChannelInputChange?.(value);
@@ -741,6 +764,8 @@
         {drawerMode}
         {onCloseDrawer}
         onOpenNewChat={() => openNewChatModal('discussion')}
+        onMarkAllRead={onMarkAllDiscussionsRead}
+        hasUnread={hasUnreadDiscussions(conversations, currentUserId)}
       />
     {:else}
       <!-- A plain header, no glass box of its own: `.glass-chrome` is unlayered, so its full border and square corners beat the utilities and cut into the panel's rounded corner on pc and ran to the screen's edge on a phone. Same surface as the panel, one bottom rule, the 16px gutter kept. -->
@@ -748,7 +773,7 @@
         data-community-header
         class="bg-cn-surface sticky top-0 z-10 flex items-center justify-between border-b border-white/50 px-4 py-3 dark:border-white/10"
       >
-        <h2 class="font-display text-text-main truncate text-lg font-bold">
+        <h2 class="font-display text-text-main text-fade min-w-0 text-lg font-bold">
           <EmojiText text={selectedCommunityWorkspace?.name || m.sidebar_communities_fallback()} />
         </h2>
 
@@ -763,6 +788,14 @@
             >
               <LoaderCircle size={16} class="animate-spin" />
             </span>
+          {/if}
+          {#if onMarkAllCommunitiesRead}
+            <SidebarMarkAllReadButton
+              hasUnread={channelWorkspaces.some((w) =>
+                communityHasUnread(w.channels, conversations)
+              )}
+              onMarkAllRead={onMarkAllCommunitiesRead}
+            />
           {/if}
           {#if selectedCommunityWorkspace && !previewOnly}
             <button
@@ -793,7 +826,10 @@
 
     <!-- Conversation List -->
     <div
-      class="mobile-nav-inset flex-1 overflow-y-auto p-2.5"
+      class="mobile-nav-inset flex-1 overflow-y-auto px-2.5 pb-2.5 {activeSidebarTab ===
+      'discussions'
+        ? 'pt-0'
+        : 'pt-2.5'}"
       use:pullToRefresh={{
         onRefresh: onRefresh ?? (() => Promise.resolve()),
         enabled: canRefresh ?? (() => false),
@@ -839,6 +875,7 @@
                 isSelected={selectedContact === name}
                 unreadCount={convo.unreadCount ?? 0}
                 imageMediaId={convo.imageMediaId}
+                unnamedGroup={resolved.unnamedGroup === true}
                 lastActivityAt={conversationRecency(convo)}
                 onClick={() => onSelectConversation(name)}
               />
@@ -963,7 +1000,7 @@
                       <Hash size={16} />
                     {/if}
                   </span>
-                  <span class="flex-1 truncate font-medium {unjoined ? 'opacity-60' : ''}"
+                  <span class="text-fade min-w-0 flex-1 font-medium {unjoined ? 'opacity-60' : ''}"
                     ><EmojiText text={channel.name} /></span
                   >
                   <!-- The admin sees the salon EXISTS and can enter it in one click. Nothing else is

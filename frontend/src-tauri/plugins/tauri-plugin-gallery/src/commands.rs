@@ -373,6 +373,11 @@ pub struct DocumentWritten {
     /// `written` is a document that reads back short when it is picked again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded: Option<u64>,
+    /// What the document itself holds (a read descriptor's size, no provider cache between), asked
+    /// right after `recorded`: the pair tells a provider whose record lags (the file is whole) from
+    /// a file that is short. Absent when the document could not be opened for reading.
+    #[serde(default, rename = "onDisk", skip_serializing_if = "Option::is_none")]
+    pub on_disk: Option<u64>,
 }
 
 /// A destination the Android save dialog handed back: a `content://` document URI, nothing else.
@@ -681,6 +686,11 @@ mod tests {
         assert_eq!((stated.written, stated.recorded), (4, Some(0)));
         let silent: super::DocumentWritten = serde_json::from_str(r#"{"written":4}"#).unwrap();
         assert_eq!(silent.recorded, None);
+        assert_eq!(silent.on_disk, None);
+        let held: super::DocumentWritten =
+            serde_json::from_str(r#"{"written":4,"recorded":0,"onDisk":4}"#).unwrap();
+        assert_eq!(held.on_disk, Some(4));
+        assert_eq!(serde_json::to_value(&held).unwrap()["onDisk"], 4);
         // And the page gets no `recorded` key for a provider that states none.
         assert!(serde_json::to_value(&silent)
             .unwrap()

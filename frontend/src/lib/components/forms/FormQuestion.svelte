@@ -344,7 +344,7 @@
       type={shortInput.type}
       inputmode={shortInput.inputmode}
       autocomplete={shortInput.autocomplete}
-      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 focus:border-accent-icon w-full rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none focus:shadow-[0_0_0_4px_rgba(250,204,21,0.12)] disabled:opacity-50"
+      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 w-full rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       placeholder={m.form_view_answer_placeholder()}
@@ -354,7 +354,7 @@
     <!-- The server's bound, told before the send (D2): a cover letter past it was an English 400. -->
     <textarea
       rows="4"
-      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 focus:border-accent-icon w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none focus:shadow-[0_0_0_4px_rgba(250,204,21,0.12)] disabled:opacity-50"
+      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       aria-describedby={`count-${formId}-${item.id}`}
@@ -589,7 +589,7 @@
   {#if item.allowComment && (item.type === 'single_choice' || item.type === 'multiple_choice' || item.type === 'dropdown')}
     <textarea
       rows="2"
-      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 focus:border-accent-icon mt-3 w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none focus:shadow-[0_0_0_4px_rgba(250,204,21,0.12)] disabled:opacity-50"
+      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 mt-3 w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
       bind:value={comment}
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       placeholder={m.form_fill_comment_label()}

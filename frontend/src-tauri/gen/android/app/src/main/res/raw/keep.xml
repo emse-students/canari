@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The notification sounds are referenced BY NAME only (ChannelSound.uri builds
+  android.resource://<pkg>/raw/<name>), never through R.raw, so the resource shrinker of the
+  release build cannot see a use and would drop the files. This keeps them deterministically.
+  notificationChannels.test.ts asserts the pattern covers every raw name ChannelSound.kt declares.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@raw/canari_*" />

@@ -105,7 +105,6 @@ describe('FormsService - anonymous forms', () => {
       const { service, saved, manager } = makeService();
       const reply = await service.submit('f1', {
         userId: 'u-alice',
-        email: 'alice@example.org',
         answers: { q1: 'bof' },
       });
       // Nothing is written to `submissions` by the request: the batch writes it later.
@@ -119,7 +118,6 @@ describe('FormsService - anonymous forms', () => {
       );
       expect(sql).not.toMatch(/userId|email|createdAt|At"/);
       expect(JSON.stringify(params)).not.toContain('u-alice');
-      expect(JSON.stringify(params)).not.toContain('alice@example.org');
     });
 
     it('is not counted by the usage dashboard: a daily total would date it to the day again (docs/wiki/usage-dashboard.md)', async () => {

@@ -170,10 +170,15 @@ async function askOnce({ key, stillWanted }: Ask): Promise<void> {
       return;
     }
     if (res.ok) {
-      face = URL.createObjectURL(await res.blob());
-    } else if (res.status !== 404) {
-      // 404 is an ANSWER (no Gravatar). Anything else is the relay or Gravatar failing: the initials,
-      // said once per status in this page.
+      // JSON (`{ found: false }`) is the ANSWER "no Gravatar"; an image is the face. The type, not
+      // the status, tells them apart: a 404 is "no such route", a failure like any other.
+      if (!/json/i.test(res.headers.get('content-type') ?? '')) {
+        face = URL.createObjectURL(await res.blob());
+      } else {
+        Log.d('MAIL-FACE', 'a sender has no Gravatar');
+      }
+    } else {
+      // The relay or Gravatar failing, or no such route: the initials, said once per status.
       sayFailure(`status ${res.status}`);
     }
   } catch (err) {

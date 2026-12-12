@@ -21,6 +21,7 @@ import {
   CirclePlus,
   Database,
   FileCheckCorner,
+  FileText,
   HardDrive,
   History,
   Layers,
@@ -176,6 +177,15 @@ const ENTRIES: readonly AdminEntry[] = [
     label: () => m.admin_usage_label(),
     summary: () => m.admin_card_usage_desc(),
     icon: ChartColumn,
+    may: GLOBAL,
+  },
+  {
+    key: 'app-logs',
+    href: '/admin/app-logs',
+    group: 'observatory',
+    label: () => m.admin_app_logs_label(),
+    summary: () => m.admin_card_app_logs_desc(),
+    icon: FileText,
     may: GLOBAL,
   },
   {

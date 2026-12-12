@@ -7,6 +7,7 @@
   import { CircleAlert, LoaderCircle } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { provideMyProfile } from '$lib/profile/myProfileModel.svelte';
+  import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
   import { m } from '$lib/paraglide/messages';
 
   let { children } = $props();
@@ -49,6 +50,9 @@
         </div>
       </div>
     {:else if model.profile}
+      {#if model.fromCopy}
+        <SavedCopyNotice />
+      {/if}
       {@render children?.()}
     {/if}
   </div>

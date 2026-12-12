@@ -36,7 +36,6 @@ import {
   type GranterStanding,
   type MemberGranter,
 } from './member-flag-ceiling';
-import { describeHttpError } from '../common/http-error-log';
 import {
   SecretBoxUnavailableError,
   isSecretBoxConfigured,
@@ -56,7 +55,10 @@ import FormData from 'form-data';
 import { AxiosError } from 'axios';
 import { mediaUrl } from '../internal/service-urls';
 import { MEMBER_CHANGED_MEANWHILE } from '../channels/permissions';
+import { refusedMediaOf } from '../internal/reel-media';
 import { applyMediaRetentionClass } from '../internal/media-retention-class';
+import { lockMediaReferences, queueMediaDeletes } from '../internal/media-delete-outbox';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import { releaseUncitedPosters } from '../bookings/booking-poster-media';
 import type { SpaceSelection } from './directory-query';
 import {
@@ -102,6 +104,8 @@ import {
   LYDIA_READINESS_LOG_TAG,
   paymentsNotReady,
   type LydiaReadinessCause,
+  cleanLydiaRefusalDetail,
+  isLydiaRefusalCause,
 } from './lydia-readiness';
 import {
   HELD_BUSINESSES_SQL,
@@ -584,6 +588,14 @@ interface LydiaReadinessHolder {
   ready: boolean;
   cause: LydiaReadinessCause | null;
   at: Date | string | null;
+  /** Lydia's own sentence for `cause` (migration 207), null when none. */
+  detail: string | null;
+  /**
+   * The refusal cause an UNPROVEN validation cleared (migration 207), null when none. The durable
+   * fact that bounds the notices: a refusal of the SAME cause, with nothing proven in between,
+   * tells nobody again.
+   */
+  clearedRefusal: LydiaReadinessCause | null;
   type: Association['type'];
   paymentDelegationStatus: Association['paymentDelegationStatus'];
   paymentParentAssociationId: string | null;
@@ -1010,6 +1022,11 @@ export class AssociationsService {
     placement?: AssociationPlacement
   ) {
     return this.assoRepo.manager.transaction(async (manager) => {
+      // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
+      // lock before the row that stores it is written (ids are not secrets).
+      if (dto.logoMediaId2) {
+        await citePublicMediaInTx(manager, this.logger, [dto.logoMediaId2], userId, 'create logo2');
+      }
       // Its base cotisation tag must never coincide with another association's tag names.
       await assertCotisationStemFree(manager, null, asso.slug);
       const dependency = await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
@@ -1398,7 +1415,7 @@ export class AssociationsService {
   }
 
   /** Partially updates an association (blank text fields normalised to null) and invalidates post-list caches. */
-  async update(id: string, dto: UpdateAssociationDto) {
+  async update(id: string, dto: UpdateAssociationDto, actorUserId?: string) {
     const asso = await this.findById(id);
     // Enabling a cotisation creates a product: only an entity that may collect now (an
     // association, or a list through an approved delegate). Disabling one (or editing a stored
@@ -1488,7 +1505,16 @@ export class AssociationsService {
       patch.cotisationExpiresAt =
         dto.cotisationMode === 'dated' ? deriveCotisationTag(asso.slug, 'dated').expiresAt : null;
     }
-    if (dto.archived !== undefined || dto.cotisationMode === null) {
+    // A second logo id the client NAMES, and that is not the one already stored, is cited under the
+    // delete drain's lock in the same transaction as the write (ids are not secrets: only the
+    // actor's own upload may be stored).
+    const citedLogo2 =
+      typeof dto.logoMediaId2 === 'string' &&
+      dto.logoMediaId2 !== '' &&
+      dto.logoMediaId2 !== asso.logoMediaId2
+        ? dto.logoMediaId2
+        : null;
+    if (dto.archived !== undefined || dto.cotisationMode === null || citedLogo2 !== null) {
       // Archiving is ordered against a purchase on the association ROW: `decidePurchase` reads it
       // FOR SHARE under the buyer's lock, so this write waits for a checkout already deciding, and a
       // checkout deciding after it reads `archived` committed (docs/wiki/cotisations.md).
@@ -1496,6 +1522,17 @@ export class AssociationsService {
       // (`assertCotisationModeClearable`, 409 `COTISATION_MODE_IN_USE`), the order a members-only
       // save's `FOR SHARE` gate reads the mode in.
       await this.assoRepo.manager.transaction(async (manager) => {
+        if (citedLogo2 !== null) {
+          // No actor means no proof of ownership: refused, never stored on trust.
+          if (!actorUserId) throw new ForbiddenException('That image is not yours to use');
+          await citePublicMediaInTx(
+            manager,
+            this.logger,
+            [citedLogo2],
+            actorUserId,
+            'update logo2'
+          );
+        }
         if (dto.cotisationMode === null) {
           await assertCotisationModeClearable(manager, id, this.logger);
         } else {
@@ -1647,6 +1684,24 @@ export class AssociationsService {
       // flip). Read under the association's lock, with the same rows the cascade would take.
       const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE');
       this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers);
+      // Every arm is cast to text: these columns are uuid in some tables and varchar in others, and
+      // a UNION of the two is a type error that failed the whole delete.
+      // The stored images and vault documents this association owns, read BEFORE the rows go and
+      // queued in this transaction (below): the drain re-checks every id against the references, so
+      // an image an archived form still cites is kept.
+      const imageRows: { id: string | null }[] = await manager.query(
+        `SELECT "logoMediaId"::text AS id FROM associations WHERE id = $1
+         UNION ALL SELECT "logoMediaId2"::text FROM associations WHERE id = $1
+         UNION ALL SELECT "imageMediaId"::text FROM association_calendar_events WHERE "associationId" = $1
+         UNION ALL SELECT "iconMediaId"::text FROM association_products WHERE "associationId" = $1
+         UNION ALL SELECT "iconMediaId"::text FROM partnership_cards WHERE "associationId" = $1
+         UNION ALL SELECT "imageMediaId"::text FROM forms WHERE "associationId" = $1`,
+        [id]
+      );
+      const documentRows: { id: string | null }[] = await manager.query(
+        `SELECT "mediaId" AS id FROM association_documents WHERE "associationId" = $1`,
+        [id]
+      );
       await manager.delete(AssociationCalendarEvent, { associationId: id });
       await retireForms(manager, { associationId: id });
       await manager.delete(AssociationMember, { associationId: id });
@@ -1658,6 +1713,19 @@ export class AssociationsService {
         [id]
       );
       await manager.delete(Association, id);
+      await queueMediaDeletes(
+        manager,
+        this.logger,
+        imageRows.map((r) => r.id),
+        `association ${id} was deleted`
+      );
+      await queueMediaDeletes(
+        manager,
+        this.logger,
+        documentRows.map((r) => r.id),
+        `association ${id} was deleted (vault)`,
+        { vault: true }
+      );
     });
     // Released only where no surviving space cites them, the one release rule of every poster.
     await releaseUncitedPosters(
@@ -1735,28 +1803,25 @@ export class AssociationsService {
   }
 
   /**
-   * Tries to delete a media object; silently ignores errors (the object may already be gone).
-   * Sends `x-internal-secret` so media-service accepts the server-to-server deletion: that route
-   * rejects direct client calls, trusting social-service to have already enforced association-admin
-   * authz on the logo/event-image/form-banner/document being replaced.
+   * Owes the stored object a delete, RELIABLY: one row in the media delete outbox, retried until
+   * media-service confirms (`internal/media-delete-outbox.ts`; owner, 2026-12-09). It replaces the
+   * best-effort HTTP call that logged at debug and forgot, which stranded every image whose delete
+   * failed once. A queue that cannot be written is logged at error and left to the reconciler.
+   * Shared by logos, event images, products, partners and forms; `vault` marks a vault document.
    */
-  async deleteMediaBestEffort(mediaId: string, authorization: string): Promise<void> {
-    try {
-      await firstValueFrom(
-        this.httpService.delete(mediaUrl(`media/${mediaId}`), {
-          headers: {
-            Authorization: authorization,
-            'x-internal-secret': process.env.INTERNAL_SECRET ?? '',
-          },
-        })
-      );
-    } catch (err) {
-      // non-fatal - the object may already be gone. Logged through describeHttpError because the
-      // raw error carries the x-internal-secret header this call authenticated with.
-      this.logger.debug(
-        `Media delete best-effort failed for ${mediaId}: ${describeHttpError(err)}`
-      );
-    }
+  async releaseMedia(
+    mediaId: string | null | undefined,
+    why: string,
+    options: { vault?: boolean } = {},
+    manager?: Pick<EntityManager, 'query'>
+  ): Promise<void> {
+    if (!mediaId) return;
+    // Inside the caller's transaction a failed write must abort it (a swallowed error would leave
+    // the transaction aborted for the next statement); alone, the delete is the net's to catch up.
+    await queueMediaDeletes(manager ?? this.assoRepo.manager, this.logger, [mediaId], why, {
+      vault: options.vault,
+      swallow: manager === undefined,
+    });
   }
 
   /** Validates the uploaded file (size ≤ 2 MB, JPEG/PNG/WebP), uploads it to the media-service, then updates the chosen logo slot and deletes the previous object if one existed. */
@@ -1798,7 +1863,7 @@ export class AssociationsService {
     }
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.deleteMediaBestEffort(oldMediaId, bearer);
+      await this.releaseMedia(oldMediaId, 'a logo was replaced');
     }
 
     await this.invalidatePostListCaches();
@@ -1806,11 +1871,7 @@ export class AssociationsService {
   }
 
   /** Removes a stored logo: clears the DB columns for the chosen slot and attempts to delete the old media object. */
-  async clearStoredLogo(
-    associationId: string,
-    authorization: string | undefined,
-    slot: LogoSlot = 'primary'
-  ): Promise<Association> {
+  async clearStoredLogo(associationId: string, slot: LogoSlot = 'primary'): Promise<Association> {
     await this.findById(associationId);
     const row = await this.assoRepo.findOne({
       where: { id: associationId },
@@ -1823,10 +1884,7 @@ export class AssociationsService {
       slot === 'second' ? { logoMediaId2: null } : { logoMediaId: null, logoUrl: null }
     );
 
-    const bearer = authorization?.trim();
-    if (oldMediaId && bearer?.startsWith('Bearer ')) {
-      await this.deleteMediaBestEffort(oldMediaId, bearer);
-    }
+    if (oldMediaId) await this.releaseMedia(oldMediaId, 'a logo was removed');
 
     await this.invalidatePostListCaches();
     return this.findById(associationId);
@@ -1868,7 +1926,7 @@ export class AssociationsService {
     await this.calendarRepo.update(eventId, { imageMediaId: mediaId, imageUrl });
 
     if (oldMediaId && oldMediaId !== mediaId) {
-      await this.deleteMediaBestEffort(oldMediaId, bearer);
+      await this.releaseMedia(oldMediaId, 'an event image was replaced');
     }
 
     const updated = await this.calendarRepo.findOne({ where: { id: eventId } });
@@ -1876,12 +1934,7 @@ export class AssociationsService {
   }
 
   /** Removes the poster image from a calendar event. */
-  async clearEventImage(
-    associationId: string,
-    eventId: string,
-    authorization: string | undefined,
-    tier: EventWriteTier
-  ) {
+  async clearEventImage(associationId: string, eventId: string, tier: EventWriteTier) {
     const ev = await this.findCalendarEventForAssociation(
       eventId,
       associationId,
@@ -1891,10 +1944,7 @@ export class AssociationsService {
     const oldMediaId = ev.imageMediaId;
     await this.calendarRepo.update(eventId, { imageMediaId: null, imageUrl: null });
 
-    const bearer = authorization?.trim();
-    if (oldMediaId && bearer?.startsWith('Bearer ')) {
-      await this.deleteMediaBestEffort(oldMediaId, bearer);
-    }
+    if (oldMediaId) await this.releaseMedia(oldMediaId, 'an event image was removed');
 
     const updated = await this.calendarRepo.findOne({ where: { id: eventId } });
     return this.serializeCalendarEvent(updated);
@@ -5359,6 +5409,7 @@ ${rejectionReason}`
       const targetAssocId = ev.associationId;
       const title = ev.title;
       await this.calendarRepo.delete({ id: eventId });
+      await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
       // Told whatever the status READ above: the row was read unlocked, so a demotion committed
       // since would make "it was not pending" a guess - and a deletion is rare.
       void this.tellAdminQueues({ queue: 'agenda', associationId: targetAssocId });
@@ -5384,6 +5435,7 @@ ${rejectionReason}`
         throw partnerOrganiserOnlyRefusal('delete');
       }
       await this.calendarRepo.delete({ id: eventId });
+      await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
       // Whatever the status read above, as for a cross-association deletion.
       void this.tellAdminQueues({ queue: 'agenda', associationId: ev.associationId });
       this.logger.debug(
@@ -5516,6 +5568,12 @@ ${rejectionReason}`
       );
     }
 
+    // The stored object must be one the caller uploaded: the row is what later releases it, and
+    // the `association` class is applied only after this check (ids are not secrets).
+    // Locked first and written in the SAME transaction: the lock is the one the delete drain takes
+    // (a delete in progress on this id finishes first, and the ownership check then finds the
+    // object gone); it ends only once the row is committed. Nothing is un-queued here: the drain
+    // drops its row itself once it sees this citation.
     const doc = this.docRepo.create({
       associationId,
       name: dto.name.trim(),
@@ -5528,7 +5586,25 @@ ${rejectionReason}`
       visibility: 'private',
       originalFilename: dto.originalFilename?.trim() || dto.name.trim(),
     });
-    const saved = await this.docRepo.save(doc);
+    const saved = await this.docRepo.manager.transaction(async (m) => {
+      await lockMediaReferences(m, this.logger, [dto.mediaId]);
+      let refused: string[];
+      try {
+        refused = await refusedMediaOf(this.httpService, [dto.mediaId], userId);
+      } catch (e) {
+        this.logger.error(
+          `Vault document refused, ownership of ${sanitizeLog(dto.mediaId)} could not be read: ${sanitizeLog(String(e))}`
+        );
+        throw new ServiceUnavailableException('The file could not be checked, try again');
+      }
+      if (refused.length > 0) {
+        this.logger.warn(
+          `Vault document refused: ${sanitizeLog(dto.mediaId)} is not the caller's upload`
+        );
+        throw new ForbiddenException('That file is not yours to add');
+      }
+      return m.save(doc);
+    });
     this.logger.debug(
       `Vault document "${sanitizeLog(saved.name)}" (${sanitizeLog(saved.id)}) created for asso ${sanitizeLog(associationId)}`
     );
@@ -5549,11 +5625,7 @@ ${rejectionReason}`
   }
 
   /** Deletes a document record and attempts to delete the media blob. */
-  async deleteDocument(
-    associationId: string,
-    docId: string,
-    authorization: string | undefined
-  ): Promise<{ ok: boolean }> {
+  async deleteDocument(associationId: string, docId: string): Promise<{ ok: boolean }> {
     await this.findById(associationId);
     const doc = await this.docRepo.findOne({ where: { id: docId, associationId } });
     if (!doc) throw new NotFoundException('Document not found');
@@ -5563,10 +5635,8 @@ ${rejectionReason}`
       `Vault document "${sanitizeLog(doc.name)}" (${sanitizeLog(docId)}) deleted from asso ${sanitizeLog(associationId)}`
     );
 
-    const bearer = authorization?.trim();
-    if (bearer?.startsWith('Bearer ')) {
-      await this.deleteMediaBestEffort(doc.mediaId, bearer);
-    }
+    // Reliable whatever the caller sent: the blob is owed a delete as soon as its row is gone.
+    await this.releaseMedia(doc.mediaId, 'a vault document was deleted', { vault: true });
     return { ok: true };
   }
 
@@ -5962,6 +6032,7 @@ ${rejectionReason}`
       activeReady: boolean;
       activeCause: LydiaReadinessCause | null;
       activeAt: Date | string | null;
+      activeDetail: string | null;
       enrolmentStartedAt: Date | string | null;
       responsableStartedAt: Date | string | null;
       state: LydiaBridgeState | null;
@@ -5975,7 +6046,8 @@ ${rejectionReason}`
     }> = await this.assoRepo.query(
       `SELECT a."lydiaAccountId" AS active, a."lydiaDashboardUrl" AS "activeUrl",
               a."lydiaOnboardingComplete" AS "activeReady", a."lydiaReadinessCause" AS "activeCause",
-              a."lydiaReadinessAt" AS "activeAt", a."lydiaEnrolmentStartedAt" AS "enrolmentStartedAt",
+              a."lydiaReadinessAt" AS "activeAt", a."lydiaReadinessDetail" AS "activeDetail",
+              a."lydiaEnrolmentStartedAt" AS "enrolmentStartedAt",
               a."lydiaResponsableStartedAt" AS "responsableStartedAt", b.state,
               b."enrolledVendorToken" AS enrolled, b."standbyDashboardUrl" AS "standbyUrl",
               b."standbyReady" AS "standbyReady", b."switchedAt" AS "switchedAt",
@@ -6011,7 +6083,11 @@ ${rejectionReason}`
         : {}),
       readiness:
         !historicalCollects && row.activeCause && row.activeAt
-          ? { cause: row.activeCause, at: iso(row.activeAt) as string }
+          ? {
+              cause: row.activeCause,
+              at: iso(row.activeAt) as string,
+              detail: row.activeDetail ?? null,
+            }
           : null,
       enrolmentInFlightSince: iso(row.enrolmentStartedAt),
       responsableInFlightSince: iso(row.responsableStartedAt),
@@ -6046,8 +6122,12 @@ ${rejectionReason}`
    * transaction writes a bell row to every global admin (`LYDIA_PAYMENTS_PAUSED_TYPE`, no push),
    * so the revert is a report a person sees, whatever the managers' switch says.
    *
-   * An UNSIGNED `webhook-validated` never clears a holder Lydia itself reported (`request-refused`,
-   * `request-blocked`): that is the global admin's `admin` call alone (`held-by-lydia`, a WARN).
+   * An UNSIGNED `webhook-validated` DOES clear a holder Lydia itself refused (`request-refused`,
+   * `request-blocked`; owner, 2026-12-10, superseding the 2026-10-30 rule): the cause becomes
+   * `webhook-validated`, logged at WARN with the earlier cause and date. A forged one cannot make
+   * anyone pay into nothing, since the next real request Lydia refuses reverts it at once. Only the
+   * BRIDGE's standby keeps the old rule (`held-by-lydia`, below). Lydia's own sentence of a refusal
+   * is stored with the cause (`detail`, display only) and cleared when the holder is ready.
    *
    * Going to true, the SAME transaction releases the withheld products of the holder (when it
    * collects on its own account) and of its approved delegates (`releaseWithheldProductsOf`), a
@@ -6060,8 +6140,8 @@ ${rejectionReason}`
    * transaction and under the same lock (the association row, then its bridge row):
    * - `ready` for the ENROLLED Business of a bridge whose historical account collects SWITCHES it in
    *   (`swapBridge`), then runs the ordinary transition on it - so the release, the managers'
-   *   "active" notice and the replay rule are the ones above, and the held-by-lydia rule is skipped
-   *   for it: a later VALIDATED switches again (the owner's decision). The delegates are told only
+   *   "active" notice and the replay rule are the ones above, and the held-by-lydia rule (which now
+   *   applies ONLY to the standby, below) is skipped for it: a later VALIDATED switches again (the owner's decision). The delegates are told only
    *   when their collecting changed (the historical account was not ready);
    * - `request-refused` (error 5) on the Business a switch made active SWITCHES BACK to the
    *   historical account (`switched-back`), with a bell row to every global admin; the caller
@@ -6072,7 +6152,8 @@ ${rejectionReason}`
     vendorToken: string,
     ready: boolean,
     cause: LydiaReadinessCause,
-    ref: LydiaReadinessRef
+    ref: LydiaReadinessRef,
+    detail: string | null = null
   ): Promise<LydiaReadinessOutcome> {
     const where = `${ref.path}${ref.id ? ` ${sanitizeLog(ref.id)}` : ''}`;
     this.logger.debug(
@@ -6081,7 +6162,6 @@ ${rejectionReason}`
     type Holder = LydiaReadinessHolder;
     type Step =
       | { kind: 'none'; inFlight: boolean }
-      | { kind: 'held'; holder: Holder }
       | { kind: 'standby-refused'; associationId: string }
       | {
           kind: 'standby-held';
@@ -6111,7 +6191,8 @@ ${rejectionReason}`
       const selectHolders = (): Promise<Holder[]> =>
         manager.query(
           `SELECT id, name, "lydiaOnboardingComplete" AS ready, "lydiaReadinessCause" AS cause,
-                  "lydiaReadinessAt" AS at, type, "paymentDelegationStatus",
+                  "lydiaReadinessAt" AS at, "lydiaReadinessDetail" AS detail,
+                  "lydiaClearedRefusal" AS "clearedRefusal", type, "paymentDelegationStatus",
                   "paymentParentAssociationId"
              FROM associations WHERE "lydiaAccountId" = $1 FOR UPDATE`,
           [vendorToken]
@@ -6164,32 +6245,37 @@ ${rejectionReason}`
         const back = await this.switchBackOnRefusal(manager, holder, vendorToken, where);
         if (back) return { kind: 'switched-back', holder, ...back };
       }
-      if (
-        !switched &&
-        ready &&
-        cause === 'webhook-validated' &&
-        !holder.ready &&
-        (holder.cause === 'request-refused' || holder.cause === 'request-blocked')
-      ) {
-        return { kind: 'held', holder };
-      }
+      // Lydia's sentence belongs to a refusal: a ready holder keeps none.
+      const storedDetail = ready ? null : cleanLydiaRefusalDetail(detail);
+      // An unsigned VALIDATED that overrules a Lydia refusal remembers WHICH refusal; a refusal of
+      // that same cause afterwards (nothing proven in between) is then a silent revert; any other
+      // marking, the admin's hand included, forgets it. Durable state, no clock.
+      const clearsRefusal =
+        ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause);
+      const clearedRefusal: LydiaReadinessCause | null = clearsRefusal
+        ? holder.cause
+        : !ready && holder.clearedRefusal === cause
+          ? holder.clearedRefusal
+          : null;
       const updated: unknown[] = await manager.query(
         `UPDATE associations
-            SET "lydiaOnboardingComplete" = $2, "lydiaReadinessCause" = $3, "lydiaReadinessAt" = now()
+            SET "lydiaOnboardingComplete" = $2, "lydiaReadinessCause" = $3, "lydiaReadinessAt" = now(),
+                "lydiaReadinessDetail" = $4, "lydiaClearedRefusal" = $5
           WHERE id = $1 AND "lydiaOnboardingComplete" <> $2
           RETURNING id`,
-        [holder.id, ready, cause]
+        [holder.id, ready, cause, storedDetail, clearedRefusal]
       );
       // node-postgres answers an UPDATE ... RETURNING through TypeORM as [rows, count].
       const rows = Array.isArray(updated[0]) ? (updated[0] as unknown[]) : updated;
       const transitioned = rows.length > 0;
       let causeRefreshed = false;
-      if (!transitioned && !ready && holder.cause !== cause) {
-        // Already not ready, for another reason (5 then 2701): the cause follows Lydia's latest
-        // answer, with no transition and no second notice.
+      if (!transitioned && !ready && (holder.cause !== cause || holder.detail !== storedDetail)) {
+        // Already not ready, for another reason (5 then 2701) or with another sentence: the cause
+        // follows Lydia's latest answer, with no transition and no second notice.
         await manager.query(
-          `UPDATE associations SET "lydiaReadinessCause" = $2, "lydiaReadinessAt" = now() WHERE id = $1`,
-          [holder.id, cause]
+          `UPDATE associations SET "lydiaReadinessCause" = $2, "lydiaReadinessAt" = now(),
+                  "lydiaReadinessDetail" = $3 WHERE id = $1`,
+          [holder.id, cause, storedDetail]
         );
         causeRefreshed = true;
       }
@@ -6203,7 +6289,10 @@ ${rejectionReason}`
         const byId = await withholdOnSaleProductsOf(manager, [holder.id, ...delegateIds]);
         withheld = [...byId.values()].reduce((sum, n) => sum + n, 0);
         delegatesWithheld = new Map([...byId].filter(([id]) => id !== holder.id));
-        admins = await this.reportRevertToGlobalAdmins(manager, holder, cause, where);
+        // The same refusal again after an unproven clear: the admins were told of it already.
+        if (holder.clearedRefusal !== cause) {
+          admins = await this.reportRevertToGlobalAdmins(manager, holder, cause, where);
+        }
       }
       if (ready) {
         // The release is the SAME transaction as the readiness (owner review of #2967): a commit
@@ -6270,14 +6359,6 @@ ${rejectionReason}`
     const { holder } = step;
     const previousAt = holder.at ? new Date(holder.at) : null;
     const previous = { associationId: holder.id, previousCause: holder.cause, previousAt };
-    if (step.kind === 'held') {
-      this.logger.warn(
-        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)}: an unsigned BUSINESS_VALIDATED ` +
-          `does not clear Lydia's own ${holder.cause} (${where}) - nothing written; a global admin ` +
-          `re-checks and validates by hand`
-      );
-      return { kind: 'held-by-lydia', ...previous };
-    }
     const {
       transitioned,
       causeRefreshed,
@@ -6300,7 +6381,12 @@ ${rejectionReason}`
     // the holder TRANSITIONS to ready - they route through it - whatever products they have (a
     // forms-only list included). A replay changes nobody's collecting, so it tells nobody; nor does
     // a bridge switch from a historical account that was collecting already.
-    if (transitioned && ready && !(switched && switched.historicalWasReady)) {
+    // A clear of a Lydia refusal by an unsigned VALIDATED tells nobody ("active" is heard at the next
+    // real success or the admin's validation): a forged or repeated one cannot cycle the notices.
+    const clearsRefusal =
+      ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause);
+    const sameRefusalAgain = !ready && holder.clearedRefusal === cause;
+    if (transitioned && ready && !clearsRefusal && !(switched && switched.historicalWasReady)) {
       await this.tellDelegates(delegates, 'resumed', 'receiver ready', delegatesReleased);
     }
     if (!transitioned) {
@@ -6323,10 +6409,22 @@ ${rejectionReason}`
       ? 'managers not notified (notices off by switch, LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED)'
       : switched
         ? 'managers told at the first request Lydia issues on it'
-        : 'managers told next';
-    if (ready) {
+        : ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause)
+          ? 'managers not told (a clear of a Lydia refusal is silent)'
+          : !ready && holder.clearedRefusal === cause
+            ? 'managers not told (the same refusal again, nothing proven since)'
+            : 'managers told next';
+    if (ready && cause === 'webhook-validated' && isLydiaRefusalCause(holder.cause)) {
+      // An UNSIGNED VALIDATED cleared a refusal Lydia itself gave (owner, 2026-12-10): believed, and
+      // said at WARN with what it overruled. A real request Lydia refuses again reverts it at once.
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)}: an unsigned BUSINESS_VALIDATED ` +
+          `CLEARED Lydia's own ${holder.cause} (${where}); before: ${before}; the next request Lydia ` +
+          `refuses reverts it; ${notices}`
+      );
+    } else if (ready) {
       // The designed path (the webhook or an admin validation): INFO. An anomaly on this path is
-      // logged where it is decided - the held refusal and the bridge switch above, at WARN.
+      // logged where it is decided - the cleared refusal and the bridge switch, at WARN.
       this.logger.log(
         `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)} marked READY by ${cause} ` +
           `(${where}); before: ${before}; ${notices}`
@@ -6347,12 +6445,20 @@ ${rejectionReason}`
         `${LYDIA_BRIDGE_LOG_TAG} association ${sanitizeLog(holder.id)}: managers told "active" ` +
           `at the first request Lydia issues on the switched-to Business`
       );
+    } else if (clearsRefusal || sameRefusalAgain) {
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)}: ${
+          clearsRefusal
+            ? 'the clear of a Lydia refusal'
+            : 'the same refusal again, nothing proven since'
+        } tells the managers nobody (a notice cycle is bounded by durable state)`
+      );
     } else {
       await this.tellPayoutManagers(holder, ready ? 'active' : 'paused');
     }
     // Those who collect THROUGH this holder stop collecting with it (owner, 2026-11-02), products
     // or none - their paid forms pause too.
-    if (!ready) {
+    if (!ready && !sameRefusalAgain) {
       await this.tellDelegates(
         delegates,
         'receiver-not-ready',
@@ -6450,7 +6556,7 @@ ${rejectionReason}`
       // Lydia itself answered error 5 or 2701 for this Business (a switch back, or a block recorded
       // on it since): an unsigned VALIDATED does not overrule Lydia - otherwise a stream of forged
       // ones re-switches after every switch back. Only a global admin, who re-checked with Lydia,
-      // switches it (the same rule `held-by-lydia` applies to an active Business).
+      // switches it (the active Business has no such rule since 2026-12-10: there a VALIDATED clears the refusal).
       return {
         kind: 'held',
         associationId,
@@ -6678,10 +6784,11 @@ ${rejectionReason}`
   async revertLydiaReadinessAfterRefusal(
     vendorToken: string,
     cause: 'request-refused' | 'request-blocked',
-    ref: LydiaReadinessRef
+    ref: LydiaReadinessRef,
+    detail: string | null = null
   ): Promise<boolean> {
     try {
-      const outcome = await this.setLydiaReadiness(vendorToken, false, cause, ref);
+      const outcome = await this.setLydiaReadiness(vendorToken, false, cause, ref, detail);
       return outcome.kind === 'switched-back';
     } catch (err: unknown) {
       this.logger.error(

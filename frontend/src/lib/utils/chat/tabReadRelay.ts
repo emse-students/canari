@@ -1,7 +1,14 @@
 import type { TabMessageEvent } from '$lib/mls-client/tabMessageSync';
 import type { ChatMessage, ReadWatermarks } from '$lib/types';
 import { Log } from '$lib/utils/Log';
-import { watermarkFor, withOwnReadAdvanced, withReadMark } from './readState';
+import {
+  countingReadPoint,
+  countUnreadForUser,
+  parseLocalReadSeed,
+  watermarkFor,
+  withOwnReadAdvanced,
+  withReadMark,
+} from './readState';
 import { applySalonLastActivity, noteSalonOpened } from './salonUnread';
 import { noteSalonMarkFromAnotherTab } from './salonReadMarkQueue';
 
@@ -13,6 +20,7 @@ type ReadConversation = {
   lastMessageAt?: number;
   serverLastMessageAt?: number;
   unreadCount?: number;
+  localReadSeed?: number | null;
   readWatermarks?: ReadWatermarks;
   serverReadWatermarks?: ReadWatermarks;
 };
@@ -106,8 +114,23 @@ export function routeTabReadEvent<C extends ReadConversation>(
       if (next !== target) conversations.set(event.conversationId, next);
       return true;
     }
+    // The clearing tab's count-only seed travels with the zero: without it the next arrival here
+    // recounts from the messages (old count + 1) and this tab's own save writes the row WITHOUT it.
+    let base = target;
+    const seed = parseLocalReadSeed(event.seed);
+    if (seed !== null && seed > (parseLocalReadSeed(target.localReadSeed) ?? 0)) {
+      base = { ...target, localReadSeed: seed };
+    }
     if ((target.lastMessageAt ?? 0) <= event.readAt) {
-      conversations.set(event.conversationId, { ...target, unreadCount: 0 });
+      conversations.set(event.conversationId, { ...base, unreadCount: 0 });
+    } else if (base !== target) {
+      // A newer message already arrived here: the seed still covers the rows it covered.
+      const point = countingReadPoint(base, me);
+      const count = Math.min(
+        base.unreadCount ?? 0,
+        countUnreadForUser(base.messages, point.stamped, point.server)
+      );
+      conversations.set(event.conversationId, { ...base, unreadCount: count });
     }
     return true;
   }

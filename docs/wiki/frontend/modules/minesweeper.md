@@ -56,6 +56,16 @@ long press, a win and a loss. Cell handlers are delegated from the grid (one set
 touch `contextmenu` reset the long-press flag, letting the trailing click run the primary action on the
 cell just flagged.
 
+**The long press works with the mouse too (owner, 2026-12-08).** A primary-button press (finger, pen or the
+mouse's left button) held on a cell for the long-press delay runs `secondaryAction` once, with the same ring;
+the click that ends the hold is swallowed (`consumeFired`), so the primary action does not also run. ONE
+implementation, `minesweeper/longPress.ts` (`LongPress`), serves the game and `MinesweeperMiniGrid`. A pan or pinch
+cancels a pending hold (the viewport's `onViewGesture`); Alt + left drag, the middle button and the right button
+never arm it. A pointer leaving the grid ends the hold too (`LongPress.leave`, bound by both grids): a release outside the window sends no pointerup. EVERY pointerdown first clears the fired flag, so a hold released off the grid (no click follows)
+cannot swallow the next click or right-click. The right-click and the touch long press are unchanged; the touch
+`contextmenu` guard (`fired || lastPointerType === 'touch'`) still stops a second run. Pinned in
+`MinesweeperModal.mouseLongPress.svelte.test.ts` and the mini-grid test. Not verified: how it feels with a real mouse.
+
 Nothing here touches the engine or the move log, so the server replay and the generation fingerprint are
 unaffected. **Verified:** the geometry (`view.test.ts`), the chrome and the moderation sheet in jsdom.
 **NOT verified: how it feels** - no gate here sees a gesture; owed ONE look on the Mi 9T and the iPhone
@@ -122,7 +132,7 @@ target 0 stops before any swap), `MinesweeperModal.levels.svelte.test.ts` (a new
 a level pick redraws nothing and is stored; the mode locked after the first dig; each level generates with its
 own target; a ranked game asks for its challenge as before and generates with the ranked target whatever Libre
 last used). **Owed:** the phone
-reading ([reading](../../backlog.d/reading-owed-the-minesweeper-hint.md)), and the first-dig time of Expert on
+reading ([reading](../../device-readings-1-10-1-emulator-final.md)), and the first-dig time of Expert on
 a phone, unchanged from ranked.
 
 ## The mode sheet (owner, 2026-11-26)
@@ -156,7 +166,7 @@ reaches the caller, the three ways out, the tutorial link), `MinesweeperModal.ch
 Libre on Debutant and the mode locked after the first dig, the sheet and a remembered pick, a ranked pick asks for
 its challenge), `MinesweeperModal.levels.svelte.test.ts`, `MinesweeperModal.hint.svelte.test.ts` (the pastille is
 locked while the challenge is awaited). **Owed:** the phone reading
-([reading](../../backlog.d/reading-owed-the-minesweeper-hint.md), items 7 and 13).
+([reading](../../device-readings-1-10-1-emulator-final.md), items 7 and 13).
 
 ## The game mode modal (owner, 2026-11-27)
 
@@ -181,7 +191,7 @@ stats note says "mode Entraînement"; English: "Training"). The stored keys did 
 
 **It opens by itself at EVERY launch of a game** (owner, 2026-11-28: *"quand j'appuie sur Jouer, la modale qui propose classé ou non classé n'apparaît pas ?"*). The first version opened it only at the very first game on a device (no mode stored AND no minesweeper history, `isFirstMinesweeperGame()`), so any player with a level, a setting or a stat on the device pressed "Jouer" and landed on a board whose mode had been chosen for them: the modal was not broken, it was gated off by design, and the design was wrong for the people who press "Jouer". Now `/games/play` mounts `MinesweeperModal` with `askMode` (the route is the launch: the Games page's "Jouer", the tutorial's game link), so the modal is open on arrival, on the STORED mode (a returning player confirms with one tap on "Jouer"), and never while `modeLocked` or `board.minesPlaced`. The component's own default is `askMode = false`, so a mount that is not a launch (every other test, a future embed) does not ask. The three history helpers (`hasStoredMinesweeperMode`, `hasMinesweeperHistory`, `isFirstMinesweeperGame`) are DELETED with the gate they fed. **Dismissing it without a pick (Escape, scrim, cross, Back, "Jouer" on Apprentissage) STORES NOTHING**: the default or the stored mode just plays, and the pastille of the bottom bar opens the same modal again before the first dig (charter, principle 3: it is asked, it never counts or calls anyone back). Focus moves into the dialog on open and back on close (`focusTrap`), and both radiogroups are roving (one tab stop, arrows move and pick). "Jouer" writes exactly what the sheet's pick wrote (`canari.minesweeper.unranked`, and `canari.minesweeper.level` for a level); the draft inside the modal writes nothing until then. Ranked offers no hint, as before (`hintOffered`).
 
-**The Android Back key closes the modal and the game stays** (reading on the Mi 9T, 2026-11-27, [reading](../../backlog.d/reading-owed-the-minesweeper-hint.md) item 13: Back on the old sheet left `/games/play`). The modal takes a history entry through `historyOverlayStack` exactly as `shared/Modal` does, released when it goes; pinned in `MinesweeperModeModal.svelte.test.ts` and `MinesweeperModal.chrome.svelte.test.ts`.
+**The Android Back key closes the modal and the game stays** (reading on the Mi 9T, 2026-11-27, [reading](../../device-readings-1-10-1-emulator-final.md) item 13: Back on the old sheet left `/games/play`). The modal takes a history entry through `historyOverlayStack` exactly as `shared/Modal` does, released when it goes; pinned in `MinesweeperModeModal.svelte.test.ts` and `MinesweeperModal.chrome.svelte.test.ts`.
 
 **Pinned:** `MinesweeperModeModal.svelte.test.ts` (the cards and their lines, the levels under Entraînement only, "Jouer"
 commits and nothing before, the ways out, Apprentissage turning "Jouer" into the tutorial link), `MinesweeperModal.chrome.svelte.test.ts` (opens by itself
@@ -256,7 +266,7 @@ invalid values logged and ignored, unknown ids dropped, a refusing storage survi
 `MinesweeperLessonRunner.svelte.test.ts` (the bubble and the mood, the lamp and its pulse, a mine, solved once and
 recorded, the solved panel with the grid locked, the marks kept and the focus announcement, Passer), `routes/games/tutorial/[id]/page.svelte.test.ts`, `LePic.svelte.test.ts` (poses,
 moods, no raw colour, the lamp's flame). **Owed:** the phone reading
-([reading](../../backlog.d/reading-owed-the-minesweeper-tutorial-path.md)).
+([reading](../../device-readings-1-10-1-emulator-final.md)).
 
 ### The solved state replaces the bubble and never the board (2026-12-01)
 
@@ -367,7 +377,7 @@ open cell. `lessonDone` also refuses a lucky flag beside the right ones: the poi
 chord in either mode, the automatic flags, the counter, a mine ends the lesson, solved ONCE, one outline per
 rectangle and its colour and badge), `routes/games/tutorial/page.svelte.test.ts` (the lessons chain to a closing
 screen that leads to a game, the hint cycle with its legend, restart, Back to `/games`).
-**Owed:** the phone reading ([reading](../../backlog.d/reading-owed-the-minesweeper-hint.md), items 11 and 12).
+**Owed:** the phone reading ([reading](../../device-readings-1-10-1-emulator-final.md), items 11 and 12).
 
 ## The pattern catalogue, the tutorial's annex (owner, 2026-11-26)
 
@@ -460,7 +470,7 @@ subject. This replaced a search for boards on which the counter never decides.
 **Pinned:** `lessons.test.ts` (the whole catalogue, with the tutorial: goals, highlights, the counter's role,
 the reduction labels, the list of reference names, the families kept together), `MinesweeperMiniGrid.svelte.test.ts`
 (an open grid, a reduction label), `routes/games/tutorial/page.svelte.test.ts` (the tabs, the tiles). **Owed:** the phone
-reading ([reading](../../backlog.d/reading-owed-the-minesweeper-tutorial-path.md)).
+reading ([reading](../../device-readings-1-10-1-emulator-final.md)).
 
 ## The bulb: a hint in an unranked game (owner, 2026-11-25)
 
@@ -523,7 +533,7 @@ hints on a workstation): 0.03 ms on average, 1.6 ms at most; never "none". **Pin
 tier on a hand-drawn board, safe preferred, the wrong flag first, nothing on a 50/50, determinism, the board
 untouched, a real generator-2 board), `MinesweeperModal.hint.svelte.test.ts` (no bulb ranked, the cells and the
 counter lit, the highlight cleared by the next move). **Owed:** one reading on a phone
-([reading](../../backlog.d/reading-owed-the-minesweeper-hint.md)).
+([reading](../../device-readings-1-10-1-emulator-final.md)).
 
 ## Stats, paging, settings and the cell diff (2026-11-04)
 
@@ -799,6 +809,31 @@ the same verdict from the same moves.
 speed of the fastest hands, so an honest game never meets it. The console loop opens everything in a few
 milliseconds.
 
+**Whole-game pace** (`gamePaceFault`, owner, 2026-12-10). A win of 100 moves or more played at more than **3.5 moves
+a second** over its whole length (moves over the time of the last one) is refused: the fastest of 448 ranked wins of 15
+players was 2.74 (99th percentile 2.60). The two windowed rules cannot see a program that stays under both for a whole
+game. The client judges it only on the move that WINS (`cheatVerdict(watch, wins)`, the modal dry-runs the reveal on a
+copy of the board): a stretch of fast play is no whole game, and one honest game of the 448 ran above 3.5 a second for a
+while after its 100th move and ended under it. Checked after the leaps, so a log that is both says `leaps`.
+
+**Double taps and the slope of time on distance** (`gapStatsFault`, owner, 2026-12-11). Two more refusals of a win of
+100 moves or more, judged like the whole-game pace on the winning move only (`GapStats`, accumulated one gap at a time
+in the watch and read whole on the server):
+
+- **`impossible_double_taps`**: more than **2%** of the gaps are under **50 ms between two DIFFERENT cells**
+  (`DOUBLE_TAP_GAP_MS`, `DOUBLE_TAP_LIMIT`; a second tap on the same cell is not counted). Over 448 ranked wins of 15
+  players the share was 0.57% at most (95th percentile 0.19%, median 0); the cheated wins that prompted the rule held
+  3.1% to 10.7%, pairs 14-50 ms apart, almost all on adjacent cells.
+- **`impossible_travel_slope`**: the least-squares slope of the gap (ms) on the Euclidean distance (cells) between
+  consecutive moves, over every move, is under **100 ms a cell** (`TRAVEL_SLOPE_FLOOR_MS`; null when every move is as
+  far from the last, nothing to read). Humans: 112.4 at the least, 167.5 at the 5th percentile, 316.6 at the median;
+  the cheated wins 65 to 111. **THE MARGIN IS THIN** - 112 against 100, on 15 players: a slow, even honest player can
+  one day fall under it. The refusal line therefore carries `slope=`, `intercept=`, `moves=` and the double-tap count
+  (`double_taps=n/gaps share=`), so a wrong refusal is readable from the log alone.
+
+Both are checked after the rhythm, before the replay. The honest test fixtures (`honestWin`, `readingOrderCheat`, the
+modal's ranked win) now pay 200 ms a cell travelled (`HAND_MS_PER_CELL`), as a hand does.
+
 **Leaps** (owner, 2026-12-02: *"flag des sauts tres rapides entre des regions eloignees"*). A hand does not cross the
 board in a blink: two moves less than 100 ms apart that land 15 cells or more apart are a leap, and 10 leaps in a
 game are no hand (`leapFault` on the log, the same count kept move by move on the client). A bot hopping between
@@ -841,6 +876,13 @@ position, nothing is opened, and facts feed the next one; **flags are a claim, n
 unknown cells. A cell told safe has odds 0; one the numbers leave open has the density of the numbers around it,
 taken at its lowest, so a deduction `analyse` cannot follow costs the player little and never accuses alone.
 
+**A chord is judged like the digs it makes** (owner, 2026-12-10). A reveal on an open number whose flags make its count
+opens its hidden neighbours (`chordEffect`, the game's own `chordCell` rule), and each of them goes through `oddsOf` like
+a dig, against the same floor: a chord on flags the numbers never justified is as much a guess as a dig. Before, a
+reveal on an open cell was ignored, so a bot could flag mines it read from the board and open everything by chords. With
+chords included, the worst of 448 human wins is **1e-2.08**, none under 1e-3. A verdict reached on a chord springs the trap
+on the next dig of a hidden cell (`springTrap` needs one); a win made by the chord itself is the server's to refuse.
+
 **Measured** (18 boards: six seeds, three first clicks each, generator 2): the facts-only closure SOLVES every one
 (`analyse` at 1-3 ms a position), never tells a mine safe, and an honest game played on it has **zero guesses**.
 The reading-order cheat (the console loop, slowed past the pace test) leaves 1.3e-12 of honest odds, the reverse
@@ -855,7 +897,7 @@ changes no ranking, and a player practising with the lamp opens deducible cells 
 is deliberately plain ("reveal settled"): the console is where a cheater reads. **It is a deterrent, not a lock**:
 the client's code is the cheater's to read.
 
-**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_leaps`, `impossible_regular`, `impossible_periodic`, before the replay, the cheap tests) and a
+**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_sustained_pace`, `impossible_leaps`, `impossible_game_pace`, `impossible_regular`, `impossible_periodic`, `impossible_double_taps`, `impossible_travel_slope`, before the replay, the cheap tests; the line carries `moves=`, `claimed=`, the whole-game `pace=`, `double_taps=`, `share=`, `slope=` and `intercept=`) and a
 won replay whose guesses are past the floor (`verifySolve` takes an `observe` callback, told of each move on the
 board as the player saw it, before it is applied; it cannot change the replay). Both store the challenge as
 `rejected`, say `implausible` to the client and log the evidence (`reject impossible_pace`, `reject cheat_odds`,
@@ -867,7 +909,7 @@ plays honestly by this evidence and is the moderator's, watching the replay; one
 and opens only cells beside open numbers makes few guesses `analyse` can see. **Test fixtures:** a log that opens
 every safe cell in reading order IS the cheat, so specs submit an honest one (`honest-play.it-fixture.ts`).
 
-**Pinned:** `cheat.test.ts` (pace, what the numbers tell, the 18-board measurement in miniature, the verdicts),
+**Pinned:** `cheat.test.ts` (pace, whole-game pace at its boundary and on the winning move only, chords in the odds, what the numbers tell, the 18-board measurement in miniature, the verdicts),
 `trap.test.ts`, `MinesweeperModal.trap.svelte.test.ts` (a burst of safe cells is lost, the same cells 150 ms apart
 are not, an unranked game is not watched), `minesweeper.replay.spec.ts` (the refusals and the honest win).
 
@@ -934,6 +976,113 @@ is read by a person. Three additions make that read cheap and the lazy script co
   with `pointer-events: none` added outside the layer, or drawn in another window or on a phone, is out of reach;
   a patched client drops the observer. A solver overlay of deduced-safe cells plays like a good player: only the
   rhythm and the odds say anything about it.
+- **Time that follows distance** (`travelRho`, `minesweeper.timings.ts`, owner, 2026-12-08). A hand needs time to
+  reach a cell: the rank correlation between the gap before a move and its distance from the previous move, over
+  ALL moves (chords included, they are 84% of them), was 0.27 to 0.67 in every one of 448 ranked wins of 15 players
+  (median 0.52, none under 0.2; the three most active players make 73% of the sample). The server computes it
+  from the log on every win of 100 moves or more (`TRAVEL_MIN_MOVES`), keeps it per score (migration 202,
+  nullable) and puts `no_travel_time` on the review list below 0.15. A measurement, never a refusal: a forger who
+  models the distance passes it, and the population is narrow (one phone or trackpad profile could differ).
+  What the same data says of how a hand plays: the difficulty of a move barely moves its time (rho 0.16, a deep
+  deduction takes about 2.2 times the player's usual gap), distance does (a move over 12 cells is about 5 times
+  slower than a neighbouring one).
+
+- **A pace held for a minute** (`sustainedPaceFault`, `cheat.ts`, owner, 2026-12-09: a game of 899 moves in 93 s, 9.7 a
+  second). More than 150 moves inside 30 s is REFUSED (server `impossible_sustained_pace`, client trap `sustained`): the
+  fastest 30 s of 448 ranked wins held 115 moves (3.8 a second) and the fastest whole game 2.6 a second, so 5 a second
+  sits well clear. The one-second rule (12 moves) cannot see a program that stays under its limit. The honest fixtures of
+  the specs are paced at 400 ms for it.
+- **Long pauses** (`gapTail`, `gapTailShare` in `minesweeper.timings.ts`, migration 206, owner, 2026-12-09). A hand
+  hesitates: the share of the gaps over 5 times the median was 0.016 to 0.177 in every one of 448 ranked wins (median
+  0.077); a program jittering a delay uniformly or gaussianly has none (0 on every simulated one, whatever its mean).
+  Kept per score for games of 100 moves or more, `no_long_pauses` on the review list below 0.01. A measurement, never
+  a refusal: a forger drawing delays from a human distribution passes it, and the lowest human game (0.016) is one
+  player's. Measured and NOT kept: the autocorrelation of the gaps (humans -0.13 to 0.35, bots -0.10 to 0.11: no
+  separation), the shortest gap (a program at 70 ms is inside the human range) and the spread of the gaps (p95/p5,
+  partial).
+
+**The profile** (`minesweeper.profile.ts`, `MinesweeperProfile.svelte`, `/games/profile/<scoreId>`, owner, 2026-12-09:
+"pouvoir voir les distributions d'une partie par rapport a d'autres joueurs"). A global admin opens, from a row of the
+Games ranking, the rhythm of one game against the same player's other games and everybody else's: the gaps between its
+moves as a histogram on one shared log axis (20 ms to a minute, 48 bins, shares so sets of different sizes overlay), the
+Kolmogorov-Smirnov distance to each reference, and a table of features (median and 95th percentile gap, share of long
+pauses, share of fast gaps, peak rate over 30 s, `travelRho`, `gapTail`) with the 5th, 50th and 95th percentile of the other
+players' games and the RANK of this game among them (an extreme, 2% or less and 98% or more, is marked).
+`GET /minesweeper/scores/:id/profile` is global-admin only and unpacks every stored replay, so it is an occasional read, never a
+page members load. The distance is read against what hands measured (448 wins, 15 players): 0.32 or less for 95% of the
+games against the other players, 0.18 or less against the player's own others; the textbook p-value is NOT used because the
+gaps of a game are not independent and each player has a signature (96% of honest games fail it). A lead for review, never a
+verdict: a forger who draws delays from a human distribution passes, and a very regular player can stand out. What it does
+not show yet: the order in which the cells were chosen (the nearest-first share), which needs the engine's replay.
+
+**The rhythm's distance was a refusal for a day** (`rhythmFarFromEveryoneElse`, owner, 2026-12-09, removed 2026-12-10). The KS
+distance of the submitted gaps to the pooled gaps of every other player's stored replays refused a win above 0.5, for a win
+under 4 minutes or a top-10 place. **Demoted after an attacker and defender review** (owner, 2026-12-10): a bot drawing its
+gaps from real human gaps scores 0.04, far under the line; the margin on a slow honest player was 0.016; and the reference is
+the stored games themselves, so a player can poison it with his own wins. What it caught, a narrow noise at a human speed,
+the median gap and the shape below catch without any reference. The distance is still computed on the profile page
+(`ksDistance`), for a person to read.
+
+**The four marks** (owner, 2026-12-10). An attacker and defender review of the review list, against the 448 ranked wins of 15 players (the definitions are the
+defender's, re-measured on this implementation at **0 of 448** for each). Four numbers are computed on every win of 100 moves
+or more (`TRAVEL_MIN_MOVES`), kept per score in nullable columns (migration 209, null = not measured, a score that predates
+them is never accused) and read by `reviewReasons` for the top ten:
+
+- **`fast_game_pace`**: moves over the time of the last one above **3.0 a second** (`gamePace`, `cheat.ts`; humans at most 2.74).
+  Above 3.5 it is a refusal (above).
+- **`fast_median_gap`**: the median gap between moves under **160 ms** (`medianGapMs`, `minesweeper.timings.ts`; humans at
+  least 179).
+- **`narrow_rhythm`**: the 90th percentile of the gaps over their median under **2.2** (`gapShape`; humans at least 2.45). A
+  hand is skewed, a few slow reads for many quick clicks; a program drawing its delays from a narrow noise is flat, and the
+  ratio is scale-free, so playing slower does not pass it. Null when the median is 0 (the median mark already says it).
+- **`no_flags_or_chords`**: explicit flags plus taps that changed nothing, over the moves, under **0.10**
+  (`flagTapShare`, `minesweeper.composition.ts`; humans at least 0.118). A tap in vain is a reveal on an open cell whose chord
+  neither opens nor flags (a blank, a number not yet satisfied). Counted in the `observe` of the server's own replay
+  (`verifySolve`), so each tap is read on the board the player saw; a solver driving the board does neither.
+
+The quantiles are read at the index `floor(p * (n - 1))` of the sorted gaps, the definition the thresholds were measured
+with (the profile page's `quantile` reads `floor(p * n)` and can differ by one gap). `no_long_pauses` and `no_travel_time`
+are unchanged. The test fixture (`honestWin`) opens only what the numbers tell safe at 400 ms and has `flagTapShare` 0: a
+solver, marked, and accepted.
+
+Pinned: `minesweeper.review.spec.ts` (each mark at its boundary, null never accuses, the admin's list),
+`minesweeper.timings.spec.ts` (the quantile definition, flat and skewed shapes), `minesweeper.composition.spec.ts` (a chord
+that opens or flags is no tap in vain), `minesweeper.replay.spec.ts` (`impossible_game_pace` stored rejected, a far rhythm
+accepted, the four numbers kept with the score).
+
+**What a win was played with** (`playContext.ts`, migration 210, owner, 2026-12-10). With a ranked win the client sends
+the pointer of the game's TRUSTED presses (`pointerType`: `mouse`, `touch` or `pen` when one kind made at least 90% of
+them, `mixed` otherwise, absent when there was no trusted press) and a coarse device class (`deviceClass`: `android-app`,
+`ios-app`, `desktop-app` from the native shell's platform, else `web-mobile` or `web-desktop` by the primary pointer,
+`isCoarsePointerDevice`). Both are validated enums in the DTO, kept in nullable score columns (null = the build did not
+say), carried in the durable pending submit, named on the `score ok` line, and shown to a global admin on the profile
+page. **Context that excuses, never evidence that accuses**: nothing refuses or marks a win by them, because both are the
+client's word and a patched client says what it likes; what they are for is reading a fast rhythm on a phone played with a
+thumb differently from the same rhythm with a mouse. The same page shows the account's **wins over its ranked challenges
+started** (`startedChallenges`, the definition `stats` uses: `played`, `submitted`, `rejected`, the legacy `expired`, and an
+`open` row issued before `STATS_STARTED_CUTOFF`), computed when read and stored nowhere. A challenge started and never
+submitted counts as not won; **a win still waiting on its device to be sent** (offline, `pendingSubmits.ts`) is a `played`
+challenge with no score, so it counts as not won until it lands. No mark is made of it. The register (C28) and the privacy
+policy say both.
+
+**The log on the wire** (`movePacking.ts`, client and server copies kept byte-identical by
+`declared-duplicates.mjs`, 2026-12-09). A ranked submit used to carry the move log as JSON: about 42 bytes a move,
+20 KB for a typical game and 40 KB for a long one, and a filter in front of the service answered 403 to those
+bodies before the service saw them (it logged nothing). The client now sends `packedMoves`: a type bit and two 6-bit
+coordinates in two bytes, then the time since the previous move as a zigzag varint, in base64url (about 5
+characters a move, 2.5 KB for the same game). The controller unpacks it into `moves` before the service reads
+anything, a text that does not unpack is a 400, and a plain `moves` body (builds before 1.9.3) is still accepted.
+A server must be deployed before a client that sends the packed form.
+
+**The stored log** (migration 204, owner, 2026-12-09). A replay is kept packed too: `minesweeper_replays."packedMoves"`.
+The migration packs every log already stored IN SQL, with the same encoding, and a gated spec
+(`minesweeper.replays-packed.integration.spec.ts`) pins the SQL text to `packMoves` on logs that cover both
+move types, the cell bounds, a repeated time, a time that goes back and a long gap (the SQL was also compared to the
+codec on 448 real games, identical). The jsonb column `moves` is NOT cleared: it keeps every log written before the
+migration so an older image still reads its replays, and the replay read falls back to it, logged, for a row an older
+image wrote after the migration. Dropping it (and the fallback) is a later destructive migration, once this one has
+served; that is also when the storage is actually reclaimed. A moderator's read unpacks with the same codec; a text
+that does not unpack answers 500 and is logged, never an invented log.
 
 **Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
 `minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`

@@ -316,23 +316,23 @@ describe('LydiaRefundNotifier', () => {
     };
   }
 
-  // The gate is a deliberate pull request, not a forgotten constant: this fails the day it flips,
-  // and that pull request must say the floor covers the release carrying lot 4 on both estates.
-  it('ships switched off, until minClientVersion covers the release carrying lot 4', () => {
-    expect(LYDIA_REFUND_NOTIFICATIONS_ENABLED).toBe(false);
-    expect(make().notifier.enabled()).toBe(false);
+  // The gate is a deliberate pull request, not a forgotten constant: switched on 2026-12-12 once
+  // minClientVersion covered 1.5.3 (the release carrying lot 4) on both estates.
+  it('is switched on: the floor covers the release carrying lot 4 on both estates', () => {
+    expect(LYDIA_REFUND_NOTIFICATIONS_ENABLED).toBe(true);
+    expect(make().notifier.enabled()).toBe(true);
   });
 
-  it('writes nothing while switched off', async () => {
+  it('writes nothing while the kill switch is off', async () => {
     const { notifier, notifications, push } = make();
+    jest.spyOn(notifier, 'enabled').mockReturnValue(false);
     await notifier.tell(asso, 'payer');
     expect(notifications.createNotifications).not.toHaveBeenCalled();
     expect(push.notifyContent).not.toHaveBeenCalled();
   });
 
-  it('switched on, tells the payer with the association named, and never throws', async () => {
+  it('tells the payer with the association named, and never throws', async () => {
     const { notifier, notifications, push } = make();
-    jest.spyOn(notifier, 'enabled').mockReturnValue(true);
     await notifier.tell(asso, 'payer');
     expect(notifications.createNotifications).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -353,5 +353,66 @@ describe('LydiaRefundNotifier', () => {
     jest.spyOn(notifier, 'enabled').mockReturnValue(true);
     await notifier.tell(asso, null);
     expect(notifications.createNotifications).not.toHaveBeenCalled();
+  });
+});
+
+describe("RefundsService.describeDelegated - a delegated child's payments the receiver's Business took", () => {
+  beforeEach(() => {
+    for (const level of ['log', 'warn', 'error', 'debug'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+    }
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const record = (id: string) => ({
+    id,
+    associationId: 'child',
+    status: 'paid',
+    paymentMethod: 'online',
+    source: 'product',
+    submissionId: null,
+    amountCents: 1000,
+  });
+
+  /** A service whose manager holds `held` Businesses for the receiver and the checkouts' tokens. */
+  function make(held: string[], tokenByRecord: Record<string, string>) {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('lydia_refunds')) return [];
+      if (sql.includes('SELECT id FROM associations')) return [{ id: 'parent' }];
+      if (sql.includes('FROM product_checkouts')) {
+        return Object.entries(tokenByRecord).map(([purchaseRecordId, vendorToken]) => ({
+          id: `co-${purchaseRecordId}`,
+          productId: 'prod',
+          vendorToken,
+          purchaseRecordId,
+          type: 'membership',
+        }));
+      }
+      return held.map((vendorToken) => ({ vendorToken }));
+    });
+    const find = jest.fn(async (entity: { name: string }) =>
+      entity.name === 'PurchaseRecord' ? [record('r1'), record('r2'), record('r3')] : []
+    );
+    const service = new RefundsService(
+      { manager: { query, find } } as any,
+      {} as any,
+      { tell: jest.fn() } as any,
+      { tell: jest.fn() } as any
+    );
+    return service;
+  }
+
+  it('lists only the payments the receiver Business took, refundable, and none of the child own', async () => {
+    const service = make(['vt-parent'], { r1: 'vt-parent', r2: 'vt-child', r3: 'vt-parent' });
+    const { standings } = await service.describeDelegated('parent', 'child');
+    expect(standings.map((s) => s.purchaseRecordId).sort()).toEqual(['r1', 'r3']);
+    expect(standings.every((s) => s.refundable)).toBe(true);
+  });
+
+  it('a receiver that never took them (a new one after a move) lists nothing', async () => {
+    const service = make(['vt-new'], { r1: 'vt-parent', r2: 'vt-child', r3: 'vt-parent' });
+    const { standings, refunds } = await service.describeDelegated('new-parent', 'child');
+    expect(standings).toEqual([]);
+    expect(refunds).toEqual([]);
   });
 });

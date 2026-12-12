@@ -269,7 +269,7 @@
 
   /** Whether the linked association's KIND sells at all: the payment switch and the options' price offer both read it. */
   const associationSells = $derived(
-    !selectedAssociation || kindHasSection(selectedAssociation.type, 'payments')
+    !selectedAssociation || kindHasSection(selectedAssociation.type, 'shop')
   );
 
   /** A save refused on a question opens that question: a folded card hides its own error. */

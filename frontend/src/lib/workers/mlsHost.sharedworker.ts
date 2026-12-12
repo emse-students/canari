@@ -1,4 +1,7 @@
 import { MlsHostCore } from '$lib/mls-client/mlsHost/mlsHostCore';
+import { createMlsHostServiceRunner } from '$lib/mls-client/mlsHost/mlsHostService';
+import { inlinePageWorkers } from '$lib/mls-client/mlsInlineWorkers';
+import { aliasWindowToGlobal } from '$lib/mls-client/workerWindowAlias';
 import { readServedVersion } from '$lib/utils/staleBuild';
 import {
   MLS_HOST_CHANNEL,
@@ -12,8 +15,10 @@ import {
 /**
  * The browser-wide MLS worker's entry: wires the scope's `connect` event to {@link MlsHostCore}.
  * Slices 1 and 2 of docs/wiki/frontend/mls-shared-worker.md: the locks, the versioned snapshot, the
- * deploy-window order and the account binding; no MLS client yet. Started by `mlsHostStart.ts`
- * only, under `SHARED_WORKER_MLS_COMPILED`.
+ * deploy-window order and the account binding. Slice 3, pull request 2: it hosts the real
+ * `WebMlsService`, built at the first `mls` call once this worker OWNS the state, its three page
+ * workers run inline (a shared worker cannot nest a worker). Started by `mlsHostStart.ts` only,
+ * under `SHARED_WORKER_MLS_COMPILED`.
  */
 
 type SharedScope = typeof globalThis & {
@@ -54,6 +59,8 @@ function hostCore(): MlsHostCore | null {
     core = null;
     return core;
   }
+  // Some generated WASM glue references `window`; a shared worker scope has none.
+  aliasWindowToGlobal();
   core = new MlsHostCore({
     locks,
     log: (line) => console.log(line),
@@ -64,6 +71,15 @@ function hostCore(): MlsHostCore | null {
     channel: new BroadcastChannel(MLS_HOST_CHANNEL) as unknown as HostChannel,
     // The same fact the stale-build recovery reads: the build the server serves now.
     readServedBuild: () => readServedVersion(fetch, '/_app/version.json'),
+    service: createMlsHostServiceRunner({
+      // Imported at the first `mls` call, once this worker owns the state: loading this script, and
+      // a worker that only waits for the lock, never evaluate the client's module graph.
+      create: async () => {
+        const { WebMlsService } = await import('$lib/services/WebMlsService');
+        return new WebMlsService(inlinePageWorkers());
+      },
+      log: (line) => console.log(line),
+    }),
   });
   // Back online is a fact worth asking the hand-over again on: a read that failed offline is retaken.
   const host = core;

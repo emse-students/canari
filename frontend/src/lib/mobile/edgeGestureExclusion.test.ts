@@ -115,20 +115,32 @@ describe('excludeRightEdgeOver', () => {
 });
 
 describe('wantsTabLeftEdgeExclusion', () => {
-  type Opts = { armed?: boolean; kb?: boolean; cover?: boolean; convo?: boolean };
+  type Opts = {
+    armed?: boolean;
+    kb?: boolean;
+    cover?: boolean;
+    convo?: boolean;
+    mail?: boolean;
+  };
   const wants = (path: string, o: Opts = {}) =>
     wantsTabLeftEdgeExclusion(
       path,
       o.armed ?? true,
       o.kb ?? false,
       o.cover ?? false,
-      o.convo ?? false
+      o.convo ?? false,
+      { mail: o.mail ?? false }
     );
 
   it('holds on every tab root that has a previous section, the feed included', () => {
     for (const path of ['/posts', '/communities', '/chat', '/dashboard']) {
       expect(wants(path), path).toBe(true);
     }
+  });
+
+  it('holds on the Mail tab only while its gate is open (it is a place of the bar)', () => {
+    expect(wants('/mail', { mail: true })).toBe(true);
+    expect(wants('/mail', { mail: false })).toBe(false);
   });
 
   it('never holds on the camera (nothing to its left), a nested route or a non-tab route', () => {

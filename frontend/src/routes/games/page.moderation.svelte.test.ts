@@ -163,6 +163,21 @@ describe('Games page - moderation', () => {
     expect(api.leaderboard).toHaveBeenCalled();
   });
 
+  it('gives a global admin, and nobody else, a link to the rhythm profile of each game', async () => {
+    await openLeaderboard();
+    const links = [
+      ...document.querySelectorAll<HTMLAnchorElement>('[data-testid="games-profile-link"]'),
+    ];
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      expect.stringContaining('/games/profile/s1'),
+      expect.stringContaining('/games/profile/s2'),
+    ]);
+    document.body.innerHTML = '';
+    admin.value = false;
+    await openLeaderboard();
+    expect(document.querySelectorAll('[data-testid="games-profile-link"]')).toHaveLength(0);
+  });
+
   it('lets any member watch a game: the replay link is on every row for a non-admin too', async () => {
     admin.value = false;
     await openLeaderboard();

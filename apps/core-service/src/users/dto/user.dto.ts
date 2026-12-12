@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -219,6 +221,14 @@ export class DirectoryQueryDto {
   @IsOptional()
   associationId?: string;
 
+  /**
+   * `name` asks for an A-Z order even with a name query (default: closest match first). The
+   * directory page groups its pages by initial letter and needs every page in the same order.
+   */
+  @IsIn(['name'])
+  @IsOptional()
+  sort?: 'name';
+
   @Type(() => Number)
   @IsInt()
   @Min(1)
@@ -251,4 +261,51 @@ export class BlockUserDto {
   @IsNotEmpty()
   @MaxLength(255)
   userId!: string;
+}
+
+/**
+ * Query params of the admin people list (`GET /users/admin/people`). Every field is checked as the
+ * type it is used as (a repeated parameter reaches Express as an array: CodeQL
+ * js/type-confusion-through-parameter-tampering), so a malformed one is a 400, never a query.
+ */
+export class AdminPeopleQueryDto {
+  /** Where the rows come from (`PEOPLE_SOURCES`); today only `members`. */
+  @IsIn(['members'])
+  @IsOptional()
+  source?: 'members';
+
+  /** Search terms: each a substring of the name or a prefix of the id. */
+  @IsString()
+  @IsOptional()
+  @MaxLength(200)
+  q?: string;
+
+  /** Keep the platform administrators only (`admins=true`). */
+  @Transform(({ value }) => value === 'true' || value === true)
+  @IsBoolean()
+  @IsOptional()
+  admins?: boolean;
+
+  /** The previous page's `next`, opaque; verified by `decodePeopleCursor`. */
+  @IsString()
+  @IsOptional()
+  @MaxLength(700)
+  cursor?: string;
+
+  /** Rows per page: 1 to 200, 50 by default. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  @IsOptional()
+  limit?: number;
+}
+
+/** Body of `POST /users/admin/people/names`: the ids a journal needs a name for. */
+export class AdminPeopleNamesDto {
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(255, { each: true })
+  ids!: string[];
 }

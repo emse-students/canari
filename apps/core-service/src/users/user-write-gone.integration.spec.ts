@@ -387,6 +387,32 @@ maybe('a user write against PostgreSQL', () => {
     expect(rows.find((r) => r.id === seen[0])?.at).toBe('2026-12-01T10:00:00.123456Z');
   });
 
+  it('the people list pages on (name, id): every account once, in order, unnamed first', async () => {
+    const tag = `it-people-${++seq}`;
+    // Three accounts sharing ONE name (only the id tells them apart), one unnamed, one admin.
+    await users.insert([
+      { id: `${tag}-c`, displayName: `${tag} Same`, admin: false },
+      { id: `${tag}-a`, displayName: `${tag} Same`, admin: true },
+      { id: `${tag}-b`, displayName: `${tag} Same`, admin: false },
+      { id: `${tag}-z`, displayName: null, admin: false },
+    ]);
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await service.listPeople({ limit: 2, cursor });
+      for (const r of page.rows) if (r.id.startsWith(tag)) seen.push(r.id);
+      cursor = page.next ?? undefined;
+    } while (cursor);
+    expect(seen).toEqual([`${tag}-z`, `${tag}-a`, `${tag}-b`, `${tag}-c`]);
+    const admins = await service.listPeople({ adminsOnly: true, limit: 200 });
+    expect(admins.rows.filter((r) => r.id.startsWith(tag)).map((r) => r.id)).toEqual([`${tag}-a`]);
+    const summary = await service.peopleSummary();
+    expect(summary.total).toBeGreaterThanOrEqual(4);
+    expect(summary.admins).toBeGreaterThanOrEqual(1);
+    const names = await service.personNames([`${tag}-a`, 'it-nobody']);
+    expect(names).toEqual([{ id: `${tag}-a`, displayName: `${tag} Same` }]);
+  });
+
   it('a journal cursor this server did not write is a 400', async () => {
     await expect(service.listAdminFlagChanges({ cursor: 'not-a-cursor' })).rejects.toMatchObject({
       status: 400,

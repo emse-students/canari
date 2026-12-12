@@ -173,3 +173,34 @@ describe('the chat page during a local preview', () => {
     expect(typing.slice(0, 300)).toContain('if (!session.isLoggedIn) return;');
   });
 });
+
+describe('the preview writes plaintext only once the device is confirmed', () => {
+  it('confirms the device AFTER the revocation wipe branch, and withdrawals settle it as refused', () => {
+    const revoked = at(loginBody, 'if (revoked) {');
+    const confirmed = at(loginBody, 'deviceConfirmed = true;');
+    expect(revoked).toBeLessThan(confirmed);
+    expect(confirmed).toBeLessThan(at(loginBody, 'settleConfirmation(true);'));
+    // The wipe branch withdraws (which settles `false`) before it wipes.
+    const block = loginBody.slice(revoked, confirmed);
+    expect(at(block, "withdrawLandingPreview('device revoked');")).toBeLessThan(
+      at(block, 'await wipeRevokedDevice(ctx, cb);')
+    );
+    expect(auth).toContain('settleConfirmation(false);');
+  });
+
+  it('hands the preview a take that waits for the confirmation, and gates every write on it', () => {
+    expect(loginBody).toContain('takePushCache: () => takePushCacheOnceConfirmed(s, previewKey),');
+    expect(loginBody).toContain(
+      'if (!(await deviceConfirmation) || !mayWritePlaintext()) return null;'
+    );
+    expect(loginBody).toContain('mayWritePlaintext\n    ).catch(');
+  });
+
+  it('shares ONE take between the preview and the restore, and says when it fails', () => {
+    expect(loginBody).toContain('(pushCacheTake ??= consumeFcmCache(');
+    expect(loginBody).toContain("cb.log(`[FCM_CACHE] the login's take failed: ${String(e)}`);");
+    expect(loginBody).toContain(
+      'fcmInjected = await takePushCache(ctx.getStorage()!, ctx.getDeviceKey());'
+    );
+  });
+});

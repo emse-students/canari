@@ -17,7 +17,6 @@ function sub(id: string, paymentStatus: string, holdsSeat?: boolean): Submission
     userId: 'u',
     firstName: null,
     lastName: null,
-    email: null,
     answers: {},
     totalPaid: 500,
     paymentStatus,

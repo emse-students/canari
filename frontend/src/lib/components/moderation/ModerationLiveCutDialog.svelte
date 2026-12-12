@@ -119,7 +119,7 @@
           bind:value={details}
           rows="3"
           maxlength={LIVE_CUT_DETAILS_MAX}
-          class="border-cn-border text-text-main focus:border-accent-icon focus:ring-accent/20 bg-cn-surface w-full resize-y rounded-xl border px-3 py-2.5 text-sm outline-none focus:ring-2"
+          class="border-cn-border text-text-main bg-cn-surface w-full resize-y rounded-xl border px-3 py-2.5 text-sm outline-none"
           data-live-cut-details></textarea>
       </label>
     {:else}

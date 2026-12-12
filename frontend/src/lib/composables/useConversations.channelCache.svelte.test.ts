@@ -8,13 +8,15 @@
  */
 import type { Conversation } from '$lib/types';
 import { flushMacrotask } from '../../test/flush';
+import { noteSalonStreamState } from '$lib/utils/chat/salonUnread';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 
 const listMessages = vi.hoisted(() => vi.fn());
 const listReadMarks = vi.hoisted(() => vi.fn());
+const listUnreadCounts = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/services/ChannelService', () => ({
-  channelService: { listMessages, listReadMarks },
+  channelService: { listMessages, listReadMarks, listUnreadCounts },
 }));
 
 vi.mock('$lib/utils/chat/channelCrypto', () => {
@@ -145,6 +147,29 @@ describe('salon history cache - stale by event, never by clock', () => {
     await convs.loadHistoryForConversation(SALON, SALON, makeCtx());
 
     expect(convs.conversations.get(SALON)?.readWatermarks).toEqual({ u1: 500, peer: 700 });
+  });
+
+  // A delete or an edit made while the stream is down reaches this device by no path: the proof of
+  // the salon's last message (home card preview) goes with the stream and returns with the answer.
+  it('withdraws every last-message proof when the stream drops, and takes the answer back on return', async () => {
+    const convs = useConversations();
+    convs.conversations.set(SALON, { ...salon(), serverLastMessageId: 'm1' });
+    const ctx = makeCtx();
+    listUnreadCounts.mockResolvedValue({
+      asOf: 1,
+      counts: {},
+      lastId: { [SALON.replace('channel_', '')]: 'm2' },
+    });
+
+    noteSalonStreamState(true);
+    await convs.noteLiveStreamTransition(false, ctx);
+    noteSalonStreamState(false);
+    expect(convs.conversations.get(SALON)?.serverLastMessageId).toBeUndefined();
+
+    noteSalonStreamState(true);
+    await convs.noteLiveStreamTransition(true, ctx);
+    expect(listUnreadCounts).toHaveBeenCalledTimes(1);
+    expect(convs.conversations.get(SALON)?.serverLastMessageId).toBe('m2');
   });
 
   it('reloads nothing on reconnect when no salon is open', async () => {

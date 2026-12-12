@@ -293,6 +293,7 @@ Signal frames (JSON over WebSocket): `Join { room_id, room_token }`, `Joined`, `
 | GET | `/api/users/directory` | JWT | Paginated directory |
 | GET | `/api/users/:id/avatar` | JWT | Get user avatar |
 | POST | `/api/users` | global admin | Create user manually |
+| GET | `/api/users/me/notepad-held` | JWT | `{ held }`: whether a notepad is still held; always `200`, so a device with none learns it without a `410` |
 | GET | `/api/users/me/notes` | JWT | Get private notepad (retiring: `410 NOTEPAD_MOVED` once moved into "Mes notes") |
 | PUT | `/api/users/me/notes` | JWT | Update a private notepad still held (`410 NOTEPAD_MOVED` otherwise) |
 | POST | `/api/users/me/notes/moved` | JWT | Delete the notepad once moved into "Mes notes" |
@@ -303,7 +304,10 @@ Signal frames (JSON over WebSocket): `Join { room_id, room_token }`, `Joined`, `
 | POST | `/api/users/me/blocks` | JWT | Block a person (idempotent) |
 | DELETE | `/api/users/me/blocks/:blockedId` | JWT | Lift a block |
 | GET | `/api/users/:otherUserId/block-status` | JWT | Whether a block stands between the caller and this account |
-| GET | `/api/users/admin/list` | global admin | List all users |
+| GET | `/api/users/admin/people` | global admin | One keyset page of users (`q`, `admins`, `source`, `cursor`, `limit`), ordered by name then id; `next` is opaque |
+| GET | `/api/users/admin/people-summary` | global admin | `{ total, admins }` over every account |
+| POST | `/api/users/admin/people/names` | global admin | Names for at most 100 ids (journals) |
+| GET | `/api/users/admin/people/:id/profile-changes` | global admin | Profile edit history, newest first: the fields changed, never the values |
 | PATCH | `/api/users/:id/admin` | global admin | Set/clear admin flag |
 | GET | `/api/users/admin/platform` | global admin | Get platform config |
 | PATCH | `/api/users/admin/platform` | global admin | Update platform config |

@@ -288,3 +288,58 @@ export function mailtoMessage(href: string): OutgoingMessage | null {
   }
   return message;
 }
+
+/**
+ * A prefilled message split into what the reader types and the quoted original the composer shows
+ * apart (collapsed, below the field). A reply or a forward opens with `\n\n` and then the quote; the
+ * `\n\n` is the join, not part of the quote.
+ */
+export function splitQuote(message: Pick<OutgoingMessage, 'text' | 'origin'>): {
+  body: string;
+  quote: string;
+} {
+  if (message.origin === null || !message.text.startsWith('\n\n')) {
+    return { body: message.text, quote: '' };
+  }
+  return { body: '', quote: message.text.slice(2) };
+}
+
+/** What is sent: the reader's text, then the quote, exactly as `replyMessage` and `forwardMessage` build it. */
+export function joinQuote(body: string, quote: string): string {
+  return quote ? `${body}\n\n${quote}` : body;
+}
+
+/**
+ * The reader's part of `text` (a kept copy or a draft) when it ends with `quote`; the whole text and
+ * NO quote when it does not (an old copy whose quote was edited: nothing is shown twice).
+ */
+export function bodyWithoutQuote(text: string, quote: string): { body: string; quote: string } {
+  if (quote && text.endsWith(`\n\n${quote}`)) {
+    return { body: text.slice(0, text.length - quote.length - 2), quote };
+  }
+  return { body: text, quote: '' };
+}
+
+/**
+ * The quote as the composer draws it: the first block (attribution or forward header) apart from the
+ * original, whose `> ` chevrons of a reply are removed (the left rule says it) - display only.
+ */
+export function quoteForDisplay(
+  quote: string,
+  kind: 'reply' | 'forward' | undefined
+): { head: string; body: string } {
+  const lines = quote.split('\n');
+  if (kind === 'forward') {
+    const cut = lines.findIndex((l) => l === '');
+    return cut === -1
+      ? { head: quote, body: '' }
+      : { head: lines.slice(0, cut).join('\n'), body: lines.slice(cut + 1).join('\n') };
+  }
+  return {
+    head: lines[0] ?? '',
+    body: lines
+      .slice(1)
+      .map((l) => l.replace(/^> ?/, ''))
+      .join('\n'),
+  };
+}

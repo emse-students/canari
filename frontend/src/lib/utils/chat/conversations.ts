@@ -34,7 +34,7 @@ import {
   resolveUserDisplayName,
 } from '$lib/utils/users/displayName';
 import { foldForSearch } from '$lib/utils/textFold';
-import { unnamedGroupLabelOf } from './groupTreeMembers';
+import { isStaleMemberName, unnamedGroupLabelOf } from './groupTreeMembers';
 import { nameRankFields, type NameRank } from './groupName';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { mergeMessagePage } from './messageMerge';
@@ -114,6 +114,8 @@ export function toConversationMeta(
     serverReadWatermarks: convo.serverReadWatermarks,
     historyFloor: convo.historyFloor,
     startedAt: convo.startedAt,
+    // The admission instant, written once by the Welcome path: persisted so every reload keeps it.
+    ...(convo.admittedAt !== undefined ? { admittedAt: convo.admittedAt } : {}),
     // The server's floor under that key, persisted on its own so a reload keeps it a floor whatever
     // page of the history is loaded - `updatedAt` alone is read back only while no message is.
     ...(convo.serverLastMessageAt !== undefined
@@ -362,6 +364,46 @@ export function findConversationKeyByGroupId(
     if (convo.id === groupId) return key;
   }
   return undefined;
+}
+
+/**
+ * Erases a stale member name from a group's stored row (`isStaleMemberName`): the name an older
+ * build wrote there before sealed names, which every cold start has since recognised, ignored and
+ * reported again. The row is repaired ONCE, and only when it still holds exactly that undated name -
+ * a name the members gave since (dated), or one written meanwhile, is never touched.
+ *
+ * @returns whether the row was changed
+ */
+export async function eraseStaleStoredName(params: {
+  conversations: Map<string, Conversation>;
+  groupId: string;
+  /** The stale text that was recognised. */
+  name: string;
+  saveConversation?: (key: string) => Promise<void>;
+}): Promise<boolean> {
+  const { conversations, groupId, name, saveConversation } = params;
+  const key = findConversationKeyByGroupId(conversations, groupId);
+  const convo = key === undefined ? undefined : conversations.get(key);
+  if (key === undefined || !convo) {
+    console.debug(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... no stored row to erase a stale name from`
+    );
+    return false;
+  }
+  if (convo.nameAt != null || convo.name.trim() !== name.trim()) {
+    console.debug(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the row no longer holds that undated name - left as it is`
+    );
+    return false;
+  }
+  conversations.set(key, { ...convo, name: '' });
+  console.debug(`[GROUP_LABEL] ${groupId.slice(0, 8)}... stale stored name erased`);
+  await saveConversation?.(key).catch((err: unknown) =>
+    console.warn(
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... the erased name was not saved: ${String(err)}`
+    )
+  );
+  return true;
 }
 
 /**
@@ -703,6 +745,8 @@ export interface ConversationRowSpec {
   serverReadWatermarks?: Conversation['serverReadWatermarks'];
   historyFloor?: Conversation['historyFloor'];
   startedAt?: Conversation['startedAt'];
+  /** See {@link Conversation.admittedAt}; absent keeps `existing`'s. */
+  admittedAt?: Conversation['admittedAt'];
   /** See {@link Conversation.nameAt}; absent keeps `existing`'s. */
   nameAt?: Conversation['nameAt'];
   /** The rank of the spec's `nameAt` (`NameRank`); read only beside it, whose rank it is. */
@@ -754,6 +798,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
   const serverReadWatermarks = spec.serverReadWatermarks ?? existing?.serverReadWatermarks;
   const historyFloor = spec.historyFloor ?? existing?.historyFloor;
   const startedAt = spec.startedAt ?? existing?.startedAt;
+  const admittedAt = spec.admittedAt ?? existing?.admittedAt;
   // A DATED NAME IS NOT A SITE'S TO REPLACE. Once an MLS frame stated this group's name, only a later
   // statement changes it (`groupName.ts`); a site rebuilding the row from the server's list or a
   // placeholder carries an undated name, which it beats by definition. Groups only - a DM's or a
@@ -794,6 +839,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
     ...(serverReadWatermarks !== undefined ? { serverReadWatermarks } : {}),
     ...(historyFloor !== undefined ? { historyFloor } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(admittedAt !== undefined ? { admittedAt } : {}),
     ...(nameAt !== undefined ? { nameAt } : {}),
     ...nameRank,
     ...(nameSync !== undefined ? { nameSync } : {}),
@@ -818,6 +864,11 @@ export interface ConversationListPresentation {
    * navigation into `/chat`. Same trap `peekUserDisplayName` documents for persisted text.
    */
   displayNameResolved: boolean;
+  /**
+   * `true` when the group has no name of its own and `displayName` is the members-first-names label:
+   * its avatar then draws member faces (`GroupAvatar`, `unnamed`) rather than the generic icon.
+   */
+  unnamedGroup?: boolean;
 }
 
 /**
@@ -836,6 +887,12 @@ export function resolveConversationListPresentation(
     metaName?: string;
     /** Previously resolved label to keep across reloads. */
     fallbackDisplayName?: string;
+    /**
+     * When a frame of the group dated its name (`Conversation.nameAt`). REQUIRED, so a caller that
+     * forgets it fails to compile (it once dropped a dated name in the header): `null` means the
+     * stored name is undated and may be a member's name an older build wrote, never shown.
+     */
+    nameAt: number | null;
   },
   userId: string
 ): ConversationListPresentation {
@@ -901,8 +958,23 @@ export function resolveConversationListPresentation(
     };
   }
 
-  for (const candidate of [input.name, input.fallbackDisplayName, metaName]) {
+  // ONLY STORED NAMES CAN BE STALE: `fallbackDisplayName` is a label already resolved by this code,
+  // not a name read off a row, so it is never filtered.
+  for (const [candidate, stored] of [
+    [input.name, true],
+    [input.fallbackDisplayName, false],
+    [metaName, true],
+  ] as const) {
     const trimmed = candidate?.trim();
+    if (
+      trimmed &&
+      stored &&
+      input.nameAt === null &&
+      !isChannelConversationId(input.id) &&
+      isStaleMemberName(input.id, trimmed)
+    ) {
+      continue;
+    }
     if (trimmed && !isRawId(trimmed) && !isCanonicalDirectKey(trimmed)) {
       return {
         conversationType: 'group',
@@ -913,6 +985,7 @@ export function resolveConversationListPresentation(
     }
   }
 
+  // `fb` is the row's STORED name (never the resolved `fallbackDisplayName`), so the stale test applies.
   const fb = input.name.trim();
   // A GROUP WITH NO NAME IS DRAWN BY ITS MEMBERS' FIRST NAMES (owner, 2026-11-17), read from this
   // device's own copy of the tree and its own name cache - nothing is stored or sent, and the label
@@ -927,8 +1000,17 @@ export function resolveConversationListPresentation(
     // placeholder no longer invents it: a raw id is not a name, and saying "Groupe" is the honest
     // answer while the tree is unread or holds nobody else. Through Paraglide because it reaches a
     // reader's screen - a `.ts` util is not an exemption, it is just where nothing reminds you.
-    displayName: membersLabel ?? (fb && !isRawId(fb) ? fb : m.conversation_unnamed_group()),
+    displayName:
+      membersLabel ??
+      (fb && !isRawId(fb) && !(input.nameAt === null && isStaleMemberName(input.id, fb))
+        ? fb
+        : m.conversation_unnamed_group()),
     displayNameResolved: true,
+    // TRUE WHETHER OR NOT THE TREE IS READ YET: the flag says "this group has no name of its own",
+    // never "its label already exists" - a row built before the read (a held list, a search hit)
+    // would otherwise keep the generic icon until the next rebuild. `GroupAvatar` derives the faces
+    // reactively and draws the icon while there are none.
+    unnamedGroup: !isChannelConversationId(input.id),
   };
 }
 
@@ -1379,6 +1461,7 @@ export function restoredConversationRow(
       serverReadWatermarks: meta.serverReadWatermarks,
       historyFloor: meta.historyFloor,
       startedAt: meta.startedAt,
+      admittedAt: meta.admittedAt,
       serverLastMessageAt: meta.serverLastMessageAt,
       hasRealMessage: meta.hasRealMessage ?? true,
       localReadSeed: meta.localReadSeed,
@@ -1418,6 +1501,7 @@ export function restoredConversationRow(
     serverReadWatermarks: meta.serverReadWatermarks,
     historyFloor: meta.historyFloor,
     startedAt: meta.startedAt,
+    admittedAt: meta.admittedAt,
     serverLastMessageAt: meta.serverLastMessageAt,
     hasRealMessage: meta.hasRealMessage ?? true,
     nameAt: meta.nameAt,
@@ -1448,6 +1532,7 @@ export function resolveStoredConversationPresentation(
       conversationType: row.conversationType,
       directPeerId: row.directPeerId,
       metaName: meta.name,
+      nameAt: meta.nameAt ?? null,
     },
     userId
   );
@@ -1609,6 +1694,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
         const serverReadWatermarks = live.serverReadWatermarks ?? meta.serverReadWatermarks;
         const historyFloor = live.historyFloor ?? meta.historyFloor;
         const startedAt = live.startedAt ?? meta.startedAt;
+        const admittedAt = live.admittedAt ?? meta.admittedAt;
         const serverLastMessageAt = Math.max(
           live.serverLastMessageAt ?? 0,
           meta.serverLastMessageAt ?? 0
@@ -1622,6 +1708,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           ...(serverReadWatermarks !== undefined ? { serverReadWatermarks } : {}),
           ...(historyFloor !== undefined ? { historyFloor } : {}),
           ...(startedAt !== undefined ? { startedAt } : {}),
+          ...(admittedAt !== undefined ? { admittedAt } : {}),
           ...(serverLastMessageAt > 0 ? { serverLastMessageAt } : {}),
         });
       }
@@ -2039,6 +2126,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
  */
 export function conversationRecency(convo: RecencyFields): number {
   const server = convo.serverLastMessageAt ?? 0;
+  // A ROW HOLDING NOTICES ONLY AND A CREATION INSTANT sits at that instant, not at the server's
+  // floor: the floor counts an invitation frame, and a notice never lifts a row (2026-12-10).
+  const created = noticeOnlyCreation(convo);
+  if (created !== undefined) return created;
   for (let i = convo.messages.length - 1; i >= 0; i--) {
     if (isNoticeRow(convo.messages[i])) continue;
     const at = messageTime(convo.messages[i]);
@@ -2053,6 +2144,7 @@ export type RecencyFields = Pick<
   'messages' | 'lastMessageAt' | 'serverLastMessageAt' | 'hasRealMessage'
 > & {
   startedAt?: number;
+  admittedAt?: number;
 };
 
 /**
@@ -2074,6 +2166,39 @@ export type RecencyFields = Pick<
  *   nothing: it is also the creation moment of an empty room).
  */
 export function conversationHasActivity(convo: RecencyFields): boolean {
+  return conversationHasMessageActivity(convo) || noticeOnlyCreation(convo) !== undefined;
+}
+
+/**
+ * The instant a group was CREATED here or this account was ADMITTED to it, when the row holds no real
+ * message: the one fact that makes a brand-new group sit at the top like any messenger's (owner,
+ * 2026-12-10, refining 2026-12-01), then order normally once a message lands. A row with real
+ * messages, or none of these instants, yields `undefined`.
+ *
+ * - ADMITTED (`admittedAt`, the server time of the Welcome; the group sweep never writes it, a
+ *   re-Welcome of a row that stayed a member keeps it, and a rejoin after a removal takes the new
+ *   one): the later of it and `startedAt`. The sweep that writes `startedAt` (the server's creation
+ *   time, weeks ago for an old group) must not sink a row this account joined today, and a device
+ *   that never saw the Welcome learns the same value from the sweep's `startedAt` alone.
+ * - CREATED here (no `admittedAt`): the seed (`lastMessageAt`, which no notice ever advances) while
+ *   the server states nothing about the row, else `startedAt`: once the server speaks, the persisted
+ *   seed also carries its floor, an invitation frame, which is not a creation. With no `startedAt`
+ *   the seed is the fallback, so the row never drops a tier for a field the sweep has not written.
+ */
+function noticeOnlyCreation(convo: RecencyFields): number | undefined {
+  if (conversationHasMessageActivity(convo)) return undefined;
+  const serverSpoke = (convo.serverLastMessageAt ?? 0) > 0;
+  const created =
+    convo.admittedAt !== undefined && convo.admittedAt > 0
+      ? Math.max(convo.startedAt ?? 0, convo.admittedAt)
+      : serverSpoke
+        ? (convo.startedAt ?? convo.lastMessageAt)
+        : (convo.lastMessageAt ?? convo.startedAt);
+  return created !== undefined && created > 0 ? created : undefined;
+}
+
+/** Real-message activity alone (no creation instant): see {@link conversationHasActivity}. */
+function conversationHasMessageActivity(convo: RecencyFields): boolean {
   const fromMessages = conversationActivityFromMessages(convo);
   if (fromMessages !== undefined) return fromMessages;
   // A STUB. The persisted fact first (written when a real message was stored): a cold start must

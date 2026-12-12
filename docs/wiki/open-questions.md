@@ -714,7 +714,7 @@ group the device left), not shown (the page has nowhere to draw it), and said on
 WARN (`not adopted, kept native in the mirror`). The native drain's own notification is the only
 place the member saw it fail.
 
-**BUILT 2026-11-26 (draft PR): a deleted conversation is told apart by a durable mark ([mobile](frontend/mobile.md)); a conversation deleted before that build leaves no mark and its line still waits.** **DECIDED 2026-11-22 (owner): SHOW it** - the conversation is recreated locally and the reply is shown as failed, with Delete ([decisions](decisions/owner-decisions-of-2026-11-22.md), item 7; [entry](backlog.d/a-shade-reply-to-a-deleted-conversation-reading.md)). The options below are kept as the record of what was weighed.
+**BUILT 2026-11-26 (draft PR): a deleted conversation is told apart by a durable mark ([mobile](frontend/mobile.md)); a conversation deleted before that build leaves no mark and its line still waits.** **DECIDED 2026-11-22 (owner): SHOW it** - the conversation is recreated locally and the reply is shown as failed, with Delete ([decisions](decisions/owner-decisions-of-2026-11-22.md), item 7; [reading, taken 2026-12-11](device-readings-1-10-1-mi9t-b2.md)). The options below are kept as the record of what was weighed.
 
 - **Show it** (recommended, principle 2: the essential is never lost): restore the conversation as a
   read-only "removed" row holding the failed message, with Delete. This creates a row the member
@@ -740,7 +740,7 @@ line for a backfill of user data) ([cicd](cicd.md#a-migration-the-owner-must-app
 
 ## Should the media cache's sole copies count against its cap? - DECIDED (owner, 2026-12-06)
 
-**The facts** ([media-service](services/media-service.md#why-a-device-stays-over-its-cap-and-what-the-log-says-about-it-2026-11-28)):
+**The facts** ([media-service](services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10)):
 on the owner's web device, ~730 copies the device cannot prove the server still holds weigh ~1.25 GB
 against a 500 MB cap. They are never evicted (decision 8 of 2026-11-22, charter principle 2), and
 they count against the cap, so every new download is evicted by the pass it triggers: the cache keeps
@@ -753,14 +753,13 @@ copies, which only shrink. (c) Keep (a), and skip the write of a copy the cap wo
 (the same outcome, without the write and the delete). The member's pick means a different thing
 under (b), so it is the owner's to choose; nothing is built.
 
-**DECIDED (owner, 2026-12-06): keep the 90-day idle server rule, and add RE-UPLOAD BEFORE EVICTION.** A device
-evicts a local copy only after confirming that the server still holds it, or after re-uploading it. Until then an
-unconfirmed copy stays outside the cap, so the cap bounds only what the device may evict. A copy the server lost
-is REPORTED (an accusing log), and a sole copy is never evicted blindly (principle 2). The reasoning, the
-comparison with other messengers, the law, the production measurements, the rejected options and what is not
-verified are in the decision record
-[media-retention-2026-12-06](decisions/media-retention-2026-12-06.md). Backlog:
-[re-upload before eviction](backlog.d/p2-the-media-cache-re-uploads-a-sole-copy-before-evicting-it.md).
+**DECIDED (owner, 2026-12-06), then RE-DECIDED (owner, 2026-12-10): the local copy follows the cap.** The
+90-day idle server rule stays. The re-upload before eviction of 2026-12-06 is NOT built: no sole copy stays
+outside the cap, every cached copy is evictable, LRU, and the settings row shows used / cap. The server's
+retention is the product rule; the device cache is a cache (charter principle 2 weighed and accepted by the
+owner), and a media reopened after the server purged it is re-uploaded from the device (1.10.2, [entry](backlog.d/p2-a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device.md)). The decision: [media-cache-follows-the-cap](decisions/2026-12-10/media-cache-follows-the-cap.md);
+the research of 2026-12-06 (others' retention, the law, production measurements) stands in
+[media-retention](decisions/media-retention-2026-12-06.md).
 
 
 ## A re-seal superseded on its retry (parked 2026-12-02, principle 2)

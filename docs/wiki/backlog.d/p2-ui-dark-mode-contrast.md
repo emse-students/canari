@@ -1,6 +1,6 @@
 ## P2 - Dark-mode contrast: dashboard subtitles and the Mail fields
 
-target: 1.10.0
+target: 1.10.2
 
 Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). The owner's screenshots show
 the dashboard hub's subtitles and the Mail compose and search fields almost invisible in dark mode.

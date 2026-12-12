@@ -96,7 +96,7 @@ describe('saveObjectUrlAs', () => {
     // Canari's own composer too (P1 of 1.8.1: a log export picked in-app read 0 bytes).
     pretendTauri(new Uint8Array([1, 2, 3, 4]));
     save.mockResolvedValue('content://com.android.providers.downloads.documents/document/msf%3A9');
-    invoke.mockResolvedValue({ written: 4, recorded: 0 });
+    invoke.mockResolvedValue({ written: 4, recorded: 0, onDisk: 0 });
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(saveObjectUrlAs('blob:x', 'canari-log.txt')).resolves.toBe(true);
@@ -105,6 +105,22 @@ describe('saveObjectUrlAs', () => {
       errorSpy.mock.calls.some((c) => String(c[0]).includes('took 4 bytes but records 0'))
     ).toBe(true);
     errorSpy.mockRestore();
+  });
+
+  it('is a warning, not an error, when the file is whole and only the provider record lags', async () => {
+    // Mi 9T, 2026-12-08: 2122183 bytes written, the column asked right after the close still 0.
+    pretendTauri(new Uint8Array([1, 2, 3, 4]));
+    save.mockResolvedValue('content://com.android.providers.downloads.documents/document/msf%3A9');
+    invoke.mockResolvedValue({ written: 4, recorded: 0, onDisk: 4 });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(saveObjectUrlAs('blob:x', 'canari-log.txt')).resolves.toBe(true);
+
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('holds all 4 bytes'))).toBe(true);
+    errorSpy.mockRestore();
+    warnSpy.mockRestore();
   });
 
   it('says so when the provider states no size for the document', async () => {

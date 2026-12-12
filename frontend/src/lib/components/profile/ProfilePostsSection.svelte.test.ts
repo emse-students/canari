@@ -40,10 +40,10 @@ const settle = async () => {
   flushSync();
 };
 
-async function render(): Promise<HTMLElement> {
+async function render(extra: Record<string, unknown> = {}): Promise<HTMLElement> {
   const target = document.createElement('div');
   document.body.appendChild(target);
-  const app = mount(ProfilePostsSection, { target, props: { publisher: ASSO } });
+  const app = mount(ProfilePostsSection, { target, props: { publisher: ASSO, ...extra } });
   mounted.push(() => void unmount(app));
   await settle();
   return target;
@@ -140,5 +140,112 @@ describe('ProfilePostsSection', () => {
     const t = await render();
     expect(t.textContent).toContain(m.profile_posts_load_error());
     expect(warn).toHaveBeenCalled();
+  });
+
+  describe('preview mode (a profile)', () => {
+    const post = (n: number) => ({ id: `p${n}` });
+
+    it('asks for one more than it draws, draws three, and links to every publication', async () => {
+      reads.page.mockResolvedValueOnce({ posts: [1, 2, 3, 4].map(post), nextCursor: 'c' });
+      const t = await render({ previewLimit: 3, allHref: '/profile/x/posts' });
+      expect(reads.page).toHaveBeenCalledWith(ASSO, null, 4);
+      expect(cards(t)).toEqual(['p1', 'p2', 'p3']);
+      const link = t.querySelector('[data-profile-posts-all]') as HTMLAnchorElement;
+      expect(link.getAttribute('href')).toBe('/profile/x/posts');
+      expect(link.textContent).toContain(m.profile_posts_all());
+      expect(t.textContent).not.toContain(m.profile_posts_more());
+    });
+
+    it('draws no link when exactly three exist', async () => {
+      reads.page.mockResolvedValueOnce({ posts: [1, 2, 3].map(post), nextCursor: null });
+      const t = await render({ previewLimit: 3, allHref: '/profile/x/posts' });
+      expect(cards(t)).toEqual(['p1', 'p2', 'p3']);
+      expect(t.querySelector('[data-profile-posts-all]')).toBeNull();
+    });
+
+    it('keeps the empty state when nothing is visible', async () => {
+      reads.page.mockResolvedValueOnce({ posts: [], nextCursor: null });
+      const t = await render({ previewLimit: 3, allHref: '/profile/x/posts' });
+      expect(t.textContent).toContain(m.profile_posts_empty());
+      expect(t.querySelector('[data-profile-posts-all]')).toBeNull();
+    });
+  });
+
+  describe('infinite mode (the dedicated page)', () => {
+    type Observer = { cb: (e: { isIntersecting: boolean }[]) => void; el: Element | null };
+    const observers: Observer[] = [];
+    beforeEach(() => {
+      observers.length = 0;
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          o: Observer = { cb: () => {}, el: null };
+          constructor(cb: Observer['cb']) {
+            this.o.cb = cb;
+            observers.push(this.o);
+          }
+          observe(el: Element) {
+            this.o.el = el;
+          }
+          disconnect() {
+            this.o.el = null;
+          }
+        }
+      );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+    const armed = () => observers.filter((o) => o.el);
+
+    it('asks the next page by its cursor when the sentinel shows, and stops at the end', async () => {
+      reads.page
+        .mockResolvedValueOnce({ posts: [{ id: 'p1' }], nextCursor: 'c1' })
+        .mockResolvedValueOnce({ posts: [{ id: 'p2' }], nextCursor: null });
+      const t = await render({ infinite: true });
+      expect(reads.page).toHaveBeenCalledTimes(1);
+      expect(t.textContent).not.toContain(m.profile_posts_more());
+      expect(armed()).toHaveLength(1);
+
+      armed()[0].cb([{ isIntersecting: false }]);
+      await settle();
+      expect(reads.page).toHaveBeenCalledTimes(1);
+
+      armed()[0].cb([{ isIntersecting: true }]);
+      await settle();
+      expect(reads.page).toHaveBeenLastCalledWith(ASSO, 'c1');
+      expect(cards(t)).toEqual(['p1', 'p2']);
+      expect(armed()).toHaveLength(0);
+      expect(t.querySelector('[data-profile-posts-sentinel]')).toBeNull();
+    });
+
+    it('a later page that fails keeps the posts and the cursor, and Retry reads that cursor', async () => {
+      reads.page
+        .mockResolvedValueOnce({ posts: [{ id: 'p1' }], nextCursor: 'c1' })
+        .mockRejectedValueOnce(new TransportFailureError(new TypeError('Failed to fetch')))
+        .mockResolvedValueOnce({ posts: [{ id: 'p2' }], nextCursor: null });
+      const t = await render({ infinite: true });
+      armed()[0].cb([{ isIntersecting: true }]);
+      await settle();
+      expect(reads.page).toHaveBeenLastCalledWith(ASSO, 'c1');
+      expect(cards(t)).toEqual(['p1']);
+      expect(t.textContent).toContain(m.profile_posts_unavailable());
+      // A failed read stops the observer until the reader presses retry.
+      expect(armed()).toHaveLength(0);
+
+      const retry = [...t.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes(m.common_retry_button())
+      );
+      retry!.click();
+      await settle();
+      expect(reads.page).toHaveBeenLastCalledWith(ASSO, 'c1');
+      expect(cards(t)).toEqual(['p1', 'p2']);
+    });
+
+    it('draws no sentinel when the first page is already the end', async () => {
+      reads.page.mockResolvedValueOnce({ posts: [{ id: 'p1' }], nextCursor: null });
+      const t = await render({ infinite: true });
+      expect(cards(t)).toEqual(['p1']);
+      expect(t.querySelector('[data-profile-posts-sentinel]')).toBeNull();
+      expect(armed()).toHaveLength(0);
+    });
   });
 });

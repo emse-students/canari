@@ -12,7 +12,7 @@
  *  - NOT a salon with no activity (`conversationHasActivity`): an empty salon is not news;
  *  - nothing is read or decrypted here: the time is the server's newest-row time
  *    (`serverLastMessageAt`, `salonUnread.applySalonLastActivity`) or the rows this device already
- *    holds, and the preview is only ever a row that is already decrypted in memory.
+ *    holds, and the preview is a row already decrypted in memory or the stored copy of the last page (`storedSalonPreview.ts`).
  */
 import type { Conversation } from '$lib/types';
 import type { ChannelSidebarWorkspace } from '$lib/composables/useChannelWorkspaces.svelte';

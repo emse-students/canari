@@ -78,7 +78,9 @@ SENTINEL="$(printf '%s' "$sentinel_decl" | sed "s/^readonly ORM_SENTINEL_TABLE='
 # The owner's hold: its library (shared with the release preflight) and the gate `apply_migrations`
 # calls before it applies anything, verbatim, loaded by every runner below.
 HOLD_LIB="$REPO/infrastructure/lib/migration-hold.sh"
+BASELINE_LIB="$REPO/infrastructure/lib/migration-baseline.sh"
 hold_parts=". \"$HOLD_LIB\"
+. \"$BASELINE_LIB\"
 $(sed -n '/^MIGRATIONS_APPROVED_HELD=/p; /^require_owner_approvals() {/,/^}/p' "$SCRIPT")"
 
 run_with_draining_psql() {
@@ -205,12 +207,12 @@ else
   fail "it applied files before refusing"
 fi
 
-# The remedy changed on 2026-10-16: dev no longer has a copy of production to fall back on, so a
-# virgin dev database gets a SCHEMA-ONLY restore (no row of production) and then the fictional seed.
-if grep -q 'SCHEMA-ONLY restore' <<<"$dev_out" && grep -q 'dev-reset' <<<"$dev_out"; then
-  ok "the dev refusal NAMES the schema-only restore and the job that seeds the database"
+# The remedy changed twice: on 2026-10-16 dev lost its copy of production, and with the baselines a
+# virgin (EMPTY) dev database builds its own schema, so this refusal is a damaged one: EMPTY it, then seed.
+if grep -q 'EMPTY it' <<<"$dev_out" && grep -q 'dev-reset' <<<"$dev_out"; then
+  ok "the dev refusal NAMES the empty-and-redeploy remedy and the job that seeds the database"
 else
-  fail "the dev refusal does not name the schema-only restore and the dev-reset job - the reader is left to find them"
+  fail "the dev refusal does not name the remedy and the dev-reset job - the reader is left to find them"
 fi
 if grep -qi 'from production' <<<"$dev_out"; then
   fail "the dev refusal still sends the reader to a copy of production"

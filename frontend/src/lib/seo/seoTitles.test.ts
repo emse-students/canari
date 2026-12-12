@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { m } from '$lib/paraglide/messages';
 import { allMarkup } from '$lib/styles/markupTree';
 import { PRIVATE_PREFIXES, resolveSeoForPath } from '$lib/seo/resolve';
 import { PUBLIC_SITEMAP_ENTRIES } from '$lib/seo/sitemap';
@@ -111,11 +112,29 @@ describe('a profile section is named for what it holds', () => {
   });
 });
 
+describe("a person's publication list is named for what it holds", () => {
+  it('resolves the heading, noindex, and never the person id', () => {
+    const meta = resolveSeoForPath('/profile/some-person/posts');
+    expect(meta.title).toBe(m.profile_posts_heading());
+    expect(meta.noindex).toBe(true);
+    expect(meta.title).not.toContain('some-person');
+  });
+});
+
 describe('a settings section is named for what it holds', () => {
   it('resolves its own title, noindex, and an unknown segment keeps the generic one', () => {
     const meta = resolveSeoForPath('/settings/security');
     expect(meta.title).not.toBe(SITE.defaultTitle);
     expect(meta.noindex).toBe(true);
     expect(resolveSeoForPath('/settings/nope').title).toBeTruthy();
+  });
+});
+
+describe("a quiz's editor is named for what it is", () => {
+  it('resolves the editor title, noindex, and never the quiz id', () => {
+    const meta = resolveSeoForPath('/canaquiz/0b9f-quiz-id/edit');
+    expect(meta.title).toBe(m.canaquiz_editor_edit_title());
+    expect(meta.noindex).toBe(true);
+    expect(meta.title).not.toContain('0b9f-quiz-id');
   });
 });

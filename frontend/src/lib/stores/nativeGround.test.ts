@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { vi } from 'vitest';
+import { Log } from '$lib/utils/Log';
 
 /**
  * A GROUND POSTED FOR ONE SURFACE OUTLIVES IT (owner's Pixel 6a, 2026-11-26): a conversation's grey,
@@ -118,5 +119,70 @@ describe('syncNativeGround', () => {
     syncNativeGround('navigation');
     syncNativeGroundAfterTransitions('theme');
     expect(hit).not.toHaveBeenCalled();
+  });
+});
+
+describe('a bottom edge nothing is painted at yet', () => {
+  function visibility(state: 'hidden' | 'visible'): void {
+    Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+  }
+
+  afterEach(() => {
+    delete (document as unknown as { visibilityState?: unknown }).visibilityState;
+  });
+
+  it('is no evidence about the ground: debug, no warning, and a re-read once visible', () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    visibility('hidden');
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(null);
+    syncNativeGround('boot-gate');
+    expect(warn).not.toHaveBeenCalled();
+    expect(setGround).not.toHaveBeenCalled();
+
+    vi.restoreAllMocks();
+    bottomSurface(WHITE);
+    visibility('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(setGround.mock.calls).toEqual([['#ffffff']]);
+  });
+
+  it('still warns when something is hit and nothing under it is opaque', () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    bottomSurface('rgba(0, 0, 0, 0)');
+    syncNativeGround('navigation');
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads again on the next frame while the visible document has no layout, then posts', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    visibility('visible');
+    document.body.innerHTML = '';
+    const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(null);
+    syncNativeGround('boot-gate');
+    syncNativeGround('boot-gate');
+    expect(frames).toHaveLength(1);
+    frames.shift()!(0);
+    expect(frames).toHaveLength(1);
+    const el = document.createElement('div');
+    el.style.backgroundColor = WHITE;
+    document.body.appendChild(el);
+    hit.mockReturnValue(el);
+    frames.shift()!(0);
+    expect(setGround.mock.calls).toEqual([['#ffffff']]);
+    expect(frames).toHaveLength(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('accuses a mounted layout that still hits nothing, and does not poll', () => {
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    visibility('visible');
+    document.body.innerHTML = '<div></div>';
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(null);
+    syncNativeGround('navigation');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(raf).not.toHaveBeenCalled();
   });
 });

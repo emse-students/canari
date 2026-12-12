@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
 import { MAIL_MODES, type MailMode } from '$lib/mail/mailModes';
 import { compareSemver } from '$lib/utils/semverCompare';
@@ -795,7 +796,6 @@ let installSourceProbe: Promise<AndroidInstallSource> | null = null;
 export async function probeAndroidInstallSource(): Promise<AndroidInstallSource> {
   installSourceProbe ??= (async (): Promise<AndroidInstallSource> => {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       const installer = (await invoke<string | null>('get_installer_package'))?.trim();
       if (!installer) {
         console.warn(

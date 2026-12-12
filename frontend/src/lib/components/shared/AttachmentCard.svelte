@@ -161,7 +161,7 @@
   <span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
     {#if showsChip}
       <span
-        class="text-2xs bg-accent/12 text-accent-text inline-flex max-w-full items-center self-start truncate rounded-md px-2 py-0.5 font-bold"
+        class="text-2xs bg-accent/12 text-accent-text text-fade inline-flex max-w-full items-center self-start rounded-md px-2 py-0.5 font-bold"
         data-attachment-chip
       >
         {chip}
@@ -177,7 +177,7 @@
     {#if pending}
       <span class="mt-1 block h-3 w-4/5 animate-pulse rounded bg-black/6 dark:bg-white/8"></span>
     {:else if subtitle}
-      <span class="text-text-muted block truncate text-xs leading-snug">{subtitle}</span>
+      <span class="text-text-muted text-fade block text-xs leading-snug">{subtitle}</span>
     {/if}
   </span>
   {#if arrow}

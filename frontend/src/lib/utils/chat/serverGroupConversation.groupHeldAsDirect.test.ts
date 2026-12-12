@@ -110,7 +110,7 @@ describe('discovery re-types a group held as a 1:1', () => {
     expect(saveConversation).toHaveBeenCalledWith(GROUP_ID);
     expect(log.mock.calls.flat().join('\n')).toContain('re-typed as a group');
 
-    const shown = resolveConversationListPresentation(row, ME);
+    const shown = resolveConversationListPresentation({ ...row, nameAt: row.nameAt ?? null }, ME);
     expect(shown.conversationType).toBe('group');
     expect(shown.contactId).toBe(GROUP_ID);
   });

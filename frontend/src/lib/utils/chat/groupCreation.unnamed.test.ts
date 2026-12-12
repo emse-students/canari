@@ -157,7 +157,8 @@ describe('a named group dates its name at creation', () => {
       expect(await createNewGroup('Les ROOTz', d.args)).toEqual({ ok: true, key: 'g-new' });
       await d.statementSettled;
       const row = d.conversations.get('g-new')!;
-      expect(row.nameAt).toBeUndefined();
+      // Dated at creation by the creator's own word (its minted time), the statement still owed.
+      expect(row.nameAt).toBe(row.nameSync?.statement?.sentAt);
       expect(row.nameSync?.statement).toMatchObject({ name: 'Les ROOTz' });
     } finally {
       vi.restoreAllMocks();
@@ -167,7 +168,8 @@ describe('a named group dates its name at creation', () => {
   it('the creation returns without waiting for the statement round trip', async () => {
     const d = withSend(() => new Promise(() => {}));
     expect(await createNewGroup('Les ROOTz', d.args)).toEqual({ ok: true, key: 'g-new' });
-    expect(d.conversations.get('g-new')?.nameAt).toBeUndefined();
+    // The creator's own name is dated at once, not when the statement lands.
+    expect(d.conversations.get('g-new')?.nameAt).toBeTypeOf('number');
   });
 
   // Sealed names, step 3: the server is never told a NAMED group's name either.

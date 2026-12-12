@@ -19,6 +19,7 @@ import { setTyping } from '$lib/stores/typingStore.svelte';
 import { ADMIN_QUEUES_CHANGED_FRAME, adminQueuesChanged } from '$lib/admin/adminQueueCounts.svelte';
 import { applyPin } from '$lib/stores/pinStore.svelte';
 import { applyChannelEdit } from '$lib/utils/chat/channelEdit';
+import { withdrawSalonLastMessageProof } from '$lib/utils/chat/salonUnread';
 import { applyChannelReactionFrame } from '$lib/stores/reactionStore.svelte';
 import { setPollMeta } from '$lib/stores/pollStore.svelte';
 import { mergeReadWatermark, withOwnReadAdvanced } from '$lib/utils/chat/readState';
@@ -602,6 +603,14 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
               );
               if (applied) conversations.set(channelId, { ...current, messages });
             }
+            // The edited row is no longer what a stored copy holds, applied or not (the bubble may
+            // not be loaded here): the home card must not draw it.
+            withdrawSalonLastMessageProof(
+              conversations,
+              channelId,
+              String(msg.edit.messageId ?? ''),
+              'edited'
+            );
             return;
           }
           if (msg) {

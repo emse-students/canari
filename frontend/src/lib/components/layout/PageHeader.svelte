@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { ArrowLeft } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
-  import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from './BackArrow.svelte';
   import type { Crumb } from '$lib/components/navigation/breadcrumb';
   import { m } from '$lib/paraglide/messages';
   import { resolveHeaderBack } from './pageHeaderBack';
@@ -87,17 +86,7 @@
   <div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between">
     <div class="flex min-w-0 items-start gap-1">
       {#if back}
-        <Button
-          href={back.href}
-          variant="ghost"
-          icon
-          aria-label={back.label}
-          data-back-link
-          data-page-back
-          class="-ml-2"
-        >
-          <ArrowLeft size={20} />
-        </Button>
+        <BackArrow href={back.href} label={back.label} />
       {/if}
       <div class="min-w-0 {back ? 'pt-1' : ''}">
         <h1 class="text-text-main text-2xl font-bold break-words">{title}</h1>

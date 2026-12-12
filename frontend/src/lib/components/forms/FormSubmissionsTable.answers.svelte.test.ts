@@ -69,7 +69,6 @@ const submission = (over: Partial<Submission> = {}): Submission => ({
   userId: 'u1',
   firstName: 'Ada',
   lastName: 'LOVELACE',
-  email: null,
   answers: {},
   totalPaid: 0,
   paymentStatus: 'free',

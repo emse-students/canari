@@ -15,7 +15,11 @@
  * -dependent.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { ackMessagesWithRetry, clearPersistedPendingAcks } from '$lib/mls-client/ackRetry';
+import {
+  ACK_CHUNK_IDS,
+  ackMessagesWithRetry,
+  clearPersistedPendingAcks,
+} from '$lib/mls-client/ackRetry';
 
 const body = { userId: 'user-a', deviceId: 'device-a', messageIds: ['row-1'] };
 
@@ -93,5 +97,66 @@ describe('an ACK attempt that never answers', () => {
     // Nothing persisted: the ids landed, so there is nothing owed to the next connect.
     expect(sessionStorage.getItem('canari_pending_message_acks')).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a large ACK backlog is sent in chunks under the edge WAF leaf wall', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `row-${i}`);
+  const sentSizes = () =>
+    (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(
+      (c) =>
+        (JSON.parse(String((c[1] as RequestInit).body)) as { messageIds: string[] }).messageIds
+          .length
+    );
+
+  beforeEach(() => {
+    clearPersistedPendingAcks();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearPersistedPendingAcks();
+  });
+
+  it('sends exactly ACK_CHUNK_IDS ids in one request, and 1200 ids in three', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ status: 'deleted', count: 1 }))
+    );
+    await ackMessagesWithRetry(
+      'https://history.test',
+      {},
+      { ...body, messageIds: many(ACK_CHUNK_IDS) }
+    );
+    expect(sentSizes()).toEqual([ACK_CHUNK_IDS]);
+    vi.mocked(fetch).mockClear();
+    await ackMessagesWithRetry('https://history.test', {}, { ...body, messageIds: many(1200) });
+    expect(sentSizes()).toEqual([500, 500, 200]);
+    expect(sessionStorage.getItem('canari_pending_message_acks')).toBeNull();
+  });
+
+  it('keeps the unsent remainder owed when a chunk fails, never the acknowledged ones', async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        ++n === 1
+          ? Response.json({ status: 'deleted', count: 1 })
+          : new Response('x', { status: 500 })
+      )
+    );
+    const acking = ackMessagesWithRetry(
+      'https://history.test',
+      {},
+      { ...body, messageIds: many(1200) }
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    await acking;
+    vi.useRealTimers();
+    const owed = JSON.parse(sessionStorage.getItem('canari_pending_message_acks') ?? 'null') as {
+      messageIds: string[];
+    };
+    expect(owed.messageIds).toHaveLength(700);
+    expect(owed.messageIds[0]).toBe('row-500');
   });
 });

@@ -25,6 +25,7 @@
  * acknowledged is handed over again, which the never-downgrade rule above makes harmless.
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import type { IStorage, StoredMessage } from '$lib/db';
 import type { ConversationIdentity } from '$lib/utils/chat/conversations';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -248,13 +249,21 @@ function previewMayReplace(row: StoredMessage): boolean {
  * write signal and a catch-up's end, `fcmCacheSignal.ts`); serialized, a
  * taken file the native side still holds at the start of a take can only be one a dead process
  * never acknowledged, which is what the native side logs it as.
+ *
+ * `mayWrite` is the caller's standing permission to put plaintext on this device: the account is
+ * still signed in AND the server has confirmed the device. It is asked before the take, before
+ * EACH write, and the acknowledgement follows only a take that ran to its end: a take that was
+ * refused midway writes nothing more and deletes nothing, so the native files are handed over
+ * again at the next take (the injection is idempotent) - and a wiped or revoked device is never
+ * written to after its wipe.
  */
 export function consumeFcmCache(
   deviceKeyB64: string,
   storage: IStorage,
-  userId: string
+  userId: string,
+  mayWrite: () => boolean = () => true
 ): Promise<FcmCacheInjection> {
-  const run = inFlight.then(() => consumeFcmCacheOnce(deviceKeyB64, storage, userId));
+  const run = inFlight.then(() => consumeFcmCacheOnce(deviceKeyB64, storage, userId, mayWrite));
   // A failed take must not wedge every later one; its own caller still sees the rejection.
   inFlight = run.catch(() => undefined);
   return run;
@@ -264,15 +273,20 @@ export function consumeFcmCache(
 async function consumeFcmCacheOnce(
   deviceKeyB64: string,
   storage: IStorage,
-  userId: string
+  userId: string,
+  mayWrite: () => boolean
 ): Promise<FcmCacheInjection> {
   if (!isTauriRuntime()) return NOTHING;
+  if (!mayWrite()) {
+    appendLog(
+      '[FCM_CACHE] take refused: the account or the device is not confirmed - nothing read'
+    );
+    return NOTHING;
+  }
 
   // Declared without initializer: catch always returns, so it is definitely assigned before use.
   let take: { entries: FcmCacheEntry[]; files: TakenFile[] };
-  let invoke: typeof import('@tauri-apps/api/core').invoke;
   try {
-    ({ invoke } = await import('@tauri-apps/api/core'));
     take = await invoke<{ entries: FcmCacheEntry[]; files: TakenFile[] }>('take_fcm_cache');
   } catch (e) {
     appendLog(`[FCM_CACHE] Cache read failed: ${String(e)}`);
@@ -306,7 +320,15 @@ async function consumeFcmCacheOnce(
   const injected: StoredMessage[] = [];
   let failed = 0;
   const placeholders = new Map<string, PushPlaceholder>();
+  let refused = false;
   for (const entry of entries) {
+    if (!mayWrite()) {
+      refused = true;
+      appendLog(
+        '[FCM_CACHE] take stopped: the account signed out or the device was withdrawn - no further write, no acknowledgement'
+      );
+      break;
+    }
     if (!entry.messageId || !entry.groupId || !entry.senderId) {
       appendLog(
         `[FCM_CACHE] Entry skipped (missing fields): ${JSON.stringify(entry).slice(0, 80)}`
@@ -379,6 +401,11 @@ async function consumeFcmCacheOnce(
       // ONLY `name` REACHES STORAGE, AND THAT IS NOT A LOSS - `ConversationMeta` has no type and no
       // peer column, so the name IS the persisted identity and `deriveConversationIdentity` reads it
       // back. The rest of the identity travels in memory, to the caller, for the row it builds now.
+      if (!mayWrite()) {
+        refused = true;
+        appendLog('[FCM_CACHE] take stopped before a write: the device was withdrawn');
+        break;
+      }
       await storage.mergeConversation({
         id: entry.groupId,
         lifecycle: 'pending',
@@ -421,6 +448,6 @@ async function consumeFcmCacheOnce(
       `[FCM_CACHE] ${failed} write(s) FAILED - those previews are lost, see the lines above`
     );
   }
-  await acknowledge();
+  if (!refused) await acknowledge();
   return { messages: injected, placeholders };
 }

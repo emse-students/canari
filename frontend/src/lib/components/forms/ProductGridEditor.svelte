@@ -391,8 +391,7 @@
     `tap-target min-h-9 rounded-full px-3.5 text-sm transition-colors ${
       on ? 'bg-cn-surface text-text-main font-bold shadow-sm' : 'text-text-muted font-medium'
     }`;
-  const priceBoxClass =
-    'border-cn-border bg-cn-surface focus-within:border-accent-icon flex items-center rounded-lg border px-2';
+  const priceBoxClass = 'border-cn-border bg-cn-surface flex items-center rounded-lg border px-2';
   const priceInputClass =
     'text-text-main min-h-9 pointer-coarse:min-h-11 w-14 min-w-0 border-0 bg-transparent text-right text-sm font-bold outline-none';
 </script>

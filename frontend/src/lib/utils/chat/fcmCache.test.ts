@@ -402,3 +402,51 @@ describe('placeholderIdentityForPushEntry - the kind comes from the wire, not fr
     expect(id.conversationType).toBeUndefined();
   });
 });
+
+describe('consumeFcmCache writes plaintext only while the caller still permits it', () => {
+  it('withdrawn BEFORE the take: nothing is read, nothing is written, nothing is deleted', async () => {
+    const { storage, saveMessage } = fakeStorage(null);
+
+    const out = await consumeFcmCache(KEY, storage, SELF, () => false);
+
+    expect(out.messages).toEqual([]);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(saveMessage).not.toHaveBeenCalled();
+    expect(storage.mergeConversation).not.toHaveBeenCalled();
+  });
+
+  it('withdrawn DURING the take: no further write, and the files are NOT acknowledged', async () => {
+    const { storage, saveMessage } = fakeStorage(null);
+    let allowed = true;
+    // The wipe lands after the native take, before the first write.
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'take_fcm_cache') {
+        allowed = false;
+        return { entries: [pushEntry()], files: FILES };
+      }
+      return 1;
+    });
+
+    const out = await consumeFcmCache(KEY, storage, SELF, () => allowed);
+
+    expect(out.messages).toEqual([]);
+    expect(saveMessage).not.toHaveBeenCalled();
+    expect(storage.mergeConversation).not.toHaveBeenCalled();
+    expect(acks()).toHaveLength(0);
+  });
+
+  it('withdrawn between two entries: the second is not written and nothing is acknowledged', async () => {
+    const { storage, saveMessage } = fakeStorage(null);
+    const second = { ...pushEntry(), messageId: 'msg-0000-2222' };
+    taking([pushEntry(), second]);
+    let writes = 0;
+    saveMessage.mockImplementation(async () => {
+      writes += 1;
+    });
+
+    await consumeFcmCache(KEY, storage, SELF, () => writes < 1);
+
+    expect(writes).toBe(1);
+    expect(acks()).toHaveLength(0);
+  });
+});

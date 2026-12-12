@@ -53,7 +53,8 @@ describe('the tab opening with no school address on this device', () => {
     });
     followMailSwitch('user-typed', true, () => client);
     await vi.waitFor(() => expect(client.session.state.kind).toBe('ready'));
-    expect(client.store.identityEligibility).toBe('unknown');
+    // A remembered mailbox is a known address (owner, 2026-12-08): eligible before and after the resume.
+    expect(client.store.identityEligibility).toBe('eligible');
     // What `mailWatch` (facts.eligible) and `MailNotificationsSetting` read.
     expect(client.store.eligibility).toBe('eligible');
     const auth = zimbra.requests.find((q) => q.soap?.name === 'AuthRequest')!;

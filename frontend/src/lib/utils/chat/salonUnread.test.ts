@@ -1,16 +1,23 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { noteSalonRowRemoved } from './salonRemovals';
 import type { Conversation } from '$lib/types';
 import { flushSalonReadMarks, recordSalonReadMark } from './salonReadMarkQueue';
 import {
   beginUnreadReconcile,
   clearSalonUnreadLocally,
   isSalonMuted,
+  isSalonMentionsOnly,
+  salonArrivalCounts,
   noteSalonNotificationLevel,
   communityUnreadUpTo,
   noteSalonOpened,
   noteUncountedSalonArrival,
   applySalonLastActivity,
+  applySalonLastMessageIds,
+  noteSalonStreamState,
+  withdrawAllSalonLastMessageProofs,
+  withdrawSalonLastMessageProof,
   parseSalonUnreadAnswer,
   reconcileSalonUnread,
   reconcileSalonUnreadFromServer,
@@ -18,6 +25,7 @@ import {
 } from './salonUnread';
 
 const ME = 'me';
+const ME_UUID = 'b'.repeat(64);
 const SALON = 'channel_aaaaaaaa-0000-0000-0000-000000000001';
 const OTHER = 'channel_aaaaaaaa-0000-0000-0000-000000000002';
 
@@ -255,7 +263,9 @@ describe('parseSalonUnreadAnswer', () => {
       asOf: 5,
       counts: { abc: 2 },
       muted: [],
+      mentionsOnly: [],
       lastAt: {},
+      lastId: {},
     });
   });
   it('reads the newest-row time of each salon, dropping what is not a positive time', () => {
@@ -643,5 +653,202 @@ describe('applySalonLastActivity', () => {
     expect(applySalonLastActivity(map, undefined)).toEqual([]);
     expect(applySalonLastActivity(map, { 'plain-group': 5 })).toEqual([]);
     expect(map.get('plain-group')?.serverLastMessageAt).toBeUndefined();
+  });
+});
+
+/** 2026-12-08: the proof a stored row is the salon's current last message (a deleted one never is). */
+describe('applySalonLastMessageIds', () => {
+  const RAW = 'aaaaaaaa-0000-0000-0000-000000000001';
+
+  it('sets the id the server names, replaces a changed one, and clears a salon it no longer names', () => {
+    const map = new Map([[SALON, convo()]]);
+    expect(applySalonLastMessageIds(map, { [RAW]: 'm1' })).toEqual([SALON]);
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m1');
+    expect(applySalonLastMessageIds(map, { [RAW]: 'm2' })).toEqual([SALON]);
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m2');
+    expect(applySalonLastMessageIds(map, {})).toEqual([SALON]);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+  });
+
+  it('never applies an id this session saw removed live', () => {
+    noteSalonRowRemoved('m-gone');
+    const map = new Map([[SALON, convo()]]);
+    expect(applySalonLastMessageIds(map, { [RAW]: 'm-gone' })).toEqual([]);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+  });
+
+  it('leaves everything alone when the answer carries no ids at all', () => {
+    const map = new Map([[SALON, convo({ serverLastMessageId: 'm1' })]]);
+    expect(applySalonLastMessageIds(map, undefined)).toEqual([]);
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m1');
+  });
+});
+
+/** 2026-12-08: a live delete or edit, or a lost stream, withdraws the proof - and no stale answer restores it. */
+describe('the proof of a salon last message is withdrawn', () => {
+  const RAW = 'aaaaaaaa-0000-0000-0000-000000000001';
+  const run = (map: Map<string, Conversation>, fetchCounts: () => Promise<unknown>) =>
+    reconcileSalonUnreadFromServer({
+      conversations: map,
+      selectedId: null,
+      userId: ME,
+      reason: 'test',
+      log: () => {},
+      fetchCounts,
+    });
+
+  beforeEach(() => {
+    resetSalonUnread();
+    noteSalonStreamState(true);
+  });
+
+  // The residual of the first connect: an answer asked while the stream was not up cannot know of a
+  // delete made after it, so its proof is not trusted; the answer the stream coming up asks is.
+  it('trusts no proof from an answer asked before the stream was up, nor one it dropped under', async () => {
+    const map = new Map([[SALON, convo()]]);
+    noteSalonStreamState(false);
+    await run(map, async () => ({ asOf: 1, counts: {}, lastId: { [RAW]: 'm5' } }));
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+
+    noteSalonStreamState(true);
+    await run(map, async () => ({ asOf: 2, counts: {}, lastId: { [RAW]: 'm5' } }));
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m5');
+
+    // Dropped and back while the request was on the wire: the answer predates the gap.
+    await run(map, async () => {
+      noteSalonStreamState(false);
+      noteSalonStreamState(true);
+      return { asOf: 3, counts: {}, lastId: { [RAW]: 'm6' } };
+    });
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m5');
+  });
+
+  it('a call that JOINS a request sent while the stream was down inherits that, not its own state', async () => {
+    const map = new Map([[SALON, convo()]]);
+    noteSalonStreamState(false);
+    let release: (v: unknown) => void = () => {};
+    const gate = new Promise((resolve) => (release = resolve));
+    const first = run(map, () => gate);
+    await Promise.resolve();
+    // The stream comes up while the request is on the wire; the "stream back" reconcile joins it.
+    noteSalonStreamState(true);
+    const joined = run(map, async () => ({ asOf: 9, counts: {}, lastId: { [RAW]: 'm8' } }));
+    release({ asOf: 1, counts: {}, lastId: { [RAW]: 'm8' } });
+    await Promise.all([first, joined]);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+  });
+
+  it('only for the row it names, and a removal leaves the ledger of pages alone', () => {
+    const map = new Map([[SALON, convo({ serverLastMessageId: 'm1' })]]);
+    expect(withdrawSalonLastMessageProof(map, SALON, 'other', 'removed')).toBe(false);
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m1');
+    expect(withdrawSalonLastMessageProof(map, SALON, 'm1', 'removed')).toBe(true);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+  });
+
+  it('survives an answer in flight: counted before a live delete, applied after it', async () => {
+    const map = new Map([[SALON, convo()]]);
+    await run(map, async () => {
+      // The delete lands while the request is on the wire (the same two calls the live path makes).
+      noteSalonRowRemoved('m1');
+      withdrawSalonLastMessageProof(map, SALON, 'm1', 'removed');
+      return { asOf: 1, counts: {}, lastAt: { [RAW]: 5000 }, lastId: { [RAW]: 'm1' } };
+    });
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+    expect(map.get(SALON)?.serverLastMessageAt).toBe(5000);
+  });
+
+  it('survives an answer in flight: counted before a live edit, applied after it', async () => {
+    const map = new Map([[SALON, convo()]]);
+    await run(map, async () => {
+      withdrawSalonLastMessageProof(map, SALON, 'm1', 'edited');
+      return { asOf: 1, counts: {}, lastId: { [RAW]: 'm1' } };
+    });
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+    // A later answer naming ANOTHER row proves that one as usual.
+    await run(map, async () => ({ asOf: 2, counts: {}, lastId: { [RAW]: 'm2' } }));
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m2');
+  });
+
+  it('for every salon at once when the stream is lost, until the next answer proves one again', async () => {
+    const map = new Map([
+      [SALON, convo({ serverLastMessageId: 'm7' })],
+      [OTHER, convo({ id: OTHER, serverLastMessageId: 'm9' })],
+      ['plain', convo({ id: 'plain' })],
+    ]);
+    expect(withdrawAllSalonLastMessageProofs(map)).toBe(2);
+    expect(map.get(SALON)?.serverLastMessageId).toBeUndefined();
+    expect(map.get(OTHER)?.serverLastMessageId).toBeUndefined();
+    await run(map, async () => ({ asOf: 3, counts: {}, lastId: { [RAW]: 'm7' } }));
+    expect(map.get(SALON)?.serverLastMessageId).toBe('m7');
+  });
+});
+
+/** 2026-12-08: a salon at `mentions` raises a badge only for an arrival that names the member. */
+describe('a salon at mentions', () => {
+  const RAW = 'aaaaaaaa-0000-0000-0000-000000000001';
+  beforeEach(() => resetSalonUnread());
+
+  it('counts an arrival only when it names the member', () => {
+    noteSalonNotificationLevel(SALON, 'mentions');
+    expect(salonArrivalCounts(SALON, false)).toBe(false);
+    expect(salonArrivalCounts(SALON, true)).toBe(true);
+    noteSalonNotificationLevel(SALON, 'all');
+    expect(salonArrivalCounts(SALON, false)).toBe(true);
+    noteSalonNotificationLevel(SALON, 'none');
+    expect(salonArrivalCounts(SALON, true)).toBe(false);
+  });
+
+  it('adds, after the server count, only the live rows naming the member', () => {
+    const map = new Map([
+      [
+        SALON,
+        convo({
+          messages: [
+            msg('plain', 2000),
+            msg('named', 2001, { content: `hello @[${ME_UUID}]` }),
+            msg('all-unvouched', 2002, { content: '@[everyone]' }),
+            msg('all-vouched', 2003, { content: '@[everyone]', everyoneVouched: true }),
+          ] as never,
+        }),
+      ],
+    ]);
+    reconcileSalonUnread(
+      map,
+      { asOf: 1000, counts: { [RAW]: 1 }, mentionsOnly: [RAW] },
+      null,
+      ME_UUID,
+      beginUnreadReconcile()
+    );
+    // The server's 1 plus the two live rows that name the member (a typed mention, a vouched @tous).
+    expect(map.get(SALON)?.unreadCount).toBe(3);
+    expect(isSalonMentionsOnly(SALON)).toBe(true);
+  });
+
+  it('counts every live row again once the level is back to all', () => {
+    const map = new Map([[SALON, convo({ messages: [msg('plain', 2000)] as never })]]);
+    reconcileSalonUnread(
+      map,
+      { asOf: 1000, counts: {}, mentionsOnly: [RAW] },
+      null,
+      ME,
+      beginUnreadReconcile()
+    );
+    expect(map.get(SALON)?.unreadCount).toBe(0);
+    reconcileSalonUnread(map, { asOf: 1000, counts: {} }, null, ME, beginUnreadReconcile());
+    expect(map.get(SALON)?.unreadCount).toBe(1);
+  });
+
+  it('keeps a level chosen here over an answer asked before it, and reads the wire', () => {
+    const map = new Map([[SALON, convo()]]);
+    const token = beginUnreadReconcile();
+    noteSalonNotificationLevel(RAW, 'mentions');
+    reconcileSalonUnread(map, { asOf: 1, counts: {}, mentionsOnly: [] }, null, ME, token);
+    expect(isSalonMentionsOnly(SALON)).toBe(true);
+    expect(
+      parseSalonUnreadAnswer({ asOf: 1, counts: {}, mentionsOnly: [RAW.toUpperCase(), 7] })
+        ?.mentionsOnly
+    ).toEqual([RAW]);
+    expect(parseSalonUnreadAnswer({ asOf: 1, counts: {} })?.mentionsOnly).toEqual([]);
   });
 });

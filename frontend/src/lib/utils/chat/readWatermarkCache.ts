@@ -12,6 +12,7 @@
  * module merges it at login. The merge is `max` on both ends, so a line replayed or arriving out of
  * order cannot move the watermark backwards.
  */
+import { invoke } from '@tauri-apps/api/core';
 
 import type { Conversation } from '$lib/types';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -125,7 +126,6 @@ export async function consumeNativeReadWatermarks(
 
   let entries: NativeReadWatermark[];
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     entries = await invoke<NativeReadWatermark[]>('read_and_clear_read_watermarks');
   } catch (e) {
     appendLog(`[READ_WATERMARK] Read failed: ${String(e)}`);

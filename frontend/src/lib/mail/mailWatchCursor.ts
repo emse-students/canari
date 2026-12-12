@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { forgetAndroidMailWatch } from '$lib/mobile/androidMailWatch';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
@@ -74,7 +75,6 @@ export function webCursorStore(store: Storage = localStorage): MailCursorStore {
 const nativeCursorStore: MailCursorStore = {
   async read(userId) {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       return await invoke<string | null>('mail_watch_cursor_read', { userId });
     } catch (err) {
       Log.w('MAIL-WATCH', `ERROR: the native cursor could not be read (${String(err)})`);
@@ -83,7 +83,6 @@ const nativeCursorStore: MailCursorStore = {
   },
   async write(userId, raw) {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       await invoke('mail_watch_cursor_write', { userId, value: raw });
       return true;
     } catch (err) {
@@ -122,7 +121,6 @@ export async function forgetNativeMailWatch(userId: string): Promise<void> {
   }
   const forget = async () => {
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
       await invoke('mail_watch_forget', { userId });
       Log.i('MAIL-WATCH', 'the native mail watch state was erased');
     } catch (err) {
@@ -156,7 +154,6 @@ export async function eraseNativeMailPassword(userId: string): Promise<void> {
     return;
   }
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('mail_watch_vault_erase', { userId });
     Log.d('MAIL-WATCH', 'the native password copy is erased (if there was one)');
   } catch (err) {

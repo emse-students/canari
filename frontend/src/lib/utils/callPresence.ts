@@ -2,6 +2,7 @@ import { resolveMlsPublicUrls } from '$lib/mls-client/mlsDeliveryHttp';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
+import { Log } from '$lib/utils/Log';
 
 /** Whether another device of the same user is currently in a call. */
 export interface SiblingCallStatus {
@@ -22,7 +23,10 @@ export async function fetchSiblingCallStatus(deviceId: string): Promise<SiblingC
   url.searchParams.set('deviceId', deviceId);
 
   const res = await apiFetch(url.toString(), { method: 'GET', credentials: 'include' });
-  if (!res.ok) return { active: false };
+  if (!res.ok) {
+    Log.w('callPresence', `sibling-status answered ${res.status} - read as no sibling in a call`);
+    return { active: false };
+  }
   return (await res.json()) as SiblingCallStatus;
 }
 
@@ -37,12 +41,17 @@ export async function publishCallPresence(params: {
 }): Promise<void> {
   const { historyUrl } = resolveMlsPublicUrls();
   const url = new URL('/api/calls/presence', historyUrl);
-  await apiFetch(url.toString(), {
+  const res = await apiFetch(url.toString(), {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
+  // A refused presence write is the origin of a STALE "another device is in a call" notice: the
+  // server keeps the last presence until it expires, so a clear that never landed is accused here.
+  if (!res.ok) {
+    console.warn(`[callPresence] presence (active=${params.active}) refused: HTTP ${res.status}`);
+  }
 }
 
 /**
@@ -50,6 +59,7 @@ export async function publishCallPresence(params: {
  * Dedupes by sibling device id until the remote call ends.
  */
 export async function warnIfSiblingDeviceInCall(deviceId: string): Promise<boolean> {
+  Log.d('callPresence', 'checking whether a sibling device is in a call');
   if (!deviceId?.trim()) return false;
 
   try {
@@ -65,7 +75,8 @@ export async function warnIfSiblingDeviceInCall(deviceId: string): Promise<boole
     lastWarnedSiblingDevice = siblingKey;
     showToast(m.call_sibling_device_busy(), 'info');
     return true;
-  } catch {
+  } catch (e) {
+    console.warn('[callPresence] the sibling-device check failed - no notice shown', e);
     return false;
   }
 }

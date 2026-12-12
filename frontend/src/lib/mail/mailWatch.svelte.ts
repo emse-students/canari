@@ -1,3 +1,4 @@
+import { playAppSound } from '$lib/utils/appSound';
 import { untrack } from 'svelte';
 import {
   NATIVE_MAIL_EVENT,
@@ -23,6 +24,7 @@ import { gatewayUrl } from '$lib/utils/apiUrl';
 import { mailStreamOpener, platformTransport } from './connect';
 import { currentMailClient, type MailClient } from './mailClient.svelte';
 import { postMailNotices } from './mailNotify';
+import { mailScreenOpen } from './mailScreenOpen.svelte';
 import { pageShownNotices, type ShownMailNotices } from './mailShownNotices';
 import type { MailSessionState, PasswordAskReason } from './mailSession';
 import { MailWatcher, type CheckOutcome, type NewMail } from './mailWatcher';
@@ -67,6 +69,14 @@ import { ZimbraSoapClient } from './soapClient';
  * - **Web and desktop**: while the app is open; nothing when it is closed. On the web ONE tab
  *   watches (a Web Lock per account), so two tabs never notify one mail twice.
  *
+ * THE LIVE LIST IS THE SAME LOOP (owner, 2026-12-08): while a Mail screen is mounted and the app is on
+ * screen ({@link WatchFacts.liveList}), a change the wait set reports refreshes the listed folder and
+ * the counts (`MailStore.refreshAfterChange`), WITH THE SWITCH OFF TOO. With the switch off the run is
+ * `live` ({@link WatchMode}): the same `MailWatcher`, its delta read and notices off, no cursor, no
+ * lock, no claim. With it on, the notification run feeds the list as well. On Android the native
+ * watcher owns the notification watch, so an open screen runs its own `live` wait beside it (the
+ * relay's watcher share applies to both).
+ *
  * The switch turned off ERASES the cursor once the watcher has stopped: turned on again, the watcher
  * takes a new baseline and announces nothing of the time it was off.
  */
@@ -107,6 +117,11 @@ export interface WatchFacts {
    */
   versionSettled: boolean;
   wanted: boolean;
+  /**
+   * Whether the LIVE LIST wants the watch: a Mail screen is mounted and the app is on screen. The
+   * open list refreshes from the wait set's changes whether or not the notification switch is on.
+   */
+  liveList: boolean;
   state: MailSessionState['kind'];
   /** Why the password is asked for while {@link state} is `needs_password`; `null` otherwise. */
   passwordReason: PasswordAskReason | null;
@@ -128,12 +143,28 @@ export interface WatchFacts {
   loopAllowed: boolean;
 }
 
+/**
+ * What the page's run is FOR. `watch`: the notification watch (the switch is on and the page owns
+ * the cursor), which also feeds the live list. `live`: the open Mail screen only - the SAME loop with
+ * its delta read and its notices off (`MailWatcher`'s `wanted`), no cursor, no Web Lock and no
+ * Android claim: the notification watcher (another tab's, or Android's native one) keeps those.
+ * `null`: no page run. Pure.
+ */
+export type WatchMode = 'watch' | 'live';
+
+/** The mode of the page's run under `facts`; `nativeOwns` is Android's native-owner decision. Pure. */
+export function watchModeOf(facts: WatchFacts, nativeOwns: boolean): WatchMode | null {
+  if (!watcherShouldRun(facts)) return null;
+  if (nativeOwns) return facts.liveList ? 'live' : null;
+  return facts.wanted ? 'watch' : 'live';
+}
+
 /** Whether the watcher runs under `facts`. Pure, for the test of the lifecycle. */
 export function watcherShouldRun(facts: WatchFacts): boolean {
   return (
     facts.client !== null &&
     facts.mailOn &&
-    facts.wanted &&
+    (facts.wanted || facts.liveList) &&
     facts.eligible &&
     facts.loopAllowed &&
     facts.state === 'ready'
@@ -269,7 +300,8 @@ export function mailTabOnScreen(): boolean {
 }
 
 /**
- * Posts `fresh`, unless the Mail tab is on screen (the list shows the mail as it lands). With `shown`
+ * Posts `fresh`, unless the Mail tab is on screen: the open list refreshes itself from the same change
+ * (`onChanged` in {@link watcherOf}, the live list), so a notice would only repeat what is seen. With `shown`
  * (iOS), what is posted is listed first, so it is taken down once its mail is read elsewhere.
  */
 async function notifyUnlessOnScreen(
@@ -279,10 +311,19 @@ async function notifyUnlessOnScreen(
 ): Promise<void> {
   if (mailTabOnScreen()) {
     Log.i('MAIL-WATCH', `${fresh.length} new mail(s) - the Mail tab is on screen, nothing posted`);
+    // The list refreshes silently, so the sound is the one cue that mail arrived (the banner is the
+    // OS's, with its own sound, everywhere else).
+    playAppSound('mail');
     return;
   }
   await postMailNotices(userId, fresh, shown ? (plan) => shown.list(plan) : undefined);
 }
+
+/**
+ * The clients whose page run is the LIVE LIST ONLY ({@link WatchMode} `live`): their watcher reads no
+ * delta and posts nothing - read by its `wanted`, set by the controller before the run starts.
+ */
+const liveOnly = new WeakSet<MailClient>();
 
 /** One watcher per mail client, built on first use. */
 const watchers = new WeakMap<MailClient, MailWatcher>();
@@ -301,6 +342,84 @@ export function openWatchChannel(): ZimbraSoapClient {
   );
 }
 
+/**
+ * The clients whose counts changed while the app was off screen: read once at the app's return on
+ * screen ({@link watchMailNotifications}), from the event, never from a clock.
+ */
+const changedOffScreen = new WeakSet<MailClient>();
+
+/**
+ * A change the watch read. On screen with the Mail screen open: the list and the counts are read
+ * again. On screen with another tab of the app shown: only the counts are, so the rail badge follows
+ * (it was stale until the Mail screen opened). Off screen: nothing is asked, the client is marked and
+ * the return on screen reads the counts once.
+ */
+function refreshLiveList(client: MailClient): void {
+  if (!isAppOnScreen()) {
+    Log.d('MAIL-WATCH', 'the mailbox changed off screen - read again at the return on screen');
+    changedOffScreen.add(client);
+    return;
+  }
+  if (!mailScreenOpen()) {
+    Log.d('MAIL-WATCH', 'the mailbox changed with another tab shown - the counts are refreshed');
+    void client.store.refreshCountsAfterChange().catch((err: unknown) => {
+      Log.w('MAIL-WATCH', `ERROR: the counts did not refresh (${String(err)})`);
+    });
+    return;
+  }
+  Log.d('MAIL-WATCH', 'the mailbox changed with the Mail tab open - the list is refreshed');
+  void client.store.refreshAfterChange().catch((err: unknown) => {
+    Log.w('MAIL-WATCH', `ERROR: the live list did not refresh (${String(err)})`);
+  });
+}
+
+/** The channel the tab holding the watch tells the other tabs of the same browser profile through. */
+const CHANGE_CHANNEL = 'canari-mail-changed';
+
+let changeChannel: BroadcastChannel | null = null;
+
+/** The one channel of this document, opened on first use; `null` where the engine has none. */
+function changeChannelOf(): BroadcastChannel | null {
+  if (changeChannel) return changeChannel;
+  if (typeof BroadcastChannel === 'undefined') {
+    Log.d('MAIL-WATCH', 'no BroadcastChannel - other tabs are not told of a change');
+    return null;
+  }
+  changeChannel = new BroadcastChannel(CHANGE_CHANNEL);
+  return changeChannel;
+}
+
+/**
+ * Tells the other tabs of this browser profile that the mailbox of `userId` changed. Only the tab
+ * HOLDING the watch (the one Web Lock per account) reads the delta, so a tab showing the Mail screen
+ * without the lock would otherwise wait for a change nobody tells it: the notice came from the
+ * holder and its own list stayed as it was until a reload.
+ */
+function announceChangeToOtherTabs(userId: string): void {
+  try {
+    changeChannelOf()?.postMessage({ userId });
+    Log.d('MAIL-WATCH', 'the other tabs are told the mailbox changed');
+  } catch (err) {
+    Log.w('MAIL-WATCH', `ERROR: the other tabs were not told of the change (${String(err)})`);
+  }
+}
+
+/** Listens for the holder's announcement and refreshes this tab's list or counts, as its own change would. */
+function listenForChangeFromOtherTabs(): void {
+  const channel = changeChannelOf();
+  if (!channel) return;
+  channel.onmessage = (event: MessageEvent) => {
+    const userId = (event.data as { userId?: unknown } | null)?.userId;
+    const client = currentMailClient();
+    if (typeof userId !== 'string' || !client || client.userId !== userId) {
+      Log.d('MAIL-WATCH', 'a change told by another tab is not for this account - ignored');
+      return;
+    }
+    Log.d('MAIL-WATCH', 'another tab read a mailbox change');
+    refreshLiveList(client);
+  };
+}
+
 /** The watcher of `client`, wired to the platform. */
 function watcherOf(client: MailClient): MailWatcher {
   const known = watchers.get(client);
@@ -314,7 +433,12 @@ function watcherOf(client: MailClient): MailWatcher {
     openWaitChannel: openWatchChannel,
     notify: (fresh) => notifyUnlessOnScreen(client.userId, fresh, shown),
     shown,
-    wanted: () => mailNotificationsWanted(client.userId),
+    wanted: () => mailNotificationsWanted(client.userId) && !liveOnly.has(client),
+    onChanged: () => {
+      refreshLiveList(client);
+      // Only the delta-reading run (the lock holder) announces; a live-only run feeds its own tab.
+      if (!liveOnly.has(client)) announceChangeToOtherTabs(client.userId);
+    },
     pause: pauseUntilRetry,
     onRunEnded: (reason) => runEndedListener?.(client, reason),
   });
@@ -360,8 +484,15 @@ function runExclusive(
   userId: string,
   watcher: MailWatcher,
   signal: AbortSignal,
-  refused: (reason: string) => void
+  refused: (reason: string) => void,
+  mode: WatchMode = 'watch'
 ): void {
+  if (mode === 'live') {
+    // The live list reads no cursor: no claim, no lock - several tabs may each feed their own list.
+    Log.d('MAIL-WATCH', 'the live list runs its own wait (no cursor, no lock)');
+    watcher.start();
+    return;
+  }
   if (isAndroidTauriRuntime()) {
     // One watcher at a time over the one cursor: the native run is stopped and JOINED first.
     void claimAndroidMailWatch().then(
@@ -483,7 +614,14 @@ export function watchMailNotifications(): void {
   if (watching) return;
   watching = true;
   Log.d('MAIL-WATCH', 'following the new-mail notification facts');
-  let running: { client: MailClient; watcher: MailWatcher; lock: AbortController } | null = null;
+  let running: {
+    client: MailClient;
+    watcher: MailWatcher;
+    lock: AbortController;
+    mode: WatchMode;
+  } | null = null;
+  /** Whether the live list wanted the watch at the last pass: its rising edge refreshes the list. */
+  let lastLive: { client: MailClient; live: boolean } | null = null;
   /** The client whose run ended by itself: not restarted until one of its facts changes. */
   let endedBy: { client: MailClient; key: string } | null = null;
   /** A run turned on again starts after the switch-off's cursor erase (review P3-8). */
@@ -526,25 +664,49 @@ export function watchMailNotifications(): void {
     const previous = lastState && lastState.client === facts.client ? lastState.kind : null;
     // Android: armed, the native watcher owns the watch and the page runs no loop (nativeOwnsWatch).
     const nativeOwns = isAndroidTauriRuntime() && nativeOwnsWatch(facts, previous);
-    const run = watcherShouldRun(facts) && endedBy === null && !nativeOwns;
+    const mode = endedBy === null ? watchModeOf(facts, nativeOwns) : null;
+    const run = mode !== null;
+    // Only a NOTIFICATION watch claims the cursor (and, on Android, the native watch): a live-only run
+    // takes nothing, so it hands nothing back either.
+    const claims = mode === 'watch';
     let stopped: Promise<void> = Promise.resolve();
-    if (running && (!run || running.client !== facts.client)) {
+    if (running && (!run || running.client !== facts.client || running.mode !== mode)) {
       const ending = running;
       running = null;
       ending.lock.abort();
-      stopped = ending.watcher.stop(run ? 'another mailbox' : 'a fact turned false');
+      stopped = ending.watcher.stop(
+        run
+          ? ending.client !== facts.client
+            ? 'another mailbox'
+            : 'the run changed purpose'
+          : 'a fact turned false'
+      );
       lastPageStop = stopped;
-      if (isAndroidTauriRuntime()) releaseOnceStopped(stopped);
+      if (isAndroidTauriRuntime() && ending.mode === 'watch') releaseOnceStopped(stopped);
     }
-    if (run && !running && facts.client) {
+    if (mode && !running && facts.client) {
       const client = facts.client;
       const watcher = watcherOf(client);
       const lock = new AbortController();
       const { userId } = client;
-      running = { client, watcher, lock };
+      running = { client, watcher, lock, mode };
+      if (mode === 'live') liveOnly.add(client);
+      else liveOnly.delete(client);
+      Log.d('MAIL-WATCH', `the run starts (${mode})`);
       eraseOrder.startAfter(userId, lock.signal, () =>
-        runExclusive(userId, watcher, lock.signal, (reason) => endRun(client, reason))
+        runExclusive(userId, watcher, lock.signal, (reason) => endRun(client, reason), mode)
       );
+    }
+    // THE LIVE LIST'S RISING EDGE: the Mail screen opens (or the app returns to it) - what changed while
+    // it was away is read once, from the event, never from a clock. A mailbox not opened yet is the
+    // screen's own first load.
+    if (facts.client) {
+      const before = lastLive && lastLive.client === facts.client ? lastLive.live : false;
+      lastLive = { client: facts.client, live: facts.liveList };
+      if (facts.liveList && !before && facts.state === 'ready') {
+        Log.d('MAIL-WATCH', 'the Mail screen is open - the list is read again for what changed');
+        void facts.client.store.refreshAfterChange();
+      }
     }
     // The switch turned OFF: once the watcher has stopped, its cursor goes (I1) - turned on again,
     // it takes a new baseline.
@@ -582,10 +744,10 @@ export function watchMailNotifications(): void {
           forgetEveryNativeMailCopy();
         }
       }
-      if (!pageSettled && (run || pageFactsSettled(facts))) {
+      if (!pageSettled && (claims || pageFactsSettled(facts))) {
         pageSettled = true;
-        // A run claims the watch itself (`runExclusive`); with none, the watch is handed on.
-        if (!run) announceAndroidPageReplaced();
+        // A notification run claims the watch itself (`runExclusive`); with none, it is handed on.
+        if (!claims) announceAndroidPageReplaced();
       }
       const mailOff = facts.mailKnown && !facts.mailOn;
       if (!mailOff && facts.client) applyNativeCopy(facts, previous, facts.client);
@@ -654,14 +816,23 @@ export function watchMailNotifications(): void {
     running = null;
     ended.lock.abort();
     endedBy = { client, key: factsKey(lastFacts) };
-    if (isAndroidTauriRuntime()) releaseAndroidMailWatch();
+    if (isAndroidTauriRuntime() && ended.mode === 'watch') releaseAndroidMailWatch();
   };
   runEndedListener = endRun;
 
   // On a phone the page's waiting loop runs on screen only (see WatchFacts.loopAllowed) - told by the event.
   const phone = isIosTauriRuntime() || isAndroidTauriRuntime();
   let appOnScreen = $state(isAppOnScreen());
-  if (phone) onAppScreenChange((onScreen) => (appOnScreen = onScreen));
+  onAppScreenChange((onScreen) => {
+    appOnScreen = onScreen;
+    const client = currentMailClient();
+    if (onScreen && client && changedOffScreen.delete(client)) {
+      Log.d('MAIL-WATCH', 'back on screen after a mailbox change - read again');
+      // With the Mail screen open the list's own rising edge reads everything.
+      if (!mailScreenOpen()) refreshLiveList(client);
+    }
+  });
+  listenForChangeFromOtherTabs();
   if (isIosTauriRuntime()) {
     // What a launch reports - read on a COLD background launch by the system (device-verification
     // MAIL-N 3.5): `hidden` there keeps the loop off and lets only the one check run.
@@ -680,6 +851,7 @@ export function watchMailNotifications(): void {
         mailKnown: serverMailModeKnown(),
         versionSettled: isVersionVerdictSettled(),
         wanted: client ? mailNotificationsWanted(client.userId) : false,
+        liveList: mailScreenOpen() && appOnScreen,
         state: client ? client.store.sessionState.kind : 'signed_out',
         passwordReason:
           client?.store.sessionState.kind === 'needs_password'

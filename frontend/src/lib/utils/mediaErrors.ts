@@ -19,8 +19,16 @@
  */
 
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from './apiRefusal';
+import {
+  isSuspendedFailure,
+  markDeadlineIfSuspended,
+  markIfSuspended,
+  suspensionStamp,
+  type SuspensionStamp,
+} from './suspensionEpoch';
+import { BodyInterruptedError, StalledRequestError } from '$lib/mls-client/progressDeadline';
 import { SegmentedMediaError, isWrittenByNewerClient } from '$lib/mediaSegmented';
-import { isTransportFailure } from './transportFailure';
+import { isTransportFailure, typeBareFetchRejection } from './transportFailure';
 import { m } from '$lib/paraglide/messages';
 
 /** Wire-level marker kept as the message so existing logs stay greppable. */
@@ -76,6 +84,20 @@ export async function resolveMediaCredential<T>(resolve: () => Promise<T>): Prom
 }
 
 /**
+ * Marks `err` as the suspension's ONLY when it is a typed transport cut or deadline expiry: a
+ * {@link BodyInterruptedError} (the body stopped), a {@link StalledRequestError}, a
+ * `TransportFailureError` or a `RequestDeadlineError`. A decrypt or integrity error raised while the
+ * app was off screen keeps its warning: it is not the OS's doing, and hiding it at info would bury a
+ * corrupted blob. Never throws.
+ */
+export function markMediaCutIfSuspended(stamp: SuspensionStamp, err: unknown): boolean {
+  if (err instanceof BodyInterruptedError || err instanceof StalledRequestError) {
+    return markDeadlineIfSuspended(stamp, err);
+  }
+  return markIfSuspended(stamp, err);
+}
+
+/**
  * Reads the body of a media response that already answered, typing a failure of the READ as
  * {@link MediaUnreachableError}. The head came back (the server answered), then the link dropped
  * while the bytes streamed: `fetch` rejects the body read with a bare `TypeError` ("Load failed"
@@ -87,11 +109,18 @@ export async function resolveMediaCredential<T>(resolve: () => Promise<T>): Prom
  * @param signal The holder's abort signal, to tell an abandoned load from a lost link.
  */
 export async function readMediaBody<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const stamp = suspensionStamp();
   try {
     return await read();
   } catch (err) {
     if (signal?.aborted) throw err;
-    throw new MediaUnreachableError(err);
+    // A body cut while the app was off screen is the suspension's, told at the throw (a 4 MB
+    // download cut at a network handover with the app hidden, 1.9.2 log 2026-12-09).
+    // A bare TypeError from the stream is the transport failure it says, typed here; any other
+    // error (an integrity or decode error) is never marked and keeps its warning.
+    const typed = typeBareFetchRejection(err, '', { signal });
+    markMediaCutIfSuspended(stamp, typed);
+    throw new MediaUnreachableError(typed);
   }
 }
 
@@ -159,6 +188,9 @@ export function isRetryableMediaFailure(cause: MediaFailureCause): boolean {
   return cause !== 'expired' && cause !== 'not-found';
 }
 
+/** The rejections {@link logMediaFailure} already reported: one failed fetch, one line. */
+const reportedMediaFailures = new WeakSet<object>();
+
 /**
  * The one log line of a media that could not be shown, at the level its cause deserves.
  *
@@ -167,6 +199,12 @@ export function isRetryableMediaFailure(cause: MediaFailureCause): boolean {
  * expected state of an absent link, not a failure of this path: a `warn` naming what is owed - the
  * card's Retry - without a stack. Every other cause is a failure of this path and is logged as one.
  * The cause leads the line so a log read in the field separates them without opening the error.
+ *
+ * ONCE PER FAILED FETCH, NOT ONCE PER WAITER. Every row that wants the same object joins ONE shared
+ * load (`mediaBlobCache`), so when it fails they all receive the SAME rejection value: eight taps on
+ * one file logged eight identical lines within 40 ms (1.9.2). The value's identity is the fetch's
+ * identity, so a rejection already reported is not reported again - the later waiters get one debug
+ * line saying so (a swallowed branch still logs). Only an object can be told apart that way.
  */
 export function logMediaFailure(
   where: string,
@@ -174,8 +212,22 @@ export function logMediaFailure(
   mediaId: string,
   err: unknown
 ): void {
+  if (typeof err === 'object' && err !== null) {
+    if (reportedMediaFailures.has(err)) {
+      console.debug(
+        `[${where}] media not shown (${cause}) - ${mediaId}: already reported for this fetch`
+      );
+      return;
+    }
+    reportedMediaFailures.add(err);
+  }
   const line = `[${where}] media not shown (${cause})`;
-  if (cause === 'unreachable') {
+  if (cause === 'unreachable' && isSuspendedFailure(err)) {
+    console.info(
+      `${line} - cut by the app's suspension, not the media service; Retry draws it again`,
+      mediaId
+    );
+  } else if (cause === 'unreachable') {
     console.warn(
       `${line} - the media service got no answer, Retry draws it again`,
       mediaId,

@@ -53,12 +53,17 @@ const RAW_TABLES = [
   // not in the erasure itself - and a flag that comes back has a new incarnation (`flaggedAt`), so
   // the stale row never skips it (register M1).
   'alumni_duplicate_announcements',
+  // Migration 204's queue of media ids owed a delete: an id, a reason, counters. No account; a row
+  // is dropped the moment media-service confirms the delete.
+  'media_delete_outbox',
   'read_grants',
   'read_grant_journal',
   // Migration 132's per-reader switch "voit les commentaires": the reader, who set it.
   'read_grant_readers',
   'post_audiences',
   'channel_message_client_tombstones',
+  // Migration 203's unread-mention entries: the named reader, until they have read the message.
+  'channel_unread_mentions',
   // Migration 106's audit copy of the logo URLs it rewrote: association ids and URLs, no account.
   'association_logo_url_rewrites',
   // Migration 118's Lydia cashiers: the person, who added them, a sealed phone.
@@ -197,7 +202,7 @@ describe('account erasure coverage (social)', () => {
           'posts.comments',
           'posts.mentions',
           'posts.reactions',
-          'submissions.email',
+          'submissions.respondentIdentity',
           'associations.isBDE',
           'read_grants.user_id',
           'read_grant_journal.actor',

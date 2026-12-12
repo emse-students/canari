@@ -4,7 +4,7 @@
  * What a mocked query cannot prove: that migration 168's backfill takes the enrolled Businesses and
  * NEVER a bridge's historical account, whatever the bridge's state; that a payment counts by the
  * Business ITS row names (a boutique attempt's vendor token, a form answer's), so one taken on a
- * historical account is excluded even after the switch; that a refund counts on the day Lydia
+ * historical account COUNTS, and is only shown as historical, even after the switch; that a refund counts on the day Lydia
  * executed it, in that year and not the payment's; that the year's bounds are Paris midnights; and
  * that the link writes the ledger. Migration 168 runs twice.
  *
@@ -199,9 +199,15 @@ maybe('the platform Lydia flux (PostgreSQL)', () => {
     expect(rows.map((r) => r.vendorToken)).not.toContain(T_UNBRIDGED_HIST);
   });
 
-  it('excludes a payment on a historical account no bridge names yet', async () => {
+  it('counts a payment on a historical account no bridge names yet, and shows it as historical', async () => {
     await form(900, T_UNBRIDGED_HIST, '2031-06-01T10:00:00Z');
-    expect(await measure()).toMatchObject({ paidCents: 0, excludedCents: 900, excludedCount: 1 });
+    expect(await measure()).toMatchObject({
+      paidCents: 900,
+      paymentCount: 1,
+      fluxCents: 900,
+      historicalCents: 900,
+      historicalCount: 1,
+    });
 
     takeLogged(
       'warn',
@@ -209,17 +215,17 @@ maybe('the platform Lydia flux (PostgreSQL)', () => {
     );
   });
 
-  it('counts payments on enrolled Businesses and excludes the historical accounts, switched or not', async () => {
+  it('counts payments on enrolled Businesses and on the historical accounts, switched or not', async () => {
     await boutique(1_000, T_PLAIN, '2031-06-01T10:00:00Z');
     await form(2_000, T_SWITCHED_NEW, '2031-06-02T10:00:00Z');
     await boutique(4_000, T_WAITING_HIST, '2031-06-03T10:00:00Z');
     await form(8_000, T_SWITCHED_HIST, '2031-06-04T10:00:00Z');
     expect(await measure()).toMatchObject({
-      paidCents: 3_000,
-      paymentCount: 2,
-      fluxCents: 3_000,
-      excludedCents: 12_000,
-      excludedCount: 2,
+      paidCents: 15_000,
+      paymentCount: 4,
+      fluxCents: 15_000,
+      historicalCents: 12_000,
+      historicalCount: 2,
       untraceableCount: 0,
     });
 
@@ -264,14 +270,14 @@ maybe('the platform Lydia flux (PostgreSQL)', () => {
     );
   });
 
-  it('counts only refunds Lydia executed, on an enrolled Business', async () => {
+  it('counts only refunds Lydia executed, on any Business', async () => {
     const id = await boutique(9_000, T_PLAIN, '2031-06-01T10:00:00Z');
     await refund(id, T_PLAIN, 100, '2031-06-02T10:00:00Z', 'refused', 'some-refusal');
     await ds.query(`DELETE FROM lydia_refunds`);
     await refund(id, T_PLAIN, 200, '2031-06-02T10:00:00Z', 'pending', 'refunded-unrecorded');
     const hist = await boutique(9_000, T_WAITING_HIST, '2031-06-01T10:00:00Z');
     await refund(hist, T_WAITING_HIST, 400, '2031-06-02T10:00:00Z');
-    expect(await measure()).toMatchObject({ refundedCents: 200, refundCount: 1 });
+    expect(await measure()).toMatchObject({ refundedCents: 600, refundCount: 2 });
 
     takeLogged(
       'warn',
@@ -297,7 +303,11 @@ maybe('the platform Lydia flux (PostgreSQL)', () => {
 
   it('reports a payment no row ties to a Business, counted nowhere', async () => {
     await form(500, null, '2031-06-01T10:00:00Z');
-    expect(await measure()).toMatchObject({ paidCents: 0, excludedCents: 0, untraceableCount: 1 });
+    expect(await measure()).toMatchObject({
+      paidCents: 0,
+      historicalCents: 0,
+      untraceableCount: 1,
+    });
 
     takeLogged(
       'error',
@@ -356,10 +366,10 @@ maybe('the platform Lydia flux (PostgreSQL)', () => {
       WAITING,
     ]);
     const m = await measure();
-    expect(m.byAssociation.map((s) => [s.name, s.fluxCents, s.excludedCents])).toEqual([
+    expect(m.byAssociation.map((s) => [s.name, s.fluxCents, s.historicalCents])).toEqual([
       ['Plain', 5_000, 0],
+      ['Waiting', 4_000, 4_000],
       ['Switched', 3_000, 0],
-      ['Waiting', 0, 4_000],
     ]);
     for (const k of [
       'paidCents',
@@ -367,13 +377,13 @@ maybe('the platform Lydia flux (PostgreSQL)', () => {
       'refundedCents',
       'refundCount',
       'fluxCents',
-      'excludedCents',
-      'excludedCount',
+      'historicalCents',
+      'historicalCount',
       'untraceableCount',
     ] as const) {
       expect(m.byAssociation.reduce((n, s) => n + s[k], 0)).toBe(m[k]);
     }
-    expect(m).toMatchObject({ fluxCents: 8_000, excludedCents: 4_000 });
+    expect(m).toMatchObject({ fluxCents: 12_000, historicalCents: 4_000 });
 
     takeLogged(
       'warn',
@@ -381,21 +391,21 @@ maybe('the platform Lydia flux (PostgreSQL)', () => {
     );
   });
 
-  it('a bridge historical account never counts, even if a ledger row names it by mistake', async () => {
+  it('a bridge historical account counts and is shown as historical, even if a ledger row names it', async () => {
     await recordEnrolledBusiness((sql, params) => ds.query(sql, params), WAITING, T_WAITING_HIST);
     try {
       await boutique(700, T_WAITING_HIST, '2031-06-01T10:00:00Z');
-      expect(await measure()).toMatchObject({ paidCents: 0, excludedCents: 700 });
+      expect(await measure()).toMatchObject({
+        paidCents: 700,
+        historicalCents: 700,
+        historicalCount: 1,
+      });
     } finally {
       await ds.query(`DELETE FROM lydia_enrolled_businesses WHERE "vendorToken" = $1`, [
         T_WAITING_HIST,
       ]);
     }
 
-    takeLogged(
-      'error',
-      "[LYDIA-FLUX] [2031-03-05, 2032-03-05): 1 payment(s) on a Business recorded as enrolled AND held as a bridge's historical account - excluded"
-    );
     takeLogged(
       'warn',
       '[LYDIA-FLUX] [2031-03-05, 2032-03-05): 1 payment record(s) carry no Business of their own - read through the row that issued them'

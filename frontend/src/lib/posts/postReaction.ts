@@ -4,16 +4,15 @@
  * 2026-10-19: "liker un CanaReel en double cliquant dessus, et pareil pour tous les posts").
  *
  * The viewer holds its reels outside any `PostCard`, so the card's own handler could not serve it;
- * what both need - the optimistic map, the refusal known before any request, and the request
- * itself behind `assertNotMuted` - lives here once. WHERE the state is kept and HOW a failure is
+ * what both need - the optimistic map and the refusal known before any request - lives here once;
+ * the write itself is `postSetWritesOwed.ts`'s `tapPostReaction`. WHERE the state is kept and HOW a failure is
  * said stay with each caller (the card's ledger and inline line, the viewer's array and toast),
  * because those genuinely differ.
  *
  * A like made in the viewer is announced to the cards on screen ({@link publishPostReactions}),
  * or closing the viewer would show the reel's card without the heart just given to it.
  */
-import { addReaction, removeReaction } from '$lib/posts/api';
-import { assertNotMuted, cachedMuteStatus } from '$lib/moderation/muteCheck';
+import { cachedMuteStatus } from '$lib/moderation/muteCheck';
 import type { ReactionType } from '$lib/posts/reactions';
 import { PostListeners } from '$lib/posts/postListeners';
 
@@ -57,25 +56,10 @@ export function toggledReactions(
 /**
  * True when this reader's reactions are refused by a moderation mute ALREADY KNOWN on this device.
  * Such a tap changes nothing and sends nothing; a mute not yet known never holds the tap - the
- * request asks behind it ({@link sendPostReaction}).
+ * request asks behind it (the server refuses it, and the refusal is told).
  */
 export function reactionRefusedLocally(): boolean {
   return cachedMuteStatus()?.isMuted === true;
-}
-
-/**
- * Sends the reaction the caller has already drawn: removes it when `wasReacted`, adds `type`
- * otherwise. Resolves to what the server serves this reader ({@link ServedReactions}); rejects with `MutedError` for a refusal by moderation
- * and with whatever the transport threw otherwise (`publishFailureMessage` tells them apart).
- */
-export async function sendPostReaction(
-  postId: string,
-  type: string,
-  wasReacted: boolean
-): Promise<ServedReactions> {
-  await assertNotMuted();
-  const result = wasReacted ? await removeReaction(postId) : await addReaction(postId, type);
-  return { reactions: result.reactions, otherReactionCounts: result.otherReactionCounts };
 }
 
 /** Cards listening for reactions given elsewhere, by post id. */
