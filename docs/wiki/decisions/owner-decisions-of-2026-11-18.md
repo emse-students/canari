@@ -37,7 +37,7 @@ Taken by the owner in person, about 09:10 and later that morning, relayed to the
 6. **Birthdays' "gone the next day" and campus trends (from 2026-11-23) are read AFTER the `1.7.0`
    stable**: both move to `1.7.1`
    ([birthdays](2026-12-12/readings-the-owner-counts-as-done.md),
-   [campus trends](../backlog.d/reading-owed-campus-trends-and-the-daily-cap-wp-8-wp-10-and-the-quieter-batch.md)).
+   campus trends (entry deleted 2026-12-12)).
 7. **The `1.7.0` stable is cut as soon as this last sitting is green.**
 8. **After `1.7.0`: the `1.7.1` defects first, then group calls.** `1.7.1` keeps its WHOLE list, even if
    it takes several weeks.
