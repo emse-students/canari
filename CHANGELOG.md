@@ -1368,7 +1368,7 @@ Answering on the ring now shows the call screen straight away, connecting, and t
 
 ### Changed - the two open call entries of 1.8.4 are readings, and the second now has its script
 
-The answer-on-the-ring fix is already built and waits only for its phone reading. The pairing-stall and late-ring entry had no cause to fix, so it now carries a precise two-phone reading ([entry](docs/wiki/backlog.d/p2-a-call-that-never-paired-and-a-ring-for-a-call-already-hung-up-2026-10-20.md)).
+The answer-on-the-ring fix is already built and waits only for its phone reading. The pairing-stall and late-ring entry had no cause to fix, so it now carries a precise two-phone reading ([entry](docs/wiki/device-readings-1-10-1-mi9t-final.md)).
 
 ### Fixed - a call's voice start aborted by our own code is no longer logged as a failure
 
@@ -4227,7 +4227,7 @@ The "4 pings without a response" reading closed with its mechanism: on the Mi 9T
 
 The left-edge reading itself is closed with this batch: every cell is read, the one defect it found is the fix in #3532, and no reading is owed for unshipped code.
 
-The "message resent under one id is stored once" reading is deleted with its reason: it needs the answer to a native notification quick reply held past the 10 s read timeout while the request still reaches the server; the page-level fault tool acts only on a WebView's fetches, and the bench's throttling proxy sees an opaque CONNECT tunnel (delaying it delays the request too, so the server never stores the message that the retry would duplicate). The server rule keeps its unit and PostgreSQL specs (migration 048). The "new-device alert dropped once its device is revoked" reading was taken and found a defect: the server answers `revoked` for the device and the Mi 9T never drops the alert ([entry](docs/wiki/backlog.d/reading-owed-the-new-device-alert-posted-once-on-the-mi-9t.md)).
+The "message resent under one id is stored once" reading is deleted with its reason: it needs the answer to a native notification quick reply held past the 10 s read timeout while the request still reaches the server; the page-level fault tool acts only on a WebView's fetches, and the bench's throttling proxy sees an opaque CONNECT tunnel (delaying it delays the request too, so the server never stores the message that the retry would duplicate). The server rule keeps its unit and PostgreSQL specs (migration 048). The "new-device alert dropped once its device is revoked" reading was taken and found a defect: the server answers `revoked` for the device and the Mi 9T never drops the alert ([entry](docs/wiki/device-readings-1-10-1-mi9t-final.md)).
 
 ### Changed - the iPhone 12 readings of batch 6 taken on TestFlight 1.6.12-alpha.2
 
