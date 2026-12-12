@@ -1,7 +1,8 @@
 import { resolve } from '$app/paths';
-import { MOBILE_APP_PROTOCOL, OIDC_SIGNED_OUT_HOST } from '$lib/mobile/appSiteAssociation';
+import { OIDC_SIGNED_OUT_HOST } from '$lib/mobile/appSiteAssociation';
 import { chatTargetOfLink } from '$lib/mobile/chatLinkTarget';
 import { appRouteForDeepLink, proposalQueueAssociationId } from '$lib/mobile/deepLinkRoutes';
+import { parseOwnLink } from '$lib/mobile/ownSchemeLink';
 import { shopReturnPath } from '$lib/shop/checkoutReturn';
 import { openClaimedAppLink } from '$lib/utils/appLinkNavigation';
 import { noteOpenRoutedNowhere } from '$lib/utils/chat/resumeOpening.svelte';
@@ -28,44 +29,32 @@ export function processAppLinks(urls: string[], ready: Promise<void> = routerRea
   void ready.then(() => routeAppLinks(urls));
 }
 
-/**
- * ONE SPELLING OF OUR SCHEME'S LINKS: `fr.emse.canari:///name/...` (empty host, the name in the
- * path) becomes `fr.emse.canari://name/...`. Android 15's stock Chrome hands the OIDC callback over
- * in the first form, so the host test below read "" and the sign-in code was never exchanged. It is
- * an expected engine variant, not a failure, hence the debug line. Every host table below (and
- * `chatTargetOfLink`, which reads `u.href`) then sees the one form.
- */
-function normalizeAppLink(url: string): string {
-  const empty = `${MOBILE_APP_PROTOCOL}///`;
-  if (!url.startsWith(empty) || url.length === empty.length || url[empty.length] === '/') {
-    return url;
-  }
-  console.debug('[hooks] empty-host app link normalised, the name was in the path');
-  return `${MOBILE_APP_PROTOCOL}//${url.slice(empty.length)}`;
-}
-
 /** Routes each link once the router is ready; see {@link processAppLinks}. */
-function routeAppLinks(rawUrls: string[]): void {
-  for (const rawUrl of rawUrls) {
-    const url = normalizeAppLink(rawUrl);
+function routeAppLinks(urls: string[]): void {
+  for (const url of urls) {
     console.log('[hooks] Processing URL:', describeDeepLink(url));
 
     try {
-      // Parse the URL
-      const u = new URL(url);
-      console.log('[hooks] Parsed URL protocol:', u.protocol, 'host:', u.host);
+      // OUR scheme is parsed from the string, once ({@link parseOwnLink}); only web links go
+      // through the engine's URL parser, whose non-special-scheme host handling varies by WebView.
+      const own = parseOwnLink(url);
+      const web = own ? null : new URL(url);
+      console.log(
+        '[hooks] Parsed link:',
+        own ? `own, name: ${own.name}` : `protocol: ${web?.protocol}`
+      );
 
       // Public web link (App Link / universal link): https://canari.emse.fr/posts/…
-      if (u.protocol === 'https:' || u.protocol === 'http:') {
-        if (openClaimedAppLink(u.href)) continue;
+      if (web && (web.protocol === 'https:' || web.protocol === 'http:')) {
+        if (openClaimedAppLink(web.href)) continue;
       }
 
       // A page leaving an in-app browser (Messenger, Instagram) on iOS:
       // fr.emse.canari://open?url=<public Canari URL> (`$lib/mobile/openInApp`). Opened only
       // if it is a CLAIMED Canari page, exactly as the Universal Link would have been - anyone
       // can write this URL, so it must not reach anything a Universal Link cannot.
-      if (u.protocol === MOBILE_APP_PROTOCOL && u.host === 'open') {
-        const target = u.searchParams.get('url') ?? '';
+      if (own && own.name === 'open') {
+        const target = own.searchParams.get('url') ?? '';
         if (!openClaimedAppLink(target)) {
           console.warn(
             '[hooks] open link names no claimed Canari page, ignoring:',
@@ -78,13 +67,13 @@ function routeAppLinks(rawUrls: string[]): void {
 
       // Chat conversation deep link: fr.emse.canari://chat/{groupId}
       // A community channel target (`channel_<uuid>`) opens under /communities, not /chat.
-      if (u.protocol === MOBILE_APP_PROTOCOL && u.host === 'chat') {
-        const groupId = chatTargetOfLink(u.href);
+      if (own && own.name === 'chat') {
+        const groupId = chatTargetOfLink(url);
         if (!groupId) noteOpenRoutedNowhere('a chat link naming no conversation');
         // A LINK NAVIGATES, IT NEVER ANSWERS A CALL. The native answer is carried by a
         // private intent (`pending_call_accept.json`, `$lib/stores/pendingCallAccept`); a
         // parameter of this URL is never read as one, whoever opened it.
-        if (u.searchParams.has('acceptCall')) {
+        if (own.searchParams.has('acceptCall')) {
           console.warn('[hooks] a chat link carried acceptCall - ignored, links never answer');
         }
         if (groupId) {
@@ -126,7 +115,7 @@ function routeAppLinks(rawUrls: string[]): void {
       // A proposal push (repost, co-organisation): its page is reached by SLUG, so the
       // association is looked up first - the path the notifications page takes for the same
       // row. A lookup that fails is logged, never replaced by another destination.
-      const queueAssociationId = proposalQueueAssociationId(u);
+      const queueAssociationId = own ? proposalQueueAssociationId(own) : null;
       if (queueAssociationId) {
         Promise.all([
           import('$app/navigation'),
@@ -156,7 +145,7 @@ function routeAppLinks(rawUrls: string[]): void {
         continue;
       }
 
-      const pageRoute = appRouteForDeepLink(u);
+      const pageRoute = own ? appRouteForDeepLink(own) : null;
       if (pageRoute) {
         Promise.all([import('$app/navigation'), import('$lib/stores/globalChatSingleton.svelte')])
           .then(([{ goto }, { appendLog }]) => {
@@ -179,13 +168,13 @@ function routeAppLinks(rawUrls: string[]): void {
       }
 
       // Checkout return: fr.emse.canari://payment/success|cancel?…
-      if (u.protocol === MOBILE_APP_PROTOCOL && u.host === CHECKOUT_RETURN_HOST) {
-        const path = u.pathname.replace(/\/$/, '') || '/';
+      if (own && own.name === CHECKOUT_RETURN_HOST) {
+        const path = own.pathname.replace(/\/$/, '') || '/';
         // A form return names its submission: the server puts `submission_id` in place of
         // the `session_id` placeholder, which Lydia never fills (return-url-key.ts).
-        const submissionId = u.searchParams.get('submission_id');
-        const registered = u.searchParams.get('registered');
-        const postId = u.searchParams.get('post_id');
+        const submissionId = own.searchParams.get('submission_id');
+        const registered = own.searchParams.get('registered');
+        const postId = own.searchParams.get('post_id');
 
         const navigate = (target: AppPath) => {
           import('$app/navigation')
@@ -196,12 +185,12 @@ function routeAppLinks(rawUrls: string[]): void {
         };
 
         if (path === '/success') {
-          const purchaseSuccess = u.searchParams.get('purchase_success');
-          const productId = u.searchParams.get('product_id') ?? u.searchParams.get('productId');
+          const purchaseSuccess = own.searchParams.get('purchase_success');
+          const productId = own.searchParams.get('product_id') ?? own.searchParams.get('productId');
           if (purchaseSuccess && productId) {
             // The attempt the server named (`checkout_id`) is carried, so the shop asks
             // about THAT one.
-            navigate(shopReturnPath('purchase_success', u.searchParams));
+            navigate(shopReturnPath('purchase_success', own.searchParams));
           } else if (submissionId) {
             navigate(`/forms/success?submission_id=${encodeURIComponent(submissionId)}`);
           } else if (registered) {
@@ -212,8 +201,8 @@ function routeAppLinks(rawUrls: string[]): void {
             navigate('/posts');
           }
         } else if (path === '/cancel') {
-          if (u.searchParams.get('purchase_cancel')) {
-            navigate(shopReturnPath('purchase_cancel', u.searchParams));
+          if (own.searchParams.get('purchase_cancel')) {
+            navigate(shopReturnPath('purchase_cancel', own.searchParams));
           } else if (submissionId) {
             navigate(`/forms/cancel?submission_id=${encodeURIComponent(submissionId)}`);
           } else {
@@ -232,7 +221,7 @@ function routeAppLinks(rawUrls: string[]): void {
       // here is what closed the in-app browser. The app went to `/login` when it opened that
       // browser, so there is nothing to route - only the proof to record, since nothing else
       // tells a sign-out that reached MiConnect from one whose browser was closed by hand.
-      if (u.protocol === MOBILE_APP_PROTOCOL && u.host === OIDC_SIGNED_OUT_HOST) {
+      if (own && own.name === OIDC_SIGNED_OUT_HOST) {
         // Nothing to route: the app already stands on `/login`.
         noteOpenRoutedNowhere('the sign-out browser coming back');
         import('$lib/stores/globalChatSingleton.svelte')
@@ -245,7 +234,7 @@ function routeAppLinks(rawUrls: string[]): void {
 
       // A host of our own scheme that no table above owns: a push from a newer server. The
       // tap must land somewhere a reader can see the notification, never nowhere.
-      if (u.protocol === MOBILE_APP_PROTOCOL && u.host !== 'callback') {
+      if (own && own.name !== 'callback') {
         console.warn(
           `[hooks] unknown deep-link host, opening notifications: ${describeDeepLink(url)}`
         );
@@ -259,17 +248,17 @@ function routeAppLinks(rawUrls: string[]): void {
       }
 
       // Only handle OIDC callback scheme
-      if (u.protocol !== MOBILE_APP_PROTOCOL || u.host !== 'callback') {
+      if (!own || own.name !== 'callback') {
         console.log('[hooks] URL is not our deep link, ignoring');
         noteOpenRoutedNowhere('a link that is not ours');
         continue;
       }
 
       // Extract OIDC parameters
-      const code = u.searchParams.get('code');
-      const state = u.searchParams.get('state');
-      const error = u.searchParams.get('error');
-      const error_description = u.searchParams.get('error_description');
+      const code = own.searchParams.get('code');
+      const state = own.searchParams.get('state');
+      const error = own.searchParams.get('error');
+      const error_description = own.searchParams.get('error_description');
 
       console.log('[hooks] Deep-link parameters:', {
         has_code: !!code,

@@ -934,6 +934,19 @@ only because it publishes a target and lets a mounted effect route it. The route
 before `routerReady`, which the root layout resolves in its first `afterNavigate`: the same wait the
 iOS tap drain makes, for every branch. Test: `appLinkRouter.test.ts`.
 
+**OUR OWN SCHEME IS PARSED FROM THE STRING, NEVER BY THE ENGINE** (`parseOwnLink`,
+`$lib/mobile/ownSchemeLink.ts`, 2026-12-12). Sign-in on the Android 15 emulator was refused although
+the callback reached the app: the log read `Parsed URL protocol: fr.emse.canari: host:` (empty) and
+the link went to the unknown-host branch. Measured through the devtools forward: the emulator
+image's System WebView is Chromium 124, where `new URL('fr.emse.canari://callback/x?code=1')` gives
+host `""` and pathname `//callback/x` (a non-special scheme's host is not parsed); the bench phone's
+newer WebView parses an opaque host, so the same code worked there. The earlier `normalizeAppLink`
+(three slashes to two) could not help, the string was already the two-slash form. Now every consumer
+(the host tables in `appLinkRouter`, `appRouteForDeepLink`, `proposalQueueAssociationId`,
+`chatTargetOfLink`, `bannerRouteKey`, `describeDeepLink`) reads one `{name, pathname, search}` split
+from the string, for any run of slashes; only http(s) links go through `new URL`. Test:
+`appLinkRouter.test.ts` stubs `URL` as that engine, and fails if the router reads the host from it.
+
 The diagnosis is cheap when a cold start misbehaves, because each hop logs separately: the OS prints
 `START ... act=android.intent.action.VIEW dat=fr.emse.canari://chat/...`, the WebView prints
 `[hooks] Deep-link listener registered`, the handoff prints `[hooks] Processing URL`, and the product

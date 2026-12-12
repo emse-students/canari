@@ -1,3 +1,6 @@
+import { MOBILE_APP_PROTOCOL } from '$lib/mobile/appSiteAssociation';
+import { parseOwnLink } from '$lib/mobile/ownSchemeLink';
+
 /**
  * A REMOTE VALUE MUST NOT BE ABLE TO WRITE A LOG LINE OF ITS OWN.
  *
@@ -58,13 +61,21 @@ const ROUTE_WORD_RE = /^[a-z][a-z-]{0,23}$/i;
  * Unparseable input prints `[unparseable]`: the raw text is never echoed.
  */
 export function describeDeepLink(url: string): string {
+  const word = (s: string) => (ROUTE_WORD_RE.test(s) ? s : '[seg]');
+  // Our own scheme is read from the string, never the engine's parser (see `parseOwnLink`).
+  const own = parseOwnLink(url);
+  if (own) {
+    const count = own.pathname.split('/').filter(Boolean).length;
+    const name = own.name ? (/^[a-z0-9.-]{1,80}$/i.test(own.name) ? own.name : '[host]') : '';
+    const flags = `${own.search.length > 1 ? ' +query' : ''}${own.hash.length > 1 ? ' +fragment' : ''}`;
+    return `${MOBILE_APP_PROTOCOL}//${name}${count > 0 ? `/[${count} seg]` : ''}${flags}`;
+  }
   let u: URL;
   try {
     u = new URL(url);
   } catch {
     return '[unparseable deep link]';
   }
-  const word = (s: string) => (ROUTE_WORD_RE.test(s) ? s : '[seg]');
   const web = u.protocol === 'https:' || u.protocol === 'http:';
   const segments = u.pathname.split('/').filter(Boolean);
   let path = '';
