@@ -23,7 +23,7 @@ import { appMessageSentAtMs } from '$lib/utils/chat/messageUtils';
 import { cappedReconnectDelayMs } from '$lib/utils/reconnectBackoff';
 import { CallE2eSetupError, CallE2eUnsupportedError } from '$lib/utils/callFailure';
 import { m } from '$lib/paraglide/messages';
-import { announceGroupEvicted } from '$lib/utils/chat/groupEvictionEvents';
+import { announceConversationRetired } from '$lib/utils/chat/conversationRetiredEvents';
 import { flushMacrotask } from '../../test/flush';
 import { callHoldsAppSound, resetCallSoundGateForTest } from '$lib/utils/callSoundGate';
 
@@ -6746,30 +6746,46 @@ describe('a group call, client side (WP-GC2)', () => {
       expect(posted('holdSend')).toHaveLength(0);
     });
 
-    it('the usual removal: state DROPPED (isGroupActive rejects) and the eviction recorded ends the call, with no record in the thread it left', async () => {
-      const chat = { onCallStarted: vi.fn(), onCallEnded: vi.fn() };
+    /** What the removed device's chat notifier answers for the row: retired as removed or not. */
+    const removedRow = { value: false };
+    const chatWithRow = () => ({
+      onCallStarted: vi.fn(),
+      onCallEnded: vi.fn(),
+      isConversationRemoved: vi.fn((_groupId: string) => removedRow.value),
+    });
+    /** The state a removal leaves: the exporter refuses and the membership read throws. */
+    const dropGroupState = () => {
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValue(new Error('Group not found'));
+      vi.mocked(fakeMls.isGroupActive).mockRejectedValue(new Error('Group not found'));
+    };
+    const restoreGroupState = () => {
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockReset();
+      vi.mocked(fakeMls.isGroupActive).mockReset();
+      vi.mocked(fakeMls.isGroupActive).mockImplementation(async () => true);
+      removedRow.value = false;
+    };
+
+    it('the usual removal: state DROPPED, then the row retired as removed ends the call, with no record in the thread it left', async () => {
+      const chat = chatWithRow();
       const service = newService();
       service.setChatNotifier(chat);
       await groupCaller(service);
       const { showToast } = await import('$lib/stores/toast.svelte');
       vi.mocked(showToast).mockClear();
-      // memberRemoved dropped the state: the exporter refuses, the membership read throws, and the
-      // group will produce no further event.
-      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValue(new Error('Group not found'));
-      vi.mocked(fakeMls.isGroupActive).mockRejectedValue(new Error('Group not found'));
+      dropGroupState();
       try {
-        // A wake before the eviction is recorded: held, retried by the next event, never ended.
+        // A wake while the row is not retired yet (a repair in flight looks the same): held.
         applyCallGroupFrame(callGroup.local);
         await settle();
         await settle();
         expect(['incall', 'calling']).toContain(get(service.callState));
-        // The record of the eviction (the fact that survives the drop) is what ends it.
-        announceGroupEvicted('group-1', 'system-event', () => undefined);
+        expect(posted('holdSend').length).toBeGreaterThan(0);
+        // The retirement is the wake, and the row it wrote is what the call reads.
+        removedRow.value = true;
+        announceConversationRetired('group-1', () => undefined);
         await settle();
       } finally {
-        vi.mocked(fakeMls.exportSecretAtEpoch).mockReset();
-        vi.mocked(fakeMls.isGroupActive).mockReset();
-        vi.mocked(fakeMls.isGroupActive).mockImplementation(async () => true);
+        restoreGroupState();
       }
       expect(await logLines()).toEqual(
         expect.arrayContaining([expect.stringContaining('ERROR this device was removed')])
@@ -6779,16 +6795,100 @@ describe('a group call, client side (WP-GC2)', () => {
       expect(chat.onCallEnded).not.toHaveBeenCalled();
     });
 
-    it('an eviction of ANOTHER group, or after the call ended, leaves the call alone', async () => {
+    it('a removal with NO event (a permanent repair, discovery) ends the call when the next wake finds the row retired', async () => {
+      const chat = chatWithRow();
       const service = newService();
+      service.setChatNotifier(chat);
       await groupCaller(service);
-      announceGroupEvicted('some-other-group', 'system-event', () => undefined);
+      dropGroupState();
+      removedRow.value = true;
+      try {
+        applyCallGroupFrame(callGroup.local);
+        await settle();
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      expect(posted('holdSend')).toHaveLength(0);
+    });
+
+    it('a removal that landed DURING the key setup, before the watch listened, ends the call on the first roll', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      // The state was dropped and the row retired while the keys were being handed to the worker:
+      // the announcement went to nobody, and no group event follows. A watch started now (as the end
+      // of the setup does) rolls at once, and that roll is typed from the row.
+      dropGroupState();
+      removedRow.value = true;
+      try {
+        (
+          service as unknown as { startKeyEpochWatch(g: string, c: string): void }
+        ).startKeyEpochWatch('group-1', 'call-1');
+        await settle();
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('the export refusal is a removal')])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+    });
+
+    it('a retirement of ANOTHER group leaves the call alone, and one with the group still held keeps it', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      removedRow.value = true;
+      announceConversationRetired('some-other-group', () => undefined);
       await settle();
       expect(['incall', 'calling']).toContain(get(service.callState));
+      // A retirement on a miss while the state is still held (a Welcome may undo it): the call stays.
+      announceConversationRetired('group-1', () => undefined);
+      await settle();
+      removedRow.value = false;
+      expect(['incall', 'calling']).toContain(get(service.callState));
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('the group is still held: the call stays')])
+      );
+    });
+
+    it('a retirement after the call ended toasts and logs nothing, and once the watch is over nothing listens', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      const { showToast } = await import('$lib/stores/toast.svelte');
       service.endCall(false);
       await settle();
-      // The watch is over: its subscription is gone, so a late announcement ends nothing twice.
-      expect(() => announceGroupEvicted('group-1', 'system-event', () => undefined)).not.toThrow();
+      vi.mocked(showToast).mockClear();
+      dropGroupState();
+      removedRow.value = true;
+      try {
+        // In the ended summary's window: the watch still lives, and says so quietly.
+        announceConversationRetired('group-1', () => undefined);
+        await settle();
+        expect(vi.mocked(showToast)).not.toHaveBeenCalled();
+        expect(await logLines()).not.toEqual(
+          expect.arrayContaining([expect.stringContaining('ERROR this device was removed')])
+        );
+        // Past the summary the watch is aborted and its subscription gone: no read at all.
+        await vi.advanceTimersByTimeAsync(5_000);
+        const read = vi.spyOn(
+          service as unknown as { whyLeftGroup(g: string): Promise<unknown> },
+          'whyLeftGroup'
+        );
+        announceConversationRetired('group-1', () => undefined);
+        await settle();
+        expect(read).not.toHaveBeenCalled();
+      } finally {
+        restoreGroupState();
+      }
+      expect(vi.mocked(showToast)).not.toHaveBeenCalled();
     });
 
     it('a group state dropped for a REPAIR (fork recovery) is not an eviction: sending is held, the rejoin restores it', async () => {

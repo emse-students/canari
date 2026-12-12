@@ -23,6 +23,7 @@ import {
   markConversationDeletedRemotely,
 } from './conversations';
 import { forgetGroupReconciliation } from './historyReconcile';
+import { onConversationRetired } from './conversationRetiredEvents';
 import { currentEndingFacts, settleEndingFacts } from './endedConversations';
 
 vi.mock('./historyReconcile', async (importOriginal) => {
@@ -113,6 +114,20 @@ describe('retireConversation', () => {
     });
 
     expect(forgotten()).toBe(true);
+  });
+
+  it('announces the retirement once, after the row says removed, and not for a no-op', async () => {
+    const heard: Array<[string, string | undefined]> = [];
+    const conversations = new SvelteMap<string, Conversation>([['k', makeConvo()]]);
+    const off = onConversationRetired((g) => heard.push([g, conversations.get('k')?.lifecycle]));
+    try {
+      await retireConversation({ conversations, key: 'k', groupId: GROUP });
+      await retireConversation({ conversations, key: 'k', groupId: GROUP });
+      await retireConversation({ conversations, key: 'absent', groupId: GROUP });
+    } finally {
+      off();
+    }
+    expect(heard).toEqual([[GROUP, 'removed']]);
   });
 
   it('is a no-op on a row that is already retired', async () => {

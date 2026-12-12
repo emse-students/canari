@@ -8,6 +8,8 @@ import { SvelteMap } from 'svelte/reactivity';
 import { m } from '$lib/paraglide/messages';
 import { startVisibleStopwatch } from '$lib/utils/visibleClock';
 import { confirmEnding, recordRekey } from './endedConversations';
+import { announceConversationRetired } from './conversationRetiredEvents';
+import { appendLog } from '$lib/utils/sessionLog';
 import { recordConversationMove } from './conversationMoves';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { IStorage, ConversationMeta } from '$lib/db';
@@ -498,6 +500,9 @@ export async function retireConversation(params: {
   conversations.set(key, { ...convo, ...patch, lifecycle: 'removed' });
   forgetGroupReconciliation(groupId);
   clearConversationControlRefusals(groupId);
+  // Told BEFORE the save is awaited, and after the row says `removed`: a group call re-reads this
+  // row to learn it was removed (`conversationRetiredEvents.ts`).
+  announceConversationRetired(groupId, appendLog);
   await saveConversation?.(key).catch(() => {});
   return true;
 }

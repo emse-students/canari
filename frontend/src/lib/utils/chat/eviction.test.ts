@@ -6,7 +6,6 @@ import {
   retractEvictionNotice,
 } from './eviction';
 import type { Conversation } from '$lib/types';
-import { onGroupEvicted } from './groupEvictionEvents';
 
 /** Minimal conversation row: only the fields the retire path reads. */
 function convo(id: string, lifecycle: Conversation['lifecycle'] = 'active'): Conversation {
@@ -404,34 +403,5 @@ describe('retractEvictionNotice - a Welcome disproves the notice, so it is withd
 
     expect(await retractEvictionNotice({ conversations, groupId: 'other', log: vi.fn() })).toBe(0);
     expect(conversations.get('g1')!.messages).toHaveLength(1);
-  });
-});
-
-describe('an eviction is announced to a call keyed on the group (groupEvictionEvents)', () => {
-  it('announces the group and the evidence when the Remove commit is recorded, even with no row', async () => {
-    const heard: Array<[string, string]> = [];
-    const off = onGroupEvicted((g, e) => heard.push([g, e]));
-    try {
-      await retireIfEvicted(deps(async () => false, new Map([['g1', convo('g1')]])));
-      await retireIfEvicted(deps(async () => false, new Map<string, Conversation>()));
-    } finally {
-      off();
-    }
-    expect(heard).toEqual([
-      ['g1', 'remove-commit'],
-      ['g1', 'remove-commit'],
-    ]);
-  });
-
-  it('announces nothing for a repair: the re-admission the device asked for is not an eviction', async () => {
-    const heard: string[] = [];
-    const off = onGroupEvicted((g) => heard.push(g));
-    try {
-      const conversations = new Map([['g1', convo('g1')]]);
-      await retireIfEvicted({ ...deps(async () => false, conversations), reAddInFlight: true });
-    } finally {
-      off();
-    }
-    expect(heard).toEqual([]);
   });
 });
