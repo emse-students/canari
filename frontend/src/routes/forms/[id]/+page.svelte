@@ -42,7 +42,7 @@
     selectionsTouched,
   } from '$lib/forms/answersDraft';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
-  import { failedPaymentOffer } from '$lib/forms/paymentResume';
+  import { failedPaymentOffer, openPaymentRetryOffered } from '$lib/forms/paymentResume';
   import { overCapacityDescription } from '$lib/forms/paymentReturn';
   import { intlLocale } from '$lib/utils/intlLocale';
   import {
@@ -235,6 +235,8 @@
   let cashSwitchable = $state<ResumableAnswer | null>(null);
   /** Which send the payer's e-mail prompt is for: a new answer, or the resume of the released one. */
   let payerPromptFor = $state<'submit' | 'resume'>('submit');
+  /** The answer the resume's address prompt is for (the released one, or the pending one retried). */
+  let resumePromptTarget = $state<string | null>(null);
   let formFull = $state(false);
   /**
    * The caller's seat hold ("Reserver ma place"): when it ends on the browser's monotonic clock
@@ -1441,11 +1443,15 @@
    * handed to Lydia exactly as a new answer's checkout is. A refusal is worded from its code (a payment
    * already in progress, a full or closed form) and the server's offer is read again.
    */
-  async function resumePayment(payerEmail?: string): Promise<void> {
-    const target = resumable;
-    if (!form || !target || submitting) return;
-    Log.d('FormView', `resume payment of ${target.submissionId}`);
+  async function resumePayment(payerEmail?: string, retryOf?: string): Promise<void> {
+    const targetId = retryOf ?? resumable?.submissionId;
+    if (!form || !targetId || submitting) return;
+    Log.d(
+      'FormView',
+      `resume payment of ${targetId}${retryOf && retryOf !== resumable?.submissionId ? ' (open request retried)' : ''}`
+    );
     if (!payerEmail && activePaymentProvider.current === 'lydia') {
+      resumePromptTarget = targetId;
       payerPromptFor = 'resume';
       askingPayerEmail = true;
       return;
@@ -1455,7 +1461,7 @@
     const formShown = form.id;
     try {
       const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
-      const res = await resumeSubmissionPayment(target.submissionId, {
+      const res = await resumeSubmissionPayment(targetId, {
         ...(payerEmail ? { payerEmail } : {}),
         ...formCheckoutCallbacks(),
       });
@@ -1573,6 +1579,17 @@
    * "Payer en direct" beside a payment still in progress: the form takes cash and this page knows
    * the pending answer. The server judges the rest (open, the hold, the request at Lydia).
    */
+  const retryOfferedWhilePending = $derived(
+    openPaymentRetryOffered({
+      paymentPending,
+      watching: !!pendingCheckout,
+      editing: !!editing,
+      closed: isClosed,
+      notOpenYet: isNotOpenYet,
+      paymentsPaused: !!form?.paymentsPaused,
+      preview,
+    })
+  );
   const cashOfferedWhilePending = $derived(
     !!form?.allowCashPayment && !!pendingCheckout && paymentPending && !isClosed && !preview
   );
@@ -1660,6 +1677,22 @@
 
 <!-- "Payer en direct" beside a card payment still pending: the server cancels the request first. -->
 {#snippet cashWhilePending()}
+  {#if retryOfferedWhilePending && pendingCheckout}
+    {@const target = pendingCheckout.submissionId}
+    <div class="mt-2 flex flex-col items-center gap-2" data-testid="form-payment-retry-pending">
+      <p class="text-text-muted text-center text-xs">{m.form_view_payment_retry_open_note()}</p>
+      <Button
+        variant="secondary"
+        requiresServer
+        aria-describedby="form-needs-connection"
+        disabled={submitting}
+        loading={submitting}
+        onclick={() => void resumePayment(undefined, target)}
+      >
+        {m.form_view_payment_retry_open_button()}
+      </Button>
+    </div>
+  {/if}
   {#if cashOfferedWhilePending && pendingCheckout}
     {@const target = pendingCheckout.submissionId}
     <div
@@ -1757,7 +1790,7 @@
   <PayerEmailPrompt
     onSubmit={(email) => {
       askingPayerEmail = false;
-      if (payerPromptFor === 'resume') void resumePayment(email);
+      if (payerPromptFor === 'resume') void resumePayment(email, resumePromptTarget ?? undefined);
       else void handleSubmit(email);
       payerPromptFor = 'submit';
     }}

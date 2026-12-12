@@ -2629,15 +2629,17 @@ describe('FormsService - the seat a pending payment holds', () => {
       expect(rows[0].paymentStatus).toBe('expired');
     });
 
-    // IDEMPOTENCE FROM DURABLE STATE: the row is `pending` once a resume took it, and that is what
-    // the second click reads - no clock, no in-memory flag.
-    it('refuses a second click once a checkout is live, typed, issuing nothing more', async () => {
-      const { service, core } = lydia([released()]);
+    // A SECOND TAP AFTER A CHECKOUT IS LIVE is the retry of an open request (the payer left Lydia's
+    // page): the first request is settled at Lydia, then exactly one new one is issued - never two
+    // payable requests for one answer. Concurrent taps are refused below.
+    it('retries on a second click: the live request is cancelled, one new request is issued', async () => {
+      const { service, rows, core } = lydia([released()]);
       await resume(service);
-      await expect(resume(service)).rejects.toMatchObject({
-        response: { code: PAYMENT_IN_PROGRESS },
-      });
-      expect(core.calls.filter((c) => c.route === 'create-checkout-session')).toHaveLength(1);
+      core.cancelAnswer = 'cancelled';
+      core.calls.length = 0;
+      await expect(resume(service)).resolves.toMatchObject({ submissionId: 'ans' });
+      expect(core.calls.map((c) => c.route)).toEqual(['cancel-request', 'create-checkout-session']);
+      expect(rows[0].paymentRequestId).toBe('1002');
     });
 
     it('lets ONE of two simultaneous clicks through, and refuses the other', async () => {
@@ -2651,14 +2653,60 @@ describe('FormsService - the seat a pending payment holds', () => {
       expect(core.calls.filter((c) => c.route === 'create-checkout-session')).toHaveLength(1);
     });
 
-    it('refuses a payment still within its hold without asking Lydia anything', async () => {
+    it('refuses a payment still being issued within its hold (it names no request) without asking Lydia', async () => {
       const { service, core } = lydia([
-        released({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) }),
+        released({
+          paymentStatus: 'pending',
+          paymentRequestedAt: ago(60_000),
+          paymentRequestId: null,
+          stripeSessionId: null,
+        }),
       ]);
       await expect(resume(service)).rejects.toMatchObject({
         response: { code: PAYMENT_IN_PROGRESS },
       });
       expect(core.calls).toEqual([]);
+    });
+
+    // THE PAYER LEFT LYDIA'S PAGE WITHOUT PAYING: the request is OPEN, Lydia sends no callback, and
+    // the row stays pending within its hold. The retry settles that request and issues a new one.
+    // Fails if a pending row within its hold is refused whatever it names.
+    it('settles a request still open within its hold, then issues a new one for the same answer', async () => {
+      const { service, rows, core } = lydia([
+        released({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) }),
+      ]);
+      core.cancelAnswer = 'cancelled';
+      await expect(resume(service)).resolves.toEqual({
+        checkoutUrl: 'https://lydia.example/pay/1',
+        submissionId: 'ans',
+      });
+      const routes = core.calls.map((c) => c.route);
+      expect(routes[0]).toBe('cancel-request');
+      expect(routes[routes.length - 1]).toBe('create-checkout-session');
+      expect(rows[0]).toMatchObject({ paymentStatus: 'pending', paymentRequestId: '1001' });
+    });
+
+    it('records the answer paid, and issues nothing, when the open request was paid meanwhile', async () => {
+      const { service, rows, core } = lydia([
+        released({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) }),
+      ]);
+      core.cancelAnswer = 'already-settled';
+      core.stateAnswer = 'paid';
+      await expect(resume(service)).resolves.toEqual({ submissionId: 'ans', alreadyPaid: true });
+      expect(core.calls.filter((c) => c.route === 'create-checkout-session')).toHaveLength(0);
+      expect(rows[0].paymentStatus).toBe('paid');
+    });
+
+    it('refuses the retry of an open request that Lydia cannot settle, and issues nothing', async () => {
+      const { service, core } = lydia([
+        released({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) }),
+      ]);
+      core.cancelAnswer = 'already-settled';
+      core.stateAnswer = 'open';
+      await expect(resume(service)).rejects.toMatchObject({
+        response: { code: 'PREVIOUS_PAYMENT_OPEN' },
+      });
+      expect(core.calls.filter((c) => c.route === 'create-checkout-session')).toHaveLength(0);
     });
 
     it.each([

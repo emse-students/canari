@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failedPaymentOffer } from './paymentResume';
+import { failedPaymentOffer, openPaymentRetryOffered } from './paymentResume';
 
 const answer = { submissionId: 'sub-1', amountCents: 1500 };
 const idle = {
@@ -71,5 +71,33 @@ describe('failedPaymentOffer', () => {
     expect(
       failedPaymentOffer({ ...idle, submitted: true, paymentDue: true, preview: true })
     ).toBeNull();
+  });
+});
+
+describe('openPaymentRetryOffered', () => {
+  const pending = {
+    paymentPending: true,
+    watching: true,
+    editing: false,
+    closed: false,
+    notOpenYet: false,
+    paymentsPaused: false,
+    preview: false,
+  };
+
+  it('is offered beside a pending answer the page watches', () => {
+    expect(openPaymentRetryOffered(pending)).toBe(true);
+  });
+
+  it.each([
+    ['no payment is pending', { paymentPending: false }],
+    ['the page does not know the answer', { watching: false }],
+    ['a change is being edited', { editing: true }],
+    ['the form closed', { closed: true }],
+    ['the form is not open yet', { notOpenYet: true }],
+    ['online payments are paused', { paymentsPaused: true }],
+    ['it is a preview', { preview: true }],
+  ])('is not offered when %s', (_why, over) => {
+    expect(openPaymentRetryOffered({ ...pending, ...over })).toBe(false);
   });
 });

@@ -4115,6 +4115,12 @@ export class FormsService {
     // was never issued, `releaseUnissuedRow`) has nothing payable to settle - unless it holds an
     // order_ref, read above (`settleIssueUnknown`).
     if (row.paymentRequestId || row.stripeSessionId) {
+      if (row.paymentStatus === 'pending') {
+        // The payer left Lydia's page with the request open: this retry cancels it (or finds it paid).
+        this.logger.log(
+          `[Forms] resumePayment ${submissionId}: retry over a request still open within its hold, settling it first`
+        );
+      }
       const settled = await this.settleOpenRequest(row, form);
       if (settled === 'paid') {
         this.logger.log(
