@@ -1,6 +1,6 @@
 ## P1 - sealed names, slice D: null the group names at rest (held migration 064)
 
-target: 1.10.1
+target: 1.10.2
 
 Split out of [the parent entry](p1-encrypt-the-names-of-groups-communities-and-salons.md) on
 2026-12-07, so that the parent can close with `1.9.0`. **The migration is BUILT** (PR #4560, draft,
