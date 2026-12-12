@@ -7,6 +7,8 @@ reading-when: now
 reading-fixtures: beta, alpha, delta (likers), gamma on the iPhone; dev [TREND_THRESHOLD] 3 verified in the boot line; gamma's weekly slots (TREND_WEEKLY_CAP 2, resets Monday)
 reading-procedure: (a) a fresh kind=post under 24 h, crossed by 3 non-author likes with a liker gamma follows; PASS = push "Suggestion : ..." once with a liked-by line. (b) a second crossing the same day; PASS = no push to gamma. (c) the fourth counted push of a day reaches the bell only. (d) recents order as engagement.md describes.
 
+_2026-12-12: owner rule (c) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): read on production, read-only ([production evidence](../device-readings-1-10-1-prod-evidence.md)): no trend push in the window (about 60 h); the caps hold in the data (largest daily count 3 over 151 user-days, largest weekly count 2 over 1054 user-weeks, none above), but the push-once and liked-by lines were not observed; the entry stays._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: kept as a reading the lead takes on the bench (owner, 2026-12-10: zero readings owed; a takeable reading is done, never deleted)._

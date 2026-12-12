@@ -6,6 +6,8 @@ reading-when: now
 reading-fixtures: 2 bench test accounts, a web seat caller
 reading-procedure: Sign in A on the iPhone, network off, sign A out, network on, sign in B; a web seat calls A; PASS = the iPhone does not ring and the dev chat-delivery log holds "[PUSH_REGISTER] ... took over a destination still listed for user=<A>" at B's registration; a call to B rings.
 
+_2026-12-12: owner rule (c) ([decisions](../decisions/2026-12-12/readings-the-owner-counts-as-done.md)): read on production, read-only ([production evidence](../device-readings-1-10-1-prod-evidence.md)): 481 push registrations in the window (about 27 h), 0 errors, but the one takeover is the same-user branch, not the different-user takeover read here; the entry stays._
+
 _2026-12-11: triaged, see [the readings campaign](../readings-campaign-1-10-1.md); the lines above are the bucket and the procedure, the page is the index._
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
