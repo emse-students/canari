@@ -1846,7 +1846,7 @@ A batched Add waits behind a commit of its group that asked for the MLS mutex fi
 
 ### Fixed - the post-deploy wasm check names what it received when it cannot find the wasm
 
-`v1.8.4-alpha.2` failed its dev deploy on one 10 s read of the landing page that left no trace behind the host proxy. The check still makes one attempt (30 s for the landing page) and now prints, per URL, the `server`, `cf-ray` and `cf-cache-status` headers, status, title or first bytes, or the error with its elapsed time, so the next stall names its hop ([backlog](docs/wiki/backlog.d/p2-dev-public-path-stalls-after-a-deploy.md)).
+`v1.8.4-alpha.2` failed its dev deploy on one 10 s read of the landing page that left no trace behind the host proxy. The check still makes one attempt (30 s for the landing page) and now prints, per URL, the `server`, `cf-ray` and `cf-cache-status` headers, status, title or first bytes, or the error with its elapsed time, so the next stall names its hop ([backlog](docs/wiki/decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
 
 ### Added - duplicate a form
 
@@ -5554,7 +5554,7 @@ The mention query may hold spaces while somebody still matches it; names are fol
 The Android and iOS release builds checked that `JWT_SECRET` was set, but neither app is built with
 it. The check is gone, so the secret is read only by the production deploy, which lets it move into
 that environment when the repository's secrets are tidied
-([backlog](docs/wiki/backlog.d/p2-the-repository-holds-github-s-maximum-of-100-secrets.md)).
+([backlog](docs/wiki/decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
 
 ### Changed - minesweeper has one leaderboard, the Games page
 
@@ -7516,7 +7516,7 @@ Payout managers list an association's Lydia cashiers and remove one, every Lydia
 
 ### Changed - the Lydia chantier records the lot statuses and two Businesses waiting on the owner
 
-Le Cercle is left untouched until a clean re-enrolment, and Les Rootz is re-enrolled with the owner later ([backlog](docs/wiki/backlog.d/the-lydia-enrolment-and-cashier-chantier-decided-by-the-user-on-2026-1.md)).
+Le Cercle is left untouched until a clean re-enrolment, and Les Rootz is re-enrolled with the owner later ([backlog](docs/wiki/frontend/modules/payments.md)).
 
 ### Fixed - one staged file tapped Send on several times went out several times
 

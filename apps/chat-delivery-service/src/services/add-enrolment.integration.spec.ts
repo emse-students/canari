@@ -297,7 +297,7 @@ maybe('an Add enrols its invitee with the accepted commit (PostgreSQL)', () => {
     await q(`DELETE FROM dm_seat_evictions`);
     await q(`DELETE FROM queued_message`);
     await q(`DELETE FROM user_blocks`);
-    await q(`INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`, [
+    await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
       GROUP,
       INVITER.userId,
     ]);
@@ -476,26 +476,31 @@ maybe('an Add enrols its invitee with the accepted commit (PostgreSQL)', () => {
   });
 
   it('a person already on the roster keeps the seat and the interval they had', async () => {
-    await q(`INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'admin')`, [
+    await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
       GROUP,
       INVITEE.userId,
     ]);
+    const [before]: { id: string }[] = await q(
+      `SELECT id FROM dm_group_members WHERE "groupId" = $1 AND "userId" = $2`,
+      [GROUP, INVITEE.userId]
+    );
 
     await expect(addCommit(1)).resolves.toMatchObject({ accepted: true });
 
-    const [seat]: { role: string }[] = await q(
-      `SELECT role FROM dm_group_members WHERE "groupId" = $1 AND "userId" = $2`,
+    const [seat]: { id: string }[] = await q(
+      `SELECT id FROM dm_group_members WHERE "groupId" = $1 AND "userId" = $2`,
       [GROUP, INVITEE.userId]
     );
-    expect(seat.role).toBe('admin');
+    // The same row, not a re-insert: an existing seat is left exactly as it was.
+    expect(seat.id).toBe(before.id);
     // Seeded without an interval, and the commit did not open one: an existing seat is not re-enrolled.
     expect(await enrolment()).toEqual({ seats: 1, openIntervals: 0, devices: 1 });
   });
 
   it("a seat awaiting a member's admission is left as it is, and lifted - never enrolled a second time", async () => {
     await q(
-      `INSERT INTO dm_group_members ("groupId", "userId", role, "awaitingAdmission")
-       VALUES ($1, $2, 'member', true)`,
+      `INSERT INTO dm_group_members ("groupId", "userId", "awaitingAdmission")
+       VALUES ($1, $2, true)`,
       [GROUP, INVITEE.userId]
     );
 

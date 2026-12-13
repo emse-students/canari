@@ -31,6 +31,10 @@ vi.mock('$lib/users/blocks', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   listBlockedUsers: async () => [],
 }));
+vi.mock('$lib/stores/appVersionCheck.svelte', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  isVersionVerdictSettled: () => true,
+}));
 vi.mock('$lib/profile/api', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   fetchUserMemberships: async () => [],

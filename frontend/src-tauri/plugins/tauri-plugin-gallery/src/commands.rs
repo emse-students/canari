@@ -230,6 +230,14 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 200 && !name.contains(['/', '\\']) && !name.contains("..")
 }
 
+/// A name handed to the Downloads writer. Rust never builds a path from it (the staged copy is
+/// addressed by session), and Kotlin's `DownloadFile.safeName` reduces it to a last path segment,
+/// drops reserved characters and leading dots, and caps its length, so a user's `v1..2.pdf` or a long
+/// accented name must pass here: only what Kotlin cannot repair is refused - empty, NUL, absurdly long.
+fn valid_download_name(name: &str) -> bool {
+    !name.trim().is_empty() && !name.contains('\0') && name.len() <= 1024
+}
+
 /// A plain `type/subtype`, as the receiving app is told: nothing that could carry parameters or
 /// anything else into the intent.
 fn valid_mime(mime: &str) -> bool {
@@ -434,6 +442,61 @@ pub(crate) async fn write_staged_document<R: Runtime>(
             w.written
         ),
         Err(e) => log::error!("[gallery] write_staged_document {session} failed: {e}"),
+    }
+    remove_staged(&staged);
+    outcome
+}
+
+/// What `save_staged_download` answers. `status` is `saved` (the file is in the shared Downloads
+/// collection under `name`, the one MediaStore kept) or `unsupported` (Android 9 and below have no
+/// `MediaStore.Downloads`: the page keeps the save dialog there).
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct DownloadSaved {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<u64>,
+}
+
+/// Saves the session's staged file into the shared Downloads collection (`MediaStore.Downloads`)
+/// with no picker, then removes the staged copy on every path.
+///
+/// WHY: the save dialog is another activity, and Android ends the process of an app holding a
+/// microphone or camera grant "only this time" when it leaves the foreground. This path never leaves
+/// the app (`docs/wiki/frontend/mobile.md`).
+#[command]
+pub(crate) async fn save_staged_download<R: Runtime>(
+    app: AppHandle<R>,
+    session: String,
+    name: String,
+    mime: String,
+) -> crate::Result<DownloadSaved> {
+    let staged = staged_path(&app, &session)?;
+    if !valid_download_name(&name) {
+        log::error!("[gallery] save_staged_download {session}: refused name");
+        remove_staged(&staged);
+        return Err(crate::Error::BadName);
+    }
+    if !valid_mime(&mime) {
+        log::error!("[gallery] save_staged_download {session}: refused type");
+        remove_staged(&staged);
+        return Err(crate::Error::BadMime);
+    }
+    let size = std::fs::metadata(&staged).map(|m| m.len()).unwrap_or(0);
+    log::debug!("[gallery] save_staged_download {session}: {size} bytes staged, {mime}");
+    #[cfg(target_os = "android")]
+    let outcome = app
+        .gallery()
+        .save_download(staged.to_string_lossy().into_owned(), name, mime);
+    #[cfg(not(target_os = "android"))]
+    let outcome: crate::Result<DownloadSaved> = {
+        let _ = (name, mime);
+        Err(crate::Error::AndroidOnly)
+    };
+    match &outcome {
+        Ok(a) => log::debug!("[gallery] save_staged_download {session}: {}", a.status),
+        Err(e) => log::error!("[gallery] save_staged_download {session} failed: {e}"),
     }
     remove_staged(&staged);
     outcome
@@ -699,7 +762,7 @@ mod tests {
     }
 
     use super::{
-        renamed_to_extension_of, valid_document_uri, valid_mime, valid_name, valid_session,
+        renamed_to_extension_of, valid_document_uri, valid_download_name, valid_mime, valid_name, valid_session,
     };
 
     #[test]
@@ -720,6 +783,18 @@ mod tests {
         assert!(!valid_name("a/b.png"));
         assert!(!valid_name("a\\b.png"));
         assert!(!valid_name(&"a".repeat(201)));
+    }
+
+    #[test]
+    fn a_download_name_is_refused_only_for_what_kotlin_cannot_repair() {
+        // A user's own file names: the save dialog accepted them, so the Downloads path must too.
+        assert!(valid_download_name("v1..2.pdf"));
+        assert!(valid_download_name("photo..jpg"));
+        assert!(valid_download_name(&"\u{e9}".repeat(150))); // 300 bytes, over valid_name's 200
+        assert!(!valid_download_name(""));
+        assert!(!valid_download_name("   "));
+        assert!(!valid_download_name("a\0b.png"));
+        assert!(!valid_download_name(&"a".repeat(1025)));
     }
 
     #[test]

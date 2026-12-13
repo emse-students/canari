@@ -45,6 +45,7 @@ const { SessionExpiredError, SessionEndedByDeviceRevocationError, SignOutInProgr
 
 vi.mock('$lib/stores/auth', () => ({
   getToken: () => getTokenMock(),
+  signOutGeneration: () => 0,
   SessionExpiredError,
   SignOutInProgressError,
 }));

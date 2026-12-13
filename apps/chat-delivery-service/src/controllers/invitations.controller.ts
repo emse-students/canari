@@ -46,7 +46,7 @@ import {
   assertCallerActsOnGroup,
   isKeyDistributionGroup,
   refuseAwaitingSeat,
-  callerSeatStanding,
+  standingOnGroupById,
   endDeviceMemberships,
   writePendingSeats,
   type DepartureScope,
@@ -98,14 +98,23 @@ export class InvitationsController {
    * Caller must be an ADMITTED member of the group - a platform global admin included (owner,
    * 2026-11-02: no platform-admin bypass on conversation data). A seat still
    * awaiting a member's admission mints no invitation link and vouches for no device: it is
-   * answered the 409 `awaiting_admission` ({@link callerSeatStanding}), never the 403 of no seat.
+   * answered the 409 `awaiting_admission` ({@link standingOnGroupById}), never the 403 of no seat.
    */
   private async assertCallerIsGroupMember(callerUserId: string, groupId: string): Promise<void> {
-    const standing = await callerSeatStanding(this.groupMemberRepo, groupId, callerUserId);
+    const standing = await standingOnGroupById(
+      { groups: this.groupRepo, seats: this.groupMemberRepo },
+      groupId,
+      callerUserId
+    );
     if (standing === 'awaiting') {
       throw refuseAwaitingSeat(this.logger, 'INVITATIONS', groupId, callerUserId);
     }
-    if (standing === null) {
+    if (standing === null || standing === 'key_distribution') {
+      if (standing === 'key_distribution') {
+        this.logger.warn(
+          `[INVITATIONS] REFUSED group=${groupId} caller=${cutUserId(callerUserId)} - a key-distribution group has no roster`
+        );
+      }
       throw new ForbiddenException(
         refusalBody(RefusalCode.NOT_A_MEMBER, 'Not a member of this group')
       );

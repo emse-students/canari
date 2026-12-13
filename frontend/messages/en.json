@@ -730,6 +730,7 @@
   "common_edit_label": "Edit",
   "common_download_label": "Download",
   "common_download_saved": "File saved.",
+  "common_download_saved_to_downloads": "Saved to Downloads as {name}.",
   "common_download_failed": "The download failed.",
   "qr_button": "QR code",
   "qr_modal_title": "Share by QR code",

@@ -311,7 +311,8 @@ it('through the REAL listPosts: a GET sent before the heart, landing after its P
   const { target, props } = mountCard(row({ canVote: true }));
   const response = deferred<Response>();
   vi.mocked(apiFetch).mockReturnValueOnce(response.promise);
-  const get = listPosts({ limit: 20 }); // sent now, before the tap
+  // `withReplays` is given, so the read does not wait on the version check and is sent now.
+  const get = listPosts({ limit: 20, withReplays: false }); // sent now, before the tap
   vi.mocked(addReaction).mockResolvedValue({ ok: true, reactions: { alice: "J'aime" } });
   picker(target)[0].click();
   await settle();
