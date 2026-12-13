@@ -212,6 +212,15 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
         AND bell_space.discoverability = 'listed'
         AND (bell_space.audience IS NULL OR bell_space.audience = 'null'::jsonb)
         AND ${associationVisibleToViewerSql('bell_space."associationId"', reader)})`,
+  // A new booking, told to the manager of its space who opted in (2026-12-13): shown while the
+  // booking exists and its reader still manages the space - a personal space's owner, or the
+  // `MANAGE_BOOKINGS` holder of its association (the tier `bookingManagers` chose them from).
+  booking_new: ({ reader, target }) => `EXISTS (SELECT 1 FROM bookings bell_bk
+      JOIN booking_resources bell_res ON bell_res.id = bell_bk."resourceId"
+      JOIN booking_spaces bell_sp ON bell_sp.id = bell_res."spaceId"
+      WHERE bell_bk.id = ${target}
+        AND (CASE WHEN bell_sp."associationId" IS NULL THEN bell_sp."ownerId" = ${reader}
+             ELSE ${holdsFlagSql('bell_sp."associationId"', reader, AssociationPermissionFlag.MANAGE_BOOKINGS)} END))`,
   // A paid answer over capacity, told to the form's owner and its `MANAGE_FORMS` holders.
   form_paid_over_capacity: ({ reader, target }) => `EXISTS (SELECT 1 FROM forms bell_form
       WHERE bell_form.id = ${target} AND (bell_form."ownerId" = ${reader}

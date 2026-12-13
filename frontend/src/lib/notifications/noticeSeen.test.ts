@@ -88,6 +88,7 @@ const SEEN_ON_PAGE = [
   'booking_cancelled',
   'booking_withdrawn',
   'booking_added',
+  'booking_new',
   'booking_reminder',
   'booking_changed',
   'booking_removed',
