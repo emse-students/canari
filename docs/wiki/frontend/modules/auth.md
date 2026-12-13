@@ -2355,6 +2355,13 @@ After a reset, no PIN derives the old key, and ending the session would drop the
   reset is "forgot PIN": the person had no PIN to type, so no derivation can rescue that case. Only a
   live session can.
 
+  **Decided, not owed (owner, 2026-12-13):** such a device is NOT rescued. A reset deliberately cuts the
+  old PIN everywhere, because a reset is what you do when the PIN may have leaked, and a stolen device
+  must not open with it. That device starts fresh and gets its history back from the backup or the
+  other devices. Rejected: keeping the old salt (it re-opens a stolen device with a leaked PIN), and a
+  second at-rest copy of the device key under the backup recovery code (an extra key copy, and it only
+  helps holders of the code). A PIN CHANGE (same salt) keeps its old-PIN recovery.
+
 ### When a state still refuses to open
 
 The PIN modal's "forgot PIN" (`handlePinReset`) wipes the server-side and local MLS state and
