@@ -18,7 +18,7 @@ sealed interface AddLockAnswer {
     /** The server granted the lock; [token] names this acquisition (null from a server that predates it). */
     data class Acquired(val token: String?) : AddLockAnswer
 
-    /** The server answered 201 and said the lock is held by another holder. The only case worth another attempt. */
+    /** The server answered 201 and said the lock is held by another holder. Never retried on a clock: the Welcome request is left to the foreground. */
     data object Held : AddLockAnswer
 
     /** The server answered with another HTTP status: an answer about the request, repeating it repeats it. */
@@ -29,9 +29,6 @@ sealed interface AddLockAnswer {
 
     /** The server was reached and its body could not be read. */
     data class Unreadable(val cause: String) : AddLockAnswer
-
-    /** Whether another attempt can change this answer: only a held lock is a state that passes. */
-    val retryable: Boolean get() = this is Held
 
     companion object {
         /** The answer of a request that completed: [acquired]/[token] are read from a 201 body only. */
