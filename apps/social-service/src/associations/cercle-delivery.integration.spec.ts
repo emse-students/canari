@@ -337,11 +337,53 @@ maybe('Cercle deliveries against PostgreSQL', () => {
 
     // The next sweep sends the top-up the duplicate paid for the TARGET, and Le Cercle credits it.
     answers = { pi_owed: 200 };
+    // The `late` row is still PENDING: the sweep now sends it too (nobody holds its claim).
     expect(await service().retryDueWebhookDeliveries()).toMatchObject({
-      delivered: 1,
-      attempted: 1,
+      delivered: 2,
+      attempted: 2,
     });
-    expect(sentFor).toEqual({ pi_owed: 'target-account' });
+    takeLogged(
+      'warn',
+      /^\[CERCLE\] sweep sent a queued delivery nobody was sending: .* intent=pi_late -> delivered$/
+    );
+    expect(sentFor).toEqual({ pi_owed: 'target-account', pi_late: 'target-account' });
     expect(await statusOf(neverSent)).toBe('delivered');
+  });
+
+  it('a PENDING row is sent by the sweep, and one whose claim another connection holds is not', async () => {
+    const orphan = await insert({
+      paymentIntentId: 'pi_orphan',
+      status: 'pending',
+      attemptCount: 0,
+    });
+    const live = await insert({ paymentIntentId: 'pi_live', status: 'pending', attemptCount: 0 });
+    answers = { pi_orphan: 200, pi_live: 200 };
+
+    // A live sender: a session-level advisory lock on another connection, as `withDeliveryClaim` takes.
+    const holder = new Client({ connectionString: URL });
+    await holder.connect();
+    await holder.query('SELECT pg_advisory_lock($1, hashtext($2))', [1_128_546_883, live]);
+    try {
+      const counts = await service().retryDueWebhookDeliveries();
+      expect(counts).toEqual({ delivered: 1, parked: 0, failed: 0, attempted: 2 });
+      expect(await statusOf(orphan)).toBe('delivered');
+      expect(await statusOf(live)).toBe('pending');
+      expect(sentFor).toEqual({ pi_orphan: 'user-1' });
+    } finally {
+      // The holder's death releases the claim with no clock: closing its connection is the proof.
+      await holder.end();
+    }
+    const counts = await service().retryDueWebhookDeliveries();
+    expect(counts.delivered).toBe(1);
+    expect(await statusOf(live)).toBe('delivered');
+    // Each send of a queued row by the sweep is accused: the primary path (the checkout) did not send it.
+    takeLogged(
+      'warn',
+      /^\[CERCLE\] sweep sent a queued delivery nobody was sending: .* intent=pi_orphan -> delivered$/
+    );
+    takeLogged(
+      'warn',
+      /^\[CERCLE\] sweep sent a queued delivery nobody was sending: .* intent=pi_live -> delivered$/
+    );
   });
 });

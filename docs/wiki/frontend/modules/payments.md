@@ -1502,7 +1502,20 @@ callback and the return, or two return reads) finds `paid` under the lock and re
 lock removed the same test wrote three. Product, buyer and amount are the ROW's, never the callback's
 or the return query's. A `paid` answer over a CLOSED row is still recorded (the money was taken) and
 logged at ERROR: the buyer may have paid a later attempt too, so for a non-repeatable product it is
-very probably a second charge for a human to refund. The Cercle top-up is dispatched after the commit.
+very probably a second charge for a human to refund. **A top-up's Cercle credit is an OUTBOX row** (decided 2026-12-13): the `pending` `webhook_deliveries`
+row is written INSIDE the settlement's transaction (`enqueueTopUpDelivery`; the completion of an id-less
+record writes it in its own), so the payment and the duty to credit commit together. The send happens
+right after the commit (`deliverQueued`) and again, for any row still `pending`, in the five-minute sweep.
+A process killed between the two leaves the row, never a paid top-up nobody knows is owed. Who is sending
+is told by a CLAIM, never a clock: a session-level PostgreSQL advisory lock on the delivery, held for the
+whole send on a connection of its own, which the database releases when the process dies. A sender takes
+it with `pg_try_advisory_lock`, re-reads the row UNDER it and sends only while it is still `pending`, so
+the live send and the sweep never both send. The daily `[CERCLE_UNQUEUED]` line counts paid online top-ups
+with NO delivery row (the old recovery query), the proof the invariant holds. A top-up product with NO
+webhook configured is EXCLUDED from that count (decided 2026-12-13): nothing is ever queued for it, so
+counting it would raise the daily warning forever, which is noise; the settlement already logs that
+product once per sale. A claim whose lock query throws, or whose unlock answers false, has its
+connection destroyed rather than pooled, so no session carries a lock the pool cannot see.
 
 **The payment id** recorded (`purchase_records.stripePaymentIntentId`, the tag's `paymentIntentId`,
 the top-up's) is the numeric `request_id`, which `request/state` never answers. A lost request/do
@@ -1546,8 +1559,8 @@ confirm callback of a PAID boutique request end to end, the 81-character order_r
 here:** a request/do that reaches Lydia after core's 60 s bound (Lydia's own processing, not
 Canari's wait) may still create a request after the 3-minute window; if that attempt was meanwhile
 read `not-found` and closed, a payment for it is still recorded by its callback (paid over a closed
-row, at ERROR). A crash between a top-up's commit and its Cercle dispatch loses the dispatch with no
-line ([backlog](../../backlog.d/p2-a-crash-between-a-top-up-s-purchase-commit-and-its-cercle-dispatch-loses-the.md)).
+row, at ERROR). What a confirmed callback answered `open` leaves is still open
+([backlog](../../backlog.d/p2-a-confirmed-lydia-callback-answered-open-leaves-a-top-up-unrecorded.md)).
 Concurrent attempts of DIFFERENT buyers can still oversell `maxPurchasesTotal`, as before this lot.
 
 ## A form answer sends one order_ref per request (2026-10-27)

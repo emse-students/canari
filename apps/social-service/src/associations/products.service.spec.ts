@@ -95,16 +95,34 @@ function makeCheckoutStore(
       return { affected: hit.length };
     }),
   };
+  /** The outbox rows a settlement writes in its transaction (`webhook_deliveries`). */
+  const deliveries: any[] = [];
   const tx = {
     // The buyer's tier lock (`pg_advisory_xact_lock`): a no-op on one JavaScript thread; the
     // real serialisation is proven by product-tier-lock.integration.spec.ts.
     query: jest.fn((_sql: string, _params?: unknown[]) => Promise.resolve([])),
-    save: jest.fn((_entity: unknown, x: any) => repo.save(x)),
+    save: jest.fn((entity: unknown, x: any) => {
+      if (entity === WebhookDelivery) {
+        const row = { ...x, id: `delivery-${deliveries.length + 1}` };
+        deliveries.push(row);
+        return Promise.resolve(row);
+      }
+      return repo.save(x);
+    }),
     ...routeByEntity(
       new Map<unknown, { findOne: jest.Mock; find?: jest.Mock }>([
         [ProductCheckout, repo],
         [AssociationProduct, productRepo],
         [Association, assoRepo],
+        [
+          WebhookDelivery,
+          {
+            findOne: jest.fn(
+              async ({ where }: { where: Record<string, unknown> }) =>
+                deliveries.find((d) => matches(d, where)) ?? null
+            ),
+          },
+        ],
       ])
     ),
     update: jest.fn((entity: unknown, where: Record<string, unknown>, patch: any) => {
@@ -115,7 +133,7 @@ function makeCheckoutStore(
     }),
   };
   repo.manager = { transaction: jest.fn((cb: (m: unknown) => unknown) => cb(tx)) };
-  return { repo, rows, tx, records };
+  return { repo, rows, tx, records, deliveries };
 }
 
 /**
@@ -161,6 +179,29 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       ),
     };
     manager.transaction = jest.fn((cb: (m: unknown) => unknown) => cb(manager));
+    // The claim on a delivery (`withDeliveryClaim`): an advisory lock on a connection of its own.
+    // `held` is another sender holding it: `pg_try_advisory_lock` then answers false.
+    // `lockError` is the lock query itself failing; `unlocked` is what `pg_advisory_unlock` answers.
+    const claim = {
+      held: false,
+      calls: [] as string[],
+      lockError: null as Error | null,
+      unlocked: true,
+    };
+    const claimRunner = {
+      connect: jest.fn(() => Promise.resolve()),
+      release: jest.fn(() => Promise.resolve()),
+      releasePostgresConnection: jest.fn((_err: unknown) => Promise.resolve()),
+      query: jest.fn((sql: string) => {
+        claim.calls.push(sql);
+        if (sql.includes('pg_try_advisory_lock')) {
+          if (claim.lockError) return Promise.reject(claim.lockError);
+          return Promise.resolve([{ locked: !claim.held }]);
+        }
+        return Promise.resolve([{ unlocked: claim.unlocked }]);
+      }),
+    };
+    manager.connection = { createQueryRunner: jest.fn(() => claimRunner) };
     // A members-only save writes through its own transaction (`lockAndAssertMembersOnlyGateable`).
     manager.save = jest.fn((_entity: unknown, row: unknown) => productRepo.save(row));
     // The release writes through its transaction (`releaseWithheldFor`, the holder share-locked).
@@ -313,6 +354,8 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
 
     return {
       service,
+      claim,
+      claimRunner,
       pricingFacts,
       productRepo,
       deliveryRepo,
@@ -5665,9 +5708,10 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
           webhookUrl: 'https://cercle.test/hook',
           webhookSecret: 'test-secret',
         } as Partial<AssociationProduct>);
+        // The send is observed, not run: what a settlement owes the Cercle is its `pending` row.
         const dispatch = jest
-          .spyOn(t.service, 'dispatchCercleWebhook')
-          .mockResolvedValue(undefined as never);
+          .spyOn(t.service as any, 'deliverQueued')
+          .mockResolvedValue('skipped' as never);
         return { t, dispatch };
       };
 
@@ -5683,7 +5727,14 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         expect(t.checkouts.rows[0].requestId).toBe('1001');
         expect(t.records[0].stripePaymentIntentId).toBe('1001');
         expect(dispatch).toHaveBeenCalledTimes(1);
-        expect(dispatch).toHaveBeenCalledWith(expect.anything(), 'user1', 1000, '1001');
+        expect(t.checkouts.deliveries).toHaveLength(1);
+        expect(t.checkouts.deliveries[0]).toMatchObject({
+          userId: 'user1',
+          amountCents: 1000,
+          paymentIntentId: '1001',
+          status: 'pending',
+        });
+        expect(dispatch).toHaveBeenCalledWith(t.checkouts.deliveries[0].id);
       });
 
       it('grants the tag of an online payment settled by order_ref as an ONLINE grant, not a manual one', async () => {
@@ -5712,6 +5763,8 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         expect(row.status).toBe('paid');
         expect(t.records[0].stripePaymentIntentId).toBeNull();
         expect(dispatch).not.toHaveBeenCalled();
+        // Nothing is queued while no request id exists: the row is written WITH the completion.
+        expect(t.checkouts.deliveries).toHaveLength(0);
         expect(error).toHaveBeenCalledWith(expect.stringContaining('top-up NOT dispatched'));
         error.mockRestore();
 
@@ -5721,7 +5774,14 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         expect(t.records[0].stripePaymentIntentId).toBe('1001');
         // Lydia retries a callback: the second one completes nothing and credits nothing.
         expect(dispatch).toHaveBeenCalledTimes(1);
-        expect(dispatch).toHaveBeenCalledWith(expect.anything(), 'user1', 1000, '1001');
+        expect(t.checkouts.deliveries).toHaveLength(1);
+        expect(t.checkouts.deliveries[0]).toMatchObject({
+          userId: 'user1',
+          amountCents: 1000,
+          paymentIntentId: '1001',
+          status: 'pending',
+        });
+        expect(dispatch).toHaveBeenCalledWith(t.checkouts.deliveries[0].id);
       });
 
       it('credits a top-up the RETURN settled while the callback held a stale open snapshot', async () => {
@@ -5744,8 +5804,204 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         expect(t.records).toHaveLength(1);
         expect(t.records[0].stripePaymentIntentId).toBe('1001');
         expect(dispatch).toHaveBeenCalledTimes(1);
-        expect(dispatch).toHaveBeenCalledWith(expect.anything(), 'user1', 1000, '1001');
+        expect(t.checkouts.deliveries).toHaveLength(1);
+        expect(t.checkouts.deliveries[0]).toMatchObject({
+          userId: 'user1',
+          amountCents: 1000,
+          paymentIntentId: '1001',
+          status: 'pending',
+        });
+        expect(dispatch).toHaveBeenCalledWith(t.checkouts.deliveries[0].id);
         error.mockRestore();
+      });
+
+      describe('a crash between the purchase commit and the Cercle dispatch (the outbox)', () => {
+        /** A top-up settled by the callback, with the process killed right after the commit. */
+        const settledThenCrashed = async () => {
+          const { t, dispatch } = topUp();
+          lostOnce(t);
+          await t.checkout().catch(() => undefined);
+          t.setState('paid');
+          // The crash: the settlement committed, the send never ran.
+          await callback(t, t.checkouts.rows[0].id, '1001');
+          expect(dispatch).toHaveBeenCalledTimes(1);
+          dispatch.mockRestore();
+          return t;
+        };
+
+        const cercleAnswers = (t: Awaited<ReturnType<typeof settledThenCrashed>>, status = 200) =>
+          (t.httpService.post as jest.Mock).mockImplementation((url: string) =>
+            url.includes('/payments/') ? of({ data: {} }) : of({ status, data: { ok: true } })
+          );
+
+        const sentToCercle = (t: Awaited<ReturnType<typeof settledThenCrashed>>) =>
+          (t.httpService.post as jest.Mock).mock.calls.filter(
+            ([url]: [string]) => !url.includes('/payments/')
+          );
+
+        it('leaves a PENDING row committed with the payment, which the sweep then sends', async () => {
+          const t = await settledThenCrashed();
+          // The control: before the outbox the row was written AFTER the commit, so a crash here
+          // left a paid top-up with no row at all and nothing for the sweep to find.
+          expect(t.records).toHaveLength(1);
+          expect(t.checkouts.deliveries).toHaveLength(1);
+          const row = t.checkouts.deliveries[0];
+          expect(row).toMatchObject({ status: 'pending', paymentIntentId: '1001' });
+
+          // The sweep finds the row (its query names `pending`) and sends it.
+          const completed = { ...row, attemptCount: 0, autoRetryCount: 0, nextAttemptAt: null };
+          t.deliveryRepo.__setRows([completed]);
+          t.deliveryRepo.findOne.mockResolvedValue(completed);
+          cercleAnswers(t);
+          const result = await t.service.retryDueWebhookDeliveries();
+
+          expect(sentToCercle(t)).toHaveLength(1);
+          expect(completed.status).toBe('delivered');
+          expect(result).toEqual({ delivered: 1, parked: 0, failed: 0, attempted: 1 });
+          const where = (t.deliveryRepo.createQueryBuilder.mock.results[0].value.where as jest.Mock)
+            .mock.calls[0][0];
+          expect(where).toContain("d.status = 'pending'");
+        });
+
+        it('does not send a pending row another sender holds the claim on (a live dispatch)', async () => {
+          const t = await settledThenCrashed();
+          const row = { ...t.checkouts.deliveries[0], attemptCount: 0, autoRetryCount: 0 };
+          t.deliveryRepo.__setRows([row]);
+          t.deliveryRepo.findOne.mockResolvedValue(row);
+          cercleAnswers(t);
+          t.claim.held = true;
+
+          const result = await t.service.retryDueWebhookDeliveries();
+
+          // No clock decided this: the claim did. Sent twice would credit the Cercle twice.
+          expect(sentToCercle(t)).toHaveLength(0);
+          expect(row.status).toBe('pending');
+          expect(result).toEqual({ delivered: 0, parked: 0, failed: 0, attempted: 1 });
+          expect(t.claimRunner.release).toHaveBeenCalled();
+        });
+
+        it('re-reads the row under the claim and does not send what another sender already settled', async () => {
+          const t = await settledThenCrashed();
+          const stale = { ...t.checkouts.deliveries[0], attemptCount: 0, autoRetryCount: 0 };
+          t.deliveryRepo.__setRows([stale]);
+          // Settled by the settlement's own send between the sweep's read and its claim.
+          t.deliveryRepo.findOne.mockResolvedValue({ ...stale, status: 'delivered' });
+          cercleAnswers(t);
+
+          await t.service.retryDueWebhookDeliveries();
+
+          expect(sentToCercle(t)).toHaveLength(0);
+        });
+
+        it('releases the claim after the send, even when the send throws, and leaves the row pending', async () => {
+          const t = await settledThenCrashed();
+          const row = { ...t.checkouts.deliveries[0], attemptCount: 0, autoRetryCount: 0 };
+          t.deliveryRepo.findOne.mockResolvedValue(row);
+          jest.spyOn(t.service as any, 'runDeliveryAttempts').mockRejectedValue(new Error('boom'));
+          const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+          await expect((t.service as any).deliverQueued(row.id)).resolves.toBe('skipped');
+
+          expect(t.claim.calls.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(true);
+          expect(error).toHaveBeenCalledWith(expect.stringContaining('left pending for the sweep'));
+          expect(row.status).toBe('pending');
+          error.mockRestore();
+        });
+
+        it('counts only top-ups whose product has a webhook: one without can never be queued', async () => {
+          const { t } = topUp();
+          const query = jest.fn().mockResolvedValue([{ n: '2' }]);
+          (t.deliveryRepo as any).manager = { ...(t.deliveryRepo as any).manager, query };
+
+          await expect(t.service.countUnqueuedTopUps()).resolves.toBe(2);
+
+          const sql: string = query.mock.calls[0][0];
+          expect(sql).toContain('p."webhookUrl" IS NOT NULL');
+          expect(sql).toContain('p."webhookUrl" <> \'\'');
+        });
+
+        it('destroys the connection, never pools it, when the lock query itself throws', async () => {
+          const t = await settledThenCrashed();
+          const row = t.checkouts.deliveries[0];
+          t.deliveryRepo.findOne.mockResolvedValue({ ...row, attemptCount: 0 });
+          t.claim.lockError = new Error('connection reset after the lock was granted');
+          const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+          // The send is skipped (the row stays pending for the sweep), never run unclaimed.
+          await expect((t.service as any).deliverQueued(row.id)).resolves.toBe('skipped');
+
+          expect(t.claimRunner.releasePostgresConnection).toHaveBeenCalledWith(t.claim.lockError);
+          expect(t.claimRunner.release).not.toHaveBeenCalled();
+          expect(sentToCercle(t)).toHaveLength(0);
+          expect(error).toHaveBeenCalledWith(expect.stringContaining('could not be taken'));
+          error.mockRestore();
+        });
+
+        it('destroys the connection and accuses it when pg_advisory_unlock answers false', async () => {
+          const t = await settledThenCrashed();
+          const row = { ...t.checkouts.deliveries[0], attemptCount: 0, autoRetryCount: 0 };
+          t.deliveryRepo.findOne.mockResolvedValue(row);
+          cercleAnswers(t);
+          t.claim.unlocked = false;
+          const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+          await (t.service as any).deliverQueued(row.id);
+
+          expect(t.claimRunner.releasePostgresConnection).toHaveBeenCalledTimes(1);
+          expect(t.claimRunner.release).not.toHaveBeenCalled();
+          expect(error).toHaveBeenCalledWith(
+            expect.stringContaining('was not held by this session')
+          );
+          error.mockRestore();
+        });
+
+        it('fails the whole settlement, queues nothing and dispatches nothing, when the outbox write throws', async () => {
+          const { t, dispatch } = topUp();
+          lostOnce(t);
+          await t.checkout().catch(() => undefined);
+          const checkoutId = t.checkouts.rows[0].id;
+          t.setState('paid');
+          const save = t.checkouts.tx.save;
+          const failing = new Error('deadlock detected');
+          save.mockImplementation((entity: unknown, x: any) =>
+            entity === WebhookDelivery ? Promise.reject(failing) : t.checkouts.repo.save(x)
+          );
+
+          const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+          // The throw leaves the transaction callback, so Postgres rolls the whole settlement back
+          // (purchase record included). The callback is answered as unreadable - the provider calls
+          // again - and the error is logged, never swallowed.
+          await expect(callback(t, checkoutId, '1001')).resolves.toEqual({ outcome: 'unreadable' });
+          expect(error).toHaveBeenCalledWith(expect.stringContaining('deadlock detected'));
+          error.mockRestore();
+          expect(t.checkouts.deliveries).toHaveLength(0);
+          expect(dispatch).not.toHaveBeenCalled();
+        });
+
+        it('queues the row of a top-up completed by the callback, in the completion', async () => {
+          const { t, dispatch } = topUp();
+          lostOnce(t);
+          await t.checkout().catch(() => undefined);
+          const row = t.checkouts.rows[0];
+          age(row, 4 * 60_000);
+          t.setState('paid');
+          const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+          await t.service.confirmCheckout('asso1', 'prod1', row.id, 'user1');
+          error.mockRestore();
+          expect(t.checkouts.deliveries).toHaveLength(0);
+
+          await callback(t, row.id, '1001');
+          // A second callback (Lydia retries) completes nothing and queues nothing more.
+          await callback(t, row.id, '1001');
+
+          expect(t.checkouts.deliveries).toHaveLength(1);
+          expect(t.checkouts.deliveries[0]).toMatchObject({
+            status: 'pending',
+            paymentIntentId: '1001',
+          });
+          expect(dispatch).toHaveBeenCalledTimes(1);
+        });
       });
 
       it('refuses a callback naming ANOTHER request than the one a racing write stored', async () => {
