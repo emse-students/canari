@@ -106,10 +106,11 @@ const CASES: { name: string; reach: InstitutionReach | null; readers: Reader[] }
     readers: ['si', 'ss', 'mb', 'nr'],
   },
   {
-    // ss loses its unticked space; the member and the named reader of the ticked cell keep it.
+    // ss loses its unticked space; the member and the named reader of the ticked cell keep it, and
+    // os, staff of a ticked campus with no space of its own, gains the staff-by-campus door.
     name: 'ICM x Saint-Etienne, everyone',
     reach: { spaces: [ICM_SE], public: 'all' },
-    readers: ['si', 'mb', 'nr'],
+    readers: ['si', 'mb', 'nr', 'os'],
   },
   {
     // The named reader (staff) loses it - "students" closes the grant door; I's member keeps it.
@@ -118,10 +119,11 @@ const CASES: { name: string; reach: InstitutionReach | null; readers: Reader[] }
     readers: ['si', 'ss', 'mb'],
   },
   {
-    // Students lose it; staff keep the doors they had (the member, the named reader).
+    // Students lose it; staff keep the doors they had (the member, the named reader) and os, the
+    // staff of the ticked campus, is reached by the campus door (owner, 2026-11-19).
     name: 'ICM and ISMIN x Saint-Etienne, staff',
     reach: { spaces: [ICM_SE, ISMIN_SE], public: 'staff' },
-    readers: ['mb', 'nr'],
+    readers: ['mb', 'nr', 'os'],
   },
 ];
 
@@ -301,7 +303,29 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
     expect(await readersOf(sees)).toEqual(['si', 'sg', 'mb', 'cm']);
     // For staff: no student, whichever door.
     await setReach({ spaces: [ICM_SE], public: 'staff' });
-    expect(await readersOf(sees)).toEqual(['mb', 'cm', 'nr']);
+    expect(await readersOf(sees)).toEqual(['mb', 'cm', 'nr', 'os']);
+  });
+
+  it('the staff-by-campus door: staff of a ticked campus, behind the public, never wider than the rules', async () => {
+    // os is staff of Saint-Etienne with no cursus: no space, no membership, no grant.
+    await setReach({ spaces: [ICM_SE], public: 'staff' });
+    expect(await sees('os')).toBe(true);
+    await setReach({ spaces: [ICM_SE], public: 'all' });
+    expect(await sees('os')).toBe(true);
+    // The public gate still closes it: a students event reaches no staff by campus.
+    await setReach({ spaces: [ICM_SE], public: 'students' });
+    expect(await sees('os')).toBe(false);
+    // A ticked space on another campus opens nothing for Saint-Etienne's staff, and Gardanne's staff
+    // (cm, no door of their own) is not reached through I's rules, which cover Saint-Etienne only.
+    await setReach({ spaces: [ICM_GA], public: 'staff' });
+    expect(await sees('os')).toBe(false);
+    expect(await sees('cm')).toBe(false);
+    // A staff account of another campus than the ticked one is not reached.
+    await setReach({ spaces: [ICM_SE], public: 'staff' });
+    expect(await sees('cm')).toBe(false);
+    // An event without a reach opens nothing here: its readers are what they were.
+    await setReach(null);
+    expect(await sees('os')).toBe(false);
   });
 
   it('the anonymous selection: a ticked space matches, an unticked one does not, a staff event reaches no space', async () => {
@@ -386,7 +410,7 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
     // No reach: the card follows its post, whoever reads it (a republication's reader included).
     expect(await shown('os')).toBe(true);
     await setReach({ spaces: [ICM_SE], public: 'all' });
-    expect(await shown('os')).toBe(false);
+    expect(await shown('cm')).toBe(false);
     expect(await shown('ss')).toBe(false);
     expect(await shown('si')).toBe(true);
     expect(await shown(null)).toBe(false);

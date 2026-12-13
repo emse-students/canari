@@ -300,7 +300,9 @@ built: it would break the second principle, the essential is never lost
 from the same predicate, so the next reading shows whether the browser share moves. What would lift the
 decision is a measured regrowth rate per week and a way for a browser to say it is a visitor (a
 sign-in the person marks as temporary), which is a design question for the owner, parked in
-[the backlog entry](../backlog.d/p2-orphan-devices-refill-the-queue-watched-daily-cleaned-by-hand.md).
+[the closure decision](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md).
+
+**Measured regrowth, kept from the closed backlog entry (owner closed it as decided, 2026-12-13: no reaper).** Read-only on production: the fourth pass (2026-11-01) left none; 13 days later 84 had appeared, about six devices a day, 79 of them web (35 iOS browsers, 12 Android browsers, 32 desktops) on 66 accounts. On 2026-12-03: 233 orphans (27,409 rows, 152 accounts), 216 browsers, 198 of them on an account live elsewhere, 76 lived under an hour. First production line of `[ORPHAN_DEVICES]` (2026-11-13): `devices=86 rows=8122 insideGcWindow=86`. The line has no threshold on purpose: a threshold of 43 was dropped in review (tied to a looser predicate, no regrowth rate to derive it from) and a daily WARN above one would be a line people learn to skip. The 90-day GC and the hand pass stay the only collectors.
 
 **The query shape.** `queued_message` is grouped first, in its own CTE, and each other table is tested
 against the grouped rows with `WHERE NOT EXISTS`, which PostgreSQL plans as hash anti-joins: one scan

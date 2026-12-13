@@ -25,9 +25,17 @@
   import { nearViewport } from '$lib/actions/nearViewport';
   import { currentMailClient } from '$lib/mail/mailClient.svelte';
   import { mailClassOf } from '$lib/mail/eligibility';
-  import { gravatarFaceOf, wantGravatar } from '$lib/mail/mailGravatarFaces.svelte';
+  import {
+    gravatarFaceOf,
+    gravatarRetryEpoch,
+    wantGravatar,
+  } from '$lib/mail/mailGravatarFaces.svelte';
   import { mailGravatarWanted } from '$lib/mail/mailGravatarSwitch.svelte';
-  import { canariSenderOf, wantCanariSender } from '$lib/mail/mailSenderFaces.svelte';
+  import {
+    canariSenderOf,
+    senderRetryEpoch,
+    wantCanariSender,
+  } from '$lib/mail/mailSenderFaces.svelte';
   import { getInitials } from '$lib/utils/avatar';
 
   interface Props {
@@ -61,10 +69,14 @@
   let near = $state(false);
 
   $effect(() => {
+    // The retry epoch is read here, not through `member`: a derived that stays `undefined` after a
+    // reconnect would never wake this effect.
+    void senderRetryEpoch();
     if (member === undefined) wantCanariSender(address);
   });
 
   $effect(() => {
+    void gravatarRetryEpoch();
     if (gravatarAllowed && near && gravatar === undefined) {
       // The switch travels with the ask and is read again before anything leaves the device.
       const reader = readerId;
