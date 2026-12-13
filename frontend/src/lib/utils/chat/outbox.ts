@@ -23,6 +23,7 @@ import {
   REEL_TAKE_RECORDS,
 } from '$lib/db/outboxCodec';
 import { REEL_TAKE_MAX_SENDS } from '$lib/db/sqliteBatch';
+import { IdbConnectionClosedError } from '$lib/db/idbConnection';
 import {
   OutboxBlobCorruptError,
   OutboxBlobMissingError,
@@ -458,6 +459,20 @@ export class ReelTakeTooManySendsError extends OutboxEnqueueError {
 export function isEnqueueQuotaFailure(e: unknown): boolean {
   return (
     e instanceof OutboxEnqueueError && e.cause instanceof OutboxBlobWriteError && e.cause.quota
+  );
+}
+
+/**
+ * True when an enqueue failed because the local store's connection was closed and could not be
+ * reopened (the blob write's cause is an {@link IdbConnectionClosedError}): the member's browser
+ * storage is the fault and a restart is the cure, so the composer says that and not the generic
+ * line. Read from the TYPE of the cause chain, never from a message.
+ */
+export function isEnqueueStorageClosedFailure(e: unknown): boolean {
+  return (
+    e instanceof OutboxEnqueueError &&
+    e.cause instanceof OutboxBlobWriteError &&
+    e.cause.cause instanceof IdbConnectionClosedError
   );
 }
 

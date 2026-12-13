@@ -22,7 +22,16 @@ export type SalonEchoChange =
    * The server has the message. `serverId` is its row id and `serverMs` its `createdAt` when this
    * answer carries them.
    */
-  | { kind: 'settled'; serverId?: string | null; serverMs?: number }
+  | {
+      kind: 'settled';
+      serverId?: string | null;
+      serverMs?: number;
+      /**
+       * The server's answer vouches for the row's `@tous`: the sender's own bubble draws it as a call
+       * at once, as the other members' does from the broadcast frame, instead of after a reload.
+       */
+      everyoneVouched?: boolean;
+    }
   /** The message was deleted after it landed (a refused repeat): its row goes. */
   | { kind: 'gone' }
   /**
@@ -68,6 +77,7 @@ export function nextEchoMessages(
     change.serverMs !== undefined && Number.isFinite(change.serverMs)
       ? { timestamp: new Date(change.serverMs), serverTimestamp: change.serverMs }
       : {};
+  const vouched = change.everyoneVouched === true ? { everyoneVouched: true } : {};
   if (serverId && serverId !== localId) {
     // The other answer got here first and already put the server's row in the list: the echo is the
     // duplicate, and it is the one that goes.
@@ -75,6 +85,7 @@ export function nextEchoMessages(
     return placeAt(messages, idx, {
       ...row,
       ...dated,
+      ...vouched,
       id: serverId,
       // The row keeps the key it was drawn under, so the re-key updates it in place (no remount).
       renderKey: row.renderKey ?? localId,
@@ -84,8 +95,8 @@ export function nextEchoMessages(
   }
   // No server id in this answer: the message is safe, but the row stays addressable only by the
   // client id until the broadcast frame brings the other half.
-  if (row.status === 'sent') return null;
-  return placeAt(messages, idx, { ...row, ...dated, status: 'sent' });
+  if (row.status === 'sent' && !(vouched.everyoneVouched && !row.everyoneVouched)) return null;
+  return placeAt(messages, idx, { ...row, ...dated, ...vouched, status: 'sent' });
 }
 
 /**
@@ -176,6 +187,7 @@ export function mergeAnnouncedMessage(
       kind: 'settled',
       serverId: message.id,
       serverMs: message.serverTimestamp,
+      ...(message.everyoneVouched ? { everyoneVouched: true } : {}),
     });
     if (settled) return { messages: settled, settledEcho: true };
   }

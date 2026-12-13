@@ -1,22 +1,35 @@
 // @vitest-environment happy-dom
 import { countJsonLeaves, JSON_BODY_LEAF_BUDGET } from '$lib/utils/jsonLeafBudget';
 
-const sent = vi.hoisted(() => ({ calls: [] as { url: string; init: RequestInit }[] }));
+const sent = vi.hoisted(() => ({
+  calls: [] as { url: string; init: RequestInit }[],
+  oldServer: false,
+}));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(async (url: string, init: RequestInit) => {
     sent.calls.push({ url, init });
-    const body = JSON.parse(String(init.body)) as { entries?: unknown[]; codes?: unknown[] };
-    const payload = body.entries
-      ? body.entries
-      : body.codes
-        ? { added: body.codes.length, totalCodes: 7000 }
-        : {};
+    const body = JSON.parse(String(init.body)) as {
+      entries?: unknown[];
+      codes?: unknown[];
+      layoutText?: string;
+    };
+    // An old server ignores `layoutText` and answers with the layout it already had.
+    const payload = sent.oldServer
+      ? { layout: { old: true } }
+      : body.layoutText
+        ? { layout: JSON.parse(body.layoutText) }
+        : body.entries
+          ? body.entries
+          : body.codes
+            ? { added: body.codes.length, totalCodes: 7000 }
+            : {};
     return new Response(JSON.stringify(payload), { status: 200 });
   }),
 }));
 
 import {
   addPartnershipCodes,
+  PosterLayoutNotSavedError,
   publishPosterProject,
   setPosterEntries,
   updatePosterProject,
@@ -32,6 +45,15 @@ const leavesOf = (i: number) => countJsonLeaves(JSON.parse(String(sent.calls[i].
 describe('poster and partnership bodies stay under the leaf budget', () => {
   beforeEach(() => {
     sent.calls = [];
+    sent.oldServer = false;
+  });
+
+  it('a layout sent as text that the server did not store is a save error', async () => {
+    const big = { nodes: Array.from({ length: 3000 }, (_, i) => ({ id: i, x: i, y: i })) };
+    sent.oldServer = true;
+    await expect(updatePosterProject('p1', { name: 'n', layout: big } as never)).rejects.toThrow(
+      PosterLayoutNotSavedError
+    );
   });
 
   it('splits 500 poster entries into several PUTs and returns every saved row', async () => {

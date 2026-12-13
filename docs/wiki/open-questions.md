@@ -646,7 +646,7 @@ failure mode this entry exists to prevent.
 **DECIDED (owner, 2026-12-06): French only, and the French text alone governs.** In English the app shows a
 short note saying so; a non-contractual summary is possible later. The bodies stay out of Paraglide, and the
 note is a Paraglide string. Backlog:
-[the English note on the legal pages](backlog.d/p3-the-english-note-says-the-legal-texts-are-french-only.md).
+the English note on the legal pages (shipped in 1.10.2).
 
 ## DECIDED 2026-11-14 by the owner ("Oui, par campus") - an institution's Personnel public reaches every staff account of its campuses
 
