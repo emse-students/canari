@@ -743,17 +743,23 @@ export type GroupGateStanding = SeatStanding | 'key_distribution' | null;
  * before. Callers refuse `key_distribution` as they refuse no seat.
  *
  * A tombstoned row is still read for its kind. An absent row is read as an ordinary group.
+ *
+ * @param knownGroup the `dm_groups` row when the caller already read it (`null` = absent), so one
+ *        read serves both; `undefined` reads it here.
  */
 export async function standingOnGroupById(
   repos: Pick<GroupStandingRepos, 'groups' | 'seats'>,
   groupId: string,
-  userId: string
+  userId: string,
+  knownGroup?: Pick<Group, 'distributionWorkspaceId' | 'distributionChannelId'> | null
 ): Promise<GroupGateStanding> {
   const group =
-    (await repos.groups.findOne({
-      where: { id: groupId },
-      select: { id: true, distributionWorkspaceId: true, distributionChannelId: true },
-    })) ?? null;
+    knownGroup !== undefined
+      ? knownGroup
+      : ((await repos.groups.findOne({
+          where: { id: groupId },
+          select: { id: true, distributionWorkspaceId: true, distributionChannelId: true },
+        })) ?? null);
   const standing: GroupGateStanding = isKeyDistributionGroup(group)
     ? 'key_distribution'
     : await callerSeatStanding(repos.seats, groupId, userId);

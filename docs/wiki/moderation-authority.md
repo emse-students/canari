@@ -91,7 +91,7 @@ questions the first draft of this page left open, the same day.
 10. **Encrypted groups (MLS): ALL MEMBERS ARE EQUAL.** *"A quoi sert un role d'admin dans les groupes ?
     Les communautes oui, les groupes, tout le monde est a egalite non ?"* The unread `role` column of
     `dm_group_members` and its misleading comment go; removing a member stays open to every member.
-    The entity no longer maps it; [a held migration drops the column](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md).
+    The entity maps it inert (never selected, inserted or updated); [a held migration drops the column](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md).
 11. **The writer of an association's post is visible to its moderators** (the platform admin, the
     BDE in scope), as an association comment's already is; **the raw `authorId` of `/posts/hidden` is
     closed.** Built 2026-11-17: one rule serves it everywhere, `/posts/hidden` included (P8); the
@@ -391,7 +391,7 @@ delete `SS/channels/channel.service.ts` with `SS/channels/moderation-grant.ts`, 
 | Block (refuses an add, a call, a 1-to-1) | - | - | yes | - |
 
 `assertCallerMayMutateMembership` (`CD/controllers/members.controller.ts`, "A PLATFORM GLOBAL ADMIN IS
-NOT EXEMPT"). The `role` column is no longer mapped by `CD/entities/group-member.entity.ts` (the writer in
+NOT EXEMPT"). The `role` column is mapped inert by `CD/entities/group-member.entity.ts` (the writer in
 `CD/utils/group-membership.ts` is gone too); only the column itself remains, for the held DROP.
 
 ### Reports - which queue, and what follows

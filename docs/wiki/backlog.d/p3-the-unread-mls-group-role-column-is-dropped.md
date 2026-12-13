@@ -13,9 +13,12 @@ encrypted group ALL MEMBERS ARE EQUAL - *"A quoi sert un role d'admin dans les g
 communautes oui, les groupes, tout le monde est a egalite non ?"*. Removing a member stays open to
 every member.
 
-**Done (2026-12-13).** The entity no longer maps `role` and `utils/group-membership.ts` no longer
-writes it; `assertCallerMayMutateMembership` never read it. The code is in `prod` only after the next
-release, so the column is still there.
+**Done (2026-12-13).** `utils/group-membership.ts` no longer writes `role`
+and the entity maps it INERT (`select`, `insert` and `update` all false, the database default fills it):
+fully unmapped, `tools/migration-baseline/baseline.test.mjs` diverges from the frozen baseline, which
+still holds the column. `assertCallerMayMutateMembership` never read it. The code is in `prod` only
+after the next release, so the column is still there. The DROP migration drops the entity property
+and regenerates the baseline in the same pull request.
 
 **Left: the held DROP, ONE RELEASE AFTER the one that unmapped the column** (a migration applies
 BEFORE the rolling replacement, and a still-running old image names `role` in its INSERTs). Next

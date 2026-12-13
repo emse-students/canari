@@ -233,12 +233,13 @@ export class MembersController {
     targetUserId: string,
     headerUserId: string | undefined,
     allowCreationBootstrap: boolean,
-    allowSelfLeave = false
+    allowSelfLeave = false,
+    knownGroup?: Pick<Group, 'distributionWorkspaceId' | 'distributionChannelId'> | null
   ): Promise<void> {
     const caller = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
     if (!caller) throw new UnauthorizedException('Missing X-User-Id header');
 
-    const standing = await this.callerStanding(safeGroupId, caller);
+    const standing = await this.callerStanding(safeGroupId, caller, knownGroup);
     if (standing === 'key_distribution') {
       this.logger.warn(
         `[MEMBERSHIP] REFUSED group=${safeGroupId} caller=${cutUserId(caller)} - a key-distribution group has no roster`
@@ -278,11 +279,16 @@ export class MembersController {
   }
 
   /** The caller's standing on a group, through the one kind-aware read ({@link standingOnGroupById}). */
-  private callerStanding(safeGroupId: string, caller: string) {
+  private callerStanding(
+    safeGroupId: string,
+    caller: string,
+    knownGroup?: Pick<Group, 'distributionWorkspaceId' | 'distributionChannelId'> | null
+  ) {
     return standingOnGroupById(
       { groups: this.groupRepo, seats: this.groupMemberRepo },
       safeGroupId,
-      caller
+      caller,
+      knownGroup
     );
   }
 
@@ -702,7 +708,9 @@ export class MembersController {
       safeGroupId,
       safeUserId,
       headerUserId,
-      true // allow the group-creation bootstrap (creator registers itself into an empty group)
+      true, // allow the group-creation bootstrap (creator registers itself into an empty group)
+      false,
+      group ?? null // the row read above, so one read serves the key-group refusal and the standing
     );
     // THE ONE PLACE A BLOCK ACTUALLY STOPS SOMETHING. Hiding a person from the user search stops
     // nobody who already knows a uuid, and both paths the block is meant to close - opening a 1-to-1
