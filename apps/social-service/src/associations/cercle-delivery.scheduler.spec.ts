@@ -79,3 +79,41 @@ describe('CercleDeliveryScheduler.retryFailedCercleDeliveries', () => {
     expect(log).not.toHaveBeenCalled();
   });
 });
+
+/** The daily report of the invariant the outbox keeps: a paid online top-up always has a delivery row. */
+describe('CercleDeliveryScheduler.reportUnqueuedTopUps', () => {
+  function run(countUnqueuedTopUps: jest.Mock) {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const scheduler = new CercleDeliveryScheduler({ countUnqueuedTopUps } as never);
+    return { scheduler, log, warn, error };
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('prints the count at log on zero - the line is its liveness proof', async () => {
+    const { scheduler, log, warn } = run(jest.fn(async () => 0));
+    await scheduler.reportUnqueuedTopUps();
+    expect(warn).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('[CERCLE_UNQUEUED] paid_online_topups_without_delivery=0');
+  });
+
+  it('warns while any paid top-up has no delivery row, with a count and no names', async () => {
+    const { scheduler, warn } = run(jest.fn(async () => 2));
+    await scheduler.reportUnqueuedTopUps();
+    const line = String(warn.mock.calls[0][0]);
+    expect(line).toContain('paid_online_topups_without_delivery=2');
+    expect(line).not.toMatch(/user|@|cents/i);
+  });
+
+  it('accuses a count it could not take, and never throws out of the cron', async () => {
+    const { scheduler, error } = run(
+      jest.fn(async () => {
+        throw new Error('db down');
+      })
+    );
+    await expect(scheduler.reportUnqueuedTopUps()).resolves.toBeUndefined();
+    expect(String(error.mock.calls[0][0])).toContain('unwatched today');
+  });
+});

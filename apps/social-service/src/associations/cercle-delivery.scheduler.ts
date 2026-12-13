@@ -82,4 +82,29 @@ export class CercleDeliveryScheduler {
       );
     }
   }
+
+  /**
+   * Daily at 03:30 - THE TOP-UPS NO DELIVERY ROW NAMES, REPORTED. Since the outbox a paid top-up's
+   * delivery row commits with the payment, so this count is the proof the invariant holds: it is the
+   * top-ups paid before the outbox, and the records still waiting for the request id Lydia's confirm
+   * callback carries. One line, a count only; `warn` while any exists, and it prints on zero too.
+   */
+  @Cron('30 3 * * *')
+  async reportUnqueuedTopUps(): Promise<void> {
+    try {
+      const n = await this.products.countUnqueuedTopUps();
+      const line = `[CERCLE_UNQUEUED] paid_online_topups_without_delivery=${n}`;
+      if (n > 0) {
+        this.logger.warn(
+          `${line} - paid top-up(s) the Cercle may never have been told about (paid before the outbox, or awaiting Lydia's request id); credit them by hand or wait for the callback`
+        );
+      } else {
+        this.logger.log(line);
+      }
+    } catch (e) {
+      this.logger.error(
+        `[CERCLE_UNQUEUED] could not count the unqueued top-ups - unwatched today: ${String(e)}`
+      );
+    }
+  }
 }

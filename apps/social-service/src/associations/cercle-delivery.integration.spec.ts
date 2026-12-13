@@ -344,4 +344,32 @@ maybe('Cercle deliveries against PostgreSQL', () => {
     expect(sentFor).toEqual({ pi_owed: 'target-account' });
     expect(await statusOf(neverSent)).toBe('delivered');
   });
+
+  it('a PENDING row is sent by the sweep, and one whose claim another connection holds is not', async () => {
+    const orphan = await insert({
+      paymentIntentId: 'pi_orphan',
+      status: 'pending',
+      attemptCount: 0,
+    });
+    const live = await insert({ paymentIntentId: 'pi_live', status: 'pending', attemptCount: 0 });
+    answers = { pi_orphan: 200, pi_live: 200 };
+
+    // A live sender: a session-level advisory lock on another connection, as `withDeliveryClaim` takes.
+    const holder = new Client({ connectionString: URL });
+    await holder.connect();
+    await holder.query('SELECT pg_advisory_lock($1, hashtext($2))', [1_128_546_883, live]);
+    try {
+      const counts = await service().retryDueWebhookDeliveries();
+      expect(counts).toEqual({ delivered: 1, parked: 0, failed: 0, attempted: 2 });
+      expect(await statusOf(orphan)).toBe('delivered');
+      expect(await statusOf(live)).toBe('pending');
+      expect(sentFor).toEqual({ pi_orphan: 'user-1' });
+    } finally {
+      // The holder's death releases the claim with no clock: closing its connection is the proof.
+      await holder.end();
+    }
+    const counts = await service().retryDueWebhookDeliveries();
+    expect(counts.delivered).toBe(1);
+    expect(await statusOf(live)).toBe('delivered');
+  });
 });

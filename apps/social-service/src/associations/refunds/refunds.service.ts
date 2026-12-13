@@ -1022,7 +1022,7 @@ export class RefundsService implements OnApplicationBootstrap {
           out.set(record.id, { ok: false, reason: 'untraceable' });
           continue;
         }
-        // The ONE test the top-up dispatch itself uses (`ProductsService.dispatchTopUp`): the
+        // The ONE test the top-up dispatch itself uses (`ProductsService.enqueueTopUpDelivery`): the
         // product's type. A product deleted since is `unidentified` - never guessed to be or not be
         // a top-up.
         const withdrawal: RefundWithdrawal =
