@@ -18,7 +18,7 @@
  * is suspended the moment the last oscillator ends and a reverb tail would be cut.
  */
 
-/** The twelve events that have a sound of their own. */
+/** The events that have a sound of their own: twelve heard in the app too, five only as a notification. */
 export type SoundName =
   | 'message'
   | 'mention'
@@ -31,7 +31,12 @@ export type SoundName =
   | 'confirm'
   | 'callEnd'
   | 'error'
-  | 'delivered';
+  | 'delivered'
+  | 'post'
+  | 'social'
+  | 'device'
+  | 'sync'
+  | 'reply';
 
 /** One oscillator of a sound, `offset` seconds after the sound starts. */
 export interface VoiceSpec {
@@ -67,6 +72,11 @@ export const SOUND_NAMES: readonly SoundName[] = [
   'callEnd',
   'error',
   'delivered',
+  'post',
+  'social',
+  'device',
+  'sync',
+  'reply',
 ];
 
 interface VoiceInput {
@@ -346,6 +356,128 @@ export const GAZOUILLIS: Record<SoundName, VoiceSpec[]> = {
       ],
       dur: 0.08,
       peak: 0.08,
+    }),
+  ],
+  /**
+   * A new post, from an association or someone the reader follows - "Gazouillis rond (un long
+   * chant)": one long rising song with a soft falling answer (owner, 2026-12-13, B).
+   */
+  post: [
+    ...voice(0, {
+      path: [
+        [0, 1700],
+        [0.14, 2400],
+      ],
+      dur: 0.4,
+      vib: 25,
+      vibHz: 26,
+      peak: 0.15,
+    }),
+    ...voice(0.16, {
+      path: [
+        [0, 2400],
+        [0.18, 2150],
+      ],
+      dur: 0.3,
+      vib: 20,
+      vibHz: 24,
+      peak: 0.1,
+    }),
+  ],
+  /**
+   * A like, a reaction to the reader's post, a follower, a campus trend - "Deux petits pips
+   * aigus": two tiny high chirps, the second a little higher (owner, 2026-12-13, A).
+   */
+  social: [
+    ...voice(0, {
+      path: [
+        [0, 2900],
+        [0.03, 3200],
+      ],
+      dur: 0.07,
+      peak: 0.11,
+    }),
+    ...voice(0.07, {
+      path: [
+        [0, 3300],
+        [0.03, 3700],
+      ],
+      dur: 0.09,
+      peak: 0.11,
+    }),
+  ],
+  /**
+   * A new device on the account (a security notice: calm, but noticed) - "Deux appels graves": two
+   * low falling calls (owner, 2026-12-13, A).
+   */
+  device: [
+    ...voice(0, {
+      path: [
+        [0, 1400],
+        [0.15, 1100],
+      ],
+      dur: 0.22,
+      peak: 0.15,
+    }),
+    ...voice(0.27, {
+      path: [
+        [0, 1400],
+        [0.15, 1100],
+      ],
+      dur: 0.22,
+      peak: 0.15,
+    }),
+  ],
+  /**
+   * Messages still waiting to be sent (an iPhone local notice) - "Deux tics": two short flat ticks
+   * (owner, 2026-12-13, B).
+   */
+  sync: [
+    ...voice(0, {
+      path: [
+        [0, 1900],
+        [0.1, 1900],
+      ],
+      dur: 0.1,
+      peak: 0.13,
+    }),
+    ...voice(0.18, {
+      path: [
+        [0, 1900],
+        [0.12, 1900],
+      ],
+      dur: 0.12,
+      peak: 0.12,
+    }),
+  ],
+  /**
+   * A quick reply that was not sent (an iPhone local notice, gently serious) - "Trois descentes":
+   * three falling steps (owner, 2026-12-13, A).
+   */
+  reply: [
+    ...voice(0, {
+      path: [
+        [0, 1500],
+        [0.1, 1100],
+      ],
+      dur: 0.16,
+      peak: 0.14,
+    }),
+    ...voice(0.2, {
+      path: [
+        [0, 1300],
+        [0.1, 950],
+      ],
+      dur: 0.16,
+      peak: 0.14,
+    }),
+    ...voice(0.4, {
+      path: [
+        [0, 1100],
+        [0.1, 800],
+      ],
+      dur: 0.22,
+      peak: 0.13,
     }),
   ],
 };

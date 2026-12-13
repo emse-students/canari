@@ -28,9 +28,13 @@ object NotificationDeliveryState {
     private const val TAG = "NotifDeliveryState"
     private const val FILE = "notification_delivery_state.json"
 
-    /** The messages and posts channels, by id - the two a missing notification is read from. */
+    /**
+     * The messages and posts channels, by id. A missing notification is read from these two only:
+     * messages (DMs, groups) and posts (new posts, the loudest social kind); engagement, device and
+     * sync have their own channels but are not part of the delivery diagnostic.
+     */
     private const val CHANNEL_MESSAGES = "canari_messages_v3"
-    private const val CHANNEL_POSTS = "canari_social"
+    private const val CHANNEL_POSTS = "canari_posts"
 
     /** `NotificationManager.IMPORTANCE_*` by name; any other value is `unspecified`. */
     internal fun importanceName(importance: Int): String = when (importance) {

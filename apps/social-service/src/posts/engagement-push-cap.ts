@@ -122,6 +122,7 @@ export const PUSH_BUDGET: Readonly<
   booking_reminder: FREE,
   booking_changed: FREE,
   booking_removed: FREE,
+  booking_new: FREE,
   // Not counted: moderation, the organiser and manager workflow, payments.
   repost_proposed: FREE,
   coorganise_proposed: FREE,

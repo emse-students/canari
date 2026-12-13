@@ -141,6 +141,7 @@
 - [Databases](infrastructure/databases.md) - PostgreSQL, Redis, Garage
 - [The migration baselines](infrastructure/migration-baseline.md) - one generated schema file per service, frozen at a stable tag: how a fresh database is built, what a deploy does with it, how it is proven equal to the chain
 - [Backup system](infrastructure/backup.md) - Daily cron, offsite rsync
+- [Every backup and who holds its copy](infrastructure/every-backup-and-who-holds-its-copy.md) - One row per data set: machine, copy, schedule, retention, what reports it; the accepted Immich risk
 - [Host OS updates](infrastructure/host-updates.md) - the four boxes' security updates, the `#clear` without which the policy is decorative, the 30-second `502` this scope does NOT incur, and the daily run that fails on a finding
 - [Dev environment](infrastructure/dev-environment.md) - `dev.canari-emse.fr`: what keeps it apart from production, the full copy and its three strips, the declared version gap, and the one kind of evidence that lifts a merge ceiling
 - [Store listings](store-listings.md) - what Play and the App Store show: current texts and what is stale, screenshot sizes, the fictional-demo-data pipeline and its privacy checklist

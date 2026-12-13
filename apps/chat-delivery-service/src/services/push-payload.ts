@@ -118,7 +118,43 @@ export const IOS_NOTIFICATION_SOUND = {
   confirm: 'canari_gazouillis_confirm.wav',
   /** New school mail: never a server push (the device posts it), spelled here for the one table. */
   mail: 'canari_gazouillis_mail.wav',
+  /** A new post or repost from an association or a person the reader follows (owner, 2026-12-13). */
+  post: 'canari_gazouillis_post.wav',
+  /** A like, a reaction to a post, a follower, a trend (owner, 2026-12-13). */
+  social: 'canari_gazouillis_social.wav',
+  /** A new device on the account: spelled here for the one table, the extension sets it. */
+  device: 'canari_gazouillis_device.wav',
+  /** A pending-sync nudge: a device-local notice, spelled here for the one table. */
+  sync: 'canari_gazouillis_sync.wav',
+  /** A quick reply that was not sent: a device-local notice, spelled here for the one table. */
+  reply: 'canari_gazouillis_reply.wav',
 } as const;
+
+/**
+ * The social kinds that carry the "post" sound: a new post or repost (owner, 2026-12-13). Spelled
+ * identically in Android's `composeServerNotification` channel choice and `canari_push.mm`;
+ * `iosNotificationSounds.test.ts` holds the three lists together.
+ */
+export const POST_SOUND_CONTENT_KEYS: ReadonlySet<string> = new Set([
+  'social_association_post',
+  'social_followed_post',
+  'social_association_repost',
+  'social_member_repost',
+]);
+
+/**
+ * The social kinds that carry the "social" pips: a reaction to a post, a follow request or its
+ * acceptance, a campus trend (owner, 2026-12-13). The agenda, lives, birthdays and bookings stay silent.
+ */
+export const SOCIAL_SOUND_CONTENT_KEYS: ReadonlySet<string> = new Set([
+  'social_reaction',
+  'social_friend_reaction',
+  'social_follow_request',
+  'social_follow_accepted',
+  'social_campus_trend',
+  'social_campus_trend_photo',
+  'social_campus_trend_video',
+]);
 
 /**
  * Canari's own incoming-call ring, as the APNs `sound` of the generic ring alert an iPhone with no
@@ -841,11 +877,14 @@ export function buildInternalApnsRequest(
  *   the "comment" sound; a form or a booking notice (`form_reminder`): the "confirm" sound
  *   (owner, 2026-12-09: every notification has a house sound), as Android's `canari_comments` and
  *   `canari_forms` channels;
- * - everything else (a post, the agenda, a trend, a reaction to a post, a like, a follower): NO sound
- *   at all - the `sound` key is omitted, never `"default"` (owner, 2026-12-09, the decision file
- *   docs/wiki/decisions/2026-12-09/on-the-iphone-the-social-kinds-are-silent-as-on-android.md; principle 3, docs/principes.md). Android
- *   keeps these on its silent `canari_social` channel, so both platforms are silent for the same
- *   kinds; `iosNotificationSounds.test.ts` holds the two lists together. They still show as banners.
+ * - a new post or repost: the "post" song; a reaction to a post, a follow request, an accepted follow
+ *   or a campus trend: the "social" pips (owner, 2026-12-13, docs/wiki/decisions/2026-12-13/house-sounds-chosen.md,
+ *   which supersedes item 6 of the 2026-12-09 decisions for these kinds). Android files them on
+ *   `canari_posts` and `canari_engagement`;
+ * - everything else (the agenda, a live, a birthday, a booking, a repost proposal): NO sound at all -
+ *   the `sound` key is omitted, never `"default"` (principle 3, docs/principes.md). Android keeps
+ *   these on its silent `canari_social` channel, so both platforms are silent for the same kinds;
+ *   `iosNotificationSounds.test.ts` holds the two lists together. They still show as banners.
  */
 function internalApnsSound(data: Record<string, string>): string | undefined {
   if (data.channelId) {
@@ -856,6 +895,8 @@ function internalApnsSound(data: Record<string, string>): string | undefined {
   if (data.reaction === 'true') return IOS_NOTIFICATION_SOUND.reaction;
   if (data.type === 'form_reminder') return IOS_NOTIFICATION_SOUND.confirm;
   if (data.commentId) return IOS_NOTIFICATION_SOUND.comment;
+  if (POST_SOUND_CONTENT_KEYS.has(data.contentKey ?? '')) return IOS_NOTIFICATION_SOUND.post;
+  if (SOCIAL_SOUND_CONTENT_KEYS.has(data.contentKey ?? '')) return IOS_NOTIFICATION_SOUND.social;
   return undefined;
 }
 

@@ -173,6 +173,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Read the artefacts and judge them
+        # A repository VARIABLE, not a secret: a directory on the offsite host. Empty = skipped.
+        env:
+          HYPERVISOR_MIRROR_DIR: ${{ vars.HYPERVISOR_MIRROR_DIR }}
         run: bash infrastructure/backup/backup-report.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════

@@ -205,6 +205,7 @@ export function notificationHref(
     case 'booking_reminder':
     case 'booking_changed':
     case 'booking_removed':
+    case 'booking_new':
       return BOOKINGS_HREF;
     // The openings told to an association's followers (engagement WP-4): `postId` is the booking
     // SPACE, which Reservations lists; for an event it is the EVENT, which the agenda shows.
@@ -287,6 +288,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'booking_reminder',
   'booking_changed',
   'booking_removed',
+  'booking_new',
   'booking_open',
   'event_open',
   'lydia_payments_active',

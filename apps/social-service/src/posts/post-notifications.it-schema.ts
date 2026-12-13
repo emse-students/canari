@@ -70,6 +70,11 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS name varchar,
       ADD COLUMN IF NOT EXISTS discoverability varchar NOT NULL DEFAULT 'listed',
       ADD COLUMN IF NOT EXISTS audience jsonb;
+    -- What the bell's gate of a new booking joins (booking_new, bell-row-gates.ts).
+    CREATE TABLE IF NOT EXISTS booking_resources (id uuid PRIMARY KEY);
+    ALTER TABLE booking_resources ADD COLUMN IF NOT EXISTS "spaceId" uuid;
+    CREATE TABLE IF NOT EXISTS bookings (id uuid PRIMARY KEY);
+    ALTER TABLE bookings ADD COLUMN IF NOT EXISTS "resourceId" uuid;
     CREATE TABLE IF NOT EXISTS forms (id uuid PRIMARY KEY);
     ALTER TABLE forms
       ADD COLUMN IF NOT EXISTS "ownerId" varchar(255),

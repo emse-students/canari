@@ -479,7 +479,10 @@
   }
 
   function openView(form: Form) {
-    openFormView(formViewHref(form, !!form.hasUnpublishedChanges));
+    openFormView(
+      formViewHref(form, !!form.hasUnpublishedChanges),
+      `${page.url.pathname}${page.url.search}`
+    );
   }
 
   async function exportForm(form: Form, format: SubmissionsExportFormat) {

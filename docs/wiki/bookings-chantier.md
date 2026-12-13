@@ -518,6 +518,7 @@ same pull request.
 - **The client** knows the four types (`KNOWN_NOTIFICATION_TYPES`, `notificationHref` ->
   `/bookings`, `NotificationRow` sentences and glyphs), the `bookings` host, the `bookings`
   settings category, and the three native tables carry the four keys.
+- **A new booking, told to the managers who opted in (2026-12-13)**: `BookingNotificationsService.requested` writes a `booking_new` bell row and push (`social_booking_new`, floor 1.10.2) to the `MANAGE_BOOKINGS` holders of the owning association (or the owner of a personal space) who turned on the `booking_managers` category, never the booker, holder or participants. OFF by default, one account-wide push switch in Settings, no migration, silent like every booking notice; a cancellation is not notified (open follow-up). [Decision](decisions/2026-12-13/a-new-booking-can-notify-its-managers.md).
 - **Preset delays** offered by the screens: 15 min, 1 h, 24 h ("la veille"), none. The mockup's
   "la veille a 18:00" is a wall-clock time, not a delay, and is not built: 24 h before stands in.
 - **The screens** (all behind `BOOKING_NOTIFICATIONS_LIVE`, so off they are exactly D13's): the
