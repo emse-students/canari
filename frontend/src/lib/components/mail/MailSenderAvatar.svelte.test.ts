@@ -18,10 +18,12 @@ const faces = vi.hoisted(() => ({
 vi.mock('$lib/mail/mailSenderFaces.svelte', () => ({
   canariSenderOf: (address: string | null) => (address ? faces.members.get(address) : null),
   wantCanariSender: (address: string | null) => faces.wanted.push(address),
+  senderRetryEpoch: () => 0,
 }));
 vi.mock('$lib/mail/mailGravatarFaces.svelte', () => ({
   gravatarFaceOf: (address: string | null) => (address ? faces.gravatars.get(address) : null),
   wantGravatar: (address: string | null) => faces.gravatarWanted.push(address),
+  gravatarRetryEpoch: () => 0,
 }));
 vi.mock('$lib/mail/mailGravatarSwitch.svelte', () => ({
   mailGravatarWanted: () => faces.gravatarOn,

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const body = vi.hoisted(() => ({ rows: [] as unknown[] }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
+  isVersionVerdictSettled: () => true,
   serverLiveReplaysMode: () => 'off',
   serverRankedFeeds: () => false,
 }));

@@ -481,3 +481,70 @@ export function membershipIsDurablyLost(
 ): boolean {
   return convo?.lifecycle === 'removed';
 }
+
+/** What {@link retireIfServerRecordsRemoval} needs: the eviction deps minus the evidence it fixes. */
+export interface ServerRemovalCheckDeps extends Omit<
+  RecordEvictionDeps,
+  'evidence' | 'askRemovedAt'
+> {
+  /** `IMlsService.ownRemovalAt`: the server's record of this device's own removal. */
+  askRemovedAt: () => Promise<ServerInstant>;
+  /** Whether this device has a re-admission of its own in flight for this group. */
+  reAddInFlight?: () => boolean;
+}
+
+/**
+ * Retires the conversation when the server REFUSED this device a members-only read AND its own
+ * removal record confirms the seat is gone.
+ *
+ * A bare 403 is never the proof: the commit log is gated on a roster that a re-admission, a pending
+ * seat or an edge answer all make look like "not a member" for a while. The proof is the server's
+ * record of this device's own removal (`kind: 'at'`); every other answer (`none`, `refused`,
+ * `unserved`, a transport failure) leaves the conversation as it is, and says so.
+ *
+ * `retireIfEvicted` cannot serve here: it reads LOCAL OpenMLS membership, and a device that is
+ * behind on epochs by construction still holds an active group - that is the case being handled.
+ *
+ * Returns true when this call performed the transition.
+ */
+export async function retireIfServerRecordsRemoval(deps: ServerRemovalCheckDeps): Promise<boolean> {
+  const { groupId, askRemovedAt, reAddInFlight, log, ...rest } = deps;
+  const short = groupId.slice(0, 8);
+  log(
+    `[EVICT] ${short}... - replay refused as a non-member, asking the server's own removal record`
+  );
+  if (reAddInFlight?.()) {
+    log(
+      `[EVICT] ${short}... - a re-admission is in flight, the refusal is not read as an eviction`
+    );
+    return false;
+  }
+  let answer: ServerInstant;
+  try {
+    answer = await askRemovedAt();
+  } catch (e) {
+    log(
+      `[EVICT] ${short}... - the removal record could not be read (${String(e).slice(0, 80)}), nothing retired`
+    );
+    return false;
+  }
+  // The answer took a round trip: a re-admission begun meanwhile makes the record stale.
+  if (reAddInFlight?.()) {
+    log(`[EVICT] ${short}... - a re-admission began while the server was asked, nothing retired`);
+    return false;
+  }
+  if (answer.kind !== 'at') {
+    log(
+      `[EVICT] ${short}... - the server holds no removal of this device (${answer.kind}), nothing retired`
+    );
+    return false;
+  }
+  log(`[EVICT] ${short}... - the server records this device's removal, retiring`);
+  return recordEviction({
+    ...rest,
+    groupId,
+    evidence: 'server-refusal',
+    removedAt: answer.at,
+    log,
+  });
+}

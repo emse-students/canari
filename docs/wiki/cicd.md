@@ -1012,8 +1012,8 @@ So `retire` now also prints, from the same window, every error line of the stopp
 `[RETIRED_ERRORS] <service> <id>: <line>`, then `[RETIRED_ERRORS] service=<name> container=<id>
 count=<n>` (`unknown` with a `::warning::` when the log cannot be read). `deploy-rolling.test.sh` case
 1 asserts the exact counts (api 1, frontend 0) and, when a POST fails, prints these lines beside the
-running proxies' logs, so the next failure names its hop. The cause itself is still open:
-[backlog](backlog.d/p2-the-deploy-s-rolling-replace-two-posts-answered-502-across-a-release-cause.md).
+running proxies' logs, so the next failure names its hop. The cause itself was never reproduced and the entry is closed (owner, 2026-12-13):
+[closure decision](decisions/2026-12-13/backlog-closures-of-2026-12-13.md).
 
 **What it does not cover:**
 
