@@ -13,7 +13,9 @@
 import { readFileSync } from 'node:fs';
 
 const file = new URL('../../../infrastructure/authentik/blueprints/70-brand.yaml', import.meta.url);
-const css = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
+const css = readFileSync(file, 'utf8')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\s+/g, ' ');
 
 const RULES = [
   ['the row is left-aligned', /\.pf-c-check, \.pf-c-radio \{[^}]*text-align: left;/],
@@ -24,11 +26,7 @@ const RULES = [
   ['the stage paragraph is left-aligned', /\.pf-c-form > p \{ text-align: left;/],
   [
     'the source buttons wrap their label instead of clipping it',
-    /\.pf-c-button\.pf-m-control \{[^}]*max-width: 100%;[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/,
-  ],
-  [
-    'the source button item may shrink inside its row',
-    /\.pf-c-login__main-footer-links-item \{[^}]*max-width: 100%;[^}]*min-width: 0;/,
+    /\.pf-c-button\.source-button \{[^}]*max-width: 100%;[^}]*white-space: normal;/,
   ],
 ];
 

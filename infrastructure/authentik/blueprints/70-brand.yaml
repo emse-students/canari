@@ -379,25 +379,20 @@ entries:
          * sentences since 1.10.1 (#4770), so at 390 px each button measured 393 px wide from left
          * 32 px, its right edge at 425 px: the document did not scroll, the label was CLIPPED
          * ("... (compte de l'Ec") and both buttons ran off the screen (production, 2026-12-13).
-         * authentik's identification stage renders each one as
-         * `li.pf-c-login__main-footer-links-item > button.pf-c-button.pf-m-control.pf-m-block`,
-         * inside the stage's own shadow root, so these are BARE compound selectors with no
-         * `.pf-c-login` ancestor (see the buttons above). The item may shrink inside its flex row
-         * (`min-width: 0`), the button takes the column and wraps its label, centred.
+         * Measured live: each is `<button type="button" part="source-item source-item-promoted"
+         * class="pf-c-button pf-m-primary pf-m-block source-button source-button-promoted">` in the
+         * shadow root of `ak-stage-identification`, under `fieldset.ak-c-fieldset.pf-c-form__group`
+         * (no `pf-m-control`, no footer-links item). This brand CSS reaches that root (the primary
+         * rule above paints them), so a BARE compound selector on `.source-button` works. Injected
+         * there at 390 px: both buttons left 32 / right 358, label on two centred lines, fully visible.
          */
-        .pf-c-login__main-footer-links-item {
-            max-width: 100%;
-            min-width: 0;
-        }
-
-        .pf-c-button.pf-m-control {
+        .pf-c-button.source-button {
             box-sizing: border-box;
             max-width: 100%;
             white-space: normal;
             overflow-wrap: anywhere;
             text-align: center;
             line-height: 1.35;
-            padding: 12px 16px;
         }
 
         /* --- Footer links --- */
