@@ -56,10 +56,10 @@ const ROWS: GridRow[] = [
   {
     grid: 'groups',
     action: 'Read',
-    // Reading is a device matter (the ciphertext is only readable on a member's own device).
+    // Reading is a device matter; the server side is asserted by the history-read spec.
     delegated: {
-      file: 'apps/chat-delivery-service/src/utils/group-membership.ts',
-      needle: 'callerSeatStanding',
+      file: 'apps/chat-delivery-service/src/services/messaging.history-requester.spec.ts',
+      needle: 'a global admin who is not a member is refused like any non-member',
     },
   },
   { grid: 'groups', action: 'Add someone', cells: MAY_MUTATE },
@@ -71,19 +71,10 @@ const ROWS: GridRow[] = [
   },
   {
     grid: 'groups',
-    action: 'Report a message',
-    // Does not exist: the delivery service has no report route and the page says so.
-    delegated: {
-      file: 'docs/wiki/moderation-authority.md',
-      needle: 'Report a message | does not exist',
-    },
-  },
-  {
-    grid: 'groups',
     action: 'Block',
     delegated: {
       file: 'apps/chat-delivery-service/src/controllers/members.controller.blocks.spec.ts',
-      needle: 'USER_BLOCKED',
+      needle: 'refuses with USER_BLOCKED and writes nothing',
     },
   },
 ];

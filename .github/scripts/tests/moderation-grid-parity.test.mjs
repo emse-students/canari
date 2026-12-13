@@ -144,6 +144,12 @@ function main() {
     ]);
   else ok('every grid heading of the page is mapped');
 
+  // A floor: a regex that stopped matching would otherwise make every comparison below vacuous.
+  if (page.rows.size === 0)
+    no('the page yields rows', ['no grid row was read from the page: the table format changed?']);
+  if (specs.rows.size === 0)
+    no('the specs yield rows', ['no `grid:`/`action:` row was read from the specs: the spec shape changed?']);
+
   const label = (id) => id.replace('\u0000', ': ');
   const missing = [...page.rows].filter((r) => !specs.rows.has(r)).map(label);
   if (missing.length) no('every row of the page has a row in a grid spec', missing);

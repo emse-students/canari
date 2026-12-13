@@ -24,8 +24,11 @@ import { ForbiddenException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
-import { REPORT_CONTENT_TYPES } from './entities/content-report.entity';
-import { AUTO_HIDE_THRESHOLD } from './moderation.service';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CreateReportDto } from './dto/moderation.dto';
+import { LivesService } from '../lives/lives.service';
+import { PostsService } from '../posts/posts.service';
 import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
 import { memberCanModerateSql } from '../channels/moderation-grant';
 import { MODERATION_GRANTING_PERMISSIONS, roleGrantsModeration } from '../channels/permissions';
@@ -107,6 +110,7 @@ const R = {
   live: '30000000-0000-4000-8000-000000000006',
   instLive: '30000000-0000-4000-8000-000000000007',
   liveChat: '30000000-0000-4000-8000-000000000008',
+  instLiveChat: '30000000-0000-4000-8000-00000000000b',
   nickname: '30000000-0000-4000-8000-000000000009',
   gone: '30000000-0000-4000-8000-00000000000a',
 } as const;
@@ -129,6 +133,10 @@ type Cells = Partial<Record<Role, boolean>>;
 
 interface Fixture {
   svc: AssociationsService;
+  /** The REAL `PostsService`, built on the prototype: its private `assertMayManage` and `viewerSeesWriter` run as shipped. */
+  posts: PostsService;
+  /** The REAL `LivesService`: its `speaksFor` and `holdsAssociationOf` run as shipped. */
+  lives: LivesService;
   client: Client;
 }
 
@@ -171,17 +179,45 @@ const replayFor = (role: Role): string =>
 const liveFor = (role: Role): string =>
   role === 'IM' ? L.inst : role === 'BC' ? L.personal : L.club;
 
-/** `assertMayManage`'s three terms, each a REAL predicate (the private method itself: `posts.service.can-manage.spec.ts`). */
+/** The REAL `PostsService.assertMayManage` on the fixture's post: a typed 403 is "no". */
 async function mayManagePost(role: Role, post: string, f: Fixture): Promise<boolean> {
-  if (role === 'AP') return true;
   const row = (
-    await f.client.query(`SELECT "authorId", "associationId" FROM posts WHERE id = $1`, [post])
-  ).rows[0] as { authorId: string; associationId: string | null };
+    await f.client.query(`SELECT id, "authorId", "associationId" FROM posts WHERE id = $1`, [post])
+  ).rows[0];
+  const manage = (
+    f.posts as unknown as {
+      assertMayManage: (p: unknown, user: string, admin: boolean) => Promise<string>;
+    }
+  ).assertMayManage.bind(f.posts);
+  return passes(() => manage(row, userOf(role), role === 'AP'));
+}
+
+/** The REAL `PostsService.viewerSeesWriter`, fed the moderation half of the context by the real predicate. */
+async function seesWriter(
+  role: Role,
+  served: { id: string; anonymous?: boolean; associationId?: string | null; authorId: string },
+  f: Fixture
+): Promise<boolean> {
   const user = userOf(role);
-  const publisher = row.associationId
-    ? await f.svc.mayAct(user, row.associationId, POST_AS_ASSO)
-    : row.authorId === user;
-  return publisher || (await f.svc.mayModeratePost(user, post));
+  const moderates = await f.svc.mayModeratePost(user, served.id, adminOpts(role));
+  const sees = (
+    f.posts as unknown as {
+      viewerSeesWriter: (post: unknown, viewer: unknown) => boolean;
+    }
+  ).viewerSeesWriter.bind(f.posts);
+  return sees(served, {
+    viewerId: user,
+    isGlobalAdmin: role === 'AP',
+    moderatedIds: new Set(moderates ? [served.id] : []),
+  });
+}
+
+/** Whether the report route's own validation (`CreateReportDto`) lets `contentType` through. */
+async function reportRouteAccepts(contentType: string): Promise<boolean> {
+  const errors = await validate(
+    plainToInstance(CreateReportDto, { contentType, contentId: 'x', reason: 'spam' })
+  );
+  return !errors.some((e) => e.property === 'contentType');
 }
 
 /** The viewer `CommentIdentityService.viewerFor` would build, from the same real predicates. */
@@ -232,20 +268,21 @@ const mayActOf =
 const reportReadBy = (role: Role, report: string, f: Fixture) =>
   f.svc.mayModerateReport(userOf(role), report, adminOpts(role));
 
-/** `LivesService.holdsAssociationOf`: `POST_AS_ASSO` in the association the live spoke for; false for a personal live. */
-async function liveHolds(role: Role, live: string, f: Fixture): Promise<boolean> {
-  const row = (await f.client.query(`SELECT "associationId" FROM lives WHERE id = $1`, [live]))
-    .rows[0] as { associationId: string | null };
-  if (!row.associationId) return false;
-  return f.svc.mayAct(userOf(role), row.associationId, POST_AS_ASSO);
+/** The owners of a live row, as `LivesService.speaksFor` reads them. */
+async function liveOwners(live: string, f: Fixture) {
+  return (
+    await f.client.query(`SELECT "broadcasterId", "associationId" FROM lives WHERE id = $1`, [live])
+  ).rows[0] as { broadcasterId: string; associationId: string | null };
 }
 
-/** `LivesService.speaksFor`: the live's broadcaster, or a `POST_AS_ASSO` holder of its association. */
+/** The REAL `LivesService.holdsAssociationOf`. */
+async function liveHolds(role: Role, live: string, f: Fixture): Promise<boolean> {
+  return f.lives.holdsAssociationOf(userOf(role), await liveOwners(live, f));
+}
+
+/** The REAL `LivesService.speaksFor`. */
 async function liveSpeaksFor(role: Role, live: string, f: Fixture): Promise<boolean> {
-  const row = (await f.client.query(`SELECT "broadcasterId" FROM lives WHERE id = $1`, [live]))
-    .rows[0] as { broadcasterId: string };
-  if (row.broadcasterId === userOf(role)) return true;
-  return liveHolds(role, live, f);
+  return (await f.lives.speaksFor(userOf(role), await liveOwners(live, f))) !== null;
 }
 
 /** Who reads a reported nickname: the platform admin (recourse) or the community's moderator, never a BDE. */
@@ -280,7 +317,7 @@ const ROWS: GridRow[] = [
     action: 'Participate',
     delegated: {
       file: 'apps/social-service/src/posts/post-openable.integration.spec.ts',
-      needle: 'allowHidden',
+      needle: 'a platform admin by id: moderates, never participates (2026-11-14)',
     },
   },
   {
@@ -305,22 +342,37 @@ const ROWS: GridRow[] = [
     grid: 'posts',
     action: 'See the real author of an anonymous post',
     cells: { AP: true, BM: true, AU: true, RD: false },
-    // `viewerSeesWriter` is private: the author's own term is their id, the others are the real predicate.
-    ask: async (role, f) =>
-      role === 'AU' ? true : f.svc.mayModeratePost(userOf(role), postFor(role), adminOpts(role)),
+    // The REAL private `viewerSeesWriter`, fed an anonymous post of AU.
+    ask: (role, f) =>
+      seesWriter(
+        role,
+        { id: postFor(role), anonymous: true, associationId: null, authorId: U.AU },
+        f
+      ),
   },
   {
     grid: 'posts',
     action: "See the writer of an association's post",
     cells: { AP: true, BM: true, IM: true, HO: false, RD: false },
-    ask: (role, f) => f.svc.mayModeratePost(userOf(role), postFor(role), adminOpts(role)),
+    // The REAL private `viewerSeesWriter`, fed a post published in an association's name.
+    ask: (role, f) =>
+      seesWriter(
+        role,
+        {
+          id: postFor(role),
+          anonymous: false,
+          associationId: role === 'IM' ? A.instSe : A.clubSe,
+          authorId: U.AU,
+        },
+        f
+      ),
   },
   {
     grid: 'posts',
     action: 'Edit the text',
     delegated: {
       file: 'apps/social-service/src/posts/posts.service.can-manage.spec.ts',
-      needle: 'POST_EDIT_PUBLISHER_ONLY',
+      needle: "code: 'POST_EDIT_PUBLISHER_ONLY'",
     },
   },
   {
@@ -344,9 +396,11 @@ const ROWS: GridRow[] = [
   {
     grid: 'posts',
     action: 'Auto-hide',
-    cells: { RD: true },
-    // Five pending reports hide it: the threshold is the page's number.
-    ask: async () => AUTO_HIDE_THRESHOLD === 5,
+    // Behaviour through the real service, in its own spec: the title is the pointer.
+    delegated: {
+      file: 'apps/social-service/src/moderation/moderation.service.spec.ts',
+      needle: 'auto-hides a post at the threshold, and counts content_reports to decide it',
+    },
   },
   // ---- Comments ---------------------------------------------------------------------------
   {
@@ -428,16 +482,19 @@ const ROWS: GridRow[] = [
   {
     grid: 'comments',
     action: 'Auto-hide',
-    cells: { RD: true },
-    ask: async () => AUTO_HIDE_THRESHOLD === 5,
+    delegated: {
+      file: 'apps/social-service/src/moderation/moderation.service.spec.ts',
+      needle: 'hides it on the fifth pending report, in its own transaction',
+    },
   },
   // ---- Lives ------------------------------------------------------------------------------
   {
     grid: 'lives',
     action: 'Watch outside the audience',
     delegated: {
-      file: 'apps/social-service/src/lives/lives.service.ts',
-      needle: 'adminSeesCohort',
+      file: 'apps/social-service/src/lives/lives.integration.spec.ts',
+      needle:
+        'a platform admin watches a replay only where its live would have let them: never outside its audience',
     },
   },
   {
@@ -503,7 +560,11 @@ const ROWS: GridRow[] = [
   {
     grid: 'lives',
     action: 'Auto-hide a chat line',
-    delegated: { file: 'apps/social-service/src/lives/live-chat.service.spec.ts', needle: 'hide' },
+    // A chat line is no post: the report path never auto-hides it.
+    delegated: {
+      file: 'apps/social-service/src/moderation/moderation.service.spec.ts',
+      needle: 'never auto-hides on a report that is not about a post',
+    },
   },
   // ---- Agenda events ----------------------------------------------------------------------
   {
@@ -530,8 +591,8 @@ const ROWS: GridRow[] = [
     grid: 'agenda',
     action: 'Report',
     cells: { AP: false },
-    // `REPORT_CONTENT_TYPES` names no event.
-    ask: async () => (REPORT_CONTENT_TYPES as readonly string[]).includes('event'),
+    // The report route's own validation refuses an event.
+    ask: () => reportRouteAccepts('event'),
   },
   // ---- Forms ------------------------------------------------------------------------------
   {
@@ -568,28 +629,40 @@ const ROWS: GridRow[] = [
     grid: 'forms',
     action: 'Report a form',
     cells: { AP: false },
-    ask: async () => (REPORT_CONTENT_TYPES as readonly string[]).includes('form'),
+    ask: () => reportRouteAccepts('form'),
   },
   {
     grid: 'forms',
     action: "A post's poll",
+    // A post's poll is edited under the post's own edit authority (`assertMayEdit`), asserted there.
     delegated: {
-      file: 'apps/social-service/src/posts/posts.service.poll-edit.spec.ts',
-      needle: 'poll',
+      file: 'apps/social-service/src/posts/posts.service.can-manage.spec.ts',
+      needle: "code: 'POST_EDIT_PUBLISHER_ONLY'",
     },
   },
   {
     grid: 'forms',
     action: 'Close a salon poll',
-    delegated: { file: 'apps/social-service/src/channels/channel.service.spec.ts', needle: 'poll' },
+    delegated: {
+      file: 'apps/social-service/src/channels/channel.service.spec.ts',
+      needle: 'closePoll lets a moderator close another member poll',
+    },
+  },
+  // ---- Groups -----------------------------------------------------------------------------
+  {
+    grid: 'groups',
+    action: 'Report a message',
+    // No report route exists for a message (a privacy decision): the DTO refuses the type.
+    cells: { RD: false },
+    ask: () => reportRouteAccepts('message'),
   },
   // ---- People -----------------------------------------------------------------------------
   {
     grid: 'people',
     action: 'Edit name, campus, cursus, roles',
     delegated: {
-      file: 'apps/core-service/src/users/profile-edit.service.spec.ts',
-      needle: 'describe',
+      file: 'apps/core-service/src/users/admin-person-page.guards.spec.ts',
+      needle: 'refuses a non-admin request with a 403 and lets an admin one through',
     },
   },
   {
@@ -602,7 +675,7 @@ const ROWS: GridRow[] = [
     grid: 'people',
     action: 'Report a person',
     cells: { RD: true },
-    ask: async () => (REPORT_CONTENT_TYPES as readonly string[]).includes('user'),
+    ask: () => reportRouteAccepts('user'),
   },
   {
     grid: 'people',
@@ -614,15 +687,20 @@ const ROWS: GridRow[] = [
     grid: 'people',
     action: "Set another member's nickname",
     cells: { AP: false, BM: false, IM: false, CM: true, RD: false },
-    // Only the community's own moderation grant names anybody: no platform or BDE role holds one.
-    ask: async (role) =>
-      mayWriteCommunityNickname({
+    // The actor's grant is read from the real community seat by the real SQL, then fed to the real rule.
+    ask: async (role, f) => {
+      const seat = (
+        await f.client.query(
+          `SELECT ${memberCanModerateSql('m')} AS ok FROM channel_members m WHERE m."workspaceId" = $1 AND m."userId" = $2`,
+          [WORKSPACE, userOf(role)]
+        )
+      ).rows[0];
+      return mayWriteCommunityNickname({
         actorIsTarget: false,
         isReset: false,
-        actorCanModerate: roleGrantsModeration(
-          role === 'CM' ? [MODERATION_GRANTING_PERMISSIONS[0]] : []
-        ),
-      }),
+        actorCanModerate: seat?.ok === true,
+      });
+    },
   },
   {
     grid: 'people',
@@ -633,11 +711,7 @@ const ROWS: GridRow[] = [
   {
     grid: 'people',
     action: 'Suspend an account',
-    // Decided 2026-11-19 and not built: the backlog entry is the pointer.
-    delegated: {
-      file: 'docs/wiki/backlog.d/a-platform-admin-suspends-an-account-in-canari.md',
-      needle: 'uspen',
-    },
+    // A gap, not a rule: decided 2026-11-19 and not built, so the `[SUSPEND]` todo below stands for it.
   },
   // ---- Reports ----------------------------------------------------------------------------
   {
@@ -664,7 +738,7 @@ const ROWS: GridRow[] = [
     cells: { AP: true, BM: true, IM: true, RD: false },
     ask: async (role, f) =>
       (await reportReadBy(role, role === 'IM' ? R.instLive : R.live, f)) &&
-      (role === 'IM' ? true : await reportReadBy(role, R.liveChat, f)),
+      (await reportReadBy(role, role === 'IM' ? R.instLiveChat : R.liveChat, f)),
   },
   {
     grid: 'reports',
@@ -684,23 +758,24 @@ const ROWS: GridRow[] = [
     action: 'The other moderators of the same place',
     delegated: {
       file: 'apps/social-service/src/spaces/bde-moderation.integration.spec.ts',
-      needle: 'readJournal',
+      needle: "a BDE moderator reads its BDE's acts and its own, never another BDE's",
     },
   },
   {
     grid: 'journal',
     action: 'The person whose content was hidden or deleted, or whose bio was erased',
     delegated: {
-      file: 'apps/social-service/src/moderation/moderation-notice.spec.ts',
-      needle: 'describe',
+      file: 'apps/social-service/src/spaces/bde-moderation.integration.spec.ts',
+      needle:
+        'an erased bio is told once, naming the place captured at ACT time and the reason, never the actor (decision 16)',
     },
   },
   {
     grid: 'journal',
     action: 'The writer of a comment the place owner hid',
     delegated: {
-      file: 'apps/social-service/src/posts/comment-identity.ts',
-      needle: 'Silent for its writer',
+      file: 'apps/social-service/src/posts/comment-identity.spec.ts',
+      needle: 'is read whole by its writer, who is told nothing: no mark, no restore',
     },
   },
 ];
@@ -834,6 +909,7 @@ maybe('THE MODERATION AUTHORITY GRID against PostgreSQL', () => {
       [R.live, 'live', L.club],
       [R.instLive, 'live', L.inst],
       [R.liveChat, 'live_chat', L.club],
+      [R.instLiveChat, 'live_chat', L.inst],
       [R.nickname, 'nickname', `${MEMBER_ROW}@1`],
       [R.gone, 'post', P.goneReport],
     ];
@@ -843,10 +919,12 @@ maybe('THE MODERATION AUTHORITY GRID against PostgreSQL', () => {
         [id, type, contentId]
       );
     }
-    await client.query(`INSERT INTO live_chat_reported_lines VALUES ($1, $2)`, [
-      R.liveChat,
-      L.club,
-    ]);
+    for (const [report, live] of [
+      [R.liveChat, L.club],
+      [R.instLiveChat, L.inst],
+    ]) {
+      await client.query(`INSERT INTO live_chat_reported_lines VALUES ($1, $2)`, [report, live]);
+    }
     // A community: a moderator role, its holder CM, and a member whose nickname somebody else set.
     await client.query(`INSERT INTO channel_roles VALUES ($1, $2, $3)`, [
       ROLE_ROW,
@@ -891,7 +969,16 @@ maybe('THE MODERATION AUTHORITY GRID against PostgreSQL', () => {
       },
       logger: new Logger('moderation-authority.grid'),
     }) as AssociationsService;
-    fixture = { svc, client };
+    const logger = new Logger('moderation-authority.grid');
+    const postsService = Object.assign(Object.create(PostsService.prototype), {
+      associationsService: svc,
+      logger,
+    }) as PostsService;
+    const lives = Object.assign(Object.create(LivesService.prototype), {
+      associations: svc,
+      logger,
+    }) as LivesService;
+    fixture = { svc, posts: postsService, lives, client };
   });
 
   afterAll(async () => {
@@ -988,6 +1075,7 @@ maybe('THE MODERATION AUTHORITY GRID against PostgreSQL', () => {
     it.todo("[NOTICE] posts: Read one's own hidden post, CanaReel or replay, read-only - AU");
     it.todo("[NOTICE] lives: Read one's own hidden replay, read-only - HO");
     it.todo("[NOTICE] lives: Read one's own hidden replay, read-only - BC");
+    it.todo('[SUSPEND] people: Suspend an account - decided 2026-11-19, not built');
     it.todo('[LIVE] reports: live, live_chat - the bureau has no queue for a live_chat line yet');
   });
 });

@@ -356,7 +356,7 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 | Mute / unmute (ONE platform-wide row) | yes | yes, a person of its spaces (U3) | no (U3) | no | no | no |
 | Set another member's nickname | no | no | no | **yes, unless muted** (U4) | clear their own | no |
 | Handle a reported nickname | **recourse**: clears it from the queue (U5) | no | no | **yes**: reads its community's reports, clears or dismisses (U5) | - | a member reports |
-| Suspend an account | open question | - | - | - | - | - |
+| Suspend an account | open question [SUSPEND] | - | - | - | - | - |
 
 - (U1) `CS/users/users.controller.ts` behind `GlobalAdminGuard`, fields in `CS/users/profile-edit.service.ts`.
 - (U2) `PATCH /users/me` is the person's own writer of the bio (`CS/users/dto/user.dto.ts`); a moderator's erasure is `POST /users/:id/bio/erase` (`CS/users/bio-erasure.controller.ts`, built 2026-11-30), which empties it and records the erased text in `bio_erasures`; `profile-edit.service.ts` does not cover the bio. The scope is asked of social-service (`mayModerateUser`, as U3), never copied.
@@ -451,6 +451,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.6` |
 | `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
 | `BIO` | built, recorded and told; no peer reads the row | [the reading, closed 2026-12-12](decisions/2026-12-12/readings-the-owner-counts-as-done.md), [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
+| `SUSPEND` | no account suspension: decided 2026-11-19, not built | [the suspension](backlog.d/a-platform-admin-suspends-an-account-in-canari.md) | `1.10.2` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);
