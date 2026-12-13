@@ -19,6 +19,15 @@ import type { MediaIndex } from './media-index';
 
 beforeAll(() => Logger.overrideLogger(false));
 
+// Moving an object into `ephemeral` stamps the idle window in force: 45 days here, so the stamp
+// is told apart from the 90 days of the constant.
+beforeEach(() => {
+  jest
+    .spyOn(MediaService.prototype, 'readRetention')
+    .mockReturnValue({ chatReelDays: 30, idleFileDays: 45 });
+});
+afterEach(() => jest.restoreAllMocks());
+
 // The account erasure keys its erased-owner record with this secret (erased-owners.ts).
 process.env.JWT_SECRET ??= 'test-erasure-key';
 
@@ -40,6 +49,7 @@ type Entry = {
   ownerId?: string;
   contentType?: string;
   size?: number;
+  idleRetentionMs?: number;
 };
 
 type ServiceInternals = {
@@ -99,7 +109,7 @@ function serviceWith(items: Record<string, Entry>): {
   };
   // The constructor is bypassed, so the Logger it would have built is not there. Silent rather
   // than piped to the console: a spec that prints teaches its reader to skip the line that matters.
-  internals.logger = { log: () => {}, warn: () => {}, error: () => {} };
+  internals.logger = { log: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as never;
   internals.unindexedLogged = new Set();
   internals.sweepIntervalMs = 60_000;
   return { service, deleted };
@@ -462,6 +472,69 @@ describe('MediaService.setRetentionClass', () => {
     expect(deleted).toEqual([]);
     await (service as unknown as ServiceInternals).purgeExpiredMedia();
     expect(deleted).toEqual([UUID_ARCHIVE]);
+  });
+
+  it('stamps the idle window in force on an object moved into ephemeral, and leaves a stamped one alone', async () => {
+    const STAMPED = 7 * 24 * 60 * 60 * 1000;
+    const items: Record<string, Entry> = {
+      [UUID_ARCHIVE]: idle({ retentionClass: 'archive' }),
+      [UUID_CHAT]: idle({ retentionClass: 'ephemeral', idleRetentionMs: STAMPED }),
+    };
+    const { service } = serviceWith(items);
+
+    expect(await service.setRetentionClass([UUID_ARCHIVE, UUID_CHAT], 'ephemeral')).toBe(1);
+    expect(items[UUID_ARCHIVE].idleRetentionMs).toBe(45 * 24 * 60 * 60 * 1000);
+    expect(items[UUID_CHAT].idleRetentionMs).toBe(STAMPED);
+  });
+
+  it('replaces a stale stamp on an archive entry with the current window', async () => {
+    const items: Record<string, Entry> = {
+      [UUID_ARCHIVE]: idle({ retentionClass: 'archive', idleRetentionMs: 1000 }),
+    };
+    const { service } = serviceWith(items);
+
+    expect(await service.setRetentionClass([UUID_ARCHIVE], 'ephemeral')).toBe(1);
+    expect(items[UUID_ARCHIVE].idleRetentionMs).toBe(45 * 24 * 60 * 60 * 1000);
+  });
+
+  it('refuses the batch and mutates NOTHING when the retention read throws', async () => {
+    jest.spyOn(MediaService.prototype, 'readRetention').mockImplementation(() => {
+      throw new Error('retention not held');
+    });
+    const items: Record<string, Entry> = {
+      [UUID_CHAT]: idle({ retentionClass: 'archive' }),
+      [UUID_ARCHIVE]: idle({ retentionClass: 'archive' }),
+    };
+    const { service } = serviceWith(items);
+
+    await expect(service.setRetentionClass([UUID_CHAT, UUID_ARCHIVE], 'ephemeral')).rejects.toThrow(
+      'retention not held'
+    );
+    expect(items[UUID_CHAT].retentionClass).toBe('archive');
+    expect(items[UUID_ARCHIVE].retentionClass).toBe('archive');
+    expect(items[UUID_ARCHIVE].idleRetentionMs).toBeUndefined();
+  });
+
+  it('answers 0, not an error, when every object of the batch is skipped and the read would throw', async () => {
+    const read = jest.spyOn(MediaService.prototype, 'readRetention').mockImplementation(() => {
+      throw new Error('retention not held');
+    });
+    const items: Record<string, Entry> = {
+      [UUID_CHAT]: idle({ retentionClass: 'ephemeral' }),
+      [UUID_LOGO]: idle({ publicAsset: true, contentType: 'image/webp' }),
+    };
+    const { service } = serviceWith(items);
+
+    expect(await service.setRetentionClass([UUID_CHAT, UUID_LOGO], 'ephemeral')).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('stamps nothing when the object moves to another class', async () => {
+    const items: Record<string, Entry> = { [UUID_UNCLASSIFIED]: idle({}) };
+    const { service } = serviceWith(items);
+
+    expect(await service.setRetentionClass([UUID_UNCLASSIFIED], 'archive')).toBe(1);
+    expect(items[UUID_UNCLASSIFIED].idleRetentionMs).toBeUndefined();
   });
 
   it('never makes a public asset sweepable', async () => {
