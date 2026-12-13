@@ -13,6 +13,7 @@
  * GATED ON `SOCIAL_IT_DATABASE_URL`, like the other integration files (see `bookings.integration.spec.ts`).
  */
 import { readFileSync, readdirSync } from 'fs';
+import { createNotificationPreferenceTable } from '../posts/post-notifications.it-schema';
 import { join } from 'path';
 import { createHmac, randomUUID } from 'crypto';
 import type { AddressInfo } from 'net';
@@ -173,6 +174,7 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
     });
     await ds.initialize();
     // The tables of other owners the API reads, in the shape it reads them.
+    await createNotificationPreferenceTable((sql) => q(sql));
     await q(
       `CREATE TABLE associations (id uuid PRIMARY KEY, name varchar, archived boolean NOT NULL DEFAULT false,
          "logoUrl" varchar, "logoMediaId" uuid)`
@@ -227,6 +229,12 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
     // answered on the account alone would let "ownerId grants nothing" and "the organiser of A on
     // B's space" pass whatever the service did.
     const associations = {
+      listFlagHolders: async (associationId: string, flag: number) =>
+        flag === AssociationPermissionFlag.MANAGE_BOOKINGS
+          ? [...grants]
+              .filter((g) => g.endsWith(`:${associationId}`))
+              .map((g) => g.slice(0, g.indexOf(':')))
+          : [],
       mayAct: async (userId: string, associationId: string, flag: number) =>
         flag === AssociationPermissionFlag.MANAGE_BOOKINGS &&
         grants.has(`${userId}:${associationId}`),
@@ -346,7 +354,8 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
       repo(BookingParticipant),
       repo(BookingResource),
       repo(BookingSpace),
-      pipeline
+      pipeline,
+      associations
     );
     reminders = new BookingReminderScheduler(repo(Booking), notices);
     service = new BookingsService(
@@ -2629,6 +2638,39 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
       expect((await q(`SELECT "reminderSentAt" FROM bookings WHERE id = $1`, [id]))[0]).toEqual({
         reminderSentAt: null,
       });
+    });
+
+    it('a booking tells the managers who opted in, never the booker, and nobody by default', async () => {
+      const { space, resourceIds } = await setup();
+      // ORGA manages the space (MANAGE_BOOKINGS) and has not touched the setting: told nothing.
+      await book(space.id, resourceIds[0], '09:00', '09:30', ALICE);
+      expect(tos('booking_new')).toEqual([]);
+      // Turned on (the account lists the category), ORGA is told, with the booker as the actor.
+      await q(
+        `INSERT INTO notification_preference ("userId", "enabledCategories") VALUES ($1, '["booking_managers"]')
+         ON CONFLICT ("userId") DO UPDATE SET "enabledCategories" = '["booking_managers"]'`,
+        [ORGA]
+      );
+      told.length = 0;
+      await book(space.id, resourceIds[0], '09:30', '10:00', ALICE);
+      expect(tos('booking_new')).toEqual([ORGA]);
+      expect(told.find((t) => t.type === 'booking_new')).toMatchObject({
+        actorId: ALICE,
+        text: 'Salle de musique · 09:30',
+      });
+      // The manager who books is the booker: never told of their own booking.
+      told.length = 0;
+      await book(space.id, resourceIds[0], '10:00', '10:30', ORGA);
+      expect(tos('booking_new')).toEqual([]);
+      // Switched off again (listed in disabledCategories too): told nothing.
+      await q(
+        `UPDATE notification_preference SET "disabledCategories" = '["booking_managers"]' WHERE "userId" = $1`,
+        [ORGA]
+      );
+      told.length = 0;
+      await book(space.id, resourceIds[0], '10:30', '11:00', ALICE);
+      expect(tos('booking_new')).toEqual([]);
+      await q(`DELETE FROM notification_preference WHERE "userId" = $1`, [ORGA]);
     });
 
     it('a booking tells its participants, and the holder of a booking made on their behalf', async () => {

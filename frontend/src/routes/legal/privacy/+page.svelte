@@ -569,16 +569,19 @@
           retrait, d'un ajout et, avant le créneau, par un rappel ; Canari enregistre pour cela le
           délai de rappel que chacun choisit, et l'heure à laquelle ce rappel est parti. Le message
           qu'un organisateur joint à une annulation n'est pas conservé avec la réservation : il ne
-          figure que dans la notification. Sur un espace accessible par son seul lien, la
-          notification sur l'écran verrouillé ne nomme ni l'espace ni l'organisateur. Dans
-          l'application, la notification nomme le lieu (l'espace et la ressource, qui peut porter le
-          nom d'une personne ; rien sur un espace accessible par son seul lien) et le début du
-          créneau. Ces notifications, message, lieu et début du créneau compris, sont supprimées au
-          bout de 90 jours, comme toute notification dans l'application, y compris lorsque l'espace
-          a été supprimé entre-temps. Quand vous demandez un lien d'abonnement à l'agenda, Canari
-          enregistre votre identifiant et l'agenda choisi (campus, formation ou association) jusqu'à
-          ce que vous révoquiez vos liens, que l'association soit supprimée ou que votre compte le
-          soit ; quiconque détient ce lien voit ce que vous voyez de cet agenda, et rien de plus.
+          figure que dans la notification. Les organisateurs d'un espace qui l'ont activé dans leurs
+          réglages (désactivé par défaut) sont aussi prévenus d'une nouvelle réservation : la
+          notification nomme la personne qui l'a faite, le lieu et le créneau. Sur un espace
+          accessible par son seul lien, la notification sur l'écran verrouillé ne nomme ni l'espace
+          ni l'organisateur. Dans l'application, la notification nomme le lieu (l'espace et la
+          ressource, qui peut porter le nom d'une personne ; rien sur un espace accessible par son
+          seul lien) et le début du créneau. Ces notifications, message, lieu et début du créneau
+          compris, sont supprimées au bout de 90 jours, comme toute notification dans l'application,
+          y compris lorsque l'espace a été supprimé entre-temps. Quand vous demandez un lien
+          d'abonnement à l'agenda, Canari enregistre votre identifiant et l'agenda choisi (campus,
+          formation ou association) jusqu'à ce que vous révoquiez vos liens, que l'association soit
+          supprimée ou que votre compte le soit ; quiconque détient ce lien voit ce que vous voyez
+          de cet agenda, et rien de plus.
         </dd>
       </div>
       <div>

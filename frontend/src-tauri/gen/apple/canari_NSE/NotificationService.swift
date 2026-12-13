@@ -374,6 +374,8 @@ class NotificationService: UNNotificationServiceExtension {
     // An edit (owner, 2026-11-02): the booking was moved, or the reader taken off it.
     case "social_booking_changed": composed = actorTitled("booking_changed")
     case "social_booking_removed": composed = actorTitled("booking_removed")
+    // A booking made on a space the reader manages (opt-in, decision 2026-12-13).
+    case "social_booking_new": composed = actorTitled("booking_new")
     // The openings told to an association's followers (engagement WP-4): the association names
     // the title, the space's name or the event's title is the body.
     case "social_booking_open": composed = actorTitled("booking_open")

@@ -23,7 +23,15 @@ const logger = new Logger('NotificationCategory');
  */
 
 /** chat-delivery's `OPT_IN_CATEGORIES`: never PUSHED until the account turns the push on. */
-export const OPT_IN_CATEGORIES = ['suggestions'] as const;
+export const OPT_IN_CATEGORIES = ['suggestions', 'booking_managers'] as const;
+
+/**
+ * A NEW BOOKING TOLD TO THE PEOPLE WHO MANAGE ITS SPACE (owner, 2026-12-13, docs/wiki/decisions/
+ * 2026-12-13/a-new-booking-can-notify-its-managers.md, charter principle 3). OFF until the account
+ * turns it on, and a SINGLE switch: the bell row and the push are both written only for an account
+ * whose `"enabledCategories"` lists it (`recipientsOptedIn`), so one gesture silences both.
+ */
+export const BOOKING_MANAGERS_CATEGORY = 'booking_managers';
 
 /** The category of every suggestion: in the app on by default, its push opt-in. */
 export const SUGGESTIONS_CATEGORY = 'suggestions';
@@ -51,6 +59,31 @@ export function pushCategoryOffSql(user: string, category: string): string {
      OR (${category} IN (${OPT_IN_SQL})
          AND NOT EXISTS (SELECT 1 FROM notification_preference nc_e
                           WHERE nc_e."userId" = ${user} AND nc_e."enabledCategories" ? ${category})))`;
+}
+
+/**
+ * `recipients` minus every reader who has NOT turned `category` on - an opt-in category with a single
+ * switch (`BOOKING_MANAGERS_CATEGORY`): the account's `"enabledCategories"` lists it and its
+ * `"disabledCategories"` does not. An account with no row is not kept. THROWS on a failed read, like
+ * {@link recipientsWithCategoryOn}: the caller's own log names the notice, and writing every row
+ * anyway would send what nobody asked for.
+ */
+export async function recipientsOptedIn(
+  manager: Pick<EntityManager, 'query'>,
+  category: string,
+  recipients: readonly string[]
+): Promise<string[]> {
+  if (recipients.length === 0) return [];
+  const rows: { userId: string }[] = await manager.query(
+    `SELECT "userId" FROM notification_preference
+      WHERE "userId" = ANY($1::varchar[]) AND "enabledCategories" ? $2::text
+        AND NOT "disabledCategories" ? $2::text`,
+    [[...recipients], category]
+  );
+  const on = new Set(rows.map((row) => row.userId));
+  const kept = recipients.filter((id) => on.has(id));
+  logger.debug(`[NOTIFY] category=${category}: ${kept.length} of ${recipients.length} opted in`);
+  return kept;
 }
 
 /**
@@ -147,6 +180,7 @@ export const NOTIFICATION_TYPE_CATEGORY: Readonly<Record<NotificationType, strin
   booking_reminder: 'bookings',
   booking_changed: 'bookings',
   booking_removed: 'bookings',
+  booking_new: BOOKING_MANAGERS_CATEGORY,
   booking_open: 'bookings',
   member_repost: 'posts',
   friend_reaction: 'posts',
@@ -237,6 +271,7 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, string | null>> = 
   booking_reminder: null,
   booking_changed: null,
   booking_removed: null,
+  booking_new: null,
   booking_open: null,
   member_repost: null,
   admin_profile_correction: null,

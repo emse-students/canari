@@ -62,6 +62,7 @@ import {
   eventOpenContent,
   bookingChangedContent,
   bookingRemovedContent,
+  bookingNewContent,
   bookingWithdrawnContent,
   publicMediaIconId,
   MENTION_TOKEN_RE,
@@ -622,6 +623,10 @@ export class PostNotificationsService {
         return withIcon(bookingChangedContent(actorName, text), icon);
       case 'booking_removed':
         return withIcon(bookingRemovedContent(actorName, text), icon);
+      // A new booking told to a manager who opted in (2026-12-13): `actorName` is the BOOKER, `text`
+      // the place and the slot (`bookingNewLine`).
+      case 'booking_new':
+        return bookingNewContent(actorName, text);
       // The openings told to an association's followers (engagement WP-4). `actorName` is the
       // ASSOCIATION, `text` the space's name (empty for a link-only one) or the event's title. The
       // picture is the association's logo (`pushIconOf`: the scheduler's actor is the platform, so
