@@ -117,7 +117,7 @@ describe('heldGroupStandings', () => {
 
 describe('mirrorGroupNames', () => {
   it('sends the standings, and rewrites when only a date changed', async () => {
-    await mirrorGroupNames(me, { g1: 'A' }, { g1: { at: 100 } });
+    await mirrorGroupNames(me, { g1: 'A' }, { g1: { at: 100 } }, []);
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A' },
@@ -125,7 +125,7 @@ describe('mirrorGroupNames', () => {
       unnamed: [],
     });
     // Same name, newer date (a rename restating the same text): the copy must learn the date.
-    await mirrorGroupNames(me, { g1: 'A' }, { g1: { at: 200 } });
+    await mirrorGroupNames(me, { g1: 'A' }, { g1: { at: 200 } }, []);
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
@@ -146,7 +146,7 @@ describe('mirrorGroupNames', () => {
   });
 
   it('restates the whole set for the signed-in account, once per change', async () => {
-    await mirrorGroupNames(me, { g1: 'A', g2: 'B' });
+    await mirrorGroupNames(me, { g1: 'A', g2: 'B' }, {}, []);
     expect(invoke).toHaveBeenCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A', g2: 'B' },
@@ -154,10 +154,10 @@ describe('mirrorGroupNames', () => {
       unnamed: [],
     });
     // The same set, in another order: nothing to write.
-    await mirrorGroupNames(me, { g2: 'B', g1: 'A' });
+    await mirrorGroupNames(me, { g2: 'B', g1: 'A' }, {}, []);
     expect(invoke).toHaveBeenCalledTimes(1);
     // A rename and a group gone: the new whole set.
-    await mirrorGroupNames(me, { g1: 'A2' });
+    await mirrorGroupNames(me, { g1: 'A2' }, {}, []);
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A2' },
@@ -169,7 +169,7 @@ describe('mirrorGroupNames', () => {
   it('keeps a failed set owed, and the next flush writes it', async () => {
     invoke.mockRejectedValueOnce(new Error('disk full'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await mirrorGroupNames(me, { g1: 'A' });
+    await mirrorGroupNames(me, { g1: 'A' }, {}, []);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[GROUP_NAME_MIRROR] store failed'));
     await flushGroupNameMirror();
     expect(invoke).toHaveBeenCalledTimes(2);
@@ -184,9 +184,9 @@ describe('mirrorGroupNames', () => {
 
   it('writes nothing off the mobile app, or for no account', async () => {
     mobile = false;
-    await mirrorGroupNames(me, { g1: 'A' });
+    await mirrorGroupNames(me, { g1: 'A' }, {}, []);
     mobile = true;
-    await mirrorGroupNames(' ', { g1: 'A' });
+    await mirrorGroupNames(' ', { g1: 'A' }, {}, []);
     expect(invoke).not.toHaveBeenCalled();
   });
 
@@ -196,9 +196,9 @@ describe('mirrorGroupNames', () => {
     invoke.mockImplementationOnce(() => gate);
     const a = 'a'.repeat(64);
     const b = 'b'.repeat(64);
-    const first = mirrorGroupNames(a, { g1: 'A' });
+    const first = mirrorGroupNames(a, { g1: 'A' }, {}, []);
     // The switch: the next account's set is noted while the first write is in flight.
-    const second = mirrorGroupNames(b, { g2: 'B' });
+    const second = mirrorGroupNames(b, { g2: 'B' }, {}, []);
     release(STORED);
     await first;
     await second;
@@ -213,8 +213,8 @@ describe('a missing cache key', () => {
   it('keeps the set owed, says so once, and writes it when the key is back', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     invoke.mockResolvedValue({ outcome: 'noKey' });
-    await mirrorGroupNames(me, { g1: 'A' });
-    await mirrorGroupNames(me, { g1: 'A2' });
+    await mirrorGroupNames(me, { g1: 'A' }, {}, []);
+    await mirrorGroupNames(me, { g1: 'A2' }, {}, []);
     expect(warn).toHaveBeenCalledTimes(1);
     invoke.mockResolvedValue(STORED);
     await flushGroupNameMirror();
@@ -226,7 +226,7 @@ describe('a missing cache key', () => {
     });
     // Written: the same set again writes nothing.
     const calls = invoke.mock.calls.length;
-    await mirrorGroupNames(me, { g1: 'A2' });
+    await mirrorGroupNames(me, { g1: 'A2' }, {}, []);
     expect(invoke.mock.calls.length).toBe(calls);
     warn.mockRestore();
   });
@@ -234,14 +234,14 @@ describe('a missing cache key', () => {
 
 describe('forgetGroupNameMirror', () => {
   it('removes the copy of the account leaving, and the next session writes again', async () => {
-    await mirrorGroupNames(me, { g1: 'A' });
+    await mirrorGroupNames(me, { g1: 'A' }, {}, []);
     await forgetGroupNameMirror(me);
     expect(invoke).toHaveBeenLastCalledWith('forget_group_names', { userId: me });
     // The sign-out runs while the session still reads as signed in: a row change then writes nothing.
-    await mirrorGroupNames(me, { g1: 'A', g2: 'B' });
+    await mirrorGroupNames(me, { g1: 'A', g2: 'B' }, {}, []);
     expect(invoke).toHaveBeenLastCalledWith('forget_group_names', { userId: me });
     openGroupNameMirror(me);
-    await mirrorGroupNames(me, { g1: 'A' });
+    await mirrorGroupNames(me, { g1: 'A' }, {}, []);
     expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
       userId: me,
       names: { g1: 'A' },

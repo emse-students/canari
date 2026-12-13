@@ -144,8 +144,8 @@ function signatureOf(
 export async function mirrorGroupNames(
   account: string,
   names: Record<string, string>,
-  standings: GroupNameStandings = {},
-  unnamed: string[] = []
+  standings: GroupNameStandings,
+  unnamed: string[]
 ): Promise<void> {
   const who = ownerOf(account);
   if (!who) return;

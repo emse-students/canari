@@ -344,16 +344,32 @@ pub(crate) struct HeldSet {
     /// restatement, named or not). A relay never meets one: only a group the WebView has never seen can be a
     /// newcomer's ([`learn_group_name`]).
     pub unnamed: std::collections::BTreeSet<String>,
+    /// The FORMAT MARKER: this copy was written by a restatement that carried the known-unnamed ids. A copy
+    /// without it predates them (an unattended update), so no relay is taken until the first restatement.
+    pub restated: bool,
 }
 
 impl HeldSet {
+    /// Keeps at most [`GROUP_NAMES_MAX`] known-unnamed markers, the last ids going first. A dropped marker
+    /// reopens its group to a relayed name, so it is said loudly.
+    fn cap_unnamed(&mut self) {
+        let mut dropped = 0usize;
+        while self.unnamed.len() > GROUP_NAMES_MAX {
+            self.unnamed.pop_last();
+            dropped += 1;
+        }
+        if dropped > 0 {
+            log::error!(
+                "[GROUP_NAME_MIRROR] over {GROUP_NAMES_MAX} known-unnamed groups - {dropped} markers dropped, those groups can take a relayed name"
+            );
+        }
+    }
+
     /// Keeps at most [`GROUP_NAMES_MAX`] groups, the last keys going first - deterministic. Returns
     /// the ids it dropped, so a caller that just added one can say it was not kept.
     fn enforce_cap(&mut self) -> Vec<String> {
         if self.names.len() <= GROUP_NAMES_MAX {
-            while self.unnamed.len() > GROUP_NAMES_MAX {
-                self.unnamed.pop_last();
-            }
+            self.cap_unnamed();
             return Vec::new();
         }
         let excess = self.names.len() - GROUP_NAMES_MAX;
@@ -363,9 +379,7 @@ impl HeldSet {
             self.standings.remove(id);
             self.relayed.remove(id);
         }
-        while self.unnamed.len() > GROUP_NAMES_MAX {
-            self.unnamed.pop_last();
-        }
+        self.cap_unnamed();
         log::warn!("[GROUP_NAME_MIRROR] over {GROUP_NAMES_MAX} groups - {excess} dropped");
         dropped
     }
@@ -397,6 +411,9 @@ impl HeldSet {
             .collect();
         if !unnamed.is_empty() {
             inner["unnamed"] = serde_json::json!(unnamed);
+        }
+        if self.restated {
+            inner["restated"] = true.into();
         }
         inner
     }
@@ -435,6 +452,7 @@ impl HeldSet {
                 }
             }
         }
+        set.restated = inner.get("restated").and_then(|r| r.as_bool()) == Some(true);
         set
     }
 }
@@ -530,6 +548,7 @@ pub(crate) fn replace_group_names_known(
             kept.unnamed.insert(id.to_string());
         }
     }
+    kept.restated = true;
     let _lock = lock_names(dir)?;
     // A copy that is absent, another account's, or does not open holds nothing to keep.
     let held = match read_set(dir, &owner, Some(key)) {
@@ -579,6 +598,9 @@ pub(crate) enum NameLesson {
     NotNewer,
     /// A RELAYED name (a `memberAdded` frame's) met a copy that already holds a name of its own.
     AlreadyHeld,
+    /// A RELAYED name met a copy written before the known-unnamed markers existed (or never restated): the
+    /// WebView has not yet said which groups it knows, so no relay is taken until its first restatement.
+    CopyPredatesMarkers,
     /// A RELAYED name from a frame that does not add THIS device's user: only a newcomer can lack the name.
     NotNewcomer,
     /// The frame is not a name statement the app would take.
@@ -611,6 +633,7 @@ impl NameLesson {
             NameLesson::NotNewer => "not-newer".to_string(),
             NameLesson::AlreadyHeld => "already-held".to_string(),
             NameLesson::NotNewcomer => "not-newcomer".to_string(),
+            NameLesson::CopyPredatesMarkers => "copy-predates-markers".to_string(),
             NameLesson::Refused(cause) => format!("refused-{}", cause.token()),
             NameLesson::NotAGroup => "not-a-group".to_string(),
             NameLesson::OverCap => "over-cap".to_string(),
@@ -733,6 +756,12 @@ pub(crate) fn learn_group_name(
         // AND the WebView does not know the group: a known-unnamed group is an existing one, and a
         // forger could name every member as a newcomer. Stored with no standing, so any other word
         // overrides it.
+        if !set.restated {
+            log::warn!(
+                "[GROUP_NAME_MIRROR] a relayed name meets a copy with no known-groups marker - refused until the first restatement"
+            );
+            return NameLesson::CopyPredatesMarkers;
+        }
         let held = set.names.contains_key(group_id) && !set.relayed.contains(group_id);
         if held || set.unnamed.contains(group_id) {
             log::debug!(
@@ -1420,6 +1449,7 @@ mod tests {
     #[test]
     fn a_relayed_name_is_taken_onto_an_empty_copy_and_any_other_word_overrides_it() {
         let dir = temp_dir("relay-empty");
+        restate_nothing(&dir);
         assert_eq!(
             learn(
                 &dir,
@@ -1454,6 +1484,7 @@ mod tests {
     #[test]
     fn a_real_statement_overrides_a_provisional_name_whatever_its_date() {
         let dir = temp_dir("relay-then-statement");
+        restate_nothing(&dir);
         learn(
             &dir,
             OWNER,
@@ -1496,6 +1527,7 @@ mod tests {
     #[test]
     fn a_second_relay_replaces_a_provisional_one() {
         let dir = temp_dir("relay-twice");
+        restate_nothing(&dir);
         learn(&dir, OWNER, Some(&KEY), "g1", &relay("First", &[OWNER]), T0);
         assert_eq!(
             learn(
@@ -1542,6 +1574,62 @@ mod tests {
         assert_eq!(
             lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
             Ok("Les ROOTz".into())
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The WebView's first restatement of an account with no group yet: writes the format marker.
+    fn restate_nothing(dir: &Path) {
+        replace_group_names(dir, OWNER, &KEY, &BTreeMap::new(), &BTreeMap::new()).unwrap();
+    }
+
+    /// A copy written before the known-unnamed markers (no format marker) takes no relay until the first
+    /// restatement: an unattended update must not reopen every unnamed group to a forged name.
+    #[test]
+    fn a_copy_predating_the_markers_takes_no_relay_until_it_is_restated() {
+        let dir = temp_dir("relay-predates");
+        // A legacy copy: the sealed document with names but no `restated` marker.
+        let legacy = HeldSet {
+            names: names(&[("g9", "Old")]),
+            ..HeldSet::default()
+        };
+        write_set(&dir, OWNER, &KEY, &legacy).unwrap();
+        assert_eq!(
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &relay("Forged", &[OWNER]),
+                T0
+            ),
+            NameLesson::CopyPredatesMarkers
+        );
+        assert!(lookup_group_name(&dir, OWNER, Some(&KEY), "g1").is_err());
+        // A real statement is unaffected by the marker.
+        assert_eq!(
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &statement("Real", T0, None),
+                T0
+            ),
+            NameLesson::Taken
+        );
+        // The first restatement writes the marker: a newcomer's relay is then taken.
+        restate_nothing(&dir);
+        assert_eq!(
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g2",
+                &relay("Newcomer", &[OWNER]),
+                T0
+            ),
+            NameLesson::Taken
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1609,6 +1697,7 @@ mod tests {
     #[test]
     fn a_restatement_drops_a_relayed_name_the_webview_does_not_confirm() {
         let dir = temp_dir("relay-restated");
+        restate_nothing(&dir);
         learn(
             &dir,
             OWNER,
