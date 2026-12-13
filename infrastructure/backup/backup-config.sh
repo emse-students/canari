@@ -44,3 +44,9 @@ RESTIC_REPO_DIR="${RESTIC_REPO_DIR:-${BACKUP_DIR}/restic-objects}"
 RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/home/canari/.cache/restic}"
 RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-/home/canari/.config/canari/restic-password}"
 RESTIC_IMAGE="${RESTIC_IMAGE:-restic/restic:latest}"
+
+# The directory ON THE OFFSITE HOST where the hypervisor's root script mirrors its newest dump per
+# container; only backup-report.sh reads it. NO DEFAULT (a private path, and this repository is
+# public): the `backups` job gets it from the GitHub repository variable HYPERVISOR_MIRROR_DIR.
+# EMPTY = the check is skipped, and the report says so.
+HYPERVISOR_MIRROR_DIR="${HYPERVISOR_MIRROR_DIR-}"

@@ -874,6 +874,7 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     // An edit (owner, 2026-11-02): the booking was moved, or the reader taken off it.
     @"social_booking_changed" : @"booking_changed",
     @"social_booking_removed" : @"booking_removed",
+    @"social_booking_new" : @"booking_new",
     // The openings told to an association's followers (engagement WP-4): the association names
     // the title, the space's name or the event's title is the body.
     @"social_booking_open" : @"booking_open",

@@ -9010,6 +9010,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_social_booking_removed_title, actor),
                 arg.ifEmpty { res.getString(R.string.notif_social_booking_removed_body) }
             )
+            // A booking made on a space the reader manages (opt-in, decision 2026-12-13): the
+            // booker names the title, "place · slot" is the body.
+            "social_booking_new" -> Pair(
+                res.getString(R.string.notif_social_booking_new_title, actor),
+                arg.ifEmpty { res.getString(R.string.notif_social_booking_new_body) }
+            )
             // A campus trend, told as a SUGGESTION (engagement WP-10, owner 2026-11-10): the title
             // is "Suggestion : " and the post's opening - "une publication" when the server sends
             // none - and the body names a followed account who liked it ("Aimée par Léa et 9
