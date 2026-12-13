@@ -13,6 +13,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { callsAllowedFor, GroupMember } from '../entities/group-member.entity';
 import { type Group, isSelfConversation } from '../entities/group.entity';
+import { devicePresenceKey } from './addressing';
 import { cutUserId } from '../utils/log-repeat';
 import { PushToken } from '../entities/push-token.entity';
 import * as jwt from 'jsonwebtoken';
@@ -225,9 +226,17 @@ export interface SiblingCallStatusResponse {
   groupId?: string;
 }
 
-const USER_CALL_PRESENCE_TTL_SEC = 2 * 60 * 60;
 /** The longest call a room binding outlives: past it the room id names nothing. */
 const MAX_CALL_SEC = 4 * 60 * 60;
+
+/**
+ * The BACKSTOP lease of a presence claim, never its proof: a claim is believed only while its
+ * device's gateway presence key exists (`getSiblingCallStatus`), so a killed app is disbelieved the
+ * moment its socket is gone. The lease only bounds a device that stays online but never sent its
+ * clear; it equals the longest call, past which the claim names nothing anyway, so it never cuts a
+ * live call short and no longer decides correctness.
+ */
+export const USER_CALL_PRESENCE_BACKSTOP_SEC = MAX_CALL_SEC;
 
 /**
  * THE ring window: how long a callee may answer. The single source - the caller's timer, the
@@ -1116,7 +1125,8 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Records whether this device is currently in an active call (Redis, per user).
-   * Used so sibling devices can warn the user on app open.
+   * Used so sibling devices can warn the user on app open. The claim records its device id, which
+   * is what `getSiblingCallStatus` checks against the gateway's presence key.
    */
   async reportCallPresence(
     userId: string,
@@ -1151,7 +1161,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       groupId: body.groupId,
       updatedAt: Date.now(),
     };
-    await this.redis.set(key, JSON.stringify(payload), 'EX', USER_CALL_PRESENCE_TTL_SEC);
+    await this.redis.set(key, JSON.stringify(payload), 'EX', USER_CALL_PRESENCE_BACKSTOP_SEC);
     this.logger.debug(
       `[calls] presence active user=${userId} device=${deviceId} call=${body.callId ?? '?'}`
     );
@@ -1163,10 +1173,10 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
    *
    * A presence is a CLAIM about a call, believed only while the call it names still has its room
    * binding (`callRoomKey`): a presence naming no call, or a call whose room is gone, is not a call
-   * in progress, and its key is deleted here instead of waiting for its own 2h lease. The binding
-   * is itself a lease (ring window plus the longest call), so this bounds a stale claim by the
-   * call's own life; it cannot prove a killed app's call over inside that life (the seats live in
-   * call-service's memory, see the wiki).
+   * in progress, and its key is deleted here instead of waiting for its own lease. It is also
+   * believed only while the CLAIMANT device is online (`user:online:<user>:<device>`, written and
+   * removed by chat-gateway with the device's sockets): a killed app loses its socket, so its claim
+   * is disbelieved deterministically, with no clock of ours.
    */
   async getSiblingCallStatus(userId: string, deviceId: string): Promise<SiblingCallStatusResponse> {
     if (!deviceId?.trim()) {
@@ -1180,6 +1190,16 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     try {
       const parsed = JSON.parse(raw) as UserCallPresence;
       if (!parsed.deviceId || parsed.deviceId === deviceId) {
+        return { active: false };
+      }
+      const online = await this.redis.exists(devicePresenceKey(userId, parsed.deviceId));
+      if (!online) {
+        // The expected proof path (a killed app, or a chat socket gap), not a fault. The claim is
+        // KEPT: the claimant may be back online (reconnect, background call) before its call ends,
+        // and the backstop lease already bounds the key.
+        this.logger.debug(
+          `[calls] presence user=${userId} device=${parsed.deviceId} claims call=${parsed.callId ?? '?'} but the device is offline - not believed, claim kept`
+        );
         return { active: false };
       }
       const bound = parsed.callId ? await this.readRoomBinding(parsed.callId) : null;
