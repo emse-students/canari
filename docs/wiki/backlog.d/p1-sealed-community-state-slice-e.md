@@ -5,7 +5,7 @@ target: 1.10.2
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 Split off on 2026-12-07 (owner: "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md))
-from [slice E of the names entry](p1-encrypt-the-names-of-groups-communities-and-salons.md), so that
+from [slice E of the names entry](../protocols/sealed-names.md), so that
 `1.9.0` ships on 2026-12-09 with every other P1 done. The names of groups were sealed by slices A to D;
 what is left here is the COMMUNITY and salon side, which is 2 to 4 weeks of work and cannot finish
 by then. Principle 1 of [Nos principes](../../principes.md) is why it stays P1.

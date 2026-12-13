@@ -28,6 +28,11 @@ function settledAs(liveId: string | null): AccountLiveness {
 }
 
 let tauri = false;
+const apiFetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+vi.mock('$lib/utils/apiFetch', () => ({
+  apiFetch: (u: string, i?: RequestInit) => apiFetchMock(u, i),
+}));
+vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => 'https://core.test' }));
 vi.mock('$lib/utils/openExternal', () => ({ isTauriRuntime: () => tauri }));
 
 const invokeMock = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => undefined);
@@ -86,6 +91,8 @@ const KEY_B = 'Hx4dHBsaGRgXFhUUExIREA8ODQwLCgkIBwYFBAMCAQA=';
 
 describe('wipeDeletedAccountLocalData', () => {
   beforeEach(() => {
+    apiFetchMock.mockReset();
+    apiFetchMock.mockResolvedValue(new Response('{"recorded":true}', { status: 201 }));
     order.length = 0;
     tauri = false;
     storeWasOpen = false;
@@ -430,6 +437,31 @@ describe('wipeDeletedAccountLocalData - what else goes with the account', () => 
     expect(order).toEqual([]);
     expect(localStorage.getItem(ACCOUNT_KEY.salonUnsent('abc'))).toBe('their texts');
     expect(pendingDeletedAccountWipes()).toEqual(['Abc']);
+  });
+
+  it('tells the server of a case collision, with evidence and no account id, and wipes nothing', async () => {
+    // The refusal keeps the wipe OWED for ever; the report is how the human who decides hears of it.
+    // Without the call in the wipe's refusal branch, no request leaves and this fails.
+    localStorage.setItem(ACCOUNT_KEY.deviceId('qrs'), 'dev-1');
+    markDeletedAccountWipePending('Qrs');
+    expect(await wipeDeletedAccountLocalData('Qrs', AFTER_DELETE)).toEqual([
+      REFUSED_CASE_COLLISION,
+    ]);
+    await vi.waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+    const [url, init] = apiFetchMock.mock.calls[0];
+    expect(url).toBe('https://core.test/api/users/me/client-anomaly');
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      kind: 'wipe-case-collision',
+      reason: 'deleted',
+      twins: 1,
+      twinsAlsoOwed: 0,
+      ownIdLowerCase: false,
+      native: false,
+    });
+    expect(String(init?.body)).not.toMatch(/qrs/i);
+    expect(order).toEqual([]);
+    expect(pendingDeletedAccountWipes()).toEqual(['Qrs']);
   });
 
   it('removes only the legacy plaintext conversations PROVEN to be that account', async () => {

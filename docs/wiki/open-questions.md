@@ -561,8 +561,7 @@ holder rather than merely re-asking the same agreeing peers - is the part still 
 
 **Raised 2026-08-27** (876 rows for one account, put there by the campaign). Nothing reads it in bulk, so it is no incident, but it is an unbounded table nobody has decided about. A row may only go once no device of that user can still hold the group: the group's own purge (`cleanupSoftDeletedGroups`) is the natural moment, and whether it should take the dismissals with it is the decision.
 
-**DECIDED (owner, 2026-12-06): the rows go with the group's purge** (`cleanupSoftDeletedGroups`). Backlog:
-[the dismissals leave with the group's purge](backlog.d/p3-user-dismissed-group-rows-leave-with-the-groups-purge.md).
+**DECIDED (owner, 2026-12-06): the rows go with the group's purge** (`cleanupSoftDeletedGroups`), BUILT (the purge deletes them, asserted in `app.controller.group-reaper.spec.ts`).
 
 ### Is a Remove meant to be durable against a later re-add?
 
@@ -655,7 +654,7 @@ of an institution also opens to every staff account (a campus, no cursus) whose 
 of a ticked space the institution's rules reach - a door of its own, `institutionReachStaffCampusDoorSql`,
 in `postVisibleToUserSql`, with a term in the feed gate. Reversible. Built: [as built](profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10).
 
-**Decided for the agenda too (owner, 2026-11-19, [decisions](decisions/owner-decisions-of-2026-11-19.md)):** an institution's calendar event with the public "Personnel" or "Tous" opens to every staff account whose campus is the campus of a TICKED space - the same door as posts, so an event for Saint-Etienne only reaches Saint-Etienne's staff only; entry [institution-events-reach-staff-by-campus](backlog.d/institution-events-reach-staff-by-campus.md). **What it replaced - the agenda.** The owner's answer is for POSTS. An institution's
+**Decided for the agenda too (owner, 2026-11-19, [decisions](decisions/owner-decisions-of-2026-11-19.md)):** an institution's calendar event with the public "Personnel" or "Tous" opens to every staff account whose campus is the campus of a TICKED space - the same door as posts, so an event for Saint-Etienne only reaches Saint-Etienne's staff only; BUILT 2026-12-13 ([as built](profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)). **What it replaced - the agenda.** The owner's answer is for POSTS. An institution's
 calendar event with "Personnel" still reaches only the staff who already have a door
 (`eventVisibleToUserSql` unchanged), although the question below said one answer would settle both:
 whether the same door opens on events waits for the owner.
@@ -788,7 +787,7 @@ formation admin would turn `SPACE_FORMATIONS` / `SPACE_CAMPUSES` and the CHECK c
 schema change: one space per campus with a BDE each (today's model), or one shared space. The first keeps the
 model and costs rows; the second changes who validates and who is in an audience. The owner rated the whole admin
 *"peu utile mais on sait jamais"*; nothing is built, and the schema change is a held migration.
-Backlog: [the campus and formation admin](backlog.d/p3-the-campus-and-formation-admin.md).
+ABANDONED by the owner on 2026-12-13: campus and formations stay code-managed ([closures](decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
 
 **DECIDED (owner, 2026-12-06): one space per campus, with a BDE each - today's model, no schema change for it.**
 The admin, when built, adds rows to the lists; it does not change what a space is.

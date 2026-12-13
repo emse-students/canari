@@ -6,8 +6,7 @@ NAME is still a plaintext column today, so the server knows what every group is 
 to Google and Apple ([dm-vs-community-encryption](dm-vs-community-encryption.md#both)). The owner
 ordered the work on 2026-11-14 ([decisions](../decisions/owner-decisions-of-2026-11-14.md)): group
 names (step 6 of his privacy order), then a sealed community state - name, photo, salons, role labels,
-community nicknames (step 7). The backlog entry is
-[p1-encrypt-the-names-of-groups-communities-and-salons](../backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md).
+community nicknames (step 7). The parent backlog entry is closed (2026-12-13): slices A to C are built and shipped, slice D and slice E have their own entries.
 
 ## Every server-side reader, enumerated (origin/main, 2026-11-17)
 

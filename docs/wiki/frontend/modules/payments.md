@@ -1002,7 +1002,7 @@ characters, fails its render naming the secret rather than starting a service th
 
 ### The cashiers (enrolment lot 3)
 
-The owner's decisions of 2026-10-30 ([backlog](../../backlog.d/the-lydia-enrolment-and-cashier-chantier-decided-by-the-user-on-2026-1.md)):
+The owner's decisions of 2026-10-30 ([lydia-api](../../lydia-api.md)):
 Canari keeps its own list of the people Lydia lists as cashiers of an association's Business
 (`lydia_cashiers`, migrations 118 and 119), managed by `MANAGE_PAYOUT_ACCOUNT` holders; a cashier is a
 MEMBER of the association, and the manager types their number (E.164). Lydia's SMS stays on.
@@ -1394,7 +1394,7 @@ afterwards. The `confirm` callback reached Canari's route and verified with the 
 same day, two Businesses were created through the onboarding in production; neither is validated yet.
 
 **What that run found, and where each stands** (the work package is in
-[backlog](../../backlog.d/the-lydia-enrolment-and-cashier-chantier-decided-by-the-user-on-2026-1.md)):
+[lydia-api](../../lydia-api.md)):
 
 - The card said "En attente" and offered a console link that answered 404: since lot 2 it is a step
   screen, and the link is gone.
