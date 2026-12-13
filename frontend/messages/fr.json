@@ -1749,7 +1749,7 @@
   "admin_platform_retention_reel_label": "CanaReels du fil (depuis la publication)",
   "admin_platform_retention_live_replay_label": "Rediffusions de live (depuis la fin du direct)",
   "admin_platform_retention_chat_reel_label": "CanaReels de conversation (depuis l'envoi)",
-  "admin_platform_retention_idle_media_label": "Fichiers de conversation (depuis la dernière consultation)",
+  "admin_platform_retention_idle_media_label": "Fichiers de conversation et médias de publications supprimées (depuis la dernière consultation)",
   "admin_platform_retention_bounds": "De {min} à {max} jours.",
   "admin_platform_retention_not_applied": "Pas encore appliqué aux fichiers : le service des fichiers donne encore aux nouveaux fichiers de conversation les durées d'avant.",
   "admin_platform_retention_media_unreachable": "Le service des fichiers n'a pas pu être interrogé : on ne sait pas si ces durées sont appliquées aux fichiers.",
