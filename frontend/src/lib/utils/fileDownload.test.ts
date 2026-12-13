@@ -2,6 +2,7 @@
 import {
   fileExtension,
   isProviderDocument,
+  saveBlobAs,
   saveDialogFilters,
   saveObjectUrlAs,
 } from './fileDownload';
@@ -254,6 +255,20 @@ describe('saveObjectUrlAs on Android: Downloads first, no dialog', () => {
     );
     expect(save).not.toHaveBeenCalled();
     expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it('hands the native side a bare type: a blob typed with parameters is not refused', async () => {
+    // The native check takes `type/subtype` only; `text/csv;charset=utf-8` (the exports) used to
+    // fail the whole download there.
+    android = true;
+    pretendTauri(new Uint8Array([1, 2]));
+    saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'achats.csv' });
+
+    await expect(
+      saveBlobAs(new Blob(['a;b'], { type: 'text/csv;charset=utf-8' }), 'achats.csv')
+    ).resolves.toBe(true);
+
+    expect(saveStagedDownload).toHaveBeenCalledWith(expect.any(String), 'achats.csv', 'text/csv');
   });
 
   it('keeps the save dialog where the device has no Downloads collection (Android 9)', async () => {

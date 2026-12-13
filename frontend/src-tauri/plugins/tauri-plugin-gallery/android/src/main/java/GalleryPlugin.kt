@@ -308,7 +308,7 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
                 if (kept != wanted) Log.d(TAG, "saveDownload: name taken, MediaStore kept a free one")
                 Log.d(TAG, "saveDownload: $written bytes published")
                 invoke.resolve(JSObject().put("status", "saved").put("name", kept).put("written", written))
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 // A half-written row must not stay in Downloads as a broken file.
                 uri?.let { row ->
                     try {
@@ -318,7 +318,7 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
                     }
                 }
                 Log.e(TAG, "saveDownload failed: ${e.javaClass.simpleName}")
-                invoke.reject("saveDownload failed: ${e.message}")
+                invoke.reject("saveDownload failed: ${e.javaClass.simpleName}")
             }
         }
     }

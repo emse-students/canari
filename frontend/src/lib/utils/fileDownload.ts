@@ -174,7 +174,7 @@ async function saveIntoDownloads(
       console.debug('[download] no Downloads collection on this Android, using the save dialog');
       return null;
     }
-    console.debug(`[download] saved into Downloads as "${outcome.name}"`);
+    console.debug(`[download] saved into Downloads, ${bytes.byteLength} bytes`);
     return outcome.name;
   } catch (err) {
     // The command removes the staged copy on every path it runs; a rejection before it ran (staging,
@@ -249,6 +249,16 @@ export async function saveBlobAs(blob: Blob, fileName: string): Promise<boolean>
   return (await saveBlobOutcome(blob, fileName)).saved;
 }
 
+/**
+ * A blob's type without its parameters (`text/csv;charset=utf-8` -> `text/csv`), or `undefined` when
+ * it has none. The native side takes a bare `type/subtype` and refuses a `;`, which turned every CSV
+ * or text export on Android into a failed download.
+ */
+function bareMime(type: string): string | undefined {
+  const bare = type.split(';')[0].trim();
+  return bare || undefined;
+}
+
 async function saveBlobOutcome(blob: Blob, fileName: string): Promise<SaveOutcome> {
   console.debug(`[download] saving "${fileName}" (tauri=${isTauriRuntime()})`);
 
@@ -267,7 +277,7 @@ async function saveBlobOutcome(blob: Blob, fileName: string): Promise<SaveOutcom
   return writeThroughSaveDialog(
     new Uint8Array(await blob.arrayBuffer()),
     fileName,
-    blob.type || undefined
+    bareMime(blob.type)
   );
 }
 
