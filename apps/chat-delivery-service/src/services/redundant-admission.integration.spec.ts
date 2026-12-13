@@ -67,7 +67,7 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
   const redis = {
     smembers: async () => [],
     sadd: async () => 0,
-    srem: async () => 0,
+    srem: jest.fn(async (..._args: string[]) => 0),
     smismember: async (_key: string, ...members: string[]) => members.map(() => 0),
     set: async () => 'OK',
     eval: async () => 1,
@@ -341,6 +341,12 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
       })
     ).resolves.toBe(true);
     expect((await webSeat()).status).toBe('pending');
+    // The route the row stored (canonical) is removed, not only the spelling the client sent.
+    expect(redis.srem).toHaveBeenCalledWith(
+      `group:members:${GROUP}`,
+      `${WEB.userId.toUpperCase()}:${WEB.deviceId}`,
+      `${WEB.userId}:${WEB.deviceId}`
+    );
     await expect(addWeb(LATE, 2)).resolves.toMatchObject({ accepted: true, newEpoch: 3 });
   });
 

@@ -1559,7 +1559,8 @@ confirm callback of a PAID boutique request end to end, the 81-character order_r
 here:** a request/do that reaches Lydia after core's 60 s bound (Lydia's own processing, not
 Canari's wait) may still create a request after the 3-minute window; if that attempt was meanwhile
 read `not-found` and closed, a payment for it is still recorded by its callback (paid over a closed
-row, at ERROR). A confirmed callback answered `open` is now settled from the callback itself (logged at WARN, `readAndApplyRequestState`).
+row, at ERROR). What a confirmed callback answered `open` leaves is still open
+([backlog](../../backlog.d/p2-a-confirmed-lydia-callback-answered-open-leaves-a-top-up-unrecorded.md)).
 Concurrent attempts of DIFFERENT buyers can still oversell `maxPurchasesTotal`, as before this lot.
 
 ## A form answer sends one order_ref per request (2026-10-27)

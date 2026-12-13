@@ -7198,8 +7198,18 @@ export class MessagingService {
     // group - or there is no row - so the gateway must stop routing to it and stop electing it.
     // A failure is logged, never swallowed: the route it leaves keeps the device routable and
     // electable, and an account erasure later meets it as a route no seat stands behind.
+    // The route is stored under the ROW's spelling (`routeActiveSeat`, `restoreRoutes`), which a
+    // conditional demotion may have matched under the other one: both are removed, so the route
+    // never survives the demotion of the seat it names.
+    const routeMembers = [
+      ...new Set(
+        (ifActiveAtStamp === undefined ? [userId] : [userId, canonicalUserId(userId)]).map(
+          (u) => `${u}:${deviceId}`
+        )
+      ),
+    ];
     await this.redis
-      .srem(`group:members:${groupId}`, `${userId}:${deviceId}`)
+      .srem(`group:members:${groupId}`, ...routeMembers)
       .catch((e: unknown) =>
         this.logger.warn(
           `[${tag}] route NOT removed group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)} ` +

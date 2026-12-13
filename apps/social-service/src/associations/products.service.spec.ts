@@ -12,7 +12,12 @@ import { HttpService } from '@nestjs/axios';
 import { AxiosError } from 'axios';
 import { ConfigService } from '@nestjs/config';
 import { COTISATION_TAG_COLLISION } from './cotisation-namespace';
-import { CERCLE_PARKED_RESEND_MS, ProductsService } from './products.service';
+import {
+  CERCLE_PARKED_RESEND_MS,
+  ERASURE_DELIVERY_BUDGET_MS,
+  ProductsService,
+} from './products.service';
+import { CLOSE_ERASED_DELIVERY_SQL, DELETED_ACCOUNT } from '../internal/account-erasure';
 import { AssociationProduct } from './entities/association-product.entity';
 import { WebhookDelivery } from './entities/webhook-delivery.entity';
 import { ProductCheckout } from './entities/product-checkout.entity';
@@ -260,6 +265,9 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       // The conditional writes (`settleDelivery`, the delete): matched by default; a test of a lost
       // race makes them answer from a stored row instead.
       update: jest.fn((_criteria: any, _fields: any) => Promise.resolve({ affected: 1 })),
+      // The erasure's close of a settled row (`closeErasedDelivery`): [rows, count] as Postgres answers.
+      query: jest.fn((_sql: string, _params: unknown[]) => Promise.resolve([[], 0])),
+      count: jest.fn((_options: unknown) => Promise.resolve(0)),
       delete: jest.fn((_criteria: any) => Promise.resolve({ affected: 1 })),
       manager,
       createQueryBuilder: jest.fn(() => {
@@ -5298,33 +5306,6 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       expect(t.calls.slice(before).map((c) => c.route)).not.toContain('create-checkout-session');
     });
 
-    it('a VERIFIED confirmed callback answered `open` by the state read is settled from the callback, once', async () => {
-      const t = setup();
-      const { checkoutId } = await t.checkout();
-      const warn = jest.spyOn((t.service as any).logger, 'warn');
-      // Lydia's state lags its own callback: the read still says open.
-      t.setState('open');
-      await expect(callback(t, checkoutId)).resolves.toEqual({ outcome: 'paid' });
-      expect(t.records).toHaveLength(1);
-      expect(t.records[0].paymentIntentId ?? '1001').toBe('1001');
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('settled from the callback'));
-      // A second callback (Lydia retries) records nothing twice.
-      await callback(t, checkoutId);
-      expect(t.records).toHaveLength(1);
-    });
-
-    it('CONTROL: the payer return read of an open request is NOT settled (only a callback is verified)', async () => {
-      const t = setup();
-      const { checkoutId } = await t.checkout();
-      t.setState('open');
-      await expect(
-        t.service.confirmCheckout('asso1', 'prod1', checkoutId, 'user1')
-      ).resolves.toMatchObject({
-        status: 'open',
-      });
-      expect(t.records).toHaveLength(0);
-    });
-
     it('records the purchase found PAID while settling the previous attempt, and issues nothing more', async () => {
       const t = setup();
       await t.checkout();
@@ -6119,6 +6100,113 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       await expect(callback(t, checkoutId)).resolves.toEqual({ outcome: 'unreadable' });
       expect(t.records).toHaveLength(0);
+      error.mockRestore();
+    });
+  });
+  describe('the owed Le Cercle top-ups of an erased account (deliver first, then erase)', () => {
+    const owedRow = (id: string, status: 'pending' | 'parked' | 'failed' = 'pending') => ({
+      id,
+      productId: 'prod1',
+      userId: 'erased',
+      status,
+      paymentIntentId: `pi_${id}`,
+      attemptCount: 0,
+      autoRetryCount: 0,
+    });
+
+    it('reads only rows that can still be sent: a failed row with no next attempt is never selected', async () => {
+      const { service, deliveryRepo } = makeService();
+      deliveryRepo.__setRows([]);
+      await service.deliverOwedTopUpsBeforeErasure('erased');
+      const qb = deliveryRepo.createQueryBuilder.mock.results[0].value;
+      const where = qb.where.mock.calls[0][0] as string;
+      expect(where).toContain("d.status = 'failed' AND d.nextAttemptAt IS NOT NULL");
+      expect(where).not.toMatch(/d\.status IN \([^)]*'failed'/);
+    });
+
+    it('sends each row ONCE (a single zero delay, never the backoff ladder)', async () => {
+      const { service, deliveryRepo, productRepo } = makeService();
+      productRepo.findOne.mockResolvedValue(topupProduct());
+      deliveryRepo.__setRows([owedRow('a'), owedRow('b', 'parked')]);
+      const queued = jest
+        .spyOn(service as any, 'deliverQueued')
+        .mockResolvedValue('delivered' as never);
+      const attempts = jest
+        .spyOn(service as any, 'runDeliveryAttempts')
+        .mockResolvedValue('delivered' as never);
+      await expect(service.deliverOwedTopUpsBeforeErasure('erased')).resolves.toMatchObject({
+        delivered: 2,
+      });
+      expect(queued).toHaveBeenCalledWith('a', [0]);
+      expect(attempts.mock.calls[0][2]).toEqual([0]);
+    });
+
+    it("stops sending when the budget would be overrun by one more send, so core's timeout is never reached", async () => {
+      const { service, deliveryRepo } = makeService();
+      deliveryRepo.__setRows([owedRow('a'), owedRow('b'), owedRow('c')]);
+      const queued = jest
+        .spyOn(service as any, 'deliverQueued')
+        .mockResolvedValue('delivered' as never);
+      // startedAt, then the check before each row: the second sits past budget minus one send.
+      const clock = [0, 0, ERASURE_DELIVERY_BUDGET_MS - 5_000];
+      const now = jest.fn(() => clock.shift() ?? ERASURE_DELIVERY_BUDGET_MS);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      await expect(service.deliverOwedTopUpsBeforeErasure('erased', now)).resolves.toMatchObject({
+        delivered: 1,
+      });
+      expect(queued).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('delivery budget is spent'));
+      warn.mockRestore();
+    });
+
+    it('reports the owed count as unknown (null), never a false 0, when the count fails', async () => {
+      const { service, deliveryRepo } = makeService();
+      deliveryRepo.__setRows([]);
+      deliveryRepo.count.mockRejectedValueOnce(new Error('db down'));
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      await expect(service.deliverOwedTopUpsBeforeErasure('erased')).resolves.toEqual({
+        delivered: 0,
+        stillOwed: null,
+      });
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('could not count'));
+      error.mockRestore();
+    });
+
+    it('anonymises the row of an erased account in the settlement that makes it final', async () => {
+      const { service, productRepo, deliveryRepo, httpService } = makeService();
+      deliveryRepo.findOne.mockResolvedValue({
+        ...owedRow('d1', 'failed'),
+        amountCents: 1500,
+        lastAttemptAt: new Date(),
+        nextAttemptAt: new Date(),
+        lastError: 'x',
+        createdAt: new Date(),
+      });
+      productRepo.findOne.mockResolvedValue(topupProduct());
+      (httpService.post as jest.Mock).mockImplementation(() => of({ status: 200, data: {} }));
+      await service.retryWebhookDelivery('asso1', 'd1');
+      expect(deliveryRepo.query).toHaveBeenCalledWith(CLOSE_ERASED_DELIVERY_SQL, [
+        'd1',
+        DELETED_ACCOUNT,
+      ]);
+    });
+
+    it('logs and carries on when the close of an erased row fails (the row keeps its id)', async () => {
+      const { service, productRepo, deliveryRepo, httpService } = makeService();
+      deliveryRepo.findOne.mockResolvedValue({
+        ...owedRow('d1', 'failed'),
+        amountCents: 1500,
+        lastAttemptAt: new Date(),
+        nextAttemptAt: new Date(),
+        lastError: 'x',
+        createdAt: new Date(),
+      });
+      productRepo.findOne.mockResolvedValue(topupProduct());
+      (httpService.post as jest.Mock).mockImplementation(() => of({ status: 200, data: {} }));
+      deliveryRepo.query.mockRejectedValueOnce(new Error('lock timeout'));
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      await expect(service.retryWebhookDelivery('asso1', 'd1')).resolves.toBeDefined();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('could not close the row'));
       error.mockRestore();
     });
   });

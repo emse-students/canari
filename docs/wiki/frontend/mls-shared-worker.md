@@ -369,7 +369,7 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
         build retried and accused). `mlsHostPort.ts` is the port-backed `IMlsService`: each async
         member is one `mls` call. A result that does not clone after the member RAN is answered `ran-unanswered` (distinct from `failed`, so a caller never retries a commit or an encrypt that already advanced the ratchet), never silence. A call on a port that got no welcome (refused at hello) is `not-attached`. The stand-ins are linked into the MLS worker's bundle only (`workerStandIns.js` reads the bundle's entry), so a dedicated worker reaching the page still fails `workerScope.test.ts`.
       - **The hand-off hold fails closed, at both ends** (entry
-        hand-off-hold-failure-stops-the-ratchet, closed).
+        the hand-off-hold failure, closed).
         A `holdForHandOff` the port rejects (worker gone, tab not open, or the worker's own failure)
         is a hold not taken: until `releaseHandOff`, a hold that succeeds, or `reloadStateFromDisk`,
         the port host rejects every other member without sending, and the worker refuses `hold-failed`

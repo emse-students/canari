@@ -2,11 +2,10 @@ import { BadRequestException, Logger } from '@nestjs/common';
 import { MAX_DEVICES_PER_USER } from './retention.constants';
 
 /**
- * The most people one group may hold, as far as the product bounds it. Mirrors the largest roster
- * the product accepts for an association's community (`MAX_MEMBERS_PER_ASSO` in social-service's
- * `published-carte.ts`: no school association comes near it). Production's largest group today is
- * far below it (docs/wiki/protocols/mls-protocol.md); the number exists so the commit gate and the
- * packed-body caps rest on one derivation instead of two chosen numbers.
+ * The most people one group is sized for. A CHOSEN number, not mirrored from any enforced bound (no
+ * server limit on a group's roster exists: `MAX_MEMBERS_PER_ASSO` in social-service only trims a
+ * poster list and is no premise here). A group that outgrows it raises this constant, and the
+ * packed-route caps move with it because they are derived from it, not chosen a second time.
  */
 export const MAX_GROUP_PEOPLE = 1000;
 
@@ -39,7 +38,9 @@ export const COMMIT_CHARS_PER_ENTRY = 150;
 
 /**
  * Characters allowed to the commit proto and the group info together: the two long base64 leaves.
- * The 10 MB body parser still holds above the total.
+ * The 10 MB body parser still holds above the total. NOT a constant of the lists: the commit proto
+ * and the group info GROW with the number of Adds (one leaf, one path and one Welcome secret each),
+ * so a very large Add commit may need this raised together with {@link MAX_GROUP_PEOPLE}.
  */
 export const COMMIT_FIXED_CHARS = 1_000_000;
 

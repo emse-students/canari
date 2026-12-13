@@ -19,7 +19,7 @@ host and no behaviour change (built), 2 the worker hosts the real `WebMlsService
 page workers inline (built, 2026-12-09, behind the switch; the service cannot yet RUN in a real worker, PR 3 and 4 own the rest), 3 the socket and the persister move in, 4 the boot is wired (with the gate
 review's three items), 5 the switch on for dev with the leader-tab deletion; then slices 4 and 5
 ([the slices](../frontend/mls-shared-worker.md#the-slices)). **PR 2 owes the port-side answer of
-the closed entry hand-off-hold-failure-stops-the-ratchet**: a hold the
+the closed hand-off-hold failure (a rejected hold stops the ratchet)**: a hold the
 port rejects is a hold not taken, and the page stops its ratchet on it (answered in PR 2, at the port host and again in the worker, tested).
 
 **Between pull requests 2 and 3 sits the gesture host**, one seam every commit-bearing gesture asks

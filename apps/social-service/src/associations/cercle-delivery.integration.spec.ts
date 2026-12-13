@@ -376,7 +376,7 @@ maybe('Cercle deliveries against PostgreSQL', () => {
     });
     takeLogged(
       'warn',
-      /^\[CERCLE\] webhook attempt 2 failed: Request failed with status code 503$/
+      /^\[CERCLE\] webhook attempt 1 failed: Request failed with status code 503$/
     );
     takeLogged(
       'error',
@@ -394,10 +394,12 @@ maybe('Cercle deliveries against PostgreSQL', () => {
     // What could not be sent is NOT dropped nor anonymised: it stays owed under its payer.
     expect(await userOf(refused)).toBe('erased-account');
     expect(await statusOf(refused)).not.toBe('delivered');
-    // The second erasure pass, once it is delivered, anonymises it too.
+    const erasedAtOf = async (id: string) => (await repo.findOneByOrFail({ id })).erasedAt;
+    expect(await erasedAtOf(refused)).not.toBeNull();
+    // No later pass: the send that settles the erased row anonymises it itself.
     answers.pi_refused = 200;
     await service().deliverOwedTopUpsBeforeErasure('erased-account');
-    await ds.query(anonymise.sql, erasureParams(anonymise, 'erased-account'));
+    expect(await statusOf(refused)).toBe('delivered');
     expect(await userOf(refused)).toBe('[deleted]');
   });
 

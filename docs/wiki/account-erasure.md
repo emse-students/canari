@@ -98,7 +98,7 @@ read after that erasure committed is never written. **Not covered:** a duplicate
 already IN FLIGHT with `?successor=` when the successor's erasure commits moves the rows onto the
 erased id, possibly after that erasure's social pass ran; and a restore replay
 ([below](#a-restore-replays-the-erasures)) re-erases WITHOUT the successor, since the journal export
-carries none - both are in the 1.8.5 entry (since closed: owed top-ups are delivered first, then erased)
+carries none - both are in [the open races entry](backlog.d/erasure-owed-cercle-top-ups-open-races.md)
 ([profiles-and-access](profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the
@@ -272,8 +272,15 @@ nothing. It caught two defects the unit specs could not: `association_role_histo
   Canari's data. Signing in after the erasure creates a new, empty Canari account.
 - **Logs** keep the first eight characters of the subject on the erasure lines, for their retention.
 - **A Le Cercle top-up still owed by an account erased on its own** (not a merged duplicate: no
-  successor) is anonymised with the rest and stranded under `[deleted]`
-  (an erasure now delivers owed top-ups first, and keeps what cannot be sent under the account id).
+  successor): `deliverOwedTopUpsBeforeErasure` sends each owed row once before the social call, inside
+  a time budget (`ERASURE_DELIVERY_BUDGET_MS`, 60 s, checked before each send, so the call stays well
+  under core's 120 s timeout), and NEVER runs when the call carries `?successor=` (the rows move to
+  the target instead). The erasure statement sets `webhook_deliveries."erasedAt"` (migration 212) and
+  anonymises only rows already final (`delivered`, `parked` closed as `failed`, or `failed` with no
+  next attempt, which awaits a human and is never re-sent); a row still owed keeps the account id and
+  is anonymised by the send that settles it (`CLOSE_ERASED_DELIVERY_SQL`, run after every settlement
+  write). There is no later erasure pass: the durable `erasedAt` is the only memory. When the owed
+  count cannot be read the controller logs `stillOwed=unknown`, never a false 0.
 
 ## A restore replays the erasures
 

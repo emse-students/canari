@@ -13,6 +13,8 @@ import {
   ERASURE_CARTE_SPACES_LOCK_SQL,
   ERASURE_CARTES_LOCK_SQL,
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
+  ERASED_DELIVERY_FINAL,
+  CLOSE_ERASED_DELIVERY_SQL,
   WRITE_SCRUBBED_CARTE_SQL,
 } from './account-erasure';
 import { InternalController } from './internal.controller';
@@ -349,9 +351,20 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
 });
 
 describe('eraseSocialRows - the owed Le Cercle top-ups of an erased account', () => {
-  it('anonymises only the SETTLED deliveries: an owed one keeps its payer for the sweep', () => {
+  it('marks every row erased, anonymises only the FINAL ones, and closes a park as a failure', () => {
     const anonymise = ERASURE_ROW_STATEMENTS.find((s) => s.label === 'webhook_deliveries')!;
-    expect(anonymise.sql).toContain(`status = 'delivered'`);
+    expect(anonymise.sql).toContain('"erasedAt" = COALESCE("erasedAt", now())');
+    expect(anonymise.sql).toContain(`"userId" = CASE WHEN ${ERASED_DELIVERY_FINAL} THEN $2`);
+    expect(anonymise.sql).toContain(`status = CASE WHEN status = 'parked' THEN 'failed'`);
+    // A failed row with no next attempt awaits a human and is never re-sent: final, anonymised now.
+    expect(ERASED_DELIVERY_FINAL).toContain(`status = 'failed' AND "nextAttemptAt" IS NULL`);
+  });
+
+  it('the settlement close needs the erasure mark, anonymises once, and takes the row by id', () => {
+    expect(CLOSE_ERASED_DELIVERY_SQL).toContain('"erasedAt" IS NOT NULL');
+    expect(CLOSE_ERASED_DELIVERY_SQL).toContain('"userId" <> $2');
+    expect(CLOSE_ERASED_DELIVERY_SQL).toContain('WHERE id = $1');
+    expect(CLOSE_ERASED_DELIVERY_SQL).toContain(ERASED_DELIVERY_FINAL);
   });
 
   it('records what it kept in the counts, and nothing when none is owed', async () => {
@@ -517,6 +530,21 @@ describe('InternalController.deleteUserData', () => {
       postRepo.manager.transaction.mock.invocationCallOrder[0]
     );
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Cercle top-up(s) still owed'));
+  });
+
+  it('NEVER delivers the owed top-ups first when a merge names a successor (they follow the successor)', async () => {
+    const { controller, products } = make();
+    await controller.deleteUserData('dup', SECRET, 'target');
+    expect(products.deliverOwedTopUpsBeforeErasure).not.toHaveBeenCalled();
+  });
+
+  it('says the owed count is unknown, never 0, when it could not be read', async () => {
+    const { controller, products } = make();
+    products.deliverOwedTopUpsBeforeErasure.mockResolvedValue({ delivered: 0, stillOwed: null });
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+    await controller.deleteUserData('erased', SECRET);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('stillOwed=unknown'));
+    log.mockRestore();
   });
 
   it('runs every statement and the reaction removal inside one transaction', async () => {

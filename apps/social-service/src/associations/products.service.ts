@@ -62,7 +62,11 @@ import { PENDING_HOLD_CUTOFF_SQL, toRequestState } from '../forms/seat-hold';
 import { isUniqueViolation, violatesUniqueIndex } from '../common/pg-errors';
 import { associationVisibleToViewerSql } from '../spaces/reader-spaces';
 import { assertMembersOnlyGateable, lockAndAssertMembersOnlyGateable } from './members-only-gate';
-import { DELETED_ACCOUNT, isErasedAccount } from '../internal/account-erasure';
+import {
+  CLOSE_ERASED_DELIVERY_SQL,
+  DELETED_ACCOUNT,
+  isErasedAccount,
+} from '../internal/account-erasure';
 import { Association } from './entities/association.entity';
 import {
   assertReviewerReachesAssociation,
@@ -223,6 +227,18 @@ export const CERCLE_PARKED_RESEND_MS = 6 * 3_600_000;
 
 /** How many due deliveries one scheduler tick takes, so a backlog cannot stall the service. */
 const CERCLE_AUTO_RETRY_BATCH = 20;
+
+/** The timeout of one send to Le Cercle (`sendCercleWebhook`). */
+const CERCLE_SEND_TIMEOUT_MS = 10_000;
+
+/**
+ * The time the erasure may spend delivering a person's owed top-ups before it erases. Core's call
+ * to the erasure route times out at 120 s (`CALL_TIMEOUT_MS`, core-service account-erasure) and the
+ * route does more after this step; a row is started only while one more send (a SINGLE attempt, never
+ * the ladder) still fits in the budget, so the step ends within this budget plus one send, by
+ * construction. What it did not reach stays owed and is settled by the sweep.
+ */
+export const ERASURE_DELIVERY_BUDGET_MS = 60_000;
 
 /** Same limits as the association logo upload (`AssociationsService.setLogoFromUpload`). */
 const ICON_MAX_BYTES = 2 * 1024 * 1024;
@@ -2826,10 +2842,7 @@ export class ProductsService {
    * throws. The read goes to the Business the request was issued to (the row's `vendorToken`
    * snapshot).
    */
-  private async readAndApplyRequestState(
-    row: ProductCheckout,
-    opts: { verifiedConfirmed?: boolean } = {}
-  ): Promise<ProductCheckoutStatus> {
+  private async readAndApplyRequestState(row: ProductCheckout): Promise<ProductCheckoutStatus> {
     const lookup = productCheckoutLookup(row);
     const { data } = await firstValueFrom(
       this.httpService.post<{ state?: string; raw?: string }>(
@@ -2840,20 +2853,6 @@ export class ProductsService {
     );
     const by = 'sessionId' in lookup ? 'uuid' : 'order_ref';
     this.logger.debug(`[SHOP] checkout ${row.id.slice(0, 8)}: read by ${by} -> ${data?.state}`);
-    // A VERIFIED confirm callback is the provider's own word that the request is paid; its state
-    // read can lag it and answer `open`. That stale `open` must not win: the callback is the one
-    // trigger Lydia sends and core answers it 200 once, so nothing would settle the attempt until a
-    // later return read. Settled here by the ONE writer of `paid` (locked, exactly once), logged
-    // at WARN as the fallback it is. Only `open` yields: a declined or cancelled answer is a
-    // contradiction `applyRequestState` already handles (and logs) as before.
-    if (opts.verifiedConfirmed && toRequestState(data?.state) === 'open') {
-      this.logger.warn(
-        `[SHOP] checkout ${row.id.slice(0, 8)}: the verified callback says CONFIRMED but Lydia's state read says open ` +
-          '(its state lags its own callback) - settled from the callback'
-      );
-      await this.settlePaidCheckout(row.id);
-      return 'paid';
-    }
     return this.applyRequestState(row, data?.state, data?.raw);
   }
 
@@ -3249,7 +3248,10 @@ export class ProductsService {
    * @returns what the run came to, or `skipped` when this call sent nothing (another sender holds
    *          the claim, the row is settled or gone, or the send could not start)
    */
-  private async deliverQueued(deliveryId: string): Promise<DeliveryRunResult | 'skipped'> {
+  private async deliverQueued(
+    deliveryId: string,
+    delays: number[] = CERCLE_RETRY_DELAYS
+  ): Promise<DeliveryRunResult | 'skipped'> {
     this.logger.debug(`[CERCLE] sending queued delivery ${deliveryId.slice(0, 8)}`);
     try {
       const claimed = await this.withDeliveryClaim(deliveryId, async () => {
@@ -3280,7 +3282,7 @@ export class ProductsService {
           }
           return 'skipped' as const;
         }
-        return this.runDeliveryAttempts(product, delivery, CERCLE_RETRY_DELAYS);
+        return this.runDeliveryAttempts(product, delivery, delays);
       });
       if (!claimed.claimed) {
         this.logger.debug(
@@ -4814,7 +4816,7 @@ export class ProductsService {
       status = 'paid';
     } else {
       try {
-        status = await this.readAndApplyRequestState(row, { verifiedConfirmed: true });
+        status = await this.readAndApplyRequestState(row);
       } catch (err: unknown) {
         this.logger.error(
           `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)}: its request could not be read ` +
@@ -5075,7 +5077,7 @@ export class ProductsService {
             'Content-Type': 'application/json',
             'X-Canari-Signature': `sha256=${signature}`,
           },
-          timeout: 10_000,
+          timeout: CERCLE_SEND_TIMEOUT_MS,
           maxRedirects: 0,
           validateStatus: (s) => s >= 200 && s < 300,
         })
@@ -5211,6 +5213,35 @@ export class ProductsService {
   }
 
   /**
+   * THE SETTLEMENT'S HALF OF AN ERASURE: when the payer's account was erased while this top-up was
+   * owed (`erasedAt`), the row is anonymised the moment a write made it final - `delivered`, a
+   * failure with no retry left, or a park (closed as a failure). Called after every status write, so
+   * a send that settles AFTER the erasure closes its own row and no later pass is owed. A failure is
+   * logged and the row keeps its id until its next settlement or an operator's read: never swallowed.
+   */
+  private async closeErasedDelivery(deliveryId: string): Promise<void> {
+    try {
+      const rows = await this.deliveryRepo.query(CLOSE_ERASED_DELIVERY_SQL, [
+        deliveryId,
+        DELETED_ACCOUNT,
+      ]);
+      // TypeORM's raw UPDATE answers [rows, count] on Postgres.
+      const count = Array.isArray(rows) ? Number(rows[1] ?? 0) : 0;
+      if (count > 0) {
+        this.logger.log(
+          `[CERCLE] delivery ${deliveryId.slice(0, 8)}: its payer's account was erased - the settled row is anonymised`
+        );
+      }
+    } catch (err: unknown) {
+      this.logger.error(
+        `[CERCLE] delivery ${deliveryId.slice(0, 8)}: could not close the row of an erased account: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+  }
+
+  /**
    * THE ONE WRITE OF A DELIVERY'S STATUS, CONDITIONAL ON THE STATUS ITS CALLER READ:
    * `UPDATE webhook_deliveries SET ... WHERE id = $1 AND status = <expected>`. A full-entity save of
    * a row read before an attempt could write `parked` or `failed` over the `delivered` another
@@ -5241,6 +5272,7 @@ export class ProductsService {
     const result = await this.deliveryRepo.update({ id: delivery.id, status: expected }, fields);
     if (result.affected) {
       Object.assign(delivery, fields);
+      await this.closeErasedDelivery(delivery.id);
       return true;
     }
     const intent = `${delivery.paymentIntentId.slice(0, 12)}…`;
@@ -5504,32 +5536,47 @@ export class ProductsService {
   }
 
   /**
-   * DELIVER FIRST, THEN ERASE (owner, 2026-12-13): sends every top-up still owed to an account about
+   * DELIVER FIRST, THEN ERASE (owner, 2026-12-13): sends the top-ups still owed to an account about
    * to be erased, through the SAME paths the sweep uses - a `pending` outbox row by its claim
-   * (`deliverQueued`), a `failed` or `parked` one by one attempt (`runDeliveryAttempts`) - so money
-   * the person paid is credited before their id goes. Called by the erasure route BEFORE its
-   * transaction; never throws (a row that cannot be sent now stays owed, and the erasure keeps it:
-   * `webhook_deliveries` statement in account-erasure.ts). Bounded to one batch of rows.
+   * (`deliverQueued`), a `failed` row with a retry due or a `parked` one by one attempt
+   * (`runDeliveryAttempts`) - so money the person paid is credited before their id goes. A `failed`
+   * row with NO retry due waits for a human and is never re-sent here (a hand settlement at Le Cercle
+   * would credit twice). ONE attempt per row and a time budget (`ERASURE_DELIVERY_BUDGET_MS`): a row
+   * is started only while a whole send still fits, so the step cannot outlast core's call. Called
+   * by the erasure route BEFORE its transaction, NEVER for an Alumni merge (the owed rows follow the
+   * successor and are sent under ITS id); never throws.
    * @returns how many rows this call settled `delivered`, and how many are still owed afterwards
+   * (`null` when that could not be counted: never a false 0)
    */
   async deliverOwedTopUpsBeforeErasure(
-    userId: string
-  ): Promise<{ delivered: number; stillOwed: number }> {
+    userId: string,
+    now: () => number = Date.now
+  ): Promise<{ delivered: number; stillOwed: number | null }> {
     const who = userId.slice(0, 8);
     this.logger.log(`[CERCLE] erasure of user=${who}: delivering owed top-ups first`);
+    const startedAt = now();
     let delivered = 0;
     try {
       const owed = await this.deliveryRepo
         .createQueryBuilder('d')
-        .where('d.userId = :userId AND d.status <> :done', { userId, done: 'delivered' })
+        .where(
+          "d.userId = :userId AND (d.status IN ('pending', 'parked') OR (d.status = 'failed' AND d.nextAttemptAt IS NOT NULL))",
+          { userId }
+        )
         .orderBy('d.createdAt', 'ASC')
         .take(CERCLE_AUTO_RETRY_BATCH)
         .getMany();
       for (const delivery of owed) {
+        if (now() - startedAt + CERCLE_SEND_TIMEOUT_MS > ERASURE_DELIVERY_BUDGET_MS) {
+          this.logger.warn(
+            `[CERCLE] erasure of user=${who}: the delivery budget is spent - the rest stays owed for the sweep`
+          );
+          break;
+        }
         try {
           let result: DeliveryRunResult | 'skipped';
           if (delivery.status === 'pending') {
-            result = await this.deliverQueued(delivery.id);
+            result = await this.deliverQueued(delivery.id, [0]);
           } else {
             const product = await this.productRepo.findOne({ where: { id: delivery.productId } });
             if (!product?.webhookUrl || !product.webhookSecret) {
@@ -5559,14 +5606,14 @@ export class ProductsService {
         }`
       );
     }
-    const stillOwed = await this.deliveryRepo
-      .count({ where: { userId, status: Not('delivered') } })
-      .catch((err: unknown) => {
-        this.logger.error(
-          `[CERCLE] erasure of user=${who}: could not count what is still owed: ${String(err)}`
-        );
-        return 0;
-      });
+    let stillOwed: number | null = null;
+    try {
+      stillOwed = await this.deliveryRepo.count({ where: { userId, status: Not('delivered') } });
+    } catch (err: unknown) {
+      this.logger.error(
+        `[CERCLE] erasure of user=${who}: could not count what is still owed (reported as unknown): ${String(err)}`
+      );
+    }
     return { delivered, stillOwed };
   }
 
