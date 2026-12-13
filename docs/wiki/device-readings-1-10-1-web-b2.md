@@ -20,8 +20,8 @@ own and the hourly sweep deletes them, nothing to restore.
 - **Open-tab expiry leaves an empty shell.** After `clear (visitor-ended)` in an open tab, one IndexedDB
   database (every store empty but a meta row) and one `history_last_connected` localStorage key appeared
   140 ms after the clear: a late write racing the erase. No message data; the closed-browser path does not
-  show it. Not re-run for determinism; see the backlog entry
-  [the late write after a visitor-ended clear](backlog.d/p3-a-late-write-after-a-visitor-ended-clear-leaves-an-empty-store.md).
+  show it. Not re-run for determinism; see the fix
+  [the late write after a visitor-ended clear](visitor-sign-in.md).
 - The roster pass was observed through W1 (same account as the phone), not through the phone's own log.
 - The first message sent from a freshly enrolled Firefox device did not show within 2.5 s; not conclusive
   (the device had just joined), not reproduced.

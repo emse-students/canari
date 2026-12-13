@@ -12,6 +12,7 @@ const capability = vi.hoisted(() => ({
 const refresh = vi.hoisted(() => vi.fn());
 const calls = vi.hoisted(() => ({ urls: [] as string[] }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
+  isVersionVerdictSettled: () => true,
   serverLiveReplaysMode: () => 'off',
   serverRankedFeeds: () => capability.value,
   refreshAppVersionCheck: refresh,

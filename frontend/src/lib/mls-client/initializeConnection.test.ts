@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 const getTokenMock = vi.hoisted(() => vi.fn(() => Promise.resolve('jwt-access-token')));
 const getIsTabLeaderMock = vi.hoisted(() => vi.fn(() => true));
+// The sign-out counter the connection compares against: a test bumps it to end the account mid-pass.
+const signOuts = vi.hoisted(() => ({ n: 0 }));
 
 // The types the catch tests by `instanceof`: plain stand-ins, as the store would pull in the app graph.
 const authErrors = vi.hoisted(() => ({
@@ -9,6 +11,7 @@ const authErrors = vi.hoisted(() => ({
 }));
 vi.mock('$lib/stores/auth', () => ({
   getToken: () => getTokenMock(),
+  signOutGeneration: () => signOuts.n,
   ...authErrors,
 }));
 
@@ -588,6 +591,40 @@ describe('initializeConnection - the history pass leaves a group being created o
     }
     expect(reconcileAllGroupsMock).toHaveBeenCalledTimes(1);
     expect(reconcileAllGroupsMock.mock.calls[0][1]).toEqual(['g-old']);
+  });
+
+  it('a sign-out that begins mid-pass leaves no per-user key behind (visitor-ended)', async () => {
+    reconcileAllGroupsMock.mockImplementationOnce(async () => {
+      signOuts.n += 1; // clearAuth ran while the pass was awaiting
+      return pass({ asked: [], complete: true });
+    });
+    const log = await connect(creatingMls());
+    const keys = Object.keys(localStorage).filter((k) => k.includes('u-c'));
+    expect(keys).toEqual([]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('a sign-out began'));
+  });
+
+  it('a sign-out during the connection sync stops it before any pass (visitor-ended)', async () => {
+    const mls = creatingMls();
+    mls.waitForMessageQueueIdle.mockImplementationOnce(async () => {
+      signOuts.n += 1; // clearAuth ran while the sync was awaiting the mailbox
+    });
+    const log = await connect(mls);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('a sign-out began during the connection')
+    );
+    expect(reconcileAllGroupsMock).not.toHaveBeenCalled();
+  });
+
+  it('a sign-out while the store incarnation is read writes no record (visitor-ended)', async () => {
+    incarnationMock.mockImplementationOnce(async () => {
+      signOuts.n += 1;
+      return 'store-1';
+    });
+    const log = await connect(creatingMls());
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('while the store was read'));
+    expect(reconcileAllGroupsMock).not.toHaveBeenCalled();
+    expect(Object.keys(localStorage).filter((k) => k.includes('u-c'))).toEqual([]);
   });
 
   it('audit mode: the group being created is not owed by this pass', async () => {
