@@ -2359,6 +2359,11 @@ export class MlsDeliveryApi {
       { headers: await this.auth() }
     );
     if (!res.ok) {
+      // Only the delivery service's own JSON 403 says "not a member" (the roster gate); an edge page says
+      // nothing. Typed here so the gap arm can ask the server's removal record instead of retrying.
+      if (res.status === 403 && (await refusalOrigin(res)) === 'gateway') {
+        throw new NotAGroupMemberError(groupId);
+      }
       throw await refusalFromResponse(res, 'Commit replay HTTP error');
     }
     return res.json();
