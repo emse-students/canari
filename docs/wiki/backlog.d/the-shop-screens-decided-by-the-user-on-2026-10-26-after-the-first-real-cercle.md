@@ -21,5 +21,5 @@ id is never shown, typed or edited by a person**. The Lydia card page is Lydia's
 `ProductPurchaseButton`) on a phone with the tokens and the payment apps as the visual reference - none is
 recorded in [device-verification](../device-verification.md); (2) the sweep of every screen for a
 technical id shown or typed, never run as a sweep (the association page title was its first target); the
-follow-ups of the keypad and the money formatter are in [the shop and form follow-ups](shop-and-form-follow-ups-of-2026-10-29.md).
+follow-ups of the keypad and the money formatter shipped.
 Mechanism: [payments](../frontend/modules/payments.md).
