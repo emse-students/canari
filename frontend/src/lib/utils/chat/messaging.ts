@@ -602,6 +602,7 @@ async function takeSalonTurn(
       kind: 'settled',
       serverId: row?.id ?? null,
       serverMs: row?.serverMs,
+      ...(row?.everyoneVouched ? { everyoneVouched: true } : {}),
     });
     return leavesTurn('sent');
   } catch (error: unknown) {

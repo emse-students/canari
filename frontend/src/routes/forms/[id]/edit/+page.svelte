@@ -136,6 +136,7 @@
   import { currentUserId } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
   import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+  import { formViewHrefFrom } from '$lib/forms/openFormView';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
 
   const formId = $derived(page.params.id as string);
@@ -792,7 +793,13 @@
           console.error('[forms-editor] saving before the preview failed:', err);
         }
       }
-      await gotoAppPath(formViewHref(form, autosave?.hasChanges ?? false));
+      // The fill page's Back arrow returns to this editor (`?redirect=`), not to the feed.
+      await gotoAppPath(
+        formViewHrefFrom(
+          formViewHref(form, autosave?.hasChanges ?? false),
+          `${page.url.pathname}${page.url.search}`
+        )
+      );
       return;
     }
     if (!form || !autosave || autosave.settled) return;
