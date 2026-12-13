@@ -1036,18 +1036,14 @@ export class InternalController {
       );
     }
 
-    // ── The roster goes before the sweep ──
-    // A device registration writes `pending` seats only where its owner is ON the roster
-    // (`writePendingSeats`), so once these rows are gone a republished key package re-seats nothing
-    // by itself. Every group they named was cut above (a DM's went with its tombstone), so a run
-    // stopped after this leaves no group that only a roster row still named uncut: its generation
-    // already moved. An invite accepted meanwhile writes its own roster row, which the final pass's
-    // discovery reads.
-    // ── A DM opened with the account after the discovery above ──
+    // ── A group seated after the discovery ──
     // The account is on its roster (a seat), so the roster delete below would strip the account's
-    // side and leave the other party in a 1:1 with one member, a conversation nothing finds again
-    // (its row stays, nothing of the account names it). The roster is therefore read AGAIN, before
-    // the delete, and every DM it names that the discovery did not see ends like the others.
+    // side of a DM opened late and leave the other party in a 1:1 with one member, a conversation
+    // nothing finds again. The roster is therefore read AGAIN, and every group it names that the
+    // discovery did not see ends like the others: a DM by its tombstone, any other group by the
+    // seat-locked eviction. The delete then names ONLY the groups handled (the discovery's and
+    // these), so a seat that appears after this read is never deleted here: it survives for the
+    // final pass's discovery, which tombstones or cuts it - deterministic, no window to narrow.
     const lateSeats = await this.groupMemberRepo.find({
       where: { userId },
       select: { groupId: true },
@@ -1059,12 +1055,23 @@ export class InternalController {
     if (lateSeatGroupIds.length > 0) {
       const lateGroupRows = await this.groupRepo.findBy({ id: In(lateSeatGroupIds) });
       const lateDms = await this.tombstoneOneToOneDms(userId, lateGroupRows);
+      let lateCutRoutes = 0;
+      for (const groupId of lateSeatGroupIds.filter((id) => !lateDms.has(id))) {
+        lateCutRoutes += (await this.messagingService.eraseSeats(groupId, userId)).toRemove;
+      }
       this.logger.warn(
         `[INTERNAL_DELETE] user=${who} ${lateSeatGroupIds.length} group(s) joined since the discovery, ` +
-          `${lateDms.size} 1:1 DM(s) ended with the rest - a conversation opened inside the erasure window`
+          `${lateDms.size} 1:1 DM(s) ended and the rest cut (routes=${lateCutRoutes}) - a seat opened inside the erasure window`
       );
     }
-    await this.groupMemberRepo.delete({ userId });
+    // ── The roster goes before the sweep ──
+    // A device registration writes `pending` seats only where its owner is ON the roster
+    // (`writePendingSeats`), so once these rows are gone a republished key package re-seats nothing
+    // by itself. Every group named here was cut above (a DM's went with its tombstone), so a run
+    // stopped after this leaves no group that only a roster row still named uncut: its generation
+    // already moved. Only THOSE seats are deleted: one written after the reads above is still on the
+    // roster for the final pass's discovery.
+    await this.groupMemberRepo.delete({ userId, groupId: In([...groupIds, ...lateSeatGroupIds]) });
 
     // ── The sweep: what a key package republished during this run let in ──
     // A device that reconnected since the first delete (a token still valid, so never in the final

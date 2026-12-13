@@ -3,7 +3,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Logger } from '@nestjs/common';
-import type { EntityManager } from 'typeorm';
+import { In, type EntityManager } from 'typeorm';
 import { AppController } from './app.controller';
 import { QueuedMessage } from './entities/queued-message.entity';
 import { KeyPackage } from './entities/key-package.entity';
@@ -152,8 +152,7 @@ describe('AppController - cleanupSoftDeletedGroups', () => {
 
     const dismissals = deletedEntities.filter((d) => d.entity === UserDismissedGroup);
     expect(dismissals).toHaveLength(1);
-    expect(JSON.stringify(dismissals[0].where)).toContain('g1');
-    expect(JSON.stringify(dismissals[0].where)).toContain('g2');
+    expect(dismissals[0].where).toEqual({ groupId: In(['g1', 'g2']) });
   });
 
   it('locks the dm_groups rows before any owned row, the one order an eviction also takes', async () => {

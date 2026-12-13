@@ -8,9 +8,9 @@ import { MembersController } from './members.controller';
  * ONE ANSWER TO "WHERE DOES THIS CALLER STAND ON THIS GROUP" for the group-keyed routes of the
  * members and invitations controllers. Their three private gates (`assertCallerIsGroupMember` of
  * each controller, `assertCallerMayMutateMembership`) used to read the roster seat alone; they now
- * go through `standingOnGroupById`, the kind-aware read `assertCallerActsOnGroup` uses. The cases
- * that tell the two apart are the key-distribution group (a device row is its only membership) and
- * the seat the kind-blind read used to accept on one.
+ * go through `standingOnGroupById`. A key-distribution group has NO roster rows, so every one of
+ * these gates (add, remove, roster read, invite link, vouch, kick-stale-user and -device) refuses
+ * it, whatever device rows its community members hold: the 403 of main, typed `key_distribution`.
  */
 
 type Gate = (groupId: string, caller: string) => Promise<void>;
@@ -104,9 +104,9 @@ describe.each(GATES)('$name', ({ build }) => {
     await expect(gate('g', 'mallory')).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('admits a key-distribution group from an ACTIVE device row, which is its only membership', async () => {
+  it('refuses a key-distribution group even to a caller with an ACTIVE device row: no roster, no destructive gate', async () => {
     const gate = build({ keyGroup: true, seat: null, activeDevice: true });
-    await expect(gate('g', 'alice')).resolves.toBeUndefined();
+    await expect(gate('g', 'alice')).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it("refuses a roster seat on a key-distribution group: its roster is not this service's", async () => {

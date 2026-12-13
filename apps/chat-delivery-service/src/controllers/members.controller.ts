@@ -239,6 +239,17 @@ export class MembersController {
     if (!caller) throw new UnauthorizedException('Missing X-User-Id header');
 
     const standing = await this.callerStanding(safeGroupId, caller);
+    if (standing === 'key_distribution') {
+      this.logger.warn(
+        `[MEMBERSHIP] REFUSED group=${safeGroupId} caller=${cutUserId(caller)} - a key-distribution group has no roster`
+      );
+      throw new ForbiddenException(
+        refusalBody(
+          RefusalCode.MEMBERSHIP_NOT_ALLOWED,
+          'Caller is not authorized to modify this group membership'
+        )
+      );
+    }
     if (standing === 'admitted') return;
     if (standing === 'awaiting') {
       if (allowSelfLeave && caller === targetUserId) return;
@@ -269,7 +280,7 @@ export class MembersController {
   /** The caller's standing on a group, through the one kind-aware read ({@link standingOnGroupById}). */
   private callerStanding(safeGroupId: string, caller: string) {
     return standingOnGroupById(
-      { groups: this.groupRepo, seats: this.groupMemberRepo, devices: this.deviceGroupRepo },
+      { groups: this.groupRepo, seats: this.groupMemberRepo },
       safeGroupId,
       caller
     );

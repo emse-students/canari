@@ -727,27 +727,38 @@ export async function standingOnGroupOfKind(
 }
 
 /**
- * {@link standingOnGroupOfKind} for a caller that holds only the group's ID: reads the row for its
- * KIND, then asks the one kind-aware read. THE ONE ANSWER of the group-keyed controllers
- * (members, invitations) to "where does this caller stand", so a key-distribution group is answered
- * from its device rows on every route and not by whichever helper a route happened to call.
+ * Where a caller stands on a group the group-keyed controllers (members, invitations) gate: a roster
+ * {@link SeatStanding}, none, or `key_distribution` - the group is a community's or salon's key
+ * group, which has NO roster rows by construction and whose membership routes are the internal
+ * `mls/distribution-groups` ones. Typed at the source so no gate reads it as a membership.
+ */
+export type GroupGateStanding = SeatStanding | 'key_distribution' | null;
+
+/**
+ * The standing of a caller that holds only the group's ID, for the ROSTER-KEYED gates (member add,
+ * remove, roster read, invite link, vouch, kick): reads the row for its KIND, answers
+ * `key_distribution` for a key group WITHOUT consulting its device rows (an active device there is
+ * an entitled community member, never a member of a roster that does not exist, so it may not remove
+ * others, mint links or vouch), and {@link callerSeatStanding} for every other group, exactly as
+ * before. Callers refuse `key_distribution` as they refuse no seat.
  *
- * A tombstoned row is still read for its kind - the seat decides, exactly as before this read
- * existed. An absent row is read as an ordinary group.
+ * A tombstoned row is still read for its kind. An absent row is read as an ordinary group.
  */
 export async function standingOnGroupById(
-  repos: Pick<GroupStandingRepos, 'groups' | 'seats' | 'devices'>,
+  repos: Pick<GroupStandingRepos, 'groups' | 'seats'>,
   groupId: string,
   userId: string
-): Promise<SeatStanding | null> {
+): Promise<GroupGateStanding> {
   const group =
     (await repos.groups.findOne({
       where: { id: groupId },
       select: { id: true, distributionWorkspaceId: true, distributionChannelId: true },
     })) ?? null;
-  const standing = await standingOnGroupOfKind(repos, group, groupId, userId);
+  const standing: GroupGateStanding = isKeyDistributionGroup(group)
+    ? 'key_distribution'
+    : await callerSeatStanding(repos.seats, groupId, userId);
   logger.debug(
-    `[STANDING] group=${groupId.slice(0, 8)} user=${cutUserId(userId)} keyGroup=${isKeyDistributionGroup(group)} standing=${standing ?? 'none'}`
+    `[STANDING] group=${groupId.slice(0, 8)} user=${cutUserId(userId)} standing=${standing ?? 'none'}`
   );
   return standing;
 }

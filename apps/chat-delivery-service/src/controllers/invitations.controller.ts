@@ -102,14 +102,19 @@ export class InvitationsController {
    */
   private async assertCallerIsGroupMember(callerUserId: string, groupId: string): Promise<void> {
     const standing = await standingOnGroupById(
-      { groups: this.groupRepo, seats: this.groupMemberRepo, devices: this.deviceGroupRepo },
+      { groups: this.groupRepo, seats: this.groupMemberRepo },
       groupId,
       callerUserId
     );
     if (standing === 'awaiting') {
       throw refuseAwaitingSeat(this.logger, 'INVITATIONS', groupId, callerUserId);
     }
-    if (standing === null) {
+    if (standing === null || standing === 'key_distribution') {
+      if (standing === 'key_distribution') {
+        this.logger.warn(
+          `[INVITATIONS] REFUSED group=${groupId} caller=${cutUserId(callerUserId)} - a key-distribution group has no roster`
+        );
+      }
       throw new ForbiddenException(
         refusalBody(RefusalCode.NOT_A_MEMBER, 'Not a member of this group')
       );
