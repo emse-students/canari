@@ -332,7 +332,7 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
     await q(`DELETE FROM dm_group_membership_intervals`);
     await q(`DELETE FROM queued_message`);
     await q(`DELETE FROM dm_seat_evictions`);
-    await q(`INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`, [
+    await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
       GROUP,
       MEMBER.userId,
     ]);
@@ -624,7 +624,7 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
    */
   it("a Decline after another member's Add answers already-admitted and leaves the person whole", async () => {
     await acceptLink();
-    await q(`INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`, [
+    await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
       GROUP,
       OTHER.userId,
     ]);
@@ -856,10 +856,10 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
 
     it('shares no presence with the members, in either direction', async () => {
       await acceptLink();
-      await q(
-        `INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`,
-        [GROUP, OTHER.userId]
-      );
+      await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
+        GROUP,
+        OTHER.userId,
+      ]);
       const internal = new InternalController(
         null as never,
         null as never,
@@ -936,7 +936,7 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
    * roster write and its Add - was answered `already-admitted`, which nothing on record supported.
    */
   it('a Decline of a seat that never awaited a member, and holds no trace of an Add, answers not-awaiting', async () => {
-    await q(`INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`, [
+    await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
       GROUP,
       OTHER.userId,
     ]);
@@ -962,10 +962,10 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
   describe('the Decline of a seat that is not an invitation-link ask', () => {
     /** JOINER on the roster as an ordinary seat (no flag), with a device still owed a Welcome. */
     const seatNotAnAsk = async () => {
-      await q(
-        `INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`,
-        [GROUP, JOINER.userId]
-      );
+      await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
+        GROUP,
+        JOINER.userId,
+      ]);
       await q(
         `INSERT INTO dm_group_membership_intervals ("groupId", "userId", "joinedAt") VALUES ($1, $2, now())`,
         [GROUP, JOINER.userId]
@@ -1002,10 +1002,10 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
 
     it('removes a seat that holds no trace of an Add at all (a link seat older than migration 038)', async () => {
       // `not-awaiting` to a Decline with no epoch; with the member's tree epoch it is removed.
-      await q(
-        `INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`,
-        [GROUP, JOINER.userId]
-      );
+      await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
+        GROUP,
+        JOINER.userId,
+      ]);
       await q(
         `INSERT INTO dm_device_group_memberships ("userId", "deviceId", "groupId", status)
          VALUES ($1, $2, $3, 'pending')`,
@@ -1144,8 +1144,8 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
 
     const seat = async (who: { userId: string }, awaitingAdmission: boolean) =>
       q(
-        `INSERT INTO dm_group_members ("groupId", "userId", role, "awaitingAdmission")
-         VALUES ($1, $2, 'member', $3)`,
+        `INSERT INTO dm_group_members ("groupId", "userId", "awaitingAdmission")
+         VALUES ($1, $2, $3)`,
         [GROUP, who.userId, awaitingAdmission]
       );
     const activeDevice = async (who: { userId: string; deviceId: string }) =>

@@ -48,7 +48,10 @@ describe('MembersController.getGroupUserMembers - hasDevice', () => {
       providers: [
         { provide: getRepositoryToken(GroupMember), useValue: groupMemberRepo },
         { provide: getRepositoryToken(UserDismissedGroup), useValue: {} },
-        { provide: getRepositoryToken(Group), useValue: {} },
+        {
+          provide: getRepositoryToken(Group),
+          useValue: { findOne: jest.fn().mockResolvedValue(null) },
+        },
         { provide: getRepositoryToken(KeyPackage), useValue: {} },
         { provide: getRepositoryToken(DeviceGroupMembership), useValue: deviceRepo },
         { provide: getRepositoryToken(QueuedMessage), useValue: {} },

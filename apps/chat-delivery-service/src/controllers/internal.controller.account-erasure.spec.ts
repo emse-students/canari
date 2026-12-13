@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 
 import { Logger } from '@nestjs/common';
+import { In } from 'typeorm';
 import { InternalController } from './internal.controller';
 import { DeviceSignatureKey } from '../entities/device-signature-key.entity';
 import { NotificationPreference } from '../entities/notification-preference.entity';
@@ -49,6 +50,10 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
       dmJoinsUnderLock?: Record<string, string[]>;
       /** Flagged 1:1s the account is found in through an eviction row only: nothing names anyone. */
       dmNoRoster?: string[];
+      /** 1:1 DMs opened with the account AFTER the discovery: only the roster read before its delete sees them. */
+      dmOpenedLate?: string[];
+      /** Ordinary (non-1:1) groups the account was seated into AFTER the discovery. */
+      groupSeatedLate?: string[];
       /** The DMs the account's erasure marker still names: a run that died after a tombstone. */
       marked?: string[];
       /** Items per SCAN/SSCAN/HSCAN page, so a reader of one page only is caught. */
@@ -75,6 +80,11 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
       ...Object.entries(opts.dmRosterOthers ?? {}).flatMap(([groupId, others]) =>
         others.map((userId) => ({ groupId, userId }))
       ),
+      ...(opts.groupSeatedLate ?? []).map((groupId) => ({ groupId, userId: USER })),
+      ...(opts.dmOpenedLate ?? []).flatMap((groupId) => [
+        { groupId, userId: USER },
+        { groupId, userId: 'late-peer' },
+      ]),
     ];
     const rosterDevices = Object.entries(opts.dmRosterDevices ?? {}).flatMap(([groupId, others]) =>
       others.map((userId) => ({ groupId, userId }))
@@ -190,17 +200,34 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
       steps.push('rowsLeft');
       return opts.leftRows ?? 0;
     });
-    repos.group.findBy.mockImplementation(async () => [
-      ...[...(opts.deviceGroups ?? []), ...(opts.evictionGroups ?? [])].map((id) => ({
-        id,
-        isGroup: true,
-      })),
-      ...[...(opts.dmGroups ?? []), ...(opts.dmNoRoster ?? [])].map((id) => ({
-        id,
-        isGroup: false,
-      })),
-    ]);
+    repos.group.findBy.mockImplementation(async (where: { id: { value: string[] } }) =>
+      [
+        ...[
+          ...(opts.deviceGroups ?? []),
+          ...(opts.evictionGroups ?? []),
+          ...(opts.groupSeatedLate ?? []),
+        ].map((id) => ({
+          id,
+          isGroup: true,
+        })),
+        ...[...(opts.dmGroups ?? []), ...(opts.dmNoRoster ?? []), ...(opts.dmOpenedLate ?? [])].map(
+          (id) => ({
+            id,
+            isGroup: false,
+          })
+        ),
+      ].filter((g) => where.id.value.includes(g.id))
+    );
+    let seatReads = 0;
     repos.groupMember.find.mockImplementation(async () => [
+      // The first read is the discovery; the DMs opened after it show only from the second.
+      ...(seatReads++ > 0
+        ? [...(opts.dmOpenedLate ?? []), ...(opts.groupSeatedLate ?? [])]
+        : []
+      ).map((groupId) => ({
+        groupId,
+        userId: USER,
+      })),
       ...(opts.dmGroups ?? []).map((groupId) => ({ groupId, userId: USER })),
       ...Object.entries(opts.dmRosterOthers ?? {}).flatMap(([groupId, others]) =>
         others.map((userId) => ({ groupId, userId }))
@@ -491,6 +518,35 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
     expect(at('mark g-dm')).toBeLessThan(at('tombstone g-dm'));
     expect(steps.lastIndexOf(`del ${keys}`)).toBeGreaterThan(at('tombstone g-dm'));
     expect(at('unmark')).toBeGreaterThan(steps.lastIndexOf(`del ${keys}`));
+  });
+
+  it('tombstones a 1:1 opened after the discovery, found on the roster read before the roster delete', async () => {
+    const { controller, steps } = make({ dmGroups: ['g-dm'], dmOpenedLate: ['g-late'] });
+    await controller.deleteUserData(USER, SECRET);
+
+    expect(steps).toContain('tombstone g-late');
+    expect(steps).toContain('mark g-late');
+    // Before the roster delete, or the account's seat would be gone and nothing would name the DM.
+    expect(steps.indexOf('tombstone g-late')).toBeLessThan(steps.indexOf('roster'));
+  });
+
+  it('deletes only the seats it handled, so a seat written after the late read survives for the final pass', async () => {
+    const { controller, repos, messagingService } = make({
+      dmGroups: ['g-dm'],
+      dmOpenedLate: ['g-late'],
+      groupSeatedLate: ['g-late-group'],
+    });
+    await controller.deleteUserData(USER, SECRET);
+
+    // The delete is scoped to the discovered and the late-handled groups: a bare `{ userId }` would
+    // also strip a 1:1 opened between the late read and the delete, leaving it found by nobody.
+    expect(repos.groupMember.delete).toHaveBeenCalledTimes(1);
+    expect(repos.groupMember.delete).toHaveBeenCalledWith({
+      userId: USER,
+      groupId: In(['g-dm', 'g-late', 'g-late-group']),
+    });
+    // A late seat of an ordinary group is cut like the discovered ones, never only deleted.
+    expect(messagingService.eraseSeats).toHaveBeenCalledWith('g-late-group', USER);
   });
 
   it('tombstones a 1:1 whose roster is two people, and only removes the account from a flagged 1:1 holding three', async () => {
