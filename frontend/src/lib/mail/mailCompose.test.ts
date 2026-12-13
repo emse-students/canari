@@ -383,7 +383,7 @@ describe('composeSent: the html half exists only when something asks for it', ()
         expect(el.getAttributeNames().filter((n) => n.startsWith('on'))).toEqual([]);
       expect(sent.html).toContain('&lt;script&gt;');
       expect(doc.body.textContent).toContain('alert("x")');
-      expect(sent.html).not.toMatch(/<script|<img|onerror=y>/);
+      expect(sent.html).not.toMatch(/<script|<img|onerror=y>/i);
     });
 
     it('hostile header lines of a reply (sender, subject, date) are escaped one by one', () => {
