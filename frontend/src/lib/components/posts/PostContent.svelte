@@ -286,6 +286,7 @@
                 {media}
                 letterbox={resolveMediaType(media) === 'video'}
                 videoFit="cover"
+                peek
                 deferred={!nearMedia.has(media.mediaId)}
                 onOpen={() => openReelViewer(i)}
               />
@@ -382,6 +383,7 @@
       <PostMedia
         {media}
         letterbox={reserved}
+        peek
         deferred={!nearMedia.has(media.mediaId)}
         onOpen={() => openReelViewer(0)}
         durationMs={asReel ? post.durationMs : null}
