@@ -338,10 +338,9 @@ describe('both PIN paths go through performPinChange', () => {
   });
 
   it('the change and the re-seal reach performPinChange only through their endings', () => {
-    expect(body('export async function changePinImpl(')).toContain('await runSessionKeyChange(');
-    expect(body('export async function changePinImpl(')).not.toMatch(
-      /reencrypt|swapSealedPayloads/
-    );
+    expect(body('async function changePinMarked(')).toContain('await runSessionKeyChange(');
+    expect(body('export async function changePinImpl(')).toContain('changePinMarked(');
+    expect(body('async function changePinMarked(')).not.toMatch(/reencrypt|swapSealedPayloads/);
     expect(body('export async function resealAfterResetElsewhereImpl(')).toContain(
       'runResealKeyChange('
     );
@@ -350,7 +349,7 @@ describe('both PIN paths go through performPinChange', () => {
   it('the change asks whether this tab may change the key BEFORE the server rotates the verifier', () => {
     // A follower's re-seal is refused by the version guard (`pinChange.followerTab.test.ts`): asked
     // after the server took the new PIN, the refusal would still cost the user a recovery.
-    const fn = body('export async function changePinImpl(');
+    const fn = body('async function changePinMarked(');
     const guard = fn.indexOf('thisTabMayChangeDeviceKey(');
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(fn.indexOf("route: 'pin-change'"));
@@ -359,7 +358,7 @@ describe('both PIN paths go through performPinChange', () => {
 
   it('the recovery hands performPinChange the STORED state, the change does not', () => {
     expect(body('async function recoverPinSteps(')).toContain('storedMlsState: state');
-    expect(body('export async function changePinImpl(')).not.toContain('storedMlsState');
+    expect(body('async function changePinMarked(')).not.toContain('storedMlsState');
   });
 });
 
