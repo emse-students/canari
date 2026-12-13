@@ -39,6 +39,8 @@ const pointer = (node: Element, type: string, id: number, x: number, y: number) 
       cancelable: true,
       pointerId: id,
       pointerType: 'touch',
+      // The first finger of a gesture is the primary pointer, as on a device.
+      isPrimary: id === 1,
       clientX: x,
       clientY: y,
     })
@@ -165,10 +167,82 @@ describe('pinchPeek', () => {
     pointer(img, 'pointerdown', 2, 250, 250);
     pointer(img, 'pointerup', 2, 250, 250);
     pointer(img, 'pointerup', 1, 150, 250);
-    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
     expect(onClick).not.toHaveBeenCalled();
-    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
     expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it('a mouse click or a keyboard activation after a touch peek is not swallowed', () => {
+    const { node, img } = mount();
+    const onClick = vi.fn();
+    node.addEventListener('click', onClick);
+    const peekThenLift = () => {
+      pointer(img, 'pointerdown', 1, 150, 250);
+      pointer(img, 'pointerdown', 2, 250, 250);
+      pointer(img, 'pointerup', 2, 250, 250);
+      pointer(img, 'pointerup', 1, 150, 250);
+    };
+    // A mouse press begins a new interaction: its click is a click.
+    peekThenLift();
+    img.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', pointerId: 9 })
+    );
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    // Enter on the focused button has no pointer behind it (detail 0).
+    peekThenLift();
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    expect(onClick).toHaveBeenCalledTimes(2);
+    // ...and the guard is gone with it: the next real click is not eaten either.
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    expect(onClick).toHaveBeenCalledTimes(3);
+  });
+
+  it('binds its window listeners only while the click guard is armed', () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const { img } = mount();
+    expect(add).not.toHaveBeenCalledWith('click', expect.anything(), expect.anything());
+    pointer(img, 'pointerdown', 1, 150, 250);
+    pointer(img, 'pointerdown', 2, 250, 250);
+    expect(add).not.toHaveBeenCalledWith('click', expect.anything(), expect.anything());
+    pointer(img, 'pointerup', 2, 250, 250);
+    expect(add).toHaveBeenCalledWith('click', expect.anything(), { capture: true });
+    img.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    expect(remove).toHaveBeenCalledWith('click', expect.anything(), { capture: true });
+  });
+
+  it('a lost pointerup leaves no stale finger: a later single touch never peeks', () => {
+    const { img } = mount();
+    pointer(img, 'pointerdown', 1, 150, 250);
+    // The pointerup of finger 1 never arrives. A new gesture starts with a NEW primary pointer.
+    img.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 5,
+        pointerType: 'touch',
+        isPrimary: true,
+        clientX: 200,
+        clientY: 250,
+      })
+    );
+    expect(copy()).toBeNull();
+    // And two real fingers after that still peek.
+    pointer(img, 'pointerdown', 6, 260, 250);
+    expect(copy()).not.toBeNull();
+  });
+
+  it('a lost pointerup during a peek does not wedge the next gesture', () => {
+    const { img } = mount();
+    pointer(img, 'pointerdown', 1, 150, 250);
+    pointer(img, 'pointerdown', 2, 250, 250);
+    expect(copy()).not.toBeNull();
+    // Nothing lifts. The next gesture's first finger is primary again.
+    pointer(img, 'pointerdown', 1, 150, 250);
+    expect(copy()).toBeNull();
+    pointer(img, 'pointerdown', 2, 250, 250);
+    expect(copy()).not.toBeNull();
   });
 
   it('animates back with the motion scale, and removes the copy when it landed', async () => {

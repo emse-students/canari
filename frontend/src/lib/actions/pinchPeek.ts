@@ -69,7 +69,11 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
   const pointers = new Map<number, PeekPointer>();
   let phase: PeekPhase = 'idle';
   let peek: Peek | null = null;
-  /** The click a finished peek might still make is not a tap (armed at the release). */
+  /**
+   * The click a finished peek might still make is not a tap (armed at the release). The window
+   * listeners that swallow it exist ONLY while it is armed (`armClickGuard`), not for the life of
+   * every photo of the feed.
+   */
   let swallowClick = false;
 
   const previousTouchAction = node.style.touchAction;
@@ -94,6 +98,8 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
       phase = 'releasing';
       return;
     }
+    // A new peek while another copy is still landing: two copies at once is accepted (the old one
+    // is removed here, its way back cancelled), a deliberate trade for not queueing gestures.
     removePeek('a new peek starts');
     const rect = source.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) {
@@ -142,7 +148,7 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
       scale: 1,
     };
     source.style.visibility = 'hidden';
-    swallowClick = false;
+    disarmClickGuard('a new peek starts');
     Log.d('pinchPeek', 'two fingers on a photo - peeking');
   }
 
@@ -187,7 +193,7 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
   function release(why: string) {
     const current = peek;
     if (!current) return;
-    swallowClick = true;
+    armClickGuard();
     const reduced =
       typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const duration = motionMs();
@@ -230,8 +236,17 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
   }
 
   function onDown(e: PointerEvent) {
+    // The click guard needs no reset here: its window listener sees EVERY pointerdown first, the
+    // mouse's and a disabled node's included, so a mouse click after a touch peek is a click.
     if (!enabled() || e.pointerType === 'mouse') return;
-    if (pointers.size === 0) swallowClick = false;
+    if (e.isPrimary && (pointers.size > 0 || phase !== 'idle')) {
+      // A primary touch is the FIRST contact of a gesture: every entry still held is a stale one
+      // (a pointerup that never came), and it must not turn this single finger into a peek.
+      Log.d('pinchPeek', `primary pointer with ${pointers.size} stale entries - map rebuilt`);
+      pointers.clear();
+      phase = 'idle';
+      removePeek('stale pointers dropped');
+    }
     pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
     step(pointers.size);
   }
@@ -266,9 +281,35 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
     e.preventDefault();
   }
 
-  function onClickCapture(e: MouseEvent) {
-    if (!swallowClick || !(e.target instanceof Node) || !node.contains(e.target)) return;
+  function armClickGuard() {
+    if (swallowClick) return;
+    swallowClick = true;
+    window.addEventListener('click', onClickCapture, { capture: true });
+    window.addEventListener('pointerdown', onAnyPointerDown, { capture: true });
+  }
+
+  function disarmClickGuard(why: string) {
+    if (!swallowClick) return;
+    Log.d('pinchPeek', `click guard off (${why})`);
     swallowClick = false;
+    window.removeEventListener('click', onClickCapture, { capture: true });
+    window.removeEventListener('pointerdown', onAnyPointerDown, { capture: true });
+  }
+
+  /** Any new contact anywhere starts a new interaction: the peek's click can no longer come. */
+  function onAnyPointerDown() {
+    disarmClickGuard('another pointer went down');
+  }
+
+  function onClickCapture(e: MouseEvent) {
+    if (!swallowClick) return;
+    if (e.detail === 0) {
+      // A keyboard activation (Enter or Space) has no pointer behind it: it is not the peek's.
+      disarmClickGuard('a keyboard click');
+      return;
+    }
+    if (!(e.target instanceof Node) || !node.contains(e.target)) return;
+    disarmClickGuard('it fired');
     Log.d('pinchPeek', 'the click ending a peek is not a tap - swallowed');
     e.preventDefault();
     e.stopPropagation();
@@ -280,7 +321,6 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
   node.addEventListener('pointercancel', onCancel);
   node.addEventListener('touchmove', onTouchMove, { passive: false });
   node.addEventListener('gesturestart', onGestureStart);
-  window.addEventListener('click', onClickCapture, { capture: true });
 
   return {
     update(next: PinchPeekParams) {
@@ -299,7 +339,7 @@ export function pinchPeek(node: HTMLElement, initial: PinchPeekParams = {}) {
       node.removeEventListener('pointercancel', onCancel);
       node.removeEventListener('touchmove', onTouchMove);
       node.removeEventListener('gesturestart', onGestureStart);
-      window.removeEventListener('click', onClickCapture, { capture: true });
+      disarmClickGuard('the photo left the page');
       node.style.touchAction = previousTouchAction;
       removePeek('the photo left the page');
     },
