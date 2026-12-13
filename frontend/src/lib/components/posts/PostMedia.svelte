@@ -4,6 +4,7 @@
   import { FileText, Download, Image as ImageIcon, LoaderCircle, Mic } from '@lucide/svelte';
   import MediaLoadFailure from '$lib/components/shared/MediaLoadFailure.svelte';
   import { Log } from '$lib/utils/Log';
+  import { pinchPeek } from '$lib/actions/pinchPeek';
   import LetterboxedImage from '$lib/components/shared/LetterboxedImage.svelte';
   import { MediaService } from '$lib/media';
   import type { MediaRef, MediaType } from '$lib/media';
@@ -74,6 +75,12 @@
     durationMs?: number | null;
     /** When set, clicking the image calls this instead of opening its own lightbox. */
     onOpen?: () => void;
+    /**
+     * Two fingers on a PICTURE enlarge it under the fingers and it returns on release (pinch to
+     * peek, owner 2026-12-13, `actions/pinchPeek`). Opt-in: the post card's media and the CanaReels
+     * pane say yes; a tiny thumbnail or a comment's picture does not. Videos never peek.
+     */
+    peek?: boolean;
     /** When true, renders the image/video filling its container (used inside gallery lightbox). */
     galleryMode?: boolean;
     /**
@@ -156,6 +163,7 @@
   let {
     media,
     onOpen,
+    peek = false,
     galleryMode = false,
     letterbox = false,
     videoFit = 'contain',
@@ -587,6 +595,7 @@
         src={blobUrl}
         alt={media.fileName ?? m.post_image_alt()}
         class="max-h-full max-w-full object-contain select-none"
+        use:pinchPeek={{ enabled: peek }}
       />
     {:else if mediaType === 'video'}
       <!-- A streamed `playUrl` reaches the element untouched: `VideoPlayer` never appends to it. -->
@@ -689,6 +698,7 @@
         class="group/img focus-visible:ring-accent/50 block h-full w-full cursor-zoom-in outline-none focus-visible:z-10 focus-visible:ring-4"
         aria-label={m.post_zoom_image_label()}
         data-double-tap-defers
+        use:pinchPeek={{ enabled: peek }}
       >
         <!-- NO HOVER ZOOM WHEN THE WHOLE PICTURE IS THE POINT: scaling a contained picture past
              its box crops it again, which is the defect this branch exists to end. The grid cell
