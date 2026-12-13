@@ -611,6 +611,12 @@ to find.
   timestamp places it among the stream entries, and that entry's `send-*` trace names the delivery
   path the browser took.
 
+### The arrival filter reads more than it serves: the cost is accepted (owner, 2026-12-13)
+
+`readHistoryStreamPage` filters on every read of a member's `withheld` window, in chunks of `HISTORY_FULL_PAGE_LIMIT` (1000) whatever the caller asked, so a newcomer with no cursor scans the pre-arrival stream (up to eight XRANGEs) until the cursor passes their arrival. The owner accepts that cost: it is BOUNDED by `HISTORY_STREAM_MAXLEN` (8000) and the retention trim, and nothing breaks.
+
+The shortcut - drop a window whose `until` is at or before the instant of `after` - stays REFUSED as unsafe: a stream row's `timestamp` is `receivedAt`, taken at the START of the send, about fifteen awaits before the `XADD` that gives the row its id, so two overlapping sends can be appended in the opposite order to their `receivedAt` and the instant of a cursor does not bound the instants of the rows after it. A dropped window could then serve a row from before the reader's arrival. The only safe fix needs an arrival id in stream order, which is not stored; it is built only if the cost is ever seen to matter.
+
 ### A device that holds nothing opens with its digest, not its state key (2026-10-14)
 
 `sendHistoryProbe` (`utils/chat/groupActions.ts`) is the first leg, and it picks one of two frames.

@@ -16,6 +16,8 @@ it; opening a system dialog counts as leaving ([sitting](../device-verification.
 So the save dies mid-way for anyone who chose "only this time" earlier. Not a regression of a build; the
 grant is the user's, the process kill is the OS's.
 
+_2026-12-13 (owner): DECIDED - option 1 (request the permission persistently, keep the save dialog), over the recommended option 2 (MediaStore). Another agent builds it; the "Recommended" line below is superseded._
+
 **Two ways out; one is to be chosen.**
 
 1. **Request the permission persistently.** Ask again, with the rationale, when the grant is "only this
