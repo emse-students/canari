@@ -42,6 +42,7 @@
   import CardIconEditor from '$lib/components/shared/CardIconEditor.svelte';
   import { PARTNERSHIP_FALLBACK_ICON } from '$lib/utils/cardIcons';
   import { m } from '$lib/paraglide/messages';
+  import { Log } from '$lib/utils/Log';
   import { membersOnlySaveRefusalMessage } from '$lib/associations/paymentRefusal';
 
   interface Props {
@@ -158,6 +159,7 @@
         onSaved({ ...created, claimedCount: 0, totalCodes: 0 }, true);
       }
     } catch (e) {
+      Log.w('partnershipEditor', 'card save failed', e);
       error = membersOnlySaveRefusalMessage(e) ?? m.common_save_error();
     } finally {
       saving = false;
@@ -178,6 +180,7 @@
       codesPaste = '';
       onSaved({ ...card, totalCodes }, false);
     } catch (e) {
+      Log.w('partnershipEditor', 'adding codes failed', e);
       error = m.common_save_error();
       // Earlier chunks were written: show the stock the server holds, not the one from before.
       const totalCodes = await readCardTotalCodes(asso.id, card.id);

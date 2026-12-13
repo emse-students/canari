@@ -28,6 +28,7 @@
 #   | Le Cercle: no line, no archive since its run     | the sibling SQLite backup stopped        |
 #   | Le Cercle: offsite host but no offsite path      | 10-30 to 12-03: its copy failed nightly  |
 #   | Le Cercle: offsite copy absent or another size   | one disk holds its only copy             |
+#   | hypervisor mirror empty, or a file over 30 h old | the hypervisor's dumps stopped arriving  |
 #
 # LE CERCLE SHARES THIS CRONTAB (its 04:15 line runs its own deployed `backup.sh`), so it shares
 # this report: its offsite copy failed 36 nights in a row (2026-10-30 to 2026-12-03) because its line
@@ -111,6 +112,54 @@ remote() {
   out="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "${2:-$BACKUP_SSH_HOST}" "$1" 2>/dev/null)"
   rc=$?
   if [ "$rc" -eq 255 ]; then printf 'unreachable'; else printf '%s' "$out"; fi
+}
+
+# `hypervisor_mirror_facts` prints the facts of the hypervisor's dump mirror, listed on the offsite host
+# over the same SSH (`remote`). One remote line per file, "EPOCH.FRACTION PATH" (mtime = the dump
+# time, rsync -a keeps it), then a closing `rc=N` line so find's own failure is read, not hidden.
+# Reads HYPERVISOR_MIRROR_DIR and BACKUP_SSH_HOST. hv_state is one of:
+#   skipped     the variable is empty - judge prints a notice, so a skipped check is never silent
+#   no-host     the variable is set but there is no offsite host to ask
+#   bad-dir     the value is not an absolute path
+#   unreachable ssh itself failed
+#   unreadable  find failed (hv_error carries its first line)
+#   read        the listing is in hv_count / hv_oldest / hv_newest
+hypervisor_mirror_facts() {
+  local hv_dir="${HYPERVISOR_MIRROR_DIR-}" hv_state="skipped" hv_error="" raw="" rc="" list=""
+  if [ -z "$hv_dir" ]; then
+    hv_state="skipped"
+  elif [ -z "${BACKUP_SSH_HOST-}" ]; then
+    hv_state="no-host"
+  elif [[ "$hv_dir" != /* ]]; then
+    hv_state="bad-dir"
+  else
+    raw="$(remote "find -- $(printf '%q' "$hv_dir") -type f -printf '%T@ %p\\n' 2>&1; echo rc=\$?")"
+    if [ "$raw" = "unreachable" ]; then
+      hv_state="unreachable"
+    else
+      rc="$(printf '%s\n' "$raw" | tail -1)"
+      rc="${rc#rc=}"
+      list="$(printf '%s\n' "$raw" | grep -E '^[0-9]+(\.[0-9]+)? ' || true)"
+      if [ "$rc" != "0" ]; then
+        hv_state="unreadable"
+        hv_error="$(printf '%s\n' "$raw" | grep -v -E '^(rc=|[0-9]+(\.[0-9]+)? )' | sed -n 1p)"
+        [ -n "$hv_error" ] || hv_error="no answer from find (exit '$rc')"
+      else
+        hv_state="read"
+      fi
+    fi
+  fi
+  local hv_count=0 hv_oldest=0 hv_newest=0
+  if [ "$hv_state" = "read" ] && [ -n "$list" ]; then
+    hv_count="$(printf '%s\n' "$list" | grep -c .)"
+    hv_oldest="$(printf '%s\n' "$list" | cut -d' ' -f1 | cut -d. -f1 | sort -n | sed -n 1p)"
+    hv_newest="$(printf '%s\n' "$list" | cut -d' ' -f1 | cut -d. -f1 | sort -n | tail -1)"
+  fi
+  printf 'hv_state=%q\n' "$hv_state"
+  printf 'hv_error=%q\n' "$hv_error"
+  printf 'hv_count=%q\n' "$hv_count"
+  printf 'hv_oldest=%q\n' "$hv_oldest"
+  printf 'hv_newest=%q\n' "$hv_newest"
 }
 
 gather() {
@@ -253,6 +302,7 @@ gather() {
     printf 'cercle_members=%q\n' "$c_members"
     printf 'cercle_offsite_size=%q\n' "$c_offsite"
   } >"$out"
+  hypervisor_mirror_facts >>"$out"
 }
 
 # -------------------------------------------------------------------------------------------------
@@ -357,6 +407,26 @@ judge() {
       *) finding "${cercle_archive} offsite is '${cercle_offsite_size}' against ${cercle_archive_size} bytes here - one disk holds Le Cercle's only whole copy" ;;
     esac
   fi
+
+  # --- the hypervisor's dump mirror (a root script there, 04:30, into the offsite host) ---
+  # Each container's newest dump is mirrored every night, so ANY file older than the window is a
+  # finding, not only the newest one.
+  local hv_window=$((30 * 3600))
+  case "$hv_state" in
+    skipped) printf 'NOTICE: HYPERVISOR_MIRROR_DIR is empty - the hypervisor dump mirror is NOT checked.\n' ;;
+    no-host) finding "HYPERVISOR_MIRROR_DIR is set but BACKUP_SSH_HOST is empty on ${host} - there is no offsite host to read the hypervisor dump mirror from" ;;
+    bad-dir) finding "HYPERVISOR_MIRROR_DIR is not an absolute path - the hypervisor dump mirror cannot be read" ;;
+    unreadable) finding "the hypervisor dump mirror directory is unreadable on the offsite host: ${hv_error}" ;;
+    unreachable) finding "the offsite host cannot be reached from ${host} - the hypervisor dump mirror cannot be read" ;;
+    *)
+      printf '    hypervisor  : %s file(s), oldest %s, newest %s\n' "$hv_count" "$(at "$hv_oldest")" "$(at "$hv_newest")"
+      if [ "$hv_count" -eq 0 ]; then
+        finding "the hypervisor dump mirror on the offsite host is empty or missing - the hypervisor's dumps are not arriving"
+      elif [ $((now_epoch - hv_oldest)) -gt "$hv_window" ]; then
+        finding "the hypervisor dump mirror holds a file older than 30 h (oldest $(at "$hv_oldest")) - a container's dump stopped being mirrored"
+      fi
+      ;;
+  esac
 
   if [ "$findings" -eq 0 ]; then
     printf 'OK: last night'"'"'s archive and media snapshot, and Le Cercle'"'"'s archive, on %s are whole and offsite.\n' "${host}"

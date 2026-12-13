@@ -47,12 +47,6 @@
     "text": 0,
     "crumb": 0
   },
-  "src/lib/components/legal/LegalDocument.svelte": {
-    "arrow": 1,
-    "link": 0,
-    "text": 1,
-    "crumb": 0
-  },
   "src/lib/components/live/LiveViewer.svelte": {
     "arrow": 0,
     "link": 0,

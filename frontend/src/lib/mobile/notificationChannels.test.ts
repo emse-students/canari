@@ -250,7 +250,7 @@ describe('a channel sound is never built from a numeric resource id (2026-12-09)
         /const val RAW_\w+ = "([^"]+)"/g
       ),
     ].map((m) => m[1]);
-    expect(names.length).toBe(7);
+    expect(names.length).toBe(11);
     for (const name of names) {
       expect(matches(name), `${name} must match tools:keep="@raw/${pattern}"`).toBe(true);
       expect(existsSync(resolve(ANDROID_MAIN, `res/raw/${name}.wav`))).toBe(true);
@@ -328,14 +328,22 @@ describe('the palette-A notification channels (2026-10-09)', () => {
     expect(applicationKt).toContain('deleteSupersededChannels(manager)');
   });
 
-  it.each(['message', 'reaction', 'mention', 'mail', 'comment', 'confirm'])(
-    'the %s channel plays its bundled res/raw file BY NAME, and the file exists',
-    (name) => {
-      expect(applicationKt).toContain(`ChannelSound.RAW_${name.toUpperCase()}`);
-      expect(channelSoundKt).toContain(`"canari_gazouillis_${name}"`);
-      expect(existsSync(resolve(ANDROID_MAIN, `res/raw/canari_gazouillis_${name}.wav`))).toBe(true);
-    }
-  );
+  it.each([
+    'message',
+    'reaction',
+    'mention',
+    'mail',
+    'comment',
+    'confirm',
+    'post',
+    'social',
+    'device',
+    'sync',
+  ])('the %s channel plays its bundled res/raw file BY NAME, and the file exists', (name) => {
+    expect(applicationKt).toContain(`ChannelSound.RAW_${name.toUpperCase()}`);
+    expect(channelSoundKt).toContain(`"canari_gazouillis_${name}"`);
+    expect(existsSync(resolve(ANDROID_MAIN, `res/raw/canari_gazouillis_${name}.wav`))).toBe(true);
+  });
 
   it('comments and form reminders have their own sounding channels (owner, 2026-12-09)', () => {
     // The social channel stays silent; a comment push (`commentId`) and a form reminder pick
@@ -343,8 +351,8 @@ describe('the palette-A notification channels (2026-10-09)', () => {
     expect(ktId('CHANNEL_COMMENTS')).toBe('canari_comments');
     expect(ktId('CHANNEL_FORMS')).toBe('canari_forms_v2');
     expect(ktId('CHANNEL_SOCIAL')).toBe('canari_social');
-    expect(fcmServiceKt).toContain('!data["commentId"].isNullOrEmpty() -> CHANNEL_COMMENTS');
-    expect(fcmServiceKt).toContain('msgType == "form_reminder" -> CHANNEL_FORMS');
+    expect(fcmServiceKt).toContain('SocialSoundKinds.Kind.COMMENT -> CHANNEL_COMMENTS');
+    expect(fcmServiceKt).toContain('SocialSoundKinds.Kind.FORM -> CHANNEL_FORMS');
     // The replaced forms channel was created silent: its null sound is never carried as "None".
     expect(applicationKt).toContain('oldForms?.takeIf { it.sound != null }');
     expect(applicationKt).toContain(
@@ -354,6 +362,42 @@ describe('the palette-A notification channels (2026-10-09)', () => {
       'CanariFirebaseMessagingService.CHANNEL_FORMS to ChannelSound.RAW_CONFIRM'
     );
     expect(applicationKt).toContain('MAIL_CHANNEL_ID to ChannelSound.RAW_MAIL');
+  });
+
+  it('posts, reactions-to-posts, new devices and pending sends have their own sounding channels (owner, 2026-12-13)', () => {
+    // The silent social channel is NOT superseded: the agenda, lives, birthdays and bookings stay on it.
+    expect(ktId('CHANNEL_POSTS')).toBe('canari_posts');
+    expect(ktId('CHANNEL_ENGAGEMENT')).toBe('canari_engagement');
+    expect(ktId('CHANNEL_DEVICE')).toBe('canari_device');
+    expect(ktId('CHANNEL_SYNC')).toBe('canari_sync');
+    for (const pair of [
+      'CHANNEL_POSTS to ChannelSound.RAW_POST',
+      'CHANNEL_ENGAGEMENT to ChannelSound.RAW_SOCIAL',
+      'CHANNEL_DEVICE to ChannelSound.RAW_DEVICE',
+      'CHANNEL_SYNC to ChannelSound.RAW_SYNC',
+    ]) {
+      expect(applicationKt).toContain(`CanariFirebaseMessagingService.${pair}`);
+    }
+    // They replace nothing sounding: the silent social channel is never carried as the user's "None",
+    // only its importance is.
+    expect(applicationKt).toContain('oldSocial?.takeIf { it.sound != null }');
+    // Importance is inherited per channel through the pure SocialSoundKinds.importanceFor, never one
+    // social-wide carry: device and sync rode the messages channel (SocialSoundKindsTest pins the values).
+    expect(applicationKt).toContain('SocialSoundKinds.importanceFor(id)');
+    expect(applicationKt).not.toContain('IMPORTANCE_DEFAULT, oldSocial)');
+    // The device and pending-send notices are posted on their own channel, not the messages one.
+    expect(fcmServiceKt).toMatch(
+      /NotificationCompat\.Builder\(context, CHANNEL_SYNC\)[\s\S]{0,200}R\.string\.app_name/
+    );
+    expect(fcmServiceKt).toMatch(
+      /NotificationCompat\.Builder\(context, CHANNEL_DEVICE\)[\s\S]{0,200}R\.string\.notif_new_device_title/
+    );
+    // The delivery diagnostic reads the importance of the channel posts now arrive on.
+    const delivery = readFileSync(
+      resolve(ANDROID_MAIN, 'java/fr/emse/canari/NotificationDeliveryState.kt'),
+      'utf8'
+    );
+    expect(delivery).toContain('CHANNEL_POSTS = "canari_posts"');
   });
 
   it('the calls channel moved to canari_calls_v3 with Canari ring, the old id deleted', () => {

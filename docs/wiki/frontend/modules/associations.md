@@ -456,3 +456,21 @@ The composers apply the same rule before sending (`postEventLink.ts`: the picker
 author may link, a stale selection is flagged inline and blocks the publish), and
 `publishFailureMessage` words the code from the Paraglide key `post_event_not_of_author_association`,
 naming the association. A code is never read from the message text.
+
+## A poster layout the server did not store is a save error (1.10.2)
+
+`updatePosterProject` (`frontend/src/lib/associations/api.ts`) sends a large layout as `layoutText`
+(JSON text, to stay under the edge WAF leaf budget). A server older than 1.10.1 ignores that field,
+answers 200 and keeps the OLD layout, so the editor would show "saved" while nothing was. The answer
+is therefore checked with `echoesLayout`; when it does not echo what was sent the client logs a
+warning and throws `PosterLayoutNotSavedError`, which the editor words as a failed save.
+
+What the comparison covers is exactly what the server keeps as sent. The save path
+(`apps/social-service/src/associations/poster.service.ts`, `update`, lines 289-297, and
+`keepCurrentBureaus`, line 906) rewrites ONE thing: each bubble's `selectedBureau` is cut to the
+current members of its association. Nothing else is stripped, defaulted or reordered by the service
+(the DTO takes the layout as an opaque record, the global pipe's whitelist does not enter it), and
+the jsonb column only reorders keys. So `echoesLayout` compares the bubbles by COUNT only (their
+content may legitimately differ) and every other top-level key by key-sorted JSON. A test with a
+normalising answer (`posterBodies.test.ts`) proves a large layout whose bureau picks were cut is NOT
+an error, and swapping the count for a strict bubble comparison makes it fail.

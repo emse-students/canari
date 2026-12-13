@@ -65,19 +65,25 @@ maybe('the disabled categories merge (PostgreSQL)', () => {
       disabled: ['posts', 'forms'],
       enabled: [],
     });
-    expect(await pushOff('u1')).toEqual(['forms', 'posts', 'suggestions']);
+    expect(await pushOff('u1')).toEqual(['booking_managers', 'forms', 'posts', 'suggestions']);
   });
 
   it('an account with no row: Suggestions in the app ON, its push OFF ("Deux niveaux", owner 2026-11-11)', async () => {
     expect(await readSwitchesStrict(ds.manager, 'nobody')).toEqual({ disabled: [], enabled: [] });
-    expect(await pushOff('nobody')).toEqual(['suggestions']);
+    expect(await pushOff('nobody')).toEqual(['booking_managers', 'suggestions']);
   });
 
   it('the push is sent only when turned on AND the category is not off in the app', async () => {
-    await writeDisabledCategories(ds.manager, 'u0', [], [], ['suggestions']);
+    await writeDisabledCategories(ds.manager, 'u0', [], [], ['booking_managers', 'suggestions']);
     expect(await pushOff('u0')).toEqual([]);
     // "Suggestions dans l'app" off: one gesture, and no push either.
-    await writeDisabledCategories(ds.manager, 'u0', ['suggestions'], [], ['suggestions']);
+    await writeDisabledCategories(
+      ds.manager,
+      'u0',
+      ['suggestions'],
+      [],
+      ['booking_managers', 'suggestions']
+    );
     expect(await pushOff('u0')).toEqual(['suggestions']);
   });
 

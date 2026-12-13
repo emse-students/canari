@@ -161,6 +161,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   event_pending_coorganiser: '1.6.3',
   booking_changed: '1.6.3',
   booking_removed: '1.6.3',
+  // A new booking told to the managers who opted in (owner, 2026-12-13): first drawn by 1.10.2.
+  booking_new: '1.10.2',
   delegation_revoked: '1.6.3',
   delegation_receiver_not_ready: '1.6.3',
   delegation_resumed: '1.6.3',
@@ -257,6 +259,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   social_member_repost: '1.6.0',
   social_booking_changed: '1.6.3',
   social_booking_removed: '1.6.3',
+  social_booking_new: '1.10.2',
   delegation_revoked: '1.6.3',
   delegation_receiver_not_ready: '1.6.3',
   delegation_resumed: '1.6.3',

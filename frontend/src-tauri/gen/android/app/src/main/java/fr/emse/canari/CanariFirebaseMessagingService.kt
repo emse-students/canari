@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
 import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.AlertedMessage
+import fr.emse.canari.sound.SocialSoundKinds
 import fr.emse.canari.push.AwaitedReplies
 import fr.emse.canari.push.NameLesson
 import fr.emse.canari.push.BackgroundJoinAnswer
@@ -485,6 +486,41 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
         /** Normal-priority channel: reactions and other post activity (silent). */
         const val CHANNEL_SOCIAL   = "canari_social"
+
+        /**
+         * The channel a social push is filed on, hence its sound (owner, 2026-12-09 and 2026-12-13):
+         * a form or booking notice, a comment, a new post, a reaction to a post or a follower have
+         * a house sound; everything else (agenda, lives, birthdays, bookings) stays silent. The key
+         * lists are [SocialSoundKinds], mirrored by `push-payload.ts` and `canari_push.mm`.
+         */
+        internal fun socialChannelFor(msgType: String?, commentId: String?, contentKey: String?): String =
+            when (SocialSoundKinds.kindOf(msgType, commentId, contentKey)) {
+                SocialSoundKinds.Kind.FORM -> CHANNEL_FORMS
+                SocialSoundKinds.Kind.COMMENT -> CHANNEL_COMMENTS
+                SocialSoundKinds.Kind.POST -> CHANNEL_POSTS
+                SocialSoundKinds.Kind.ENGAGEMENT -> CHANNEL_ENGAGEMENT
+                SocialSoundKinds.Kind.SILENT -> CHANNEL_SOCIAL
+            }
+
+        /**
+         * Normal-priority channel: a new post or repost, with the "post" gazouillis (owner,
+         * 2026-12-13). A new id because [CHANNEL_SOCIAL] was created silent and a channel's sound
+         * is immutable; it carries the importance the user gave [CHANNEL_SOCIAL].
+         */
+        const val CHANNEL_POSTS = "canari_posts"
+
+        /**
+         * Normal-priority channel: a reaction to a post, a follow request or its acceptance, a campus
+         * trend, with the "social" pips (owner, 2026-12-13). The agenda, lives, birthdays and bookings
+         * stay on the silent [CHANNEL_SOCIAL].
+         */
+        const val CHANNEL_ENGAGEMENT = "canari_engagement"
+
+        /** Normal-priority channel: "a new device was added to your account", with the "device" gazouillis (owner, 2026-12-13). */
+        const val CHANNEL_DEVICE = "canari_device"
+
+        /** Normal-priority channel: the pending-send nudge, with the "sync" gazouillis (owner, 2026-12-13). */
+        const val CHANNEL_SYNC = "canari_sync"
 
         /**
          * Normal-priority channel: a comment or reply on MY post or comment, with the "comment"
@@ -3593,7 +3629,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val body = res.getString(R.string.notif_outbox_pending_body)
-            val notif = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            val notif = NotificationCompat.Builder(context, CHANNEL_SYNC)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(res.getString(R.string.app_name))
                 .setContentText(body)
@@ -3626,7 +3662,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val body = res.getString(R.string.notif_new_device_body)
-            val notif = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            val notif = NotificationCompat.Builder(context, CHANNEL_DEVICE)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(res.getString(R.string.notif_new_device_title))
                 .setContentText(body)
@@ -5687,11 +5723,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             // The sound is the CHANNEL's: a comment (the push carries its `commentId`) and a form
             // reminder have a house sound, everything else social stays silent (owner, 2026-12-09).
-            val channel = when {
-                msgType == "form_reminder" -> CHANNEL_FORMS
-                !data["commentId"].isNullOrEmpty() -> CHANNEL_COMMENTS
-                else -> CHANNEL_SOCIAL
-            }
+            val channel = socialChannelFor(msgType, data["commentId"], data["contentKey"])
             // ONE LIVE NOTIFICATION PER POST (owner, 2026-11-14): the comments and reactions on MY
             // post carry the server's `collapseId`, so each one REPLACES the post's notification
             // (the stable-id mechanism of a conversation), and `quiet` - the post still has an unread
@@ -9009,6 +9041,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             "social_booking_removed" -> Pair(
                 res.getString(R.string.notif_social_booking_removed_title, actor),
                 arg.ifEmpty { res.getString(R.string.notif_social_booking_removed_body) }
+            )
+            // A booking made on a space the reader manages (opt-in, decision 2026-12-13): the
+            // booker names the title, "place · slot" is the body.
+            "social_booking_new" -> Pair(
+                res.getString(R.string.notif_social_booking_new_title, actor),
+                arg.ifEmpty { res.getString(R.string.notif_social_booking_new_body) }
             )
             // A campus trend, told as a SUGGESTION (engagement WP-10, owner 2026-11-10): the title
             // is "Suggestion : " and the post's opening - "une publication" when the server sends

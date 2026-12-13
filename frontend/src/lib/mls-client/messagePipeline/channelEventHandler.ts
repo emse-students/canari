@@ -734,7 +734,12 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
           conversations,
           convoKey,
           ownClientId,
-          { kind: 'settled', serverId: renderedId, serverMs: channelServerMs },
+          {
+            kind: 'settled',
+            serverId: renderedId,
+            serverMs: channelServerMs,
+            ...(data.mentionsEveryone === true ? { everyoneVouched: true } : {}),
+          },
           log
         );
         // The frame is the proof the server holds it: the unsent ledger must not hand it back, and

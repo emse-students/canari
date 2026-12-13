@@ -294,6 +294,7 @@ maybe('bookings files, retention, poster and export against PostgreSQL (WP-B6)',
     // The notices (WP-N) have their own cases in `bookings.service.integration.spec.ts`.
     const silent = {
       added: async () => {},
+      requested: async () => {},
       cancelled: async () => {},
       withdrawn: async () => {},
       spaceDeleted: async () => {},
