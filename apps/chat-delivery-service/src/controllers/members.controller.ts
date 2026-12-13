@@ -61,6 +61,7 @@ import {
   writePendingSeats,
   assertCallerActsOnGroup,
   callerSeatStanding,
+  standingOnGroupById,
   refuseAwaitingSeat,
   seatStillAwaits,
   withheldWindows,
@@ -237,7 +238,7 @@ export class MembersController {
     const caller = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
     if (!caller) throw new UnauthorizedException('Missing X-User-Id header');
 
-    const standing = await callerSeatStanding(this.groupMemberRepo, safeGroupId, caller);
+    const standing = await this.callerStanding(safeGroupId, caller);
     if (standing === 'admitted') return;
     if (standing === 'awaiting') {
       if (allowSelfLeave && caller === targetUserId) return;
@@ -262,6 +263,15 @@ export class MembersController {
         RefusalCode.MEMBERSHIP_NOT_ALLOWED,
         'Caller is not authorized to modify this group membership'
       )
+    );
+  }
+
+  /** The caller's standing on a group, through the one kind-aware read ({@link standingOnGroupById}). */
+  private callerStanding(safeGroupId: string, caller: string) {
+    return standingOnGroupById(
+      { groups: this.groupRepo, seats: this.groupMemberRepo, devices: this.deviceGroupRepo },
+      safeGroupId,
+      caller
     );
   }
 
@@ -315,7 +325,7 @@ export class MembersController {
   ): Promise<void> {
     const caller = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
     if (!caller) throw new UnauthorizedException('Missing X-User-Id header');
-    const standing = await callerSeatStanding(this.groupMemberRepo, safeGroupId, caller);
+    const standing = await this.callerStanding(safeGroupId, caller);
     if (standing === 'admitted') return;
     if (standing === 'awaiting') {
       throw refuseAwaitingSeat(this.logger, 'ROSTER_READ', safeGroupId, caller);

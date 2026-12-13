@@ -1016,73 +1016,7 @@ export class InternalController {
     if (groupIds.length > 0) {
       const groups = await this.groupRepo.findBy({ id: In(groupIds) });
 
-      // THE FLAG ALONE DOES NOT MAKE A 1:1, THE ROSTER DOES. Nothing bounds a conversation flagged
-      // `isGroup = false` to two people (review of #2585, 2026-10-27), and tombstoning one that holds
-      // more would end it for every other member over one member's erasure. The roster is every
-      // DISTINCT person a seat OR a device row names - the same membership the discovery above
-      // reads - so a third person with a device and no seat counts. Only a KNOWN roster of one or two
-      // people ends the conversation; three or more, or one nothing names any more, loses this
-      // account only, like any group - and a roster of three says so, being a defect upstream.
-      const flaggedOneToOne = groups.filter((g) => !g.isGroup).map((g) => g.id);
-      const rosters = await this.rostersOf(this.groupRepo.manager, flaggedOneToOne);
-      const candidates = flaggedOneToOne.filter((id) => isOneToOneRoster(rosters.get(id)));
-      for (const id of flaggedOneToOne) {
-        const people = rosters.get(id)?.size ?? 0;
-        if (people > 2) {
-          this.logger.warn(
-            `[INTERNAL_DELETE] group=${id} is flagged one-to-one and its roster holds ` +
-              `${people} people - only this account is removed from it, the conversation stays`
-          );
-        } else if (people === 0) {
-          this.logger.log(
-            `[INTERNAL_DELETE] group=${id} is flagged one-to-one and no seat or device names anyone - only this account's traces go, the conversation is not ended`
-          );
-        }
-      }
-
-      // ── DMs: delete the entire group ─────────────────────────────────────
-      // ONE UNIT OF WORK FOR EVERY DM AT ONCE, through {@link tombstoneGroupsIf}. This branch used to
-      // name three tables by hand and left `mls_commit_log`, `mls_group_info`, `group_invites` and
-      // `user_dismissed_groups` behind; the tombstone rows survive on purpose, so the orphan sweep -
-      // which only finds groups with no row - could never collect them. The tombstones are what let
-      // the OTHER party's device detect the deletion rather than infer it, and that party's
-      // dismissal markers are their own fact.
-      //
-      // THE ROSTER IS READ AGAIN UNDER EACH DM'S SEAT LOCK, inside the transaction that ends it: a
-      // seat or a device written since the read above would otherwise be tombstoned with it (review
-      // of #3383, 2026-11-12). A DM that no longer qualifies is cut below like any group.
-      //
-      // NAMED IN THE ACCOUNT'S ERASURE MARKER under that lock, before the tombstone commits: the
-      // tombstone deletes every row that names the DM for the account and commits before its Redis
-      // keys go, so a run that dies in between leaves keys only the marker still names
-      // ({@link purgeErasedDmKeys}, below). A DM the re-read refuses is taken OUT of the marker, so a
-      // marker an earlier run wrote never purges the keys of a conversation that stays.
-      let tombstoned = new Set<string>();
-      if (candidates.length > 0) {
-        const { counts, ended } = await tombstoneGroupsIf(
-          this.groupRepo.manager,
-          this.redis,
-          candidates,
-          async (tx, groupId) => {
-            const confirmed = isOneToOneRoster((await this.rostersOf(tx, [groupId])).get(groupId));
-            if (confirmed) {
-              await markErasedDms(this.redis, userId, [groupId]);
-            } else {
-              await unmarkErasedDms(this.redis, userId, [groupId]);
-              this.logger.warn(
-                `[INTERNAL_DELETE] group=${groupId} gained a member between the roster read and its seat lock - only this account is removed from it`
-              );
-            }
-            return confirmed;
-          }
-        );
-        tombstoned = new Set(ended);
-        this.logger.log(
-          `[INTERNAL_DELETE] ${ended.length} DM(s) deleted, ` +
-            `${totalGroupOwnedRows(counts)} row(s) purged: ${JSON.stringify(counts)} - ` +
-            ended.join(', ')
-        );
-      }
+      const tombstoned = await this.tombstoneOneToOneDms(userId, groups);
 
       // ── Every other group: every seat of this account, per group, UNDER ITS SEAT LOCK ──
       // The group's seat generation moves, then the queue, the device rows and the routes (by
@@ -1109,6 +1043,27 @@ export class InternalController {
     // stopped after this leaves no group that only a roster row still named uncut: its generation
     // already moved. An invite accepted meanwhile writes its own roster row, which the final pass's
     // discovery reads.
+    // ── A DM opened with the account after the discovery above ──
+    // The account is on its roster (a seat), so the roster delete below would strip the account's
+    // side and leave the other party in a 1:1 with one member, a conversation nothing finds again
+    // (its row stays, nothing of the account names it). The roster is therefore read AGAIN, before
+    // the delete, and every DM it names that the discovery did not see ends like the others.
+    const lateSeats = await this.groupMemberRepo.find({
+      where: { userId },
+      select: { groupId: true },
+    });
+    const seen = new Set(groupIds);
+    const lateSeatGroupIds = [...new Set(lateSeats.map((m) => m.groupId))].filter(
+      (id) => !seen.has(id)
+    );
+    if (lateSeatGroupIds.length > 0) {
+      const lateGroupRows = await this.groupRepo.findBy({ id: In(lateSeatGroupIds) });
+      const lateDms = await this.tombstoneOneToOneDms(userId, lateGroupRows);
+      this.logger.warn(
+        `[INTERNAL_DELETE] user=${who} ${lateSeatGroupIds.length} group(s) joined since the discovery, ` +
+          `${lateDms.size} 1:1 DM(s) ended with the rest - a conversation opened inside the erasure window`
+      );
+    }
     await this.groupMemberRepo.delete({ userId });
 
     // ── The sweep: what a key package republished during this run let in ──
@@ -1243,6 +1198,90 @@ export class InternalController {
         `keyPackages=${keyPackages.affected ?? 0} lateKeyPackages=${lateKeyPackages.affected ?? 0}`
     );
     return { ok: true };
+  }
+
+  /**
+   * Tombstones every 1:1 DM among `groups` whose roster is KNOWN to be one or two people, and
+   * returns the ids it ended. The one implementation of the erasure's DM half: the discovery pass
+   * and the late pass over the roster (below) both go through it, so a DM opened inside the
+   * erasure window is ended exactly as one the discovery found.
+   *
+   * @param userId the account being erased
+   * @param groups the `dm_groups` rows to classify; a group flagged `isGroup` is left to the cut
+   */
+  private async tombstoneOneToOneDms(userId: string, groups: Group[]): Promise<Set<string>> {
+    this.logger.debug(
+      `[INTERNAL_DELETE] classifying ${groups.length} group(s) for the DM tombstone user=${userId.slice(0, 8)}`
+    );
+    // THE FLAG ALONE DOES NOT MAKE A 1:1, THE ROSTER DOES. Nothing bounds a conversation flagged
+    // `isGroup = false` to two people (review of #2585, 2026-10-27), and tombstoning one that holds
+    // more would end it for every other member over one member's erasure. The roster is every
+    // DISTINCT person a seat OR a device row names - the same membership the discovery above
+    // reads - so a third person with a device and no seat counts. Only a KNOWN roster of one or two
+    // people ends the conversation; three or more, or one nothing names any more, loses this
+    // account only, like any group - and a roster of three says so, being a defect upstream.
+    const flaggedOneToOne = groups.filter((g) => !g.isGroup).map((g) => g.id);
+    const rosters = await this.rostersOf(this.groupRepo.manager, flaggedOneToOne);
+    const candidates = flaggedOneToOne.filter((id) => isOneToOneRoster(rosters.get(id)));
+    for (const id of flaggedOneToOne) {
+      const people = rosters.get(id)?.size ?? 0;
+      if (people > 2) {
+        this.logger.warn(
+          `[INTERNAL_DELETE] group=${id} is flagged one-to-one and its roster holds ` +
+            `${people} people - only this account is removed from it, the conversation stays`
+        );
+      } else if (people === 0) {
+        this.logger.log(
+          `[INTERNAL_DELETE] group=${id} is flagged one-to-one and no seat or device names anyone - only this account's traces go, the conversation is not ended`
+        );
+      }
+    }
+
+    // ── DMs: delete the entire group ─────────────────────────────────────
+    // ONE UNIT OF WORK FOR EVERY DM AT ONCE, through {@link tombstoneGroupsIf}. This branch used to
+    // name three tables by hand and left `mls_commit_log`, `mls_group_info`, `group_invites` and
+    // `user_dismissed_groups` behind; the tombstone rows survive on purpose, so the orphan sweep -
+    // which only finds groups with no row - could never collect them. The tombstones are what let
+    // the OTHER party's device detect the deletion rather than infer it, and that party's
+    // dismissal markers are their own fact.
+    //
+    // THE ROSTER IS READ AGAIN UNDER EACH DM'S SEAT LOCK, inside the transaction that ends it: a
+    // seat or a device written since the read above would otherwise be tombstoned with it (review
+    // of #3383, 2026-11-12). A DM that no longer qualifies is cut below like any group.
+    //
+    // NAMED IN THE ACCOUNT'S ERASURE MARKER under that lock, before the tombstone commits: the
+    // tombstone deletes every row that names the DM for the account and commits before its Redis
+    // keys go, so a run that dies in between leaves keys only the marker still names
+    // ({@link purgeErasedDmKeys}, below). A DM the re-read refuses is taken OUT of the marker, so a
+    // marker an earlier run wrote never purges the keys of a conversation that stays.
+    let tombstoned = new Set<string>();
+    if (candidates.length > 0) {
+      const { counts, ended } = await tombstoneGroupsIf(
+        this.groupRepo.manager,
+        this.redis,
+        candidates,
+        async (tx, groupId) => {
+          const confirmed = isOneToOneRoster((await this.rostersOf(tx, [groupId])).get(groupId));
+          if (confirmed) {
+            await markErasedDms(this.redis, userId, [groupId]);
+          } else {
+            await unmarkErasedDms(this.redis, userId, [groupId]);
+            this.logger.warn(
+              `[INTERNAL_DELETE] group=${groupId} gained a member between the roster read and its seat lock - only this account is removed from it`
+            );
+          }
+          return confirmed;
+        }
+      );
+      tombstoned = new Set(ended);
+      this.logger.log(
+        `[INTERNAL_DELETE] ${ended.length} DM(s) deleted, ` +
+          `${totalGroupOwnedRows(counts)} row(s) purged: ${JSON.stringify(counts)} - ` +
+          ended.join(', ')
+      );
+    }
+
+    return tombstoned;
   }
 
   /**

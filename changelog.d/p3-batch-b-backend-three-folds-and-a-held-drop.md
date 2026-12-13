@@ -1,0 +1,3 @@
+### Fixed - Backend hygiene: one seat-standing path for the three membership gates, a 1:1 opened mid-erasure is tombstoned, the unread group-role column is unmapped, `submissions.email` is dropped (held)
+
+The invitation and membership gates now answer through `standingOnGroupById`, the account-erasure sweep re-reads the roster before deleting it so a 1:1 opened after the discovery is tombstoned too, and `dm_group_members.role` is no longer mapped or written (its DROP follows one release later). Migration 212 drops the empty `submissions.email` and is held for approval, see [moderation-authority](docs/wiki/moderation-authority.md) and [account-erasure](docs/wiki/account-erasure.md).

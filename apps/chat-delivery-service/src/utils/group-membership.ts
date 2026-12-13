@@ -81,7 +81,7 @@ const logger = new Logger('GroupMembership');
  * @param manager Entity manager to run on - pass the transaction's manager where one is open, so
  *                the enrolment commits with the device memberships beside it.
  * @param groupId Group being joined.
- * @param userId Person joining. A row already present is left untouched, role included.
+ * @param userId Person joining. A row already present is left untouched.
  * @param opts.awaitingAdmission the seat waits for a member's Add (`GroupMember.awaitingAdmission`):
  *        the invitation link's acceptance alone passes it. Written on a NEW row only - an existing
  *        enrolment keeps what it said, like every other column.
@@ -99,7 +99,6 @@ export async function ensureGroupMember(
     .values({
       groupId,
       userId,
-      role: 'member' as const,
       awaitingAdmission: opts.awaitingAdmission === true,
     })
     .orIgnore()
@@ -725,6 +724,32 @@ export async function standingOnGroupOfKind(
     return device ? 'admitted' : null;
   }
   return callerSeatStanding(repos.seats, groupId, userId);
+}
+
+/**
+ * {@link standingOnGroupOfKind} for a caller that holds only the group's ID: reads the row for its
+ * KIND, then asks the one kind-aware read. THE ONE ANSWER of the group-keyed controllers
+ * (members, invitations) to "where does this caller stand", so a key-distribution group is answered
+ * from its device rows on every route and not by whichever helper a route happened to call.
+ *
+ * A tombstoned row is still read for its kind - the seat decides, exactly as before this read
+ * existed. An absent row is read as an ordinary group.
+ */
+export async function standingOnGroupById(
+  repos: Pick<GroupStandingRepos, 'groups' | 'seats' | 'devices'>,
+  groupId: string,
+  userId: string
+): Promise<SeatStanding | null> {
+  const group =
+    (await repos.groups.findOne({
+      where: { id: groupId },
+      select: { id: true, distributionWorkspaceId: true, distributionChannelId: true },
+    })) ?? null;
+  const standing = await standingOnGroupOfKind(repos, group, groupId, userId);
+  logger.debug(
+    `[STANDING] group=${groupId.slice(0, 8)} user=${cutUserId(userId)} keyGroup=${isKeyDistributionGroup(group)} standing=${standing ?? 'none'}`
+  );
+  return standing;
 }
 
 /** The columns of a `dm_groups` row that say which KIND of group it is. */

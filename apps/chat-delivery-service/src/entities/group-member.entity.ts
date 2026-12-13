@@ -87,10 +87,6 @@ export class GroupMember {
   @Column({ type: 'varchar', length: 255 })
   userId: string;
 
-  /** Written `member`, read NOWHERE: every admitted member adds and removes (owner, 2026-11-15). */
-  @Column({ type: 'enum', enum: ['admin', 'member'], default: 'member' })
-  role: 'admin' | 'member';
-
   /**
    * How loud this conversation is for THIS member: `all` (default), `mentions`, `none`.
    *

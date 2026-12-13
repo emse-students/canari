@@ -665,10 +665,10 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
       withSeatLock(ds.manager, GROUP, (m) => seatClaimHolds(m, claim));
 
     it('is refused after it, and no eviction row of the account is left', async () => {
-      await q(
-        `INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`,
-        [GROUP, PEER.userId]
-      );
+      await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
+        GROUP,
+        PEER.userId,
+      ]);
       // A departure begun and settled earlier: the account HAS an eviction row to lose.
       await service.evictSeats(GROUP, PEER.userId, 'begin');
       await service.evictSeats(GROUP, PEER.userId, { settles: 1 });
@@ -1095,10 +1095,10 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
     });
 
     it('a device registered while its owner is removed waits for the removal, and writes no seat', async () => {
-      await q(
-        `INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`,
-        [GROUP, NEWCOMER.userId]
-      );
+      await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
+        GROUP,
+        NEWCOMER.userId,
+      ]);
       const removing = await holder('exclusive');
       let registering: Promise<unknown>;
       try {
@@ -1123,10 +1123,10 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
     });
 
     it('a device registered by a member still gets its pending seat', async () => {
-      await q(
-        `INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`,
-        [GROUP, NEWCOMER.userId]
-      );
+      await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
+        GROUP,
+        NEWCOMER.userId,
+      ]);
 
       await devices().registerDevice(
         { userId: NEWCOMER.userId, deviceId: NEWCOMER.deviceId, keyPackage: 'a2V5' },

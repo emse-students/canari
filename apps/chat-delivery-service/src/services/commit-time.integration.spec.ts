@@ -219,7 +219,7 @@ maybe('the accepted-at arrival floor (PostgreSQL)', () => {
   });
 
   it('a group admission answers the Add and refuses the commit before it, though the enrolment was written first', async () => {
-    await q(`INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`, [
+    await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
       GROUP,
       ME.userId,
     ]);
