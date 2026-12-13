@@ -28,6 +28,7 @@
  *   MULTI-2  a read performed on A1 clears W1's unread          `unreadCount` in W1's store
  *   MULTI-5  three clients of one account on one channel        one copy each, no client loses its socket
  *   MULTI-6  A1 dead through twenty sends, then returns         all twenty, once each, in order
+ *   MULTI-11 no device is epoch-forked from the server          `window.__canariMlsEpochs()` vs the groups list
  *
  * MULTI-1 READS AN ATTRIBUTE THE PRODUCT CARRIES FOR THIS PURPOSE, and if that attribute is absent
  * the row records `VACUOUS` rather than `FAIL`. The distinction is `idb.mjs`'s rule promoted to the
@@ -68,6 +69,8 @@ import { ignoringStrandedMentions } from '../stranded.mjs';
 import { errorDetail, mark, record, recordObserved } from '../results.mjs';
 import { ACCOUNT_OF, OWNER_NAME, PEER_NAME, PORTS } from '../names.mjs';
 import { SITE } from '../site.mjs';
+import { epochForkVerdict } from '../epochfork.mjs';
+import { readEpochForks } from './syncrows.mjs';
 import { unlockClient } from './pingate.mjs';
 import { whoIs } from './presence.mjs';
 import * as phone from '../phone.mjs';
@@ -619,13 +622,34 @@ async function multi6() {
   }
 }
 
+/**
+ * MULTI-11 - no device of the account is epoch-forked, in ANY group it holds. READ-ONLY: it opens no
+ * conversation and sends nothing, so it asks about conversations it is not using - the case a
+ * `data-ready` tile cannot answer (`epochfork.mjs`, backlog entry of 2026-08-29). A build without the
+ * `window.__canariMlsEpochs` hook is `VACUOUS`, never clean.
+ */
+async function multi11() {
+  const w1 = await client(PORTS.W1, null);
+  const a1 = await client(PORTS.A1, null, { focus: false, match: 'tauri.localhost' });
+  try {
+    const byDevice = { W1: await readEpochForks(w1), A1: await readEpochForks(a1) };
+    const { verdict, why } = epochForkVerdict(byDevice);
+    console.log(`[multi11] ${verdict}: ${why}`);
+    await record('MULTI-11', verdict, { why, byDevice });
+    return verdict === 'PASS';
+  } finally {
+    w1.close();
+    a1.close();
+  }
+}
+
 // THE TWO THAT CANNOT BE AUTOMATED ARE RECORDED, NOT OMITTED - see the header for each reason.
 const HUMAN = {
   3: 'a device enrolled after the fact does not exist, and a first login on a new device is SETUP-4 2FA - a one-off human action',
   4: 'this IS device check L (WP-DEV-PANEL-1) in device-verification.md, owed on hardware, and the revoke costs A1 its enrolment',
 };
 
-const CHECKS = { 1: multi1, 2: multi2, 5: multi5, 6: multi6 };
+const CHECKS = { 1: multi1, 2: multi2, 5: multi5, 6: multi6, 11: multi11 };
 
 const results = [];
 for (const [n, why] of Object.entries(HUMAN)) {
