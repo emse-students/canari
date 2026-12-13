@@ -4,6 +4,7 @@ import { countJsonLeaves, JSON_BODY_LEAF_BUDGET } from '$lib/utils/jsonLeafBudge
 const sent = vi.hoisted(() => ({
   calls: [] as { url: string; init: RequestInit }[],
   oldServer: false,
+  normalise: false,
 }));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(async (url: string, init: RequestInit) => {
@@ -14,15 +15,24 @@ vi.mock('$lib/utils/apiFetch', () => ({
       layoutText?: string;
     };
     // An old server ignores `layoutText` and answers with the layout it already had.
+    // The real server (poster.service keepCurrentBureaus) cuts non-member picks inside the bubbles
+    // and the jsonb column reorders keys; every other top-level key is stored as sent.
+    const normalised = (text: string) => {
+      const l = JSON.parse(text) as { bubbles?: Record<string, unknown>[] };
+      const { bubbles, ...rest } = l;
+      return { bubbles: (bubbles ?? []).map((b) => ({ ...b, selectedBureau: [] })), ...rest };
+    };
     const payload = sent.oldServer
       ? { layout: { old: true } }
-      : body.layoutText
-        ? { layout: JSON.parse(body.layoutText) }
-        : body.entries
-          ? body.entries
-          : body.codes
-            ? { added: body.codes.length, totalCodes: 7000 }
-            : {};
+      : sent.normalise && body.layoutText
+        ? { layout: normalised(body.layoutText) }
+        : body.layoutText
+          ? { layout: JSON.parse(body.layoutText) }
+          : body.entries
+            ? body.entries
+            : body.codes
+              ? { added: body.codes.length, totalCodes: 7000 }
+              : {};
     return new Response(JSON.stringify(payload), { status: 200 });
   }),
 }));
@@ -46,6 +56,7 @@ describe('poster and partnership bodies stay under the leaf budget', () => {
   beforeEach(() => {
     sent.calls = [];
     sent.oldServer = false;
+    sent.normalise = false;
   });
 
   it('a layout sent as text that the server did not store is a save error', async () => {
@@ -54,6 +65,20 @@ describe('poster and partnership bodies stay under the leaf budget', () => {
     await expect(updatePosterProject('p1', { name: 'n', layout: big } as never)).rejects.toThrow(
       PosterLayoutNotSavedError
     );
+  });
+
+  it('a layout the server normalised (bureau picks cut, keys reordered) is still a saved layout', async () => {
+    const bubbles = Array.from({ length: 800 }, (_, i) => ({
+      assoId: `a${i}`,
+      x: i,
+      selectedBureau: ['u1', 'u2'],
+    }));
+    sent.normalise = true;
+    const saved = await updatePosterProject('p1', {
+      name: 'n',
+      layout: { theme: 'dark', bubbles },
+    } as never);
+    expect(saved.layout?.bubbles).toHaveLength(800);
   });
 
   it('splits 500 poster entries into several PUTs and returns every saved row', async () => {
