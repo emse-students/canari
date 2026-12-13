@@ -4153,6 +4153,32 @@ describe('a network blip does not end the call', () => {
       expect(get(service.callState)).toBe('incall');
     });
 
+    it('F6: the POLITE side rolls back its own unanswered offer on a resume, by design and not by collision', async () => {
+      const service = new CallService(fakeMls);
+      const { ws, pc } = await connectedCallee(service);
+      pc.inboundPackets = 300;
+      // A renegotiation (a camera turned on) whose answer died with the dead socket.
+      pc.signalingState = 'have-local-offer';
+
+      ws.deliver({ type: 'PeerReady', initiator: false, resumed: true });
+      await settle();
+
+      expect(pc.rollbacks).toBe(1);
+      expect(pc.signalingState).toBe('stable');
+      expect(get(service.callState)).toBe('incall');
+      // Audio kept flowing: the rollback is the only action, no restart is asked for it.
+      pc.inboundPackets = 360;
+    });
+
+    it('a polite side in `stable` on a resume rolls nothing back', async () => {
+      const service = new CallService(fakeMls);
+      const { ws, pc } = await connectedCallee(service);
+      pc.inboundPackets = 300;
+      ws.deliver({ type: 'PeerReady', initiator: false, resumed: true });
+      await settle();
+      expect(pc.rollbacks).toBe(0);
+    });
+
     it('a stale answer to a rolled-back offer is dropped, never a call failure', async () => {
       const service = new CallService(fakeMls);
       const { ws, pc } = await connectedCaller(service);
