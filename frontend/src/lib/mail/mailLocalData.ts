@@ -28,6 +28,7 @@ export function mailLocalKeys(userId: string): string[] {
     ACCOUNT_KEY.mailWatchCursor(userId),
     ACCOUNT_KEY.mailNotifications(userId),
     ACCOUNT_KEY.mailNotifPrompt(userId),
+    ACCOUNT_KEY.mailComposeFont(userId),
   ];
 }
 

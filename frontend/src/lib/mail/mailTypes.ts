@@ -134,6 +134,9 @@ interface ForwardedPart {
   part: string;
 }
 
+/** The typefaces the composer offers; `default` sets no `font-family`, so the reader's client decides. */
+export type MailFont = 'default' | 'canari' | 'sans' | 'serif' | 'mono';
+
 /** A message being written: what `SendMsg` and `SaveDraft` carry. */
 export interface OutgoingMessage {
   to: MailAddress[];
@@ -144,6 +147,8 @@ export interface OutgoingMessage {
   text: string;
   /** The HTML body; sent beside the text as `multipart/alternative` when set. */
   html: string | null;
+  /** The typeface the reader chose for the HTML half (`mailFont.ts`); absent or `default` sets none. */
+  font?: MailFont;
   attachments: UploadedAttachment[];
   forwardedParts: ForwardedPart[];
   /** What this message answers, so Zimbra threads it and flags the original replied/forwarded. */
