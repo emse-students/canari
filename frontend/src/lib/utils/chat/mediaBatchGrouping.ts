@@ -185,7 +185,7 @@ export function stackCount(stack: MediaBatchStack): number {
 }
 
 /** The widest half-opening of the fan in degrees (a stack of 4 or more): the cards fill [-M, +M], the front photo at +M. */
-export const STACK_FAN_MAX_ANGLE = 14;
+const STACK_FAN_MAX_ANGLE = 14;
 
 /** What each extra card adds to the half-opening, in degrees: a pair stays nearly straight, a pile fans out. */
 const STACK_FAN_ANGLE_PER_CARD = 4;
