@@ -28,5 +28,5 @@ enumerate every reader of the table OUTSIDE the entity (raw SQL in chat-delivery
 script reading `dm_group_members`): the column must be read nowhere, not only in TypeORM.
 
 **Proof.** `members.controller.grid.spec.ts` (every member adds and removes, the platform admin is
-refused - the `[MLS]` rows of the [grid spec](the-moderation-authority-grid-is-asserted-by-table-driven-specs.md)),
+refused - the `[MLS]` rows of the [grid spec](../moderation-authority.md#how-the-grid-is-asserted)),
 the migration's pass on dev, and `migrations.lock-timeout.spec.ts`.
