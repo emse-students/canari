@@ -30,8 +30,9 @@ server's refusal count. Reasoning:
 [testing-methodology](testing-methodology.md#a-green-sidebar-tile-does-not-prove-the-group-is-not-epoch-forked).
 The predicate is built (2026-10-04): `epochfork.mjs` compares, `archive/syncrows.mjs` `readEpochForks` reads
 both halves, the client half is `window.__canariMlsEpochs()` (`mls-client/epochDevTools.ts`, installed by
-`createMlsService`). Owed: the ROW - a MULTI-shaped row asking `readEpochForks` of a conversation it is NOT
-using, run once on a build carrying the hook (older builds answer `unobservable`, never clean).
+`createMlsService`). The ROW is built (2026-12-13): MULTI-11 (`archive/multi.mjs`) asks `readEpochForks` of
+every group each device holds, so of conversations it is NOT using. Owed: ONE run on a build carrying the
+hook (older builds answer `unobservable`, never clean), a backlog entry in `backlog.d/`.
 
 ## A live socket dies in the middle of GRP-3 (2026-08-25)
 

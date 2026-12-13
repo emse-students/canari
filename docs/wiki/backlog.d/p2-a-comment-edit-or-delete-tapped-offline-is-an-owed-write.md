@@ -19,3 +19,5 @@ kind each, `comment-edit` latest-wins per comment, `comment-delete` idempotent, 
 the server refuses (the comment is gone, moderation removed it) says so and the server's answer wins.
 A queued comment that has not landed is not editable (its controls are withheld); deleting it is the
 queue's own Delete.
+
+_2026-12-13: not built in the P2 batch G; it needs a new comment-edit and comment-delete kind in `owedWrites` plus the row pending state, a slice of its own. Still 1.10.2._

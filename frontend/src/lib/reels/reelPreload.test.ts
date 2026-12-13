@@ -13,6 +13,11 @@ import {
 import type { MediaRef } from '$lib/media';
 import { flushMacrotask } from '../../test/flush';
 
+const onScreen = vi.hoisted(() => ({ value: true }));
+vi.mock('$lib/utils/appForeground', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/appForeground')>()),
+  isAppOnScreen: () => onScreen.value,
+}));
 vi.mock('$lib/utils/apiUrl', () => ({ mediaUrl: () => 'https://media.test' }));
 
 const ref = {
@@ -45,6 +50,20 @@ function cache() {
 const flush = () => flushMacrotask();
 
 describe('ReelPreload', () => {
+  it('starts no fetch while the app is off screen', () => {
+    onScreen.value = false;
+    try {
+      const { c } = cache();
+      const p = new ReelPreload(ref, c);
+      expect(c.acquire).not.toHaveBeenCalled();
+      expect(p.state).toBe('skipped');
+      p.stop();
+      expect(c.release).not.toHaveBeenCalled();
+    } finally {
+      onScreen.value = true;
+    }
+  });
+
   it('fetches through the cache at once', () => {
     const { c } = cache();
     new ReelPreload(ref, c);
