@@ -53,6 +53,8 @@ sourceSets {
         kotlin.srcDir("../plugins/tauri-plugin-gallery/android/src/main/java/pure")
         // The restore key's WebAuthn origin, pinned against the server's form (account-restore.md).
         kotlin.srcDir("../plugins/tauri-plugin-restore/android/src/main/java/pure")
+        // Which installed browser hosts a Custom Tab (mobile.md), same rule.
+        kotlin.srcDir("../plugins/tauri-plugin-customtabs/android/src/main/java/pure")
     }
 }
 

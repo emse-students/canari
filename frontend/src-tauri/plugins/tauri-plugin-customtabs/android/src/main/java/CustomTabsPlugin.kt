@@ -1,6 +1,9 @@
 package app.tauri.customtabs
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
 import androidx.browser.customtabs.CustomTabsIntent
@@ -12,12 +15,43 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
 private const val TAG = "CustomTabsPlugin"
+private const val CUSTOM_TABS_ACTION = "android.support.customtabs.action.CustomTabsService"
 
 @TauriPlugin
 class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
     @InvokeArg
     class OpenCustomTabArgs {
         lateinit var url: String
+    }
+
+    /// Builds a Custom Tab intent pinned to an installed provider, so a default browser without
+    /// the Custom Tabs service (Jelly) cannot turn the tab into an external browser launch.
+    /// A provider must also handle an https VIEW, so a service-only package is never chosen.
+    /// With no provider at all the intent stays unpinned and the OS default opens it: that is the
+    /// very degradation this fixes, so the branch is logged at error level.
+    private fun customTabsIntent(origin: String, builder: CustomTabsIntent.Builder): CustomTabsIntent {
+        val tab = builder.build()
+        val pm = activity.packageManager
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        val defaultPackage =
+            defaultBrowserPackage(
+                pm.resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+            )
+        val viewHandlers = pm.queryIntentActivities(view, 0).map { it.activityInfo.packageName }
+        val providers =
+            pm.queryIntentServices(Intent(CUSTOM_TABS_ACTION), 0)
+                .map { it.serviceInfo.packageName }
+                .filter { it in viewHandlers }
+        Log.d(TAG, "$origin: default=$defaultPackage providers=$providers")
+        val chosen = chooseCustomTabsProvider(defaultPackage, providers)
+        if (chosen == null) {
+            Log.e(TAG, "ERROR $origin: no Custom Tabs provider installed (default browser: ${defaultPackage ?: "none"}), falling back to the external browser")
+        } else {
+            tab.intent.setPackage(chosen)
+            Log.d(TAG, "$origin: custom tab pinned to $chosen")
+        }
+        return tab
     }
 
     /// Opens `url` in a Chrome Custom Tab bound to this Activity's task (WP-OIDC-TAB-1).
@@ -38,12 +72,15 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
         // The identity provider's host was checked by the Rust command, which runs before this one
         // (build-time VITE_AUTHENTIK_URL, src/url_gate.rs): no second copy of the host lives here.
         try {
-            val customTabsIntent = CustomTabsIntent.Builder().build()
+            val customTabsIntent = customTabsIntent("openCustomTab", CustomTabsIntent.Builder())
             customTabsIntent.launchUrl(activity, Uri.parse(args.url))
             Log.d(TAG, "openCustomTab: tab launched, handed off to the OS")
             val result = JSObject()
             result.put("outcome", "handedOff")
             invoke.resolve(result)
+        } catch (e: ActivityNotFoundException) {
+            Log.e(TAG, "ERROR openCustomTab: the pinned browser cannot open the tab: ${e.javaClass.simpleName}")
+            invoke.reject("openCustomTab failed: no browser could open the tab")
         } catch (e: Exception) {
             Log.w(TAG, "openCustomTab failed: ${e.javaClass.simpleName}")
             invoke.reject("openCustomTab failed: ${e.message}")
@@ -67,12 +104,15 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         try {
-            CustomTabsIntent.Builder().setShowTitle(true).build()
+            customTabsIntent("openPaymentPage", CustomTabsIntent.Builder().setShowTitle(true))
                 .launchUrl(activity, Uri.parse(args.url))
             Log.d(TAG, "openPaymentPage: tab launched, handed off to the OS")
             val result = JSObject()
             result.put("outcome", "handedOff")
             invoke.resolve(result)
+        } catch (e: ActivityNotFoundException) {
+            Log.e(TAG, "ERROR openPaymentPage: the pinned browser cannot open the tab: ${e.javaClass.simpleName}")
+            invoke.reject("openPaymentPage failed: no browser could open the tab")
         } catch (e: Exception) {
             Log.e(TAG, "openPaymentPage failed: ${e.javaClass.simpleName}")
             invoke.reject("openPaymentPage failed: ${e.message}")
