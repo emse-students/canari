@@ -248,6 +248,91 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    @InvokeArg
+    class SaveDownloadArgs {
+        lateinit var path: String
+        lateinit var name: String
+        /** What the page knows of the type; read only when the extension says nothing. */
+        var mime: String? = null
+    }
+
+    /**
+     * Saves a staged file into the shared Downloads collection through `MediaStore.Downloads`, with
+     * NO picker and NO permission (Android 10+): the app owns the row it inserts.
+     *
+     * WHY NOT THE SAVE DIALOG: it is another activity, and Android ends the process of an app that
+     * holds a microphone or camera grant "only this time" the moment it leaves the foreground
+     * (Mi 9T, 2026-12-13). Nothing in this path leaves the app. The row is inserted PENDING, written,
+     * then published, and deleted again on any failure so a half file never lists. Below Android 10
+     * (`minSdk` 28) there is no `MediaStore.Downloads`: the answer is `unsupported` and the page keeps
+     * the save dialog, whose provider path is the one that already works there.
+     *
+     * Answers `{status: "saved", name, written}`; `name` is the one MediaStore kept (a second file of
+     * the same name becomes `name (1).ext`), read back from the row.
+     */
+    @Command
+    fun saveDownload(invoke: Invoke) {
+        val args = invoke.parseArgs(SaveDownloadArgs::class.java)
+        val source = File(args.path)
+        Log.d(TAG, "saveDownload: ${source.length()} bytes (sdk ${Build.VERSION.SDK_INT})")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Log.d(TAG, "saveDownload: no MediaStore.Downloads below Android 10, the page keeps the dialog")
+            invoke.resolve(JSObject().put("status", "unsupported"))
+            return
+        }
+        offMainThread {
+            val resolver = activity.contentResolver
+            var uri: Uri? = null
+            try {
+                val wanted = DownloadFile.safeName(args.name)
+                val mime = DownloadFile.mimeFor(wanted, args.mime)
+                Log.d(TAG, "saveDownload: type $mime")
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, wanted)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                uri = resolver.insert(collection, values)
+                    ?: throw IllegalStateException("MediaStore refused the row")
+                val written = resolver.openOutputStream(uri, "wt")?.use { stream ->
+                    val copied = source.inputStream().use { it.copyTo(stream) }
+                    stream.flush()
+                    copied
+                } ?: throw IllegalStateException("the provider gave no output stream")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                val kept = displayNameOf(uri) ?: wanted
+                if (kept != wanted) Log.d(TAG, "saveDownload: name taken, MediaStore kept a free one")
+                Log.d(TAG, "saveDownload: $written bytes published")
+                invoke.resolve(JSObject().put("status", "saved").put("name", kept).put("written", written))
+            } catch (e: Throwable) {
+                // A half-written row must not stay in Downloads as a broken file.
+                uri?.let { row ->
+                    try {
+                        resolver.delete(row, null, null)
+                    } catch (cleanup: Exception) {
+                        Log.w(TAG, "saveDownload: the half-written row was not removed: ${cleanup.javaClass.simpleName}")
+                    }
+                }
+                Log.e(TAG, "saveDownload failed: ${e.javaClass.simpleName}")
+                invoke.reject("saveDownload failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** The name MediaStore kept for `uri` (`DISPLAY_NAME`), or null when it cannot be read (logged). */
+    private fun displayNameOf(uri: Uri): String? = try {
+        activity.contentResolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "saveDownload: the kept name could not be read: ${e.javaClass.simpleName}")
+        null
+    }
+
     /**
      * The size the provider of `uri` states (`OpenableColumns.SIZE`), or null when it states none or
      * the query fails (logged): what a reader that trusts the provider - a picker - will take.
