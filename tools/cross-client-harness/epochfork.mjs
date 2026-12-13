@@ -63,3 +63,28 @@ export function epochForks(client, server) {
     unknown,
   };
 }
+
+/**
+ * The verdict of the MULTI-11 row from one `readEpochForks` report per device. Pure, so the self-test
+ * pins it. A device that could not be read is `VACUOUS` (a build with no `window.__canariMlsEpochs`
+ * hook answers `unobservable`, never clean); one behind, ahead or with an unknown group is `FAIL`.
+ *
+ * @param {Record<string, ReturnType<typeof epochForks>>} byDevice device label -> its report
+ * @returns {{verdict: 'PASS'|'FAIL'|'VACUOUS', why: string}}
+ */
+export function epochForkVerdict(byDevice) {
+  const entries = Object.entries(byDevice);
+  if (entries.length === 0) return { verdict: 'VACUOUS', why: 'no device was read' };
+  const blind = entries.filter(([, r]) => !r.observable);
+  const forked = entries.filter(([, r]) => r.observable && !r.clean);
+  if (forked.length > 0) {
+    return { verdict: 'FAIL', why: `forked: ${forked.map(([d]) => d).join(', ')}` };
+  }
+  if (blind.length > 0) {
+    return {
+      verdict: 'VACUOUS',
+      why: `unobservable: ${blind.map(([d, r]) => `${d} (${r.why})`).join(', ')}`,
+    };
+  }
+  return { verdict: 'PASS', why: 'every device is at the server epoch of every group' };
+}
