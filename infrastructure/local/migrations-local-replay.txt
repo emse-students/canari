@@ -322,4 +322,4 @@ replay apps/social-service/src/migrations/208_canaquiz.sql SET timeout, transact
 replay apps/social-service/src/migrations/209_minesweeper_review_marks.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/210_minesweeper_play_context.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/211_canaquiz_games.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
-skip apps/social-service/src/migrations/212_drop_submissions_email.sql ALTER TABLE submissions is not schema-only
+skip apps/social-service/src/migrations/213_drop_submissions_email.sql ALTER TABLE submissions is not schema-only
