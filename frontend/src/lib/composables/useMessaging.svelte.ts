@@ -152,6 +152,7 @@ import {
   enqueueOutboxMessage,
   enqueueOutboxTake,
   isEnqueueQuotaFailure,
+  isEnqueueStorageClosedFailure,
   outboxReelSendDeleted,
   outboxReelTakeReachOf,
   settlementHeld,
@@ -287,6 +288,16 @@ interface StoreStepOutcome {
   left: number;
   orphans: number;
   threw: boolean;
+}
+
+/**
+ * What the composer says when the durable queue refused a media send: the cause the member can act on
+ * (storage full, a storage connection the browser closed) and the generic line otherwise.
+ */
+function enqueueRefusalMessage(error: unknown): string {
+  if (isEnqueueQuotaFailure(error)) return m.chat_media_send_error_storage_full();
+  if (isEnqueueStorageClosedFailure(error)) return m.chat_media_send_error_storage_closed();
+  return m.chat_media_send_error_generic();
 }
 
 /**
@@ -4611,9 +4622,7 @@ export function useMessaging() {
         const mediaRefusal = emptyFile
           ? m.chat_media_unreadable()
           : (describeApiRefusal(status, m.chat_media_action_send()) ??
-            (isEnqueueQuotaFailure(error)
-              ? m.chat_media_send_error_storage_full()
-              : m.chat_media_send_error_generic()));
+            enqueueRefusalMessage(error));
         // The file that threw is the first one not sent: the loop stops at it.
         const restageable = fileEntries.slice(sentMediaMessageCount + (emptyFile ? 1 : 0));
         const unsent = fileEntries.length - sentMediaMessageCount;
@@ -5075,11 +5084,7 @@ export function useMessaging() {
         // bubbles are drawn below. Anything else wrote nothing, and the member is told.
         if (!(e instanceof MessageWrittenError)) {
           ctx.log(`[MEDIA] chat reel ${takeId.slice(0, 8)}… NOT queued: ${String(e)}`);
-          ctx.setSendError(
-            isEnqueueQuotaFailure(e)
-              ? m.chat_media_send_error_storage_full()
-              : m.chat_media_send_error_generic()
-          );
+          ctx.setSendError(enqueueRefusalMessage(e));
           return null;
         }
         console.error(`[MEDIA] chat reel ${takeId.slice(0, 8)}… queued, with a fault:`, e);

@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { ArrowLeft, ChevronRight, List } from '@lucide/svelte';
+  import { ChevronRight, List } from '@lucide/svelte';
   import { page } from '$app/state';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
+  import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { getLocale } from '$lib/paraglide/runtime';
   import { LEGAL_DOCUMENTS, type LegalSection } from './legalDocuments';
 
   interface Props {
@@ -18,10 +20,15 @@
     updated: string;
     /** The sections, in order. Empty for a document short enough to read in one screen. */
     sections?: readonly LegalSection[];
+    /**
+     * The body is French only and the French text alone governs (owner, 2026-12-06): outside French
+     * a note says so. MiConnect's page is localized and turns it off.
+     */
+    frenchOnly?: boolean;
     children: Snippet;
   }
 
-  let { title, subtitle, updated, sections = [], children }: Props = $props();
+  let { title, subtitle, updated, sections = [], frenchOnly = true, children }: Props = $props();
 
   /** The other two documents. Derived from the route so no page lists its own siblings. */
   const siblings = $derived(LEGAL_DOCUMENTS.filter((doc) => doc.href !== page.url.pathname));
@@ -120,22 +127,22 @@
     {/if}
   {/snippet}
 
-  <button
-    onclick={() => history.back()}
-    class="tap-target text-text-muted hover:text-text-main mb-8 inline-flex items-center gap-1.5 text-xs transition-colors"
-  >
-    <ArrowLeft size={14} />
-    {m.common_back()}
-  </button>
+  <!-- THE APP'S ONE HEADING AND ITS ONE BACK ARROW (`PageHeader`). The arrow goes to the home
+       route, which a visitor without an account reaches too; `backToOrigin` makes it a history step
+       when the app itself opened the page, so a reader returns to where they were. -->
+  <PageHeader {title} {subtitle} backHref="/" backLabel={m.common_back()}>
+    <p class="text-text-muted text-2xs font-semibold">{m.legal_eyebrow()}</p>
+    <p class="text-text-muted text-2xs mt-1">{m.legal_last_updated({ date: updated })}</p>
+  </PageHeader>
 
-  <header class="border-cn-border mb-8 border-b pb-8">
-    <p class="text-text-muted text-2xs mb-2 font-semibold">
-      {m.legal_eyebrow()}
+  {#if frenchOnly && getLocale() !== 'fr'}
+    <p
+      class="border-cn-border text-text-muted mb-8 rounded-2xl border px-4 py-3 text-sm"
+      data-legal-french-only
+    >
+      {m.legal_french_only_note()}
     </p>
-    <h1 class="text-text-main text-3xl font-bold text-balance">{title}</h1>
-    <p class="text-text-muted mt-2 text-base">{subtitle}</p>
-    <p class="text-text-muted text-2xs mt-4">{m.legal_last_updated({ date: updated })}</p>
-  </header>
+  {/if}
 
   {#if sections.length > 0}
     <!-- The rail's narrow-viewport half. Closed by default: on a phone an open list of fifteen

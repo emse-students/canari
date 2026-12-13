@@ -1295,7 +1295,11 @@ export function useConversations() {
           const clientId = clientIdOf.get(row.id);
           if (!row.isOwn || !clientId) continue;
           reKeyed =
-            nextEchoMessages(reKeyed, clientId, { kind: 'settled', serverId: row.id }) ?? reKeyed;
+            nextEchoMessages(reKeyed, clientId, {
+              kind: 'settled',
+              serverId: row.id,
+              ...(row.everyoneVouched ? { everyoneVouched: true } : {}),
+            }) ?? reKeyed;
         }
         if (clientIdOf.size > 0) clearUnsentSalonTexts(ctx.userId, clientIdOf.values());
         if (reKeyed === current.messages) return current;

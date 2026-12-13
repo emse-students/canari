@@ -1007,7 +1007,7 @@ An optional single-choice, scale or matrix question gets "Effacer ma réponse"; 
 
 ### Fixed - "View the form" opens the form in the iOS app
 
-The form manager's "View the form" (and the editor's "Voir le formulaire") called `window.open`, which the native WebView ignores; the form now opens in place in the app and in a new tab on the web ([backlog](docs/wiki/backlog.d/p3-ios-view-the-form-opens-nothing.md)).
+The form manager's "View the form" (and the editor's "Voir le formulaire") called `window.open`, which the native WebView ignores; the form now opens in place in the app and in a new tab on the web (backlog (shipped in 1.10.2)).
 
 ### Fixed - the dependency audit is green again (minimatch 11.0.10)
 

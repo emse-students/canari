@@ -159,6 +159,8 @@ B15 and B16, built together because the busy answer is one of the reasons.
 - Tests: `callSystemMessages.outcome.test.ts` (writer, sides, races, signal path),
   `codec.call.test.ts`, and the busy / reason describes of `CallService.p2p.test.ts`.
 
+**A call row is drawn from its typed outcome (2026-12-13).** `MessageBubble` words a row that carries `callEvent.outcome` through `callRecordDisplayText` (`envelope.ts`) in the ACTIVE locale, so a language switch re-words it; a missed call names its starter through the same display-name resolver as a notice. The text baked at write time stays the fallback for an answered call (its duration is not stored), a row written before `outcome` existed, and a missed call whose starter's name is not known yet. Tests: `MessageBubble.callOutcome.svelte.test.ts`.
+
 ### The order
 
 1. ~~The owner's answers~~ - taken 2026-10-21 (above), except the wording of Q5, which comes later.
