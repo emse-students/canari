@@ -11,7 +11,7 @@ import { assertMayCollect, mayCollect } from './collection-policy';
 import { HttpService } from '@nestjs/axios';
 import { InjectRepository } from '@nestjs/typeorm';
 import { isUUID } from 'class-validator';
-import { EntityManager, In, IsNull, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { AxiosError } from 'axios';
 import { ConfigService } from '@nestjs/config';
 import { createHmac } from 'crypto';
@@ -2826,7 +2826,10 @@ export class ProductsService {
    * throws. The read goes to the Business the request was issued to (the row's `vendorToken`
    * snapshot).
    */
-  private async readAndApplyRequestState(row: ProductCheckout): Promise<ProductCheckoutStatus> {
+  private async readAndApplyRequestState(
+    row: ProductCheckout,
+    opts: { verifiedConfirmed?: boolean } = {}
+  ): Promise<ProductCheckoutStatus> {
     const lookup = productCheckoutLookup(row);
     const { data } = await firstValueFrom(
       this.httpService.post<{ state?: string; raw?: string }>(
@@ -2837,6 +2840,20 @@ export class ProductsService {
     );
     const by = 'sessionId' in lookup ? 'uuid' : 'order_ref';
     this.logger.debug(`[SHOP] checkout ${row.id.slice(0, 8)}: read by ${by} -> ${data?.state}`);
+    // A VERIFIED confirm callback is the provider's own word that the request is paid; its state
+    // read can lag it and answer `open`. That stale `open` must not win: the callback is the one
+    // trigger Lydia sends and core answers it 200 once, so nothing would settle the attempt until a
+    // later return read. Settled here by the ONE writer of `paid` (locked, exactly once), logged
+    // at WARN as the fallback it is. Only `open` yields: a declined or cancelled answer is a
+    // contradiction `applyRequestState` already handles (and logs) as before.
+    if (opts.verifiedConfirmed && toRequestState(data?.state) === 'open') {
+      this.logger.warn(
+        `[SHOP] checkout ${row.id.slice(0, 8)}: the verified callback says CONFIRMED but Lydia's state read says open ` +
+          '(its state lags its own callback) - settled from the callback'
+      );
+      await this.settlePaidCheckout(row.id);
+      return 'paid';
+    }
     return this.applyRequestState(row, data?.state, data?.raw);
   }
 
@@ -4797,7 +4814,7 @@ export class ProductsService {
       status = 'paid';
     } else {
       try {
-        status = await this.readAndApplyRequestState(row);
+        status = await this.readAndApplyRequestState(row, { verifiedConfirmed: true });
       } catch (err: unknown) {
         this.logger.error(
           `[SHOP] purchase callback for checkout ${row.id.slice(0, 8)}: its request could not be read ` +
@@ -5484,6 +5501,73 @@ export class ProductsService {
     }
 
     return counts;
+  }
+
+  /**
+   * DELIVER FIRST, THEN ERASE (owner, 2026-12-13): sends every top-up still owed to an account about
+   * to be erased, through the SAME paths the sweep uses - a `pending` outbox row by its claim
+   * (`deliverQueued`), a `failed` or `parked` one by one attempt (`runDeliveryAttempts`) - so money
+   * the person paid is credited before their id goes. Called by the erasure route BEFORE its
+   * transaction; never throws (a row that cannot be sent now stays owed, and the erasure keeps it:
+   * `webhook_deliveries` statement in account-erasure.ts). Bounded to one batch of rows.
+   * @returns how many rows this call settled `delivered`, and how many are still owed afterwards
+   */
+  async deliverOwedTopUpsBeforeErasure(
+    userId: string
+  ): Promise<{ delivered: number; stillOwed: number }> {
+    const who = userId.slice(0, 8);
+    this.logger.log(`[CERCLE] erasure of user=${who}: delivering owed top-ups first`);
+    let delivered = 0;
+    try {
+      const owed = await this.deliveryRepo
+        .createQueryBuilder('d')
+        .where('d.userId = :userId AND d.status <> :done', { userId, done: 'delivered' })
+        .orderBy('d.createdAt', 'ASC')
+        .take(CERCLE_AUTO_RETRY_BATCH)
+        .getMany();
+      for (const delivery of owed) {
+        try {
+          let result: DeliveryRunResult | 'skipped';
+          if (delivery.status === 'pending') {
+            result = await this.deliverQueued(delivery.id);
+          } else {
+            const product = await this.productRepo.findOne({ where: { id: delivery.productId } });
+            if (!product?.webhookUrl || !product.webhookSecret) {
+              this.logger.warn(
+                `[CERCLE] erasure of user=${who}: delivery ${delivery.id.slice(0, 8)} not sent, no webhook configured - stays owed`
+              );
+              continue;
+            }
+            result = await this.runDeliveryAttempts(product, delivery, [0]);
+          }
+          this.logger.log(
+            `[CERCLE] erasure of user=${who}: delivery ${delivery.id.slice(0, 8)} -> ${result}`
+          );
+          if (result === 'delivered') delivered += 1;
+        } catch (err: unknown) {
+          this.logger.error(
+            `[CERCLE] erasure of user=${who}: delivery ${delivery.id.slice(0, 8)} could not be sent, stays owed: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+    } catch (err: unknown) {
+      this.logger.error(
+        `[CERCLE] erasure of user=${who}: could not read the owed top-ups, the erasure keeps whatever is owed: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+    const stillOwed = await this.deliveryRepo
+      .count({ where: { userId, status: Not('delivered') } })
+      .catch((err: unknown) => {
+        this.logger.error(
+          `[CERCLE] erasure of user=${who}: could not count what is still owed: ${String(err)}`
+        );
+        return 0;
+      });
+    return { delivered, stillOwed };
   }
 
   /**

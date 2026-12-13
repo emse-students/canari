@@ -21,7 +21,8 @@ describe('InternalController.invalidateReaderFeedPages', () => {
     {} as never,
     redis as unknown as RedisService,
     {} as never,
-    {} as never
+    {} as never,
+    { deliverOwedTopUpsBeforeErasure: async () => ({ delivered: 0, stillOwed: 0 }) } as never
   );
 
   beforeEach(() => {

@@ -5298,6 +5298,33 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       expect(t.calls.slice(before).map((c) => c.route)).not.toContain('create-checkout-session');
     });
 
+    it('a VERIFIED confirmed callback answered `open` by the state read is settled from the callback, once', async () => {
+      const t = setup();
+      const { checkoutId } = await t.checkout();
+      const warn = jest.spyOn((t.service as any).logger, 'warn');
+      // Lydia's state lags its own callback: the read still says open.
+      t.setState('open');
+      await expect(callback(t, checkoutId)).resolves.toEqual({ outcome: 'paid' });
+      expect(t.records).toHaveLength(1);
+      expect(t.records[0].paymentIntentId ?? '1001').toBe('1001');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('settled from the callback'));
+      // A second callback (Lydia retries) records nothing twice.
+      await callback(t, checkoutId);
+      expect(t.records).toHaveLength(1);
+    });
+
+    it('CONTROL: the payer return read of an open request is NOT settled (only a callback is verified)', async () => {
+      const t = setup();
+      const { checkoutId } = await t.checkout();
+      t.setState('open');
+      await expect(
+        t.service.confirmCheckout('asso1', 'prod1', checkoutId, 'user1')
+      ).resolves.toMatchObject({
+        status: 'open',
+      });
+      expect(t.records).toHaveLength(0);
+    });
+
     it('records the purchase found PAID while settling the previous attempt, and issues nothing more', async () => {
       const t = setup();
       await t.checkout();

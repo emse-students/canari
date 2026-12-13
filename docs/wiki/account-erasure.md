@@ -98,7 +98,7 @@ read after that erasure committed is never written. **Not covered:** a duplicate
 already IN FLIGHT with `?successor=` when the successor's erasure commits moves the rows onto the
 erased id, possibly after that erasure's social pass ran; and a restore replay
 ([below](#a-restore-replays-the-erasures)) re-erases WITHOUT the successor, since the journal export
-carries none - both are in [the 1.8.5 entry](backlog.d/erasure-strands-owed-cercle-top-ups.md)
+carries none - both are in the 1.8.5 entry (since closed: owed top-ups are delivered first, then erased)
 ([profiles-and-access](profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the
@@ -273,7 +273,7 @@ nothing. It caught two defects the unit specs could not: `association_role_histo
 - **Logs** keep the first eight characters of the subject on the erasure lines, for their retention.
 - **A Le Cercle top-up still owed by an account erased on its own** (not a merged duplicate: no
   successor) is anonymised with the rest and stranded under `[deleted]`
-  ([backlog](backlog.d/erasure-strands-owed-cercle-top-ups.md)).
+  (an erasure now delivers owed top-ups first, and keeps what cannot be sent under the account id).
 
 ## A restore replays the erasures
 

@@ -1259,7 +1259,7 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   Cercle's D53 transfer and its order against that credit, which this side does not prove. If Le
   Cercle PARKED it under the duplicate's id, Canari's next re-send names the target, but Le Cercle
   answers a known payment intent first, so whether the park moves to the target is again Le
-  Cercle's to show. Recorded in [the 1.8.5 entry](backlog.d/erasure-strands-owed-cercle-top-ups.md);
+  Cercle's to show. Recorded in the 1.8.5 entry (since closed);
   this pull request does not close it. Also not covered there: a duplicate's erasure call in flight
   when the target's own erasure commits, and a restore replay, which re-erases without the successor.
 - **D53 - How each site transfers** (the allowlist is these tables and nothing else; every other

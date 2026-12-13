@@ -325,6 +325,25 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
     expect(await webSeat()).toEqual({ status: 'pending', admittedAtEpoch: 3 });
   });
 
+  it('A SEAT STORED UNDER THE CANONICAL SPELLING is demoted at its stamp by a demotion sent in the other', async () => {
+    await expect(addWeb(PHONE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
+    await welcomeWeb(PHONE);
+    await expect(webReportsJoin()).resolves.toEqual({ ok: true });
+    await webAcknowledgesWelcome();
+    const stamp = (await askAnswered())!.seatStamp!;
+
+    // The seat is stored canonical (`member-a`); the status route's client sent it upper-cased.
+    await expect(
+      service.deactivateDeviceMembership(WEB.userId.toUpperCase(), WEB.deviceId, GROUP, {
+        removedFromTreeAt: null,
+        tag: 'INVITATION_STATUS',
+        ifActiveAtStamp: stamp,
+      })
+    ).resolves.toBe(true);
+    expect((await webSeat()).status).toBe('pending');
+    await expect(addWeb(LATE, 2)).resolves.toMatchObject({ accepted: true, newEpoch: 3 });
+  });
+
   it('A SEAT WRITTEN SINCE THE ANSWER IS NOT DEMOTED: the stale stamp matches nothing, the join stands', async () => {
     await expect(addWeb(PHONE, 1)).resolves.toMatchObject({ accepted: true, newEpoch: 2 });
     await welcomeWeb(PHONE);

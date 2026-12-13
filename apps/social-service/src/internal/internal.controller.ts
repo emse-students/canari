@@ -1,5 +1,6 @@
 import { severMemberRepostsBetween } from '../posts/member-reposts.service';
 import { LydiaCashiersService } from '../associations/lydia-cashiers.service';
+import { ProductsService } from '../associations/products.service';
 import {
   BadRequestException,
   Controller,
@@ -79,7 +80,8 @@ export class InternalController {
     private readonly channelService: ChannelService,
     private readonly redis: RedisService,
     private readonly postMediaRetention: PostMediaRetentionService,
-    private readonly lydiaCashiers: LydiaCashiersService
+    private readonly lydiaCashiers: LydiaCashiersService,
+    private readonly products: ProductsService
   ) {}
 
   /**
@@ -370,10 +372,23 @@ export class InternalController {
     // audit line below.
     const removedAtLydia = await this.lydiaCashiers.revokeBeforeErasure(userId);
 
+    // DELIVER FIRST, THEN ERASE (owner, 2026-12-13): a top-up the person paid and Le Cercle has not
+    // credited is sent now; what cannot be sent stays owed and is kept by the erasure below.
+    const topUps = await this.products.deliverOwedTopUpsBeforeErasure(userId);
+    this.logger.log(
+      `[INTERNAL_DELETE] owed Cercle top-ups of user=${who}: delivered=${topUps.delivered} stillOwed=${topUps.stillOwed}`
+    );
+
     const result = await this.postRepo.manager.transaction((manager) =>
       eraseSocialRows(erasureDb(manager), userId, successor)
     );
 
+    if (result.counts.webhook_deliveries_owed_kept) {
+      this.logger.warn(
+        `[INTERNAL_DELETE] user=${who} erased with ${result.counts.webhook_deliveries_owed_kept} Cercle top-up(s) still owed: ` +
+          'kept under the account id for the sweep to deliver, anonymised by a later erasure pass once delivered'
+      );
+    }
     for (const cashier of result.liveCashiersErased) {
       if (removedAtLydia.has(`${cashier.associationId}:${cashier.vendorToken}`)) {
         this.logger.log(

@@ -829,7 +829,13 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // Anonymised (purchase_records and product_checkouts above, before the tags)
   {
     label: 'webhook_deliveries',
-    sql: `UPDATE webhook_deliveries SET "userId" = $2 WHERE "userId" = $1`,
+    // ONLY THE SETTLED ROWS: a top-up still owed (`pending`, `parked`, `failed`) was offered for
+    // delivery before the erasure (`deliverOwedTopUpsBeforeErasure`) and, when it could not be sent
+    // then, KEEPS its payer's id so the sweep still delivers it - anonymised, it would be sent for
+    // '[deleted]', which no sign-in claims, and the money credited to nobody. The erasure counts
+    // and reports what it kept (`OWED_DELIVERIES_KEPT_SQL`); the second erasure pass, after the
+    // tokens expire, anonymises whatever has been delivered since.
+    sql: `UPDATE webhook_deliveries SET "userId" = $2 WHERE "userId" = $1 AND status = 'delivered'`,
   },
   // A place on a form's WAITING LIST is the person's alone and carries no payment: it is deleted, as
   // leaving the list deletes it (`FormsService.leaveWaitlist`, principle 1) - anonymised instead, it
@@ -1701,6 +1707,9 @@ export async function runErasureStatements(
   return counts;
 }
 
+/** The top-ups of an account still owed when it is erased: kept under its id, never dropped. */
+export const OWED_DELIVERIES_KEPT_SQL = `SELECT id FROM webhook_deliveries WHERE "userId" = $1 AND status <> 'delivered'`;
+
 /**
  * Every row-level part of the social erasure, to be run inside ONE transaction by the caller: the
  * statements, then the scrub of other people's posts. Idempotent. The ONE implementation, run by
@@ -1738,6 +1747,10 @@ export async function eraseSocialRows(
     : 0;
   const counts = await runErasureStatements(db, ERASURE_ROW_STATEMENTS, userId);
   if (successor) counts.webhook_deliveries_moved = movedDeliveries;
+  // What the statement above left: top-ups still owed, kept under the account's id so they are
+  // delivered, and RECORDED in the counts (the route logs them) rather than dropped.
+  const keptOwed = await db.read<{ id: string }>(OWED_DELIVERIES_KEPT_SQL, [userId]);
+  if (keptOwed.length > 0) counts.webhook_deliveries_owed_kept = keptOwed.length;
   // In the log line's `rows=`: how many associations the erasure held while it ran.
   if (locked.length > 0) counts.associations_locked = locked.length;
   if (livesLocked.length > 0) counts.lives_locked = livesLocked.length;

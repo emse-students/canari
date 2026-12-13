@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import {
   jsonStringLikePattern,
   mentionLikePattern,
@@ -7,6 +8,7 @@ import {
   scrubPolls,
   settleCarteDirectory,
   eraseSocialRows,
+  OWED_DELIVERIES_KEPT_SQL,
   CANDIDATE_CARTES_SQL,
   ERASURE_CARTE_SPACES_LOCK_SQL,
   ERASURE_CARTES_LOCK_SQL,
@@ -346,6 +348,27 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
   });
 });
 
+describe('eraseSocialRows - the owed Le Cercle top-ups of an erased account', () => {
+  it('anonymises only the SETTLED deliveries: an owed one keeps its payer for the sweep', () => {
+    const anonymise = ERASURE_ROW_STATEMENTS.find((s) => s.label === 'webhook_deliveries')!;
+    expect(anonymise.sql).toContain(`status = 'delivered'`);
+  });
+
+  it('records what it kept in the counts, and nothing when none is owed', async () => {
+    const run = async (owed: Array<{ id: string }>) =>
+      eraseSocialRows(
+        {
+          write: async () => 0,
+          read: async <T>(sql: string): Promise<T[]> =>
+            (sql === OWED_DELIVERIES_KEPT_SQL ? owed : []) as T[],
+        },
+        'erased'
+      );
+    expect((await run([{ id: 'a' }, { id: 'b' }])).counts.webhook_deliveries_owed_kept).toBe(2);
+    expect((await run([])).counts.webhook_deliveries_owed_kept).toBeUndefined();
+  });
+});
+
 describe('scrubPolls', () => {
   const ME = 'erased';
 
@@ -450,6 +473,9 @@ describe('InternalController.deleteUserData', () => {
     const lydiaCashiers = {
       revokeBeforeErasure: jest.fn(opts.revoke ?? (async () => new Set<string>())),
     };
+    const products = {
+      deliverOwedTopUpsBeforeErasure: jest.fn(async () => ({ delivered: 0, stillOwed: 0 })),
+    };
     const controller = new InternalController(
       postRepo as never,
       {} as never,
@@ -459,9 +485,10 @@ describe('InternalController.deleteUserData', () => {
       channelService as never,
       redis as never,
       postMediaRetention as never,
-      lydiaCashiers as never
+      lydiaCashiers as never,
+      products as never
     );
-    return { controller, queries, postRepo, channelService, manager, lydiaCashiers };
+    return { controller, queries, postRepo, channelService, manager, lydiaCashiers, products };
   }
 
   it('asks Lydia to remove the numbers of the account cashier rows BEFORE the rows go', async () => {
@@ -471,6 +498,25 @@ describe('InternalController.deleteUserData', () => {
     expect(lydiaCashiers.revokeBeforeErasure.mock.invocationCallOrder[0]).toBeLessThan(
       postRepo.manager.transaction.mock.invocationCallOrder[0]
     );
+  });
+
+  it('DELIVERS THE OWED CERCLE TOP-UPS FIRST, then erases, and says so when some stay owed', async () => {
+    const { controller, postRepo, products } = make();
+    products.deliverOwedTopUpsBeforeErasure.mockResolvedValue({ delivered: 1, stillOwed: 1 });
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    postRepo.manager.query.mockImplementation(async (sql: string) =>
+      sql === OWED_DELIVERIES_KEPT_SQL
+        ? [{ id: 'd1' }]
+        : sql.trim().startsWith('SELECT')
+          ? []
+          : [[], 1]
+    );
+    await controller.deleteUserData('erased', SECRET);
+    expect(products.deliverOwedTopUpsBeforeErasure).toHaveBeenCalledWith('erased');
+    expect(products.deliverOwedTopUpsBeforeErasure.mock.invocationCallOrder[0]).toBeLessThan(
+      postRepo.manager.transaction.mock.invocationCallOrder[0]
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Cercle top-up(s) still owed'));
   });
 
   it('runs every statement and the reaction removal inside one transaction', async () => {
