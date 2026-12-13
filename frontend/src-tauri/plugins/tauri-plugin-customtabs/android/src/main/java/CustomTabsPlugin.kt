@@ -26,7 +26,7 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
 
     /// Builds a Custom Tab intent pinned to an installed provider, so a default browser without
     /// the Custom Tabs service (Jelly) cannot turn the tab into an external browser launch.
-    /// A provider must also handle an https VIEW, so a service-only package is never chosen.
+    /// A provider that also resolves an https VIEW is preferred, but that never empties the list.
     /// With no provider at all the intent stays unpinned and the OS default opens it: that is the
     /// very degradation this fixes, so the branch is logged at error level.
     private fun customTabsIntent(origin: String, builder: CustomTabsIntent.Builder): CustomTabsIntent {
@@ -42,14 +42,15 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
         val providers =
             pm.queryIntentServices(Intent(CUSTOM_TABS_ACTION), 0)
                 .map { it.serviceInfo.packageName }
-                .filter { it in viewHandlers }
-        Log.d(TAG, "$origin: default=$defaultPackage providers=$providers")
-        val chosen = chooseCustomTabsProvider(defaultPackage, providers)
+        Log.d(TAG, "$origin: default=$defaultPackage providers=$providers viewHandlers=$viewHandlers")
+        val chosen = chooseCustomTabsProvider(defaultPackage, providers, viewHandlers)
         if (chosen == null) {
             Log.e(TAG, "ERROR $origin: no Custom Tabs provider installed (default browser: ${defaultPackage ?: "none"}), falling back to the external browser")
         } else {
-            tab.intent.setPackage(chosen)
-            Log.d(TAG, "$origin: custom tab pinned to $chosen")
+            val pinnedPackage = chosen.packageName
+            val pinnedRule = chosen.rule
+            tab.intent.setPackage(pinnedPackage)
+            Log.d(TAG, "$origin: custom tab pinned to $pinnedPackage ($pinnedRule)")
         }
         return tab
     }
