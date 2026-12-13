@@ -273,6 +273,7 @@ import {
   buildConversationRow,
   deriveConversationIdentity,
   eraseStaleStoredName,
+  isGroupRowRemoved,
   markConversationDeletedRemotely,
 } from '$lib/utils/chat/conversations';
 import { answerBaseRefreshRequest } from '$lib/utils/chat/staleBase';
@@ -2712,6 +2713,7 @@ export async function loginImpl(
           failed === true
         ),
       onCallEndUnsent: (callId: string) => forgetCallRecordServerTime(callId),
+      isConversationRemoved: (groupId: string) => isGroupRowRemoved(cb.conversations, groupId),
       onCallEndAnswered: (groupId: string, callId: string, serverTimestamp: number) =>
         patchCallRecordServerTime(getCallSystemMessageContext(), groupId, callId, serverTimestamp),
     });

@@ -20,9 +20,11 @@ import type { Conversation } from '$lib/types';
 import {
   retireConversation,
   purgeConversation,
+  isGroupRowRemoved,
   markConversationDeletedRemotely,
 } from './conversations';
 import { forgetGroupReconciliation } from './historyReconcile';
+import { onConversationRetired } from './conversationRetiredEvents';
 import { currentEndingFacts, settleEndingFacts } from './endedConversations';
 
 vi.mock('./historyReconcile', async (importOriginal) => {
@@ -113,6 +115,20 @@ describe('retireConversation', () => {
     });
 
     expect(forgotten()).toBe(true);
+  });
+
+  it('announces the retirement once, after the row says removed, and not for a no-op', async () => {
+    const heard: Array<[string, string | undefined]> = [];
+    const conversations = new SvelteMap<string, Conversation>([['k', makeConvo()]]);
+    const off = onConversationRetired((g) => heard.push([g, conversations.get('k')?.lifecycle]));
+    try {
+      await retireConversation({ conversations, key: 'k', groupId: GROUP });
+      await retireConversation({ conversations, key: 'k', groupId: GROUP });
+      await retireConversation({ conversations, key: 'absent', groupId: GROUP });
+    } finally {
+      off();
+    }
+    expect(heard).toEqual([[GROUP, 'removed']]);
   });
 
   it('is a no-op on a row that is already retired', async () => {
@@ -221,5 +237,29 @@ describe('the single-writer invariant', () => {
       offenders,
       'these files retire a conversation inline - call retireConversation instead'
     ).toEqual([]);
+  });
+});
+
+describe('isGroupRowRemoved - what a live call reads to know it was removed', () => {
+  it('is true only for a row retired as removed, found by key or by id; a missing row is not a yes', () => {
+    const conversations = new SvelteMap<string, Conversation>([
+      ['k', makeConvo({ lifecycle: 'removed' } as Partial<Conversation>)],
+      ['live', makeConvo({ id: 'live' })],
+    ]);
+    expect(isGroupRowRemoved(conversations, GROUP)).toBe(true);
+    expect(isGroupRowRemoved(conversations, 'live')).toBe(false);
+    expect(isGroupRowRemoved(conversations, 'no-such-group')).toBe(false);
+  });
+
+  it("the session wires it into the call's chat notifier (deleting the wiring would pass every other test)", () => {
+    const wiring = sourceFiles({
+      under: 'src',
+      extensions: ['ts'],
+      tests: 'exclude',
+    }).find(({ path }) => path.endsWith('composables/session/sessionAuth.ts'));
+    expect(wiring, 'sessionAuth.ts is read').toBeDefined();
+    expect(withoutAnyComments(wiring!.text)).toMatch(
+      /isConversationRemoved:\s*\(groupId: string\)\s*=>\s*isGroupRowRemoved\(cb\.conversations, groupId\)/
+    );
   });
 });

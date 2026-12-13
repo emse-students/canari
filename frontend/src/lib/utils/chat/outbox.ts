@@ -129,7 +129,7 @@ import {
   requestLeaderHandover,
   whenTabLeadershipDecided,
 } from '$lib/mls-client/tabLeader';
-import { promotedSinceLoad, refusesCommitsHere } from '$lib/mls-client/stateAuthority';
+import { promotedSinceLoad } from '$lib/mls-client/stateAuthority';
 import {
   requestLeaderOutboxFlush,
   publishOutboxEntrySent,
@@ -147,6 +147,7 @@ import { insertMessageOrdered, replaceMessageOrdered } from './messageOrder';
 import { mapStoredMessagesToChatMessages } from './messageUtils';
 import { noteServerTime } from './serverClock';
 import { beginConversationRowWrite } from './conversationRowWrites';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /** How the queue left one message for now - see {@link OutboxController.awaitSettled}. */
 export type OutboxSettlement = 'sent' | 'failed' | 'pending';
@@ -3607,7 +3608,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       // froze released the lock (`tabLeader.ts`, `watchPageLifecycle`) and resumed here. The entry
       // stays queued for the tab that leads now; the service refuses the same thing at the encrypt.
       // The state's fact, as at the top of the flush: a tab promoted in place does not send either.
-      if (refusesCommitsHere()) throw new FollowerTabSendError(terminalId, 'lead-lost');
+      if (!mlsGestureHost().runsHere()) throw new FollowerTabSendError(terminalId, 'lead-lost');
       // HELD UNTIL THE SENT ROW IS DELETED, NOT ONLY WHILE THE POST RUNS. A sent row stays queued
       // through `persistSent` and its own delete, and a withdrawal reading it there was answered
       // "never sent" for a frame the peers already had - so no `delete_message` went out.
@@ -4108,7 +4109,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     // leads on a copy it loaded as a follower, and sends nothing until its promotion reload - the
     // queue waits for the reloaded page, whose own first flush drains it. Asking "the leader" from
     // there would ask this very tab.
-    if (refusesCommitsHere()) {
+    if (!mlsGestureHost().runsHere()) {
       if (promotedSinceLoad()) {
         log(
           '[OUTBOX] Flush skipped - this tab has just become the leader and reloads; the reloaded page drains the shared queue.'

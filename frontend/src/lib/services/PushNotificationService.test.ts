@@ -64,7 +64,7 @@ describe('startPushService - rotation de token FCM', () => {
     // And the group-call protocol it carries (WP-GC2): the server rings it for a group call only so.
     expect(
       JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).groupCallVersion
-    ).toBe(1);
+    ).toBe(2);
 
     // Re-call (foreground return) without token change -> no re-POST.
     await startPushService('https://api', JWT_AUTH, 'dev-1');

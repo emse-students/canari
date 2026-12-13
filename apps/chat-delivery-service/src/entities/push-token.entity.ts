@@ -121,8 +121,8 @@ export class PushToken {
   wakeVersion: number;
 
   /**
-   * Which GROUP call this device's binary can take part in (migration 050, WP-GC2): 0 none, 1 the
-   * peer-to-peer mesh (`GROUP_CALL_MESH_VERSION`). Written on EVERY `POST /mls/push/register`, 0
+   * Which GROUP call this device's binary can take part in (migration 050, WP-GC2): 0 none, 2 the
+   * peer-to-peer mesh with epoch-keyed media (`GROUP_CALL_MESH_VERSION`; 1 is retired), 3 also the SFU leg. Written on EVERY `POST /mls/push/register`, 0
    * unless the body says otherwise. Its ONE reader: a group call's ring is pushed only to devices at
    * `>= 1`, so an old binary is never rung for a call it would join as a 1:1 call.
    */

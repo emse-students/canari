@@ -23,6 +23,8 @@ import { appMessageSentAtMs } from '$lib/utils/chat/messageUtils';
 import { cappedReconnectDelayMs } from '$lib/utils/reconnectBackoff';
 import { CallE2eSetupError, CallE2eUnsupportedError } from '$lib/utils/callFailure';
 import { m } from '$lib/paraglide/messages';
+import { announceConversationRetired } from '$lib/utils/chat/conversationRetiredEvents';
+import { announceGroupRemoved } from '$lib/utils/chat/groupFollowers';
 import { flushMacrotask } from '../../test/flush';
 import { callHoldsAppSound, resetCallSoundGateForTest } from '$lib/utils/callSoundGate';
 
@@ -174,6 +176,19 @@ const workerAnswers = {
   groupKeys: null as { send: ArrayBuffer; peers: string[] } | null,
   /** The participants keyed later, one `addReceiveKey` each, in order. */
   added: [] as string[],
+  /** The wire fields of every key command, in order: the call key id and the rollover's id (WP-GC2 epoch keys). */
+  commands: [] as {
+    type: string;
+    keyId?: number;
+    rollId?: number;
+    peer?: string;
+  }[],
+  /** How the worker answers a `rollGroupKeys`: with `keysRolled`, or refusing with `keyError`. */
+  rollAnswer: 'ok' as 'ok' | 'refuse',
+  /** How many next `addReceiveKey` commands the worker answers with the typed `staleKeyId`. */
+  staleAdds: 0,
+  /** What the worker was handed by each `addReceiveKey` it answered `staleKeyId` (peers). */
+  staleAnswered: [] as string[],
 };
 
 /** The E2E worker: answers `setKeys` with `keyReady` and `report` with counters, as the real one does. */
@@ -196,7 +211,30 @@ vi.mock('../workers/encryption.worker?worker', () => ({
       send?: ArrayBuffer;
       receive?: ArrayBuffer | { peer: string; key: ArrayBuffer }[];
       peer?: string;
+      keyId?: number;
+      rollId?: number;
     }) {
+      if (['setGroupKeys', 'addReceiveKey', 'rollGroupKeys', 'holdSend'].includes(msg.type)) {
+        workerAnswers.commands.push({
+          type: msg.type,
+          keyId: msg.keyId,
+          rollId: msg.rollId,
+          peer: msg.peer,
+        });
+      }
+      if (msg.type === 'rollGroupKeys' || msg.type === 'holdSend') {
+        const type =
+          msg.type === 'holdSend'
+            ? 'sendHeld'
+            : workerAnswers.rollAnswer === 'ok'
+              ? 'keysRolled'
+              : 'keyError';
+        void flushMacrotask().then(() => {
+          const e = { data: { type, rollId: msg.rollId, detail: 'refused' } } as MessageEvent;
+          for (const l of this.listeners.slice()) l(e);
+        });
+        return;
+      }
       if (msg.type === 'report') {
         const frames = workerAnswers.report;
         if (!frames) return;
@@ -230,6 +268,17 @@ vi.mock('../workers/encryption.worker?worker', () => ({
       }
       if (msg.type === 'addReceiveKey') {
         const peer = msg.peer!;
+        if (workerAnswers.staleAdds > 0) {
+          workerAnswers.staleAdds--;
+          workerAnswers.staleAnswered.push(peer);
+          void flushMacrotask().then(() => {
+            const e = {
+              data: { type: 'staleKeyId', peer, keyId: 0, heldKeyId: 5 },
+            } as MessageEvent;
+            for (const l of this.listeners.slice()) l(e);
+          });
+          return;
+        }
         workerAnswers.added.push(peer);
         void flushMacrotask().then(() => {
           const e = { data: { type: 'peerKeyReady', peer } } as MessageEvent;
@@ -646,11 +695,18 @@ const fakeMls = {
   // The commit log holds nothing the mailbox lacks unless a test says so.
   catchUpFromCommitLog: vi.fn(async (_groupId: string) => 'still-behind' as const),
   // The conversation's MLS tree: this device is alice's; bob and carol are the other members.
+  // Still a member of the conversation, unless a test says it was removed.
+  isGroupActive: vi.fn(async (_groupId: string) => true),
   getGroupMemberIdentities: vi.fn(async () => ['alice:device-1', 'bob:device-b', 'carol:device-c']),
   // A key filled with the context's LAST byte: `...|caller` and `...|callee` give different keys.
   exportSecret: vi.fn(async (_g: string, _l: string, context: Uint8Array) =>
     new Uint8Array(32).fill(context[context.length - 1])
   ),
+  // The same key, with the epoch the export ran at (the call key id derives from it).
+  exportSecretAtEpoch: vi.fn(async (_g: string, _l: string, context: Uint8Array) => ({
+    secret: new Uint8Array(32).fill(context[context.length - 1]),
+    epoch: callGroup.local,
+  })),
   // Accepted, with the server's receive time a real send answers - the call record's order key.
   sendMessage: vi.fn(async () => {
     order.push('mls');
@@ -700,6 +756,8 @@ beforeEach(() => {
   server.answeredOnRingStatus = 200;
   workerAnswers.groupKeys = null;
   workerAnswers.added = [];
+  workerAnswers.commands = [];
+  workerAnswers.rollAnswer = 'ok';
   FakeTransform.made = [];
   workerAnswers.report = { sender: 250, receiver: 251 };
   workerAnswers.terminated = 0;
@@ -6175,7 +6233,7 @@ describe('a group call, client side (WP-GC2)', () => {
       .mock.calls.find(([url]) => String(url).includes('/api/calls/initiate'));
     expect(JSON.parse(String((initiate![1] as RequestInit).body))).toMatchObject({
       groupId: 'group-1',
-      groupCallVersion: 1,
+      groupCallVersion: 2,
     });
   });
 
@@ -6429,6 +6487,676 @@ describe('a group call, client side (WP-GC2)', () => {
     expect(FakeTransform.made.find((o) => o.side === 'receiver')?.peer).toBe('dave');
   });
 
+  describe('the call key follows the group epoch (wiring)', () => {
+    /** The commands of one type, in the order the service posted them. */
+    const posted = (type: string) => workerAnswers.commands.filter((c) => c.type === type);
+    const logLines = async () => {
+      const { appendLog } = await import('$lib/utils/sessionLog');
+      return vi.mocked(appendLog).mock.calls.map(([l]) => String(l));
+    };
+    const started: CallService[] = [];
+    const newService = () => {
+      const service = new CallService(fakeMls);
+      started.push(service);
+      return service;
+    };
+    beforeEach(() => {
+      callGroup = { local: 0, server: 1, frame: Promise.withResolvers<void>() };
+    });
+    // Ends each call, which ends its watch: a watch left running would roll on the next test's moves.
+    afterEach(() => {
+      for (const service of started.splice(0)) service.endCall();
+    });
+
+    it('keys the worker with the key id of the epoch, and a late participant with the same id', async () => {
+      applyCallGroupFrame(0x10009);
+      const service = newService();
+      const ws = await groupCaller(service);
+      expect(posted('setGroupKeys')).toEqual([expect.objectContaining({ keyId: 9 })]);
+      ws.deliver({ type: 'PeerReady', initiator: true, peer: 'dave:seat-d' });
+      await settle();
+      await settle();
+      expect(posted('addReceiveKey')).toEqual([
+        expect.objectContaining({ peer: 'dave', keyId: 9 }),
+      ]);
+    });
+
+    it('an epoch move rolls the keys: one rollGroupKeys with the new key id and a roll id', async () => {
+      const service = newService();
+      await groupCaller(service);
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      applyCallGroupFrame(5);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toEqual([
+        expect.objectContaining({ keyId: 5, rollId: expect.any(Number) }),
+      ]);
+      // The proven move held sending until the roll command (which releases it): ONE hold, no failure.
+      expect(posted('holdSend')).toHaveLength(1);
+    });
+
+    it('native state at E+1 with the epoch cache still at E at the wake: the roll still happens (a removal must not leave the old key sealing)', async () => {
+      const service = newService();
+      await groupCaller(service);
+      // The cache (`getEpoch`, a JS mirror on Tauri) lags: it reads the held epoch although the
+      // native group processed a removal commit. Only the export knows.
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 0);
+      try {
+        applyCallGroupFrame(5);
+        await settle();
+        await settle();
+      } finally {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      expect(posted('rollGroupKeys')).toEqual([expect.objectContaining({ keyId: 5 })]);
+    });
+
+    it('a proven move withdraws the send key BEFORE the N+1 derivation, and the roll releases it', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      const seen: string[][] = [];
+      const real = exports.getMockImplementation()!;
+      exports.mockImplementation(async (...args: Parameters<typeof real>) => {
+        seen.push(workerAnswers.commands.map((c) => c.type));
+        return real(...args);
+      });
+      try {
+        const from = workerAnswers.commands.length;
+        applyCallGroupFrame(5);
+        await settle();
+        await settle();
+        // The first export of the wake is the probe (no hold yet); every later one is the
+        // derivation of the full set, which must find the hold already posted.
+        const probeAt = seen.findIndex((cmds) => cmds.length === from);
+        expect(probeAt).toBeGreaterThanOrEqual(0);
+        const derivations = seen.slice(probeAt + 1);
+        expect(derivations.length).toBeGreaterThan(0);
+        for (const cmds of derivations) expect(cmds.slice(from)).toEqual(['holdSend']);
+      } finally {
+        exports.mockImplementation(real);
+      }
+      expect(posted('holdSend')).toHaveLength(1);
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      // The order of the commands is the proof: hold, then the roll that releases it.
+      const tail = workerAnswers.commands.map((c) => c.type).slice(-2);
+      expect(tail).toEqual(['holdSend', 'rollGroupKeys']);
+      // An ordinary move is no failure: no ERROR, no "resumes" line, and the next move holds again.
+      const lines = await logLines();
+      expect(lines.some((l) => l.includes('ERROR the call keys could not follow'))).toBe(false);
+      expect(lines).not.toContain('[Call] the call keys follow the group again - sending resumes');
+      applyCallGroupFrame(6);
+      await settle();
+      await settle();
+      expect(posted('holdSend')).toHaveLength(2);
+    });
+
+    it('a leg whose key the worker calls stale joins the roll waiters, is keyed after the roll, and never writes the stale key into the held set', async () => {
+      const service = newService();
+      const ws = await groupCaller(service);
+      const keysBefore = (service as unknown as { groupKeys: { receive: Map<string, Uint8Array> } })
+        .groupKeys;
+      workerAnswers.staleAdds = 1;
+      ws.deliver({ type: 'PeerReady', initiator: true, peer: 'dave:seat-d' });
+      await settle();
+      await settle();
+      // Answered stale: the leg waits, nothing recorded, no failure logged for it.
+      expect(workerAnswers.staleAnswered).toEqual(['dave']);
+      expect(keysBefore.receive.has('dave')).toBe(false);
+      expect(FakePeerConnection.instances).toHaveLength(0);
+      expect(await logLines()).not.toEqual(
+        expect.arrayContaining([expect.stringContaining('could not follow')])
+      );
+      // The roll lands: the leg derives again and the worker takes the key under the new id.
+      applyCallGroupFrame(5);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      expect(posted('addReceiveKey')).toEqual([
+        expect.objectContaining({ peer: 'dave', keyId: 0 }),
+        expect.objectContaining({ peer: 'dave', keyId: 5 }),
+      ]);
+      expect(keysBefore.receive.has('dave')).toBe(false);
+      expect(FakePeerConnection.instances).toHaveLength(1);
+    });
+
+    it('a lagging epoch cache never rolls keys the worker already holds, nor holds sending', async () => {
+      const service = newService();
+      await groupCaller(service);
+      // The cache (`getEpoch`, a JS mirror on Tauri) reads another epoch than the group is at:
+      // the export reports the epoch the held keys already are at.
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      try {
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+      } finally {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      expect(posted('holdSend')).toHaveLength(0);
+    });
+
+    it('a lagging cache costs ONE export per wake, never one per member, and is said once per reading', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      try {
+        const before = exports.mock.calls.length;
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+        // The probe is this device's own key alone: the keyed call has other members.
+        expect(exports.mock.calls.length - before).toBe(1);
+        applyCallGroupFrame(0);
+        await settle();
+        await settle();
+        expect(exports.mock.calls.length - before).toBe(2);
+      } finally {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      const said = (await logLines()).filter((l) => l.includes('the epoch cache reads 7'));
+      expect(said).toHaveLength(1);
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+    });
+
+    it('a worker keyed again while sending is withdrawn gets holdSend IMMEDIATELY behind setGroupKeys', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const internals = service as unknown as {
+        sendHeld: boolean;
+        workerKeyReady: Promise<void> | null;
+        ensureWorkerKeyReady: () => Promise<void>;
+      };
+      internals.sendHeld = true;
+      internals.workerKeyReady = null;
+      const from = workerAnswers.commands.length;
+      const ready = internals.ensureWorkerKeyReady();
+      // BEFORE the worker has answered `keyReady`: both commands are already posted, in this order.
+      // (A hold posted from the `keyReady` handler leaves a window where frames are sealed under the
+      // old keys; it would not be in the list yet here.)
+      const types = workerAnswers.commands.slice(from).map((c) => c.type);
+      expect(types).toEqual(['setGroupKeys', 'holdSend']);
+      await ready;
+    });
+
+    describe('what the epoch cache is accused of, when one export proves the keys current', () => {
+      const wake = async (reading: number) => {
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => reading);
+        try {
+          applyCallGroupFrame(0x10009);
+          await settle();
+          await settle();
+        } finally {
+          vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+        }
+      };
+      const warned = async () =>
+        (await logLines()).filter((l) => l.includes('WARN the epoch cache reads'));
+
+      it('a reading ABOVE the proven epoch is a defect: WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        await wake(0x10010);
+        expect(await warned()).toEqual([expect.stringContaining('reads 65552')]);
+      });
+
+      it('a group the cache has no entry for (reads 0) is a defect: WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        await wake(0);
+        expect(await warned()).toEqual([expect.stringContaining('reads 0')]);
+      });
+
+      it('a reading below the held epoch is a refresh in flight: debug, never WARN', async () => {
+        applyCallGroupFrame(0x10009);
+        await groupCaller(newService());
+        const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+        try {
+          await wake(4);
+          expect(debug).toHaveBeenCalledWith(expect.stringContaining('the epoch cache reads 4'));
+        } finally {
+          debug.mockRestore();
+        }
+        expect(await warned()).toEqual([]);
+        // Said in the exported call log too, at a debug prefix.
+        expect(await logLines()).toEqual(
+          expect.arrayContaining([expect.stringContaining('[Call] debug: the epoch cache reads 4')])
+        );
+        expect(posted('rollGroupKeys')).toHaveLength(0);
+      });
+    });
+
+    it('an export refused because this device was REMOVED ends the call, typed from the membership fact', async () => {
+      const service = newService();
+      await groupCaller(service);
+      // The Remove commit was applied and the state is still held: the exporter refuses, and the
+      // membership read answers false (a dropped group would THROW there, see the next tests).
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValueOnce(new Error('export refused'));
+      vi.mocked(fakeMls.isGroupActive).mockResolvedValueOnce(false);
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('ERROR this device was removed')])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      // It left: no hold for a retry, no roll.
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      expect(posted('holdSend')).toHaveLength(0);
+    });
+
+    /** What the removed device's chat notifier answers for the row: retired as removed or not. */
+    const removedRow = { value: false };
+    const chatWithRow = () => ({
+      onCallStarted: vi.fn(),
+      onCallEnded: vi.fn(),
+      isConversationRemoved: vi.fn((_groupId: string) => removedRow.value),
+    });
+    /** The state a removal leaves: the exporter refuses and the membership read throws. */
+    const dropGroupState = () => {
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValue(new Error('Group not found'));
+      vi.mocked(fakeMls.isGroupActive).mockRejectedValue(new Error('Group not found'));
+    };
+    const restoreGroupState = () => {
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockReset();
+      vi.mocked(fakeMls.isGroupActive).mockReset();
+      vi.mocked(fakeMls.isGroupActive).mockImplementation(async () => true);
+      removedRow.value = false;
+    };
+
+    it('the usual removal: state DROPPED, then the row retired as removed ends the call, with no record in the thread it left', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      const { showToast } = await import('$lib/stores/toast.svelte');
+      vi.mocked(showToast).mockClear();
+      dropGroupState();
+      try {
+        // A wake while the row is not retired yet (a repair in flight looks the same): held.
+        applyCallGroupFrame(callGroup.local);
+        await settle();
+        await settle();
+        expect(['incall', 'calling']).toContain(get(service.callState));
+        expect(posted('holdSend').length).toBeGreaterThan(0);
+        // The retirement is the wake, and the row it wrote is what the call reads.
+        removedRow.value = true;
+        announceConversationRetired('group-1', () => undefined);
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('ERROR this device was removed')])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      expect(vi.mocked(showToast)).toHaveBeenCalledWith(m.call_group_membership_lost(), 'error');
+      expect(chat.onCallEnded).not.toHaveBeenCalled();
+    });
+
+    it('a removal with NO event (a permanent repair, discovery) ends the call when the next wake finds the row retired', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      dropGroupState();
+      removedRow.value = true;
+      try {
+        applyCallGroupFrame(callGroup.local);
+        await settle();
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      expect(posted('holdSend')).toHaveLength(0);
+    });
+
+    it('a removal that landed DURING the key setup, before the watch listened, ends the call on the first roll', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      // The state was dropped and the row retired while the keys were being handed to the worker:
+      // the announcement went to nobody, and no group event follows. A watch started now (as the end
+      // of the setup does) rolls at once, and that roll is typed from the row.
+      dropGroupState();
+      removedRow.value = true;
+      try {
+        (
+          service as unknown as { startKeyEpochWatch(g: string, c: string): void }
+        ).startKeyEpochWatch('group-1', 'call-1');
+        await settle();
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('the export refusal is a removal')])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+    });
+
+    it('a retirement of ANOTHER group leaves the call alone, and one whose row does not say removed keeps it', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      removedRow.value = true;
+      announceConversationRetired('some-other-group', () => undefined);
+      await settle();
+      expect(['incall', 'calling']).toContain(get(service.callState));
+      // A retirement whose row does not say removed (the row moved on): nothing to end.
+      removedRow.value = false;
+      announceConversationRetired('group-1', () => undefined);
+      await settle();
+      expect(['incall', 'calling']).toContain(get(service.callState));
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('its row does not say removed: the call stays'),
+        ])
+      );
+    });
+
+    it('a row retired as removed with the group state still HELD and active ends the call (a server refusal on a missed Remove)', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      removedRow.value = true;
+      try {
+        announceConversationRetired('group-1', () => undefined);
+        await settle();
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('the conversation row is retired as removed'),
+        ])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+    });
+
+    it('a row retired during the setup with the state held ends the call at the watch start', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      removedRow.value = true;
+      try {
+        const signal = (service as unknown as { groupRemovalWatch: AbortController | null })
+          .groupRemovalWatch!.signal;
+        const left = await (
+          service as unknown as {
+            leaveIfGroupGone(g: string, s: AbortSignal, t: string): Promise<boolean>;
+          }
+        ).leaveIfGroupGone('group-1', signal, 'checked at the watch start');
+        expect(left).toBe(true);
+      } finally {
+        restoreGroupState();
+      }
+      expect(['ended', 'idle']).toContain(get(service.callState));
+    });
+
+    it('a row already retired as removed when the keys reach the worker ends the call at the watch start, with the state held', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      removedRow.value = true;
+      try {
+        server.seats = 4;
+        // The keys are set up before the socket opens, so the call ends first: the start settles
+        // however it settles, and the state is what is read.
+        await service.startCall('group-1', false).catch(() => undefined);
+        await settle();
+        await settle();
+      } finally {
+        restoreGroupState();
+      }
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('checked at the watch start')])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+    });
+
+    it('the group deleted from this device (a purge: the row is gone, nothing is written) ends the call through the follower', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      const { showToast } = await import('$lib/stores/toast.svelte');
+      vi.mocked(showToast).mockClear();
+      // No row to read, the state may still be held: the purge announces to its followers only.
+      await announceGroupRemoved('group-1');
+      await settle();
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('the conversation was deleted from this device'),
+        ])
+      );
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      expect(vi.mocked(showToast)).toHaveBeenCalledWith(m.call_group_membership_lost(), 'error');
+    });
+
+    it('a group purged while the member list is still being read ends the call (the watch listens from the setup start)', async () => {
+      const service = newService();
+      let release!: (v: string[]) => void;
+      vi.mocked(fakeMls.getGroupMemberIdentities).mockImplementationOnce(
+        () => new Promise<string[]>((resolve) => (release = resolve))
+      );
+      server.seats = 4;
+      const started = service.startCall('group-1', false).catch(() => undefined);
+      await settle();
+      // handleDeleteGroupLocally keeps the MLS state: the purge is the only signal there is.
+      await announceGroupRemoved('group-1');
+      await settle();
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      release([]);
+      await started;
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('the conversation was deleted from this device'),
+        ])
+      );
+    });
+
+    it('a purge of ANOTHER group leaves the call alone', async () => {
+      const service = newService();
+      await groupCaller(service);
+      await announceGroupRemoved('some-other-group');
+      await settle();
+      expect(['incall', 'calling']).toContain(get(service.callState));
+    });
+
+    it('a retirement after the call ended toasts and logs nothing, and once the watch is over nothing listens', async () => {
+      const chat = chatWithRow();
+      const service = newService();
+      service.setChatNotifier(chat);
+      await groupCaller(service);
+      const { showToast } = await import('$lib/stores/toast.svelte');
+      service.endCall(false);
+      await settle();
+      vi.mocked(showToast).mockClear();
+      dropGroupState();
+      removedRow.value = true;
+      try {
+        // In the ended summary's window: the watch still lives, and says so quietly.
+        announceConversationRetired('group-1', () => undefined);
+        await settle();
+        expect(vi.mocked(showToast)).not.toHaveBeenCalled();
+        expect(await logLines()).not.toEqual(
+          expect.arrayContaining([expect.stringContaining('ERROR this device was removed')])
+        );
+        // Past the summary the watch is aborted and its subscription gone: no read at all.
+        await vi.advanceTimersByTimeAsync(5_000);
+        const read = vi.spyOn(
+          service as unknown as { whyLeftGroup(g: string): Promise<unknown> },
+          'whyLeftGroup'
+        );
+        // The retire listener itself is gone (its guard on the aborted signal would hide a leak from
+        // `whyLeftGroup`, so the entry point is the one watched).
+        const entered = vi.spyOn(
+          service as unknown as { leaveIfGroupGone(...a: unknown[]): Promise<boolean> },
+          'leaveIfGroupGone'
+        );
+        announceConversationRetired('group-1', () => undefined);
+        const leave = vi.spyOn(
+          service as unknown as { leaveRemovedCall(...a: unknown[]): unknown },
+          'leaveRemovedCall'
+        );
+        await announceGroupRemoved('group-1');
+        await settle();
+        expect(read).not.toHaveBeenCalled();
+        expect(entered).not.toHaveBeenCalled();
+        expect(leave).not.toHaveBeenCalled();
+      } finally {
+        restoreGroupState();
+      }
+      expect(vi.mocked(showToast)).not.toHaveBeenCalled();
+    });
+
+    it('a group state dropped for a REPAIR (fork recovery) is not an eviction: sending is held, the rejoin restores it', async () => {
+      const service = newService();
+      await groupCaller(service);
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValueOnce(new Error('Group not found'));
+      vi.mocked(fakeMls.isGroupActive).mockRejectedValueOnce(new Error('Group not found'));
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(['incall', 'calling']).toContain(get(service.callState));
+      expect(posted('holdSend').length).toBeGreaterThan(0);
+      // The rejoin applies a frame: the next wake restores sending.
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+    });
+
+    it('an export refused while still a member holds sending, names what clears it, and the next group event restores it', async () => {
+      const service = newService();
+      await groupCaller(service);
+      vi.mocked(fakeMls.exportSecretAtEpoch).mockRejectedValueOnce(new Error('WC not initialized'));
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      // Still in the call, fail-closed, and the ERROR line says which event clears it.
+      expect(['ended', 'idle']).not.toContain(get(service.callState));
+      expect(posted('holdSend')).toHaveLength(1);
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('cleared by the next group event')])
+      );
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+    });
+
+    it('a hold set by a failed probe is retried by the next wake even once the cache reads the held epoch', async () => {
+      const service = newService();
+      await groupCaller(service);
+      const exports = vi.mocked(fakeMls.exportSecretAtEpoch);
+      // A wake while the cache lags; the probe export throws once, so sending is withdrawn.
+      vi.mocked(fakeMls.getEpoch).mockImplementation(() => 7);
+      exports.mockRejectedValueOnce(new Error('export unavailable'));
+      try {
+        applyCallGroupFrame(callGroup.local);
+        await settle();
+        await settle();
+      } finally {
+        // The cache catches up: it now reads the held epoch.
+        vi.mocked(fakeMls.getEpoch).mockImplementation(() => callGroup.local);
+      }
+      expect(posted('holdSend')).toHaveLength(1);
+      expect(posted('rollGroupKeys')).toHaveLength(0);
+      applyCallGroupFrame(callGroup.local);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      expect(await logLines()).toContain(
+        '[Call] the call keys follow the group again - sending resumes'
+      );
+    });
+
+    it('three wakes refused for the same reason say ERROR once, and the count when a roll lands', async () => {
+      const service = newService();
+      await groupCaller(service);
+      workerAnswers.rollAnswer = 'refuse';
+      for (const epoch of [5, 6, 7]) {
+        applyCallGroupFrame(epoch);
+        await settle();
+        await settle();
+      }
+      // The worker refused three times, with one detail each time.
+      expect(posted('rollGroupKeys')).toHaveLength(3);
+      const errors = () =>
+        logLines().then((ls) =>
+          ls.filter((l) => l.includes('ERROR the call keys could not follow'))
+        );
+      expect(await errors()).toHaveLength(1);
+      // Wake 1: the proven-move hold, then the refusal's; the next two wakes find sending already
+      // withdrawn and hold once each, on the refusal.
+      expect(posted('holdSend')).toHaveLength(4);
+      workerAnswers.rollAnswer = 'ok';
+      applyCallGroupFrame(8);
+      await settle();
+      await settle();
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('refused 2 more time(s) for the same reason'),
+        ])
+      );
+    });
+
+    it('a refused roll withdraws the send key, and the next wake retries', async () => {
+      const service = newService();
+      await groupCaller(service);
+      workerAnswers.rollAnswer = 'refuse';
+      applyCallGroupFrame(5);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      // The proven move held sending before the derivation, and the refusal held it again.
+      expect(posted('holdSend')).toHaveLength(2);
+      expect(await logLines()).toEqual(
+        expect.arrayContaining([expect.stringContaining('ERROR the call keys could not follow')])
+      );
+      // The watch lives: the next wake derives again, and a worker that takes it resumes sending.
+      workerAnswers.rollAnswer = 'ok';
+      applyCallGroupFrame(6);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys').map((c) => c.keyId)).toEqual([5, 6]);
+      expect(await logLines()).toContain(
+        '[Call] the call keys follow the group again - sending resumes'
+      );
+    });
+
+    it('a leg whose key was exported at another epoch waits for the roll instead of handing a key of the wrong generation', async () => {
+      const service = newService();
+      const ws = await groupCaller(service);
+      // The group moved: the export for the late participant reports epoch 5, the keys are at 0.
+      callGroup.local = 5;
+      ws.deliver({ type: 'PeerReady', initiator: true, peer: 'dave:seat-d' });
+      await settle();
+      await settle();
+      // No frame was applied, so no roll ran: the leg waits and nothing was handed to the worker.
+      expect(posted('addReceiveKey')).toHaveLength(0);
+      // The commit's frame lands: the roll carries dave's key, and the leg resumes.
+      applyCallGroupFrame(5);
+      await settle();
+      await settle();
+      expect(posted('rollGroupKeys')).toHaveLength(1);
+      // ... and the leg is keyed under the new generation once the roll lands (the wait resolved).
+      expect(posted('addReceiveKey')).toEqual([
+        expect.objectContaining({ peer: 'dave', keyId: 5 }),
+      ]);
+    });
+  });
+
   it('a 1:1 call keeps its wire: no `to` on any frame, one `call` kind invite', async () => {
     const service = new CallService(fakeMls);
     vi.mocked(fakeMls.sendMessage).mockClear();
@@ -6528,7 +7256,7 @@ describe('a group call, client side (WP-GC2)', () => {
       .mocked(apiFetch)
       .mock.calls.map(([url]) => String(url))
       .find((url) => url.includes('/api/calls/room-token'));
-    expect(new URL(token!).searchParams.get('groupCallVersion')).toBe('1');
+    expect(new URL(token!).searchParams.get('groupCallVersion')).toBe('2');
     // The callee's own answered notice travels as the group call's kind.
     expect(sentGroupFrames().some((m) => m?.groupCall?.answered)).toBe(true);
   });

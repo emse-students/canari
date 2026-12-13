@@ -37,6 +37,15 @@ export const DECLARED_GROUPS = [
     ],
   },
   {
+    what: 'the unwrap of a request body a client packed as one text leaf to pass the edge WAF leaf wall (`unpackJsonBody`)',
+    compare: 'exact',
+    why: 'no shared TS package, for the reason the CORS allowlist below gives; each image must carry the middleware itself. A copy that drifted would unpack differently from the other, which `packed-body-copies.test.mjs` also asserts together with the spec.',
+    files: [
+      'apps/chat-delivery-service/src/packed-body.ts',
+      'apps/social-service/src/packed-body.ts',
+    ],
+  },
+  {
     what: 'the SIGTERM drain a release relies on to retire a replica without dropping a request',
     compare: 'exact',
     why: 'no shared TS package, for the reason the CORS allowlist below gives; each image must carry the handler itself',
@@ -249,7 +258,10 @@ export const DECLARED_GROUPS = [
     what: 'what a formatted short form answer (number, phone, e-mail) may say, and what is stored for it',
     compare: 'exact',
     why: 'one question - "may this text be sent" - asked by the fill page before the send and by the server before it stores, which is authoritative; they must not disagree, or a person is told yes and refused. No shared TS package; the file imports nothing, like the answer reading above.',
-    files: ['frontend/src/lib/forms/answerFormat.ts', 'apps/social-service/src/forms/answer-format.ts'],
+    files: [
+      'frontend/src/lib/forms/answerFormat.ts',
+      'apps/social-service/src/forms/answer-format.ts',
+    ],
   },
   {
     what: 'which form options rule each other out (anonymous, public, payment, grant, audience, file) and the tier a guest pays',
@@ -331,11 +343,11 @@ export const DECLARED_GROUPS = [
  */
 export const ACKNOWLEDGED_IDIOMS = [
   {
-    what: "how a typed answer of a CanaQuiz is compared (`normalizeTypedAnswer`), editor and server",
-    why: "social-service and the frontend share no package, and the rule is four chained string calls. Both copies are pinned together by `libs/contracts/canaquiz-question.cases.json` (the accepted_duplicate cases) which each side runs, so a divergence fails a spec; docs/wiki/frontend/modules/canaquiz.md, \"One validator, two implementations\".",
+    what: 'how a typed answer of a CanaQuiz is compared (`normalizeTypedAnswer`), editor and server',
+    why: 'social-service and the frontend share no package, and the rule is four chained string calls. Both copies are pinned together by `libs/contracts/canaquiz-question.cases.json` (the accepted_duplicate cases) which each side runs, so a divergence fails a spec; docs/wiki/frontend/modules/canaquiz.md, "One validator, two implementations".',
     files: [
-      "frontend/src/lib/canaquiz/validate.ts",
-      "apps/social-service/src/canaquiz/canaquiz-question.ts",
+      'frontend/src/lib/canaquiz/validate.ts',
+      'apps/social-service/src/canaquiz/canaquiz-question.ts',
     ],
   },
   {

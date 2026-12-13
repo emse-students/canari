@@ -90,6 +90,11 @@ serve() { if [ -n "$jqexpr" ]; then jq -r "$jqexpr" "$1"; else cat "$1"; fi; }
 case "$1 ${2:-}" in
   api*/permission) echo "${FAKE_PERMISSION:-read}" ;;
   api*)
+    if [ "$2" = repos/o/r/pulls/5 ] && [ -n "${FAKE_HEAD_SEQ:-}" ]; then
+      echo x >>"$FIX/.hc"; n="$(wc -l <"$FIX/.hc")"
+      read -r -a seq <<<"$FAKE_HEAD_SEQ"; [ "$n" -gt "${#seq[@]}" ] && n="${#seq[@]}"
+      echo "${seq[$((n - 1))]}"; exit 0
+    fi
     key="$(printf '%s' "$2" | sed 's#^repos/o/r/##; s#[/?=&]#_#g')"
     [ -f "$FIX/$key.json" ] || { echo "HTTP 404 $2" >&2; exit 1; }
     serve "$FIX/$key.json"
@@ -497,6 +502,53 @@ if [ "$st" = 0 ] && ! armed && grep -q 'its head moved since this event' <<<"$ou
 else
   fail "B32 a pull request whose head moved was armed on a file list of another head (exit $st)" "$out"
 fi
+# #4798: a push made while the pull request was a DRAFT skipped its run; `gh pr ready` then carried the
+# PREVIOUS head. The ready event is the last one coming, so it judges the CURRENT head and arms on it.
+fixtures
+echo "{\"head\": {\"sha\": \"$M2\"}}" >"$work/fix/pulls_5.json"
+# shellcheck disable=SC2209 # a per-call variable for a shell function
+CASE_HEAD="$O1" CASE_ACTION=ready_for_review FAKE_PERMISSION=write run_case false 'a-collaborator' 'fix/x'
+if [ "$st" = 0 ] && armed && grep -qx "head_sha=$M2" "$work/output"; then
+  pass "B32 a stale head on the ready event is judged as the current head and armed on it (#4798)"
+else
+  fail "B32 a ready event with a stale head left the pull request unarmed (exit $st)" "$out"
+fi
+# The same stale head on any other event keeps the handoff (a push to a ready pull request raises its own run).
+CASE_HEAD="$O1" CASE_ACTION=opened FAKE_PERMISSION=write run_case false 'a-collaborator' 'fix/x'
+if [ "$st" = 0 ] && ! armed && ! grep -q '^head_sha=' "$work/output"; then
+  pass "B32 a stale head on a non-ready event still hands over to the run for the new head"
+else
+  fail "B32 a stale head on a non-ready event was judged here (exit $st)" "$out"
+fi
+# The head moves BETWEEN the two reads around the file list: the list may describe another head, so
+# nothing is armed here (the run that push raised decides), whatever the event.
+for act in synchronize ready_for_review; do
+  fixtures
+  # shellcheck disable=SC2209 # a per-call variable for a shell function
+  CASE_HEAD="$M2" CASE_ACTION="$act" FAKE_HEAD_SEQ="$M2 $O1" FAKE_PERMISSION=write run_case false 'a-collaborator' 'fix/x'
+  if [ "$st" = 0 ] && ! armed && ! grep -q '^head_sha=' "$work/output" && grep -q 'its head moved while the file list was read' <<<"$out"; then
+    pass "B32 a head that changes between the two reads is not armed, on $act"
+  else
+    fail "B32 a head that moved between the reads was judged ($act, exit $st)" "$out"
+  fi
+done
+# An adopted head that is not a commit id fails closed, logged.
+fixtures
+CASE_HEAD="$O1" CASE_ACTION=ready_for_review FAKE_HEAD_SEQ="nothex nothex" FAKE_PERMISSION=write run_case false 'a-collaborator' 'fix/x'
+if [ "$st" != 0 ] && ! armed && grep -q 'is not a commit id' <<<"$out"; then
+  pass "B32 an adopted head that is not a commit id is refused, logged"
+else
+  fail "B32 a non-commit adopted head was not refused (exit $st)" "$out"
+fi
+# The App's refresh behind a stale ready event: the allowlist (commit list must end on the head) must
+# see the ADOPTED head, so it is armed on it; judged on the stale one it would be refused.
+fixtures
+CASE_HEAD="$O1" CASE_ACTION=ready_for_review run_case false "$APP" "$REF"
+if [ "$st" = 0 ] && app_armed_on_head && grep -qx "head_sha=$M2" "$work/output"; then
+  pass "B32 the App's refresh behind a stale ready event is checked and armed on the adopted head"
+else
+  fail "B32 the App's refresh behind a stale ready event was not judged on the adopted head (exit $st)" "$out"
+fi
 # THE auto_merge_enabled RUN HAS ITS OWN CONCURRENCY GROUP: the arming this workflow makes raises that
 # event, and a shared group would let the run it starts cancel the run that armed.
 if grep -qE "^  group: arm-auto-merge-\\$\\{\\{ github.event.pull_request.number \\}\\}-\\$\\{\\{ github.event.pull_request.draft \\}\\}-\\$\\{\\{ github.event.action == 'auto_merge_enabled' \\}\\}$" "$wf" &&
@@ -536,7 +588,7 @@ fi
   else
     fail "B32 a gh pr merge --auto call is back - gh merges by itself when the pull request looks mergeable to it" "$auto_lines"
   fi
-  if grep -qE '^          HEAD_SHA: \$\{\{ github.event.pull_request.head.sha \}\}$' <<<"$merge_step" &&
+  if grep -qF 'HEAD_SHA: ${{ steps.authz.outputs.head_sha || github.event.pull_request.head.sha }}' <<<"$merge_step" &&
     grep -qE '^          PR_NODE_ID: \$\{\{ github.event.pull_request.node_id \}\}$' <<<"$merge_step" &&
     grep -qF 'enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $oid})' <<<"$merge_step" &&
     grep -qF 'gh api graphql -f id="$PR_NODE_ID" -f oid="$HEAD_SHA" -f query=' <<<"$merge_step" &&

@@ -1,0 +1,3 @@
+### Fixed - a long form, a full availability and a very large group commit no longer hit the edge's 1000-leaf wall
+
+A JSON body of more than 1000 leaf values (a form with many answers or questions, a space's whole availability, an MLS commit admitting or removing many devices) is now sent as ONE text leaf the social and chat-delivery services unwrap before validation; a body that fits still goes in the old shape ([json-body-leaf-budget](docs/wiki/frontend/json-body-leaf-budget.md#the-packed-envelope)). The calendar month save was audited and cannot exceed the wall (a fixed-size settings object).

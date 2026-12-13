@@ -1,9 +1,8 @@
 import { canari } from '$lib/proto/canari';
 import { encodeAppMessage, mkGraineRequest } from '$lib/proto/codec';
 import { DELIVERY } from '$lib/mls-client/frameDelivery';
-import { promotedSinceLoad, refusesCommitsHere } from '$lib/mls-client/stateAuthority';
+import { promotedSinceLoad } from '$lib/mls-client/stateAuthority';
 import {
-  delegateCommitToLeader,
   type DelegatedCommitExecutors,
   type DelegatedCommitOp,
 } from '$lib/utils/chat/tabCommitDelegation';
@@ -48,6 +47,7 @@ import {
   incompleteHistoryPages,
   noteHistoryAsked,
 } from './pagedHistoryAnswer';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /**
  * Asking for a seed this device does not hold (WP-33).
@@ -316,7 +316,7 @@ export function noteMissingSeed(
   // A FOLLOWER TAB ASKS NOBODY ITSELF (2026-11-11): the ask is an MLS frame on the key group, which
   // only the leader's copy sends, and the answer reaches the leader's socket. The want is handed to
   // the leader, whose own repair asks, records and receives it; the seed lands in the shared store.
-  if (refusesCommitsHere()) {
+  if (!mlsGestureHost().runsHere()) {
     handMissingSeedToLeader(channelId, { sessionId, senderId, sentAt, reason });
     return;
   }
@@ -1325,7 +1325,7 @@ async function askCommunityHistory(
   // session already asked (under the floor); later passes follow the ordinary once-per-session rule.
   // A follower tab asks nothing (the ask is a frame only the leader sends); the leader runs the same
   // triggers for this device - its own join, its re-join, a widening it receives.
-  if (refusesCommitsHere()) {
+  if (!mlsGestureHost().runsHere()) {
     console.debug(
       `[GRAINE] history of community ${workspaceId.slice(0, 8)} not asked from a follower tab - the leader tab asks for this device`
     );
@@ -2058,7 +2058,7 @@ async function runHandoverLane(
     while (lane.next.size > 0) {
       const seeds = [...lane.next.values()];
       lane.next.clear();
-      const answer = await delegateCommitToLeader({
+      const answer = await mlsGestureHost().handOver({
         kind: 'note-missing-seeds',
         channelId,
         seeds,

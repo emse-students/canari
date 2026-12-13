@@ -60,7 +60,6 @@ import {
 } from '$lib/mls-client/commitSubmission';
 import { readConfirmedTree } from './confirmedTree';
 import { anyHistoryWithheldIn, historyWithheldCause } from './historyWithheld';
-import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
 import { MemberRemovalNotCommittedError } from './memberRemovalError';
 import { isFrameFateUnknown, sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import { classifyOutgoingSendError } from '$lib/mls-client/mlsSendError';
@@ -77,6 +76,7 @@ import {
 } from './groupName';
 import { conversationRowWritesSettled } from './conversationRowWrites';
 import { announceGroupRemoved } from './groupFollowers';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /**
  * The trust refusals this session already reported, as `deviceId|reason` - a sweep re-derives the
@@ -745,7 +745,7 @@ export async function removeMemberAndBroadcast(params: {
     );
 
   // 0. Known from leadership, a fact here - never learnt from a commit refused after the record.
-  if (refusesCommitsHere()) {
+  if (!mlsGestureHost().runsHere()) {
     console.warn(`[REMOVE_MEMBER] ${short}… removal asked of a follower tab - nothing recorded`);
     throw new FollowerTabCommitError(groupId);
   }
@@ -1417,7 +1417,7 @@ function followerTabSendsNoHistoryFrame(
   groupId: string,
   log: (msg: string) => void
 ): boolean {
-  if (!refusesCommitsHere()) return false;
+  if (mlsGestureHost().runsHere()) return false;
   log(
     `[HISTORY] ${what} for ${groupId.slice(0, 8)}… not sent from a follower tab - the leader tab answers for this device`
   );
