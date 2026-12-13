@@ -2676,7 +2676,8 @@ Nothing of that detection remains.
 
 Desktop, iOS and the web are unchanged (the dialog or the browser download). The attach pickers
 (`nativeAttachPicker.ts`, `plugin-dialog`'s `open`) leave the app the same way and are not touched
-here. Reading owed: [the entry](../backlog.d/reading-owed-a-download-on-android-lands-in-downloads-with-no-save-dialog.md).
+here. Read on the Mi 9T on 2026-12-13 (`1.10.2-alpha.3`): PASS
+([reading](../device-verification.md#the-readings-of-2026-12-13-1102-alpha3-a-download-lands-in-downloads-with-no-save-dialog)).
 
 ### The process exists before the first unlock, and nothing in it may assume otherwise (WP-DIRECTBOOT-1)
 

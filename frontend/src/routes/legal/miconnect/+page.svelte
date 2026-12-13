@@ -33,6 +33,7 @@
   title={m.legal_miconnect_title()}
   subtitle={m.legal_miconnect_subtitle()}
   updated="30/11/2026"
+  frenchOnly={false}
   {sections}
 >
   <section id="objet">

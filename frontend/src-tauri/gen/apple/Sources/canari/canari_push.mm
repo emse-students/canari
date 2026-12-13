@@ -1715,6 +1715,13 @@ static NSString *const kCanariSoundReaction = @"canari_gazouillis_reaction.wav";
 // 2026-12-09: every notification has a house sound; a post, a like, the agenda stay silent).
 static NSString *const kCanariSoundComment = @"canari_gazouillis_comment.wav";
 static NSString *const kCanariSoundConfirm = @"canari_gazouillis_confirm.wav";
+// A new post or repost, and a reaction to a post, a follower or a trend (owner, 2026-12-13); the
+// device-local notices "pending send" and "quick reply not sent" (sync, reply); the extension spells
+// the "device" one for itself.
+static NSString *const kCanariSoundPost = @"canari_gazouillis_post.wav";
+static NSString *const kCanariSoundSocial = @"canari_gazouillis_social.wav";
+static NSString *const kCanariSoundSync = @"canari_gazouillis_sync.wav";
+static NSString *const kCanariSoundReply = @"canari_gazouillis_reply.wav";
 // Canari's incoming-call ring for CallKit (`CXProviderConfiguration.ringtoneSound`), rendered from
 // `soundPalette.RING_PHRASE` into `gen/apple/CallSounds/`, bundled in the app only.
 static NSString *const kCanariRingtoneSound = @"canari_ring_callkit.wav";
@@ -3436,10 +3443,35 @@ static long long CanariNotifiedSentAt(NSDictionary *userInfo) {
   return [raw respondsToSelector:@selector(longLongValue)] ? [raw longLongValue] : 0;
 }
 
+// The social kinds with a house sound, spelled as `POST_SOUND_CONTENT_KEYS` and
+// `SOCIAL_SOUND_CONTENT_KEYS` in `push-payload.ts` and `SocialSoundKinds` in Kotlin;
+// `iosNotificationSounds.test.ts` holds the three lists together.
+static NSSet<NSString *> *CanariPostSoundContentKeys(void) {
+  static NSSet<NSString *> *keys;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    keys = [NSSet setWithObjects:@"social_association_post", @"social_followed_post",
+                                 @"social_association_repost", @"social_member_repost", nil];
+  });
+  return keys;
+}
+
+static NSSet<NSString *> *CanariSocialSoundContentKeys(void) {
+  static NSSet<NSString *> *keys;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    keys = [NSSet setWithObjects:@"social_reaction", @"social_friend_reaction",
+                                 @"social_follow_request", @"social_follow_accepted",
+                                 @"social_campus_trend", @"social_campus_trend_photo",
+                                 @"social_campus_trend_video", nil];
+  });
+  return keys;
+}
+
 static void CanariShowPendingSyncNotification(void) {
   NSString *body = CanariLocalized(@"notif.outbox.pending");
   CanariShowLocalNotification(@"Canari", body, @"fr.emse.canari://chat", @"canari_messages",
-                              kPendingSyncNotifId, nil, nil, NO, nil, 0, nil);
+                              kPendingSyncNotifId, nil, nil, NO, nil, 0, kCanariSoundSync);
   NSLog(@"[CanariPush] showPendingSyncNotification");
 }
 
@@ -3449,7 +3481,7 @@ static void CanariShowPendingSyncNotification(void) {
 static void CanariShowQuickReplyNotSent(void) {
   NSString *body = CanariLocalized(@"notif.quickreply.notsent");
   CanariShowLocalNotification(@"Canari", body, @"fr.emse.canari://chat", kCanariThreadQuickReply,
-                              kQuickReplyNotSentNotifId, nil, nil, NO, nil, 0, nil);
+                              kQuickReplyNotSentNotifId, nil, nil, NO, nil, 0, kCanariSoundReply);
   NSLog(@"[CanariPush] showQuickReplyNotSent");
 }
 
@@ -5633,8 +5665,11 @@ static void CanariHandleFcmData(NSDictionary *data) {
     BOOL quiet = collapseId.length > 0 && [data[@"quiet"] isKindOfClass:[NSString class]] &&
                  [(NSString *)data[@"quiet"] isEqualToString:@"true"];
     // The house sound of the kind, chosen as `push-payload.ts` `internalApnsSound` chooses it: a form
-    // or booking notice `confirm`, a comment (it names its `commentId`) `comment`, anything else NO
-    // sound (the empty string), as Android's silent `canari_social` channel.
+    // or booking notice `confirm`, a comment (it names its `commentId`) `comment`, a new post or
+    // repost `post`, a reaction to a post, a follower or a trend `social` (owner, 2026-12-13),
+    // anything else NO sound (the empty string), as Android's silent `canari_social` channel.
+    NSString *contentKey =
+        [data[@"contentKey"] isKindOfClass:[NSString class]] ? data[@"contentKey"] : @"";
     NSString *commentId =
         [data[@"commentId"] isKindOfClass:[NSString class]] ? data[@"commentId"] : @"";
     NSString *houseSound = @"";
@@ -5642,7 +5677,12 @@ static void CanariHandleFcmData(NSDictionary *data) {
       houseSound = kCanariSoundConfirm;
     } else if (commentId.length > 0) {
       houseSound = kCanariSoundComment;
+    } else if ([CanariPostSoundContentKeys() containsObject:contentKey]) {
+      houseSound = kCanariSoundPost;
+    } else if ([CanariSocialSoundContentKeys() containsObject:contentKey]) {
+      houseSound = kCanariSoundSocial;
     }
+    NSLog(@"[CanariPush] social sound named=%d", (int)(houseSound.length > 0));
     CanariPostLocalNotification(title, body, deepLink, thread, 0, nil, nil, NO, nil, 0, houseSound,
                                 collapseId.length > 0 ? collapseId : nil, quiet);
     return;

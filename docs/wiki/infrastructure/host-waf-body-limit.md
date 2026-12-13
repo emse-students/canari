@@ -1,4 +1,4 @@
-# The host WAF drops any request body over 10 MiB (measured 2026-10-10)
+# The host WAF capped request bodies at 10 MiB (measured 2026-10-10), 50 MiB since 2026-12-13
 
 **Fact.** On the production host (`canari.emse.fr`), a school-managed host-level **WAF** in front of
 the origin (configuration we do not own) drops every request
@@ -45,8 +45,17 @@ endpoints take one multipart POST and an image or an icon has no reason to be th
 over 8 MiB still needs the chunk route and is refused with the same message. The encrypted backup is a
 download, not a POST. MLS blobs and history are small JSON/protobuf frames.
 
-## Owed to the user
+## The host limit is 50 MiB since 2026-12-13, and the app keeps its 8 MiB
 
-Ask the host admins whether the AppSec body limit can be raised (or exempted) for `/api/media/upload`
-and the chunk routes. It is not in our hands. Until then 8 MiB per request is the rule, and a file still
-goes up, in more requests.
+**2026-12-13, by the owner's order** (for MinoWiki, whose editor posts one whole file per request), the
+host's AppSec body limit was raised from 10 MiB to **50 MiB**: a local AppSec config added beside the
+default one, the original acquisition file kept as a backup. It applies to the whole host, Canari
+included. The owner informs the school IT department himself, after the fact: the standing rule is still
+that a security setting on that host waits for their written agreement, asked BEFORE, so this change is
+theirs to keep or revert. Measured after it: an 11 MB POST to the wiki reaches the application (its own
+`401`) instead of the ban page, and Canari answers `200`.
+
+**Canari changes nothing.** The 8 MiB request budget and the chunked route stay as they are: they work
+under either limit, and a limit the host's owners may put back is not one the app can lean on. The
+constants move only if the 50 MiB limit is confirmed by the school IT department AND re-measured on
+Canari's own routes, the rule above.

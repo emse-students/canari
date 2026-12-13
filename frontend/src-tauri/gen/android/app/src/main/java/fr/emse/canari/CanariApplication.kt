@@ -19,6 +19,7 @@ import fr.emse.canari.mail.MAIL_CHANNEL_ID
 import fr.emse.canari.push.KeystoreHealth
 import fr.emse.canari.push.ProcessExitLine
 import fr.emse.canari.sound.ChannelSound
+import fr.emse.canari.sound.SocialSoundKinds
 import java.io.File
 import java.time.ZoneId
 
@@ -483,6 +484,9 @@ class CanariApplication : Application() {
             }
         }
 
+        /** One channel born with a house sound: its id, its two strings and the raw file stored BY NAME. */
+        private data class SoundChannel(val id: String, val nameRes: Int, val descRes: Int, val raw: String)
+
         /** Each sounding channel and the raw file it must store BY NAME ([ChannelSoundAndroid.auditOnce]). */
         private val SOUNDING_CHANNELS = mapOf(
             CanariFirebaseMessagingService.CHANNEL_MESSAGES to ChannelSound.RAW_MESSAGE,
@@ -492,6 +496,10 @@ class CanariApplication : Application() {
             MAIL_CHANNEL_ID to ChannelSound.RAW_MAIL,
             CanariFirebaseMessagingService.CHANNEL_COMMENTS to ChannelSound.RAW_COMMENT,
             CanariFirebaseMessagingService.CHANNEL_FORMS to ChannelSound.RAW_CONFIRM,
+            CanariFirebaseMessagingService.CHANNEL_POSTS to ChannelSound.RAW_POST,
+            CanariFirebaseMessagingService.CHANNEL_ENGAGEMENT to ChannelSound.RAW_SOCIAL,
+            CanariFirebaseMessagingService.CHANNEL_DEVICE to ChannelSound.RAW_DEVICE,
+            CanariFirebaseMessagingService.CHANNEL_SYNC to ChannelSound.RAW_SYNC,
         )
 
         /**
@@ -499,7 +507,9 @@ class CanariApplication : Application() {
          * Called from [CanariApplication.onCreate] and as a fallback from
          * [CanariFirebaseMessagingService.ensureNotificationChannels].
          *  - canari_messages_v3 : DMs and group messages (IMPORTANCE_HIGH, vibration, palette-A "message" trill)
-         *  - canari_social   : reactions and other post activity (IMPORTANCE_DEFAULT, silent)
+         *  - canari_social   : the agenda, lives, birthdays, bookings (IMPORTANCE_DEFAULT, silent)
+         *  - canari_posts / canari_engagement / canari_device / canari_sync : the "post", "social",
+         *                      "device" and "sync" gazouillis (owner, 2026-12-13)
          *  - canari_comments : comments and replies (IMPORTANCE_DEFAULT, palette "comment" sound)
          *  - canari_forms_v2 : form and booking reminders (IMPORTANCE_DEFAULT, palette "confirm" sound)
          *  - canari_calls_v3 : incoming call rings (WP-XP-5: IMPORTANCE_HIGH, RINGTONE usage,
@@ -592,6 +602,36 @@ class CanariApplication : Application() {
                             this, context, oldForms?.takeIf { it.sound != null },
                             ChannelSound.RAW_CONFIRM, houseAttrs(),
                         )
+                    }
+                )
+            }
+            // Four channels born with their sound on 2026-12-13, each from a kind that used to be silent
+            // or ride the messages channel. The silent `canari_social` is not the user's "None", so its
+            // sound is never carried (`takeIf { it.sound != null }`); its importance is, for posts and
+            // engagement only. Device and sync rode the messages channel, so they inherit THAT importance
+            // (`SocialSoundKinds.importanceFor`): muting social never hides the new-device notice.
+            val oldSocial = ChannelSoundAndroid.oldChannel(manager, listOf("canari_social"))
+            for ((id, nameRes, descRes, raw) in listOf(
+                SoundChannel(CanariFirebaseMessagingService.CHANNEL_POSTS, R.string.notif_channel_posts_name, R.string.notif_channel_posts_desc, ChannelSound.RAW_POST),
+                SoundChannel(CanariFirebaseMessagingService.CHANNEL_ENGAGEMENT, R.string.notif_channel_engagement_name, R.string.notif_channel_engagement_desc, ChannelSound.RAW_SOCIAL),
+                SoundChannel(CanariFirebaseMessagingService.CHANNEL_DEVICE, R.string.notif_channel_device_name, R.string.notif_channel_device_desc, ChannelSound.RAW_DEVICE),
+                SoundChannel(CanariFirebaseMessagingService.CHANNEL_SYNC, R.string.notif_channel_sync_name, R.string.notif_channel_sync_desc, ChannelSound.RAW_SYNC),
+            )) {
+                if (manager.getNotificationChannel(id) != null) continue
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        id,
+                        res.getString(nameRes),
+                        SocialSoundKinds.importanceFor(id) { sourceId ->
+                            manager.getNotificationChannel(sourceId)?.let {
+                                it.importance to (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) it.hasUserSetImportance() else null)
+                            }
+                        }
+                    ).apply {
+                        description = res.getString(descRes)
+                        enableVibration(false)
+                        val soundSource = if (SocialSoundKinds.importanceSourceId(id) == "canari_social") oldSocial?.takeIf { it.sound != null } else null
+                        ChannelSoundAndroid.apply(this, context, soundSource, raw, houseAttrs())
                     }
                 )
             }

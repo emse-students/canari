@@ -58,6 +58,21 @@ describe('nextEchoMessages', () => {
     expect(next?.[1].awaitingServerId).toBeUndefined();
   });
 
+  it("carries the server's vouch for `@tous` onto the sender's own row when it settles", () => {
+    const rekeyed = nextEchoMessages([echo()], 'local', {
+      kind: 'settled',
+      serverId: 'srv',
+      everyoneVouched: true,
+    });
+    expect(rekeyed?.[0].everyoneVouched).toBe(true);
+    const noId = nextEchoMessages([echo()], 'local', { kind: 'settled', everyoneVouched: true });
+    expect(noId?.[0].everyoneVouched).toBe(true);
+    // An answer that does not vouch leaves the row unvouched.
+    expect(
+      nextEchoMessages([echo()], 'local', { kind: 'settled', serverId: 'srv' })?.[0].everyoneVouched
+    ).toBeUndefined();
+  });
+
   it('keeps the key the row was drawn under, so the thread updates it and does not remount it', () => {
     const settled = nextEchoMessages([echo()], 'local', { kind: 'settled', serverId: 'srv' });
     expect(settled?.[0]).toMatchObject({ id: 'srv', renderKey: 'local' });
