@@ -1187,9 +1187,11 @@ its association is visible to, and stays payable by anyone holding the associati
 ([profiles-and-access](profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31)) -
 so the cotisant box, not the campus, is what reserves it.
 
-When a `balance_topup` product (created at `/admin/cercle`, global admin only) is purchased via
-Stripe, `ProductsService.dispatchCercleWebhook` (`products.service.ts`) POSTs the recharge to the
-product's `webhookUrl`:
+When a `balance_topup` product (created at `/admin/cercle`, global admin only) is purchased online,
+the settlement writes a `pending` `webhook_deliveries` row in its own transaction (the OUTBOX,
+`enqueueTopUpDelivery`, [payments](frontend/modules/payments.md)); right after the commit and in the
+five-minute sweep, `ProductsService.deliverQueued` (`products.service.ts`), under a per-delivery
+claim, POSTs the recharge to the product's `webhookUrl`:
 
 - **Signature**: `X-Canari-Signature: sha256=<hex hmac>` - HMAC-SHA256 of the raw JSON body, keyed
   by the product's own `webhookSecret` (set per-product, not a shared env secret). The `sha256=`

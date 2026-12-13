@@ -3295,39 +3295,57 @@ export class ProductsService {
     fn: () => Promise<T>
   ): Promise<{ claimed: true; value: T } | { claimed: false }> {
     const runner = this.deliveryRepo.manager.connection.createQueryRunner();
-    let releaseError: unknown;
+    /** Set when the session may still hold a lock: its connection is then destroyed, never pooled. */
+    let destroyWith: unknown;
     try {
       await runner.connect();
-      const rows: Array<{ locked: boolean }> = await runner.query(
-        'SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked',
-        [CERCLE_DELIVERY_CLAIM_NAMESPACE, deliveryId]
-      );
+      let rows: Array<{ locked: boolean }>;
+      try {
+        rows = await runner.query('SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked', [
+          CERCLE_DELIVERY_CLAIM_NAMESPACE,
+          deliveryId,
+        ]);
+      } catch (e) {
+        // The server may have granted the lock before the answer was lost: the session is suspect.
+        destroyWith = e;
+        this.logger.error(
+          `[CERCLE] claim on delivery ${deliveryId.slice(0, 8)} could not be taken - its connection is destroyed: ${String(e)}`
+        );
+        throw e;
+      }
       if (!rows[0]?.locked) return { claimed: false };
       try {
         return { claimed: true, value: await fn() };
       } finally {
         try {
-          await runner.query('SELECT pg_advisory_unlock($1, hashtext($2))', [
-            CERCLE_DELIVERY_CLAIM_NAMESPACE,
-            deliveryId,
-          ]);
+          const unlocked: Array<{ unlocked: boolean }> = await runner.query(
+            'SELECT pg_advisory_unlock($1, hashtext($2)) AS unlocked',
+            [CERCLE_DELIVERY_CLAIM_NAMESPACE, deliveryId]
+          );
+          if (unlocked[0]?.unlocked !== true) {
+            // false: this session did not hold the claim it believed it held.
+            destroyWith = new Error('pg_advisory_unlock answered false: the claim was not ours');
+            this.logger.error(
+              `[CERCLE] claim on delivery ${deliveryId.slice(0, 8)} was not held by this session at release - its connection is destroyed`
+            );
+          }
         } catch (e) {
-          releaseError = e;
+          destroyWith = e;
           this.logger.error(
             `[CERCLE] claim on delivery ${deliveryId.slice(0, 8)} could not be released - its connection is destroyed: ${String(e)}`
           );
         }
       }
     } finally {
-      if (releaseError === undefined) {
+      if (destroyWith === undefined) {
         await runner.release();
       } else {
         // TypeORM's `release()` takes no error, and an error is what tells pg-pool to DESTROY the
-        // connection rather than hand its still-held lock to the next query: the one place this
-        // reaches for the driver's own method.
+        // connection rather than hand a possibly still-held lock to the next query: the one place
+        // this reaches for the driver's own method.
         await (
           runner as unknown as { releasePostgresConnection(err: unknown): Promise<void> }
-        ).releasePostgresConnection(releaseError);
+        ).releasePostgresConnection(destroyWith);
       }
     }
   }
@@ -5272,7 +5290,8 @@ export class ProductsService {
    * How many paid online top-ups have NO delivery row at all - the invariant the outbox keeps (the
    * delivery row commits with the payment). Non-zero means a top-up paid before the outbox existed,
    * or a record still waiting for its Lydia request id (which the confirm callback completes): money
-   * the Cercle may not hold. Counts only, no member named.
+   * the Cercle may not hold. Counts only, no member named. A top-up product with NO webhook is
+   * excluded: nothing is ever queued for it, so counting it would raise the daily WARN forever.
    */
   async countUnqueuedTopUps(): Promise<number> {
     this.logger.debug('[CERCLE] counting paid online top-ups with no delivery row');
@@ -5281,6 +5300,7 @@ export class ProductsService {
          FROM purchase_records pr
          JOIN association_products p ON p.id = pr."productId" AND p.type = 'balance_topup'
         WHERE pr.status = 'paid' AND pr."paymentMethod" = 'online'
+          AND p."webhookUrl" IS NOT NULL AND p."webhookUrl" <> ''
           AND NOT EXISTS (
             SELECT 1 FROM webhook_deliveries d WHERE d."paymentIntentId" = pr."stripePaymentIntentId"
           )`

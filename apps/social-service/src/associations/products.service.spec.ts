@@ -181,15 +181,24 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
     manager.transaction = jest.fn((cb: (m: unknown) => unknown) => cb(manager));
     // The claim on a delivery (`withDeliveryClaim`): an advisory lock on a connection of its own.
     // `held` is another sender holding it: `pg_try_advisory_lock` then answers false.
-    const claim = { held: false, calls: [] as string[] };
+    // `lockError` is the lock query itself failing; `unlocked` is what `pg_advisory_unlock` answers.
+    const claim = {
+      held: false,
+      calls: [] as string[],
+      lockError: null as Error | null,
+      unlocked: true,
+    };
     const claimRunner = {
       connect: jest.fn(() => Promise.resolve()),
       release: jest.fn(() => Promise.resolve()),
+      releasePostgresConnection: jest.fn((_err: unknown) => Promise.resolve()),
       query: jest.fn((sql: string) => {
         claim.calls.push(sql);
-        return Promise.resolve(
-          sql.includes('pg_try_advisory_lock') ? [{ locked: !claim.held }] : []
-        );
+        if (sql.includes('pg_try_advisory_lock')) {
+          if (claim.lockError) return Promise.reject(claim.lockError);
+          return Promise.resolve([{ locked: !claim.held }]);
+        }
+        return Promise.resolve([{ unlocked: claim.unlocked }]);
       }),
     };
     manager.connection = { createQueryRunner: jest.fn(() => claimRunner) };
@@ -5897,6 +5906,77 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
           expect(error).toHaveBeenCalledWith(expect.stringContaining('left pending for the sweep'));
           expect(row.status).toBe('pending');
           error.mockRestore();
+        });
+
+        it('counts only top-ups whose product has a webhook: one without can never be queued', async () => {
+          const { t } = topUp();
+          const query = jest.fn().mockResolvedValue([{ n: '2' }]);
+          (t.deliveryRepo as any).manager = { ...(t.deliveryRepo as any).manager, query };
+
+          await expect(t.service.countUnqueuedTopUps()).resolves.toBe(2);
+
+          const sql: string = query.mock.calls[0][0];
+          expect(sql).toContain('p."webhookUrl" IS NOT NULL');
+          expect(sql).toContain('p."webhookUrl" <> \'\'');
+        });
+
+        it('destroys the connection, never pools it, when the lock query itself throws', async () => {
+          const t = await settledThenCrashed();
+          const row = t.checkouts.deliveries[0];
+          t.deliveryRepo.findOne.mockResolvedValue({ ...row, attemptCount: 0 });
+          t.claim.lockError = new Error('connection reset after the lock was granted');
+          const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+          // The send is skipped (the row stays pending for the sweep), never run unclaimed.
+          await expect((t.service as any).deliverQueued(row.id)).resolves.toBe('skipped');
+
+          expect(t.claimRunner.releasePostgresConnection).toHaveBeenCalledWith(t.claim.lockError);
+          expect(t.claimRunner.release).not.toHaveBeenCalled();
+          expect(sentToCercle(t)).toHaveLength(0);
+          expect(error).toHaveBeenCalledWith(expect.stringContaining('could not be taken'));
+          error.mockRestore();
+        });
+
+        it('destroys the connection and accuses it when pg_advisory_unlock answers false', async () => {
+          const t = await settledThenCrashed();
+          const row = { ...t.checkouts.deliveries[0], attemptCount: 0, autoRetryCount: 0 };
+          t.deliveryRepo.findOne.mockResolvedValue(row);
+          cercleAnswers(t);
+          t.claim.unlocked = false;
+          const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+          await (t.service as any).deliverQueued(row.id);
+
+          expect(t.claimRunner.releasePostgresConnection).toHaveBeenCalledTimes(1);
+          expect(t.claimRunner.release).not.toHaveBeenCalled();
+          expect(error).toHaveBeenCalledWith(
+            expect.stringContaining('was not held by this session')
+          );
+          error.mockRestore();
+        });
+
+        it('fails the whole settlement, queues nothing and dispatches nothing, when the outbox write throws', async () => {
+          const { t, dispatch } = topUp();
+          lostOnce(t);
+          await t.checkout().catch(() => undefined);
+          const checkoutId = t.checkouts.rows[0].id;
+          t.setState('paid');
+          const save = t.checkouts.tx.save;
+          const failing = new Error('deadlock detected');
+          save.mockImplementation((entity: unknown, x: any) =>
+            entity === WebhookDelivery ? Promise.reject(failing) : t.checkouts.repo.save(x)
+          );
+
+          const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+          // The throw leaves the transaction callback, so Postgres rolls the whole settlement back
+          // (purchase record included). The callback is answered as unreadable - the provider calls
+          // again - and the error is logged, never swallowed.
+          await expect(callback(t, checkoutId, '1001')).resolves.toEqual({ outcome: 'unreadable' });
+          expect(error).toHaveBeenCalledWith(expect.stringContaining('deadlock detected'));
+          error.mockRestore();
+          expect(t.checkouts.deliveries).toHaveLength(0);
+          expect(dispatch).not.toHaveBeenCalled();
         });
 
         it('queues the row of a top-up completed by the callback, in the completion', async () => {

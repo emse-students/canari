@@ -1511,7 +1511,11 @@ is told by a CLAIM, never a clock: a session-level PostgreSQL advisory lock on t
 whole send on a connection of its own, which the database releases when the process dies. A sender takes
 it with `pg_try_advisory_lock`, re-reads the row UNDER it and sends only while it is still `pending`, so
 the live send and the sweep never both send. The daily `[CERCLE_UNQUEUED]` line counts paid online top-ups
-with NO delivery row (the old recovery query), the proof the invariant holds.
+with NO delivery row (the old recovery query), the proof the invariant holds. A top-up product with NO
+webhook configured is EXCLUDED from that count (decided 2026-12-13): nothing is ever queued for it, so
+counting it would raise the daily warning forever, which is noise; the settlement already logs that
+product once per sale. A claim whose lock query throws, or whose unlock answers false, has its
+connection destroyed rather than pooled, so no session carries a lock the pool cannot see.
 
 **The payment id** recorded (`purchase_records.stripePaymentIntentId`, the tag's `paymentIntentId`,
 the top-up's) is the numeric `request_id`, which `request/state` never answers. A lost request/do
