@@ -1,5 +1,6 @@
 package fr.emse.canari
 
+import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.BackgroundWelcomeAnswer
 import fr.emse.canari.push.BackgroundWelcomeAnswer.Applied
 import fr.emse.canari.push.BackgroundWelcomeAnswer.Level
@@ -259,5 +260,35 @@ class BackgroundWelcomeAnswerTest {
             assertEquals(Applied.Cleared, BackgroundWelcomeAnswer.apply(BackgroundWelcomeAnswer.settle(refused, 7), staged))
             assertEquals(listOf("clear(target)"), staged.calls)
         }
+    }
+
+    @Test
+    fun aRefusedLockIsOneRequestAndNoWait() {
+        // The lock held by another holder, an HTTP answer, an unreachable server: each is a typed
+        // answer, asked ONCE (a retry on a clock is gone), and stages nothing.
+        listOf<AddLockAnswer>(
+            AddLockAnswer.Held,
+            AddLockAnswer.Answered(429),
+            AddLockAnswer.Unreachable("UnknownHostException"),
+        ).forEach { answer ->
+            var requests = 0
+            val step = BackgroundWelcomeAnswer.acquireLockOnce {
+                requests++
+                answer
+            }
+            assertEquals(1, requests)
+            assertEquals(BackgroundWelcomeAnswer.LockStep.NotHeld(answer), step)
+        }
+    }
+
+    @Test
+    fun anAcquiredLockCarriesItsToken() {
+        var requests = 0
+        val step = BackgroundWelcomeAnswer.acquireLockOnce {
+            requests++
+            AddLockAnswer.Acquired("tok")
+        }
+        assertEquals(1, requests)
+        assertEquals(BackgroundWelcomeAnswer.LockStep.Held("tok"), step)
     }
 }
