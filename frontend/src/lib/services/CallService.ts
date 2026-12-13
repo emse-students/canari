@@ -2297,18 +2297,37 @@ export class CallService {
     return this.turnWithheldCode ? new CallRelayWithheldError(this.turnWithheldCode) : undefined;
   }
 
-  /** Publishes Redis-backed call presence so sibling devices can detect an active call. */
+  /**
+   * The device id of the claim this service published and has not yet cleared. Remembered so the
+   * clear never depends on the session: a retired service (account switch, sign-out) cannot read
+   * `mlsService`, yet its claim must still be cleared.
+   */
+  private presenceClaimDevice: string | null = null;
+
+  /**
+   * Publishes Redis-backed call presence so sibling devices can detect an active call. One claim at
+   * call start, one clear at call end; the server believes a claim only while this device's socket
+   * is online, so no heartbeat is needed.
+   */
   private syncCallPresence(active: boolean): void {
-    let deviceId: string;
-    try {
-      deviceId = this.mlsService.getDeviceId();
-    } catch (e: unknown) {
-      // A retired service's presence is not published: the session may hold another account now.
-      if (!(e instanceof CallServiceRetiredError)) throw e;
-      appendLog(`[Call] WARN call presence (active=${active}) not published - ${e.message}`);
-      return;
+    let deviceId: string | null;
+    if (active) {
+      try {
+        deviceId = this.mlsService.getDeviceId();
+      } catch (e: unknown) {
+        // A retired service's presence is not published: the session may hold another account now.
+        if (!(e instanceof CallServiceRetiredError)) throw e;
+        appendLog(`[Call] WARN call presence (active=true) not published - ${e.message}`);
+        return;
+      }
+      if (!deviceId?.trim()) return;
+      this.presenceClaimDevice = deviceId;
+    } else {
+      // The clear runs even when retired: it uses the remembered device, not the session.
+      deviceId = this.presenceClaimDevice;
+      this.presenceClaimDevice = null;
+      if (!deviceId) return;
     }
-    if (!deviceId?.trim()) return;
 
     void publishCallPresence({
       deviceId,

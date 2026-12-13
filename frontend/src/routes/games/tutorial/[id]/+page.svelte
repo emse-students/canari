@@ -9,7 +9,6 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { PAGE_WIDTHS } from '$lib/components/layout/pageWidth';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
-  import Button from '$lib/components/ui/Button.svelte';
   import MinesweeperLessonRunner from '$lib/components/games/MinesweeperLessonRunner.svelte';
   import { locateLesson } from '$lib/minesweeper/tutorial/path';
   import { m } from '$lib/paraglide/messages';
@@ -41,7 +40,6 @@
     />
     <section class="bg-cn-surface space-y-3 rounded-2xl p-4" data-testid="tutorial-missing">
       <p class="text-text-main text-sm">{m.minesweeper_lesson_missing()}</p>
-      <Button href={resolve('/games/tutorial')}>{m.minesweeper_lesson_back()}</Button>
     </section>
   </PageContainer>
 {/if}

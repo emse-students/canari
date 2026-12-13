@@ -15,6 +15,7 @@ import {
   CALL_RING_TIMEOUT_SEC,
   CallsService,
   readTurnBudget,
+  USER_CALL_PRESENCE_BACKSTOP_SEC,
 } from './calls.service';
 import { ApnsVoipService } from './apns-voip.service';
 import { TurnMeterUnavailableError, TurnUsageMeter } from './turn-usage-meter.service';
@@ -100,6 +101,7 @@ describe('CallsService', () => {
     /** The gateway's subscriber count; one per publish unless a test says nobody listens. */
     publish: jest.fn((_channel: string, _message: string) => Promise.resolve(1)),
     get: jest.fn((key: string) => Promise.resolve(redisStore.get(key) ?? null)),
+    exists: jest.fn((key: string) => Promise.resolve(redisStore.has(key) ? 1 : 0)),
     // Honours `NX` as Redis does: no write, and `null`, when the key already exists.
     set: jest.fn((key: string, value: string, ...args: (string | number)[]) => {
       if (args.includes('NX') && redisStore.has(key)) return Promise.resolve(null);
@@ -193,6 +195,8 @@ describe('CallsService', () => {
     groupMemberRepo.manager.query.mockImplementation((sql: string) => baseQuery(sql));
     turnMeter.monthEgressBytes.mockImplementation(() => Promise.resolve(0));
     // The room every ring test rings: opened by `caller` in `group-1`, its window not yet open.
+    // The claimant device is online: the gateway's presence key (`devicePresenceKey`).
+    redisStore.set('user:online:user-1:device-a', 'sessions');
     redisStore.set('call:room:call-1', JSON.stringify({ groupId: 'group-1', callerId: 'caller' }));
     delete process.env.CLOUDFLARE_CALLS_API_TOKEN;
     delete process.env.CLOUDFLARE_TURN_KEY_ID;
@@ -689,6 +693,28 @@ describe('CallsService', () => {
 
     expect(await service.getSiblingCallStatus('user-1', 'device-b')).toEqual({ active: false });
     expect(redisStore.has('call:user_active:user-1')).toBe(false);
+  });
+
+  it('writes the claim with its device id and only a backstop lease', async () => {
+    redis.set.mockClear();
+    await service.reportCallPresence('user-1', 'device-a', { active: true, callId: 'call-1' });
+    const write = redis.set.mock.calls.find(([key]) => key === 'call:user_active:user-1');
+    expect(JSON.parse(String(write?.[1])).deviceId).toBe('device-a');
+    expect(write?.slice(2)).toEqual(['EX', USER_CALL_PRESENCE_BACKSTOP_SEC]);
+  });
+
+  it('does not believe a claim whose device is offline, keeps it, and believes it again once back', async () => {
+    await service.reportCallPresence('user-1', 'device-a', { active: true, callId: 'call-1' });
+    redisStore.delete('user:online:user-1:device-a');
+    expect(await service.getSiblingCallStatus('user-1', 'device-b')).toEqual({ active: false });
+    expect(redisStore.has('call:user_active:user-1')).toBe(true);
+    redisStore.set('user:online:user-1:device-a', 'sessions');
+    expect((await service.getSiblingCallStatus('user-1', 'device-b')).active).toBe(true);
+  });
+
+  it('believes a claim while its device is online', async () => {
+    await service.reportCallPresence('user-1', 'device-a', { active: true, callId: 'call-1' });
+    expect((await service.getSiblingCallStatus('user-1', 'device-b')).active).toBe(true);
   });
 
   it('does not believe a presence that names no call at all', async () => {

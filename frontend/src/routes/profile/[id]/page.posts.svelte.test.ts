@@ -95,6 +95,7 @@ describe('/profile/[id]/posts', () => {
     const t = await render();
     const back = t.querySelector('[data-back-link]') as HTMLAnchorElement;
     expect(back.getAttribute('href')).toBe('/profile/peer%201');
-    expect(back.textContent).toContain(m.profile_posts_back());
+    // Icon-only arrow: the name is the accessible label, never visible text.
+    expect(back.getAttribute('aria-label')).toBe(m.profile_posts_back());
   });
 });

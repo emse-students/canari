@@ -12,7 +12,7 @@
    * history when the reader came from the feed, which puts the feed back at its scroll position
    * (`scrollMemory`), and goes up to `/posts` on a cold open.
    */
-  import { ArrowLeft } from '@lucide/svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
@@ -31,7 +31,7 @@
   const initialQuery = page.url.searchParams.get('q')?.trim() ?? '';
   Log.d('SEARCH', `the search page opens${initialQuery ? ' with words from the address' : ''}`);
 
-  let backEl = $state<HTMLAnchorElement | null>(null);
+  let backHost = $state<HTMLElement | null>(null);
 
   /**
    * Escape on an empty field: the same decision as the arrow (history when the reader came from the
@@ -39,6 +39,7 @@
    * second Back does not return here).
    */
   function leave() {
+    const backEl = backHost?.querySelector('a');
     if (backEl && backLinkTaken(backEl)) return;
     Log.d('SEARCH', 'Escape on an empty field with no history to walk: up to the feed');
     void goto(resolve('/posts'), { replaceState: true });
@@ -46,16 +47,7 @@
 </script>
 
 {#snippet backArrow()}
-  <a
-    bind:this={backEl}
-    href={resolve('/posts')}
-    data-back-link
-    class="ui-icon-button text-text-main hover:bg-text-main/10 -ml-2 shrink-0 rounded-full"
-    aria-label={m.common_back()}
-    title={m.common_back()}
-  >
-    <ArrowLeft size={24} />
-  </a>
+  <BackArrow href={resolve('/posts')} label={m.common_back()} bind:host={backHost} />
 {/snippet}
 
 {#snippet resultPost(post: PostEntity, onRemoved: () => void)}
