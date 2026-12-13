@@ -30,7 +30,7 @@ object NotificationDeliveryState {
 
     /** The messages and posts channels, by id - the two a missing notification is read from. */
     private const val CHANNEL_MESSAGES = "canari_messages_v3"
-    private const val CHANNEL_POSTS = "canari_social"
+    private const val CHANNEL_POSTS = "canari_posts"
 
     /** `NotificationManager.IMPORTANCE_*` by name; any other value is `unspecified`. */
     internal fun importanceName(importance: Int): String = when (importance) {

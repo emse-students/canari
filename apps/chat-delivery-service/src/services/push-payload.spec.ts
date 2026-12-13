@@ -12,6 +12,8 @@ import {
   LONGEST_FALLBACK_LOCALE,
   FCM_DATA_LIMIT,
   IOS_NOTIFICATION_SOUND,
+  POST_SOUND_CONTENT_KEYS,
+  SOCIAL_SOUND_CONTENT_KEYS,
   PushMessageInput,
   buildWakeApnsRequest,
   buildWakeDataFields,
@@ -489,12 +491,27 @@ describe('buildInternalApnsRequest', () => {
     ).toBe(IOS_NOTIFICATION_SOUND.comment);
     // A form or a booking notice: the "confirm" sound.
     expect(sound({ type: 'form_reminder', formId: 'f1' })).toBe(IOS_NOTIFICATION_SOUND.confirm);
-    // A post, a like, a follower, the agenda, a trend are SILENT on Android (canari_social) and so
-    // here: the `sound` key is absent (never "default"), the banner still shows (owner, 2026-12-09).
+    // A new post or repost: the "post" song; a reaction to a post, a follower, a trend: the pips.
+    for (const contentKey of POST_SOUND_CONTENT_KEYS) {
+      expect(sound({ type: 'social', contentKey, postId: 'p1' })).toBe(IOS_NOTIFICATION_SOUND.post);
+    }
+    for (const contentKey of SOCIAL_SOUND_CONTENT_KEYS) {
+      expect(sound({ type: 'social', contentKey, postId: 'p1' })).toBe(
+        IOS_NOTIFICATION_SOUND.social
+      );
+    }
+    // A comment key still wins over the post keys (a friend's comment carries its commentId).
+    expect(
+      sound({ type: 'social', contentKey: 'social_friend_comment', postId: 'p1', commentId: 'c1' })
+    ).toBe(IOS_NOTIFICATION_SOUND.comment);
+    // The agenda, a live, a birthday, a booking are SILENT on Android (canari_social) and so
+    // here: the `sound` key is absent (never "default"), the banner still shows (owner, 2026-12-13).
     for (const contentKey of [
-      'social_post',
-      'social_reaction',
-      'social_follow',
+      'social_birthday',
+      'social_event_open',
+      'social_repost_proposed',
+      'social_live_started',
+      'social_booking_open',
       'agenda_event',
       'live_started',
       'minesweeper_win',

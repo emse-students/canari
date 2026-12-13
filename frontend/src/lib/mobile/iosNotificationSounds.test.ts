@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * THE iPHONE PLAYS THE PALETTE-A TRILLS ONLY IF FOUR PLACES SPELL THE SAME THREE FILE NAMES AND THE
+ * THE iPHONE PLAYS THE PALETTE-A TRILLS ONLY IF FOUR PLACES SPELL THE SAME FILE NAMES AND THE
  * XCODE PROJECT BUNDLES THEM (docs/wiki/frontend/sounds.md).
  *
  * A banner's sound is a FILE NAME: the APNs `sound` the delivery service writes
@@ -51,14 +51,19 @@ const NSE_RESOURCES = 'BD49C848300FABF7000960D5';
 describe('iOS notification sounds (palette A)', () => {
   const sounds = serverSounds();
 
-  it('the server names the six house sounds, and each is a rendered file', () => {
+  it('the server names the eleven house sounds, and each is a rendered file', () => {
     expect(Object.keys(sounds).sort()).toEqual([
       'comment',
       'confirm',
+      'device',
       'mail',
       'mention',
       'message',
+      'post',
       'reaction',
+      'reply',
+      'social',
+      'sync',
     ]);
     for (const file of Object.values(sounds)) {
       expect(existsSync(resolve(RAW, file)), `${file} absent de res/raw`).toBe(true);
@@ -71,6 +76,18 @@ describe('iOS notification sounds (palette A)', () => {
     expect(pushMm).toContain(`kCanariSoundReaction = @"${sounds.reaction}"`);
     expect(pushMm).toContain(`kCanariSoundComment = @"${sounds.comment}"`);
     expect(pushMm).toContain(`kCanariSoundConfirm = @"${sounds.confirm}"`);
+    // The owner's 2026-12-13 sounds: a post, the social pips, the two device-local notices.
+    expect(pushMm).toContain(`kCanariSoundPost = @"${sounds.post}"`);
+    expect(pushMm).toContain(`kCanariSoundSocial = @"${sounds.social}"`);
+    expect(pushMm).toContain(`kCanariSoundSync = @"${sounds.sync}"`);
+    expect(pushMm).toContain(`kCanariSoundReply = @"${sounds.reply}"`);
+    expect(pushMm).toMatch(/kPendingSyncNotifId, nil, nil, NO, nil, 0, kCanariSoundSync\);/);
+    expect(pushMm).toMatch(/kQuickReplyNotSentNotifId, nil, nil, NO, nil, 0, kCanariSoundReply\);/);
+    expect(nse).toContain(`deviceSoundFile = "${sounds.device}"`);
+    // The new-device notice names it, never the platform default.
+    expect(nse).toMatch(
+      /content\.sound = UNNotificationSound\(named: UNNotificationSoundName\(Self\.deviceSoundFile\)\)/
+    );
     // The local twin of a comment or a form push chooses as the server does.
     expect(pushMm).toMatch(/form_reminder"\]\) \{\s*houseSound = kCanariSoundConfirm;/);
     expect(pushMm).toMatch(/commentId\.length > 0\) \{\s*houseSound = kCanariSoundComment;/);
@@ -116,25 +133,82 @@ describe('the kinds silent on Android are silent on the iPhone (owner, 2026-12-0
     )
   );
 
-  it('Android files only a form and a comment off its silent social channel', () => {
-    // The `when` choosing the social channel: two house-sound branches, the rest on CHANNEL_SOCIAL.
-    expect(fcm).toMatch(
-      /msgType == "form_reminder" -> CHANNEL_FORMS\s+!data\["commentId"\]\.isNullOrEmpty\(\) -> CHANNEL_COMMENTS\s+else -> CHANNEL_SOCIAL/
+  const kotlinKinds = read(
+    resolve(
+      REPO,
+      'frontend/src-tauri/gen/android/app/src/main/java/fr/emse/canari/sound/SocialSoundKinds.kt'
+    )
+  );
+
+  /** The quoted keys of one `val NAME: Set<String> = setOf(...)` of SocialSoundKinds.kt. */
+  const kotlinSet = (name: string) =>
+    [
+      ...(
+        kotlinKinds.match(new RegExp(`val ${name}: Set<String> = setOf\\(([\\s\\S]*?)\\)`))?.[1] ??
+        ''
+      ).matchAll(/"([a-z_]+)"/g),
+    ]
+      .map((m) => m[1])
+      .sort();
+
+  /** The quoted keys of one TypeScript `new Set([...])` of push-payload.ts. */
+  const tsSet = (name: string) =>
+    [
+      ...(
+        pushPayload.match(
+          new RegExp(`${name}: ReadonlySet<string> = new Set\\(\\[([\\s\\S]*?)\\]\\)`)
+        )?.[1] ?? ''
+      ).matchAll(/'([a-z_]+)'/g),
+    ]
+      .map((m) => m[1])
+      .sort();
+
+  /** The keys of one `CanariXSoundContentKeys` NSSet of canari_push.mm. */
+  const mmSet = (name: string) =>
+    [
+      ...(
+        pushMm.match(
+          new RegExp(`${name}\\(void\\) \\{[\\s\\S]*?setWithObjects:([\\s\\S]*?), nil`)
+        )?.[1] ?? ''
+      ).matchAll(/@"([a-z_]+)"/g),
+    ]
+      .map((m) => m[1])
+      .sort();
+
+  it('Android files a form, a comment, a post and an engagement kind off its silent social channel', () => {
+    // The social channel is chosen by SocialSoundKinds.kindOf: a form notice, then a comment, then the key lists.
+    expect(kotlinKinds).toMatch(
+      /msgType == "form_reminder" -> Kind\.FORM\s+!commentId\.isNullOrEmpty\(\) -> Kind\.COMMENT\s+contentKey in POST -> Kind\.POST\s+contentKey in ENGAGEMENT -> Kind\.ENGAGEMENT\s+else -> Kind\.SILENT/
     );
+    expect(fcm).toContain('socialChannelFor(msgType, data["commentId"], data["contentKey"])');
+    expect(fcm).toMatch(
+      /Kind\.FORM -> CHANNEL_FORMS\s+SocialSoundKinds\.Kind\.COMMENT -> CHANNEL_COMMENTS\s+SocialSoundKinds\.Kind\.POST -> CHANNEL_POSTS\s+SocialSoundKinds\.Kind\.ENGAGEMENT -> CHANNEL_ENGAGEMENT\s+SocialSoundKinds\.Kind\.SILENT -> CHANNEL_SOCIAL/
+    );
+  });
+
+  it('Kotlin, the server and the iPhone list the same post and social kinds (owner, 2026-12-13)', () => {
+    const post = kotlinSet('POST');
+    const social = kotlinSet('ENGAGEMENT');
+    expect(post).toHaveLength(4);
+    expect(social).toHaveLength(7);
+    expect(tsSet('POST_SOUND_CONTENT_KEYS')).toEqual(post);
+    expect(tsSet('SOCIAL_SOUND_CONTENT_KEYS')).toEqual(social);
+    expect(mmSet('CanariPostSoundContentKeys')).toEqual(post);
+    expect(mmSet('CanariSocialSoundContentKeys')).toEqual(social);
   });
 
   it('the server omits the APNs sound for every other social kind, never sending "default"', () => {
     expect(pushPayload).toMatch(
-      /if \(data\.commentId\) return IOS_NOTIFICATION_SOUND\.comment;\s+return undefined;/
+      /if \(data\.commentId\) return IOS_NOTIFICATION_SOUND\.comment;\s+if \(POST_SOUND_CONTENT_KEYS\.has\(data\.contentKey \?\? ''\)\) return IOS_NOTIFICATION_SOUND\.post;\s+if \(SOCIAL_SOUND_CONTENT_KEYS\.has\(data\.contentKey \?\? ''\)\) return IOS_NOTIFICATION_SOUND\.social;\s+return undefined;/
     );
     expect(pushPayload).not.toMatch(/internalApnsSound[\s\S]{0,1500}return 'default'/);
   });
 
-  it('the local twin posts no sound for those kinds (the empty string), as the server does', () => {
+  it('the local twin posts no sound for the silent kinds (the empty string), as the server does', () => {
     expect(pushMm).toMatch(/NSString \*houseSound = @"";/);
-    // The branch conditions are pinned too: a form and a comment are the only kinds given a sound.
+    // The branch conditions are pinned too: a form, a comment, a post and an engagement kind are given a sound.
     expect(pushMm).toMatch(
-      /NSString \*houseSound = @"";\s+if \(\[msgType isEqualToString:@"form_reminder"\]\) \{\s+houseSound = kCanariSoundConfirm;\s+\} else if \(commentId\.length > 0\) \{\s+houseSound = kCanariSoundComment;\s+\}/
+      /NSString \*houseSound = @"";\s+if \(\[msgType isEqualToString:@"form_reminder"\]\) \{\s+houseSound = kCanariSoundConfirm;\s+\} else if \(commentId\.length > 0\) \{\s+houseSound = kCanariSoundComment;\s+\} else if \(\[CanariPostSoundContentKeys\(\) containsObject:contentKey\]\) \{\s+houseSound = kCanariSoundPost;\s+\} else if \(\[CanariSocialSoundContentKeys\(\) containsObject:contentKey\]\) \{\s+houseSound = kCanariSoundSocial;\s+\}/
     );
     expect(pushMm).toMatch(/soundFile == nil\s+\? \[UNNotificationSound defaultSound\]/);
   });
