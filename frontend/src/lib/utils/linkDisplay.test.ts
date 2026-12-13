@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LINK_DISPLAY_MAX_CHARS, shortUrlForDisplay } from './linkDisplay';
+import { LINK_DISPLAY_MAX_CHARS, shortUrlForDisplay, splitShortUrl } from './linkDisplay';
 
 describe('shortUrlForDisplay', () => {
   it('drops the scheme, www and the trailing slash', () => {
@@ -27,10 +27,20 @@ describe('shortUrlForDisplay', () => {
     expect(shortUrlForDisplay('https://canari.emse.fr@evil.example/x')).toBe('evil.example/x');
   });
 
-  it('bounds a very long URL', () => {
-    const out = shortUrlForDisplay(`https://example.com/${'a'.repeat(500)}`);
-    expect(out.length).toBe(LINK_DISPLAY_MAX_CHARS);
-    expect(out.startsWith('example.com/')).toBe(true);
+  it('bounds a very long path but never the host', () => {
+    const { host, rest } = splitShortUrl(`https://example.com/${'a'.repeat(500)}`);
+    expect(rest.length).toBe(LINK_DISPLAY_MAX_CHARS);
+    expect(host).toBe('example.com');
+    const long = 'accounts.google.com.sign-in.evil-example.com';
+    expect(splitShortUrl(`https://${long}/x`).host).toBe(long);
+  });
+
+  it('bounds a non-http or relative href too, unchanged when short', () => {
+    expect(shortUrlForDisplay('javascript:alert(1)')).toBe('javascript:alert(1)');
+    expect(shortUrlForDisplay('mailto:a@b.example')).toBe('mailto:a@b.example');
+    expect(shortUrlForDisplay('/posts/abc')).toBe('/posts/abc');
+    expect(shortUrlForDisplay(`javascript:${'x'.repeat(500)}`).length).toBe(LINK_DISPLAY_MAX_CHARS);
+    expect(shortUrlForDisplay(`/${'p'.repeat(500)}`).length).toBe(LINK_DISPLAY_MAX_CHARS);
   });
 
   it('returns an unparsable input unchanged', () => {

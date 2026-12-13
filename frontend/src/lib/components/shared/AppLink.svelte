@@ -3,7 +3,7 @@
   import { navigateInAppFromHref } from '$lib/utils/appLinkNavigation';
   import { openExternal } from '$lib/utils/openExternal';
   import { inAppPathFromHref } from '$lib/utils/publicAppUrl';
-  import { shortUrlForDisplay } from '$lib/utils/linkDisplay';
+  import { splitShortUrl } from '$lib/utils/linkDisplay';
   import type { Snippet } from 'svelte';
 
   interface Props {
@@ -21,9 +21,9 @@
   const inAppPath = $derived(inAppPathFromHref(href));
   const isInApp = $derived(inAppPath !== null);
   // The text a link shows is its shortened ADDRESS, never a word standing in for it (owner,
-  // 2026-12-13: hiding the destination is what phishing relies on). The card below a message
+  // 2026-12-13: hiding the destination is what phishing relies on). The HOST is never clipped (its end is the domain); only path and query fade. The card below a message
   // carries the page NAME; the full URL stays in the title and the accessible name.
-  const displayText = $derived(text ?? shortUrlForDisplay(href));
+  const shown = $derived(splitShortUrl(href));
   const linkTitle = $derived(title ?? href);
 
   async function handleInAppClick(e: MouseEvent) {
@@ -50,14 +50,17 @@
   <a
     href={inAppPath}
     title={linkTitle}
-    aria-label={text ? undefined : href}
+    aria-label={text || children ? undefined : href}
     class="canari-app-link text-accent-text decoration-accent-text hover:text-accent-text inline-flex items-center gap-0.5 font-medium underline underline-offset-2 transition-colors {className}"
     onclick={handleInAppClick}
   >
     {#if children}
       {@render children()}
     {:else}
-      <span class="text-fade inline-block max-w-[28ch] align-bottom">{displayText}</span>
+      {#if text}{text}{:else}<span class="wrap-anywhere">{shown.host}</span><span
+          class="text-fade inline-block max-w-[28ch] align-bottom"
+          data-link-rest>{shown.rest}</span
+        >{/if}
     {/if}
     <ArrowUpRight size={12} class="shrink-0 opacity-70" aria-hidden="true" />
   </a>
@@ -65,7 +68,7 @@
   <a
     {href}
     title={linkTitle}
-    aria-label={text ? undefined : href}
+    aria-label={text || children ? undefined : href}
     target="_blank"
     rel="noopener noreferrer"
     class="font-medium underline decoration-current underline-offset-2 transition-opacity hover:opacity-80 {className}"
@@ -74,7 +77,10 @@
     {#if children}
       {@render children()}
     {:else}
-      <span class="text-fade inline-block max-w-[28ch] align-bottom">{displayText}</span>
+      {#if text}{text}{:else}<span class="wrap-anywhere">{shown.host}</span><span
+          class="text-fade inline-block max-w-[28ch] align-bottom"
+          data-link-rest>{shown.rest}</span
+        >{/if}
     {/if}
   </a>
 {/if}
