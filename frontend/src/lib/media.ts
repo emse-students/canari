@@ -288,6 +288,7 @@ import {
   isMediaHeldLocally,
 } from '$lib/utils/mediaBlobCache';
 import { mediaUrl } from '$lib/utils/apiUrl';
+import type { GateLane } from '$lib/utils/requestGate';
 import {
   DEFAULT_UPLOAD_IDLE_MS,
   UploadAbortedError,
@@ -1399,15 +1400,17 @@ export class MediaService {
    * @param distance   How far the row is from the screen, read each time a slot frees: the gate
    *                   serves visible rows first, then the nearest, small bodies before large ones
    *                   (`LoadHint`, `requestGate.ts`). Without it the row is asked for in order.
+   * @param lane       `background` for media that must never outrank a real one (a fan's back cards).
    * @returns          A cached object URL (`blob:…`). Call
    *                   `releaseDecryptedMediaBlobUrl(ref)` when the element unmounts.
    */
   async downloadAndDecrypt(
     ref: MediaRef,
     signal?: AbortSignal,
-    distance?: () => number
+    distance?: () => number,
+    lane?: GateLane
   ): Promise<string> {
-    return acquireDecryptedMediaBlobUrl(ref, this.baseUrl, signal, undefined, distance);
+    return acquireDecryptedMediaBlobUrl(ref, this.baseUrl, signal, lane, distance);
   }
 
   /** Whether this media is already on the device, so a big video loads without a tap. */
