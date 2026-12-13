@@ -62,6 +62,14 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 [2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
 [device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
 
+## The readings of 2026-12-13 (`1.10.2-alpha.3`): a download lands in Downloads with no save dialog
+
+Taken by the lead on the Mi 9T (Android 16, `adb install -r` of the release APK, data kept), signed in on dev with the Alpha test account. Fixture: four bench pictures (`rdg13-1..4.jpg`, solid colours) pushed to the phone's gallery and sent as one 4-photo send into the account's Notes BEFORE the grant (the photo picker is itself a trip out of the app).
+
+| Check | Where | Result |
+| --- | --- | --- |
+| A download from the media viewer, with the microphone granted "only this time" ([mobile](frontend/mobile.md#a-one-time-microphone-or-camera-grant-ends-the-process-at-the-save-dialog-2026-12-13)) | Mi 9T | **PASS.** Microphone revoked, then granted "Uniquement cette fois-ci" from the voice-note button (`RECORD_AUDIO: granted=true, flags=[... ONE_TIME]`). In the viewer, Download wrote `267.jpg` into `/sdcard/Download` (logcat `GalleryPlugin: saveDownload: 3611 bytes published`); no system dialog opened, Canari stayed the resumed activity, no `one-time permission revoked` kill, the grant still `ONE_TIME` afterwards. A swipe to the next picture and Download wrote `268.jpg`, a DIFFERENT file (md5 `6dfe1060...` vs `71d7112a...`, the teal and the green picture), and a third `269.jpg` showed the toast "Enregistré dans Téléchargements : 269.jpg." |
+
 ## The readings of 2026-12-11 (`1.10.1-alpha.3`): share-sheet names, the fade sweep, in-group search, a re-added member rings, the media fan and pile
 
 Taken by a reading agent on the Mi 9T (`versionCode 101000103`, installed in place, data kept), the iPhone 12 (`101000103`, updated from TestFlight, which now offers `alpha.3`) and three dev web seats (Alpha, Beta, Gamma in a sandbox group from the campaign ledger).
