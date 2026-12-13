@@ -55,6 +55,6 @@
     src={url}
     alt=""
     data-media-stack-thumb
-    class="absolute inset-0 h-full w-full rounded-[inherit] object-cover object-center"
+    class="absolute inset-0 h-full w-full object-cover object-center"
   />
 {/if}
