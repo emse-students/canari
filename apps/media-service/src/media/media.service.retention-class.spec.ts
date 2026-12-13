@@ -487,6 +487,48 @@ describe('MediaService.setRetentionClass', () => {
     expect(items[UUID_CHAT].idleRetentionMs).toBe(STAMPED);
   });
 
+  it('replaces a stale stamp on an archive entry with the current window', async () => {
+    const items: Record<string, Entry> = {
+      [UUID_ARCHIVE]: idle({ retentionClass: 'archive', idleRetentionMs: 1000 }),
+    };
+    const { service } = serviceWith(items);
+
+    expect(await service.setRetentionClass([UUID_ARCHIVE], 'ephemeral')).toBe(1);
+    expect(items[UUID_ARCHIVE].idleRetentionMs).toBe(45 * 24 * 60 * 60 * 1000);
+  });
+
+  it('refuses the batch and mutates NOTHING when the retention read throws', async () => {
+    jest.spyOn(MediaService.prototype, 'readRetention').mockImplementation(() => {
+      throw new Error('retention not held');
+    });
+    const items: Record<string, Entry> = {
+      [UUID_CHAT]: idle({ retentionClass: 'archive' }),
+      [UUID_ARCHIVE]: idle({ retentionClass: 'archive' }),
+    };
+    const { service } = serviceWith(items);
+
+    await expect(service.setRetentionClass([UUID_CHAT, UUID_ARCHIVE], 'ephemeral')).rejects.toThrow(
+      'retention not held'
+    );
+    expect(items[UUID_CHAT].retentionClass).toBe('archive');
+    expect(items[UUID_ARCHIVE].retentionClass).toBe('archive');
+    expect(items[UUID_ARCHIVE].idleRetentionMs).toBeUndefined();
+  });
+
+  it('answers 0, not an error, when every object of the batch is skipped and the read would throw', async () => {
+    const read = jest.spyOn(MediaService.prototype, 'readRetention').mockImplementation(() => {
+      throw new Error('retention not held');
+    });
+    const items: Record<string, Entry> = {
+      [UUID_CHAT]: idle({ retentionClass: 'ephemeral' }),
+      [UUID_LOGO]: idle({ publicAsset: true, contentType: 'image/webp' }),
+    };
+    const { service } = serviceWith(items);
+
+    expect(await service.setRetentionClass([UUID_CHAT, UUID_LOGO], 'ephemeral')).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it('stamps nothing when the object moves to another class', async () => {
     const items: Record<string, Entry> = { [UUID_UNCLASSIFIED]: idle({}) };
     const { service } = serviceWith(items);

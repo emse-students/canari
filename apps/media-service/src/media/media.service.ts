@@ -1694,13 +1694,17 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     let changed = 0;
     let skippedClassified = 0;
     // An object moved INTO `ephemeral` joins the idle window in force now, stamped like an upload
-    // (owner, 2026-12-13: a released post's media follows the idle-file setting). Read once, before
-    // any write, so an unreadable duration refuses the whole batch with nothing half-applied.
-    const idleStamp =
-      retentionClass === 'ephemeral' ? this.retentionStampFor('ephemeral') : undefined;
+    // (owner, 2026-12-13: a released post's media follows the idle-file setting). The duration is
+    // read lazily, at the first object that really needs a stamp, so a batch of skipped objects
+    // still answers 0; and every write is APPLIED AFTER the loop, so an unreadable duration refuses
+    // the batch with nothing half-applied.
+    let idleStamp: RetentionStamp | undefined;
+    const writes: Array<[string, MediaMetaEntry]> = [];
+    const seen = new Set<string>();
 
     for (const mediaId of mediaIds) {
-      if (!UUID_REGEX.test(mediaId)) continue;
+      if (!UUID_REGEX.test(mediaId) || seen.has(mediaId)) continue;
+      seen.add(mediaId);
       const entry = this.meta.items[mediaId];
       if (!entry || entry.purgedAt) continue;
       if (this.isPublicAssetEntry(entry)) continue;
@@ -1734,7 +1738,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         const chat = entry.holds.chat;
         if (retentionClass === 'ephemeral' && chat) {
           if (entry.holds.post) {
-            this.meta.putItem(mediaId, withHolds(entry, { post: false, chat }));
+            writes.push([mediaId, withHolds(entry, { post: false, chat })]);
             changed += 1;
           }
           this.logger.warn(
@@ -1747,6 +1751,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         );
       }
 
+      if (retentionClass === 'ephemeral') idleStamp ??= this.retentionStampFor('ephemeral');
       const next: MediaMetaEntry = {
         ...entry,
         retentionClass,
@@ -1755,9 +1760,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           : {}),
       };
       delete next.holds;
-      this.meta.putItem(mediaId, next);
+      writes.push([mediaId, next]);
       changed += 1;
     }
+    for (const [mediaId, next] of writes) this.meta.putItem(mediaId, next);
 
     if (onlyIfUnclassified && skippedClassified > 0) {
       this.logger.log(
@@ -3853,7 +3859,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     if (retentionClass !== 'ephemeral' && retentionClass !== 'chat-reel') return {};
     const retention = this.readRetention();
     if (retentionClass === 'ephemeral') {
-      this.logger.debug(`[RETENTION] ephemeral upload: idle window ${retention.idleFileDays} days`);
+      this.logger.debug(`[RETENTION] ephemeral stamp: idle window ${retention.idleFileDays} days`);
       return { idleRetentionMs: retention.idleFileDays * DAY_MS };
     }
     const now = Date.now();
