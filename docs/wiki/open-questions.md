@@ -838,3 +838,17 @@ by it. **What would settle it**: the server's own answers in the first days afte
 devices' logs and the bench iPhone), or the school's IT department naming its limits. Until then:
 how many subscribers behind one address, and how many sign-ins per account per day, does the school's
 server tolerate before it throttles or locks?
+
+### Is the MLS epoch a complete discriminator for a call's media key?
+
+*Raised 2026-12-12, in the review of [calls](frontend/modules/calls.md) "the call key follows the group epoch".*
+A group call's media key is the exporter secret at ONE epoch and its id is the epoch's low 16 bits;
+the key watch rolls the keys when the export's epoch differs from the held one, and decides on
+nothing else. That is complete if two secrets never share an epoch number for one group on the
+devices of a call. It is an ASSUMPTION for one case: a device that merged a commit the server never
+stored, then rejoined at the same epoch NUMBER with another secret, would keep the old key id and
+the watch would not roll. Comparing bytes and replacing in place under the same id was tried and
+reverted (it defeats the worker's stale-receive-key guard), so a fix would have to give the rejoin a
+new key id, not replace under the old one. **To answer**: can the delivery service ever accept a
+second commit at an epoch it already holds, or a device keep an unstored one across a rejoin? If
+not, delete this entry; if so, it becomes a backlog entry.

@@ -13,8 +13,9 @@
  *  - **removed** (`purgeConversation` and `purgeLocalConversationRecord`: every path that deletes a
  *    conversation row outright): the group id is gone for good.
  *
- * A listener is registered by the outbox, which `conversations.ts` cannot import (the outbox imports
- * it), the same shape as `onConversationStored`. The announce is AWAITED, and NEVER WAITS ON A LANE:
+ * A follower is registered by the outbox (re-key and removal) and by a live call (removal only), none
+ * of which `conversations.ts` can import (the outbox imports it), the same shape as
+ * `onConversationStored`. The announce is AWAITED, and NEVER WAITS ON A LANE:
  * a writer can run inside the inbound drain, whose end a lane's first step waits for, so a follower
  * that waited on the lane would deadlock the pipeline. A listener that throws costs only itself and
  * says so.
@@ -27,7 +28,8 @@ import { appendLog } from '$lib/utils/sessionLog';
  *  - `forwarded`: this tab does not lead the outbox; the owed record is written and the leader moves;
  *  - `storage-failed`: `moveOutboxEntries` threw - the entries are STILL under the old group;
  *  - `follow-failed`: the entries moved but a take's sends or the mirror did not follow;
- *  - `unfollowed`: no follower is registered (no outbox in this page): nothing was moved.
+ *  - `unfollowed`: no follower that moves anything is registered (no outbox in this page; a follower
+ *    that only needs the removal does not count): nothing was moved.
  * Only `followed` lets a caller delete the old group.
  */
 export type RekeyOutcome =
@@ -39,8 +41,12 @@ export type RekeyOutcome =
 
 /** What a store keyed by group id does when the group's identity changes. */
 export interface GroupFollower {
-  /** The thread of `fromId` continues under `toId`. */
-  rekeyed: (fromId: string, toId: string) => Promise<RekeyOutcome>;
+  /**
+   * The thread of `fromId` continues under `toId`. Optional: a follower that only needs the removal
+   * (a call leaving a group deleted from this device) holds nothing a re-key must move, and is not
+   * counted as one that followed it.
+   */
+  rekeyed?: (fromId: string, toId: string) => Promise<RekeyOutcome>;
   /** The group `groupId` is removed from this device for good. */
   removed: (groupId: string) => Promise<void>;
 }
@@ -66,11 +72,12 @@ const OUTCOME_RANK: Record<RekeyOutcome, number> = {
  * (a thrown follower counts as `follow-failed`), `unfollowed` when nobody is registered.
  */
 export async function announceGroupRekeyed(fromId: string, toId: string): Promise<RekeyOutcome> {
-  let worst: RekeyOutcome = followers.size === 0 ? 'unfollowed' : 'followed';
-  for (const follower of followers) {
+  const movers = [...followers].flatMap((f) => (f.rekeyed ? [f.rekeyed] : []));
+  let worst: RekeyOutcome = movers.length === 0 ? 'unfollowed' : 'followed';
+  for (const move of movers) {
     let outcome: RekeyOutcome;
     try {
-      outcome = await follower.rekeyed(fromId, toId);
+      outcome = await move(fromId, toId);
     } catch (e) {
       outcome = 'follow-failed';
       appendLog(

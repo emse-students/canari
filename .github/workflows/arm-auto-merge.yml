@@ -173,6 +173,14 @@ jobs:
           .github/CODEOWNERS
           docs/CODEOWNERS'
           owner_files="$(sed 's/^[[:space:]]*//' <<<"$owner_files")"
+          # The head BEFORE the file list is read: the list must describe the head that is judged, so
+          # the head is read on both sides of it and the two must agree (below).
+          if ! head_before="$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')"; then
+            echo "::error::#$PR: its head could not be read, so nobody can say the file list describes it - not armed."
+            echo "armable=false" >> "$GITHUB_OUTPUT"
+            gh pr merge "$PR" --disable-auto --repo "$REPO" || echo "::error::#$PR: auto-merge could NOT be disabled - check it by hand."
+            exit 1
+          fi
           if ! listing="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[] | [.filename, (.previous_filename // "")] | @tsv')"; then
             echo "::error::#$PR: its file list could not be read, so nobody can say whether it touches the owner's files - not armed."
             echo "armable=false" >> "$GITHUB_OUTPUT"
@@ -218,10 +226,35 @@ jobs:
             echo "armable=false" >> "$GITHUB_OUTPUT"
             exit 1
           fi
-          if [ "$head_now" != "$HEAD_SHA" ]; then
-            echo "#$PR: its head moved since this event ($HEAD_SHA -> $head_now) - not armed here; the run for the new head decides."
+          if [ "$head_now" != "$head_before" ]; then
+            echo "#$PR: its head moved while the file list was read ($head_before -> $head_now) - not armed here; the run that push raised decides."
             echo "armable=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [ "$head_now" != "$HEAD_SHA" ]; then
+            # A STALE EVENT HEAD IS NOT A HANDOFF WHEN THE EVENT IS THE ONE THAT MADE IT READY (#4798,
+            # 2026-12-12). A push made while the pull request was a DRAFT raised a `synchronize` that
+            # skipped (draft); `gh pr ready` then raised `ready_for_review` carrying the PREVIOUS head,
+            # and "the run for the new head decides" was false: that run had already happened, and
+            # skipped. `ready_for_review` is the transition out of draft, so no other event is coming
+            # for this head: it is judged HERE, on the head just read (the list above describes it, the
+            # head was read on both sides of it), and the arming below is bound to it
+            # (`expectedHeadOid`, `--match-head-commit`). Any other event keeps the handoff, which is
+            # true for it: a push to a ready pull request raises its own `synchronize`.
+            if [ "$EVENT_ACTION" = 'ready_for_review' ]; then
+              echo "#$PR: the ready event carries a stale head ($HEAD_SHA); judging the current head $head_now, which no run has judged since it was pushed as a draft."
+              if ! [[ "$head_now" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::#$PR: the current head is not a commit id ($head_now) - not armed."
+                echo "armable=false" >> "$GITHUB_OUTPUT"
+                exit 1
+              fi
+              HEAD_SHA="$head_now"
+              echo "head_sha=$head_now" >> "$GITHUB_OUTPUT"
+            else
+              echo "#$PR: its head moved since this event ($HEAD_SHA -> $head_now) - not armed here; the run for the new head decides."
+              echo "armable=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           # canari-only:end
 
@@ -399,7 +432,8 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           # canari-only:begin
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The head the guard judged: the event's, or the current one when the ready event was stale.
+          HEAD_SHA: ${{ steps.authz.outputs.head_sha || github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_NODE_ID: ${{ github.event.pull_request.node_id }}
           # canari-only:end

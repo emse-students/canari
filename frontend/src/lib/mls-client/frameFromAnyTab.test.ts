@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Whether this tab leads, as the send path reads it. */
 const tab = vi.hoisted(() => ({ leads: true }));
-vi.mock('./stateAuthority', () => ({
+vi.mock('$lib/mls-client/stateAuthority', () => ({
   refusesCommitsHere: () => !tab.leads,
   promotedSinceLoad: () => false,
 }));

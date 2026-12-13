@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
+  import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -248,7 +249,6 @@
   import { forgetSeedsHandedToLeader, seedRepairExecutors } from '$lib/utils/graine/repair';
   import { onLeaderTabChanged } from '$lib/mls-client/tabLeader';
   import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
-  import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
   import { Log } from '$lib/utils/Log';
   import { insertMessageOrdered } from '$lib/utils/chat/messageOrder';
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
@@ -2603,7 +2603,7 @@
               // and a leave runs only signed in.
               if (isMobileTauriRuntime()) await getOutbox()?.handOff();
             },
-            ownsMlsState: () => !refusesCommitsHere(),
+            ownsMlsState: () => mlsGestureHost().runsHere(),
             checkpoint: flushActiveMlsStateEncrypted,
             release: () => invokeNative('pause_mls_foreground'),
             stopHeartbeat: stopForegroundHeartbeat,

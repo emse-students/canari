@@ -11510,6 +11510,12 @@ export abstract class BaseMlsService implements IMlsService {
     context: Uint8Array,
     keyLen: number
   ): Promise<Uint8Array>;
+  abstract exportSecretAtEpoch(
+    groupId: string,
+    label: string,
+    context: Uint8Array,
+    keyLen: number
+  ): Promise<{ secret: Uint8Array; epoch: number }>;
   abstract getLocalGroups(): string[];
   abstract setAdmissionPolicy(groupId: string, policy: 'closed' | 'open'): Promise<void>;
 

@@ -33,7 +33,10 @@ import {
   buildCallAudioConstraints,
   configureCallAudioSenders,
 } from '../../../frontend/src/lib/utils/callAudio';
-import { deriveGroupCallKeys, type ExportSecret } from '../../../frontend/src/lib/utils/callKeys';
+import {
+  deriveGroupCallKeysAt,
+  type ExportSecretAtEpoch,
+} from '../../../frontend/src/lib/utils/callKeys';
 import {
   CallSfuLeg,
   sfuJoinFrame,
@@ -98,6 +101,8 @@ interface Leg {
 let cfg: GroupConfig;
 let ws: WebSocket | null = null;
 let wh: WorkerHandle | null = null;
+/** The key id the worker was keyed under: a later receive key must carry the same one. */
+let keyedId = 0;
 let stream: MediaStream | null = null;
 const legs = new Map<string, Leg>();
 /** `sfu` mode: the app's SFU leg, the one connection to the relay. */
@@ -120,8 +125,14 @@ function send(frame: Record<string, unknown>) {
   sendFrame(ws, frame);
 }
 
-/** The stand-in exporter: HKDF-SHA256 of the run's shared secret, salted by the group, over label|context. */
-function stubExporter(secretHex: string): ExportSecret {
+/** The MLS epoch every page's stand-in group is at: all participants agree, so they derive one key id. */
+const STUB_EPOCH = 7;
+
+/**
+ * The stand-in exporter: HKDF-SHA256 of the run's shared secret, salted by the group, over
+ * label|context, reporting a fixed epoch the way `exportSecretAtEpoch` does (the key id comes from it).
+ */
+function stubExporter(secretHex: string): ExportSecretAtEpoch {
   const secret = Uint8Array.from(secretHex.match(/../g)!.map((h) => parseInt(h, 16)));
   return async (groupId, label, context, length) => {
     const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
@@ -131,7 +142,7 @@ function stubExporter(secretHex: string): ExportSecret {
       base,
       length * 8
     );
-    return new Uint8Array(bits);
+    return { secret: new Uint8Array(bits), epoch: STUB_EPOCH };
   };
 }
 
@@ -139,18 +150,19 @@ function stubExporter(secretHex: string): ExportSecret {
 async function keyWorker(): Promise<WorkerHandle> {
   note(`keying the worker for ${cfg.participants.length - 1} other participant(s)`);
   const h = startWorker();
-  const keys = await deriveGroupCallKeys(
+  const keys = await deriveGroupCallKeysAt(
     stubExporter(cfg.exporterSecret),
     cfg.groupId,
     cfg.roomId,
     cfg.self,
     cfg.participants
   );
+  keyedId = keys.keyId;
   const sendKey = keys.send.slice().buffer;
   const receive = [...keys.receive].map(([peer, key]) => ({ peer, key: key.slice().buffer }));
   await keyCommand(
     h,
-    { type: 'setGroupKeys', send: sendKey, receive },
+    { type: 'setGroupKeys', send: sendKey, receive, keyId: keys.keyId },
     [sendKey, ...receive.map((r) => r.key)],
     'keyReady'
   );
@@ -403,7 +415,13 @@ async function start(config: GroupConfig) {
 async function rekeyWrong(peer: string) {
   note(`rekeyWrong: ${peer}'s receive key replaced with random bytes`);
   const key = crypto.getRandomValues(new Uint8Array(32)).buffer;
-  await keyCommand(wh!, { type: 'addReceiveKey', peer, key }, [key], 'peerKeyReady', peer);
+  await keyCommand(
+    wh!,
+    { type: 'addReceiveKey', peer, key, keyId: keyedId },
+    [key],
+    'peerKeyReady',
+    peer
+  );
 }
 
 /**

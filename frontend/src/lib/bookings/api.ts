@@ -8,6 +8,7 @@
  * server's message.
  */
 import { apiFetch, type ApiFetchOptions } from '$lib/utils/apiFetch';
+import { packWhenOverBudget } from '$lib/utils/jsonLeafBudget';
 import { getToken } from '$lib/stores/auth';
 import { fetchUpload } from '$lib/media';
 import type { UploadedAnswerFile } from '$lib/forms/api';
@@ -141,9 +142,14 @@ async function call<T>(what: string, path: string, init?: ApiFetchOptions): Prom
   return (await res.json()) as T;
 }
 
-const json = (method: string, body: unknown): ApiFetchOptions => ({
+/**
+ * A JSON write. A body over the edge WAF's leaf budget (a space created with its hours, a whole
+ * availability of 200 lines and 100 closures) goes packed ([packWhenOverBudget]); one that fits goes
+ * as it always did.
+ */
+const json = (method: string, body: object): ApiFetchOptions => ({
   method,
-  body: JSON.stringify(body),
+  body: JSON.stringify(packWhenOverBudget(body, method + ' bookings')),
 });
 
 /** The spaces of an entity, or the caller's personal ones when `associationId` is null. */

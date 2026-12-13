@@ -179,7 +179,7 @@ describe('PushController - the wake-up push', () => {
 
     it('stores the group-call version a binary declares, capped at the SFU leg version, 0 when it says nothing (WP-GC2)', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-      await controller.registerPushToken({ ...body, groupCallVersion: 1 }, 'user-1', SID);
+      await controller.registerPushToken({ ...body, groupCallVersion: 2 }, 'user-1', SID);
       await controller.registerPushToken({ ...body, groupCallVersion: 9 }, 'user-1', SID);
       await controller.registerPushToken(body, 'user-1', SID);
       await controller.registerPushToken(
@@ -188,7 +188,7 @@ describe('PushController - the wake-up push', () => {
         SID
       );
       expect(pushTokenRepo.upsert.mock.calls.map(([row]) => row.groupCallVersion)).toEqual([
-        1, 2, 0, 0,
+        2, 3, 0, 0,
       ]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('unreadable groupCallVersion'));
     });

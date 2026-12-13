@@ -628,6 +628,7 @@
              pill, on the front card. -->
         <div
           data-media-stack={mediaStack.members.length}
+          role="group"
           data-media-fan
           data-pressed={fanPressed}
           class="media-fan relative grid w-fit max-w-full"
