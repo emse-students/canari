@@ -3596,6 +3596,14 @@ export class CallService {
       this.refundIceRestarts(leg, `audio packets ${atRestart} -> ${before} after the last restart`);
     }
     const staleOffer = !leg.polite && pc.signalingState === 'have-local-offer';
+    // F6: the POLITE side's own pending offer (a renegotiation, e.g. a camera turned on) lost its
+    // answer with the dead socket too. Left in `have-local-offer` it only heals by colliding with the
+    // initiator's next restart offer, so it is rolled back here, by design (the browser re-fires
+    // `negotiationneeded` from `stable` if the change is still unsent). Runs inside the frame, on the queue.
+    if (leg.polite && pc.signalingState === 'have-local-offer') {
+      await this.rollbackPoliteOffer(leg, pc);
+      if (leg.pc !== pc) return;
+    }
     const stalled = before !== null && now !== null && now <= before;
     const down = mediaPathDown(pc);
     appendLog(
@@ -3620,6 +3628,27 @@ export class CallService {
       .filter(Boolean)
       .join(', ');
     this.maybeRestartIce(leg, `signalling resumed: ${why}`, true);
+  }
+
+  /**
+   * Rolls back the polite side's unanswered renegotiation offer after a resume (F6). Runs on the
+   * queue only. A failed rollback is logged and the call goes on: the collision path still heals it.
+   */
+  private async rollbackPoliteOffer(leg: CallLeg, pc: RTCPeerConnection): Promise<void> {
+    appendLog(
+      `[Call]${leg.tag} polite side: rolling back its unanswered offer #${leg.pendingOfferSeq ?? '?'} after the resume - its answer died with the socket`
+    );
+    leg.makingOffer = true;
+    try {
+      await pc.setLocalDescription({ type: 'rollback' });
+      leg.pendingOfferSeq = null;
+    } catch (e) {
+      appendLog(
+        `[Call]${leg.tag} polite rollback failed (${String(e)}) - the collision path will heal it`
+      );
+    } finally {
+      leg.makingOffer = false;
+    }
   }
 
   /**
