@@ -25,6 +25,7 @@ const ROOT = resolve(process.argv[2] ?? join(import.meta.dirname, '..', '..', '.
 const PAGE = join(ROOT, 'docs', 'wiki', 'moderation-authority.md');
 const SPECS = [
   'apps/social-service/src/moderation/moderation-authority.grid.integration.spec.ts',
+  'apps/social-service/src/moderation/moderation-authority.grid.gaps.spec.ts',
   'apps/chat-delivery-service/src/controllers/members.controller.grid.spec.ts',
 ];
 

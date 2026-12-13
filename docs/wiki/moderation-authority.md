@@ -479,7 +479,8 @@ after a row and a column of this page, run on the real predicates:
   comments, lives, agenda, forms, people, the reports queue and the journal, against PostgreSQL, on
   one fixture: a space governed by a BDE, a space governed by an institution with no BDE, an
   association under the BDE, a parentless association, an institution, a community, and one person
-  per role.
+  per role. Its gaps are `it.todo` rows in `moderation-authority.grid.gaps.spec.ts` beside it (the CI job
+  running the PostgreSQL specs refuses a todo).
 - `apps/chat-delivery-service/src/controllers/members.controller.grid.spec.ts` - every admitted member
   adds and removes; a platform admin is refused like any non-member.
 
