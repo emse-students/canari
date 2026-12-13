@@ -766,6 +766,7 @@
   "common_edit_label": "Modifier",
   "common_download_label": "Télécharger",
   "common_download_saved": "Fichier enregistré.",
+  "common_download_saved_to_downloads": "Enregistré dans Téléchargements : {name}.",
   "common_download_failed": "Le téléchargement a échoué.",
   "qr_button": "QR code",
   "qr_modal_title": "Partager par QR code",

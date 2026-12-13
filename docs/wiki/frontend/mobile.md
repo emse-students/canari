@@ -2638,6 +2638,46 @@ Diagnose from `docker logs canari-local-nginx-1` (the plugin's user agent is
 
 ## Android specifics
 
+### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
+
+A microphone or camera permission granted "only this time" is revoked by the system when the app
+leaves the foreground, and Android ends the process with it (`am_kill ... one-time permission
+revoked`). The save dialog (`ACTION_CREATE_DOCUMENT`, through `plugin-dialog`) is another activity, so
+opening it counts as leaving: the grid viewer's Download died a minute after the dialog opened (Mi 9T,
+2026-11-30).
+
+**Decision (owner, 2026-12-13): no dialog on Android, the file goes to Downloads through MediaStore.**
+The first build (detect the one-time grant and explain it) was withdrawn the same day: the flag word
+is read with `PackageManager.getPermissionFlags`, a hidden system API that needs
+`GRANT_RUNTIME_PERMISSIONS` / `REVOKE_RUNTIME_PERMISSIONS` / `GET_RUNTIME_PERMISSIONS`, so an ordinary
+app could never read `FLAG_PERMISSION_ONE_TIME` and the guard would always have answered "unreadable".
+Nothing of that detection remains.
+
+**The only call site** is `writeThroughSaveDialog` in `utils/fileDownload.ts`, which every UI download
+(`downloadDecryptedFile`, `saveObjectUrlAs`, `saveBlobAs`) goes through. On Android it first calls
+`saveIntoDownloads`:
+
+1. The bytes are staged (`stageBlob`, like a reel) and the gallery plugin's `save_staged_download`
+   command (Rust, then `GalleryPlugin.saveDownload`) inserts a row in `MediaStore.Downloads`
+   (`RELATIVE_PATH = Download`, `IS_PENDING = 1`), copies the staged file into it, then flips
+   `IS_PENDING = 0`. No permission and no picker: nothing leaves the app, so the one-time grant is
+   never revoked.
+2. The file keeps the media's own name (`DownloadFile.safeName`: last path segment, reserved and control
+   characters replaced, capped at 120 characters keeping the extension) and the type is decided by the
+   extension first, the caller's hint second (`DownloadFile.mimeFor`); both are pure and pinned by
+   `DownloadFileTest`. A name already taken is suffixed by MediaStore itself (`name (1).ext`); the
+   page shows the name MediaStore kept (`common_download_saved_to_downloads`).
+3. A failure deletes the half-written row and rejects (typed `GalleryError`, logged at entry, decision
+   and error); the page discards the staged copy and surfaces the failure.
+4. `minSdk` is 28 and `MediaStore.Downloads` starts at API 29: on Android 9 the command answers
+   `{status: "unsupported"}` (a native fact, not a learned failure) and the page keeps the system save
+   dialog. **There, and only there, a one-time grant can still end the process at the dialog**; this is
+   accepted.
+
+Desktop, iOS and the web are unchanged (the dialog or the browser download). The attach pickers
+(`nativeAttachPicker.ts`, `plugin-dialog`'s `open`) leave the app the same way and are not touched
+here. Reading owed: [the entry](../backlog.d/reading-owed-a-download-on-android-lands-in-downloads-with-no-save-dialog.md).
+
 ### The process exists before the first unlock, and nothing in it may assume otherwise (WP-DIRECTBOOT-1)
 
 **Our process is created before the user's first unlock after a reboot, and we never asked for
