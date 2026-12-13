@@ -1,9 +1,9 @@
 //! The ONE Rust definition of which pages the plugin's in-app browser may open: https only, on an
 //! exact host of a short list, per command. `customtabs:default` and the two payer permissions are
 //! granted to the whole webview, so a script that got into it must not be able to open an arbitrary
-//! page in a Canari-branded in-app browser. This is the gate in front of BOTH native platforms;
-//! Kotlin (`UrlGate.kt`) and Swift (`UrlGate.swift`) keep their own copy of the same lists as defence
-//! in depth, and `inAppBrowserAllowlist.test.ts` fails when the sources drift.
+//! page in a Canari-branded in-app browser. This is the gate in front of BOTH native platforms, and
+//! the ONLY one for sign-in pages; Kotlin (`UrlGate.kt`) and Swift (`UrlGate.swift`) keep a copy of
+//! the payer list only, and `inAppBrowserAllowlist.test.ts` fails when the sources drift.
 
 use crate::Error;
 
@@ -149,7 +149,7 @@ mod tests {
             "javascript:alert(1)",
             "",
         ] {
-            assert!(check_sign_in_url(url).is_err(), "{url} must be refused");
+            assert!(sign_in(url).is_err(), "{url} must be refused");
         }
         assert!(check_payer_url("https://miconnect.emse.fr/x").is_err());
     }

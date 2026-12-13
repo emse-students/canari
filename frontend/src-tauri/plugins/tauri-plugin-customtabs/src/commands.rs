@@ -13,7 +13,7 @@ pub(crate) async fn open_custom_tab<R: Runtime>(
     url: String,
 ) -> crate::Result<OpenCustomTabResponse> {
     // The webview may be asked by an injected script: only the identity provider's https pages
-    // open here, whatever the platform (Kotlin and Swift check again).
+    // open here, whatever the platform (this is the only check: native has no copy).
     crate::url_gate::check_sign_in_url(&url)?;
     #[cfg(mobile)]
     {
