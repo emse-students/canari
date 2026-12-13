@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Breadcrumb from '$lib/components/navigation/Breadcrumb.svelte';
+  import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import SettingsPreferencesSection from '$lib/components/settings/SettingsPreferencesSection.svelte';
   import SettingsNotificationsSection from '$lib/components/settings/SettingsNotificationsSection.svelte';
   import SettingsSecuritySection from '$lib/components/settings/SettingsSecuritySection.svelte';
@@ -14,9 +14,14 @@
   // `+page.ts` has already refused an unknown segment, so `data.section` is always a real key.
   let { data } = $props();
   const section = $derived(data.section);
+  const trail = $derived(settingsTrail(section, m.settings_page_title()));
 </script>
 
-<Breadcrumb crumbs={settingsTrail(section, m.settings_page_title())} />
+<PageHeader
+  title={trail[trail.length - 1].label}
+  backHref={trail[0].href}
+  backLabel={m.common_back_to({ label: trail[0].label })}
+/>
 
 <div class="space-y-6 md:space-y-8">
   {#if section === 'preferences'}

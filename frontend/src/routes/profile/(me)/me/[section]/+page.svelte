@@ -2,7 +2,7 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { Building2, RotateCcwClock, Users } from '@lucide/svelte';
-  import Breadcrumb from '$lib/components/navigation/Breadcrumb.svelte';
+  import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import ProfileAssociationsSection from '$lib/components/profile/ProfileAssociationsSection.svelte';
   import ProfileBioSection from '$lib/components/profile/ProfileBioSection.svelte';
   import ProfileBirthdaySection from '$lib/components/profile/ProfileBirthdaySection.svelte';
@@ -20,6 +20,7 @@
   // the layout renders this page only once the profile is loaded.
   let { data } = $props();
   const section = $derived(data.section);
+  const trail = $derived(profileTrail(section, m.nav_my_profile_title()));
   const model = useMyProfile();
   const profile = $derived(model.profile);
 
@@ -38,7 +39,11 @@
   });
 </script>
 
-<Breadcrumb crumbs={profileTrail(section, m.nav_my_profile_title())} />
+<PageHeader
+  title={trail[trail.length - 1].label}
+  backHref={trail[0].href}
+  backLabel={m.common_back_to({ label: trail[0].label })}
+/>
 
 {#if profile}
   <div class="space-y-6 md:space-y-8">

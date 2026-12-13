@@ -1,0 +1,194 @@
+{
+  "src/lib/components/associations/AssociationDetailView.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 0,
+    "crumb": 2
+  },
+  "src/lib/components/associations/edit/RefundDialog.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/lib/components/bookings/organiser/SpaceWizard.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/chat/ChatArea.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/chat/ChatHeader.svelte": {
+    "arrow": 2,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/forms/AddQuestionWizard.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/games/MinesweeperLessonRunner.svelte": {
+    "arrow": 2,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/games/MinesweeperReplay.svelte": {
+    "arrow": 1,
+    "link": 1,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/legal/LegalDocument.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/lib/components/live/LiveViewer.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/lib/components/mail/MailActionBar.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/moderation/ModerationLiveCutDialog.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/lib/components/navigation/Breadcrumb.svelte": {
+    "arrow": 1,
+    "link": 1,
+    "text": 0,
+    "crumb": 1
+  },
+  "src/lib/components/reels/ReelEditor.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/reels/ReelPublishSheet.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/reels/ReelSendSheet.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/settings/MinesweeperModal.svelte": {
+    "arrow": 1,
+    "link": 2,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/lib/components/shared/FullScreenViewer.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 0,
+    "crumb": 0
+  },
+  "src/routes/+error.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/routes/admin/+layout.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 0,
+    "crumb": 2
+  },
+  "src/routes/admin/carte/[id]/+page.svelte": {
+    "arrow": 2,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/routes/associations/[slug]/edit/[[section]]/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 0,
+    "crumb": 1
+  },
+  "src/routes/bookings/spaces/[spaceId]/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 2
+  },
+  "src/routes/bookings/spaces/[spaceId]/edit/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 0,
+    "crumb": 1
+  },
+  "src/routes/c/join/[token]/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/routes/forms/[id]/+page.svelte": {
+    "arrow": 1,
+    "link": 0,
+    "text": 2,
+    "crumb": 0
+  },
+  "src/routes/forms/cancel/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/routes/forms/success/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 3,
+    "crumb": 0
+  },
+  "src/routes/g/join/[token]/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/routes/lists/[slug]/edit/[[section]]/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 0,
+    "crumb": 1
+  },
+  "src/routes/lives/[liveId]/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 1,
+    "crumb": 0
+  },
+  "src/routes/settings/principes/+page.svelte": {
+    "arrow": 0,
+    "link": 0,
+    "text": 0,
+    "crumb": 1
+  }
+}
