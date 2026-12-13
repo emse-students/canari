@@ -334,6 +334,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/secret-levels.test.mjs
 	@bun .github/scripts/tests/no-long-dashes.test.mjs
 	@bun .github/scripts/tests/request-body-leaves-copies.test.mjs
+	@bun .github/scripts/tests/packed-body-copies.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs

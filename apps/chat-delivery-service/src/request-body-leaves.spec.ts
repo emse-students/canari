@@ -11,7 +11,10 @@ import { Type } from 'class-transformer';
  * NO REQUEST BODY MAY FLATTEN TO MORE THAN 1000 JSON LEAVES.
  *
  * The shared host's WAF (CrowdSec AppSec, Coraza) refuses with a 403, before any service sees the
- * request, a body with more than 1000 arguments, each JSON leaf counting as one. A refusal there leaves
+ * request, a body with more than 1000 arguments, each JSON leaf counting as one - an UNPACKED body.
+ * The few routes that can legitimately exceed it carry the body as one packed text leaf
+ * (`packed-body.ts`, "The packed envelope" in json-body-leaf-budget.md), so their `over` debts are
+ * carried by the envelope and measured here AFTER it is unwrapped. A refusal there leaves
  * no line in our logs and the client treats the 403 as retryable, so the loss is silent. The incident,
  * the counting rule and this guard: docs/wiki/infrastructure/request-body-ceiling.md.
  *
@@ -30,7 +33,8 @@ const WAF_BODY_LEAF_LIMIT = 1000;
  * that differs between apps). A RATCHET, not an allowlist to grow: a finding that is not in it fails,
  * and an entry that no longer matches a finding fails too, so the file can only shrink.
  *  - `exemptProperties`: `Class.property` counted as ZERO leaves, with the reason and the removal date;
- *  - `over`: `Dto` -> `{ leaves, reason }`, a DTO known to exceed the limit, with its worst case TODAY:
+ *  - `over`: `Dto` -> `{ leaves, reason }`, a DTO known to exceed the limit (its route carries the
+ *    envelope above the budget), with its worst case TODAY:
  *    the count may not grow, and a lower real count must be written back (the debt only shrinks);
  *  - `unbounded`: `Class.property`, an array with no `@ArrayMaxSize` or an object with no declared shape;
  *  - `untyped`: `Controller.handler`, a body that is no DTO class (checked by hand, or not at all).

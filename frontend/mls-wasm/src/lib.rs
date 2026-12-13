@@ -852,6 +852,37 @@ impl WasmMlsClient {
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// `export_secret` plus the epoch it ran at, read atomically with it: `{ secret: Uint8Array,
+    /// epoch: number }`. The call key id is derived from THIS epoch, never from a separate read.
+    #[wasm_bindgen]
+    pub fn export_secret_at_epoch(
+        &self,
+        group_id: String,
+        label: String,
+        context: Option<Vec<u8>>,
+        key_len: usize,
+    ) -> Result<JsValue, JsValue> {
+        log::debug!(
+            "export_secret_at_epoch: {} label={} len={}",
+            group_id,
+            label,
+            key_len
+        );
+        let ctx = context.unwrap_or(vec![]);
+        let (secret, epoch) = self
+            .manager
+            .export_secret_at_epoch(&group_id, &label, &ctx, key_len)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let out = js_sys::Object::new();
+        js_sys::Reflect::set(
+            &out,
+            &"secret".into(),
+            &js_sys::Uint8Array::from(secret.as_slice()),
+        )?;
+        js_sys::Reflect::set(&out, &"epoch".into(), &JsValue::from_f64(epoch as f64))?;
+        Ok(out.into())
+    }
+
     /// Decrypts one MLS frame. Returns `null` for a commit or proposal, otherwise
     /// `{ data: Uint8Array, sender: string | null }`: the proto-encoded AppMessage and the sender
     /// OpenMLS verified it against (`userId:deviceId`) - the one sender a client may believe

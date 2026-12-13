@@ -4,6 +4,8 @@ import {
   JsonBodyLeafBudgetError,
   assertJsonLeafBudget,
   chunkForLeafBudget,
+  PACKED_BODY_KEY,
+  packWhenOverBudget,
   countJsonLeaves,
 } from '$lib/utils/jsonLeafBudget';
 import { trackedFetch } from '$lib/utils/trackedFetch';
@@ -82,19 +84,79 @@ describe('trackedFetch applies the guard before sending', () => {
   });
 });
 
-describe('the public guest calls, which run on a plain fetch, are guarded too', () => {
-  it('refuses an over-budget public submit before it is sent', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fetchSpy = vi.fn(async () => new Response('{}'));
-    vi.stubGlobal('fetch', fetchSpy);
+/** `n` answers of one leaf each: the shape of a long form, which is what the audit found. */
+const answersOf = (n: number) =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`q${i}`, 'x']));
+
+describe('packWhenOverBudget: the old shape while it fits, one text leaf above', () => {
+  it('passes a body at the budget through and packs the next leaf, losing nothing', () => {
+    const fits = { answers: answersOf(JSON_BODY_LEAF_BUDGET) };
+    expect(packWhenOverBudget(fits, 't')).toBe(fits);
+    const over = { answers: answersOf(JSON_BODY_LEAF_BUDGET + 1) };
+    const packed = packWhenOverBudget(over, 't') as Record<string, string>;
+    expect(Object.keys(packed)).toEqual([PACKED_BODY_KEY]);
+    expect(JSON.parse(packed[PACKED_BODY_KEY])).toEqual(over);
+    expect(countJsonLeaves(packed)).toBe(1);
+  });
+
+  it('logs the call that was packed', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    packWhenOverBudget({ answers: answersOf(JSON_BODY_LEAF_BUDGET + 1) }, 'theCall');
+    const lines = [...info.mock.calls, ...log.mock.calls].flat().join(' ');
+    expect(lines).toContain('theCall');
+    info.mockRestore();
+    log.mockRestore();
+  });
+});
+
+describe('the four bodies of the audit are sent whole and under the wall', () => {
+  /** The body a call put on the wire, and whether the guard would have refused it. */
+  function sent(fetchSpy: ReturnType<typeof vi.fn>) {
+    const body = (fetchSpy.mock.calls[0][1] as RequestInit).body as string;
+    return {
+      raw: JSON.parse(body) as Record<string, unknown>,
+      leaves: countJsonLeaves(JSON.parse(body)),
+    };
+  }
+
+  it('a public form submit of 1001 answers travels packed; 990 travels as before', async () => {
     const { submitPublicForm } = await import('$lib/forms/api');
-    const answers = Object.fromEntries(
-      Array.from({ length: JSON_BODY_LEAF_BUDGET + 1 }, (_, i) => [`q${i}`, 'x'])
-    );
-    await expect(submitPublicForm('f1', { answers } as never)).rejects.toBeInstanceOf(
-      JsonBodyLeafBudgetError
-    );
-    expect(fetchSpy).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
+    for (const [n, packed] of [
+      [JSON_BODY_LEAF_BUDGET - 1, false],
+      [JSON_BODY_LEAF_BUDGET + 1, true],
+    ] as const) {
+      const fetchSpy = vi.fn(async () => new Response('{}'));
+      vi.stubGlobal('fetch', fetchSpy);
+      await submitPublicForm('f1', { answers: answersOf(n), website: '' });
+      const { raw, leaves } = sent(fetchSpy);
+      expect(PACKED_BODY_KEY in raw).toBe(packed);
+      expect(leaves).toBeLessThanOrEqual(JSON_BODY_LEAF_BUDGET);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('an availability of 200 lines and 100 closures (1000 leaves) is packed', async () => {
+    const fetchSpy = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'));
+    vi.resetModules();
+    vi.doMock('$lib/utils/apiFetch', () => ({ apiFetch: fetchSpy }));
+    vi.doMock('$lib/utils/apiUrl', () => ({ socialUrl: () => 'http://social' }));
+    const { setAvailability } = await import('$lib/bookings/api');
+    const lines = Array.from({ length: 200 }, () => ({
+      weekday: 1,
+      onDate: null,
+      startTime: '08:00',
+      endTime: '09:00',
+    }));
+    const closures = Array.from({ length: 100 }, () => ({
+      fromDate: '2027-01-01',
+      toDate: '2027-01-02',
+    }));
+    await setAvailability('r1', lines, closures);
+    const { raw, leaves } = sent(fetchSpy);
+    expect(leaves).toBe(1);
+    expect(JSON.parse(raw[PACKED_BODY_KEY] as string)).toEqual({ lines, exceptions: closures });
+    vi.doUnmock('$lib/utils/apiFetch');
+    vi.doUnmock('$lib/utils/apiUrl');
   });
 });

@@ -218,3 +218,34 @@ export function describeCallFailure(error: unknown): string {
   }
   return describeApiRefusal(status, m.chat_call_action_start()) ?? m.chat_call_error_generic();
 }
+
+/**
+ * THIS DEVICE IS NO LONGER A MEMBER of the call's group (a Remove commit naming its leaf was
+ * applied): the group's exporter can answer it nothing, and a removed member must LEAVE the call,
+ * never sit in it holding a withdrawn key. Typed at the throw (`CallService`, from
+ * `IMlsService.isGroupActive`, a fact), never read back from an error message.
+ */
+export class CallKeyMembershipLostError extends Error {
+  constructor(
+    public readonly groupId: string,
+    options?: { cause?: unknown }
+  ) {
+    super('this device is no longer a member of the call group', options);
+    this.name = 'CallKeyMembershipLostError';
+  }
+}
+
+/**
+ * The export the call keys follow the group with FAILED while this device is still (or cannot be
+ * proved not to be) a member: sending stays withdrawn (fail-closed) and the error says which event
+ * clears it, so the recovery is driven by a proof and never by a clock.
+ */
+export class CallKeyExportError extends Error {
+  /** The event after which the next roll retries the export. */
+  public readonly clearedBy =
+    'the next group event (a frame applied, a commit settled, a pull or catch-up ending)';
+  constructor(options?: { cause?: unknown }) {
+    super(`the group's exporter refused: ${String(options?.cause)}`, options);
+    this.name = 'CallKeyExportError';
+  }
+}
