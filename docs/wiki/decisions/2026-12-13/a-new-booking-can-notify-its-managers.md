@@ -11,6 +11,14 @@ The owner asked whether a manager of a booking space can be told when someone bo
 - A new bell type `booking_new` and push key `social_booking_new`, floored at `1.10.2`: an older client never receives a row it cannot draw. Text: the booker's name, the place, the slot start (the reminder's line). Tap opens Reservations.
 - Cancellation is NOT notified: see the open follow-up below.
 
+## Push budget
+
+`booking_new` is FREE in the push budget (`engagement-push-cap.ts`): it counts against no daily cap and has no throttle, so an opted-in manager gets one push per booking made on their spaces. That is acceptable because the volume is bounded by real bookings (each one a person acting on a slot, capped by the space's own availability), every recipient asked for it, and one gesture switches it off (principle 3); like every other booking notice it is a consequence of an act, not an engagement nudge.
+
+## Where the opt-in is enforced
+
+Only at the writer, `BookingNotificationsService.requested` (through `recipientsOptedIn`): the bell gate re-reads only that the reader still manages the space. Any second writer of `booking_new` must go through `recipientsOptedIn`.
+
 ## Sound and channel (a correction of the brief)
 
 The brief assumed booking pushes use the `canari_forms_v2` channel and its "confirm" sound. In the code every social booking push uses the silent social channel, and only `form_reminder` uses the forms channel and the iOS sound ([sounds](../../frontend/sounds.md)). `social_booking_new` stays silent like every other booking notice: no new channel, no routing change, consistent with principle 3. A sound for it is a separate, reversible decision.

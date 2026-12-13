@@ -2670,6 +2670,14 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
       told.length = 0;
       await book(space.id, resourceIds[0], '10:30', '11:00', ALICE);
       expect(tos('booking_new')).toEqual([]);
+      // An account whose row lists no category at all (the empty array) stays opted out.
+      await q(
+        `UPDATE notification_preference SET "enabledCategories" = '[]', "disabledCategories" = '[]' WHERE "userId" = $1`,
+        [ORGA]
+      );
+      told.length = 0;
+      await book(space.id, resourceIds[0], '11:00', '11:30', ALICE);
+      expect(tos('booking_new')).toEqual([]);
       await q(`DELETE FROM notification_preference WHERE "userId" = $1`, [ORGA]);
     });
 

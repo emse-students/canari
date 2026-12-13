@@ -179,7 +179,9 @@ export interface DeletedBookingNotice {
  * - an EDIT (owner, 2026-11-02): the people ADDED (`booking_added`), the people REMOVED
  *   (`booking_removed`), and - when the time changed - those who STAY (`booking_changed`), each
  *   with the booking's NEW start in `meta`.
- * - the organiser is never told of a booking or a cancellation (Q-R7).
+ * - a NEW BOOKING (decision 2026-12-13, `requested`): the managers of its space who opted in
+ *   (`booking_managers`, off by default), never the booker. The organiser is still never told of a
+ *   cancellation (Q-R7), an open follow-up.
  */
 @Injectable()
 export class BookingNotificationsService {

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import {
   BookingNotificationsService,
   bookingNoticeMeta,
@@ -218,6 +219,11 @@ describe('requested (a booking tells the managers who opted in, 2026-12-13)', ()
   it('never throws: a failed read is logged and the booking stands', async () => {
     const { service, query } = build({ associationId: 'asso', managers: ['m1'], optedIn: [] });
     query.mockRejectedValueOnce(new Error('db down'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     await expect(service.requested('b1', 'booker')).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0][0]).toContain('requested not told for b1');
+    expect(error.mock.calls[0][0]).toContain('db down');
+    error.mockRestore();
   });
 });

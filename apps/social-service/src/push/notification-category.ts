@@ -180,6 +180,9 @@ export const NOTIFICATION_TYPE_CATEGORY: Readonly<Record<NotificationType, strin
   booking_reminder: 'bookings',
   booking_changed: 'bookings',
   booking_removed: 'bookings',
+  // The opt-in is enforced ONLY where `booking_new` is written, `BookingNotificationsService.requested`
+  // (through `recipientsOptedIn`): the bell and the push gates do not re-read it, so any second
+  // writer of `booking_new` must go through `recipientsOptedIn` too.
   booking_new: BOOKING_MANAGERS_CATEGORY,
   booking_open: 'bookings',
   member_repost: 'posts',
