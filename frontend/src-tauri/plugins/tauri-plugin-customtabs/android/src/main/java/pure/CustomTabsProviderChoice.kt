@@ -33,3 +33,13 @@ internal fun chooseCustomTabsProvider(defaultPackage: String?, providers: List<S
     if (defaultPackage != null && defaultPackage in providers) return defaultPackage
     return PREFERRED_PROVIDERS.firstOrNull { it in providers } ?: providers.first()
 }
+
+/** The package the OS answers for "the system chooser": no default browser is set. */
+private const val SYSTEM_CHOOSER = "android"
+
+/**
+ * The default https handler, or null when there is none: the system chooser (package `android`) is
+ * what the OS answers when the member never picked a default, and it is not a browser.
+ */
+internal fun defaultBrowserPackage(resolved: String?): String? =
+    resolved?.takeUnless { it == SYSTEM_CHOOSER }

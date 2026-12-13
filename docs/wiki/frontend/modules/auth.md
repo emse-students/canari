@@ -2233,7 +2233,7 @@ to the hardware-held key is unfinished), every other device B seals its stores u
 PBKDF2(PIN, OLD salt). No PIN can derive that key again, because the old salt is cached nowhere, on
 purpose. So B's history became unopenable at its next lock. B's gate then offered the "ancien PIN"
 recovery, which derives the old key from the CURRENT salt and so can only fail after a reset
-([backlog](../../backlog.d/p2-re-registering-the-pin-verifier-strands-every-other-client-silently-and-only.md)).
+([backlog](../../backlog.d/p3-re-registering-the-pin-verifier-strands-every-other-client-silently-and-only.md)).
 The alternative, restarting B as a new device at once, loses that history; it was refused under
 principle 2.
 

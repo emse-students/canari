@@ -1,6 +1,7 @@
 package fr.emse.canari
 
 import app.tauri.customtabs.chooseCustomTabsProvider
+import app.tauri.customtabs.defaultBrowserPackage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -31,5 +32,28 @@ class CustomTabsProviderChoiceTest {
     @Test
     fun `no provider answers null so the caller logs and opens the external browser`() {
         assertNull(chooseCustomTabsProvider("org.lineageos.jelly", emptyList()))
+    }
+
+    @Test
+    fun `Chrome channels are tried in order stable then beta then dev`() {
+        assertEquals("com.chrome.beta", chooseCustomTabsProvider(null, listOf("com.chrome.dev", "com.chrome.beta")))
+        assertEquals("com.android.chrome", chooseCustomTabsProvider("org.lineageos.jelly", listOf("com.chrome.dev", "com.chrome.beta", "com.android.chrome")))
+    }
+
+    @Test
+    fun `a null default with Chrome present still gets Chrome`() {
+        assertEquals("com.android.chrome", chooseCustomTabsProvider(null, listOf("org.mozilla.firefox", "com.android.chrome")))
+    }
+
+    @Test
+    fun `a default that is not a provider is never chosen`() {
+        assertEquals("org.example.browser", chooseCustomTabsProvider("org.lineageos.jelly", listOf("org.example.browser")))
+    }
+
+    @Test
+    fun `the system chooser is no default browser`() {
+        assertNull(defaultBrowserPackage("android"))
+        assertNull(defaultBrowserPackage(null))
+        assertEquals("org.lineageos.jelly", defaultBrowserPackage("org.lineageos.jelly"))
     }
 }
