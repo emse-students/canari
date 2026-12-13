@@ -359,28 +359,25 @@ fn graine_seeds(bytes: &[u8]) -> Option<Vec<serde_json::Value>> {
 /// statement), `None` for any other event. Only the plaintext the decrypt already produced is read: the
 /// author-signed `sentAt` rides with it so the receiver can bound the server's date.
 pub fn name_statement_of(event: &str, data: &str, sent_at: i64) -> Option<serde_json::Value> {
-    // A `memberAdded` frame carries the group's dated name for the people it adds (`groupName`, one
-    // string): the one frame a phone that was closed when it was admitted decrypts in its OWN epoch
-    // (the creation's statement is in an earlier one, the join push is refused for an offline device,
-    // and a silent statement is never decrypted by a closed app). It is read as the plain statement
-    // the inviter's device holds: same signed `sentAt`, same bound, same rank as a `groupNamed`.
+    // A `memberAdded` frame carries the group's DATED name for the people it adds (`groupName`, the
+    // inviter's `{ name, at, statement?, renameAt?, by? }`): the one frame a phone that was closed when
+    // it was admitted decrypts in its OWN epoch (the creation's statement is in an earlier one, the join
+    // push is refused for an offline device, and a silent statement is never decrypted by a closed app).
+    // It is a RESTATEMENT, never a statement: every member's phone reads this visible frame and any
+    // member can send one, so the copy takes it only onto a name no frame dated yet, with the date the
+    // inviter states (`learn_group_name`), exactly as the app takes a join push's.
     if event == "memberAdded" {
-        let name = serde_json::from_str::<serde_json::Value>(data)
+        let dated = serde_json::from_str::<serde_json::Value>(data)
             .ok()
-            .and_then(|d| {
-                d.get("groupName")
-                    .and_then(|n| n.as_str())
-                    .map(str::to_owned)
-            })
-            .filter(|n| !n.trim().is_empty());
-        let Some(name) = name else {
+            .and_then(|d| d.get("groupName").filter(|n| n.is_object()).cloned());
+        let Some(dated) = dated else {
             log::debug!("[PushBG] a memberAdded frame carries no group name");
             return None;
         };
-        log::debug!("[PushBG] a name statement rides this memberAdded frame");
+        log::debug!("[PushBG] a name restatement rides this memberAdded frame");
         return Some(serde_json::json!({
-            "event": "groupNamed",
-            "data": serde_json::json!({ "name": name }).to_string(),
+            "event": crate::commands::group_names::NAME_RESTATEMENT_EVENT,
+            "data": dated.to_string(),
             "sentAt": sent_at,
         }));
     }
@@ -1384,26 +1381,37 @@ mod tests {
     /// it over as the plain statement the copy already learns from. Without the name it hands over
     /// none, and the banner is unchanged.
     #[test]
-    fn a_member_added_frame_carrying_the_name_is_read_as_a_statement() {
-        let named = r#"{"newUsers":["bob"],"groupName":"Les ROOTz"}"#;
-        let info =
-            extract_full_message_info(&system_frame("memberAdded", named), PushLanguage::French);
+    fn a_member_added_frame_carrying_the_name_hands_it_over_as_a_restatement() {
+        let named = r#"{"newUsers":["bob"],"groupName":{"name":"Les ROOTz","at":1700000000000,"statement":true}}"#;
+        let mut frame = system_frame("memberAdded", named);
+        // A real signed `sentAt` (AppMessage field 8): the frame the phone reads always carries one.
+        write_tag(&mut frame, 8, 0);
+        write_varint(&mut frame, 1_700_000_005_000);
+        let info = extract_full_message_info(&frame, PushLanguage::French);
         assert_eq!(info["ok"], true, "the join banner is still drawn");
-        assert_eq!(info["nameStatement"]["event"], "groupNamed");
+        assert_eq!(
+            info["nameStatement"]["event"],
+            crate::commands::group_names::NAME_RESTATEMENT_EVENT,
+            "a RESTATEMENT, never a plain statement dated by this frame"
+        );
         let data: serde_json::Value =
             serde_json::from_str(info["nameStatement"]["data"].as_str().unwrap()).unwrap();
         assert_eq!(data["name"], "Les ROOTz");
-        assert!(info["nameStatement"]["sentAt"].is_number());
+        assert_eq!(data["at"], 1_700_000_000_000_i64);
+        assert_eq!(info["nameStatement"]["sentAt"], 1_700_000_005_000_i64);
 
         for bare in [
             r#"{"newUsers":["bob"]}"#,
-            r#"{"newUsers":["bob"],"groupName":"  "}"#,
+            r#"{"newUsers":["bob"],"groupName":"Les ROOTz"}"#,
             r#"{"newUsers":["bob"],"groupName":7}"#,
             "not json",
         ] {
             let info =
                 extract_full_message_info(&system_frame("memberAdded", bare), PushLanguage::French);
-            assert!(info.get("nameStatement").is_none(), "no name in {bare}");
+            assert!(
+                info.get("nameStatement").is_none(),
+                "no restatement in {bare}"
+            );
         }
     }
 

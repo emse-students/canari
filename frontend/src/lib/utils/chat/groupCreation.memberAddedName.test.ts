@@ -79,7 +79,7 @@ describe('the memberAdded frame names the group for its newcomers', () => {
     await inviteMembersToGroup(['bob'], row as never, d.deps as never);
     expect(memberAddedData(d.mlsService)).toMatchObject({
       newUsers: ['bob'],
-      groupName: 'Les ROOTz',
+      groupName: { name: 'Les ROOTz', at: 1_700_000_000_000, statement: true },
     });
   });
 
