@@ -3,6 +3,7 @@
  * A salon with NO provable preview gets one from a fetched tail (owner, 2026-12-13), for the rows
  * SHOWN only, with ONE request each and never while the stream is down.
  */
+import { flushMacrotask } from '../../../test/flush';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 
@@ -183,7 +184,7 @@ it('a live edit while the answer is in flight leaves no line', async () => {
   release([{ id: 'n1', silent: false }]);
   await tick();
   await vi.waitFor(() => expect(tile(BARE)).not.toBeNull());
-  await new Promise((r) => setTimeout(r, 50));
+  for (let i = 0; i < 5; i++) await flushMacrotask();
   await tick();
   expect(tile(BARE).textContent).not.toContain('fetched line');
 });
@@ -230,7 +231,7 @@ it('stops the loop when the panel is torn down: no further salon is requested af
   void unmount(mounted);
   mounted = null;
   release();
-  await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 5; i++) await flushMacrotask();
   expect(listMessages).toHaveBeenCalledTimes(1);
   extraConvs().delete(EXTRA1);
   extraConvs().delete(EXTRA2);
@@ -248,7 +249,7 @@ it('never requests a salon that left the shown rows while the loop was mid-way',
   const gone = first === rawId(EXTRA1) ? EXTRA2 : EXTRA1;
   extraConvs().delete(gone);
   release();
-  await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 5; i++) await flushMacrotask();
   expect(asked()).not.toContain(rawId(gone));
   extraConvs().delete(EXTRA1);
   extraConvs().delete(EXTRA2);

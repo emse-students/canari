@@ -28,7 +28,7 @@ export interface FetchedSalonLine {
 }
 
 /** What a request carries from the moment it leaves, to be checked when its answer lands. */
-export interface TailTicket {
+interface TailTicket {
   key: string;
   salonRevision: number;
   streamCycle: number;

@@ -37,7 +37,7 @@ import {
 } from '$lib/utils/chat/salonTailLedger.svelte';
 
 /** How a request for one salon ended, for the caller's log and the tests. */
-export type SalonTailOutcome = 'skipped' | 'proven' | 'empty' | 'dropped' | 'failed';
+type SalonTailOutcome = 'skipped' | 'proven' | 'empty' | 'dropped' | 'failed';
 
 /**
  * The line a fetched tail proves, or null with the reason why it proves none.
