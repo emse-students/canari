@@ -30,6 +30,29 @@ object SocialSoundKinds {
         "social_campus_trend_video",
     )
 
+    /** Where a new channel's importance is inherited from: what its notices rode before 2026-12-13. */
+    fun importanceSourceId(channelId: String): String = when (channelId) {
+        "canari_posts", "canari_engagement" -> "canari_social"
+        else -> "canari_messages_v3" // device and sync notices rode the messages channel
+    }
+
+    /** IMPORTANCE_DEFAULT for the two social channels, IMPORTANCE_HIGH (like messages) for device and sync. */
+    fun defaultImportance(channelId: String): Int = when (channelId) {
+        "canari_posts", "canari_engagement" -> 3
+        else -> 4
+    }
+
+    /**
+     * The importance a new channel starts with: the user's own on the channel its notices rode before
+     * ([importanceSourceId]), else [defaultImportance]. Muting social therefore never hides the
+     * new-device security notice or the pending-send nudge, which were never social.
+     * [oldOf] gives (importance, hasUserSetImportance or null) of a channel id, or null if absent.
+     */
+    fun importanceFor(channelId: String, oldOf: (String) -> Pair<Int, Boolean?>?): Int {
+        val old = oldOf(importanceSourceId(channelId))
+        return ChannelSound.carriedImportance(defaultImportance(channelId), old?.first, old?.second)
+    }
+
     enum class Kind { FORM, COMMENT, POST, ENGAGEMENT, SILENT }
 
     /** The kind of a social push; a form notice and a comment win over the content keys. */

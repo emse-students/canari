@@ -60,3 +60,10 @@ raises the common gain only if it becomes the loudest). The social pips are the 
   a line, on the messages channel, replacing the same notification; a separate sound would need its own
   channel and a second notification for one event. The reply sound is therefore iOS-only for now (the
   iOS notice is a separate local notification). The file is rendered and bundled on Android too.
+
+## Importance of the four new Android channels
+
+Posts and engagement inherit the importance of the old `canari_social`; device and sync rode
+`canari_messages_v3`, so they inherit THAT one (default HIGH). Muting social therefore never hides
+the new-device security notice or the pending-send nudge. The rule is the pure
+`SocialSoundKinds.importanceFor`, pinned by `SocialSoundKindsTest`.

@@ -504,6 +504,17 @@ describe('buildInternalApnsRequest', () => {
     expect(
       sound({ type: 'social', contentKey: 'social_friend_comment', postId: 'p1', commentId: 'c1' })
     ).toBe(IOS_NOTIFICATION_SOUND.comment);
+    // A QUIET post or reaction update has no sound either, whatever its house sound would be.
+    for (const contentKey of ['social_association_post', 'social_reaction']) {
+      const quietAps = buildInternalApnsRequest('t', 'b', {
+        type: 'social',
+        contentKey,
+        postId: 'p1',
+        quiet: 'true',
+      }).payload.aps as Record<string, unknown>;
+      expect(quietAps).not.toHaveProperty('sound');
+      expect(quietAps['interruption-level']).toBe('passive');
+    }
     // The agenda, a live, a birthday, a booking are SILENT on Android (canari_social) and so
     // here: the `sound` key is absent (never "default"), the banner still shows (owner, 2026-12-13).
     for (const contentKey of [

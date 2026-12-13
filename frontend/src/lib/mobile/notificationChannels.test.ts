@@ -381,9 +381,10 @@ describe('the palette-A notification channels (2026-10-09)', () => {
     // They replace nothing sounding: the silent social channel is never carried as the user's "None",
     // only its importance is.
     expect(applicationKt).toContain('oldSocial?.takeIf { it.sound != null }');
-    expect(applicationKt).toContain(
-      'ChannelSoundAndroid.importance(NotificationManager.IMPORTANCE_DEFAULT, oldSocial)'
-    );
+    // Importance is inherited per channel through the pure SocialSoundKinds.importanceFor, never one
+    // social-wide carry: device and sync rode the messages channel (SocialSoundKindsTest pins the values).
+    expect(applicationKt).toContain('SocialSoundKinds.importanceFor(id)');
+    expect(applicationKt).not.toContain('IMPORTANCE_DEFAULT, oldSocial)');
     // The device and pending-send notices are posted on their own channel, not the messages one.
     expect(fcmServiceKt).toMatch(
       /NotificationCompat\.Builder\(context, CHANNEL_SYNC\)[\s\S]{0,200}R\.string\.app_name/

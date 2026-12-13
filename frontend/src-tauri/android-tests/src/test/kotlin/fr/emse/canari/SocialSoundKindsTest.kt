@@ -40,4 +40,42 @@ class SocialSoundKindsTest {
     fun `no key is in both lists`() {
         assertTrue(SocialSoundKinds.POST.intersect(SocialSoundKinds.ENGAGEMENT).isEmpty())
     }
+
+    private val MUTED = 0
+    private val HIGH = 4
+    private val DEFAULT = 3
+
+    @Test
+    fun `a muted social channel mutes posts and engagement but not device and sync`() {
+        val system = mapOf<String, Pair<Int, Boolean?>>(
+            "canari_social" to (MUTED to true),
+            "canari_messages_v3" to (HIGH to false),
+        )
+        val of = { id: String -> system[id] }
+        assertEquals(MUTED, SocialSoundKinds.importanceFor("canari_posts", of))
+        assertEquals(MUTED, SocialSoundKinds.importanceFor("canari_engagement", of))
+        assertEquals(HIGH, SocialSoundKinds.importanceFor("canari_device", of))
+        assertEquals(HIGH, SocialSoundKinds.importanceFor("canari_sync", of))
+    }
+
+    @Test
+    fun `device and sync follow the messages channel the user changed, not social`() {
+        val system = mapOf<String, Pair<Int, Boolean?>>(
+            "canari_social" to (HIGH to true),
+            "canari_messages_v3" to (MUTED to true),
+        )
+        val of = { id: String -> system[id] }
+        assertEquals(MUTED, SocialSoundKinds.importanceFor("canari_device", of))
+        assertEquals(MUTED, SocialSoundKinds.importanceFor("canari_sync", of))
+        assertEquals(HIGH, SocialSoundKinds.importanceFor("canari_posts", of))
+    }
+
+    @Test
+    fun `no old channel gives the defaults`() {
+        val none = { _: String -> null }
+        assertEquals(DEFAULT, SocialSoundKinds.importanceFor("canari_posts", none))
+        assertEquals(DEFAULT, SocialSoundKinds.importanceFor("canari_engagement", none))
+        assertEquals(HIGH, SocialSoundKinds.importanceFor("canari_device", none))
+        assertEquals(HIGH, SocialSoundKinds.importanceFor("canari_sync", none))
+    }
 }

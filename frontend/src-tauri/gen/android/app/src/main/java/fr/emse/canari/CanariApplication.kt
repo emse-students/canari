@@ -19,6 +19,7 @@ import fr.emse.canari.mail.MAIL_CHANNEL_ID
 import fr.emse.canari.push.KeystoreHealth
 import fr.emse.canari.push.ProcessExitLine
 import fr.emse.canari.sound.ChannelSound
+import fr.emse.canari.sound.SocialSoundKinds
 import java.io.File
 import java.time.ZoneId
 
@@ -606,7 +607,9 @@ class CanariApplication : Application() {
             }
             // Four channels born with their sound on 2026-12-13, each from a kind that used to be silent
             // or ride the messages channel. The silent `canari_social` is not the user's "None", so its
-            // sound is never carried (`takeIf { it.sound != null }`); its importance is.
+            // sound is never carried (`takeIf { it.sound != null }`); its importance is, for posts and
+            // engagement only. Device and sync rode the messages channel, so they inherit THAT importance
+            // (`SocialSoundKinds.importanceFor`): muting social never hides the new-device notice.
             val oldSocial = ChannelSoundAndroid.oldChannel(manager, listOf("canari_social"))
             for ((id, nameRes, descRes, raw) in listOf(
                 SoundChannel(CanariFirebaseMessagingService.CHANNEL_POSTS, R.string.notif_channel_posts_name, R.string.notif_channel_posts_desc, ChannelSound.RAW_POST),
@@ -619,11 +622,16 @@ class CanariApplication : Application() {
                     NotificationChannel(
                         id,
                         res.getString(nameRes),
-                        ChannelSoundAndroid.importance(NotificationManager.IMPORTANCE_DEFAULT, oldSocial)
+                        SocialSoundKinds.importanceFor(id) { sourceId ->
+                            manager.getNotificationChannel(sourceId)?.let {
+                                it.importance to (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) it.hasUserSetImportance() else null)
+                            }
+                        }
                     ).apply {
                         description = res.getString(descRes)
                         enableVibration(false)
-                        ChannelSoundAndroid.apply(this, context, oldSocial?.takeIf { it.sound != null }, raw, houseAttrs())
+                        val soundSource = if (SocialSoundKinds.importanceSourceId(id) == "canari_social") oldSocial?.takeIf { it.sound != null } else null
+                        ChannelSoundAndroid.apply(this, context, soundSource, raw, houseAttrs())
                     }
                 )
             }
