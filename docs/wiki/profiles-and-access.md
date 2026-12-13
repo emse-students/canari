@@ -3992,8 +3992,10 @@ every door (`institutionReachAdmitsUserSql`), the spaces narrow the organiser's 
 read grants, through `ReadOpts.spaceFilter`), and a `students` event closes the read-grant door.
 `eventReachesSpaceMatchingSql` (the agenda's space filter and the anonymous per-selection feed) asks
 the same filter, and a `staff` event reaches no space, as `postReachesSpaceSql` does. **Staff by
-campus is NOT applied to events**: the owner's decision of 2026-11-14 is for posts only, so an
-event's "Personnel" still reaches only the staff who already have a door (not decided, parked in
+campus IS applied to events** (owner, 2026-11-19; built 2026-12-13): `institutionReachStaffCampusDoorSql`, the post's door, is one more
+disjunct of the organiser's side of `eventVisibleToUserSql`, behind the same public gate, so an
+event ticking Saint-Etienne's spaces with the public "Personnel" or "Tous" reaches Saint-Etienne's
+staff and no other campus's (`institution-event-reach.integration.spec.ts`, the staff-by-campus case;
 [open-questions](open-questions.md#decided-2026-11-14-by-the-owner-oui-par-campus---an-institutions-personnel-public-reaches-every-staff-account-of-its-campuses)).
 
 **Co-organised events - decided by the lead, reversible:**

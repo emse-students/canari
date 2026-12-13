@@ -8853,7 +8853,7 @@ The owner's decision: a group whose creator kept the suggestion stores NO name -
 `createRemoteGroup(null)` (no `name` key; the `dm_groups.name` column stays NULL), the row stores
 `''`, and no MLS statement names it - and EVERY device draws it by its current members' first names,
 updated as people join or leave (Messenger and WhatsApp do the same). It fits
-[sealed names](../../backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md): the server never learns a name the members did not
+[sealed names](../../protocols/sealed-names.md): the server never learns a name the members did not
 choose, and the label is composed from what each device already holds.
 
 - **Who**: the user ids of the group's RATCHET TREE (`getGroupMemberIdentities`, local), not the

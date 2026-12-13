@@ -5,7 +5,7 @@
  * every device draws the label itself from two things it already holds: the group's ratchet tree
  * (who is in it) and its own display-name cache (what they are called). Nothing about the label
  * ever leaves the device, which is what principle 1 asks of a group's name (the sealed-names
- * entry, docs/wiki/backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md), and the
+ * entry, docs/wiki/protocols/sealed-names.md), and the
  * label follows the members because the tree does.
  *
  * WHY THE TREE AND NOT THE SERVER'S ROSTER. Every member's device holds the SAME tree at the same

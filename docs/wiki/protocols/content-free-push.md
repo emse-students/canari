@@ -135,7 +135,7 @@ the same way: it has nothing to admit.
 - **The send line is `[WELCOME_REQ] FCM welcome_request_pending ... mode=wake envelope=<8>`** (and
   `mode=full` for a full push), so the "sends minus served" count of section 5 sums it with
   `[SOCIAL_PUSH] sent ... mode=wake`; the fetch is the same `[PUSH_WAKE] served|gone envelope=<8>`.
-- **Where it meets the sealed names** ([encrypting the names](../backlog.d/p1-encrypt-the-names-of-groups-communities-and-salons.md)):
+- **Where it meets the sealed names** ([encrypting the names](../protocols/sealed-names.md)):
   nowhere - this push carries ids only, never a name, in both modes.
 
 ## 3. Where the fetched content comes from
