@@ -62,6 +62,14 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 [2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
 [device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
 
+## The readings of 2026-12-13 (`1.10.2-alpha.3`): a download lands in Downloads with no save dialog
+
+Taken by the lead on the Mi 9T (Android 16, `adb install -r` of the release APK, data kept), signed in on dev with the Alpha test account. Fixture: four bench pictures (`rdg13-1..4.jpg`, solid colours) pushed to the phone's gallery and sent as one 4-photo send into the account's Notes BEFORE the grant (the photo picker is itself a trip out of the app).
+
+| Check | Where | Result |
+| --- | --- | --- |
+| A download from the media viewer, with the microphone granted "only this time" ([mobile](frontend/mobile.md#a-one-time-microphone-or-camera-grant-ends-the-process-at-the-save-dialog-2026-12-13)) | Mi 9T | **PASS.** Microphone revoked, then granted "Uniquement cette fois-ci" from the voice-note button (`RECORD_AUDIO: granted=true, flags=[... ONE_TIME]`). In the viewer, Download wrote `267.jpg` into `/sdcard/Download` (logcat `GalleryPlugin: saveDownload: 3611 bytes published`); no system dialog opened, Canari stayed the resumed activity, no `one-time permission revoked` kill, the grant still `ONE_TIME` afterwards. A swipe to the next picture and Download wrote `268.jpg`, a DIFFERENT file (md5 `6dfe1060...` vs `71d7112a...`, the teal and the green picture), and a third `269.jpg` showed the toast "Enregistré dans Téléchargements : 269.jpg." |
+
 ## The reading of 2026-12-13 (`1.10.2-alpha.3`): a ranked win made offline is resent at the reconnect
 
 Taken by a reading agent on the Mi 9T (installed in place, data kept, signed in on `dev.canari-emse.fr` as the Alpha test account), app log read over CDP. It closes the PARTIAL of the [2026-12-01 sitting](#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts): the resend pass now also runs on the connectivity store's reconnect edge.

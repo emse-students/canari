@@ -22,6 +22,8 @@
   import { recentSalonRows, type RecentSalonRow } from '$lib/utils/chat/recentSalonRows';
   import { isSalonMuted } from '$lib/utils/chat/salonUnread';
   import { readStoredSalonPreviewLines } from '$lib/utils/chat/storedSalonPreview';
+  import { fetchedSalonLine, tailStreamIsUp } from '$lib/utils/chat/salonTailLedger.svelte';
+  import { fetchSalonTailPreview } from '$lib/utils/chat/salonTailPreview';
   import { getStorage } from '$lib/db';
   import { m } from '$lib/paraglide/messages';
 
@@ -73,7 +75,11 @@
         (conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined) ??
         (conv.serverLastMessageId
           ? storedSalonPreviews.get(row.key)?.get(conv.serverLastMessageId)
-          : undefined),
+          : undefined) ??
+        // Last resort: the salon's fetched TAIL, decrypted here and proven current by the ledger
+        // (salonTailLedger.svelte.ts). Evaluated live like the stored proof, so a live delete, edit
+        // or new message hides it at once.
+        fetchedSalonLine(row.key)?.content,
       lastActivityAt: conversationRecency(conv),
       order: conv,
       salon: row,
@@ -150,6 +156,53 @@
         }
       }
     })();
+  });
+
+  /**
+   * A SALON WITH NO PROVABLE PREVIEW GETS ONE, FOR THE ROWS ACTUALLY SHOWN (owner, 2026-12-13): once
+   * its stored copy was read and proves nothing, and nothing of it is in memory, its tail is fetched
+   * (ONE request per shown salon, `salonTailPreview.ts`) and decrypted on this device. The salon is
+   * not opened: no read mark, no unread change. The ledger dedupes (one request per stamp, none while
+   * a line stands or a request is in flight) and refuses an answer a live event overtook.
+   */
+  $effect(() => {
+    const uid = globalSession.userId ?? getSavedUserId() ?? '';
+    if (!uid || !globalSession.isLoggedIn || !tailStreamIsUp()) return;
+    const wanted = displayItems.flatMap((item) => {
+      const salon = item.salon;
+      if (!salon || salon.conv.messages?.length > 0) return [];
+      const stored = storedSalonPreviews.get(salon.key);
+      // The stored copy is read first; its proven line (the unread-counts proof) needs no request.
+      if (!stored) return [];
+      const id = salon.conv.serverLastMessageId;
+      if (id && stored.has(id)) return [];
+      return fetchedSalonLine(salon.key) ? [] : [salon];
+    });
+    if (wanted.length === 0) return;
+    // Teardown (a re-run when the shown rows change, the panel leaving): nothing more is asked for rows
+    // no longer shown - the cleanup runs at the next flush, before the loop continues. A re-run
+    // takes over the rest, and the ledger refuses a salon whose request is still in flight.
+    let torn = false;
+    void (async () => {
+      const [{ channelService }, crypto] = await Promise.all([
+        import('$lib/services/ChannelService'),
+        import('$lib/utils/chat/channelCrypto'),
+      ]);
+      for (const salon of wanted) {
+        if (torn || (globalSession.userId ?? getSavedUserId() ?? '') !== uid) return;
+        await fetchSalonTailPreview<InstanceType<typeof crypto.UnreadableRowTally>>({
+          salonKey: salon.key,
+          userIdLower: uid.toLowerCase(),
+          listMessages: (id, limit) => channelService.listMessages(id, limit),
+          decodePage: crypto.decodeChannelMessagePage,
+          makeTally: (id) => new crypto.UnreadableRowTally(id),
+          log: (line) => console.debug(line),
+        });
+      }
+    })().catch((e) => console.warn('[POSTS] salon tail previews not fetched:', e));
+    return () => {
+      torn = true;
+    };
   });
 
   const isLoading = $derived(idbLoading && displayItems.length === 0);
