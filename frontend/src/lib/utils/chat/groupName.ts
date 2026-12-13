@@ -288,21 +288,22 @@ export function restatedGroupName(
 }
 
 /**
- * The name a `memberAdded` frame carries for the people it adds: the DATED name this device holds
- * (`restatedGroupName`: name, date, rank), as `{ groupName }`, or `{}` when no frame ever dated it or the row is not a
+ * The name a `memberAdded` frame relays to the people it adds: this device's name for the group, as
+ * `{ groupName }` (a plain string, no date, no rank), or `{}` when no frame ever dated it or the row is not a
  * group's. THE LINK A DEAD NEWCOMER NEEDS: it joins at the epoch AFTER the Add, so it can read neither
  * the creation's statement (sent in an earlier epoch), nor - while offline - the inviter's join push
  * (an addressed frame, refused for a device not connected), and the silent statements a closed phone
  * never decrypts. This frame is VISIBLE and in the newcomer's own epoch, so the push decrypt that
- * draws its banner reads the name from the same plaintext and teaches the device's sealed copy
- * (`name_statement_of`, proto_fields.rs) - as a RESTATEMENT: every member phone reads this frame and any
- * member can send one, so it is taken only onto a name no frame dated yet and keeps the date the
- * inviter states, never this frame time (the rule of `withRestatedGroupName`). The name rides inside
- * the MLS frame: the server never sees it.
+ * draws its banner reads the name from the same plaintext (`name_statement_of`, proto_fields.rs).
+ * It is a PROVISIONAL RELAY, never a statement: every member phone reads this frame and any member
+ * can send one, so the native copy takes it only for a newcomer named in `newUsers` that holds no
+ * name, with no standing of its own, and any other word (the app's, a real statement, a later relay)
+ * overrides it (`learn_group_name`, group_names.rs). The name rides inside the MLS frame: the server
+ * never sees it.
  */
 export function memberAddedNameField(
   row: { name: string; nameAt?: number; conversationType?: string } & NameRank
-): { groupName?: DatedGroupName } {
+): { groupName?: string } {
   if ((row.conversationType ?? 'group') !== 'group') {
     console.debug('[GROUP_NAME] memberAdded carries no name: the conversation is not a group');
     return {};
@@ -312,7 +313,7 @@ export function memberAddedNameField(
     console.debug('[GROUP_NAME] memberAdded carries no name: no frame has dated this one');
     return {};
   }
-  return { groupName: dated };
+  return { groupName: dated.name };
 }
 
 /**

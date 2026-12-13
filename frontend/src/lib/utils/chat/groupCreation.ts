@@ -1194,7 +1194,7 @@ async function attemptBulkAddition(
           mlsService,
           conversation.id,
           'memberAdded',
-          // The group's dated name rides along, as a RESTATEMENT (a relay, never a statement): a newcomer admitted while its app is closed reads it
+          // The group's name rides along, as a provisional RELAY (never a statement): a newcomer admitted while its app is closed reads it
           // from THIS frame (it is in the epoch the Welcome opens), as nothing else reaches it.
           {
             newUsers: [...announcedUsers],

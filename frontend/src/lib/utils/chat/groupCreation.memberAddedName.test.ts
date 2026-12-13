@@ -73,13 +73,13 @@ function memberAddedData(mlsService: ReturnType<typeof inviter>['mlsService']) {
 describe('the memberAdded frame names the group for its newcomers', () => {
   beforeEach(() => vi.spyOn(console, 'debug').mockImplementation(() => {}));
 
-  it('carries the dated name of a named group', async () => {
+  it('carries the name of a named group', async () => {
     const d = inviter();
     const row = { id: 'g1', name: 'Les ROOTz', nameAt: 1_700_000_000_000, nameFromStatement: true };
     await inviteMembersToGroup(['bob'], row as never, d.deps as never);
     expect(memberAddedData(d.mlsService)).toMatchObject({
       newUsers: ['bob'],
-      groupName: { name: 'Les ROOTz', at: 1_700_000_000_000, statement: true },
+      groupName: 'Les ROOTz',
     });
   });
 

@@ -207,6 +207,20 @@ pub(crate) struct DatedName {
     pub standing: NameStanding,
 }
 
+/// The name a frame's data carries under `key`, trimmed: the one check a statement and a relayed name
+/// share (a string, not empty once trimmed).
+fn name_field<'a>(data: &'a serde_json::Value, key: &str) -> Result<&'a str, NameRefusal> {
+    let name = data
+        .get(key)
+        .and_then(|n| n.as_str())
+        .ok_or(NameRefusal::NotAName)?
+        .trim();
+    if name.is_empty() {
+        return Err(NameRefusal::EmptyName);
+    }
+    Ok(name)
+}
+
 /// Reads the name statement a push decrypt found (`proto_fields::name_statement_of`:
 /// `{"event", "data", "sentAt"}`), dated by `server_at_ms`, the server's acceptance time of the frame
 /// (the push's `createdAt`). `Ok(None)` for any other event: not a statement, nothing to learn.
@@ -233,14 +247,7 @@ pub(crate) fn read_name_statement(
         .and_then(|d| d.as_str())
         .and_then(|d| serde_json::from_str(d).ok())
         .unwrap_or(serde_json::Value::Null);
-    let name = data
-        .get(if rename { "newName" } else { "name" })
-        .and_then(|n| n.as_str())
-        .ok_or(NameRefusal::NotAName)?
-        .trim();
-    if name.is_empty() {
-        return Err(NameRefusal::EmptyName);
-    }
+    let name = name_field(&data, if rename { "newName" } else { "name" })?;
     if server_at_ms <= 0 {
         return Err(NameRefusal::NoServerTime);
     }
@@ -285,22 +292,25 @@ pub(crate) fn read_name_statement(
     }))
 }
 
-/// The event word of a RESTATED name (`proto_fields::name_statement_of` builds it from a `memberAdded`
-/// frame). Not a statement: a relay of the date the inviter holds, taken only onto a name no frame
-/// has dated yet ([`learn_group_name`]).
-pub(crate) const NAME_RESTATEMENT_EVENT: &str = "groupNameRestated";
+/// The event word of a RELAYED name (`proto_fields::name_statement_of` builds it from a `memberAdded`
+/// frame). NOT a statement: it never enters the order ([`name_supersedes`]); it is a provisional name
+/// for a newcomer that holds none ([`learn_group_name`]).
+pub(crate) const NAME_RELAY_EVENT: &str = "groupNameRelayed";
 
-/// Reads a RESTATED name, `{"event": NAME_RESTATEMENT_EVENT, "data": <the inviter's dated name as a
-/// JSON string>}`, bounded like the join push's (`boundedRestatedGroupName`, `groupName.ts`): the date
-/// the inviter states is one the server gave a frame it read, so it may not lie after the server's
-/// acceptance of THIS frame (`server_at_ms`), and a restated answer's rename date may not lie after its
-/// own. The standing it takes is the one RESTATED, never this frame's time: a relay does not date.
-/// `Ok(None)` for any other event.
-pub(crate) fn read_name_restatement(
+/// A name relayed by a `memberAdded` frame, and the people that frame adds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NameRelay {
+    pub name: String,
+    pub new_users: Vec<String>,
+}
+
+/// Reads a RELAYED name, `{"event": NAME_RELAY_EVENT, "data": {"name", "newUsers"}}` (data a JSON
+/// string). It carries NO date and NO rank: every member's phone reads the visible frame and any member
+/// can send one, so there is nothing in it to order by. `Ok(None)` for any other event.
+pub(crate) fn read_name_relay(
     statement: &serde_json::Value,
-    server_at_ms: i64,
-) -> Result<Option<DatedName>, NameRefusal> {
-    if statement.get("event").and_then(|e| e.as_str()) != Some(NAME_RESTATEMENT_EVENT) {
+) -> Result<Option<NameRelay>, NameRefusal> {
+    if statement.get("event").and_then(|e| e.as_str()) != Some(NAME_RELAY_EVENT) {
         return Ok(None);
     }
     let data: serde_json::Value = statement
@@ -308,44 +318,18 @@ pub(crate) fn read_name_restatement(
         .and_then(|d| d.as_str())
         .and_then(|d| serde_json::from_str(d).ok())
         .unwrap_or(serde_json::Value::Null);
-    let name = data
-        .get("name")
-        .and_then(|n| n.as_str())
-        .ok_or(NameRefusal::NotAName)?
-        .trim();
-    if name.is_empty() {
-        return Err(NameRefusal::EmptyName);
-    }
-    if server_at_ms <= 0 {
-        return Err(NameRefusal::NoServerTime);
-    }
-    let whole = |key: &str| {
-        data.get(key)
-            .and_then(serde_json::Value::as_f64)
-            .filter(|a| a.is_finite() && a.fract() == 0.0 && *a > 0.0)
-            .map(|a| a as i64)
-    };
-    let at = whole("at").ok_or(NameRefusal::NoSignedTime)?;
-    if at > server_at_ms {
-        return Err(NameRefusal::ServerTimeOutOfBound);
-    }
-    let statement_rank = data.get("statement").and_then(serde_json::Value::as_bool) == Some(true);
-    let rename_at = if statement_rank && data.get("renameAt").is_some() {
-        match whole("renameAt") {
-            Some(r) if r <= at => Some(r),
-            _ => return Err(NameRefusal::UnboundedRenameTime),
-        }
-    } else {
-        None
-    };
-    Ok(Some(DatedName {
-        name: name.to_string(),
-        standing: NameStanding {
-            at,
-            statement: statement_rank,
-            rename_at,
-        },
-    }))
+    let name = name_field(&data, "name")?.to_string();
+    let new_users = data
+        .get("newUsers")
+        .and_then(|u| u.as_array())
+        .map(|u| {
+            u.iter()
+                .filter_map(|v| v.as_str())
+                .map(|v| v.trim().to_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Some(NameRelay { name, new_users }))
 }
 
 /// The names and standings one sealed copy holds. A group with no standing is UNDATED.
@@ -353,6 +337,9 @@ pub(crate) fn read_name_restatement(
 pub(crate) struct HeldSet {
     pub names: BTreeMap<String, String>,
     pub standings: BTreeMap<String, NameStanding>,
+    /// The groups whose name was only RELAYED by a `memberAdded` frame: PROVISIONAL, with no standing,
+    /// and overridden by any other word ([`learn_group_name`]).
+    pub relayed: std::collections::BTreeSet<String>,
 }
 
 impl HeldSet {
@@ -367,6 +354,7 @@ impl HeldSet {
         for id in &dropped {
             self.names.remove(id);
             self.standings.remove(id);
+            self.relayed.remove(id);
         }
         log::warn!("[GROUP_NAME_MIRROR] over {GROUP_NAMES_MAX} groups - {excess} dropped");
         dropped
@@ -383,6 +371,14 @@ impl HeldSet {
         let mut inner = serde_json::json!({ "userId": owner, "groups": self.names });
         if !standing.is_empty() {
             inner["standing"] = standing.into();
+        }
+        let relayed: Vec<&String> = self
+            .relayed
+            .iter()
+            .filter(|id| self.names.contains_key(*id))
+            .collect();
+        if !relayed.is_empty() {
+            inner["relayed"] = serde_json::json!(relayed);
         }
         inner
     }
@@ -404,6 +400,13 @@ impl HeldSet {
                 }
                 if let Some(parsed) = NameStanding::from_json(value) {
                     set.standings.insert(id.clone(), parsed);
+                }
+            }
+        }
+        if let Some(relayed) = inner.get("relayed").and_then(|g| g.as_array()) {
+            for id in relayed.iter().filter_map(|v| v.as_str()) {
+                if set.names.contains_key(id) && !set.standings.contains_key(id) {
+                    set.relayed.insert(id.to_string());
                 }
             }
         }
@@ -528,9 +531,10 @@ pub(crate) enum NameLesson {
     Taken,
     /// The copy already holds a name that supersedes it: the ordinary outcome of a frame read twice.
     NotNewer,
-    /// A RESTATED name (a `memberAdded` frame's) met an entry a frame already dated: a relay does not
-    /// beat it.
-    AlreadyDated,
+    /// A RELAYED name (a `memberAdded` frame's) met a copy that already holds a name of its own.
+    AlreadyHeld,
+    /// A RELAYED name from a frame that does not add THIS device's user: only a newcomer can lack the name.
+    NotNewcomer,
     /// The frame is not a name statement the app would take.
     Refused(NameRefusal),
     /// The push declared the conversation a DM: its name is the peer's, never the members' to state
@@ -559,7 +563,8 @@ impl NameLesson {
         match self {
             NameLesson::Taken => "learned".to_string(),
             NameLesson::NotNewer => "not-newer".to_string(),
-            NameLesson::AlreadyDated => "already-dated".to_string(),
+            NameLesson::AlreadyHeld => "already-held".to_string(),
+            NameLesson::NotNewcomer => "not-newcomer".to_string(),
             NameLesson::Refused(cause) => format!("refused-{}", cause.token()),
             NameLesson::NotAGroup => "not-a-group".to_string(),
             NameLesson::OverCap => "over-cap".to_string(),
@@ -603,15 +608,30 @@ pub(crate) fn learn_group_name(
         log::error!("[GROUP_NAME_MIRROR] the offered name statement does not parse");
         return NameLesson::Unreadable;
     };
-    // A RESTATED name (from a memberAdded frame) is read by its own rule and taken only onto an undated entry.
-    let restated = statement.get("event").and_then(|e| e.as_str()) == Some(NAME_RESTATEMENT_EVENT);
-    let read = if restated {
-        read_name_restatement(&statement, server_at_ms)
+    // A RELAYED name (from a memberAdded frame) never enters the order: it is read by its own rule and
+    // taken, provisionally, only by the newcomer that holds no name.
+    let relayed = statement.get("event").and_then(|e| e.as_str()) == Some(NAME_RELAY_EVENT);
+    let read = if relayed {
+        read_name_relay(&statement).map(|r| {
+            r.map(|r| {
+                (
+                    DatedName {
+                        name: r.name,
+                        standing: NameStanding {
+                            at: 0,
+                            statement: true,
+                            rename_at: None,
+                        },
+                    },
+                    Some(r.new_users),
+                )
+            })
+        })
     } else {
-        read_name_statement(&statement, server_at_ms)
+        read_name_statement(&statement, server_at_ms).map(|r| r.map(|d| (d, None)))
     };
-    let dated = match read {
-        Ok(Some(dated)) => dated,
+    let (dated, new_users) = match read {
+        Ok(Some(read)) => read,
         Ok(None) => return NameLesson::NoStatement,
         Err(cause) => {
             log::warn!(
@@ -631,6 +651,16 @@ pub(crate) fn learn_group_name(
         return NameLesson::NotAGroup;
     }
     let viewer = viewer.trim().to_lowercase();
+    if let Some(new_users) = &new_users {
+        // ONLY THE NEWCOMER can be missing the name: an existing member holds it, and a frame that
+        // does not add this device's user is nothing for it to learn from.
+        if !new_users.iter().any(|u| *u == viewer) {
+            log::debug!(
+                "[GROUP_NAME_MIRROR] a relayed name for a frame adding someone else - ignored"
+            );
+            return NameLesson::NotNewcomer;
+        }
+    }
     let group_id = group_id.trim();
     if dated.name == group_id || is_raw_id(&dated.name) {
         log::warn!("[GROUP_NAME_MIRROR] the statement names the group by an id - refused");
@@ -665,19 +695,30 @@ pub(crate) fn learn_group_name(
             return NameLesson::Skipped(absent);
         }
     };
-    if restated && set.standings.contains_key(group_id) {
-        // A relay does not beat a name a frame dated: the copy already holds one this device read.
-        log::debug!("[GROUP_NAME_MIRROR] a restated name meets a dated entry - kept");
-        return NameLesson::AlreadyDated;
-    }
-    if let Some(held) = set.names.get(group_id) {
-        if !name_supersedes(&name, &dated.standing, held, set.standings.get(group_id)) {
-            log::debug!("[GROUP_NAME_MIRROR] the held name supersedes the statement - kept");
-            return NameLesson::NotNewer;
+    if relayed {
+        // PROVISIONAL: taken only where the copy holds no name of its own (a previous relay is replaced),
+        // and with no standing, so any other word overrides it.
+        if set.names.contains_key(group_id) && !set.relayed.contains(group_id) {
+            log::debug!("[GROUP_NAME_MIRROR] a relayed name meets a held name - kept");
+            return NameLesson::AlreadyHeld;
         }
+        set.names.insert(group_id.to_string(), name);
+        set.standings.remove(group_id);
+        set.relayed.insert(group_id.to_string());
+    } else {
+        if let Some(held) = set.names.get(group_id) {
+            // A provisional (relayed) entry never blocks: any statement replaces it, whatever its date.
+            if !set.relayed.contains(group_id)
+                && !name_supersedes(&name, &dated.standing, held, set.standings.get(group_id))
+            {
+                log::debug!("[GROUP_NAME_MIRROR] the held name supersedes the statement - kept");
+                return NameLesson::NotNewer;
+            }
+        }
+        set.names.insert(group_id.to_string(), name);
+        set.standings.insert(group_id.to_string(), dated.standing);
+        set.relayed.remove(group_id);
     }
-    set.names.insert(group_id.to_string(), name);
-    set.standings.insert(group_id.to_string(), dated.standing);
     let dropped = set.enforce_cap();
     if dropped.iter().any(|id| id == group_id) {
         // The newcomer itself went: the copy is unchanged, so nothing is written.
@@ -1321,81 +1362,139 @@ mod tests {
         assert_eq!(answer.standing, standing(T0, true, Some(T0 - 5)));
     }
 
-    /// A `memberAdded` frame's restated name, as `name_statement_of` hands it over.
-    fn restatement(name: &str, at: i64, statement: bool, rename_at: Option<i64>) -> String {
-        let mut data = serde_json::json!({ "name": name, "at": at });
-        if statement {
-            data["statement"] = true.into();
-        }
-        if let Some(r) = rename_at {
-            data["renameAt"] = r.into();
-        }
+    /// A `memberAdded` frame's relayed name, as `name_statement_of` hands it over.
+    fn relay(name: &str, new_users: &[&str]) -> String {
         serde_json::json!({
-            "event": NAME_RESTATEMENT_EVENT,
-            "data": data.to_string(),
+            "event": NAME_RELAY_EVENT,
+            "data": serde_json::json!({ "name": name, "newUsers": new_users }).to_string(),
         })
         .to_string()
     }
 
-    /// THE REVIEW'S BLOCKER: a `memberAdded` frame reaches EVERY member's phone and any member can send
-    /// one, so its name is a RELAY. It may date an entry nothing dated, never replace one.
+    /// A relay onto an empty copy is taken PROVISIONALLY: no standing, so the WebView's own word
+    /// (undated included) replaces it, and so does any real statement.
     #[test]
-    fn a_restated_name_is_taken_onto_an_empty_copy_with_the_date_it_restates() {
-        let dir = temp_dir("restate-empty");
+    fn a_relayed_name_is_taken_onto_an_empty_copy_and_any_other_word_overrides_it() {
+        let dir = temp_dir("relay-empty");
         assert_eq!(
             learn(
                 &dir,
                 OWNER,
                 Some(&KEY),
                 "g1",
-                &restatement("Les ROOTz", T0, true, None),
-                T0 + 5_000
+                &relay("Relayed", &[OWNER]),
+                T0
             ),
             NameLesson::Taken
         );
         assert_eq!(
             lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
-            Ok("Les ROOTz".into())
+            Ok("Relayed".into())
         );
-        // The standing is the RESTATED one (T0), never the frame's own time (T0 + 5000): a later
-        // statement dated between the two still supersedes it.
+        // The WebView's rank-0 (undated) name wins over the provisional one.
+        replace_group_names(
+            &dir,
+            OWNER,
+            &KEY,
+            &names(&[("g1", "WebView")]),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
+            Ok("WebView".into())
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_real_statement_overrides_a_provisional_name_whatever_its_date() {
+        let dir = temp_dir("relay-then-statement");
+        learn(
+            &dir,
+            OWNER,
+            Some(&KEY),
+            "g1",
+            &relay("Relayed", &[OWNER]),
+            T0,
+        );
+        // An OLD statement still wins: a provisional entry never blocks anything.
         assert_eq!(
             learn(
                 &dir,
                 OWNER,
                 Some(&KEY),
                 "g1",
-                &statement("Later", T0 + 1_000, None),
-                T0 + 1_000
+                &statement("Real", T0 - 1_000, None),
+                T0 - 1_000
             ),
             NameLesson::Taken
         );
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn a_restated_name_never_replaces_a_dated_entry_and_the_webview_keeps_its_own() {
-        let dir = temp_dir("restate-dated");
-        let held = BTreeMap::from([("g1".to_string(), standing(T0, true, None))]);
-        replace_group_names(&dir, OWNER, &KEY, &names(&[("g1", "Les ROOTz")]), &held).unwrap();
-        // A forged or stale relay, newer than anything held and of the best rank it can claim.
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
+            Ok("Real".into())
+        );
+        // Now held for real: a relay is refused.
         assert_eq!(
             learn(
                 &dir,
                 OWNER,
                 Some(&KEY),
                 "g1",
-                &restatement("Forged", T0 + 60_000, false, None),
-                T0 + 60_000
+                &relay("Forged", &[OWNER]),
+                T0
             ),
-            NameLesson::AlreadyDated
+            NameLesson::AlreadyHeld
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_second_relay_replaces_a_provisional_one() {
+        let dir = temp_dir("relay-twice");
+        learn(&dir, OWNER, Some(&KEY), "g1", &relay("First", &[OWNER]), T0);
+        assert_eq!(
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &relay("Second", &[OWNER]),
+                T0
+            ),
+            NameLesson::Taken
         );
         assert_eq!(
             lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
-            Ok("Les ROOTz".into())
+            Ok("Second".into())
         );
-        // The WebView's restatement of its own name then wins, as it always did.
-        replace_group_names(&dir, OWNER, &KEY, &names(&[("g1", "Les ROOTz")]), &held).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE REVIEW'S BLOCKER: the WebView writes entries with NO standing; a forged relay must not
+    /// replace one.
+    #[test]
+    fn a_relay_never_replaces_a_webview_written_undated_entry() {
+        let dir = temp_dir("relay-undated");
+        replace_group_names(
+            &dir,
+            OWNER,
+            &KEY,
+            &names(&[("g1", "Les ROOTz")]),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &relay("Forged", &[OWNER]),
+                T0
+            ),
+            NameLesson::AlreadyHeld
+        );
         assert_eq!(
             lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
             Ok("Les ROOTz".into())
@@ -1403,31 +1502,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// An existing member never takes the relay: only the newcomer lacks the name.
     #[test]
-    fn a_restated_name_is_bounded_by_the_frames_own_server_time() {
-        let dir = temp_dir("restate-bound");
-        let late = restatement("Later", T0 + 10_000, true, None);
+    fn a_relay_for_a_frame_that_does_not_add_this_viewer_is_ignored() {
+        let dir = temp_dir("relay-not-newcomer");
         assert_eq!(
-            learn(&dir, OWNER, Some(&KEY), "g1", &late, T0),
-            NameLesson::Refused(NameRefusal::ServerTimeOutOfBound)
-        );
-        let unbounded = restatement("Answer", T0, true, Some(T0 + 1));
-        assert_eq!(
-            learn(&dir, OWNER, Some(&KEY), "g1", &unbounded, T0),
-            NameLesson::Refused(NameRefusal::UnboundedRenameTime)
-        );
-        let undated = serde_json::json!({
-            "event": NAME_RESTATEMENT_EVENT,
-            "data": serde_json::json!({ "name": "X" }).to_string(),
-        })
-        .to_string();
-        assert_eq!(
-            learn(&dir, OWNER, Some(&KEY), "g1", &undated, T0),
-            NameLesson::Refused(NameRefusal::NoSignedTime)
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &relay("Name", &["someone-else"]),
+                T0
+            ),
+            NameLesson::NotNewcomer
         );
         assert_eq!(
             lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
             Err(GroupNameAbsent::NoFile)
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_relay_without_a_name_is_refused() {
+        let dir = temp_dir("relay-bad");
+        let empty = relay("  ", &[OWNER]);
+        assert_eq!(
+            learn(&dir, OWNER, Some(&KEY), "g1", &empty, T0),
+            NameLesson::Refused(NameRefusal::EmptyName)
         );
         std::fs::remove_dir_all(&dir).ok();
     }
