@@ -19,7 +19,7 @@ import {
   setTabLeadEligibility,
   getIsTabLeader,
 } from '$lib/utils/chat/connection';
-import { whenKeyChangeEnded } from '$lib/db/deviceKeyGate';
+import { reloadGate } from '$lib/db/deviceKeyGate';
 import { CallService } from '$lib/services/CallService';
 import {
   markConnectionCaughtUp,
@@ -418,11 +418,10 @@ export function useChatSession() {
         tabLeaderSessionCb?.log(`[TAB] No MLS service to wait for before the reload: ${String(e)}`);
       }
     }
-    // NOT WHILE THIS TAB IS MIDWAY THROUGH ITS OWN KEY CHANGE (`whenKeyChangeEnded`): the reload would
+    // NOT WHILE THIS TAB IS MIDWAY THROUGH ITS OWN KEY CHANGE (`reloadGate`): the reload would
     // abandon the move half made and cost the member a recovery prompt. The lock is already gone, so
     // the demotion stands; only the reload waits, for the end of the change and nothing else.
-    const changeEnded = whenKeyChangeEnded(userId);
-    void Promise.all([settled ?? Promise.resolve(), changeEnded]).then(reload);
+    void reloadGate(userId, settled).then(reload);
     // Said, so this document neither queues nor accepts the lead on its way out.
     return 'reloads';
   });

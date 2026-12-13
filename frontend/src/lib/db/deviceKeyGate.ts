@@ -130,8 +130,14 @@ interface RealmHold {
 }
 
 const holds = new Map<string, RealmHold>();
-/** Who waits for a key change of this realm to end ({@link whenKeyChangeEnded}), per account. */
-const changeEndWaiters = new Map<string, (() => void)[]>();
+/** The key changes running in THIS realm, per account, each named by its own token. */
+const activeChanges = new Map<string, Set<symbol>>();
+/** Who waits ({@link whenKeyChangeEnded}): the tokens it still waits for, never later ones. */
+interface ChangeWaiter {
+  pending: Set<symbol>;
+  wake: () => void;
+}
+const changeWaiters = new Map<string, ChangeWaiter[]>();
 let channel: BroadcastChannel | null = null;
 let lifecycleArmed = false;
 /** A suspension deferred while a call was inside: run when the last one leaves. */
@@ -556,37 +562,68 @@ export async function holdOtherRealmsForKeyChange<T>(
     }
   } finally {
     hold.changing = false;
-    const waiters = changeEndWaiters.get(userId) ?? [];
-    changeEndWaiters.delete(userId);
-    if (waiters.length > 0) {
-      console.log(
-        `[DEVICEKEY] The key change of this tab ended: ${waiters.length} waiter(s) let through.`
-      );
-    }
-    for (const wake of waiters) wake();
   }
 }
 
 /**
- * Resolves once no key change is running IN THIS REALM for `userId` - at once when none is.
+ * Runs `work` as ONE key change of this realm for `userId`, from its first step to its last: a
+ * change begins at the server rotation, well before {@link holdOtherRealmsForKeyChange} takes the
+ * exclusive mode, and a reload anywhere in between tears it. The change is named by a token of its
+ * own, released in `finally`, so one change ending never wakes the waiters of another.
+ */
+export async function withRealmKeyChange<T>(userId: string, work: () => Promise<T>): Promise<T> {
+  const token = Symbol('key-change');
+  const set = activeChanges.get(userId) ?? new Set<symbol>();
+  set.add(token);
+  activeChanges.set(userId, set);
+  console.log(`[DEVICEKEY] A key change of this tab starts (${set.size} running).`);
+  try {
+    return await work();
+  } finally {
+    set.delete(token);
+    if (set.size === 0) activeChanges.delete(userId);
+    const still: ChangeWaiter[] = [];
+    for (const w of changeWaiters.get(userId) ?? []) {
+      w.pending.delete(token);
+      if (w.pending.size === 0) {
+        console.log('[DEVICEKEY] The key change of this tab ended: a waiter is let through.');
+        w.wake();
+      } else still.push(w);
+    }
+    if (still.length > 0) changeWaiters.set(userId, still);
+    else changeWaiters.delete(userId);
+  }
+}
+
+/**
+ * Resolves once every key change running IN THIS REALM for `userId` AT THE TIME OF THE CALL has
+ * ended - at once when none is ({@link withRealmKeyChange}).
  *
  * WHY: a tab that loses the leadership reloads, and a reload in the middle of its own key change
  * abandons the move half made (the recovery finishes it, at the price of a recovery prompt). The
  * demotion cannot be refused - the lock is already gone - but its reload can wait for the change to
- * end, which is a fact of this realm ({@link RealmHold.changing}), not a clock. Terminates when the
- * change ends, however it ends (the `finally` of {@link holdOtherRealmsForKeyChange}).
+ * end, which is a fact of this realm, not a clock. Terminates because each token is released in a
+ * `finally`, and later changes are not waited for.
  */
 export function whenKeyChangeEnded(userId: string): Promise<void> {
-  const hold = holds.get(userId);
-  if (!hold?.changing) return Promise.resolve();
+  const running = activeChanges.get(userId);
+  if (!running || running.size === 0) return Promise.resolve();
   console.log(
     '[DEVICEKEY] A reload was asked while this tab changes the key: it waits for the end.'
   );
   return new Promise<void>((resolve) => {
-    const list = changeEndWaiters.get(userId) ?? [];
-    list.push(resolve);
-    changeEndWaiters.set(userId, list);
+    const list = changeWaiters.get(userId) ?? [];
+    list.push({ pending: new Set(running), wake: resolve });
+    changeWaiters.set(userId, list);
   });
+}
+
+/**
+ * What a demoted tab waits for before its reload: whatever else it already waited on (`settled`,
+ * or nothing) AND every key change of this realm running now ({@link whenKeyChangeEnded}).
+ */
+export function reloadGate(userId: string, settled: Promise<void> | null): Promise<void> {
+  return Promise.all([settled ?? Promise.resolve(), whenKeyChangeEnded(userId)]).then(() => {});
 }
 
 /** How many OTHER holders of the shared mode there are (this realm's own counted out). */

@@ -280,13 +280,16 @@ describe('deviceKeyGate across two tabs of one account', () => {
     // Nothing is changing anywhere: the wait is over at once.
     await expect(changer.whenKeyChangeEnded(userId)).resolves.toBeUndefined();
 
+    // THE EARLY WINDOW: the change has begun (server rotation, key derivation) but has not yet reached
+    // the exclusive mode of `holdOtherRealmsForKeyChange`. A takeover heard now must still wait.
     let finish!: () => void;
     const inside = new Promise<void>((r) => (finish = r));
     let started!: () => void;
     const begun = new Promise<void>((r) => (started = r));
-    const change = changer.holdOtherRealmsForKeyChange(userId, async () => {
+    const change = changer.withRealmKeyChange(userId, async () => {
       started();
       await inside;
+      await changer.holdOtherRealmsForKeyChange(userId, async () => {});
     });
     await begun;
 
@@ -303,6 +306,56 @@ describe('deviceKeyGate across two tabs of one account', () => {
     await change;
     await reload;
     expect(reloaded).toBe(true);
+  }, 5_000);
+
+  it('the reload gate waits for the ingest windows AND a key change running from its first step', async () => {
+    const userId = `cross-realm-${counter++}`;
+    const changer = await realm();
+    let endChange!: () => void;
+    let closeIngest!: () => void;
+    const change = changer.withRealmKeyChange(
+      userId,
+      () => new Promise<void>((r) => (endChange = r))
+    );
+    const ingest = new Promise<void>((r) => (closeIngest = r));
+    let open = false;
+    const gate = changer.reloadGate(userId, ingest).then(() => (open = true));
+    closeIngest();
+    await flushMacrotask();
+    expect(open).toBe(false);
+    endChange();
+    await change;
+    await gate;
+    expect(open).toBe(true);
+  }, 5_000);
+
+  it('a change that ends wakes only the waiters that waited for it', async () => {
+    const userId = `cross-realm-${counter++}`;
+    const changer = await realm();
+    let endFirst!: () => void;
+    let endSecond!: () => void;
+    const first = changer.withRealmKeyChange(
+      userId,
+      () => new Promise<void>((r) => (endFirst = r))
+    );
+    let waitedFirst = false;
+    const w1 = changer.whenKeyChangeEnded(userId).then(() => (waitedFirst = true));
+    const second = changer.withRealmKeyChange(
+      userId,
+      () => new Promise<void>((r) => (endSecond = r))
+    );
+    let waitedBoth = false;
+    const w2 = changer.whenKeyChangeEnded(userId).then(() => (waitedBoth = true));
+    endFirst();
+    await first;
+    await w1;
+    await flushMacrotask();
+    expect(waitedFirst).toBe(true);
+    expect(waitedBoth).toBe(false);
+    endSecond();
+    await second;
+    await w2;
+    expect(waitedBoth).toBe(true);
   }, 5_000);
 
   it('a page put in the back-forward cache lets go, and finds the key retired when it comes back', async () => {

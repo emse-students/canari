@@ -1897,19 +1897,21 @@ async function handleKnownGroup({
         // A refusal as a non-member is a QUESTION for the server, never a verdict: its own removal
         // record decides, and the gap behaviour below is kept for every other answer.
         if (e instanceof NotAGroupMemberError) {
-          // Retired: no rung 2, a re-Welcome is not owed to a seat the server says is gone.
+          // Retired: no rung 2, a re-Welcome is not owed to a seat the server says is gone, and the
+          // gap clock is cleared so the watchdog never escalates on a conversation that is gone.
           if (
             await retireIfServerRecordsRemoval({
               conversations,
               groupId,
               askRemovedAt: () => mlsService.ownRemovalAt(groupId),
               ownerId: userId,
-              reAddInFlight: reAddIsInFlight(groupId),
+              reAddInFlight: () => reAddIsInFlight(groupId),
               saveConversation,
               addMessageToChat,
               log,
             })
           ) {
+            clearEpochGap(groupId);
             return true;
           }
         }

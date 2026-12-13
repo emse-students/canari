@@ -490,7 +490,7 @@ export interface ServerRemovalCheckDeps extends Omit<
   /** `IMlsService.ownRemovalAt`: the server's record of this device's own removal. */
   askRemovedAt: () => Promise<ServerInstant>;
   /** Whether this device has a re-admission of its own in flight for this group. */
-  reAddInFlight?: boolean;
+  reAddInFlight?: () => boolean;
 }
 
 /**
@@ -513,7 +513,7 @@ export async function retireIfServerRecordsRemoval(deps: ServerRemovalCheckDeps)
   log(
     `[EVICT] ${short}... - replay refused as a non-member, asking the server's own removal record`
   );
-  if (reAddInFlight) {
+  if (reAddInFlight?.()) {
     log(
       `[EVICT] ${short}... - a re-admission is in flight, the refusal is not read as an eviction`
     );
@@ -526,6 +526,11 @@ export async function retireIfServerRecordsRemoval(deps: ServerRemovalCheckDeps)
     log(
       `[EVICT] ${short}... - the removal record could not be read (${String(e).slice(0, 80)}), nothing retired`
     );
+    return false;
+  }
+  // The answer took a round trip: a re-admission begun meanwhile makes the record stale.
+  if (reAddInFlight?.()) {
+    log(`[EVICT] ${short}... - a re-admission began while the server was asked, nothing retired`);
     return false;
   }
   if (answer.kind !== 'at') {

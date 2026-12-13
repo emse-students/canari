@@ -36,7 +36,7 @@ import {
   thisTabMayChangeDeviceKey,
   type PinProgressCallback,
 } from '$lib/utils/chat/pinChange';
-import { endIntoKeyRecovery, joinDeviceKeyLock } from '$lib/db/deviceKeyGate';
+import { endIntoKeyRecovery, joinDeviceKeyLock, withRealmKeyChange } from '$lib/db/deviceKeyGate';
 import { deriveDeviceKeyB64, isValidDeviceKeyB64 } from '$lib/crypto/deviceKey';
 import {
   HardwareKeyUnavailableError,
@@ -3895,6 +3895,22 @@ export async function changePinImpl(
 ): Promise<void> {
   const userId = ctx.getUserId();
   if (!userId.trim()) throw new LocalizedError(m.auth_no_user_signed_in());
+  // THE WHOLE CHANGE IS ONE MARKED CHANGE, from the server rotation to the last re-seal: a tab
+  // demoted meanwhile reloads only when it ends, whichever step it was in (`whenKeyChangeEnded`).
+  return withRealmKeyChange(userId, () =>
+    changePinMarked(ctx, log, userId, currentPin, newPin, onProgress)
+  );
+}
+
+/** The body of {@link changePinImpl}, run inside its realm-scoped change marker. */
+async function changePinMarked(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  userId: string,
+  currentPin: string,
+  newPin: string,
+  onProgress?: PinProgressCallback
+): Promise<void> {
   // BEFORE THE SERVER IS ASKED ANYTHING: a follower tab cannot re-seal the MLS state (see
   // thisTabMayChangeDeviceKey), and a verifier rotated for a change that cannot finish here costs
   // the user a recovery.

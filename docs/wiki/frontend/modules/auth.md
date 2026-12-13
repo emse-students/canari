@@ -2058,7 +2058,7 @@ it when it joins, before its key is read, and checks it every time the shared mo
   changing never reloads it (that would abandon a change half made): it finishes its own, then lets
   go once so the other's exclusive mode can start. **A tab demoted by another tab's "Take over"
   while it changes the key** keeps the demotion (the lock is gone) but its reload waits for the end
-  of the change (`whenKeyChangeEnded`, a fact of the realm, no clock), so the move is not torn. The second change finds the epoch moved and stops
+  of the change (`whenKeyChangeEnded`, a fact of the realm, no clock), so the move is not torn. The whole change counts, from the server rotation on (`withRealmKeyChange` around `changePinImpl`, one token per change), not only the exclusive-mode part. The second change finds the epoch moved and stops
   with `KeyChangeSupersededError` before its vault step; its tab restarts
   (`auth_pin_change_superseded`). **The server is ordered the same way**: `POST
   mls/security/pin-change` swaps the verifier with a conditional update on the one it compared

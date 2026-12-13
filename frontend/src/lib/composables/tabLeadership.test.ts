@@ -69,14 +69,24 @@ describe('a change of tab leadership never leaves a stale ratchet sending', () =
     // spent; the wait itself is pinned in `BaseMlsService.leadLostAck.test.ts`.
     const body = handlerBody('setTabLeaderDemotedHandler');
     expect(body).toContain('.whenBulkIngestsClosed()');
-    expect(body).toContain('settled ?? Promise.resolve()');
+    expect(body).toContain('reloadGate(userId, settled)');
     expect(body).toContain('.then(reload)');
   });
 
-  it('reloads on demotion only once its own key change has ended (P3, whenKeyChangeEnded)', () => {
+  it('reloads on demotion through the gate that also waits for its own key change (P3)', () => {
+    // The behaviour of the gate is pinned in `deviceKeyGate.crossRealm.test.ts` (`reloadGate`).
     const body = handlerBody('setTabLeaderDemotedHandler');
-    expect(body).toContain('whenKeyChangeEnded(userId)');
-    expect(body.indexOf('whenKeyChangeEnded(userId)')).toBeLessThan(body.indexOf('.then(reload)'));
+    expect(body).toContain('reloadGate(userId, settled)');
+    expect(body).toContain('.then(reload)');
+  });
+
+  it('marks a PIN change from its first step, before the server is asked (P3)', () => {
+    const auth = read('./session/sessionAuth.ts');
+    const start = auth.indexOf('export async function changePinImpl(');
+    expect(start).toBeGreaterThan(-1);
+    const body = auth.slice(start, auth.indexOf('\n}\n', start));
+    expect(body).toContain('withRealmKeyChange(userId');
+    expect(body).not.toContain("route: 'pin-change'");
   });
 });
 

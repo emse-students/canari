@@ -410,7 +410,7 @@ describe('retractEvictionNotice - a Welcome disproves the notice, so it is withd
 describe('retireIfServerRecordsRemoval - a refused replay is a question, the removal record the answer', () => {
   const run = (
     answer: () => Promise<import('$lib/mls-client/serverInstant').ServerInstant>,
-    extra: { reAddInFlight?: boolean } = {}
+    extra: { reAddInFlight?: () => boolean } = {}
   ) => {
     const conversations = new Map([['g1', convo('g1')]]);
     const log = vi.fn();
@@ -459,9 +459,22 @@ describe('retireIfServerRecordsRemoval - a refused replay is a question, the rem
   });
 
   it('does not even ask while a re-admission of its own is in flight', async () => {
-    const t = run(async () => ({ kind: 'at', at: 1000 }), { reAddInFlight: true });
+    const t = run(async () => ({ kind: 'at', at: 1000 }), { reAddInFlight: () => true });
     expect(await t.go()).toBe(false);
     expect(t.askRemovedAt).not.toHaveBeenCalled();
+    expect(t.conversations.get('g1')!.lifecycle).toBe('active');
+  });
+
+  it('re-checks the re-admission AFTER the server answered: one begun meanwhile wins', async () => {
+    let inFlight = false;
+    const t = run(
+      async () => {
+        inFlight = true;
+        return { kind: 'at', at: 1000 };
+      },
+      { reAddInFlight: () => inFlight }
+    );
+    expect(await t.go()).toBe(false);
     expect(t.conversations.get('g1')!.lifecycle).toBe('active');
   });
 });
