@@ -72,6 +72,7 @@ facts_for() {
     printf 'cercle_members=%q\n' 'MANIFEST.txt le_cercle.db.gz'
     printf 'cercle_offsite_size=%q\n' 16690144
     printf 'hv_state=%q\n' read
+    printf 'hv_error=%q\n' ''
     printf 'hv_count=%q\n' 3
     printf 'hv_oldest=%q\n' $((NOW - 20 * 3600))
     printf 'hv_newest=%q\n' $((NOW - 3600))
@@ -278,6 +279,62 @@ if [ "$(verdict "$SKIPPED")" = "0" ] && [[ "$(text_of "$SKIPPED")" == *"NOTICE: 
 else
   fail "a skipped mirror check was silent or red"
 fi
+expect "a set directory with no offsite host is its own finding" "BACKUP_SSH_HOST is empty" "hv_state=no-host"
+expect "a relative directory is refused" "not an absolute path" "hv_state=bad-dir"
+expect "a find that failed is reported as unreadable, with its message" "unreadable on the offsite host: find: cannot open" \
+  "hv_state=unreadable" "hv_error=find: cannot open"
+# The window is 30 h EXACTLY: a file of 30 h passes, one second more fails.
+if [ "$(verdict "$(facts_for "hv_oldest=$((NOW - 30 * 3600))")")" = "0" ]; then
+  pass "a dump of exactly 30 h is still inside the window"
+else
+  fail "a dump of exactly 30 h was reported stale"
+fi
+expect "a dump one second past 30 h is stale" "older than 30 h" "hv_oldest=$((NOW - 30 * 3600 - 1))"
+
+printf '\nthe mirror gather itself, against a fake ssh\n'
+# A fake `ssh` first on PATH answers with a canned file and exit status, so `remote` and the
+# parsing in hypervisor_mirror_facts run for real.
+mkdir -p "$TMP/bin"
+cat >"$TMP/bin/ssh" <<'FAKE'
+#!/bin/sh
+cat "$FAKE_SSH_OUT"
+exit "${FAKE_SSH_RC:-0}"
+FAKE
+chmod +x "$TMP/bin/ssh"
+# `gathered OUTPUT RC DIR HOST` runs the real function and prints its facts.
+gathered() {
+  printf '%b' "$1" >"$TMP/ssh.out"
+  ( PATH="$TMP/bin:$PATH" FAKE_SSH_OUT="$TMP/ssh.out" FAKE_SSH_RC="$2" HYPERVISOR_MIRROR_DIR="$3" BACKUP_SSH_HOST="$4" hypervisor_mirror_facts )
+}
+state_is() { if [ "$(fact "$G" hv_state)" = "$1" ]; then pass "$2"; else fail "$2 - got: $G"; fi; }
+fact() { printf '%s\n' "$1" | grep "^$2=" | cut -d= -f2-; }
+G="$(gathered '1765000000.1234567890 /m/a.zst\n1765086400.5 /m/b.zst\nrc=0\n' 0 /m u@h)"
+if [ "$(fact "$G" hv_state)" = read ] && [ "$(fact "$G" hv_count)" = 2 ] &&
+  [ "$(fact "$G" hv_oldest)" = 1765000000 ] && [ "$(fact "$G" hv_newest)" = 1765086400 ]; then
+  pass "find's fractional %T@ times are cut to whole seconds, oldest and newest picked"
+else
+  fail "fractional parsing: $G"
+fi
+G="$(gathered 'rc=0\n' 0 /m u@h)"
+if [ "$(fact "$G" hv_state)" = read ] && [ "$(fact "$G" hv_count)" = 0 ]; then
+  pass "an empty listing is read, with zero files"
+else
+  fail "empty listing: $G"
+fi
+G="$(gathered "find: '/m': No such file or directory\nrc=1\n" 0 /m u@h)"
+if [ "$(fact "$G" hv_state)" = unreadable ] && [[ "$(fact "$G" hv_error)" == *No*such*file* ]]; then
+  pass "a find failure is unreadable and carries find's own message"
+else
+  fail "find failure: $G"
+fi
+G="$(gathered '' 255 /m u@h)"
+state_is unreachable "an ssh failure is unreachable"
+G="$(gathered 'rc=0\n' 0 /m '')"
+state_is no-host "a set directory with an empty host is no-host"
+G="$(gathered 'rc=0\n' 0 '' u@h)"
+state_is skipped "an empty directory is skipped even with a host"
+G="$(gathered 'rc=0\n' 0 rel/dir u@h)"
+state_is bad-dir "a relative directory is refused before any ssh"
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then

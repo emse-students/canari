@@ -14,7 +14,7 @@ notes.
 | Canari database archive (`backup.sh`) | production host | local disk, then the NAS | nightly | 7 days local, 14 days offsite | the daily report (`backup-report.sh`) |
 | Canari media (restic, Garage blobs) | production host | local restic repository, then a mirror on the NAS | nightly | 14d/8w/0m | the daily report |
 | Le Cercle archive | production host | local disk, then the NAS | nightly | see its own wiki | the daily report |
-| Sky | production host | the NAS | nightly | see its own wiki | the daily report |
+| Sky | production host | the NAS | nightly | see its own wiki | nothing yet: `backup-report.sh` does not read it (below) |
 | MiGallery and Immich database dumps | the NAS | the relay container on the hypervisor (MiGallery's `backup-offsite.sh`) | nightly | the script's own | nothing yet |
 | The wiki | the NAS | the relay container on the hypervisor (a systemd timer on the NAS) | nightly | the timer's own | nothing yet |
 | The hypervisor's container dumps (zstd) | hypervisor | its own backup disk (02:00, keep-last=7), and the newest dump per container mirrored to the NAS at 04:30 (a root script, through a dedicated write-only rsync account) | nightly | 7 on the hypervisor; the newest per container on the NAS | the daily report, `HYPERVISOR_MIRROR_DIR` (below) |
@@ -23,11 +23,22 @@ notes.
 ## What reads each copy
 
 The daily report ([backup](backup.md)) runs on the production
-runner and reaches the NAS over SSH as the offsite account. It reads the first four rows and, since
-2026-12-13, the hypervisor mirror: it lists the mirror directory named by the GitHub repository
+runner and reaches the NAS over SSH as the offsite account. It reads exactly four things: the Canari
+database archive, the media snapshot (restic), the Le Cercle archive and, since 2026-12-13, the
+hypervisor mirror. For the mirror it lists the mirror directory named by the GitHub repository
 VARIABLE `HYPERVISOR_MIRROR_DIR` (a directory on the NAS, group-readable by the offsite account) and
-goes red when it is empty, or when any file's mtime (the dump time, `rsync -a` keeps it) is older
-than 30 hours. An empty variable skips the check and the report says so.
+goes red when it is empty or the directory cannot be read, or when any file's mtime (the dump time,
+`rsync -a` keeps it) is older than 30 hours. An empty variable skips the check and the report says
+so; a set variable with no offsite host is a finding of its own.
+
+The hypervisor-side mirror script rsyncs with `--delete-after` and stages only the containers that
+exist at run time, so the dump of a removed container leaves the mirror on the next night and cannot
+turn the report permanently red.
+
+**Sky is read by nothing yet**: its nightly copy to the NAS is not in the report's scope, so a failed
+Sky backup would pass. What would lift it: a Sky artefact-and-offsite section in `backup-report.sh`
+(newest archive after its scheduled run, whole, same size on the NAS), tested against fabricated
+hosts like the others.
 
 **The NAS to hypervisor copies (MiGallery, Immich dumps, the wiki) are read by nothing yet**: the
 report runs on the production host and has no route to the relay container. What would lift it: a

@@ -114,6 +114,54 @@ remote() {
   if [ "$rc" -eq 255 ]; then printf 'unreachable'; else printf '%s' "$out"; fi
 }
 
+# `hypervisor_mirror_facts` prints the facts of the hypervisor's dump mirror, listed on the offsite host
+# over the same SSH (`remote`). One remote line per file, "EPOCH.FRACTION PATH" (mtime = the dump
+# time, rsync -a keeps it), then a closing `rc=N` line so find's own failure is read, not hidden.
+# Reads HYPERVISOR_MIRROR_DIR and BACKUP_SSH_HOST. hv_state is one of:
+#   skipped     the variable is empty - judge prints a notice, so a skipped check is never silent
+#   no-host     the variable is set but there is no offsite host to ask
+#   bad-dir     the value is not an absolute path
+#   unreachable ssh itself failed
+#   unreadable  find failed (hv_error carries its first line)
+#   read        the listing is in hv_count / hv_oldest / hv_newest
+hypervisor_mirror_facts() {
+  local hv_dir="${HYPERVISOR_MIRROR_DIR-}" hv_state="skipped" hv_error="" raw="" rc="" list=""
+  if [ -z "$hv_dir" ]; then
+    hv_state="skipped"
+  elif [ -z "${BACKUP_SSH_HOST-}" ]; then
+    hv_state="no-host"
+  elif [[ "$hv_dir" != /* ]]; then
+    hv_state="bad-dir"
+  else
+    raw="$(remote "find -- $(printf '%q' "$hv_dir") -type f -printf '%T@ %p\\n' 2>&1; echo rc=\$?")"
+    if [ "$raw" = "unreachable" ]; then
+      hv_state="unreachable"
+    else
+      rc="$(printf '%s\n' "$raw" | tail -1)"
+      rc="${rc#rc=}"
+      list="$(printf '%s\n' "$raw" | grep -E '^[0-9]+(\.[0-9]+)? ' || true)"
+      if [ "$rc" != "0" ]; then
+        hv_state="unreadable"
+        hv_error="$(printf '%s\n' "$raw" | grep -v -E '^(rc=|[0-9]+(\.[0-9]+)? )' | sed -n 1p)"
+        [ -n "$hv_error" ] || hv_error="no answer from find (exit '$rc')"
+      else
+        hv_state="read"
+      fi
+    fi
+  fi
+  local hv_count=0 hv_oldest=0 hv_newest=0
+  if [ "$hv_state" = "read" ] && [ -n "$list" ]; then
+    hv_count="$(printf '%s\n' "$list" | grep -c .)"
+    hv_oldest="$(printf '%s\n' "$list" | cut -d' ' -f1 | cut -d. -f1 | sort -n | sed -n 1p)"
+    hv_newest="$(printf '%s\n' "$list" | cut -d' ' -f1 | cut -d. -f1 | sort -n | tail -1)"
+  fi
+  printf 'hv_state=%q\n' "$hv_state"
+  printf 'hv_error=%q\n' "$hv_error"
+  printf 'hv_count=%q\n' "$hv_count"
+  printf 'hv_oldest=%q\n' "$hv_oldest"
+  printf 'hv_newest=%q\n' "$hv_newest"
+}
+
 gather() {
   local out="$1"
   export LC_ALL=C
@@ -220,21 +268,6 @@ gather() {
     fi
   fi
 
-  # THE HYPERVISOR'S DUMP MIRROR, listed on the offsite host over the same SSH. One line per file,
-  # "EPOCH PATH" (mtime = the dump time, rsync -a keeps it). EMPTY HYPERVISOR_MIRROR_DIR = skipped,
-  # and judge prints that, so a skipped check is never silent.
-  local hv_dir="${HYPERVISOR_MIRROR_DIR-}" hv_state="skipped" hv_list=""
-  if [ -n "$hv_dir" ] && [ -n "$BACKUP_SSH_HOST" ]; then
-    hv_list="$(remote "find $(printf '%q' "$hv_dir") -type f -printf '%T@ %p\\n' 2>/dev/null")"
-    if [ "$hv_list" = "unreachable" ]; then hv_state="unreachable"; hv_list=""; else hv_state="read"; fi
-  fi
-  local hv_count=0 hv_oldest=0 hv_newest=0
-  if [ -n "$hv_list" ]; then
-    hv_count="$(printf '%s\n' "$hv_list" | grep -c .)"
-    hv_oldest="$(printf '%s\n' "$hv_list" | cut -d' ' -f1 | cut -d. -f1 | sort -n | sed -n 1p)"
-    hv_newest="$(printf '%s\n' "$hv_list" | cut -d' ' -f1 | cut -d. -f1 | sort -n | tail -1)"
-  fi
-
   {
     printf 'host=%q\n' "$(hostname)"
     printf 'now_epoch=%q\n' "$now"
@@ -268,11 +301,8 @@ gather() {
     printf 'cercle_archive_size=%q\n' "$c_size"
     printf 'cercle_members=%q\n' "$c_members"
     printf 'cercle_offsite_size=%q\n' "$c_offsite"
-    printf 'hv_state=%q\n' "$hv_state"
-    printf 'hv_count=%q\n' "$hv_count"
-    printf 'hv_oldest=%q\n' "$hv_oldest"
-    printf 'hv_newest=%q\n' "$hv_newest"
   } >"$out"
+  hypervisor_mirror_facts >>"$out"
 }
 
 # -------------------------------------------------------------------------------------------------
@@ -384,6 +414,9 @@ judge() {
   local hv_window=$((30 * 3600))
   case "$hv_state" in
     skipped) printf 'NOTICE: HYPERVISOR_MIRROR_DIR is empty - the hypervisor dump mirror is NOT checked.\n' ;;
+    no-host) finding "HYPERVISOR_MIRROR_DIR is set but BACKUP_SSH_HOST is empty on ${host} - there is no offsite host to read the hypervisor dump mirror from" ;;
+    bad-dir) finding "HYPERVISOR_MIRROR_DIR is not an absolute path - the hypervisor dump mirror cannot be read" ;;
+    unreadable) finding "the hypervisor dump mirror directory is unreadable on the offsite host: ${hv_error}" ;;
     unreachable) finding "the offsite host cannot be reached from ${host} - the hypervisor dump mirror cannot be read" ;;
     *)
       printf '    hypervisor  : %s file(s), oldest %s, newest %s\n' "$hv_count" "$(at "$hv_oldest")" "$(at "$hv_newest")"
