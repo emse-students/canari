@@ -266,6 +266,45 @@ describe('deviceKeyGate across two tabs of one account', () => {
     expect(reloads).toEqual([]);
   });
 
+  it('a reload asked of the changing tab waits for the end of its change, and only that tab waits', async () => {
+    // A takeover of the lead reloads the demoted tab 50 ms later; mid-change that reload abandons the
+    // move half made. `whenKeyChangeEnded` is what the demotion handler waits on instead.
+    const userId = `cross-realm-${counter++}`;
+    const changer = await realm();
+    const other = await realm();
+    changer.joinDeviceKeyLock(userId);
+    other.joinDeviceKeyLock(userId);
+    await changer.withDeviceKeyHeld(userId, async () => {});
+    await other.withDeviceKeyHeld(userId, async () => {});
+
+    // Nothing is changing anywhere: the wait is over at once.
+    await expect(changer.whenKeyChangeEnded(userId)).resolves.toBeUndefined();
+
+    let finish!: () => void;
+    const inside = new Promise<void>((r) => (finish = r));
+    let started!: () => void;
+    const begun = new Promise<void>((r) => (started = r));
+    const change = changer.holdOtherRealmsForKeyChange(userId, async () => {
+      started();
+      await inside;
+    });
+    await begun;
+
+    let reloaded = false;
+    const reload = changer.whenKeyChangeEnded(userId).then(() => (reloaded = true));
+    // A tab that is not changing is not held back by somebody else's change.
+    let otherReloaded = false;
+    await other.whenKeyChangeEnded(userId).then(() => (otherReloaded = true));
+    await flushMacrotask();
+    expect(otherReloaded).toBe(true);
+    expect(reloaded).toBe(false);
+
+    finish();
+    await change;
+    await reload;
+    expect(reloaded).toBe(true);
+  }, 5_000);
+
   it('a page put in the back-forward cache lets go, and finds the key retired when it comes back', async () => {
     const OLD = key();
     const userId = `cross-realm-${counter++}`;

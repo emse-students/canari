@@ -3,6 +3,7 @@ import {
   membershipIsDurablyLost,
   readLocalMembership,
   retireIfEvicted,
+  retireIfServerRecordsRemoval,
   retractEvictionNotice,
 } from './eviction';
 import type { Conversation } from '$lib/types';
@@ -403,5 +404,64 @@ describe('retractEvictionNotice - a Welcome disproves the notice, so it is withd
 
     expect(await retractEvictionNotice({ conversations, groupId: 'other', log: vi.fn() })).toBe(0);
     expect(conversations.get('g1')!.messages).toHaveLength(1);
+  });
+});
+
+describe('retireIfServerRecordsRemoval - a refused replay is a question, the removal record the answer', () => {
+  const run = (
+    answer: () => Promise<import('$lib/mls-client/serverInstant').ServerInstant>,
+    extra: { reAddInFlight?: boolean } = {}
+  ) => {
+    const conversations = new Map([['g1', convo('g1')]]);
+    const log = vi.fn();
+    const saveConversation = vi.fn(async () => {});
+    const askRemovedAt = vi.fn(answer);
+    return {
+      conversations,
+      log,
+      askRemovedAt,
+      go: () =>
+        retireIfServerRecordsRemoval({
+          conversations,
+          groupId: 'g1',
+          askRemovedAt,
+          saveConversation,
+          log,
+          ...extra,
+        }),
+    };
+  };
+
+  it('retires when the server records this device removal', async () => {
+    const t = run(async () => ({ kind: 'at', at: 1000 }));
+    expect(await t.go()).toBe(true);
+    expect(t.conversations.get('g1')!.lifecycle).toBe('removed');
+  });
+
+  it.each([
+    ['none', { kind: 'none' } as const],
+    ['refused', { kind: 'refused' } as const],
+    ['unserved', { kind: 'unserved' } as const],
+  ])('never retires on a %s answer (a bare 403 is not eviction)', async (_n, answer) => {
+    const t = run(async () => answer);
+    expect(await t.go()).toBe(false);
+    expect(t.conversations.get('g1')!.lifecycle).toBe('active');
+    expect(t.log.mock.calls.flat().join(' ')).toContain('nothing retired');
+  });
+
+  it('never retires when the record cannot be read, and says so', async () => {
+    const t = run(async () => {
+      throw new Error('offline');
+    });
+    expect(await t.go()).toBe(false);
+    expect(t.conversations.get('g1')!.lifecycle).toBe('active');
+    expect(t.log.mock.calls.flat().join(' ')).toContain('could not be read');
+  });
+
+  it('does not even ask while a re-admission of its own is in flight', async () => {
+    const t = run(async () => ({ kind: 'at', at: 1000 }), { reAddInFlight: true });
+    expect(await t.go()).toBe(false);
+    expect(t.askRemovedAt).not.toHaveBeenCalled();
+    expect(t.conversations.get('g1')!.lifecycle).toBe('active');
   });
 });

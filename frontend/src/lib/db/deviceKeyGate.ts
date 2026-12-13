@@ -130,6 +130,8 @@ interface RealmHold {
 }
 
 const holds = new Map<string, RealmHold>();
+/** Who waits for a key change of this realm to end ({@link whenKeyChangeEnded}), per account. */
+const changeEndWaiters = new Map<string, (() => void)[]>();
 let channel: BroadcastChannel | null = null;
 let lifecycleArmed = false;
 /** A suspension deferred while a call was inside: run when the last one leaves. */
@@ -554,7 +556,37 @@ export async function holdOtherRealmsForKeyChange<T>(
     }
   } finally {
     hold.changing = false;
+    const waiters = changeEndWaiters.get(userId) ?? [];
+    changeEndWaiters.delete(userId);
+    if (waiters.length > 0) {
+      console.log(
+        `[DEVICEKEY] The key change of this tab ended: ${waiters.length} waiter(s) let through.`
+      );
+    }
+    for (const wake of waiters) wake();
   }
+}
+
+/**
+ * Resolves once no key change is running IN THIS REALM for `userId` - at once when none is.
+ *
+ * WHY: a tab that loses the leadership reloads, and a reload in the middle of its own key change
+ * abandons the move half made (the recovery finishes it, at the price of a recovery prompt). The
+ * demotion cannot be refused - the lock is already gone - but its reload can wait for the change to
+ * end, which is a fact of this realm ({@link RealmHold.changing}), not a clock. Terminates when the
+ * change ends, however it ends (the `finally` of {@link holdOtherRealmsForKeyChange}).
+ */
+export function whenKeyChangeEnded(userId: string): Promise<void> {
+  const hold = holds.get(userId);
+  if (!hold?.changing) return Promise.resolve();
+  console.log(
+    '[DEVICEKEY] A reload was asked while this tab changes the key: it waits for the end.'
+  );
+  return new Promise<void>((resolve) => {
+    const list = changeEndWaiters.get(userId) ?? [];
+    list.push(resolve);
+    changeEndWaiters.set(userId, list);
+  });
 }
 
 /** How many OTHER holders of the shared mode there are (this realm's own counted out). */

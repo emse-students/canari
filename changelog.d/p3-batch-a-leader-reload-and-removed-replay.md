@@ -1,0 +1,3 @@
+### Fixed - a tab taken over mid PIN change waits for its change before reloading; a removed device's refused replay is checked against the server's removal record
+
+A tab demoted from leader while it ran its own device-key change reloaded at once and tore the change; it now reloads when the change ends. A commit replay refused as a non-member is typed (`NotAGroupMemberError`) and, only when the server's own removal record confirms it, retires the conversation instead of climbing the gap ladder; a bare 403 is never read as an eviction. The outbox and add-lock entries stay open with their findings, see [backlog](docs/wiki/backlog.d/README.md).
