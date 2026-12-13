@@ -153,7 +153,8 @@ object AlertedMessage {
         return Covered(
             drawnNoticed = banner.any { same(it, drawn) && noticedBy(it) } || (drawn.queuedId.isNotBlank() && noticedBy(drawn)),
             others = banner.filter { it.known && !same(it, drawn) && !noticedBy(it) },
-            noticedIds = banner.filter { noticedBy(it) }.map { normalise(it.queuedId) }.distinct(),
+            // The drawn message is spent too: a replay of a held wake carries no catch-up list, only its own row.
+            noticedIds = (banner + drawn).filter { noticedBy(it) }.map { normalise(it.queuedId) }.distinct(),
         )
     }
 

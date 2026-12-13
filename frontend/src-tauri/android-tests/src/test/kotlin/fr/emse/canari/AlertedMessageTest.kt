@@ -175,6 +175,22 @@ class AlertedMessageTest {
     }
 
     @Test
+    fun `a held wake's own replay, which names only its drawn row, is covered by the notice that alerted`() {
+        // The replay carries no catch-up list: the drawn identity alone holds the row id.
+        val covered = AlertedMessage.coveredByNotice(listOf("q-1"), drawn, emptyList())
+        assertTrue(covered.drawnNoticed)
+        assertEquals(listOf("q-1"), covered.noticedIds)
+        assertEquals(emptyList<AlertedMessage.Identity>(), covered.others)
+    }
+
+    @Test
+    fun `a replay whose row no notice alerted for is news, and spends nothing`() {
+        val covered = AlertedMessage.coveredByNotice(listOf("q-9"), drawn, emptyList())
+        assertFalse(covered.drawnNoticed)
+        assertEquals(emptyList<String>(), covered.noticedIds)
+    }
+
+    @Test
     fun `the notice set keeps one entry per row and the newest of the cap`() {
         assertEquals(listOf("a", "b"), AlertedMessage.rememberedWake(listOf("b", "a"), "B", 5))
         assertEquals(listOf("b", "c"), AlertedMessage.rememberedWake(listOf("a", "b"), "c", 2))
