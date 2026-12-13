@@ -1193,7 +1193,7 @@ Notification Center over an open app was lost. The fix:
   10 s heartbeat refreshes (`FOREGROUND_GRACE_MS`, 30 s). A leave releases it at once
   (`pause_mls_foreground`); a leave that never ran it - its hold rejected across the MLS port, or the page was frozen
   first - leaves it to lapse 30 s after the last heartbeat, and a reply in that span is routed to the
-  page ([the port hold](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)). **A reply that
+  page ([the port hold](mls-shared-worker.md)). **A reply that
   arrives DURING the leave, after the hand-off and before the release**, sees the guard held and goes
   to the page, whose MLS operations are parked by then: its send waits for the return, the page
   answers `pending`, and the line leaves with the next native drain once the release has run.

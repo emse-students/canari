@@ -94,7 +94,8 @@ maybe('follow requests against PostgreSQL (WP-F2)', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never
+      {} as never,
+      { deliverOwedTopUpsBeforeErasure: async () => ({ delivered: 0, stillOwed: 0 }) } as never
     );
 
   const q = (sql: string, params: unknown[] = []) => admin.query(sql, params);

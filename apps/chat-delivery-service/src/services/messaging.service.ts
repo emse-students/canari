@@ -212,6 +212,7 @@ import {
   PENDING_PAGE_MAX_BYTES,
   RETENTION_WINDOW_MS,
 } from '../retention.constants';
+import { assertCommitListCeiling } from '../commit-ceiling';
 
 export interface SendMessageBody {
   proto?: string;
@@ -3060,6 +3061,10 @@ export class MessagingService {
       );
       throw new BadRequestException('baseEpoch must be a non-negative integer');
     }
+    // NO LIST OF THE COMMIT MAY EXCEED WHAT THE LARGEST GROUP COULD NEED: the packed envelope
+    // skipped the WAF's leaf wall, so this ceiling (and the packed-route caps derived from it) is
+    // the only bound on `admits`, `removes` and `excludeDeviceIds`. Refused before any read.
+    assertCommitListCeiling(body as unknown as Record<string, unknown>, this.logger, traceId);
     const invitationSeatGeneration = await this.readInvitationSeatGeneration(
       body.invitationSeatGeneration,
       groupId,
@@ -7142,9 +7147,15 @@ export class MessagingService {
     // report read. That is the fresh grace window `cleanupStalePendingInvitations` always meant a
     // demoted device to have, and could not give it: it was reading `updatedAt`, which somebody
     // else's write moves.
+    // A CONDITIONAL demotion matches the requester's two spellings, as the answer that stamped the
+    // seat read them (`askAlreadyAnswered`): a seat stored under the other spelling is still
+    // demoted at its stamp, never answered SEAT_CHANGED for ever. The unconditional paths keep the
+    // one spelling they were given.
+    const userMatch =
+      ifActiveAtStamp === undefined ? userId : In([...new Set([userId, canonicalUserId(userId)])]);
     const where = seatId
-      ? { id: seatId, userId, deviceId, groupId }
-      : { userId, deviceId, groupId };
+      ? { id: seatId, userId: userMatch, deviceId, groupId }
+      : { userId: userMatch, deviceId, groupId };
     const demoted = await this.deviceGroupRepo.update(
       ifActiveAtStamp === undefined
         ? where
@@ -7187,8 +7198,18 @@ export class MessagingService {
     // group - or there is no row - so the gateway must stop routing to it and stop electing it.
     // A failure is logged, never swallowed: the route it leaves keeps the device routable and
     // electable, and an account erasure later meets it as a route no seat stands behind.
+    // The route is stored under the ROW's spelling (`routeActiveSeat`, `restoreRoutes`), which a
+    // conditional demotion may have matched under the other one: both are removed, so the route
+    // never survives the demotion of the seat it names.
+    const routeMembers = [
+      ...new Set(
+        (ifActiveAtStamp === undefined ? [userId] : [userId, canonicalUserId(userId)]).map(
+          (u) => `${u}:${deviceId}`
+        )
+      ),
+    ];
     await this.redis
-      .srem(`group:members:${groupId}`, `${userId}:${deviceId}`)
+      .srem(`group:members:${groupId}`, ...routeMembers)
       .catch((e: unknown) =>
         this.logger.warn(
           `[${tag}] route NOT removed group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)} ` +

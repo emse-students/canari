@@ -19,6 +19,7 @@ describe('InternalController.userHoldings', () => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
     {} as never
   );
 
