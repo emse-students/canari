@@ -1,12 +1,9 @@
-version: 1.10.1
+version: 1.10.2
 Nouveau :
-- Un annuaire avec des fiches de contact
-- Plusieurs photos envoyées ensemble forment une pile
-- Envoyer son journal à l'équipe depuis les réglages
-- Un mail envoyé peut être annulé pendant cinq secondes
-- Le profil montre ses dernières publications
+- Le paiement Lydia s'ouvre sans quitter l'application
+- Mettre en forme ses mails et choisir la police
 Corrigé :
-- Une réaction depuis l'application prévient bien l'auteur
-- Un fichier joint ouvre le message qui l'a apporté
-- Les noms trop longs s'estompent au lieu d'être coupés
-- La recherche dans un groupe ignore les arrivées et départs
+- Une notification rejouée après une coupure réseau ne sonne plus deux fois
+- Un appel n'apparaît plus en cours quand l'appelant est hors ligne
+- Un rechargement de solde parvient toujours au Cercle
+- Les en-têtes ne passent plus sous la barre d'état sur Android

@@ -296,6 +296,13 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.10.2
+
+The what's-new (`guides/whatsNew1102.ts`), replacing 1.10.1's. ONE id, `whats-new-1-10-2`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, two one-line items: Lydia's payer page opens inside the app, and the mail
+composer formats and lets the sender pick a font. Pinned in `guides/whatsNew1102.test.ts`. 1.10.1's id stays on the
+allowlist for old clients (retirement rule below).
+
 ## What's new in 1.10.1
 
 The what's-new (`guides/whatsNew1101.ts`), replacing 1.10.0's. ONE id, `whats-new-1-10-1`, `news: true`, a centred
