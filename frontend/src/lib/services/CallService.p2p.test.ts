@@ -4167,7 +4167,7 @@ describe('a network blip does not end the call', () => {
       expect(pc.signalingState).toBe('stable');
       expect(get(service.callState)).toBe('incall');
       // Audio kept flowing: the rollback is the only action, no restart is asked for it.
-      pc.inboundPackets = 360;
+      expect(ws.framesOfType('IceRestartRequest')).toHaveLength(0);
     });
 
     it('a polite side in `stable` on a resume rolls nothing back', async () => {
