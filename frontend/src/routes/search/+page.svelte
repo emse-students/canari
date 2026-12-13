@@ -39,7 +39,7 @@
    * second Back does not return here).
    */
   function leave() {
-    const backEl = backHost?.querySelector('a[data-back-link]');
+    const backEl = backHost?.querySelector('a');
     if (backEl && backLinkTaken(backEl)) return;
     Log.d('SEARCH', 'Escape on an empty field with no history to walk: up to the feed');
     void goto(resolve('/posts'), { replaceState: true });
