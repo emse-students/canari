@@ -21,6 +21,8 @@ import { Client } from 'pg';
 import { DataSource, getMetadataArgsStorage } from 'typeorm';
 import {
   ACCOUNT_ERASURE_COVERAGE,
+  CLOSE_ALL_ERASED_DELIVERIES_SQL,
+  DELETED_ACCOUNT,
   ERASURE_STATEMENTS,
   eraseSocialRows,
   type SocialErasureResult,
@@ -389,6 +391,20 @@ maybe('account erasure against PostgreSQL', () => {
       .rows[0].n;
 
     const first = await erase();
+    // A top-up still owed keeps the account id on purpose, with `erasedAt` set: the send that settles
+    // it anonymises it. It is the ONLY table still naming the account.
+    expect(await tablesStillNaming(ERASED)).toEqual(['webhook_deliveries']);
+    const owed = await client.query(
+      `SELECT count(*)::int AS n, bool_and("erasedAt" IS NOT NULL) AS stamped
+         FROM webhook_deliveries WHERE "userId" = $1`,
+      [ERASED]
+    );
+    expect(owed.rows[0]).toEqual({ n: 1, stamped: true });
+    // The settlement (or the per-tick catch-up) closes it once final.
+    await client.query(`UPDATE webhook_deliveries SET status = 'delivered' WHERE "userId" = $1`, [
+      ERASED,
+    ]);
+    await client.query(CLOSE_ALL_ERASED_DELIVERIES_SQL, [DELETED_ACCOUNT]);
     expect(await tablesStillNaming(ERASED)).toEqual([]);
 
     // The other account is untouched wherever it was named - including the shared post.

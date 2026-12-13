@@ -69,8 +69,8 @@ Every entry targets `1.10.2` (1.10.0 shipped on 2026-12-10 without them; owner, 
 - eight zone entries, `backlog.d/p2-controls-drain-<n>-of-8-*.md` (787 raw controls in 251 files in all);
 - [the empty state](../backlog.d/p2-ui-empty-state-component-and-its-migration.md);
 - [the desktop layout shell](../backlog.d/p2-ui-desktop-layout-shell-and-its-migration.md);
-- [the legal-page shell](../backlog.d/p2-ui-legal-pages-shell.md);
-- [dark-mode contrast](../backlog.d/p2-ui-dark-mode-contrast.md);
+- the legal-page shell (shipped in 1.10.2; the tab bar and the sidebar stay hidden on `/legal` by design, `+layout.svelte` `isLoginPage`, line 155, which the deleted p2-ui-legal-pages-shell entry had asked to show);
+- [dark-mode contrast](../backlog.d/dark-mode-pass-contrast-shadows-glass.md);
 - [the native "Nouvelle discussion" sheet](../backlog.d/p2-ui-native-new-conversation-sheet.md);
 - [the rest of the back-pattern stock](../backlog.d/p2-ui-back-pattern-the-rest-of-the-stock.md);
 - [the raw-controls ratchet reaches zero](../backlog.d/p2-ui-the-raw-controls-ratchet-reaches-zero.md).

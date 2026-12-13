@@ -2,6 +2,8 @@ import { Logger } from '@nestjs/common';
 import { PACKED_BODY_KEY, createUnpackJsonBody } from './packed-body';
 import { PACKED_ROUTES } from './packed-routes';
 
+const MAX_LEAVES = PACKED_ROUTES[0].maxLeaves;
+
 function run(method: string, url: string, leaves: number) {
   const body = {
     [PACKED_BODY_KEY]: JSON.stringify({ v: Array.from({ length: leaves }, () => 1) }),
@@ -21,13 +23,13 @@ describe('packed routes of this app', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('POST /api/mls/commit takes a packed body up to its maximum', () => {
-    expect(run('POST', '/api/mls/commit', 20_000).next).toHaveBeenCalledWith();
-    const over = run('POST', '/api/mls/commit', 20_001);
+    expect(run('POST', '/api/mls/commit', MAX_LEAVES).next).toHaveBeenCalledWith();
+    const over = run('POST', '/api/mls/commit', MAX_LEAVES + 1);
     expect(over.next).not.toHaveBeenCalled();
     expect(over.res.status).toHaveBeenCalledWith(400);
   });
 
-  it('refuses a packed text over the 4 MB size cap before parsing it', () => {
+  it('refuses a packed text over the size cap before parsing it', () => {
     const route = PACKED_ROUTES[0];
     const req: any = {
       method: 'POST',

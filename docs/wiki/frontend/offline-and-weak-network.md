@@ -989,6 +989,8 @@ characters** (`idbLogName`): the in-app log does not redact ids.
 **The reading owed** is [its backlog entry](../decisions/2026-12-12/readings-the-owner-counts-as-done.md):
 the iPhone app left in the background overnight, a text and an image sent in the morning.
 
+**A media send the store refuses says why (2026-12-13).** When the blob write fails because the connection closed again right after its reopen (`IdbConnectionClosedError` under `OutboxBlobWriteError`), the composer hands the file back with `chat_media_send_error_storage_closed` (the browser's storage is not answering, restart), read from the TYPE by `isEnqueueStorageClosedFailure`; quota keeps its own line and anything else the generic one. Nothing is kept in memory: a kill would lose it, so it would be a fallback and not a queue.
+
 ## 14. A transport failure is one type on every platform (2026-10-14)
 
 **Measured on the Mi 9T, `v1.2.7-alpha.1`** (device-verification, "The Mi 9T readings of v1.2.7-alpha.1"): after an OFFLINE START, the `online` event's community listing failed and `[WORKSPACE-LOAD]` gave up `non-retryable`. For 2.5 min, online with the socket connected, the community rail was empty and every salon send or Retry was refused `listing-failed`, until the next foreground.
@@ -1636,7 +1638,7 @@ The leaving delivery and the outbox's lane wait are best effort and no longer ga
 not a fix: neither can reject today). **What is left is a hold that rejects across the MLS port**
 (`mlsHostInPage`, the SharedWorker host): `runLeave` then releases nothing and keeps the heartbeat,
 said at ERROR, and the guard lapses after 30 s with the host possibly still advancing - tracked in
-[a backlog entry](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md) (review of #4254). A
+a backlog entry, since closed by the port host failing closed (review of #4254). A
 native guard command that fails is said too (`invokeNative`), never dropped. **A commit in flight is not a way in**: it lends the MLS mutex while its request
 is on the network (`lendMlsLockWhile`), but only a frame of another group may borrow that loan; the
 hold is an exclusive acquirer, so the commit merges, on the manager it staged on, before the hand-off

@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { FindOperator, IsNull } from 'typeorm';
 import { MessagingService } from './messaging.service';
+import { MAX_COMMIT_LIST_ENTRIES } from '../commit-ceiling';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { Group } from '../entities/group.entity';
@@ -1071,6 +1072,37 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       expect(transaction).not.toHaveBeenCalled();
       expect(fanOut).not.toHaveBeenCalled();
     });
+
+    it.each(['admits', 'removes', 'excludeDeviceIds'] as const)(
+      'refuses a commit whose %s is over the ceiling with a code, before the epoch moves',
+      async (field) => {
+        groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 5 });
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+        const entry = field === 'excludeDeviceIds' ? 'u:d' : { userId: 'u', deviceId: 'd' };
+        const over = Array.from({ length: MAX_COMMIT_LIST_ENTRIES + 1 }, () => entry);
+
+        await expect(
+          service.validateCommit(
+            {
+              groupId: 'group-1',
+              deviceId: 'device-1',
+              baseEpoch: 5,
+              proto: 'AAAA',
+              senderId: 'user-1',
+              [field]: over,
+            },
+            'user-1'
+          )
+        ).rejects.toMatchObject({
+          status: 400,
+          response: { error: 'commit_list_too_large', field, max: MAX_COMMIT_LIST_ENTRIES },
+        });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('commit_list_too_large'));
+        expect(groupUpdate).not.toHaveBeenCalled();
+        expect(transaction).not.toHaveBeenCalled();
+      }
+    );
 
     it('fails the whole commit when the log row cannot be written', async () => {
       // The insert used to sit AFTER the transaction behind a `catch -> warn`, so a failed write

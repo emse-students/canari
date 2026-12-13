@@ -377,6 +377,8 @@
     // An edit (owner, 2026-11-02): the booking moved, or the reader was taken off it.
     booking_changed: m.notif_booking_changed_text,
     booking_removed: m.notif_booking_removed_text,
+    // A booking made on a space the reader manages (opt-in, decision 2026-12-13): a PERSON acted.
+    booking_new: m.notif_booking_new_text,
   };
   /**
    * A delegate (a list) paused or resumed by its receiver, or a delegation request told to the
@@ -631,7 +633,7 @@
         <CalendarX size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'booking_withdrawn'}
         <CalendarMinus size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'booking_added'}
+      {:else if notif.type === 'booking_added' || notif.type === 'booking_new'}
         <CalendarPlus size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'booking_changed'}
         <CalendarClock size={glyph} strokeWidth={2.75} />

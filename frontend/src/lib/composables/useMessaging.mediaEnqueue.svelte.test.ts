@@ -49,6 +49,8 @@ import type { PendingMediaFile } from '$lib/media';
 import type { OutboxEntry, StoredMessage } from '$lib/db';
 import { parseEnvelope } from '$lib/envelope';
 import { OutboxEnqueueError } from '$lib/utils/chat/outbox';
+import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
+import { IdbConnectionClosedError } from '$lib/db/idbConnection';
 import { m } from '$lib/paraglide/messages';
 import { flushMacrotask } from '../../test/flush';
 
@@ -373,6 +375,26 @@ describe('an attachment the queue cannot take', () => {
     expect(logLines(ctx).some((l) => l.includes('not queued, withdrawing its placeholder'))).toBe(
       true
     );
+  });
+
+  it('a refusal caused by a closed storage connection says the storage is the fault', async () => {
+    const messaging = await freshMessaging();
+    const ctx = makeContext();
+    enqueueMock.mockImplementation(async (entry?: { kind: string }) => {
+      if (entry?.kind !== 'media') return;
+      throw new OutboxEnqueueError(
+        'the durable write failed',
+        new OutboxBlobWriteError(
+          'm1',
+          new IdbConnectionClosedError('canari-outbox', 'closed-again', null)
+        )
+      );
+    });
+    const file = entryOf(async () => new ArrayBuffer(3));
+    await messaging.handleSendChat(ctx, '', { files: [file] });
+    expect(messaging.pendingMediaFilesFor(CONVO)).toEqual([file]);
+    expect(ctx.setSendError).toHaveBeenCalledWith(m.chat_media_send_error_storage_closed());
+    expect(ctx.setSendError).not.toHaveBeenCalledWith(m.chat_media_send_error_generic());
   });
 
   it('a queued attachment keeps its placeholder', async () => {

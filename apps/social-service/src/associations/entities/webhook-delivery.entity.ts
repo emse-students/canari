@@ -70,6 +70,14 @@ export class WebhookDelivery {
   @Column({ type: 'int', default: 0 })
   autoRetryCount: number;
 
+  /**
+   * When the payer's account was erased while this top-up was still owed, null otherwise. The
+   * settlement anonymises the row once it is final (`closeErasedDelivery`), so an erased id never
+   * outlives the send that needed it.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  erasedAt: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 }

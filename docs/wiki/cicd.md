@@ -4292,6 +4292,16 @@ is the tool that reads all four and records that it does not yet assert it.
 
 **Fix.** `.bun-version` 1.4.0 -> 1.4.5, the pin CI reads. The service Dockerfiles already pin `oven/bun:1.4.5-alpine` (the rolling fixture pins 1.4.3) and had run 1.4.5 with `--frozen-lockfile`, which is evidence for this bump. No retry loop: the retry belongs to the installer, which now has it. **What would refute this:** a stall on 1.4.5 with a retry line before the failure would put the blame on the network, and the next step would be a registry mirror.
 
+## apt on a hosted runner reads Ubuntu's archive only
+
+`.github/scripts/apt-install.sh` installs every system package the Linux jobs need, and all of them come from Ubuntu's own archive. **apt is pointed at the Ubuntu sources only, an allowlist:** before the first `update`, every file in `sources.list.d` that names no `ubuntu.com` host is set aside (`.disabled`) and logged by name.
+
+The allowlist has two causes:
+- **2026-11-11:** `azure.archive.ubuntu.com` did not resolve three times. Retries cover a blip, and a mirror that stays dark is rewritten to `archive.ubuntu.com`.
+- **2026-12-13:** `packages.microsoft.com`, a repository the runner image ships and nothing here uses, answered 403. The `update` exited 100 on both attempts and failed "Test Rust (Frontend Mail TLS)" on #4833, because the mirror rewrite touched only the Ubuntu hosts.
+
+A source nothing installs from can only fail a job, never help one. **What would refute this:** a package that needs a third-party source. It would fail with the set-aside file named in the log, and the fix would be to keep that one source by name.
+
 ## See also
 
 - [`development.md`](development.md) - Local dev workflow, Makefile targets

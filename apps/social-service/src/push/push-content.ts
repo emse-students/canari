@@ -57,6 +57,7 @@ export type PushContentKey =
   | 'social_booking_reminder'
   | 'social_booking_changed'
   | 'social_booking_removed'
+  | 'social_booking_new'
   | 'social_booking_open'
   | 'social_event_open'
   | 'form_opening_soon'
@@ -1281,6 +1282,22 @@ export function bookingRemovedContent(actorName: string, place: string): PushCon
     arg: place,
     legacyTitle: `${actorName} vous a retiré d'une réservation`,
     legacyBody: place || "Vous n'en faites plus partie",
+  };
+}
+
+/**
+ * A NEW BOOKING TOLD TO THE MANAGERS WHO ASKED FOR IT (owner, 2026-12-13, docs/wiki/decisions/
+ * 2026-12-13/a-new-booking-can-notify-its-managers.md). `actorName` is the BOOKER, so the title
+ * reads "<name> a fait une reservation" and the body is `line`: the place and the slot's start on
+ * the space's clock, locale-neutral as the reminder's line (`bookingNewLine`).
+ */
+export function bookingNewContent(actorName: string, line: string): PushContent {
+  return {
+    key: 'social_booking_new',
+    actorName,
+    arg: line,
+    legacyTitle: `${actorName} a fait une réservation`,
+    legacyBody: line || 'Retrouvez-la dans Réservations',
   };
 }
 

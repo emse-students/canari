@@ -5,6 +5,14 @@
     <string name="notif_channel_messages_desc">Notifications for messages received through Canari</string>
     <string name="notif_channel_social_name">Canari social activity</string>
     <string name="notif_channel_social_desc">Reactions and comments on your posts</string>
+    <string name="notif_channel_posts_name">New posts</string>
+    <string name="notif_channel_posts_desc">Posts and reposts from associations and people you follow</string>
+    <string name="notif_channel_engagement_name">Reactions and followers</string>
+    <string name="notif_channel_engagement_desc">Reactions to your posts, follow requests and campus trends</string>
+    <string name="notif_channel_device_name">New device</string>
+    <string name="notif_channel_device_desc">A device was added to your account</string>
+    <string name="notif_channel_sync_name">Pending send</string>
+    <string name="notif_channel_sync_desc">Messages are waiting to be sent</string>
     <string name="notif_channel_comments_name">Comments</string>
     <string name="notif_channel_comments_desc">Comments and replies on your posts and your comments</string>
     <string name="notif_channel_forms_name">Form reminders</string>
@@ -159,6 +167,8 @@
     <string name="notif_social_booking_changed_body">Find the new time in Bookings</string>
     <string name="notif_social_booking_removed_title">%1$s removed you from a booking</string>
     <string name="notif_social_booking_removed_body">You are no longer part of it</string>
+    <string name="notif_social_booking_new_title">%1$s made a booking</string>
+    <string name="notif_social_booking_new_body">Find it in Bookings</string>
     <string name="notif_form_opening_soon_title">Form opening soon</string>
     <string name="notif_form_opening_soon_body">A form you are watching opens in 5 minutes!</string>
     <string name="notif_form_open_title">Form now open!</string>

@@ -16,6 +16,9 @@ import { BookingParticipant } from './entities/booking-participant.entity';
 import { BookingResource } from './entities/booking-resource.entity';
 import { BookingSpace } from './entities/booking-space.entity';
 import type { BookingEditChange } from './bookings.service';
+import { AssociationsService } from '../associations/associations.service';
+import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
+import { BOOKING_MANAGERS_CATEGORY, recipientsOptedIn } from '../push/notification-category';
 
 /**
  * THE SWITCH OF THE BOOKINGS NOTICES (WP-N), mirrored by `BOOKING_NOTIFICATIONS_LIVE` in
@@ -39,6 +42,7 @@ export const BOOKING_NOTICE_TYPES = [
   'booking_reminder',
   'booking_changed',
   'booking_removed',
+  'booking_new',
 ] as const;
 export type BookingNoticeType = (typeof BOOKING_NOTICE_TYPES)[number];
 
@@ -175,7 +179,9 @@ export interface DeletedBookingNotice {
  * - an EDIT (owner, 2026-11-02): the people ADDED (`booking_added`), the people REMOVED
  *   (`booking_removed`), and - when the time changed - those who STAY (`booking_changed`), each
  *   with the booking's NEW start in `meta`.
- * - the organiser is never told of a booking or a cancellation (Q-R7).
+ * - a NEW BOOKING (decision 2026-12-13, `requested`): the managers of its space who opted in
+ *   (`booking_managers`, off by default), never the booker. The organiser is still never told of a
+ *   cancellation (Q-R7), an open follow-up.
  */
 @Injectable()
 export class BookingNotificationsService {
@@ -193,7 +199,8 @@ export class BookingNotificationsService {
     private readonly participants: Repository<BookingParticipant>,
     @InjectRepository(BookingResource) private readonly resources: Repository<BookingResource>,
     @InjectRepository(BookingSpace) private readonly spaces: Repository<BookingSpace>,
-    private readonly notifications: PostNotificationsService
+    private readonly notifications: PostNotificationsService,
+    private readonly associations: AssociationsService
   ) {}
 
   /** A booking was cancelled by `actorId` (its holder or its organiser); `message` is Q-R3's word. */
@@ -246,6 +253,64 @@ export class BookingNotificationsService {
         actorId,
         { row: ctx.place, push: ctx.place },
         await this.present(ctx.space, actorId, people),
+        ctx.meta
+      );
+    });
+  }
+
+  /**
+   * A booking was made by `actorId`: the MANAGERS of its space who opted in (settings, off by
+   * default, `BOOKING_MANAGERS_CATEGORY`) are told, with the booker named. Managers are the holders of
+   * `MANAGE_BOOKINGS` in the owning association, or the owner of a personal space - the member tier
+   * only, never a global admin (a notice must lead to a page its recipient can open). The booker, the
+   * holder and the participants are not told here: they have their own notice (`added`) or are the
+   * booker. A cancellation is deliberately not announced (decision 2026-12-13).
+   */
+  async requested(bookingId: string, actorId: string): Promise<void> {
+    await this.guard('requested', bookingId.slice(0, 8), async () => {
+      const ctx = await this.context(bookingId);
+      if (!ctx) return;
+      const managers = ctx.space.associationId
+        ? await this.associations.listFlagHolders(
+            ctx.space.associationId,
+            AssociationPermissionFlag.MANAGE_BOOKINGS
+          )
+        : [ctx.space.ownerId];
+      const already = new Set([actorId, ctx.booking.holderId, ...ctx.people]);
+      const candidates = [...new Set(managers)].filter((id) => !already.has(id));
+      if (candidates.length === 0) {
+        this.logger.debug(
+          `[BOOKINGS_NOTIFY] requested booking=${bookingId.slice(0, 8)}: no manager besides the booker`
+        );
+        return;
+      }
+      const optedIn = await recipientsOptedIn(
+        this.spaces.manager,
+        BOOKING_MANAGERS_CATEGORY,
+        candidates
+      );
+      if (optedIn.length === 0) {
+        this.logger.debug(
+          `[BOOKINGS_NOTIFY] requested booking=${bookingId.slice(0, 8)}: none of ${candidates.length} manager(s) opted in`
+        );
+        return;
+      }
+      const line = reminderLine(
+        {
+          spaceName: ctx.space.name,
+          discoverability: ctx.space.discoverability,
+          resourceName: ctx.resourceName,
+        },
+        ctx.booking.startsAt,
+        ctx.space.timeZone
+      );
+      await this.send(
+        'booking_new',
+        ctx.booking.id,
+        optedIn,
+        actorId,
+        { row: line, push: line },
+        {},
         ctx.meta
       );
     });
@@ -393,7 +458,7 @@ export class BookingNotificationsService {
       resourceName: resource.name,
     });
     const meta = bookingNoticeMeta(place, booking.startsAt, space.timeZone);
-    return { booking, space, people, place, meta };
+    return { booking, space, people, place, meta, resourceName: resource.name };
   }
 
   /**

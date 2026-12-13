@@ -111,6 +111,7 @@ The SSH key for the offsite account must be pre-authorized on the offsite server
 | `BACKUP_SSH_PATH` | `/srv/canari-backups` | Offsite directory |
 | `MICONNECT_PG_CONTAINER` | `miconnect-postgresql-1` | Authentik PostgreSQL container name (empty to skip) |
 | `MICONNECT_SSH_HOST` | empty | `~/.ssh/config` alias of the box running Authentik; empty = the container runs on this machine, TRUE since 2026-09-24 ([below](#five-nights-with-no-backup-at-all-2026-09-26-to-2026-09-30)) |
+| `HYPERVISOR_MIRROR_DIR` | unset (the `backups` job takes it from the GitHub repository variable of the same name) | Directory on the OFFSITE host holding the hypervisor's mirrored dumps; only the report reads it; empty = check skipped, with a notice |
 | `POSTGRES_USER` | (required) | PostgreSQL user for `pg_dump` |
 
 ## Five nights with no backup at all (2026-09-26 to 2026-09-30)
@@ -156,6 +157,9 @@ member with pg_dump's closing line, is it offsite at the same size, is the newes
 than its run, does it hold garage_data files and `node_key`, is it in the offsite mirror. A red run
 is the report. Its verdict is tested against the shapes above (`backup-report.test.sh`). The
 configuration the four scripts share is `backup-config.sh`, three copies until then.
+
+**The hypervisor's dump mirror is read by it too (2026-12-13)**, and the whole map of which machine
+holds which copy is [every-backup-and-who-holds-its-copy](every-backup-and-who-holds-its-copy.md).
 
 **Le Cercle's archive is read by the same report (2026-12-03)**, because its 04:15 line lives in the
 same crontab. From 2026-10-30 that line inherited the crontab-wide `BACKUP_SSH_HOST`, set for Canari

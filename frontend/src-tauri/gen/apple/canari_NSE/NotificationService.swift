@@ -98,6 +98,8 @@ class NotificationService: UNNotificationServiceExtension {
   /// mention. Set here only to take back the mention trill the server named on a BLIND salon banner,
   /// whose mention nothing proved - see `channelBannerAttribution`.
   private static let messageSoundFile = "canari_gazouillis_message.wav"
+  /// The "device" sound of the "a device was added to your account" notice (owner, 2026-12-13).
+  private static let deviceSoundFile = "canari_gazouillis_device.wav"
 
   /// Serializes NSE writes to `fcm_message_cache.ndjson`. The NSE runs in a separate
   /// process from the app, so it does not need to share the app's lock, but its own
@@ -374,6 +376,8 @@ class NotificationService: UNNotificationServiceExtension {
     // An edit (owner, 2026-11-02): the booking was moved, or the reader taken off it.
     case "social_booking_changed": composed = actorTitled("booking_changed")
     case "social_booking_removed": composed = actorTitled("booking_removed")
+    // A booking made on a space the reader manages (opt-in, decision 2026-12-13).
+    case "social_booking_new": composed = actorTitled("booking_new")
     // The openings told to an association's followers (engagement WP-4): the association names
     // the title, the space's name or the event's title is the body.
     case "social_booking_open": composed = actorTitled("booking_open")
@@ -1977,7 +1981,7 @@ class NotificationService: UNNotificationServiceExtension {
     let content = UNMutableNotificationContent()
     content.title = localized("notif.device.added.title", locale: ctx.locale)
     content.body = localized("notif.device.added.body", locale: ctx.locale)
-    content.sound = .default
+    content.sound = UNNotificationSound(named: UNNotificationSoundName(Self.deviceSoundFile))
     // One identifier: a second announcement replaces the first rather than stacking.
     let request = UNNotificationRequest(
       identifier: "canari-new-device", content: content, trigger: nil)
