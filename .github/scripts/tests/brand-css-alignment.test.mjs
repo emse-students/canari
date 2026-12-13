@@ -22,6 +22,14 @@ const RULES = [
     /\.pf-c-check \.pf-c-form__helper-text:empty, \.pf-c-radio \.pf-c-form__helper-text:empty \{ display: none;/,
   ],
   ['the stage paragraph is left-aligned', /\.pf-c-form > p \{ text-align: left;/],
+  [
+    'the source buttons wrap their label instead of clipping it',
+    /\.pf-c-button\.pf-m-control \{[^}]*max-width: 100%;[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/,
+  ],
+  [
+    'the source button item may shrink inside its row',
+    /\.pf-c-login__main-footer-links-item \{[^}]*max-width: 100%;[^}]*min-width: 0;/,
+  ],
 ];
 
 let failures = 0;
