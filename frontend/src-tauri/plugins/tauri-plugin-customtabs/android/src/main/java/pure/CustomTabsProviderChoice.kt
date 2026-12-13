@@ -23,15 +23,42 @@ internal val PREFERRED_PROVIDERS =
         "com.brave.browser",
     )
 
+/** The package a Custom Tab is pinned to, and the rule that chose it (logged by the caller). */
+internal data class ProviderChoice(val packageName: String, val rule: String)
+
 /**
  * The package a Custom Tab must be pinned to, or null when no installed package provides the
  * service. [defaultPackage] is the OS default https handler (null when there is none),
- * [providers] every package that answers the Custom Tabs service action.
+ * [providers] every package that answers the Custom Tabs service action, [viewHandlers] every
+ * package that resolves an https VIEW.
+ *
+ * The VIEW resolution is a PREFERENCE, never a filter that can empty the list: on the Mi 9T
+ * (`1.10.2-alpha.2`) Chrome listed its service but no https VIEW activity resolved to the query, so
+ * the intersection was empty and the tab fell back to Jelly. With an empty intersection the choice
+ * is made among ALL the providers, in the same order.
  */
-internal fun chooseCustomTabsProvider(defaultPackage: String?, providers: List<String>): String? {
+internal fun chooseCustomTabsProvider(
+    defaultPackage: String?,
+    providers: List<String>,
+    viewHandlers: List<String> = providers,
+): ProviderChoice? {
     if (providers.isEmpty()) return null
-    if (defaultPackage != null && defaultPackage in providers) return defaultPackage
-    return PREFERRED_PROVIDERS.firstOrNull { it in providers } ?: providers.first()
+    val both = providers.filter { it in viewHandlers }
+    return if (both.isNotEmpty()) {
+        pick(defaultPackage, both, "provider that also resolves https VIEW")
+    } else {
+        pick(defaultPackage, providers, "any provider (none resolves https VIEW)")
+    }
+}
+
+private fun pick(defaultPackage: String?, candidates: List<String>, pool: String): ProviderChoice {
+    if (defaultPackage != null && defaultPackage in candidates) {
+        return ProviderChoice(defaultPackage, "default browser, $pool")
+    }
+    PREFERRED_PROVIDERS.firstOrNull { it in candidates }?.let {
+        return ProviderChoice(it, "preferred list, $pool")
+    }
+    return ProviderChoice(candidates.first(), "first listed, $pool")
 }
 
 /** The package the OS answers for "the system chooser": no default browser is set. */
