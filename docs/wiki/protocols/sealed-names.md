@@ -902,3 +902,7 @@ is the source; the same token with no fragment still named the real group (the l
 the link opened on a SECOND phone through the app link (one bench phone; the app's entitlements claim only production hosts), the
 sign-in survival of the fragment from a signed-out reader (web rig), the `[LEGACY]` log line (ring not flushed), and the old-link "a group"
 rendering (it waits for the part that stops the server naming groups).
+
+## A group joined by Welcome learns its name from the `memberAdded` frame (2026-12-13)
+
+The creation statement (a silent `groupNamed`) is sent in the first epoch, before the other members are invited, so a member added afterwards cannot decrypt it. The inviter's join push restating the name is addressed and reaches only an online device, and a closed Android app drops every silent push undecrypted (a server cannot tell a statement from a receipt). The one frame a dead newcomer decrypts in its own epoch is the visible `memberAdded` system frame, so it carries `groupName` (the inviter's DATED name only, `memberAddedNameField`) and the native `name_statement_of` reads it as a plain statement dated by the frame's signed `sentAt`. It ranks as any statement: below every rename, equal to the name an existing member already holds. The name rides inside the MLS frame; the server learns nothing.

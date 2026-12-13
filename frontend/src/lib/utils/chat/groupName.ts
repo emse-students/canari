@@ -288,6 +288,31 @@ export function restatedGroupName(
 }
 
 /**
+ * The name a `memberAdded` frame carries for the people it adds: the dated name this device holds
+ * (`restatedGroupName`), as `{ groupName }`, or `{}` when no frame ever dated it or the row is not a
+ * group's. THE LINK A DEAD NEWCOMER NEEDS: it joins at the epoch AFTER the Add, so it can read neither
+ * the creation's statement (sent in an earlier epoch), nor - while offline - the inviter's join push
+ * (an addressed frame, refused for a device not connected), and the silent statements a closed phone
+ * never decrypts. This frame is VISIBLE and in the newcomer's own epoch, so the push decrypt that
+ * draws its banner reads the name from the same plaintext and teaches the device's sealed copy
+ * (`name_statement_of`, proto_fields.rs). The name rides inside the MLS frame: the server never sees it.
+ */
+export function memberAddedNameField(
+  row: { name: string; nameAt?: number; conversationType?: string } & NameRank
+): { groupName?: string } {
+  if ((row.conversationType ?? 'group') !== 'group') {
+    console.debug('[GROUP_NAME] memberAdded carries no name: the conversation is not a group');
+    return {};
+  }
+  const dated = restatedGroupName(row);
+  if (!dated) {
+    console.debug('[GROUP_NAME] memberAdded carries no name: no frame has dated this one');
+    return {};
+  }
+  return { groupName: dated.name };
+}
+
+/**
  * Takes the `groupName` a join push restates, BOUNDED by the push's own server time: the inviter
  * states a date the server gave a frame it read, so a date later than the server's acceptance of
  * the very bundle carrying it was not given by the server, and is refused. With no server time on

@@ -359,6 +359,31 @@ fn graine_seeds(bytes: &[u8]) -> Option<Vec<serde_json::Value>> {
 /// statement), `None` for any other event. Only the plaintext the decrypt already produced is read: the
 /// author-signed `sentAt` rides with it so the receiver can bound the server's date.
 pub fn name_statement_of(event: &str, data: &str, sent_at: i64) -> Option<serde_json::Value> {
+    // A `memberAdded` frame carries the group's dated name for the people it adds (`groupName`, one
+    // string): the one frame a phone that was closed when it was admitted decrypts in its OWN epoch
+    // (the creation's statement is in an earlier one, the join push is refused for an offline device,
+    // and a silent statement is never decrypted by a closed app). It is read as the plain statement
+    // the inviter's device holds: same signed `sentAt`, same bound, same rank as a `groupNamed`.
+    if event == "memberAdded" {
+        let name = serde_json::from_str::<serde_json::Value>(data)
+            .ok()
+            .and_then(|d| {
+                d.get("groupName")
+                    .and_then(|n| n.as_str())
+                    .map(str::to_owned)
+            })
+            .filter(|n| !n.trim().is_empty());
+        let Some(name) = name else {
+            log::debug!("[PushBG] a memberAdded frame carries no group name");
+            return None;
+        };
+        log::debug!("[PushBG] a name statement rides this memberAdded frame");
+        return Some(serde_json::json!({
+            "event": "groupNamed",
+            "data": serde_json::json!({ "name": name }).to_string(),
+            "sentAt": sent_at,
+        }));
+    }
     if event != "groupRenamed" && event != "groupNamed" {
         return None;
     }
@@ -1352,6 +1377,34 @@ mod tests {
             extract_full_message_info(&system_frame("edit_message", "{}"), PushLanguage::French);
         assert!(other.get("nameStatement").is_none());
         assert!(name_statement_of("memberAdded", "{}", 1).is_none());
+    }
+
+    /// THE LINK A DEAD NEWCOMER NEEDED (reading of 2026-12-13): the `memberAdded` frame, which it
+    /// decrypts in its own epoch to draw the banner, carries the group's name, and the decrypt hands
+    /// it over as the plain statement the copy already learns from. Without the name it hands over
+    /// none, and the banner is unchanged.
+    #[test]
+    fn a_member_added_frame_carrying_the_name_is_read_as_a_statement() {
+        let named = r#"{"newUsers":["bob"],"groupName":"Les ROOTz"}"#;
+        let info =
+            extract_full_message_info(&system_frame("memberAdded", named), PushLanguage::French);
+        assert_eq!(info["ok"], true, "the join banner is still drawn");
+        assert_eq!(info["nameStatement"]["event"], "groupNamed");
+        let data: serde_json::Value =
+            serde_json::from_str(info["nameStatement"]["data"].as_str().unwrap()).unwrap();
+        assert_eq!(data["name"], "Les ROOTz");
+        assert!(info["nameStatement"]["sentAt"].is_number());
+
+        for bare in [
+            r#"{"newUsers":["bob"]}"#,
+            r#"{"newUsers":["bob"],"groupName":"  "}"#,
+            r#"{"newUsers":["bob"],"groupName":7}"#,
+            "not json",
+        ] {
+            let info =
+                extract_full_message_info(&system_frame("memberAdded", bare), PushLanguage::French);
+            assert!(info.get("nameStatement").is_none(), "no name in {bare}");
+        }
     }
 
     #[test]

@@ -4,19 +4,22 @@ target: 1.10.2
 reading-bucket: D
 reading-also: E
 reading-when: next-alpha
-reading-fixtures: the Mi 9T and the iPhone 12 signed in on dev, a second dev test account in a test group with the first, both phones' apps killed
-reading-procedure: Android only, Mi 9T: with the app killed, create a NEW group from the other account (silent `groupNamed` frame), send a message; PASS = the banner is titled with the group's name and `lesson=learned` is logged for the silent frame. The visible-rename half PASSED on 1.10.2-alpha.1 (2026-12-13, [record](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha1-a-renamed-groups-push-the-natively-published-insets)); the iPhone half is not taken.
+reading-fixtures: the Mi 9T signed in on dev, a second dev test account in a test group with the first, the phone's app killed
+reading-procedure: Android only, Mi 9T: with the app killed, create a NEW group from the other account (web) that invites the phone, then send a message; PASS = the join banner and the next message are titled with the group's name and `[GROUP_NAME_LEARN] ... lesson=learned` is logged on the `memberAdded` frame. The visible-rename half PASSED on 1.10.2-alpha.1 (2026-12-13, [record](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha1-a-renamed-groups-push-the-natively-published-insets)); the iPhone half is not taken.
 
-**Reading of 2026-12-13 (`1.10.2-alpha.1`, Mi 9T): the visible-rename half PASSED, the silent half FAILED** ([record](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha1-a-renamed-groups-push-the-natively-published-insets)). A new group created from the web seat while the app was killed: the phone joined it by Welcome, and the next banners were titled by the members' first names (`[GROUP_LABEL] ... titled by its members' first names`), with no `[GROUP_NAME_LEARN]` line and no `plaintext-not-renderable` decrypt. Next step: find out whether the creating client sends a silent `groupNamed` frame to the joining device at all, then re-read.
+**Reading of 2026-12-13 (`1.10.2-alpha.1`, Mi 9T): the visible-rename half PASSED, the silent half FAILED** ([record](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha1-a-renamed-groups-push-the-natively-published-insets)). A new group created from the web seat while the app was killed: the phone joined it by Welcome, and the next banners were titled by the members' first names (`[GROUP_LABEL] ... titled by its members' first names`), with no `[GROUP_NAME_LEARN]` line and no `plaintext-not-renderable` decrypt.
 
-_2026-12-12: the structural gaps are closed and the reading is what remains, targeted at the earliest version, as a reading must be._
+**Root cause of that failure, found by reading the code (2026-12-13): the name never reached the phone's epoch.** The silent half closed on 2026-12-12 (link 3 below) was incomplete, in three links:
 
-Seen on the Mi 9T reading of `1.8.6-alpha.1` (2026-12-03): after a test group was renamed, the push
-notification of a message in it carried the SENDER's name as its title instead of the group's name.
-That build predates every fix below, so the reading proves them, it is not a proven match for that
-observation.
+1. The creator states the name by a silent `groupNamed` frame in the FIRST epoch, before the other members are invited. A member invited afterwards joins at the epoch after its Add and cannot decrypt it.
+2. The inviter's join push (`sendFullHistoryBundle`, which restates `groupName`) is an addressed frame, sent only to a device online or declared at the Welcome. A phone with its app killed is ordinary "offline", so it only asks at its next app open.
+3. Android's `handleMlsFrame` returns early for ANY silent push ("its plaintext has no consumer; not decrypting"), so a closed app never reads a silent `groupNamed` and `learnSilentGroupName` is unreachable for it. A server cannot tell a statement from a receipt, and a cleartext hint would leak metadata.
 
-**Root cause, in three links (all closed).** The title of a dead-app push comes from the device's own
+**The missing link, and the fix (2026-12-13).** The one frame the dead newcomer DOES decrypt in its own epoch is the visible `memberAdded` system frame, and it carried no name. It now carries `groupName` (the inviter's DATED name, `memberAddedNameField` in `groupName.ts`, sent by `attemptBulkAddition`), and the native `name_statement_of` (`proto_fields.rs`) reads it as a plain `groupNamed` statement dated by the frame's signed `sentAt`. The existing path then teaches `group_names.json` before the banner is titled (Android `decrypted.nameStatementJson`, iOS through the same Rust decrypt answer). No MLS key handling changes; the name rides inside the MLS frame, so the server still never sees it. A member already holding the name reads an equal statement, which ranks below any rename and changes nothing. Tests: `groupCreation.memberAddedName.test.ts` (fails without the field), the Rust `a_member_added_frame_carrying_the_name_is_read_as_a_statement`.
+
+**Still owed: the reading above on the Mi 9T.** iOS shares the Rust decrypt answer, so a group joined by Welcome while the app is closed should now be titled there too, from the visible `memberAdded`; that is unverified (Swift and Objective-C compile only on the release runner) and the iPhone half is not taken. A group a phone was already in when it was created or answered silently stays named from the first visible rename or the next app open.
+
+**Earlier root cause (2026-12-12, closed).** The title of a dead-app push comes from the device's own
 sealed copy of the names (`group_names.json`); the server never knows a name
 ([sealed names](../protocols/sealed-names.md)). With no entry in the copy, a group is titled by its
 members' label, which for a group whose only other member is the sender is the sender's name.
@@ -26,15 +29,8 @@ members' label, which for a group whose only other member is the sender is the s
 2. The copy was written only by the WebView, so a name set or changed while the app was closed left a
    missing or stale entry. The native push decrypt now learns a VISIBLE `groupRenamed` from the
    plaintext it already holds (built 2026-12-09).
-3. **Closed here (2026-12-12): a SILENT `groupNamed` (a group created or answered while the app is
-   closed) decrypts to `plaintext-not-renderable` with its statement attached, and the Android parser
-   dropped the answer before reading it.** `PushDecrypt.NothingToRender` now carries the statement,
-   and `presentFrame` (the live push) and the held-frame replay teach the copy through the same Rust
-   call (`learnSilentGroupName`, one decision in `push/NameLesson.kt`, JVM-tested). iOS cannot take
-   this step by construction: a silent peer frame is decrypted by neither the extension (which only
-   runs for alert pushes) nor the app's background handler (`CanariHandleBackgroundFrame`, "silent
-   message from a peer - nothing to dismiss"); teaching it would put an MLS decrypt in that handler,
-   which this entry does not do. On iOS a group created while the app is closed is therefore named
-   from the first visible rename, or the next app open.
+3. A silent `groupNamed` decrypted by a LIVE app or a held-frame replay now teaches the copy (`learnSilentGroupName`, `push/NameLesson.kt`). A closed app never reaches it (see above).
 
-Swift, Objective-C and Kotlin compile only on the release runner, so the reading above is the proof.
+Seen on the Mi 9T reading of `1.8.6-alpha.1` (2026-12-03): the push of a message in a renamed group carried the SENDER's name as its title.
+
+Swift, Objective-C and Kotlin compile only on the release runner, so the reading is the proof.

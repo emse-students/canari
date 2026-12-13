@@ -10,6 +10,7 @@ import {
 } from '$lib/utils/chat/groupActions';
 import {
   claimNameStatementSend,
+  memberAddedNameField,
   ownNameStatementOutcome,
   releaseNameStatementSend,
   withDatedGroupName,
@@ -1193,7 +1194,9 @@ async function attemptBulkAddition(
           mlsService,
           conversation.id,
           'memberAdded',
-          { newUsers: [...announcedUsers] },
+          // The group's dated name rides along: a newcomer admitted while its app is closed reads it
+          // from THIS frame (it is in the epoch the Welcome opens), as nothing else reaches it.
+          { newUsers: [...announcedUsers], ...memberAddedNameField(conversation) },
           { contactName: conversation.id, actor: userId, addMessageToChat: deps.addMessageToChat }
         );
         await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64, log);
