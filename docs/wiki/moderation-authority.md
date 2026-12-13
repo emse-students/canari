@@ -447,7 +447,6 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 
 | Tag | Gap | Closed by | Target |
 | --- | --- | --- | --- |
-| `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
 | `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.8.6` |
 | `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.6` |
 | `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
@@ -471,8 +470,8 @@ decisions. None is planned.
 
 ## How the grid is asserted
 
-A grid nobody tests drifts from the code within a week. [The grid WP](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md)
-writes it as ONE table-driven spec per service, each row `{ grid, action, role, expected }` named
+A grid nobody tests drifts from the code within a week. The grid (built 2026-12-13)
+is written as ONE table-driven spec per service, each row `{ grid, action, role, expected }` named
 after a row and a column of this page, run on the real predicates:
 
 - `apps/social-service/src/moderation/moderation-authority.grid.integration.spec.ts` - posts,
@@ -486,3 +485,11 @@ after a row and a column of this page, run on the real predicates:
 **A gap is countable**: every grid cell carrying a bracketed tag is one `it.todo` naming that tag (a
 cell with two tags is one row per tag), and the work package turns its rows into
 assertions in the pull request that closes it.
+
+**The parity guard** (`.github/scripts/tests/moderation-grid-parity.test.mjs`, in `make test-ci-scripts`)
+reads the `Action` column of every grid above (the first cell, cut at its first parenthesis, colon
+or dash) and fails when a row has no `{ grid, action }` row in a spec, or the reverse, and when the
+`it.todo` count of a gap cell, or of a tag, differs from the page's. A row whose rule is a private
+method or lives in another service carries a `delegated` pointer instead of cells: the file that
+asserts it and a string that file must still hold. The communities grid is out of scope (its own
+channel specs). A bio, a mute or a nickname row is a real assertion, not a todo.
