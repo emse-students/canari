@@ -277,10 +277,15 @@ nothing. It caught two defects the unit specs could not: `association_role_histo
   under core's 120 s timeout), and NEVER runs when the call carries `?successor=` (the rows move to
   the target instead). The erasure statement sets `webhook_deliveries."erasedAt"` (migration 212) and
   anonymises only rows already final (`delivered`, `parked` closed as `failed`, or `failed` with no
-  next attempt, which awaits a human and is never re-sent); a row still owed keeps the account id and
+  next attempt, which awaits a human); a row still owed keeps the account id and
   is anonymised by the send that settles it (`CLOSE_ERASED_DELIVERY_SQL`, run after every settlement
   write). There is no later erasure pass: the durable `erasedAt` is the only memory. When the owed
   count cannot be read the controller logs `stillOwed=unknown`, never a false 0.
+  A row closed by an erasure is NEVER re-sent (a hand settlement would credit twice): the manual
+  retry refuses it (`isErasedAccount` or `erasedAt`, logged), the sweep selects only rows whose
+  `userId` is not `[deleted]...`, the admin lists hide it, and each sweep tick first runs
+  `CLOSE_ALL_ERASED_DELIVERIES_SQL` to close a row a crash left final with the id. The erasure's own
+  send of a failed row advances `autoRetryCount` like the sweep.
 
 ## A restore replays the erasures
 

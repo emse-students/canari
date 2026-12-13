@@ -14,6 +14,7 @@ import {
   ERASURE_CARTES_LOCK_SQL,
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
   ERASED_DELIVERY_FINAL,
+  CLOSE_ALL_ERASED_DELIVERIES_SQL,
   CLOSE_ERASED_DELIVERY_SQL,
   WRITE_SCRUBBED_CARTE_SQL,
 } from './account-erasure';
@@ -365,6 +366,10 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of an erased account', ()
     expect(CLOSE_ERASED_DELIVERY_SQL).toContain('"userId" <> $2');
     expect(CLOSE_ERASED_DELIVERY_SQL).toContain('WHERE id = $1');
     expect(CLOSE_ERASED_DELIVERY_SQL).toContain(ERASED_DELIVERY_FINAL);
+    // The per-tick catch-up: the same predicate over every row, no id.
+    expect(CLOSE_ALL_ERASED_DELIVERIES_SQL).not.toContain('id = $1');
+    expect(CLOSE_ALL_ERASED_DELIVERIES_SQL).toContain('"userId" <> $1');
+    expect(CLOSE_ALL_ERASED_DELIVERIES_SQL).toContain(ERASED_DELIVERY_FINAL);
   });
 
   it('records what it kept in the counts, and nothing when none is owed', async () => {

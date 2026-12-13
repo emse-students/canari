@@ -666,12 +666,23 @@ export const PARKED_CLOSED_AT_ERASURE =
  * account was erased (`erasedAt`) and that is now final is anonymised, and a park is closed as a
  * failure (`$1` the row, `$2` the anonymised id). Idempotent: an anonymised row no longer matches.
  */
-export const CLOSE_ERASED_DELIVERY_SQL = `UPDATE webhook_deliveries SET
-  "userId" = $2,
+export const CLOSE_ERASED_DELIVERY_SQL = closeErasedSql('$2', 'id = $1 AND ');
+
+/**
+ * The same close for EVERY erased row that is final but still carries its payer's id (`$1` the
+ * anonymised id): the catch-up of a crash between a settlement's write and its close, run once per
+ * sweep tick. Idempotent: an anonymised row no longer matches.
+ */
+export const CLOSE_ALL_ERASED_DELIVERIES_SQL = closeErasedSql('$1', '');
+
+function closeErasedSql(anonymised: string, where: string): string {
+  return `UPDATE webhook_deliveries SET
+  "userId" = ${anonymised},
   "lastError" = CASE WHEN status = 'parked' THEN '${PARKED_CLOSED_AT_ERASURE}' ELSE "lastError" END,
   "nextAttemptAt" = CASE WHEN status = 'parked' THEN NULL ELSE "nextAttemptAt" END,
   status = CASE WHEN status = 'parked' THEN 'failed' ELSE status END
-  WHERE id = $1 AND "erasedAt" IS NOT NULL AND "userId" <> $2 AND ${ERASED_DELIVERY_FINAL}`;
+  WHERE ${where}"erasedAt" IS NOT NULL AND "userId" <> ${anonymised} AND ${ERASED_DELIVERY_FINAL}`;
+}
 
 /**
  * The statements that run BEFORE the scrub of other people's posts, in the order they must run inside

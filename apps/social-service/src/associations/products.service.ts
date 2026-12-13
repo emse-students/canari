@@ -63,6 +63,7 @@ import { isUniqueViolation, violatesUniqueIndex } from '../common/pg-errors';
 import { associationVisibleToViewerSql } from '../spaces/reader-spaces';
 import { assertMembersOnlyGateable, lockAndAssertMembersOnlyGateable } from './members-only-gate';
 import {
+  CLOSE_ALL_ERASED_DELIVERIES_SQL,
   CLOSE_ERASED_DELIVERY_SQL,
   DELETED_ACCOUNT,
   isErasedAccount,
@@ -5373,6 +5374,8 @@ export class ProductsService {
       .createQueryBuilder('d')
       .where('d.productId IN (:...ids)', { ids: [...productNames.keys()] })
       .andWhere('d.status = :status', { status })
+      // A row closed by its payer's erasure is not an admin's to act on: hidden, never retried.
+      .andWhere("d.userId NOT LIKE '[deleted]%'")
       .orderBy('d.createdAt', 'DESC')
       .getMany();
 
@@ -5432,6 +5435,14 @@ export class ProductsService {
     if (!product.webhookUrl || !product.webhookSecret) {
       throw new BadRequestException('Product webhook not configured');
     }
+    // A row of an ERASED account is closed by the erasure: sending it would name `[deleted]` to Le
+    // Cercle, and a hand settlement of an owed top-up would credit twice. Refused, whatever its status.
+    if (isErasedAccount(delivery.userId) || delivery.erasedAt) {
+      this.logger.warn(
+        `[CERCLE] manual retry of delivery ${deliveryId.slice(0, 8)} refused: its payer's account was erased`
+      );
+      throw new BadRequestException('The payer account of this delivery was erased: it is closed');
+    }
     // Only a FAILED row: a delivered one is final, a parked one is held by the Cercle and re-sent by
     // the sweep. The attempt's write is conditional on `failed` too, so a row the sweep settled in
     // the meantime is left as it is.
@@ -5473,13 +5484,24 @@ export class ProductsService {
     failed: number;
     attempted: number;
   }> {
+    // The catch-up of a crash between a settlement's write and its close: an erased row that is
+    // final and still carries its payer's id is anonymised now (idempotent, one statement).
+    try {
+      await this.deliveryRepo.query(CLOSE_ALL_ERASED_DELIVERIES_SQL, [DELETED_ACCOUNT]);
+    } catch (err: unknown) {
+      this.logger.error(
+        `[CERCLE] sweep could not close the settled rows of erased accounts: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
     // A failure on its ladder, or a park due for its slow re-send. A parked row with no step at all
     // is due too: one parked before the re-send existed (#4177) carries none, and must not wait for
     // ever on a step nobody will write.
     const due = await this.deliveryRepo
       .createQueryBuilder('d')
       .where(
-        "d.status = 'pending' OR (d.status = 'failed' AND d.nextAttemptAt IS NOT NULL AND d.nextAttemptAt <= :now) OR (d.status = 'parked' AND (d.nextAttemptAt IS NULL OR d.nextAttemptAt <= :now))",
+        "(d.status = 'pending' OR (d.status = 'failed' AND d.nextAttemptAt IS NOT NULL AND d.nextAttemptAt <= :now) OR (d.status = 'parked' AND (d.nextAttemptAt IS NULL OR d.nextAttemptAt <= :now))) AND d.userId NOT LIKE '[deleted]%'",
         { now: new Date() }
       )
       .orderBy('d.nextAttemptAt', 'ASC', 'NULLS FIRST')
@@ -5585,6 +5607,8 @@ export class ProductsService {
               );
               continue;
             }
+            // Counted like the sweep's re-send, before the attempt: a failed row's ladder step advances.
+            if (delivery.status === 'failed') delivery.autoRetryCount += 1;
             result = await this.runDeliveryAttempts(product, delivery, [0]);
           }
           this.logger.log(
