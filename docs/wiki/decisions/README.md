@@ -22,7 +22,7 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
 - [group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md](group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md)
   - the design and decisions of the group calls chantier.
 - [audience-audit-2026-11-14.md](audience-audit-2026-11-14.md) - the audit of the audience model and
-  the owner's answers; its one open finding is [the campus and formation admin](../backlog.d/p3-the-campus-and-formation-admin.md).
+  the owner's answers; its one finding was the campus and formation admin (abandoned by the owner, 2026-12-13, [closures](2026-12-13/backlog-closures-of-2026-12-13.md)).
 
 - [2026-12-12, the refund notice on, the Lydia payer page in the app, the reaction banner rule](2026-12-12/the-owner-answers-of-2026-12-12.md).
 

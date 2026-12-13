@@ -1580,22 +1580,24 @@ function bootUnreadCount(
     'messages' | 'readWatermarks' | 'serverReadWatermarks' | 'localReadSeed' | 'lifecycle'
   >,
   userId: string
-): { count: number; source: ReturnType<typeof countingReadPoint>['source']; inactive?: true } {
+): {
+  count: number;
+  /** How many messages the row held when it was counted (said by the census, once per row). */
+  held: number;
+  source: ReturnType<typeof countingReadPoint>['source'];
+  inactive?: true;
+} {
   if (convo.lifecycle !== 'active') {
     // NO LINE PER ROW: it was said twice per removed conversation on every boot (stored page, then
     // replay). The decision is counted into the ONE census line (`inactive`) by its caller.
-    return { count: 0, source: 'none', inactive: true };
+    return { count: 0, held: convo.messages.length, source: 'none', inactive: true };
   }
   const userNorm = userId.toLowerCase();
   const point = countingReadPoint(convo, userNorm);
   const count = derivedUnreadCount(convo, userNorm);
-  // Per row at DEBUG only: the boot says ONE census line (`loadExistingConversations`).
-  if (count > 0) {
-    console.debug(
-      `[RESTORE] ${id.slice(0, 8)} unread ${count} of ${convo.messages.length} held, read point: ${point.source}`
-    );
-  }
-  return { count, source: point.source };
+  // NO LINE HERE: this runs twice per row (stored page, then replay), so a line here was said twice.
+  // The per-row debug line is said ONCE, by the census loop, over the count the badge keeps.
+  return { count, held: convo.messages.length, source: point.source };
 }
 
 /**
@@ -2088,8 +2090,14 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       // WHICH rows carry a badge, by the short id every other line uses: a census saying "1 with a
       // badge" could not be matched to a conversation, so a stuck badge could not be traced.
       const badged: string[] = [];
-      for (const [id, { count, source, inactive }] of published.entries()) {
-        if (count > 0) badged.push(id.slice(0, 8));
+      for (const [id, { count, held, source, inactive }] of published.entries()) {
+        if (count > 0) {
+          badged.push(id.slice(0, 8));
+          // Per row at DEBUG, once per boot: the count the badge keeps (the replay's, else the page's).
+          console.debug(
+            `[RESTORE] ${id.slice(0, 8)} unread ${count} of ${held} held, read point: ${source}`
+          );
+        }
         if (inactive) census.inactive += 1;
         if (source === 'seed') census.seeded += 1;
         if (count > 0) {

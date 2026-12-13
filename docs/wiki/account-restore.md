@@ -434,3 +434,5 @@ raise to `1.8.3` (2026-11-29).
 | The UP and UV flags a real restore key sets | **owed: a device reading** (the server log of a real registration and assertion); if UP is set, the server is tightened to require it |
 | The platform REPLACES the consumed key when the new phone registers its own | **owed: a device reading** - a second restore from the new phone's backup must sign in with the NEW key |
 | `E2eeUnavailableException` and its second path | **owed: a device reading** on a phone with no screen lock; the rate is `SELECT "cloudBackup", count(*) FROM restore_credentials GROUP BY 1` |
+
+**The boot says each unread restore line once (2026-12-13).** `bootUnreadCount` runs twice per row (stored page, then replay) and used to log in both; it now returns the count and the number held, and the census loop in `loadExistingConversations` says the `[RESTORE] <id> unread N of M held` debug line once per badged row, over the count the badge keeps (`restoreUnreadCount.test.ts`).

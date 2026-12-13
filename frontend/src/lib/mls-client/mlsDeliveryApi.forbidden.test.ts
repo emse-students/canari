@@ -340,3 +340,39 @@ describe('submitCommit declares whom the commit removes', () => {
     expect(bodyOf(1)).not.toHaveProperty('removes');
   });
 });
+
+/**
+ * THE COMMIT REPLAY'S 403 IS TYPED AT THE THROW (P3 batch), so the gap arm can ask the server's
+ * removal record: only the delivery service's own JSON 403 says "not a member", an edge page never.
+ */
+describe('fetchCommitsSince on a 403', () => {
+  const api = (res: () => Response) =>
+    new MlsDeliveryApi({
+      historyUrl: 'https://example.test',
+      getToken: async () => 'token',
+      fetchImpl: vi.fn(async () => res()) as unknown as typeof fetch,
+    });
+
+  it('a gateway 403 is NotAGroupMemberError', async () => {
+    const failure = await api(() =>
+      Response.json(
+        { statusCode: 403, message: 'Forbidden' },
+        { status: 403, headers: { 'content-type': 'application/json' } }
+      )
+    )
+      .fetchCommitsSince('g1', 3)
+      .catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(NotAGroupMemberError);
+  });
+
+  it('an edge 403 stays an ordinary refusal', async () => {
+    const failure = await api(
+      () =>
+        new Response('<html>ban</html>', { status: 403, headers: { 'content-type': 'text/html' } })
+    )
+      .fetchCommitsSince('g1', 3)
+      .catch((e: unknown) => e);
+    expect(failure).not.toBeInstanceOf(NotAGroupMemberError);
+    expect(refusalStatus(failure)).toBe(403);
+  });
+});

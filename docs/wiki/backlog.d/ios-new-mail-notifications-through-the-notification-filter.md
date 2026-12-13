@@ -18,3 +18,13 @@ throttled as background work, which path A cannot do.
 and the sealed password copy in the App Group container, the Zimbra delta in the extension, the
 subscription column (`push_token."mailCheck"`) reused as it is, and the server's round sending an
 alert instead of a silent push to a build that declares it.
+
+**2026-12-13:** the owner sends the entitlement request to Apple today. The entry stays open until
+Apple answers; nothing is built before.
+
+**2026-12-13 (later):** the request for `com.apple.developer.usernotifications.filtering` was SUBMITTED by
+the team's Account Holder (request ID 2CQ58MJLYC). Use case chosen: "end-to-end encrypted messaging,
+cannot filter on the server"; extension bundle `fr.emse.canari.notifications`. The request also
+describes filtering for decrypted protocol frames, not only mail, so path B's design should keep that door
+open. Only the Account Holder role can open that Apple form (an Admin gets "Unauthorized"). The entry is
+blocked on Apple's answer.

@@ -11,19 +11,12 @@
  * Kept apart from `appLog.ts` because it imports the toast store and the messages, and `appLog.ts`
  * is loaded by `hooks.client.ts` before anything else.
  */
-import { currentUpdatePlatform, getClientAppVersion } from './appVersion';
+import { getClientAppVersion } from './appVersion';
+import { clientPlatformLabel } from './clientPlatformLabel';
 import { readAppLog, type AppLogSnapshot } from './appLog';
 import { downloadDecryptedFile } from './fileDownload';
 import { appendLog } from './sessionLog';
 import { drainNativePushLog } from '$lib/mobile/nativePushLog';
-
-/** Which build this is, in the words a reader of the file needs - never the device model. */
-function platformLabel(): string {
-  const p = currentUpdatePlatform();
-  if (p.android) return 'android-app';
-  if (p.ios) return 'ios-app';
-  return p.native ? 'desktop-app' : 'web';
-}
 
 /** `+02:00` for the device's current offset, so local stamps can be lined up with a server log. */
 function utcOffset(now: Date): string {
@@ -85,7 +78,7 @@ export async function buildAppLogExport(): Promise<{
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once, never stored
   const now = new Date();
   const version = getClientAppVersion();
-  const platform = platformLabel();
+  const platform = clientPlatformLabel();
   console.info(`[APPLOG] exporting ${snapshot.lines} lines (${snapshot.text.length} chars)`);
   const text = formatAppLogExport(snapshot, { version, platform, exportedAt: now });
   return { text, version, platform, now };
