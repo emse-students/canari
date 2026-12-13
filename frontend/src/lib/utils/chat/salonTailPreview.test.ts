@@ -2,7 +2,7 @@
  * The fetched tail of a salon (owner, 2026-12-13): the current text of the newest visible message,
  * proven by decrypting every row up to the server's newest, and never a deleted or stale one.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { envelopeBodyText } from '$lib/envelope';
 import type { ChannelMessageRow } from '$lib/services/ChannelService';
 import type { DecodedChannelRow } from '$lib/utils/chat/channelCrypto';
@@ -249,5 +249,38 @@ describe('fetchSalonTailPreview', () => {
     }
     expect(n).toBe(1);
     expect(fetchedSalonLine(KEY)).toBeUndefined();
+  });
+});
+
+describe('a flaky link warns once per stream cycle', () => {
+  beforeEach(() => {
+    resetTailLedger();
+    noteTailStreamState(true);
+  });
+  afterEach(() => noteTailStreamState(false));
+
+  it('warns for the first failure only, and again after the stream cycles', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failing = (key: string) => ({
+      salonKey: key,
+      userIdLower: 'me',
+      listMessages: async () => {
+        throw new Error('offline');
+      },
+      decodePage: async () => [],
+      makeTally: () => ({ report() {} }),
+      log: quiet,
+    });
+    expect(await fetchSalonTailPreview(failing(KEY))).toBe('failed');
+    expect(
+      await fetchSalonTailPreview(failing('channel_bbbbbbbb-0000-0000-0000-000000000002'))
+    ).toBe('failed');
+    expect(warn).toHaveBeenCalledTimes(1);
+    noteTailStreamState(false);
+    noteTailStreamState(true);
+    expect(await fetchSalonTailPreview(failing(KEY))).toBe('failed');
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[1][0])).toContain('1 earlier failure');
+    warn.mockRestore();
   });
 });

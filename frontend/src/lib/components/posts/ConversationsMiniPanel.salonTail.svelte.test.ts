@@ -111,10 +111,13 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', async () => {
 
 import ConversationsMiniPanel from './ConversationsMiniPanel.svelte';
 import {
+  fetchedSalonLine,
   noteTailLiveChange,
   noteTailStreamState,
   resetTailLedger,
 } from '$lib/utils/chat/salonTailLedger.svelte';
+import { resetSalonUnread } from '$lib/utils/chat/salonUnread';
+import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
 
 const tile = (id: string) => document.querySelector(`[data-conversation-tile="${id}"]`)!;
 const asked = () => listMessages.mock.calls.map(([id]) => id as string);
@@ -129,6 +132,7 @@ afterEach(() => {
   if (mounted) void unmount(mounted);
   mounted = null;
   noteTailStreamState(false);
+  (globalSession as { isLoggedIn: boolean }).isLoggedIn = true;
 });
 
 it('fetches ONLY the shown salon that has no provable line, once, and shows the fetched text', async () => {
@@ -163,4 +167,31 @@ it('hides the fetched line on a live delete of its row, and does not ask again f
     await tick();
     expect(tile(BARE).textContent).not.toContain('fetched line');
   });
+});
+
+it('a live edit while the answer is in flight leaves no line', async () => {
+  noteTailStreamState(true);
+  let release: (rows: unknown[]) => void = () => {};
+  listMessages.mockImplementation(() => new Promise((resolve) => (release = resolve)));
+  mounted = mount(ConversationsMiniPanel, { target: document.body });
+  await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
+  noteTailLiveChange(BARE, 'n1');
+  release([{ id: 'n1', silent: false }]);
+  await tick();
+  await vi.waitFor(() => expect(tile(BARE)).not.toBeNull());
+  await new Promise((r) => setTimeout(r, 50));
+  await tick();
+  expect(tile(BARE).textContent).not.toContain('fetched line');
+});
+
+it('a logout (session reset) clears the fetched lines', async () => {
+  noteTailStreamState(true);
+  mounted = mount(ConversationsMiniPanel, { target: document.body });
+  await vi.waitFor(async () => {
+    await tick();
+    expect(tile(BARE).textContent).toContain('fetched line');
+  });
+  (globalSession as { isLoggedIn: boolean }).isLoggedIn = false;
+  resetSalonUnread();
+  expect(fetchedSalonLine(BARE)).toBeUndefined();
 });

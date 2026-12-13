@@ -179,13 +179,28 @@
       return fetchedSalonLine(salon.key) ? [] : [salon];
     });
     if (wanted.length === 0) return;
+    // Teardown (a re-run, the panel leaving): nothing more is asked for rows no longer shown. A re-run
+    // takes over the rest, and the ledger refuses a salon whose request is still in flight.
+    let torn = false;
     void (async () => {
       const [{ channelService }, crypto] = await Promise.all([
         import('$lib/services/ChannelService'),
         import('$lib/utils/chat/channelCrypto'),
       ]);
       for (const salon of wanted) {
-        if ((globalSession.userId ?? getSavedUserId() ?? '') !== uid) return;
+        if (torn || (globalSession.userId ?? getSavedUserId() ?? '') !== uid) return;
+        // Still shown, still without a message of its own, right before the request leaves.
+        const stillShown = untrack(() =>
+          displayItems.some(
+            (item) => item.salon?.key === salon.key && !(item.salon.conv.messages?.length > 0)
+          )
+        );
+        if (!stillShown) {
+          console.debug(
+            `[POSTS] salon tail of ${salon.key.slice(0, 16)} not asked: no longer shown`
+          );
+          continue;
+        }
         await fetchSalonTailPreview<InstanceType<typeof crypto.UnreadableRowTally>>({
           salonKey: salon.key,
           userIdLower: uid.toLowerCase(),
@@ -196,6 +211,9 @@
         });
       }
     })().catch((e) => console.warn('[POSTS] salon tail previews not fetched:', e));
+    return () => {
+      torn = true;
+    };
   });
 
   const isLoading = $derived(idbLoading && displayItems.length === 0);

@@ -32,6 +32,7 @@ import {
   abandonTailFetch,
   beginTailFetch,
   landTailLine,
+  noteTailFailure,
   type FetchedSalonLine,
 } from '$lib/utils/chat/salonTailLedger.svelte';
 
@@ -131,7 +132,18 @@ export async function fetchSalonTailPreview<T extends { report(): void }>(input:
     return 'empty';
   } catch (e) {
     abandonTailFetch(ticket);
-    console.warn(`[SALON_TAIL] ${tag} tail not fetched - the row keeps no line: ${String(e)}`);
+    const failure = noteTailFailure();
+    const text = `[SALON_TAIL] ${tag} tail not fetched - the row keeps no line: ${String(e)}`;
+    // ONE warning per stream cycle: a flaky link fails every shown row, and the repeats say nothing new.
+    if (failure.first) {
+      console.warn(
+        failure.suppressed > 0
+          ? `${text} (${failure.suppressed} earlier failure(s) not repeated)`
+          : text
+      );
+    } else {
+      log(`${text} (failure #${failure.suppressed} of this stream cycle, warned once)`);
+    }
     return 'failed';
   }
 }

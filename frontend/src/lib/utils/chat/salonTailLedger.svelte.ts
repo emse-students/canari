@@ -119,7 +119,7 @@ export function beginTailFetch(key: string): TailTicket | null {
  * @returns whether the line now stands.
  */
 export function landTailLine(ticket: TailTicket, line: FetchedSalonLine | null): boolean {
-  inFlight.delete(ticket.key);
+  closeRequest(ticket);
   if (!line) return false;
   const current =
     ticket.session === session &&
@@ -139,7 +139,42 @@ export function landTailLine(ticket: TailTicket, line: FetchedSalonLine | null):
 
 /** Closes a request that produced nothing (an error): no line, and the stamp stays asked. */
 export function abandonTailFetch(ticket: TailTicket): void {
-  inFlight.delete(ticket.key);
+  closeRequest(ticket);
+}
+
+/** A stale answer (an older session) must not delete the marker of the request the new session owns. */
+function closeRequest(ticket: TailTicket): void {
+  if (ticket.session === session) inFlight.delete(ticket.key);
+}
+
+/**
+ * A live frame of this salon ARRIVED (any kind, before it is opened): a request already on the wire
+ * may predate it, so its answer is refused. The standing line is left alone: a frame that changes it
+ * (a new message, an edit, one that cannot be opened) withdraws it through `noteTailLiveChange`.
+ */
+export function noteTailFrameArrival(key: string): void {
+  salonRevisions.set(key, (salonRevisions.get(key) ?? 0) + 1);
+}
+
+let warnedStamp = '';
+let suppressed = 0;
+/**
+ * Whether a failed fetch deserves its own warning: ONE per stream cycle and session, so a flaky link
+ * does not repeat it per row. Later failures of the cycle are counted and reported by the next
+ * first warning (`suppressed`).
+ *
+ * @returns `first` and the number of failures swallowed since the previous warning.
+ */
+export function noteTailFailure(): { first: boolean; suppressed: number } {
+  const stamp = `${streamCycle}.${session}`;
+  if (warnedStamp === stamp) {
+    suppressed++;
+    return { first: false, suppressed };
+  }
+  warnedStamp = stamp;
+  const before = suppressed;
+  suppressed = 0;
+  return { first: true, suppressed: before };
 }
 
 /** Forgets everything: the session ended, an answer asked under it belongs to nobody now. */
