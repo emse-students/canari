@@ -2615,8 +2615,10 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
       pushed.length = 0;
       notices.enabled = true;
     });
-    afterEach(() => {
+    afterEach(async () => {
       notices.enabled = false;
+      // A failed assertion must not leave a manager opted in for the cases that follow.
+      await q(`DELETE FROM notification_preference WHERE "userId" = $1`, [ORGA]);
     });
 
     const tos = (type: string) =>
@@ -2656,7 +2658,7 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
       expect(tos('booking_new')).toEqual([ORGA]);
       expect(told.find((t) => t.type === 'booking_new')).toMatchObject({
         actorId: ALICE,
-        text: 'Salle de musique · 09:30',
+        text: 'Salle de musique - Salle 0 · 09:30',
       });
       // The manager who books is the booker: never told of their own booking.
       told.length = 0;

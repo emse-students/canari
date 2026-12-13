@@ -507,6 +507,9 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
   });
 
   it("a new booking leaves the bell of a manager who lost MANAGE_BOOKINGS; a personal space's owner keeps theirs while the booking stands", async () => {
+    // The type needs a build that draws it (`1.10.2`): an undeclared build is served none of it.
+    const servedTo1102 = async (reader: string): Promise<string[]> =>
+      (await bell.getNotifications(reader, 50, '1.10.2')).map((n) => n.type).sort();
     const BK = id(40);
     const RES = id(41);
     const PS = id(22); // a personal space owned by 'po'
@@ -529,20 +532,20 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     await member(O, 'bm', F.MANAGE_BOOKINGS);
     await row('bm', 'booking_new', BK);
     await row('po', 'booking_new', PBK);
-    expect(await served('bm')).toEqual(['booking_new']);
-    expect(await served('po')).toEqual(['booking_new']);
+    expect(await servedTo1102('bm')).toEqual(['booking_new']);
+    expect(await servedTo1102('po')).toEqual(['booking_new']);
 
     // Losing the right takes the row out of the bell; the owner of a personal space needs none.
     await setFlags(O, 'bm', F.POST_AS_ASSO);
-    expect(await served('bm')).toEqual([]);
-    expect(await served('po')).toEqual(['booking_new']);
+    expect(await servedTo1102('bm')).toEqual([]);
+    expect(await servedTo1102('po')).toEqual(['booking_new']);
 
     // A booking that is gone is served to nobody.
     await setFlags(O, 'bm', F.MANAGE_BOOKINGS);
-    expect(await served('bm')).toEqual(['booking_new']);
+    expect(await servedTo1102('bm')).toEqual(['booking_new']);
     await q(`DELETE FROM bookings WHERE id IN ($1, $2)`, [BK, PBK]);
-    expect(await served('bm')).toEqual([]);
-    expect(await served('po')).toEqual([]);
+    expect(await servedTo1102('bm')).toEqual([]);
+    expect(await servedTo1102('po')).toEqual([]);
     await q(`DELETE FROM booking_resources WHERE id IN ($1, $2)`, [RES, PRES]);
     await q(`DELETE FROM booking_spaces WHERE id = $1`, [PS]);
   });
