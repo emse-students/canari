@@ -184,8 +184,11 @@ export function stackCount(stack: MediaBatchStack): number {
   return Math.max(stack.members.length, stack.members[0]?.media.batchCount ?? 0);
 }
 
-/** The fan's half-opening in degrees: the cards fill [-M, +M] uniformly, the front photo at +M. */
+/** The widest half-opening of the fan in degrees (a stack of 4 or more): the cards fill [-M, +M], the front photo at +M. */
 export const STACK_FAN_MAX_ANGLE = 14;
+
+/** What each extra card adds to the half-opening, in degrees: a pair stays nearly straight, a pile fans out. */
+const STACK_FAN_ANGLE_PER_CARD = 4;
 
 /** How far the fan opens on hover or while pressed: the angle multiplier the CSS variable `--s` takes. */
 export const STACK_FAN_SPREAD = 1.7;
@@ -214,6 +217,15 @@ export function stackFanTransform(angle: number): string {
   return `rotate(calc(${angle}deg * var(--s, 1)))`;
 }
 
+/**
+ * The half-opening M of the fan for a stack of `count` media (owner, 2026-12-13: 14 degrees was too
+ * much for two photos): 6 for 2, 10 for 3, 14 from 4 on. The cards fill [-M, +M], the front at +M.
+ */
+export function stackFanMaxAngle(count: number): number {
+  const n = stackCardCount(count);
+  return Math.min(STACK_FAN_MAX_ANGLE, STACK_FAN_ANGLE_PER_CARD * n - 2);
+}
+
 /** The cards drawn for a stack of `count` media: the front one and up to three behind it. */
 function stackCardCount(count: number): number {
   return Math.max(1, Math.min(Math.floor(count), STACK_FAN_MAX_CARDS));
@@ -228,10 +240,11 @@ function stackCardCount(count: number): number {
 export function stackSheets(count: number): StackSheet[] {
   const n = stackCardCount(count);
   if (n < 2) return [];
-  const step = (2 * STACK_FAN_MAX_ANGLE) / (n - 1);
+  const max = stackFanMaxAngle(count);
+  const step = (2 * max) / (n - 1);
   const sheets: StackSheet[] = [];
   for (let depth = n - 1; depth >= 1; depth--) {
-    const angle = Math.round((STACK_FAN_MAX_ANGLE - depth * step) * 1000) / 1000;
+    const angle = Math.round((max - depth * step) * 1000) / 1000;
     sheets.push({ depth, angle, transform: stackFanTransform(angle) });
   }
   return sheets;
@@ -343,7 +356,7 @@ export function stackFanPadding(
   count: number
 ): { x: number; top: number; bottom: number } {
   if (stackCardCount(count) < 2) return { x: 0, top: 0, bottom: 0 };
-  const a = (STACK_FAN_MAX_ANGLE * Math.PI) / 180;
+  const a = (stackFanMaxAngle(count) * Math.PI) / 180;
   const half = width / 2;
   const reachX = half * Math.cos(a) + height * Math.sin(a);
   const reachUp = height * Math.cos(a) + half * Math.sin(a);
