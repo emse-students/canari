@@ -23,7 +23,7 @@ import { isLydiaPayerUrl } from '$lib/utils/inAppBrowserAllowlist';
  */
 
 /** Dispatched on `window` when the payer's page went away without the app leaving the screen (iOS). */
-export const PAYMENT_PAGE_ENDED_EVENT = 'canari:payment-page-ended';
+const PAYMENT_PAGE_ENDED_EVENT = 'canari:payment-page-ended';
 
 /**
  * Presents `url` (a Lydia payer page our own backend minted - never a message's link, so not
