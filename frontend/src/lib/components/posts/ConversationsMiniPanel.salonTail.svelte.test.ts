@@ -9,6 +9,8 @@ import { mount, tick, unmount } from 'svelte';
 const STORED = vi.hoisted(() => 'channel_aaaaaaaa-0000-0000-0000-000000000001');
 const BARE = vi.hoisted(() => 'channel_aaaaaaaa-0000-0000-0000-000000000002');
 const LIVE = vi.hoisted(() => 'channel_aaaaaaaa-0000-0000-0000-000000000004');
+const EXTRA1 = vi.hoisted(() => 'channel_aaaaaaaa-0000-0000-0000-000000000005');
+const EXTRA2 = vi.hoisted(() => 'channel_aaaaaaaa-0000-0000-0000-000000000006');
 const listMessages = vi.hoisted(() => vi.fn());
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
@@ -81,6 +83,8 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', async () => {
             { id: STORED, name: 'general' },
             { id: BARE, name: 'bare' },
             { id: LIVE, name: 'live' },
+            { id: EXTRA1, name: 'extra1' },
+            { id: EXTRA2, name: 'extra2' },
           ],
         },
       ],
@@ -117,7 +121,7 @@ import {
   resetTailLedger,
 } from '$lib/utils/chat/salonTailLedger.svelte';
 import { resetSalonUnread } from '$lib/utils/chat/salonUnread';
-import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
+import { globalConvs, globalSession } from '$lib/stores/globalChatSingleton.svelte';
 
 const tile = (id: string) => document.querySelector(`[data-conversation-tile="${id}"]`)!;
 const asked = () => listMessages.mock.calls.map(([id]) => id as string);
@@ -194,4 +198,58 @@ it('a logout (session reset) clears the fetched lines', async () => {
   (globalSession as { isLoggedIn: boolean }).isLoggedIn = false;
   resetSalonUnread();
   expect(fetchedSalonLine(BARE)).toBeUndefined();
+});
+
+const extraConvs = () => globalConvs.conversations as unknown as Map<string, unknown>;
+const addExtra = (id: string, at: number) =>
+  extraConvs().set(id, {
+    id,
+    name: 'x',
+    contactName: id,
+    conversationType: 'channel',
+    lifecycle: 'active',
+    messages: [],
+    unreadCount: 0,
+    serverLastMessageAt: at,
+  });
+const rawId = (key: string) => key.replace(/^channel_/, '');
+/** A request that stays pending until the test releases it. */
+const holdFirstRequest = () => {
+  let release: (rows: unknown[]) => void = () => {};
+  listMessages.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+  return () => release([{ id: 'n1', silent: false }]);
+};
+
+it('stops the loop when the panel is torn down: no further salon is requested after the first answer', async () => {
+  addExtra(EXTRA1, 5000);
+  addExtra(EXTRA2, 4000);
+  noteTailStreamState(true);
+  const release = holdFirstRequest();
+  mounted = mount(ConversationsMiniPanel, { target: document.body });
+  await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
+  void unmount(mounted);
+  mounted = null;
+  release();
+  await new Promise((r) => setTimeout(r, 100));
+  expect(listMessages).toHaveBeenCalledTimes(1);
+  extraConvs().delete(EXTRA1);
+  extraConvs().delete(EXTRA2);
+});
+
+it('never requests a salon that left the shown rows while the loop was mid-way', async () => {
+  addExtra(EXTRA1, 5000);
+  addExtra(EXTRA2, 4000);
+  noteTailStreamState(true);
+  const release = holdFirstRequest();
+  mounted = mount(ConversationsMiniPanel, { target: document.body });
+  await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
+  const first = asked()[0];
+  // The SECOND salon of the loop leaves the shown rows (its conversation is gone), then the first answers.
+  const gone = first === rawId(EXTRA1) ? EXTRA2 : EXTRA1;
+  extraConvs().delete(gone);
+  release();
+  await new Promise((r) => setTimeout(r, 100));
+  expect(asked()).not.toContain(rawId(gone));
+  extraConvs().delete(EXTRA1);
+  extraConvs().delete(EXTRA2);
 });

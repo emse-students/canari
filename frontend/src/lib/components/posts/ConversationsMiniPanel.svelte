@@ -179,7 +179,8 @@
       return fetchedSalonLine(salon.key) ? [] : [salon];
     });
     if (wanted.length === 0) return;
-    // Teardown (a re-run, the panel leaving): nothing more is asked for rows no longer shown. A re-run
+    // Teardown (a re-run when the shown rows change, the panel leaving): nothing more is asked for rows
+    // no longer shown - the cleanup runs at the next flush, before the loop continues. A re-run
     // takes over the rest, and the ledger refuses a salon whose request is still in flight.
     let torn = false;
     void (async () => {
@@ -189,18 +190,6 @@
       ]);
       for (const salon of wanted) {
         if (torn || (globalSession.userId ?? getSavedUserId() ?? '') !== uid) return;
-        // Still shown, still without a message of its own, right before the request leaves.
-        const stillShown = untrack(() =>
-          displayItems.some(
-            (item) => item.salon?.key === salon.key && !(item.salon.conv.messages?.length > 0)
-          )
-        );
-        if (!stillShown) {
-          console.debug(
-            `[POSTS] salon tail of ${salon.key.slice(0, 16)} not asked: no longer shown`
-          );
-          continue;
-        }
         await fetchSalonTailPreview<InstanceType<typeof crypto.UnreadableRowTally>>({
           salonKey: salon.key,
           userIdLower: uid.toLowerCase(),
