@@ -1,7 +1,23 @@
-import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsString, Max, MaxLength, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 /** The anomalies a client may report. One value today; an allowlist so a body cannot invent one. */
 export const CLIENT_ANOMALY_KINDS = ['wipe-case-collision'] as const;
+
+/**
+ * The build labels a client may name (libs/contracts/client-platforms.json, asserted equal by both
+ * specs): a closed set, so a body cannot put free text into the log line.
+ */
+export const CLIENT_PLATFORMS = ['android-app', 'ios-app', 'desktop-app', 'web'] as const;
 
 /** Why the wipe that met the collision was owed. */
 export const WIPE_COLLISION_REASONS = ['deleted', 'revoked'] as const;
@@ -16,15 +32,15 @@ export class SubmitClientAnomalyDto {
   @IsIn(CLIENT_ANOMALY_KINDS)
   kind!: (typeof CLIENT_ANOMALY_KINDS)[number];
 
+  /** An app version: no whitespace or control character can reach the log line. */
   @IsString()
   @IsNotEmpty()
   @MaxLength(64)
+  @Matches(/^[0-9A-Za-z.+-]+$/)
   version!: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(32)
-  platform!: string;
+  @IsIn(CLIENT_PLATFORMS)
+  platform!: (typeof CLIENT_PLATFORMS)[number];
 
   @IsIn(WIPE_COLLISION_REASONS)
   reason!: (typeof WIPE_COLLISION_REASONS)[number];

@@ -23,7 +23,7 @@ export function clientAnomalyLine(userId: string, b: SubmitClientAnomalyDto): st
 export class ClientAnomalyController {
   private readonly logger = new Logger(ClientAnomalyController.name);
 
-  /** Records one report. The per-minute throttle only stops a script; a client sends once per marker. */
+  /** Records one report. The per-minute throttle only stops a script; a client sends once per marker after a 2xx; a failed send retries at the next start. */
   @Post()
   @HttpCode(201)
   @UseGuards(NginxAuthGuard, AccountThrottlerGuard)
