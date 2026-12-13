@@ -809,7 +809,7 @@ was dead left a missing or stale copy, and its banner fell back to the members' 
   the extension (alert pushes only) nor `CanariHandleBackgroundFrame` (which only dismisses the shade), so a
   group created while the iPhone's app is closed is named at the next visible rename or app open. Giving that
   handler an MLS decrypt is a design of its own, not done. The reading is the entry
-  [a renamed group's push](../backlog.d/p2-a-renamed-group-s-push-is-titled-with-the-sender-s-name.md).
+  [a renamed group's push](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha2-a-new-groups-name-reaches-a-closed-phone-the-custom-tab-provider) (PASSED 2026-12-13, entry deleted).
 - **Only a group learns (2026-12-09 review).** A DM peer holds the same MLS keys and can send a rename
   frame, which would retitle the banner. The server declares the kind (`isGroup`) and the three natives
   take the learning title call only when it is not `false`; the kind also rides the FFI (1 group, 0 DM,
