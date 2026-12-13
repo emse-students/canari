@@ -1168,6 +1168,7 @@
   "publish_queue_published": "Post publié",
   "publish_queue_enqueue_error": "La publication n'a pas pu être enregistrée sur cet appareil. Elle reste dans l'éditeur.",
   "publish_queue_enqueue_storage_full": "Plus de place sur cet appareil pour garder la publication pendant son envoi. Libérez de l'espace puis réessayez.",
+  "publish_queue_enqueue_too_big": "Ce fichier est trop volumineux pour être gardé sur cet appareil pendant l'envoi. Choisissez-en un plus petit ou une vidéo plus courte.",
   "publish_queue_queued_edit": "Modifications en attente",
   "publish_queue_queued_comment": "Commentaire en attente",
   "publish_queue_publishing_edit": "Enregistrement des modifications…",

@@ -25,7 +25,17 @@
   import { landingFeedFor } from '$lib/posts/landingFeed';
   import { publishFailureMessage, type PublishStage } from '$lib/posts/publishFailure';
   import { enqueuePost } from '$lib/posts/publishQueue/publishQueue.svelte';
-  import { isQuotaError } from '$lib/db/outboxBlob';
+  import { enqueueFailureMessage } from '$lib/posts/publishQueue/enqueueFailure';
+  import { prepareForQueue } from '$lib/posts/publishQueue/prepareForQueue';
+  import {
+    prepareOversizedVideos,
+    rawQueueCeiling,
+  } from '$lib/posts/publishQueue/prepareBeforeQueue';
+  import { MediaService, looksLikeVideo } from '$lib/media';
+  import { isVideoPrepareError } from '$lib/video/prepareVideoForUpload';
+  import { videoPrepareFailureMessage } from '$lib/video/videoPrepareMessages';
+  import { VideoPreparationState } from '$lib/video/videoPreparationState.svelte';
+  import VideoPreparationProgress from '$lib/components/shared/VideoPreparationProgress.svelte';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { hasContent, localPublishBlocker } from '$lib/posts/composerReadiness';
   import {
@@ -156,6 +166,8 @@
   // back when it closes, or every close would leak one URL per held media.
   onDestroy(() => {
     filePreviews.forEach((url) => url && URL.revokeObjectURL(url));
+    // A video still being prepared before the queue stops with the composer that asked for it.
+    if (videoPreparation.fraction !== null) videoPreparation.cancel();
   });
 
   // --- Optional sections ---
@@ -377,7 +389,9 @@
   // --- UI state ---
   let publishing = $state(false);
   let errorMessage = $state('');
-  /** A picked video being re-encoded on the device during publish (decision C3). */
+  /** The progress and the cancel of an oversized video prepared BEFORE it is queued. */
+  const videoPreparation = new VideoPreparationState();
+  const mediaService = new MediaService();
   // --- Draft auto-save (full composer state; media are held in memory only) ---
   let draftRestored = $state(restoredMedia.length > 0);
   /** The restored draft brought media back (`holdPostComposerMedia`): the banner says so. */
@@ -713,6 +727,32 @@
         scheduled: !!scheduledAt,
       });
 
+      // A video over the upload ceiling is prepared HERE, before the queue: the queue keeps raw
+      // files whole on the device, which a file of that size cannot afford (prepareBeforeQueue.ts).
+      stage = 'mediaPrepare';
+      // The ceiling is asked only when a file could be a video: a picture is never prepared early.
+      const limits = selectedFiles.some((f) => !f.type.startsWith('image/'))
+        ? await mediaService.uploadLimits()
+        : null;
+      const early = await prepareOversizedVideos(selectedFiles, {
+        ceiling: rawQueueCeiling(limits),
+        isVideo: looksLikeVideo,
+        prepare: async (file) => {
+          const opts = videoPreparation.optionsFor(limits?.maxPlaintextBytes);
+          try {
+            return await prepareForQueue(
+              mediaService,
+              file,
+              opts.onProgress ?? (() => {}),
+              opts.signal ?? new AbortController().signal,
+              undefined
+            );
+          } finally {
+            videoPreparation.finish();
+          }
+        },
+      });
+
       stage = 'mediaUpload';
       // The post's id is minted HERE: the server stores the post under it, so a resend of a create
       // whose answer was lost is the same post (`post-client-id.ts` in social-service).
@@ -724,11 +764,17 @@
           payload,
           media: selectedFiles.map((f, i) => {
             const caption = mediaCaptions[i]?.trim();
-            return { name: f.name, type: f.type, size: f.size, ...(caption ? { caption } : {}) };
+            return {
+              name: f.name,
+              type: f.type,
+              size: f.size,
+              ...(caption ? { caption } : {}),
+              ...(early[i] ? { prepared: early[i].prepared } : {}),
+            };
           }),
           landing,
         },
-        selectedFiles
+        selectedFiles.map((f, i) => early[i]?.file ?? f)
       );
 
       // Reset all state once the post is safely queued
@@ -760,15 +806,20 @@
       onPostCreated(landing);
     } catch (err) {
       // ACCUSED IN THE CONSOLE, EXPLAINED ON SCREEN: the one failure a reader reports.
-      console.error(`[POST_COMPOSER] publish failed at ${stage}`, err);
-      errorMessage =
-        stage === 'mediaUpload'
-          ? isQuotaError(err)
-            ? m.publish_queue_enqueue_storage_full()
-            : m.publish_queue_enqueue_error()
-          : publishFailureMessage(err, m.post_create_publish_error(), {
-              associationName: chosenAssociation?.name,
-            });
+      if (stage === 'mediaPrepare' && isVideoPrepareError(err) && err.fault === 'aborted') {
+        // The member cancelled the preparation: not a failure, the composer simply stays as it was.
+        Log.d('POST_COMPOSER', 'video preparation cancelled by the member');
+      } else {
+        console.error(`[POST_COMPOSER] publish failed at ${stage}`, err);
+        errorMessage =
+          stage === 'mediaUpload'
+            ? enqueueFailureMessage(err)
+            : stage === 'mediaPrepare' && isVideoPrepareError(err)
+              ? (videoPrepareFailureMessage(err) ?? m.post_create_publish_error())
+              : publishFailureMessage(err, m.post_create_publish_error(), {
+                  associationName: chosenAssociation?.name,
+                });
+      }
     } finally {
       publishing = false;
     }
@@ -1021,6 +1072,13 @@
           {m.post_create_error_dismiss_label()}
         </button>
       </div>
+    {/if}
+
+    {#if videoPreparation.fraction !== null}
+      <VideoPreparationProgress
+        fraction={videoPreparation.fraction}
+        oncancel={() => videoPreparation.cancel()}
+      />
     {/if}
 
     <PostComposerBar
