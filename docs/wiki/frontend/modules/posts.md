@@ -3480,3 +3480,27 @@ the same thread (`comment-reply-target.ts`: a comment of ANOTHER thread is a 400
 JSON beside `parentId` (no migration). The line reads `replyTargetOf` (`commentAuthor.ts`): the comment
 `replyToId` names, else the root - so older comments and replies to the root are unchanged, and a
 deleted answered comment draws no badge (the root would name the wrong person). A kept draft stores the answered comment's id.
+
+## Pinch to peek on a photo (owner, 2026-12-13)
+
+Decision: [pinch-to-peek-on-post-photos](../../decisions/2026-12-13/pinch-to-peek-on-post-photos.md). Instagram's gesture: two fingers on a PHOTO enlarge it under the fingers, it follows them, and on release it animates back. Nothing stays zoomed and no viewer opens. Videos are not concerned. The photo viewer's own zoom (`MediaLightbox`) is unchanged.
+
+**One implementation, three files.**
+
+- `utils/pinchPeek.ts` (pure, `pinchPeek.test.ts`): `nextPeekPhase` (`idle` / `peeking` / `releasing`, decided by the POINTER COUNT alone: two start it, a lift, a third finger or a cancel ends it, and a release is final for its sequence), and `peekTransform`, which is `zoomAboutPivot` of `utils/pinchZoom.ts` from the identity about the starting midpoint (relative to the photo's centre), plus the midpoint's travel. Scale is clamped to `[1, PEEK_MAX_SCALE]`: a peek never shrinks a photo.
+- `actions/pinchPeek.ts` (DOM, `pinchPeek.test.ts`): the action. Pointer events of type `touch` or `pen` on the node; a mouse never peeks.
+- `PostMedia`'s `peek` prop wires it to a picture: on the feed's picture button (a lone photo, every grid cell, a carousel cell) and on the `galleryMode` picture, which is the CanaReels pane (`ReelMediaPane`). It is opt-in so a thumbnail or a comment's picture is untouched.
+
+**The enlarged photo is a COPY** in a `position: fixed` element on `document.body`, at the real photo's rect, `z-index` one rung under the pinned gates (above every overlay, the viewer included): the card's `overflow-hidden` would cut the real element and `.page-scroll-wrap`'s `will-change: transform` makes it the containing block of every `fixed` inside it. The real photo is `visibility: hidden` while the copy is out. A scrim (`--color-cn-scrim`) fades in with the scale.
+
+**What it must not break, and why it does not.**
+
+- One finger: the action never calls `preventDefault` for it (a test pins it), so scrolling the feed, the tap that opens the viewer, the double-tap like, the carousel's horizontal swipe and the reel viewer's vertical swipe are untouched. The viewer's own touch classifier already treats `touches >= 2` as `pinch` and drives nothing.
+- No page zoom instead: `touch-action: pan-y` on the photo node removes `pinch-zoom` from what the engine may do for a gesture starting there (one finger still scrolls), a non-passive `touchmove` refuses the engine's pan while two fingers are down, and WebKit's `gesturestart` is cancelled on a photo. `.page-scroll-wrap` keeps `touch-action: pan-y pinch-zoom` unconditionally, as [design-reference](../design-reference.md) section 28 requires; its double-tap trade-off is not reopened. Nothing here is measured on a device yet: that is the reading below.
+- The click a finished peek might make is swallowed once (a window capture listener, as the viewer does for a mouse drag), so a pinch never opens the viewer. The listeners are bound ONLY while that guard is armed (from the release to the click, or to the next pointerdown anywhere, or a click with `detail 0`, i.e. a keyboard activation), never one per photo for its whole life.
+- A pointer map that a lost `pointerup` left stale cannot start a peek from one finger: a PRIMARY pointerdown is the first contact of a gesture, so it rebuilds the map. A new peek while another copy is still landing is accepted (the old copy is removed and its way back cancelled).
+- The way back uses `--motion-slow` and `--motion-ease-out`, read from the document, and the copy is removed when the animation's `finished` resolves, not on a timer; under `prefers-reduced-motion` (or with no animation support) it goes at once.
+
+**What the tests prove, and what they do not.** happy-dom proves only the WIRING: the phase decisions, the copy's creation and removal, the guard's lifetime, the absence of `preventDefault` for one finger. The real touch behaviour is NOT proven by any test here: `touch-action: pan-y` keeping the engine from zooming the page, `gesturestart` on WebKit, the click a multi-touch really ends with, and the WAAPI landing are a DEVICE reading on the Mi 9T and the iPhone.
+
+**Reading owed on a phone** (the device procedure is in the pull request): pinch a feed photo, then a photo in the CanaReels viewer, on the Mi 9T and the iPhone: it enlarges, follows, returns; scrolling, swiping and the double-tap like still work; the page does not zoom.

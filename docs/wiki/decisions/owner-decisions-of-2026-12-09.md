@@ -22,7 +22,7 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
    plaintext it ALREADY decrypted is a name statement frame. No key handling, no MLS state change, no
    new key material, and a name overwrites only when newer by the app's own rule. Mechanism:
    [sealed-names](../protocols/sealed-names.md#the-native-copy-learns-a-name-while-the-app-is-closed-2026-12-09),
-   entry [a renamed group's push](../backlog.d/p2-a-renamed-group-s-push-is-titled-with-the-sender-s-name.md).
+   the reading [a renamed group's push](../device-verification.md#the-mi-9t-readings-of-2026-12-13-1102-alpha2-a-new-groups-name-reaches-a-closed-phone-the-custom-tab-provider) (entry deleted after its PASS).
 3. **The dashboard salon preview rule is accepted: never a deleted or stale text, an empty line more
    often.** A salon's last-message line shows nothing rather than a text that was deleted or whose
    freshness the device cannot prove. It is described in the chat module's last-message-preview
