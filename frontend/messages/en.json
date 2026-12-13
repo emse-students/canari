@@ -1720,7 +1720,7 @@
   "admin_platform_retention_reel_label": "Feed CanaReels (from publication)",
   "admin_platform_retention_live_replay_label": "Live replays (from the end of the live)",
   "admin_platform_retention_chat_reel_label": "Conversation CanaReels (from sending)",
-  "admin_platform_retention_idle_media_label": "Conversation files (from the last view)",
+  "admin_platform_retention_idle_media_label": "Conversation files and released post media (from the last view)",
   "admin_platform_retention_bounds": "From {min} to {max} days.",
   "admin_platform_retention_not_applied": "Not yet applied to files: the file service still gives new conversation files the previous durations.",
   "admin_platform_retention_media_unreachable": "The file service could not be asked: whether these durations apply to files is unknown.",

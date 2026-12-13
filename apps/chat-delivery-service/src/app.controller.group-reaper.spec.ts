@@ -3,11 +3,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Logger } from '@nestjs/common';
-import type { EntityManager } from 'typeorm';
+import { In, type EntityManager } from 'typeorm';
 import { AppController } from './app.controller';
 import { QueuedMessage } from './entities/queued-message.entity';
 import { KeyPackage } from './entities/key-package.entity';
 import { OneTimeKeyPackage } from './entities/one-time-key-package.entity';
+import { UserDismissedGroup } from './entities/user-dismissed-group.entity';
 import { Group } from './entities/group.entity';
 import { GroupMember } from './entities/group-member.entity';
 import { DeviceGroupMembership } from './entities/device-group-membership.entity';
@@ -33,6 +34,8 @@ describe('AppController - cleanupSoftDeletedGroups', () => {
   let controller: AppController;
 
   const deletedInTx: string[] = [];
+  /** Every entity a delete was issued against inside the transaction, with its criteria. */
+  const deletedEntities: Array<{ entity: unknown; where: unknown }> = [];
   let groupDeletedInTx = false;
   let transactionOpen = false;
 
@@ -45,7 +48,8 @@ describe('AppController - cleanupSoftDeletedGroups', () => {
         txEvents.push(entity === Group ? `lock-groups:${opts.lock?.mode}` : 'find-other');
         return Promise.resolve([]);
       }),
-      delete: jest.fn(() => {
+      delete: jest.fn((where: unknown) => {
+        deletedEntities.push({ entity, where });
         if (entity === Group) {
           groupDeletedInTx = transactionOpen;
           txEvents.push('delete-groups');
@@ -96,6 +100,7 @@ describe('AppController - cleanupSoftDeletedGroups', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     deletedInTx.length = 0;
+    deletedEntities.length = 0;
     txEvents.length = 0;
     groupDeletedInTx = false;
     transactionOpen = false;
@@ -135,6 +140,19 @@ describe('AppController - cleanupSoftDeletedGroups', () => {
     expect(deletedInTx).toEqual(Array(15).fill('in'));
     expect(groupDeletedInTx).toBe(true);
     expect(groupRepo.manager.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes the per-user dismissal markers of the purged groups, and only theirs', async () => {
+    // A HARD purge: nothing will ever ask "did I dismiss this" of a group that no longer exists,
+    // so the one row per manual delete goes with it (owner, 2026-12-06). The soft delete keeps
+    // them (groupEnds.onePolicy.spec.ts), the tombstone being what still asks.
+    groupRepo.find.mockResolvedValue([{ id: 'g1' }, { id: 'g2' }]);
+
+    await run();
+
+    const dismissals = deletedEntities.filter((d) => d.entity === UserDismissedGroup);
+    expect(dismissals).toHaveLength(1);
+    expect(dismissals[0].where).toEqual({ groupId: In(['g1', 'g2']) });
   });
 
   it('locks the dm_groups rows before any owned row, the one order an eviction also takes', async () => {

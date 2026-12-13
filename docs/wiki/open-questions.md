@@ -561,8 +561,7 @@ holder rather than merely re-asking the same agreeing peers - is the part still 
 
 **Raised 2026-08-27** (876 rows for one account, put there by the campaign). Nothing reads it in bulk, so it is no incident, but it is an unbounded table nobody has decided about. A row may only go once no device of that user can still hold the group: the group's own purge (`cleanupSoftDeletedGroups`) is the natural moment, and whether it should take the dismissals with it is the decision.
 
-**DECIDED (owner, 2026-12-06): the rows go with the group's purge** (`cleanupSoftDeletedGroups`). Backlog:
-[the dismissals leave with the group's purge](backlog.d/p3-user-dismissed-group-rows-leave-with-the-groups-purge.md).
+**DECIDED (owner, 2026-12-06): the rows go with the group's purge** (`cleanupSoftDeletedGroups`), BUILT (the purge deletes them, asserted in `app.controller.group-reaper.spec.ts`).
 
 ### Is a Remove meant to be durable against a later re-add?
 

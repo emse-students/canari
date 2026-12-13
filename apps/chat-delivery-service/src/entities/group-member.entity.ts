@@ -87,9 +87,22 @@ export class GroupMember {
   @Column({ type: 'varchar', length: 255 })
   userId: string;
 
-  /** Written `member`, read NOWHERE: every admitted member adds and removes (owner, 2026-11-15). */
-  @Column({ type: 'enum', enum: ['admin', 'member'], default: 'member' })
-  role: 'admin' | 'member';
+  /**
+   * INERT: never selected, inserted or updated, so nothing reads or writes it and the database
+   * default (`member`) fills it. Kept MAPPED only until the held DROP of the column ships, because
+   * the migration baseline (`tools/migration-baseline`) replays the chain over these entities and an
+   * unmapped column diverges from the frozen baseline. Every admitted member adds and removes
+   * (owner, 2026-11-15).
+   */
+  @Column({
+    type: 'enum',
+    enum: ['admin', 'member'],
+    default: 'member',
+    select: false,
+    insert: false,
+    update: false,
+  })
+  role?: 'admin' | 'member';
 
   /**
    * How loud this conversation is for THIS member: `all` (default), `mentions`, `none`.

@@ -1,0 +1,4 @@
+{
+  "description": "The build labels a client puts in a client-anomaly report (clientPlatformLabel in frontend/src/lib/utils/clientPlatformLabel.ts). core-service accepts only these as `platform` (SubmitClientAnomalyDto), so a body can never carry free text into its log line. Each side's spec asserts its list equals this one.",
+  "platforms": ["android-app", "ios-app", "desktop-app", "web"]
+}

@@ -207,10 +207,10 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
     await q(`DELETE FROM dm_group_membership_intervals`);
     await q(`DELETE FROM queued_message`);
     for (const userId of [PHONE.userId, LATE.userId]) {
-      await q(
-        `INSERT INTO dm_group_members ("groupId", "userId", role) VALUES ($1, $2, 'member')`,
-        [GROUP, userId]
-      );
+      await q(`INSERT INTO dm_group_members ("groupId", "userId") VALUES ($1, $2)`, [
+        GROUP,
+        userId,
+      ]);
     }
     for (const who of [PHONE, LATE]) {
       await q(

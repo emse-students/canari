@@ -67,7 +67,7 @@ const ROWS: GridRow[] = [
   {
     grid: 'groups',
     action: 'Group admin role',
-    // The gap of this row is the `[MLS]` todo below: the `role` column is still written and read nowhere.
+    // The gap of this row is the `[MLS]` todo below: the `role` column is no longer mapped, only its held DROP remains.
   },
   {
     grid: 'groups',
@@ -164,6 +164,6 @@ describe('THE MLS GROUPS GRID on assertCallerMayMutateMembership', () => {
   });
 
   describe('the gaps the page tags, one todo per cell', () => {
-    it.todo('[MLS] groups: Group admin role - the unread role column is dropped');
+    it.todo('[MLS] groups: Group admin role - the unmapped role column is dropped');
   });
 });

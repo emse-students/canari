@@ -1,0 +1,3 @@
+### Changed - a wipe refused for a letter-case collision is reported once to the server
+
+The refusal still wipes nothing and keeps the marker, but the server now hears of it once per marker, with typed evidence and no account id, so the owed wipe is no longer invisible ([auth](docs/wiki/frontend/modules/auth.md#an-account-deletion-wipes-that-accounts-local-database-and-vault-slot-wp-del-local-2026-10-18)). The base tier that carries no price already ranks lowest (#2710): that question is closed, and the carte redesign waits for the owner's brief in the new `1.11.0` tier ([decisions](docs/wiki/decisions/2026-12-13/owner-answers-of-2026-12-13-evening.md)).

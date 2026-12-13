@@ -16,6 +16,7 @@ import { LydiaContractService } from './lydia-contract.service';
 import { LydiaFeeScheduleController } from './lydia-fee-schedule.controller';
 import { AppLogSubmission } from './entities/app-log-submission.entity';
 import { AppLogAdminController, AppLogSendController } from './app-log.controller';
+import { ClientAnomalyController } from './client-anomaly.controller';
 import { AppLogRetentionService, AppLogService } from './app-log.service';
 
 /**
@@ -41,6 +42,7 @@ import { AppLogRetentionService, AppLogService } from './app-log.service';
     LydiaFeeScheduleController,
     AppLogSendController,
     AppLogAdminController,
+    ClientAnomalyController,
   ],
   providers: [
     PlatformService,

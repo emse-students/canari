@@ -81,7 +81,7 @@ const logger = new Logger('GroupMembership');
  * @param manager Entity manager to run on - pass the transaction's manager where one is open, so
  *                the enrolment commits with the device memberships beside it.
  * @param groupId Group being joined.
- * @param userId Person joining. A row already present is left untouched, role included.
+ * @param userId Person joining. A row already present is left untouched.
  * @param opts.awaitingAdmission the seat waits for a member's Add (`GroupMember.awaitingAdmission`):
  *        the invitation link's acceptance alone passes it. Written on a NEW row only - an existing
  *        enrolment keeps what it said, like every other column.
@@ -99,7 +99,6 @@ export async function ensureGroupMember(
     .values({
       groupId,
       userId,
-      role: 'member' as const,
       awaitingAdmission: opts.awaitingAdmission === true,
     })
     .orIgnore()
@@ -725,6 +724,49 @@ export async function standingOnGroupOfKind(
     return device ? 'admitted' : null;
   }
   return callerSeatStanding(repos.seats, groupId, userId);
+}
+
+/**
+ * Where a caller stands on a group the group-keyed controllers (members, invitations) gate: a roster
+ * {@link SeatStanding}, none, or `key_distribution` - the group is a community's or salon's key
+ * group, which has NO roster rows by construction and whose membership routes are the internal
+ * `mls/distribution-groups` ones. Typed at the source so no gate reads it as a membership.
+ */
+export type GroupGateStanding = SeatStanding | 'key_distribution' | null;
+
+/**
+ * The standing of a caller that holds only the group's ID, for the ROSTER-KEYED gates (member add,
+ * remove, roster read, invite link, vouch, kick): reads the row for its KIND, answers
+ * `key_distribution` for a key group WITHOUT consulting its device rows (an active device there is
+ * an entitled community member, never a member of a roster that does not exist, so it may not remove
+ * others, mint links or vouch), and {@link callerSeatStanding} for every other group, exactly as
+ * before. Callers refuse `key_distribution` as they refuse no seat.
+ *
+ * A tombstoned row is still read for its kind. An absent row is read as an ordinary group.
+ *
+ * @param knownGroup the `dm_groups` row when the caller already read it (`null` = absent), so one
+ *        read serves both; `undefined` reads it here.
+ */
+export async function standingOnGroupById(
+  repos: Pick<GroupStandingRepos, 'groups' | 'seats'>,
+  groupId: string,
+  userId: string,
+  knownGroup?: Pick<Group, 'distributionWorkspaceId' | 'distributionChannelId'> | null
+): Promise<GroupGateStanding> {
+  const group =
+    knownGroup !== undefined
+      ? knownGroup
+      : ((await repos.groups.findOne({
+          where: { id: groupId },
+          select: { id: true, distributionWorkspaceId: true, distributionChannelId: true },
+        })) ?? null);
+  const standing: GroupGateStanding = isKeyDistributionGroup(group)
+    ? 'key_distribution'
+    : await callerSeatStanding(repos.seats, groupId, userId);
+  logger.debug(
+    `[STANDING] group=${groupId.slice(0, 8)} user=${cutUserId(userId)} standing=${standing ?? 'none'}`
+  );
+  return standing;
 }
 
 /** The columns of a `dm_groups` row that say which KIND of group it is. */
