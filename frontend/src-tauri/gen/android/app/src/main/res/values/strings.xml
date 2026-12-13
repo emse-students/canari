@@ -8,6 +8,14 @@
     <string name="notif_channel_messages_desc">Notifications de messages reçus via Canari</string>
     <string name="notif_channel_social_name">Activité sociale Canari</string>
     <string name="notif_channel_social_desc">Réactions et commentaires sur vos publications</string>
+    <string name="notif_channel_posts_name">Nouvelles publications</string>
+    <string name="notif_channel_posts_desc">Publications et republications des associations et des personnes que vous suivez</string>
+    <string name="notif_channel_engagement_name">Réactions et abonnés</string>
+    <string name="notif_channel_engagement_desc">Réactions à vos publications, demandes d\'abonnement et tendances du campus</string>
+    <string name="notif_channel_device_name">Nouvel appareil</string>
+    <string name="notif_channel_device_desc">Un appareil a été ajouté à votre compte</string>
+    <string name="notif_channel_sync_name">Envoi en attente</string>
+    <string name="notif_channel_sync_desc">Des messages attendent d\'être envoyés</string>
     <string name="notif_channel_comments_name">Commentaires</string>
     <string name="notif_channel_comments_desc">Commentaires et réponses sur vos publications et vos commentaires</string>
     <string name="notif_channel_forms_name">Rappels de formulaires</string>
@@ -197,6 +205,8 @@
     <string name="notif_social_booking_changed_body">Retrouvez le nouvel horaire dans Réservations</string>
     <string name="notif_social_booking_removed_title">%1$s vous a retiré d\'une réservation</string>
     <string name="notif_social_booking_removed_body">Vous n\'en faites plus partie</string>
+    <string name="notif_social_booking_new_title">%1$s a fait une réservation</string>
+    <string name="notif_social_booking_new_body">Retrouvez-la dans Réservations</string>
     <string name="notif_form_opening_soon_title">Formulaire bientôt ouvert</string>
     <string name="notif_form_opening_soon_body">Un formulaire que vous suivez ouvre dans 5 minutes !</string>
     <string name="notif_form_open_title">Formulaire ouvert !</string>

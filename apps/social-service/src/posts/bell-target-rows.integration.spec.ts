@@ -506,6 +506,50 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     expect(await served('f2')).toEqual(['booking_open']);
   });
 
+  it("a new booking leaves the bell of a manager who lost MANAGE_BOOKINGS; a personal space's owner keeps theirs while the booking stands", async () => {
+    // The type needs a build that draws it (`1.10.2`): an undeclared build is served none of it.
+    const servedTo1102 = async (reader: string): Promise<string[]> =>
+      (await bell.getNotifications(reader, 50, '1.10.2')).map((n) => n.type).sort();
+    const BK = id(40);
+    const RES = id(41);
+    const PS = id(22); // a personal space owned by 'po'
+    const PBK = id(42);
+    const PRES = id(43);
+    await q(`INSERT INTO users (id) VALUES ('bm'), ('po') ON CONFLICT DO NOTHING`);
+    await q(`INSERT INTO booking_spaces (id, "ownerId", name) VALUES ($1, 'po', 'Perso')`, [PS]);
+    await q(`INSERT INTO booking_resources (id, "spaceId") VALUES ($1, $2), ($3, $4)`, [
+      RES,
+      S,
+      PRES,
+      PS,
+    ]);
+    await q(`INSERT INTO bookings (id, "resourceId") VALUES ($1, $2), ($3, $4)`, [
+      BK,
+      RES,
+      PBK,
+      PRES,
+    ]);
+    await member(O, 'bm', F.MANAGE_BOOKINGS);
+    await row('bm', 'booking_new', BK);
+    await row('po', 'booking_new', PBK);
+    expect(await servedTo1102('bm')).toEqual(['booking_new']);
+    expect(await servedTo1102('po')).toEqual(['booking_new']);
+
+    // Losing the right takes the row out of the bell; the owner of a personal space needs none.
+    await setFlags(O, 'bm', F.POST_AS_ASSO);
+    expect(await servedTo1102('bm')).toEqual([]);
+    expect(await servedTo1102('po')).toEqual(['booking_new']);
+
+    // A booking that is gone is served to nobody.
+    await setFlags(O, 'bm', F.MANAGE_BOOKINGS);
+    expect(await servedTo1102('bm')).toEqual(['booking_new']);
+    await q(`DELETE FROM bookings WHERE id IN ($1, $2)`, [BK, PBK]);
+    expect(await servedTo1102('bm')).toEqual([]);
+    expect(await servedTo1102('po')).toEqual([]);
+    await q(`DELETE FROM booking_resources WHERE id IN ($1, $2)`, [RES, PRES]);
+    await q(`DELETE FROM booking_spaces WHERE id = $1`, [PS]);
+  });
+
   it("a paid answer over capacity leaves the bell of a member who lost MANAGE_FORMS; the form's owner keeps it", async () => {
     await row('fo', 'form_paid_over_capacity', FORM);
     await row('fm', 'form_paid_over_capacity', FORM);

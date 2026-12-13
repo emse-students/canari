@@ -699,6 +699,31 @@ export function buildCallOutcomeText(
   }
 }
 
+/**
+ * THE TEXT A CALL ROW DRAWS: an outcome record is worded again from its typed `callEvent` in the
+ * ACTIVE locale, so a language switch re-words it. The text baked at write time stays the fallback
+ * for an answered call (its duration is measured on the write-time clocks and is not stored), for a
+ * row written before `outcome` existed, and for a missed call whose starter's name is not known yet.
+ */
+export function callRecordDisplayText(
+  callEvent: { starterId: string; outcome?: CallEndReason; failed?: boolean },
+  storedText: string,
+  currentUserId: string,
+  starterName: string | null
+): string {
+  const { outcome } = callEvent;
+  if (!outcome) return storedText;
+  const isCaller = callEvent.starterId.toLowerCase() === currentUserId.toLowerCase();
+  const needsName = !isCaller && outcome !== 'declined' && outcome !== 'not-connected';
+  if (needsName && !starterName) return storedText;
+  return buildCallOutcomeText(
+    outcome,
+    isCaller,
+    starterName ?? '',
+    outcome === 'not-connected' && callEvent.failed === true
+  );
+}
+
 /** Returns the system text after a call ends, including its duration. */
 export function buildCallEndedText(starterName: string, durationMs: number): string {
   return m.chat_system_call_ended({

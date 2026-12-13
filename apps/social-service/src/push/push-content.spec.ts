@@ -21,6 +21,7 @@ import {
   bookingCancelledContent,
   bookingReminderContent,
   bookingChangedContent,
+  bookingNewContent,
   bookingRemovedContent,
   bookingOpenContent,
   eventOpenContent,
@@ -464,6 +465,7 @@ describe('the legacy sentence and the Android resource say the same thing', () =
     ['social_booking_reminder', bookingReminderContent('')],
     ['social_booking_changed', bookingChangedContent(ACTOR, '')],
     ['social_booking_removed', bookingRemovedContent(ACTOR, '')],
+    ['social_booking_new', bookingNewContent(ACTOR, '')],
     ['social_booking_open', bookingOpenContent(ACTOR, '')],
     ['social_event_open', eventOpenContent(ACTOR, '')],
   ];

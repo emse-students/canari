@@ -3536,14 +3536,61 @@ export async function updatePosterProject(
   // within the edge WAF's leaf budget, which every server reads; only a layout too big to be sent
   // that way (it was refused with a 403 before) travels as TEXT. Removal: legacy-compatibility.md.
   const { layout, ...rest } = payload;
-  const body =
-    layout === undefined || fitsLeafBudget({ ...rest, layout })
-      ? payload
-      : { ...rest, layoutText: JSON.stringify(layout) };
-  return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
+  const asText = layout !== undefined && !fitsLeafBudget({ ...rest, layout });
+  const body = asText ? { ...rest, layoutText: JSON.stringify(layout) } : payload;
+  const saved = await request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
+  // A server that predates `layoutText` answers 200 and keeps the OLD layout: the answer must echo
+  // what was sent, or the save failed and the editor must say so.
+  if (asText && !echoesLayout(saved.layout, layout)) {
+    Log.w('associations.poster', 'the server answered without the layout sent as text', {
+      projectId: id,
+    });
+    throw new PosterLayoutNotSavedError(id);
+  }
+  return saved;
+}
+
+/** The poster layout sent as text came back unchanged: the server did not read `layoutText`. */
+export class PosterLayoutNotSavedError extends Error {
+  constructor(readonly projectId: string) {
+    super(`the server did not store the layout of poster ${projectId}`);
+    this.name = 'PosterLayoutNotSavedError';
+  }
+}
+
+/** Key-order independent JSON text: the store reorders object keys, so plain `stringify` would differ. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Whether the answer's layout is the one sent. The server legitimately drops bureau members who are
+ * no longer current (inside `bubbles`), so the bubbles are compared by count only and every other
+ * top-level key exactly.
+ */
+function echoesLayout(
+  answered: Record<string, unknown> | null | undefined,
+  sent: Record<string, unknown> | undefined
+): boolean {
+  if (!answered || !sent) return false;
+  const { bubbles: answeredBubbles, ...answeredRest } = answered;
+  const { bubbles: sentBubbles, ...sentRest } = sent;
+  const count = (b: unknown) => (Array.isArray(b) ? b.length : 0);
+  return (
+    count(answeredBubbles) === count(sentBubbles) &&
+    canonicalJson(answeredRest) === canonicalJson(sentRest)
+  );
 }
 
 /** Permanently deletes a project. Admins / BDE super-admins only. */

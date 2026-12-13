@@ -205,7 +205,11 @@ describe('the editor', () => {
       try {
         await open();
         byTestId<HTMLAnchorElement>('form-view-link')!.click();
-        await vi.waitFor(() => expect(native.goto).toHaveBeenCalledWith('/forms/f1?preview=1'));
+        await vi.waitFor(() =>
+          expect(native.goto).toHaveBeenCalledWith(
+            expect.stringMatching(/^\/forms\/f1\?preview=1&redirect=/)
+          )
+        );
         expect(opened).not.toHaveBeenCalled();
       } finally {
         native.on = false;
