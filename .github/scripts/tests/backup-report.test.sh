@@ -71,6 +71,10 @@ facts_for() {
     printf 'cercle_archive_size=%q\n' 16690144
     printf 'cercle_members=%q\n' 'MANIFEST.txt le_cercle.db.gz'
     printf 'cercle_offsite_size=%q\n' 16690144
+    printf 'hv_state=%q\n' read
+    printf 'hv_count=%q\n' 3
+    printf 'hv_oldest=%q\n' $((NOW - 20 * 3600))
+    printf 'hv_newest=%q\n' $((NOW - 3600))
   } >"$out"
   local kv
   for kv in "$@"; do
@@ -261,6 +265,18 @@ if [ "$(last_fire 30 3 "$noon")" = "$(date -d 'today 03:30' +%s)" ] &&
   pass "the last run due is today's when its hour has passed, yesterday's when it has not"
 else
   fail "last_fire picked the wrong day"
+fi
+
+printf '\nthe hypervisor dump mirror\n'
+# ═════════════════════════════════════════════════════════════════════════════
+expect "an empty mirror directory is a finding" "empty or missing" "hv_count=0" "hv_oldest=0" "hv_newest=0"
+expect "a dump older than 30 h is a finding" "older than 30 h" "hv_oldest=$((NOW - 31 * 3600))"
+expect "an unreachable offsite host is a finding" "cannot be read" "hv_state=unreachable"
+SKIPPED="$(facts_for hv_state=skipped hv_count=0 hv_oldest=0)"
+if [ "$(verdict "$SKIPPED")" = "0" ] && [[ "$(text_of "$SKIPPED")" == *"NOTICE: HYPERVISOR_MIRROR_DIR is empty"* ]]; then
+  pass "an unset mirror directory skips the check and says so"
+else
+  fail "a skipped mirror check was silent or red"
 fi
 
 printf '\n'

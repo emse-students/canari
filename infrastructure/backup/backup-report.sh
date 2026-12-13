@@ -28,6 +28,7 @@
 #   | Le Cercle: no line, no archive since its run     | the sibling SQLite backup stopped        |
 #   | Le Cercle: offsite host but no offsite path      | 10-30 to 12-03: its copy failed nightly  |
 #   | Le Cercle: offsite copy absent or another size   | one disk holds its only copy             |
+#   | hypervisor mirror empty, or a file over 30 h old | the hypervisor's dumps stopped arriving  |
 #
 # LE CERCLE SHARES THIS CRONTAB (its 04:15 line runs its own deployed `backup.sh`), so it shares
 # this report: its offsite copy failed 36 nights in a row (2026-10-30 to 2026-12-03) because its line
@@ -219,6 +220,21 @@ gather() {
     fi
   fi
 
+  # THE HYPERVISOR'S DUMP MIRROR, listed on the offsite host over the same SSH. One line per file,
+  # "EPOCH PATH" (mtime = the dump time, rsync -a keeps it). EMPTY HYPERVISOR_MIRROR_DIR = skipped,
+  # and judge prints that, so a skipped check is never silent.
+  local hv_dir="${HYPERVISOR_MIRROR_DIR-}" hv_state="skipped" hv_list=""
+  if [ -n "$hv_dir" ] && [ -n "$BACKUP_SSH_HOST" ]; then
+    hv_list="$(remote "find $(printf '%q' "$hv_dir") -type f -printf '%T@ %p\\n' 2>/dev/null")"
+    if [ "$hv_list" = "unreachable" ]; then hv_state="unreachable"; hv_list=""; else hv_state="read"; fi
+  fi
+  local hv_count=0 hv_oldest=0 hv_newest=0
+  if [ -n "$hv_list" ]; then
+    hv_count="$(printf '%s\n' "$hv_list" | grep -c .)"
+    hv_oldest="$(printf '%s\n' "$hv_list" | cut -d' ' -f1 | cut -d. -f1 | sort -n | sed -n 1p)"
+    hv_newest="$(printf '%s\n' "$hv_list" | cut -d' ' -f1 | cut -d. -f1 | sort -n | tail -1)"
+  fi
+
   {
     printf 'host=%q\n' "$(hostname)"
     printf 'now_epoch=%q\n' "$now"
@@ -252,6 +268,10 @@ gather() {
     printf 'cercle_archive_size=%q\n' "$c_size"
     printf 'cercle_members=%q\n' "$c_members"
     printf 'cercle_offsite_size=%q\n' "$c_offsite"
+    printf 'hv_state=%q\n' "$hv_state"
+    printf 'hv_count=%q\n' "$hv_count"
+    printf 'hv_oldest=%q\n' "$hv_oldest"
+    printf 'hv_newest=%q\n' "$hv_newest"
   } >"$out"
 }
 
@@ -357,6 +377,23 @@ judge() {
       *) finding "${cercle_archive} offsite is '${cercle_offsite_size}' against ${cercle_archive_size} bytes here - one disk holds Le Cercle's only whole copy" ;;
     esac
   fi
+
+  # --- the hypervisor's dump mirror (a root script there, 04:30, into the offsite host) ---
+  # Each container's newest dump is mirrored every night, so ANY file older than the window is a
+  # finding, not only the newest one.
+  local hv_window=$((30 * 3600))
+  case "$hv_state" in
+    skipped) printf 'NOTICE: HYPERVISOR_MIRROR_DIR is empty - the hypervisor dump mirror is NOT checked.\n' ;;
+    unreachable) finding "the offsite host cannot be reached from ${host} - the hypervisor dump mirror cannot be read" ;;
+    *)
+      printf '    hypervisor  : %s file(s), oldest %s, newest %s\n' "$hv_count" "$(at "$hv_oldest")" "$(at "$hv_newest")"
+      if [ "$hv_count" -eq 0 ]; then
+        finding "the hypervisor dump mirror on the offsite host is empty or missing - the hypervisor's dumps are not arriving"
+      elif [ $((now_epoch - hv_oldest)) -gt "$hv_window" ]; then
+        finding "the hypervisor dump mirror holds a file older than 30 h (oldest $(at "$hv_oldest")) - a container's dump stopped being mirrored"
+      fi
+      ;;
+  esac
 
   if [ "$findings" -eq 0 ]; then
     printf 'OK: last night'"'"'s archive and media snapshot, and Le Cercle'"'"'s archive, on %s are whole and offsite.\n' "${host}"
