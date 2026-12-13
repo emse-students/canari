@@ -55,6 +55,13 @@ entries:
             --mc-accent: #00c8e6;
             --mc-accent-hover: #33d6ee;
             --mc-danger: #ff8a80;
+            /* ONE side inset for everything inside the card: header (title), body (fields,
+             * buttons) and footer (links, divider). PatternFly gave the header and body their
+             * own paddings and the footer none, so the divider ran to the card edge while the
+             * content kept its padding (2026-12-13). Narrower on a phone, where the card
+             * frame is gone.
+             */
+            --mc-inset: 3rem;
             /* PatternFly theming tokens (best-effort): unlike class selectors, custom
              * property VALUES inherit through Shadow DOM boundaries, so this can
              * reach the primary button even if it renders inside a stage web
@@ -183,6 +190,9 @@ entries:
          * gutter instead, and the surface token follows so inner boxes stay invisible.
          */
         @media (max-width: 600px) {
+            :root {
+                --mc-inset: 1.5rem;
+            }
             .pf-c-login {
                 --mc-surface: transparent;
             }
@@ -231,6 +241,10 @@ entries:
         .pf-c-login__main-header {
             height: auto !important;
             padding-top: 0.5rem !important;
+        }
+
+        .pf-c-login__main-header, .pf-c-login__main-body {
+            padding-inline: var(--mc-inset) !important;
         }
 
         /* The signed-in user badge: the avatar sat on the text baseline, above the name. */
@@ -291,6 +305,35 @@ entries:
 
         .pf-c-form > p {
             text-align: left;
+        }
+
+        /* --- The source list: a card that never outgrows its column (2026-12-13) ---
+         * The identification stage renders its sign-in buttons inside a `<fieldset
+         * class="pf-c-form__group">` in the stage's OWN shadow root. Three things made the
+         * card look broken, measured on the live page at 360 / 768 / 1280 px: (1) the
+         * `.pf-c-login .pf-c-form__group` rule above names an ancestor that does not exist in
+         * that root, so the fieldset kept PatternFly's 3rem side padding ON TOP of the body's
+         * own, pushing the buttons 48 px right of the title; (2) a fieldset's default
+         * `min-width: min-content` let the longest button label size the whole group (457 px
+         * in a 302 px column on a phone, 489 px in a 418 px card on a desktop), so the buttons
+         * ran past the card edge and the viewport clipped them; (3) the button label could not
+         * wrap. Bare compound selectors, like the buttons below: they have to match in the
+         * stage's own root.
+         */
+        fieldset.pf-c-form__group {
+            min-width: 0;
+            width: 100%;
+            margin-inline: 0;
+            padding-inline: 0 !important;
+            box-sizing: border-box;
+        }
+
+        .pf-c-button.pf-m-block {
+            white-space: normal;
+            overflow-wrap: anywhere;
+            text-wrap: balance;
+            line-height: 1.3;
+            min-height: 48px;
         }
 
         /* --- Form fields --- */
@@ -404,8 +447,10 @@ entries:
             color: var(--mc-text) !important;
         }
 
+        /* The divider is inset like the content above it, not edge to edge. */
         .pf-c-login__main-footer {
             border-top: 1px solid var(--mc-border);
+            margin-inline: var(--mc-inset);
         }
 
         .pf-c-page__drawer {
