@@ -379,8 +379,7 @@ keys. No timer anywhere. `[CAMERA-HW] armed / disarmed (why)` is the page's line
 - **What native holds is cached only when native HEARD it.** iOS registers `canariCamera` at the
   app's activation, which can follow a page's first post; a post to an absent handler leaves the
   cache empty, and the handler's registration dispatches `canari:camera-bridge`, on which the page
-  says again what it holds. iOS sets its own armed flag only once the volume interaction is actually
-  installed (no WebView: it stays disarmed and the next `on` tries again).
+  says again what it holds.
 - **A hold cut short is CANCELLED, never lost.** A disarm while a volume key is down (a release, the
   app leaving the screen) hands the holder `cancel`: a take started by the key is ended and kept, an
   undecided press takes no photo, and the key's late `up` is dropped. On Android the key's repeats
@@ -437,12 +436,13 @@ let go. iOS's `cancelled` is the reducer's cancelled touch (no photo; a take is 
   auto-repeat is swallowed - so the volume never moves on the camera. Disarmed, or any other key:
   `super.dispatchKeyEvent`. The angle comes from an `OrientationEventListener`, enabled only while
   armed, filtered by `angleWorthSending`.
-- **iOS**: Apple's public API for camera apps, `AVCaptureEventInteraction` (AVKit, iOS 17.2+), added
-  to the WebView while armed and removed when disarmed; `began` / `ended` / `cancelled` become `down` /
-  `up` / `cancel`. Before 17.2 nothing is installed and the buttons stay the system's. The angle comes
+- **iOS: NO volume shutter (withdrawn 2026-12-13).** `AVCaptureEventInteraction` (AVKit, iOS 17.2+)
+  was installed on the WebView while armed, and read on the iPhone 12 (2026-11-15) it received no press:
+  Apple delivers capture events only to an app using the camera, and WebKit's `getUserMedia` capture
+  does not count, so the volume moved under the camera instead. The code is removed; the volume
+  buttons stay the system's on iOS. What the `canariCamera` bridge still carries on iOS is the angle,
   from `CMMotionManager`'s accelerometer (`UIDevice.orientation` stops at the rotation lock; a camera
-  must not). **Apple delivers capture events only to an app using the camera, and this app's camera
-  is WebKit's `getUserMedia`**: whether that counts is the first iOS reading.
+  must not). The page still posts `on` / `off`; `canari:camera-key` never fires on iOS.
 - **Web**: nothing - no volume key reaches a page.
 
 Readings owed: the entry (entry deleted 2026-11-15).

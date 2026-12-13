@@ -7,6 +7,7 @@
  */
 import { m } from '$lib/paraglide/messages';
 import { showToast } from '$lib/stores/toast.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { onAppForegroundChange } from '$lib/utils/appForeground';
 import { formatDurationMs } from './api';
 import { sessionAnsweredFor } from '$lib/stores/sessionAnswer.svelte';
@@ -21,12 +22,16 @@ function pass(userId: string): void {
 }
 
 /**
- * Starts the resend for `userId`: one pass now, one at each `online` and each foreground. Returns the
+ * Starts the resend for `userId`: one pass now, one at each `online`, each reachability edge and each foreground. Returns the
  * stop, called at sign-out or an account switch.
  */
 export function startMinesweeperResend(userId: string): () => void {
   const onOnline = () => pass(userId);
   window.addEventListener('online', onOnline);
+  const stopReconnect = connectivity.onReconnect(() => {
+    console.debug('[minesweeper] server reachable again: resend pass');
+    pass(userId);
+  });
   const stopForeground = onAppForegroundChange((foreground) => {
     if (foreground) pass(userId);
   });
@@ -44,6 +49,7 @@ export function startMinesweeperResend(userId: string): () => void {
   pass(userId);
   return () => {
     window.removeEventListener('online', onOnline);
+    stopReconnect();
     stopForeground();
     stopListening();
   };
