@@ -198,6 +198,7 @@
     heldGroupNames,
     heldGroupStandings,
     mirrorGroupNames,
+    unnamedGroupIds,
     type GroupNameStandings,
     openGroupNameMirror,
   } from '$lib/utils/chat/groupNameMirror';
@@ -730,6 +731,7 @@
           globalSession.userId,
           heldGroupNames(globalConvs.conversations),
           heldGroupStandings(globalConvs.conversations),
+          unnamedGroupIds(globalConvs.conversations),
         ])
       : ''
   );
@@ -743,17 +745,18 @@
       groupNameMirrorOpenFor = null;
       return;
     }
-    const [account, names, standings] = JSON.parse(key) as [
+    const [account, names, standings, unnamed] = JSON.parse(key) as [
       string,
       Record<string, string>,
       GroupNameStandings,
+      string[],
     ];
     untrack(() => {
       if (groupNameMirrorOpenFor !== account) {
         groupNameMirrorOpenFor = account;
         openGroupNameMirror(account);
       }
-      void mirrorGroupNames(account, names, standings);
+      void mirrorGroupNames(account, names, standings, unnamed);
     });
   });
   let pinLoading = $state(false);
