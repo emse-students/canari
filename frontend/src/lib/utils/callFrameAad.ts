@@ -34,10 +34,7 @@ export function frameAad(kind: CallMediaKind, clearHeader: Uint8Array): Uint8Arr
   return aad;
 }
 
-/** Bytes of a frame's IV that carry the KEY ID in a group call; the other 10 stay random. */
-const CALL_KEY_ID_BYTES = 2;
-
-/** The largest key id: 16 bits, the width {@link CALL_KEY_ID_BYTES} gives it. */
+/** The largest key id: 16 bits, the first two bytes of the IV ({@link writeKeyId}). */
 export const CALL_KEY_ID_MAX = 0xffff;
 
 /**
@@ -52,7 +49,7 @@ export function callKeyId(epoch: number): number {
 }
 
 /**
- * Writes `keyId` into the first {@link CALL_KEY_ID_BYTES} bytes of a freshly drawn `iv` (big endian),
+ * Writes `keyId` into the first two bytes of a freshly drawn `iv` (big endian),
  * leaving the other 10 random. WHY THE IV: it is the one per-frame field that is already authenticated
  * (AES-GCM fails on any other IV), so a flipped id cannot select another key and open a frame, and
  * the frame keeps its length and layout - a client that does not read the id opens the frame

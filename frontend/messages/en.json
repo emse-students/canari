@@ -3673,6 +3673,7 @@
   "form_view_payment_ended_note": "The payment request expired or was cancelled: you can try again.",
   "form_view_payment_in_progress_note": "Payment in progress on Lydia: confirm it on Lydia's page or in the Lydia app, then come back here - this page updates when you return.",
   "form_view_payment_reopen": "Reopen the payment page",
+  "payer_page_open_failed": "Could not open the payment page. Try again.",
   "form_view_payment_in_progress_note_desktop": "Payment in progress on Lydia: confirm it on Lydia's page, then check it here.",
   "form_view_payment_check": "Check the payment",
   "form_payment_handed_heading": "Payment handed to Lydia",

@@ -24,6 +24,7 @@ import {
 } from '$lib/stores/tokenIdentity.svelte';
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 import { createPkcePair } from '$lib/utils/pkce';
+import { authentikUrl } from '$lib/utils/authentikUrl';
 import { getAppVersionCheck } from '$lib/stores/appVersionCheck.svelte';
 import { isTauri } from '@tauri-apps/api/core';
 import { coreUrl } from '$lib/utils/apiUrl';
@@ -584,10 +585,8 @@ function clearWsSessionCookie(): void {
   alog('ws-');
 }
 
-/** MiConnect's (authentik's) base URL as this build is configured, without a trailing slash. */
-export function authentikUrl(): string {
-  return ((import.meta.env.VITE_AUTHENTIK_URL as string) || '').replace(/\/+$/, '');
-}
+/** Re-exported: the one accessor lives in `utils/authentikUrl.ts` (the in-app browser gate reads it too). */
+export { authentikUrl };
 
 function authentikClientId(): string {
   return (import.meta.env.VITE_AUTHENTIK_CLIENT_ID as string) || '';

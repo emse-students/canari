@@ -50,6 +50,12 @@ log="$(mktemp)"
 ndk="$ANDROID_NDK_HOME"
 bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
+# The customtabs plugin's build script embeds the sign-in host from VITE_AUTHENTIK_URL and FAILS a
+# phone build without an https one (an empty allowlist would refuse every sign-in). A release gets it
+# from frontend/.env (android.yml); a compile check has no secret, so it names an unroutable
+# placeholder, as ios-app-compile.sh does.
+export VITE_AUTHENTIK_URL="${VITE_AUTHENTIK_URL:-https://compile-check.invalid}"
+
 echo "== 1. generate tauri.settings.gradle with the app crate's own build script"
 mkdir -p "$root/frontend/build"
 [ -e "$root/frontend/build/index.html" ] || echo '<!doctype html><title>compile check</title>' > "$root/frontend/build/index.html"

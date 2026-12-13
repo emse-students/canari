@@ -6,6 +6,8 @@ import { processAppLinks } from './appLinkRouter';
 const goto = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ appendLog: vi.fn() }));
+const closePayerPage = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('$lib/utils/paymentPage', () => ({ closePayerPage }));
 
 /** A promise the test resolves by hand: the router's first navigation settling. */
 function gate() {
@@ -106,5 +108,33 @@ describe('processAppLinks routes our own scheme without the engine URL parser', 
   it('a page link still routes under that engine', async () => {
     processAppLinks([`${MOBILE_APP_PROTOCOL}//post/p1`], Promise.resolve());
     await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/posts/p1'));
+  });
+});
+
+/**
+ * THE PAYER'S SHEET IS CLOSED BY THE PAYMENT'S OWN RETURN (iOS keeps it over the app after its
+ * redirect to our scheme): the `payment/...` deep link asks the in-app payer page to close.
+ */
+describe('processAppLinks closes the in-app payer page on the payment return', () => {
+  beforeEach(() => {
+    goto.mockClear();
+    closePayerPage.mockClear();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('a payment success link closes the payer page and still lands on the form result', async () => {
+    processAppLinks(
+      [`${MOBILE_APP_PROTOCOL}//payment/success?submission_id=s1`],
+      Promise.resolve()
+    );
+    await vi.waitFor(() => expect(goto).toHaveBeenCalledTimes(1));
+    expect(closePayerPage).toHaveBeenCalledTimes(1);
+    expect(goto).toHaveBeenCalledWith('/forms/success?submission_id=s1');
+  });
+
+  it('a page link does not touch the payer page', async () => {
+    processAppLinks([`${MOBILE_APP_PROTOCOL}//notifications`], Promise.resolve());
+    await vi.waitFor(() => expect(goto).toHaveBeenCalledTimes(1));
+    expect(closePayerPage).not.toHaveBeenCalled();
   });
 });

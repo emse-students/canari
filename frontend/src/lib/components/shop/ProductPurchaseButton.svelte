@@ -1,6 +1,6 @@
 <script lang="ts">
   import { playAppSound } from '$lib/utils/appSound';
-  import { navigateExternal } from '$lib/utils/openExternal';
+  import { navigateToPayerPage } from '$lib/utils/paymentPage';
   import { onMount } from 'svelte';
   import { refusalStatus } from '$lib/utils/apiRefusal';
   import { Log } from '$lib/utils/Log';
@@ -116,7 +116,7 @@
   async function reopenCheckout(): Promise<void> {
     const url = pending?.checkoutUrl;
     if (!url) return;
-    await navigateExternal(url).catch((err: unknown) =>
+    await navigateToPayerPage(url).catch((err: unknown) =>
       console.error('[ProductPurchase] reopening the payer page failed:', err)
     );
   }
@@ -168,7 +168,7 @@
           }),
         };
       }
-      await navigateExternal(res.checkoutUrl);
+      await navigateToPayerPage(res.checkoutUrl);
     } catch (err) {
       // A provider refusal (Lydia: blocked venue, bad phone...) is an answer about THIS purchase and
       // carries a readable reason; every other failure keeps the generic line.

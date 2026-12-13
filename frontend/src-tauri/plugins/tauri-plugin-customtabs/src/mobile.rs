@@ -42,4 +42,24 @@ impl<R: Runtime> CustomTabs<R> {
             .await
             .map_err(Into::into)
     }
+
+    /// Opens a payment's payer page in the in-app browser: a Chrome Custom Tab on Android, a
+    /// `SFSafariViewController` on iOS (NOT the authentication session: it is for sign-ins, asks
+    /// the payer's consent to "sign in" and only ends on a redirect to our own scheme). Answers
+    /// `handedOff` (Android) or `dismissed` (iOS, when the page goes away).
+    pub async fn open_payment_page(&self, url: String) -> crate::Result<OpenCustomTabResponse> {
+        self.0
+            .run_mobile_plugin_async("openPaymentPage", OpenCustomTabPayload { url })
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Closes the payer's page when the payment's own return reaches the app (iOS: the sheet stays
+    /// over the app after the redirect; Android: the Custom Tab closes itself, nothing to do).
+    pub async fn close_payment_page(&self) -> crate::Result<OpenCustomTabResponse> {
+        self.0
+            .run_mobile_plugin_async("closePaymentPage", ())
+            .await
+            .map_err(Into::into)
+    }
 }

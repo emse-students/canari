@@ -26,8 +26,15 @@ function screen() {
   };
 }
 
+const epoch = vi.hoisted(() => ({ value: 0 }));
 vi.mock('$lib/utils/appSound', () => ({ playAppSound: vi.fn() }));
-beforeEach(() => vi.mocked(playAppSound).mockClear());
+vi.mock('$lib/utils/paymentPage', () => ({
+  currentPayerPageEpoch: () => epoch.value,
+  onPaymentPageEnded: () => () => {},
+}));
+beforeEach(() => {
+  vi.mocked(playAppSound).mockClear();
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe('readPaymentReturnOnce', () => {
@@ -130,6 +137,104 @@ describe('watchReturnsToApp', () => {
     stop();
     expect(s.off).toHaveBeenCalledTimes(1);
     s.edge(true);
+    expect(onReturn).toHaveBeenCalledTimes(2);
+  });
+
+  it('also calls back when the in-app payer page closes, and unsubscribes both sources', () => {
+    const s = screen();
+    let ended: () => void = () => {};
+    const offEnded = vi.fn();
+    const onReturn = vi.fn();
+    const stop = watchReturnsToApp(onReturn, s.subscribe, (cb) => {
+      ended = cb;
+      return offEnded;
+    });
+    ended();
+    expect(onReturn).toHaveBeenCalledTimes(1);
+    stop();
+    expect(s.off).toHaveBeenCalledTimes(1);
+    expect(offEnded).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('watchReturnsToApp reads once per return', () => {
+  it('the foreground edge and the sheet ending of ONE return read once', () => {
+    const s = screen();
+    let ended: () => void = () => {};
+    const onReturn = vi.fn();
+    watchReturnsToApp(onReturn, s.subscribe, (cb) => {
+      ended = cb;
+      return () => {};
+    });
+    s.edge(true);
+    ended();
+    expect(onReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it('the app leaving the screen again makes the next return a new one', () => {
+    const s = screen();
+    const onReturn = vi.fn();
+    watchReturnsToApp(onReturn, s.subscribe, () => () => {});
+    s.edge(true);
+    s.edge(false);
+    s.edge(true);
+    expect(onReturn).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** TWO PENDING PAYMENTS (two watchers) EACH READ ONCE PER RETURN: no shared claim starves the second. */
+describe('watchReturnsToApp keeps its memory per watcher', () => {
+  /** A source both watchers subscribe to, as the app's one screen-transition source is. */
+  function sharedSources() {
+    const screens = new Set<(onScreen: boolean) => void>();
+    const ends = new Set<() => void>();
+    return {
+      subscribe: (cb: (onScreen: boolean) => void) => {
+        screens.add(cb);
+        return () => screens.delete(cb);
+      },
+      subscribeEnded: (cb: () => void) => {
+        ends.add(cb);
+        return () => ends.delete(cb);
+      },
+      edge: (onScreen: boolean) => [...screens].forEach((cb) => cb(onScreen)),
+      end: () => [...ends].forEach((cb) => cb()),
+    };
+  }
+
+  it('two watchers both read once when one return raises the edge and the end', () => {
+    const src = sharedSources();
+    const first = vi.fn();
+    const second = vi.fn();
+    watchReturnsToApp(first, src.subscribe, src.subscribeEnded);
+    watchReturnsToApp(second, src.subscribe, src.subscribeEnded);
+    src.edge(true);
+    src.end();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('a watcher mounted later still reads the return the first one already read', () => {
+    const src = sharedSources();
+    const first = vi.fn();
+    const late = vi.fn();
+    watchReturnsToApp(first, src.subscribe, src.subscribeEnded);
+    src.end();
+    watchReturnsToApp(late, src.subscribe, src.subscribeEnded);
+    src.end();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(late).toHaveBeenCalledTimes(1);
+  });
+
+  it('a payer page opened since the last read makes the next end a new return (iOS: no edge between)', () => {
+    const src = sharedSources();
+    const onReturn = vi.fn();
+    watchReturnsToApp(onReturn, src.subscribe, src.subscribeEnded);
+    src.end();
+    src.end();
+    expect(onReturn).toHaveBeenCalledTimes(1);
+    epoch.value += 1;
+    src.end();
     expect(onReturn).toHaveBeenCalledTimes(2);
   });
 });
