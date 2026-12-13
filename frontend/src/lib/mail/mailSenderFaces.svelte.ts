@@ -87,6 +87,10 @@ let readerRefused: 'no-class' | 'daily-cap' | null = null;
  * one on screen asks again at once, for the reader and the blocks that hold now.
  */
 let generation = $state(0);
+/** Bumped by a reconnect that finds senders deferred offline; the drawing effects read it. */
+let retryEpoch = $state(0);
+/** Whether a lookup was deferred offline since the last reconnect. */
+let deferredOffline = false;
 
 registerPerReaderCache(() => {
   readerRefused = null;
@@ -95,6 +99,19 @@ registerPerReaderCache(() => {
 onBlocksChanged(() => {
   Log.d('MAIL-FACE', 'blocks changed here - every sender is asked again');
   forgetMailSenderFaces();
+});
+
+/** The epoch a sender deferred offline waits on, read by the drawing effect itself. */
+export function senderRetryEpoch(): number {
+  return retryEpoch;
+}
+
+/** Connectivity PROVEN again offers the senders deferred offline to their next ask (reactive). */
+connectivity.onReconnect(() => {
+  if (!deferredOffline) return;
+  deferredOffline = false;
+  Log.d('MAIL-FACE', 'reconnected: the senders deferred offline are offered again');
+  retryEpoch++;
 });
 
 /**
@@ -147,6 +164,7 @@ export async function askCanariSenders(addresses: readonly string[]): Promise<vo
   if (connectivity.isOffline) {
     // Known offline (the store's verdict, never `navigator.onLine` alone): the lookup is DEFERRED,
     // not failed. Nothing is held, so the next draw while reachable asks.
+    deferredOffline = true;
     Log.d('MAIL-FACE', `${fresh.length} sender(s) not looked up - offline, asked at the next draw`);
     return;
   }

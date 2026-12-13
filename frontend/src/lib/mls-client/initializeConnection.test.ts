@@ -604,6 +604,29 @@ describe('initializeConnection - the history pass leaves a group being created o
     expect(log).toHaveBeenCalledWith(expect.stringContaining('a sign-out began'));
   });
 
+  it('a sign-out during the connection sync stops it before any pass (visitor-ended)', async () => {
+    const mls = creatingMls();
+    mls.waitForMessageQueueIdle.mockImplementationOnce(async () => {
+      signOuts.n += 1; // clearAuth ran while the sync was awaiting the mailbox
+    });
+    const log = await connect(mls);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('a sign-out began during the connection')
+    );
+    expect(reconcileAllGroupsMock).not.toHaveBeenCalled();
+  });
+
+  it('a sign-out while the store incarnation is read writes no record (visitor-ended)', async () => {
+    incarnationMock.mockImplementationOnce(async () => {
+      signOuts.n += 1;
+      return 'store-1';
+    });
+    const log = await connect(creatingMls());
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('while the store was read'));
+    expect(reconcileAllGroupsMock).not.toHaveBeenCalled();
+    expect(Object.keys(localStorage).filter((k) => k.includes('u-c'))).toEqual([]);
+  });
+
   it('audit mode: the group being created is not owed by this pass', async () => {
     noteConnection('u-c', 'dev-c', Date.now(), 'store-1');
     const release = markGroupInCreation('g-creating');

@@ -10,7 +10,8 @@ const refresh = vi.hoisted(() => vi.fn(async () => undefined));
 const calls = vi.hoisted(() => ({ urls: [] as string[] }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   isVersionVerdictSettled: () => mode.settled,
-  refreshAppVersionCheck: refresh,
+  awaitVersionFirstAttempt: refresh,
+  refreshAppVersionCheck: vi.fn(),
   serverLiveReplaysMode: () => mode.value,
   serverRankedFeeds: () => false,
 }));
@@ -84,6 +85,16 @@ describe('withReplays', () => {
       expect(refresh).toHaveBeenCalledTimes(2);
       expect(calls.urls[0]).toContain('withReplays=true');
       expect(calls.urls[1]).toContain('withReplays=true');
+    });
+    it('a first attempt that failed releases the read WITHOUT replays, never waiting for the ladder', async () => {
+      // The first rung settled with no answer: the verdict stays unsettled (the ladder retries) and
+      // the switch reads off. The read must go out, not wait ~26 s for the retries.
+      refresh.mockImplementation(async () => undefined);
+      await listPublishedBy({ kind: 'person', id: 'u1' } as never, null);
+      await getPost('p1').catch(() => {});
+      expect(mode.settled).toBe(false);
+      expect(calls.urls).toHaveLength(2);
+      expect(calls.urls.every((u) => !u.includes('withReplays'))).toBe(true);
     });
     it('an answer that settles on off asks without replays, and a settled check is not awaited again', async () => {
       refresh.mockImplementation(async () => {

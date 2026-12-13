@@ -559,7 +559,7 @@ export async function syncConnectionAfterWsOpen(
     );
     return verdicts;
   }
-  await reconcileOnConnection(mlsService, userId, deviceId, log);
+  await reconcileOnConnection(mlsService, userId, deviceId, log, signOutsAtStart);
   return verdicts;
 }
 
@@ -662,14 +662,15 @@ async function reconcileOnConnection(
   mlsService: IMlsService,
   userId: string,
   deviceId: string,
-  log: (msg: string) => void
+  log: (msg: string) => void,
+  signOutsAtStart: number = signOutGeneration()
 ): Promise<void> {
   for (let running = passInFlight; running; running = passInFlight) {
     const cutShort = await running.catch(() => true);
     if (!cutShort) return;
   }
   // No await between the loop's exit and the assignment: a second caller cannot slip between them.
-  const run = runConnectionPass(mlsService, userId, deviceId, log).finally(() => {
+  const run = runConnectionPass(mlsService, userId, deviceId, log, signOutsAtStart).finally(() => {
     if (passInFlight === run) passInFlight = null;
   });
   passInFlight = run;
@@ -685,17 +686,19 @@ async function runConnectionPass(
   mlsService: IMlsService,
   userId: string,
   deviceId: string,
-  log: (msg: string) => void
+  log: (msg: string) => void,
+  signOutsAtStart: number
 ): Promise<boolean> {
   // A SIGN-OUT DURING THIS PASS ends it: every await below can outlive `clearAuth`, and what it then
   // wrote (the store open, the connection stamp, the audit records) was a per-user key and an empty
   // database left on a passing computer after the wipe. Compared on the FACT, never a clock.
-  const signOutsAtStart = signOutGeneration();
+  // `signOutsAtStart` is the CONNECTION's: a sign-out during the wait for an earlier pass counts too.
   const endedBySignOut = (where: string): boolean => {
     if (signOutGeneration() === signOutsAtStart) return false;
     log(`[HISTORY_RECONCILE] a sign-out began ${where} - the pass writes nothing more`);
     return true;
   };
+  if (endedBySignOut('before the pass started')) return false;
   // READ AGAIN HERE, deliberately: the `localGroups` snapshot taken before the sync loop predates
   // the joins and purges it performs, and reconciling a stale list would audit groups this device
   // has just left and miss the ones it has just joined.

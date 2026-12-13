@@ -77,6 +77,14 @@ registerPerReaderCache(forgetMailGravatarFaces);
 // Connectivity PROVEN again is the event that offers the faces left unasked offline.
 connectivity.onReconnect(() => offerThrottled());
 
+/**
+ * The epoch an offline-deferred or throttled face waits on, read by the drawing effect ITSELF: a
+ * `$derived` that stays `undefined` never wakes its effect, so the retry is an explicit dependency.
+ */
+export function gravatarRetryEpoch(): number {
+  return retryEpoch;
+}
+
 /** Whether `address` may ever be asked about: an address outside the school domains (D14). */
 function isAskable(address: string | null | undefined): address is string {
   return !!address && mailClassOf(address) === null;

@@ -11,6 +11,7 @@ import { nextPostSequence, stampServed } from '$lib/posts/postCardSync';
 import { actReasonBody, type ModerationActReason } from '$lib/moderation/reasons';
 import {
   refreshAppVersionCheck,
+  awaitVersionFirstAttempt,
   isVersionVerdictSettled,
   serverLiveReplaysMode,
   serverRankedFeeds,
@@ -704,16 +705,23 @@ export async function searchComments(
 
 /**
  * Whether a read of posts asks for live replays: the server switch reads `on`, AFTER the version check
- * has settled. `serverLiveReplaysMode()` answers `off` until `/api/version` has answered, so a COLD
- * page load (the first read leaves before the answer) asked without `withReplays` and omitted a
- * person's replay posts until an in-app navigation re-read them. The wait is on the FACT (the
- * check settled: answered, fell back to the cache, or skipped offline), never on a clock; the check
- * is deduped, so a read that finds it in flight shares it.
+ * has settled or ITS FIRST ATTEMPT has. `serverLiveReplaysMode()` answers `off` until `/api/version`
+ * has answered, so a COLD page load (the first read leaves before the answer) asked without
+ * `withReplays` and omitted a person's replay posts until an in-app navigation re-read them. The
+ * wait is on the FACT, never on a clock, and never on the whole retry ladder (~26 s with the server
+ * unanswered, a captive portal for one): a first attempt that failed leaves the switch `off`, and
+ * the read goes WITHOUT replays; the next read, once the verdict has settled, asks again.
  */
 async function liveReplaysWanted(): Promise<boolean> {
   if (!isVersionVerdictSettled()) {
-    Log.d('POSTS', 'the live-replays switch is not known yet - the version check is awaited first');
-    await refreshAppVersionCheck();
+    Log.d(
+      'POSTS',
+      'the live-replays switch is not known yet - the version check first attempt is awaited'
+    );
+    await awaitVersionFirstAttempt();
+    if (!isVersionVerdictSettled() && serverLiveReplaysMode() !== 'on') {
+      Log.d('POSTS', 'the version check is still retrying - this read goes without replays');
+    }
   }
   return serverLiveReplaysMode() === 'on';
 }
