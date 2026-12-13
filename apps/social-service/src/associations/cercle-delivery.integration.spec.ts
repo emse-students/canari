@@ -108,6 +108,7 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       "lastError" text,
       "nextAttemptAt" timestamptz,
       "autoRetryCount" int NOT NULL DEFAULT 0,
+      "erasedAt" timestamptz,
       "createdAt" timestamp NOT NULL DEFAULT now()
     )`);
     repo = ds.getRepository(WebhookDelivery);
