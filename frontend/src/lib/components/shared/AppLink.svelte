@@ -1,15 +1,15 @@
 <script lang="ts">
   import { ArrowUpRight } from '@lucide/svelte';
   import { navigateInAppFromHref } from '$lib/utils/appLinkNavigation';
-  import { fetchCanariLinkPreview, getCachedCanariLinkPreview } from '$lib/utils/canariLinkPreview';
   import { openExternal } from '$lib/utils/openExternal';
-  import { inAppPathFromHref, publicAppLinkLabel } from '$lib/utils/publicAppUrl';
+  import { inAppPathFromHref } from '$lib/utils/publicAppUrl';
+  import { shortUrlForDisplay } from '$lib/utils/linkDisplay';
   import type { Snippet } from 'svelte';
 
   interface Props {
     /** Target URL (absolute public link or in-app path such as `/posts/abc`). */
     href: string;
-    /** Optional visible text; defaults to a short label for Canari routes or the raw URL. */
+    /** Optional visible text; defaults to the shortened address. */
     text?: string;
     title?: string;
     class?: string;
@@ -20,32 +20,11 @@
 
   const inAppPath = $derived(inAppPathFromHref(href));
   const isInApp = $derived(inAppPath !== null);
-  const autoLabel = $derived(publicAppLinkLabel(href));
-  let richLabel = $state<string | null>(null);
-  const displayText = $derived(
-    text ?? (richLabel && isInApp ? richLabel : null) ?? autoLabel ?? href
-  );
+  // The text a link shows is its shortened ADDRESS, never a word standing in for it (owner,
+  // 2026-12-13: hiding the destination is what phishing relies on). The card below a message
+  // carries the page NAME; the full URL stays in the title and the accessible name.
+  const displayText = $derived(text ?? shortUrlForDisplay(href));
   const linkTitle = $derived(title ?? href);
-
-  $effect(() => {
-    if (!isInApp) {
-      richLabel = null;
-      return;
-    }
-    const h = href;
-    const cached = getCachedCanariLinkPreview(h);
-    if (cached?.title) {
-      richLabel = cached.title;
-      return;
-    }
-    let cancelled = false;
-    void fetchCanariLinkPreview(h).then((p) => {
-      if (!cancelled && p?.title) richLabel = p.title;
-    });
-    return () => {
-      cancelled = true;
-    };
-  });
 
   async function handleInAppClick(e: MouseEvent) {
     e.preventDefault();
@@ -71,13 +50,14 @@
   <a
     href={inAppPath}
     title={linkTitle}
+    aria-label={text ? undefined : href}
     class="canari-app-link text-accent-text decoration-accent-text hover:text-accent-text inline-flex items-center gap-0.5 font-medium underline underline-offset-2 transition-colors {className}"
     onclick={handleInAppClick}
   >
     {#if children}
       {@render children()}
     {:else}
-      {displayText}
+      <span class="text-fade inline-block max-w-[28ch] align-bottom">{displayText}</span>
     {/if}
     <ArrowUpRight size={12} class="shrink-0 opacity-70" aria-hidden="true" />
   </a>
@@ -85,6 +65,7 @@
   <a
     {href}
     title={linkTitle}
+    aria-label={text ? undefined : href}
     target="_blank"
     rel="noopener noreferrer"
     class="font-medium underline decoration-current underline-offset-2 transition-opacity hover:opacity-80 {className}"
@@ -93,7 +74,7 @@
     {#if children}
       {@render children()}
     {:else}
-      {text ?? href}
+      <span class="text-fade inline-block max-w-[28ch] align-bottom">{displayText}</span>
     {/if}
   </a>
 {/if}

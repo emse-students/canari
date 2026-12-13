@@ -123,6 +123,10 @@ describe('publicAppUrl', () => {
       'Invitation discussion'
     );
     expect(publicAppLinkLabel('https://example.com/x')).toBeNull();
+    // The route-label table names the page (owner, 2026-12-13); an unlisted route stays generic.
+    expect(publicAppLinkLabel('https://canari.emse.fr/bookings')).toBe('Réservations');
+    expect(publicAppLinkLabel('https://canari.emse.fr/events/42')).toBe('Événements');
+    expect(publicAppLinkLabel('https://canari.emse.fr/games')).toBe('Lien');
   });
 
   it('names the destination without naming the app', () => {
