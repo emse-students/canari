@@ -10,10 +10,12 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 /** The viewer fetches the members it has not decrypted yet; resolved offline here. */
+const requested = vi.hoisted(() => [] as string[]);
 vi.mock('$lib/media', async (orig) => ({
   ...(await orig<typeof import('$lib/media')>()),
   MediaService: class {
     downloadAndDecrypt(ref: { mediaId: string }) {
+      requested.push(ref.mediaId);
       return Promise.resolve(`blob:test/${ref.mediaId}`);
     }
   },
@@ -115,6 +117,49 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(document.querySelector('[data-media-fan-front]')?.getAttribute('style')).toBe(
       'transform: rotate(calc(14deg * var(--s, 1)));'
     );
+  });
+
+  it('turns a pair by 6 degrees and a trio by 10, the front card following the count', () => {
+    for (const [count, front, back] of [
+      [2, 6, ['-6']],
+      [3, 10, ['-10', '0']],
+    ] as const) {
+      const { lead, stack } = stackOf(count);
+      render({ mediaRef: lead, mediaStack: stack });
+      const sheets = [...document.querySelectorAll<HTMLElement>('[data-media-stack-sheet]')];
+      expect(sheets.map((el) => el.dataset.angle)).toEqual([...back]);
+      expect(document.querySelector('[data-media-fan-front]')?.getAttribute('style')).toBe(
+        `transform: rotate(calc(${front}deg * var(--s, 1)));`
+      );
+      mounted.pop()!();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('requests and draws the thumbnail of each VISIBLE back card, and no more', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(10);
+    render({ mediaRef: lead, mediaStack: stack });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(3);
+    });
+    const thumbs = [...document.querySelectorAll<HTMLImageElement>('[data-media-stack-thumb]')];
+    expect(thumbs.map((img) => img.getAttribute('src')).sort()).toEqual([
+      'blob:test/media-1',
+      'blob:test/media-2',
+      'blob:test/media-3',
+    ]);
+    expect([...requested].sort()).toEqual(['media-1', 'media-2', 'media-3']);
+  });
+
+  it('asks for no back thumbnail while the front card has not loaded', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, blobUrl: null });
+    await Promise.resolve();
+    flushSync();
+    expect(requested).toEqual([]);
   });
 
   it('draws ONE card behind the front one for a stack of two', () => {
