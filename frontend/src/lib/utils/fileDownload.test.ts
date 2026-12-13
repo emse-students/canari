@@ -2,6 +2,7 @@
 import {
   fileExtension,
   isProviderDocument,
+  saveBlobAs,
   saveDialogFilters,
   saveObjectUrlAs,
 } from './fileDownload';
@@ -16,7 +17,16 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
   writeFile: (...args: unknown[]) => writeFile(...args),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock('$lib/reels/gallery', () => ({ stageBlob: (...args: unknown[]) => stageBlob(...args) }));
+const saveStagedDownload = vi.fn();
+let android = false;
+vi.mock('./appVersion', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./appVersion')>()),
+  isAndroidTauriRuntime: () => android,
+}));
+vi.mock('$lib/reels/gallery', () => ({
+  stageBlob: (...args: unknown[]) => stageBlob(...args),
+  saveStagedDownload: (...args: unknown[]) => saveStagedDownload(...args),
+}));
 
 type TauriWindow = Window & { __TAURI_INTERNALS__?: unknown };
 
@@ -212,5 +222,89 @@ describe('fileExtension / saveDialogFilters', () => {
       expect(fileExtension(name)).toBeNull();
       expect(saveDialogFilters(name)).toEqual([]);
     }
+  });
+});
+
+describe('saveObjectUrlAs on Android: Downloads first, no dialog', () => {
+  beforeEach(() => {
+    save.mockReset();
+    writeFile.mockReset();
+    invoke.mockReset();
+    stageBlob.mockReset();
+    saveStagedDownload.mockReset();
+    delete (window as TauriWindow).__TAURI_INTERNALS__;
+  });
+  afterEach(() => {
+    android = false;
+  });
+
+  it('writes into Downloads under its own name and never opens the save dialog', async () => {
+    // The save dialog is another activity: under a one-time microphone or camera grant Android
+    // ends the process while it is open.
+    android = true;
+    pretendTauri(new Uint8Array([1, 2, 3]));
+    saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'IMG 1.jpg' });
+
+    await expect(saveObjectUrlAs('blob:x', 'IMG 1.jpg')).resolves.toBe(true);
+
+    expect(stageBlob).toHaveBeenCalledOnce();
+    expect(saveStagedDownload).toHaveBeenCalledWith(
+      expect.any(String),
+      'IMG 1.jpg',
+      'application/octet-stream'
+    );
+    expect(save).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it('hands the native side a bare type: a blob typed with parameters is not refused', async () => {
+    // The native check takes `type/subtype` only; `text/csv;charset=utf-8` (the exports) used to
+    // fail the whole download there.
+    android = true;
+    pretendTauri(new Uint8Array([1, 2]));
+    saveStagedDownload.mockResolvedValue({ status: 'saved', name: 'achats.csv' });
+
+    await expect(
+      saveBlobAs(new Blob(['a;b'], { type: 'text/csv;charset=utf-8' }), 'achats.csv')
+    ).resolves.toBe(true);
+
+    expect(saveStagedDownload).toHaveBeenCalledWith(expect.any(String), 'achats.csv', 'text/csv');
+  });
+
+  it('keeps the save dialog where the device has no Downloads collection (Android 9)', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    saveStagedDownload.mockResolvedValue({ status: 'unsupported' });
+    save.mockResolvedValue('/x/a.jpg');
+
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(true);
+
+    expect(save).toHaveBeenCalledOnce();
+    expect(writeFile).toHaveBeenCalledOnce();
+  });
+
+  it('is a failure, with the staged copy discarded, when Downloads refuses', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    saveStagedDownload.mockRejectedValue(new Error('refused'));
+    invoke.mockResolvedValue(undefined);
+
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).rejects.toThrow('refused');
+
+    expect(invoke).toHaveBeenCalledWith('plugin:gallery|discard_video', {
+      session: expect.any(String),
+    });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('never touches Downloads off Android (iOS, desktop keep their dialog)', async () => {
+    android = false;
+    pretendTauri(new Uint8Array([1]));
+    save.mockResolvedValue('/x/a.jpg');
+
+    await saveObjectUrlAs('blob:x', 'a.jpg');
+
+    expect(saveStagedDownload).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
   });
 });
