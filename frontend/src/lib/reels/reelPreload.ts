@@ -23,6 +23,7 @@ import {
 } from '$lib/utils/mediaBlobCache';
 import { mediaUrl } from '$lib/utils/apiUrl';
 import type { MediaRef } from '$lib/media';
+import { isAppOnScreen } from '$lib/utils/appForeground';
 
 /** The cache's two operations, injectable for tests. */
 export interface ReelPreloadCache {
@@ -54,7 +55,7 @@ export function worthPreloading(ref: Pick<MediaRef, 'encoding' | 'size'>): boole
  * reel becomes current (`reelViewOutcome.ts`): `ready` means the player takes the warm path,
  * `in-flight` that it joins (whole read) or races (stream) a download already running.
  */
-export type ReelPreloadState = 'in-flight' | 'ready' | 'failed';
+export type ReelPreloadState = 'in-flight' | 'ready' | 'failed' | 'skipped';
 
 /** One reel's preload: started at once, ended by {@link ReelPreload.stop}. */
 export class ReelPreload {
@@ -77,6 +78,13 @@ export class ReelPreload {
   ) {
     this.#ref = ref;
     this.#cache = cache;
+    if (!isAppOnScreen()) {
+      // No network work starts off screen: the player fetches for itself when the reel is current.
+      console.debug(`[reel-preload] ${ref.mediaId}: skipped, the app is off screen`);
+      this.#state = 'skipped';
+      this.#stopped = true;
+      return;
+    }
     console.debug(`[reel-preload] ${ref.mediaId}: start`);
     cache
       .acquire(ref, mediaUrl(), this.#abort.signal)
