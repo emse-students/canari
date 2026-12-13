@@ -1385,7 +1385,7 @@ mod tests {
 
     /// THE LINK A DEAD NEWCOMER NEEDED (reading of 2026-12-13): the `memberAdded` frame, which it
     /// decrypts in its own epoch to draw the banner, carries the group's name, and the decrypt hands
-    /// it over as the plain statement the copy already learns from. Without the name it hands over
+    /// it over as a provisional RELAY (never a statement) with the people the frame adds. Without the name it hands over
     /// none, and the banner is unchanged.
     #[test]
     fn a_member_added_frame_carrying_the_name_hands_it_over_as_a_relay() {

@@ -14,6 +14,7 @@ vi.mock('$lib/utils/appVersion', () => ({ isMobileTauriRuntime: () => mobile }))
 
 const {
   heldGroupNames,
+  unnamedGroupIds,
   heldGroupStandings,
   mirrorGroupNames,
   flushGroupNameMirror,
@@ -53,6 +54,20 @@ describe('heldGroupNames', () => {
       ['g5', row({ name: 'Sans type' })],
     ]);
     expect(names).toEqual({ g1: 'Les ROOTz', g5: 'Sans type' });
+  });
+});
+
+describe('unnamedGroupIds', () => {
+  it('lists the GROUP rows that show no name of their own, sorted', () => {
+    expect(
+      unnamedGroupIds([
+        ['g2', row({ conversationType: 'group', name: '' })],
+        ['g1', row({ conversationType: 'group', name: 'g1' })],
+        ['g3', row({ conversationType: 'group', name: 'Les ROOTz' })],
+        ['d1', row({ conversationType: 'direct', name: '' })],
+        ['g4', row({ name: '' })],
+      ])
+    ).toEqual(['g1', 'g2', 'g4']);
   });
 });
 
@@ -107,9 +122,26 @@ describe('mirrorGroupNames', () => {
       userId: me,
       names: { g1: 'A' },
       standings: { g1: { at: 100 } },
+      unnamed: [],
     });
     // Same name, newer date (a rename restating the same text): the copy must learn the date.
     await mirrorGroupNames(me, { g1: 'A' }, { g1: { at: 200 } });
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends the known-unnamed groups, and rewrites when only that set changed', async () => {
+    await mirrorGroupNames(me, { g1: 'A' }, {}, ['g2']);
+    expect(invoke).toHaveBeenLastCalledWith('store_group_names', {
+      userId: me,
+      names: { g1: 'A' },
+      standings: {},
+      unnamed: ['g2'],
+    });
+    // A group joined while the names stayed the same: the copy must learn it is KNOWN, or a relayed
+    // name could still land on it.
+    await mirrorGroupNames(me, { g1: 'A' }, {}, ['g2', 'g3']);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    await mirrorGroupNames(me, { g1: 'A' }, {}, ['g3', 'g2']);
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
@@ -119,6 +151,7 @@ describe('mirrorGroupNames', () => {
       userId: me,
       names: { g1: 'A', g2: 'B' },
       standings: {},
+      unnamed: [],
     });
     // The same set, in another order: nothing to write.
     await mirrorGroupNames(me, { g2: 'B', g1: 'A' });
@@ -129,6 +162,7 @@ describe('mirrorGroupNames', () => {
       userId: me,
       names: { g1: 'A2' },
       standings: {},
+      unnamed: [],
     });
   });
 
@@ -143,6 +177,7 @@ describe('mirrorGroupNames', () => {
       userId: me,
       names: { g1: 'A' },
       standings: {},
+      unnamed: [],
     });
     warn.mockRestore();
   });
@@ -168,8 +203,8 @@ describe('mirrorGroupNames', () => {
     await first;
     await second;
     expect(invoke.mock.calls).toEqual([
-      ['store_group_names', { userId: a, names: { g1: 'A' }, standings: {} }],
-      ['store_group_names', { userId: b, names: { g2: 'B' }, standings: {} }],
+      ['store_group_names', { userId: a, names: { g1: 'A' }, standings: {}, unnamed: [] }],
+      ['store_group_names', { userId: b, names: { g2: 'B' }, standings: {}, unnamed: [] }],
     ]);
   });
 });
@@ -187,6 +222,7 @@ describe('a missing cache key', () => {
       userId: me,
       names: { g1: 'A2' },
       standings: {},
+      unnamed: [],
     });
     // Written: the same set again writes nothing.
     const calls = invoke.mock.calls.length;
@@ -210,6 +246,7 @@ describe('forgetGroupNameMirror', () => {
       userId: me,
       names: { g1: 'A' },
       standings: {},
+      unnamed: [],
     });
   });
 });

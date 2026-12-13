@@ -340,6 +340,10 @@ pub(crate) struct HeldSet {
     /// The groups whose name was only RELAYED by a `memberAdded` frame: PROVISIONAL, with no standing,
     /// and overridden by any other word ([`learn_group_name`]).
     pub relayed: std::collections::BTreeSet<String>,
+    /// The groups the WebView KNOWS and shows with no name of its own (the ids of ALL its groups ride the
+    /// restatement, named or not). A relay never meets one: only a group the WebView has never seen can be a
+    /// newcomer's ([`learn_group_name`]).
+    pub unnamed: std::collections::BTreeSet<String>,
 }
 
 impl HeldSet {
@@ -347,6 +351,9 @@ impl HeldSet {
     /// the ids it dropped, so a caller that just added one can say it was not kept.
     fn enforce_cap(&mut self) -> Vec<String> {
         if self.names.len() <= GROUP_NAMES_MAX {
+            while self.unnamed.len() > GROUP_NAMES_MAX {
+                self.unnamed.pop_last();
+            }
             return Vec::new();
         }
         let excess = self.names.len() - GROUP_NAMES_MAX;
@@ -355,6 +362,9 @@ impl HeldSet {
             self.names.remove(id);
             self.standings.remove(id);
             self.relayed.remove(id);
+        }
+        while self.unnamed.len() > GROUP_NAMES_MAX {
+            self.unnamed.pop_last();
         }
         log::warn!("[GROUP_NAME_MIRROR] over {GROUP_NAMES_MAX} groups - {excess} dropped");
         dropped
@@ -379,6 +389,14 @@ impl HeldSet {
             .collect();
         if !relayed.is_empty() {
             inner["relayed"] = serde_json::json!(relayed);
+        }
+        let unnamed: Vec<&String> = self
+            .unnamed
+            .iter()
+            .filter(|id| !self.names.contains_key(*id))
+            .collect();
+        if !unnamed.is_empty() {
+            inner["unnamed"] = serde_json::json!(unnamed);
         }
         inner
     }
@@ -407,6 +425,13 @@ impl HeldSet {
             for id in relayed.iter().filter_map(|v| v.as_str()) {
                 if set.names.contains_key(id) && !set.standings.contains_key(id) {
                     set.relayed.insert(id.to_string());
+                }
+            }
+        }
+        if let Some(unnamed) = inner.get("unnamed").and_then(|g| g.as_array()) {
+            for id in unnamed.iter().filter_map(|v| v.as_str()) {
+                if !set.names.contains_key(id) {
+                    set.unnamed.insert(id.to_string());
                 }
             }
         }
@@ -465,6 +490,21 @@ pub(crate) fn replace_group_names(
     names: &BTreeMap<String, String>,
     standings: &BTreeMap<String, NameStanding>,
 ) -> Result<usize, String> {
+    replace_group_names_known(dir, owner, key, names, standings, &[])
+}
+
+/// [`replace_group_names`], plus `unnamed`: the ids of the groups the WebView shows with NO name. They
+/// are recorded as KNOWN-UNNAMED, so a relayed name never lands on one ([`learn_group_name`]); a group
+/// absent from both `names` and `unnamed` is one the WebView has never seen, and holds nothing after
+/// the restatement.
+pub(crate) fn replace_group_names_known(
+    dir: &Path,
+    owner: &str,
+    key: &CacheKey,
+    names: &BTreeMap<String, String>,
+    standings: &BTreeMap<String, NameStanding>,
+    unnamed: &[String],
+) -> Result<usize, String> {
     let owner = owner.trim().to_lowercase();
     if owner.is_empty() {
         log::error!("[GROUP_NAME_MIRROR] refused: no owner");
@@ -482,6 +522,12 @@ pub(crate) fn replace_group_names(
         kept.names.insert(id.to_string(), name);
         if let Some(standing) = standings.get(id).filter(|s| s.at > 0) {
             kept.standings.insert(id.to_string(), *standing);
+        }
+    }
+    for id in unnamed {
+        let id = id.trim();
+        if is_key(id) && !kept.names.contains_key(id) {
+            kept.unnamed.insert(id.to_string());
         }
     }
     let _lock = lock_names(dir)?;
@@ -612,25 +658,12 @@ pub(crate) fn learn_group_name(
     // taken, provisionally, only by the newcomer that holds no name.
     let relayed = statement.get("event").and_then(|e| e.as_str()) == Some(NAME_RELAY_EVENT);
     let read = if relayed {
-        read_name_relay(&statement).map(|r| {
-            r.map(|r| {
-                (
-                    DatedName {
-                        name: r.name,
-                        standing: NameStanding {
-                            at: 0,
-                            statement: true,
-                            rename_at: None,
-                        },
-                    },
-                    Some(r.new_users),
-                )
-            })
-        })
+        read_name_relay(&statement).map(|r| r.map(|r| (r.name, None, Some(r.new_users))))
     } else {
-        read_name_statement(&statement, server_at_ms).map(|r| r.map(|d| (d, None)))
+        read_name_statement(&statement, server_at_ms)
+            .map(|r| r.map(|d| (d.name, Some(d.standing), None)))
     };
-    let (dated, new_users) = match read {
+    let (name, standing, new_users) = match read {
         Ok(Some(read)) => read,
         Ok(None) => return NameLesson::NoStatement,
         Err(cause) => {
@@ -662,7 +695,7 @@ pub(crate) fn learn_group_name(
         }
     }
     let group_id = group_id.trim();
-    if dated.name == group_id || is_raw_id(&dated.name) {
+    if name == group_id || is_raw_id(&name) {
         log::warn!("[GROUP_NAME_MIRROR] the statement names the group by an id - refused");
         return NameLesson::Refused(NameRefusal::PlaceholderName);
     }
@@ -674,7 +707,7 @@ pub(crate) fn learn_group_name(
         log::error!("[GROUP_NAME_MIRROR] learn refused: no owner or an unusable group id");
         return NameLesson::Skipped(GroupNameAbsent::Unreadable);
     }
-    let name: String = dated.name.chars().take(NAME_MAX_CHARS).collect();
+    let name: String = name.chars().take(NAME_MAX_CHARS).collect();
     let _lock = match lock_names(dir) {
         Ok(lock) => lock,
         Err(e) => {
@@ -696,28 +729,36 @@ pub(crate) fn learn_group_name(
         }
     };
     if relayed {
-        // PROVISIONAL: taken only where the copy holds no name of its own (a previous relay is replaced),
-        // and with no standing, so any other word overrides it.
-        if set.names.contains_key(group_id) && !set.relayed.contains(group_id) {
-            log::debug!("[GROUP_NAME_MIRROR] a relayed name meets a held name - kept");
+        // PROVISIONAL: taken only where the copy holds no name of its own (a previous relay is replaced)
+        // AND the WebView does not know the group: a known-unnamed group is an existing one, and a
+        // forger could name every member as a newcomer. Stored with no standing, so any other word
+        // overrides it.
+        let held = set.names.contains_key(group_id) && !set.relayed.contains(group_id);
+        if held || set.unnamed.contains(group_id) {
+            log::debug!(
+                "[GROUP_NAME_MIRROR] a relayed name meets a group this device knows - kept"
+            );
             return NameLesson::AlreadyHeld;
         }
         set.names.insert(group_id.to_string(), name);
         set.standings.remove(group_id);
         set.relayed.insert(group_id.to_string());
-    } else {
+    } else if let Some(standing) = standing {
         if let Some(held) = set.names.get(group_id) {
-            // A provisional (relayed) entry never blocks: any statement replaces it, whatever its date.
-            if !set.relayed.contains(group_id)
-                && !name_supersedes(&name, &dated.standing, held, set.standings.get(group_id))
-            {
+            // A provisional (relayed) entry has no standing, and a dated statement always supersedes an
+            // undated entry: it never blocks anything.
+            if !name_supersedes(&name, &standing, held, set.standings.get(group_id)) {
                 log::debug!("[GROUP_NAME_MIRROR] the held name supersedes the statement - kept");
                 return NameLesson::NotNewer;
             }
         }
         set.names.insert(group_id.to_string(), name);
-        set.standings.insert(group_id.to_string(), dated.standing);
+        set.standings.insert(group_id.to_string(), standing);
         set.relayed.remove(group_id);
+        set.unnamed.remove(group_id);
+    } else {
+        log::error!("[GROUP_NAME_MIRROR] a statement with no standing - not learned");
+        return NameLesson::NoStatement;
     }
     let dropped = set.enforce_cap();
     if dropped.iter().any(|id| id == group_id) {
@@ -929,6 +970,7 @@ pub(crate) async fn store_group_names(
     user_id: String,
     names: BTreeMap<String, String>,
     standings: Option<BTreeMap<String, serde_json::Value>>,
+    unnamed: Option<Vec<String>>,
 ) -> Result<GroupNamesStored, String> {
     log::debug!(
         // log-safe: two counts of groups.
@@ -948,16 +990,18 @@ pub(crate) async fn store_group_names(
             #[cfg(target_os = "ios")]
             let _background = crate::app_group::BackgroundTime::begin(c"canari-group-names");
             let standings = standings_from_json(&standings.unwrap_or_default());
+            let unnamed = unnamed.unwrap_or_default();
             let mut held = 0;
             for dir in mirror_dirs(&app)? {
-                held = replace_group_names(&dir, &user_id, &key, &names, &standings)?;
+                held =
+                    replace_group_names_known(&dir, &user_id, &key, &names, &standings, &unnamed)?;
             }
             Ok(GroupNamesStored::Stored { held })
         }
         #[cfg(not(mobile))]
         {
             // No native push reader exists off a phone; the WebView never asks there.
-            let _ = (app, user_id, names, standings);
+            let _ = (app, user_id, names, standings, unnamed);
             log::warn!(
                 "[GROUP_NAME_MIRROR] store_group_names called off a phone - nothing written"
             );
@@ -1498,6 +1542,108 @@ mod tests {
         assert_eq!(
             lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
             Ok("Les ROOTz".into())
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE THIRD REVIEW'S BLOCKER: an UNNAMED group is never written into the copy by name, so a forger
+    /// listing every member in `newUsers` could plant a name on each. The WebView sends the ids of ALL its
+    /// groups; a known-unnamed one meets a relay with `already-held`, and only a group the WebView has
+    /// never seen (a true newcomer) can take one.
+    #[test]
+    fn a_relay_never_names_a_group_the_webview_knows_unnamed() {
+        let dir = temp_dir("relay-known-unnamed");
+        replace_group_names_known(
+            &dir,
+            OWNER,
+            &KEY,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &["g1".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &relay("Forged", &[OWNER]),
+                T0
+            ),
+            NameLesson::AlreadyHeld
+        );
+        assert_eq!(
+            lookup_group_name(&dir, OWNER, Some(&KEY), "g1"),
+            Err(GroupNameAbsent::NotHeld)
+        );
+        // A group the WebView has never seen is a newcomer's: the relay is taken.
+        assert_eq!(
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g2",
+                &relay("Newcomer", &[OWNER]),
+                T0
+            ),
+            NameLesson::Taken
+        );
+        // A real statement still names the known-unnamed group.
+        assert_eq!(
+            learn(
+                &dir,
+                OWNER,
+                Some(&KEY),
+                "g1",
+                &statement("Real", T0, None),
+                T0
+            ),
+            NameLesson::Taken
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A warm reopen restates the WebView's set: a relayed entry for a group that set does not contain is
+    /// dropped, and one for a group it now knows (unnamed) is dropped too, never left to linger.
+    #[test]
+    fn a_restatement_drops_a_relayed_name_the_webview_does_not_confirm() {
+        let dir = temp_dir("relay-restated");
+        learn(
+            &dir,
+            OWNER,
+            Some(&KEY),
+            "g1",
+            &relay("Forged", &[OWNER]),
+            T0,
+        );
+        learn(
+            &dir,
+            OWNER,
+            Some(&KEY),
+            "g2",
+            &relay("Forged", &[OWNER]),
+            T0,
+        );
+        replace_group_names_known(
+            &dir,
+            OWNER,
+            &KEY,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &["g2".to_string()],
+        )
+        .unwrap();
+        for id in ["g1", "g2"] {
+            assert!(
+                lookup_group_name(&dir, OWNER, Some(&KEY), id).is_err(),
+                "{id} must not keep a relayed name"
+            );
+        }
+        // And the restated copy now refuses a re-plant on the group it knows.
+        assert_eq!(
+            learn(&dir, OWNER, Some(&KEY), "g2", &relay("Again", &[OWNER]), T0),
+            NameLesson::AlreadyHeld
         );
         std::fs::remove_dir_all(&dir).ok();
     }
