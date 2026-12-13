@@ -49,11 +49,6 @@ function cachePreview(href: string, preview: CanariLinkPreview): CanariLinkPrevi
   return preview;
 }
 
-/** Returns a cached preview for `href` when already loaded. */
-export function getCachedCanariLinkPreview(href: string): CanariLinkPreview | null {
-  return previewCache.get(href) ?? null;
-}
-
 async function fetchPostPreview(postId: string): Promise<CanariLinkPreview> {
   const post = await getPost(postId);
   return {
