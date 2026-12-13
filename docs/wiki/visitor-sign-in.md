@@ -506,3 +506,5 @@ chat-delivery already carrying the route.
   real authentik: an expired hint returns with the state, a forged one is refused),
   `signOutCause.callSites.test.ts` (the `visitor-ended` label, `refuseDurablyHeldBindingImpl`'s
   included, native mapping included).
+
+**No write after the clear (2026-12-13).** A deadline that ends a passing-computer session in an OPEN tab runs `clearAuth('visitor-ended')` while the connection sync may still be mid-await; its later writes (message-store open, `history_last_connected` stamp, audit records) left an empty IndexedDB database and a per-user key behind about 140 ms after the wipe. `syncConnectionAfterWsOpen` and `runConnectionPass` (`initializeConnection.ts`) now compare `signOutGeneration()` with the value read at their start and write nothing once it moved (a fact, not a clock). Test: `initializeConnection.test.ts`.

@@ -1166,8 +1166,10 @@ export function sameCampusAsViewerSql(owner: string, viewer: string): string {
  *   accepted co-organiser's door keeps its own audience: the institution invited it, which is the
  *   event's widening mechanism exactly as a republication is a post's (G4). Only the public follows
  *   the event there.
- * The staff-by-campus door of a post (owner, 2026-11-14) is NOT spliced here: the owner decided it
- * for POSTS only, and an event's "Personnel" keeps the doors its readers already had.
+ * The staff-by-campus door ({@link institutionReachStaffCampusDoorSql}, owner 2026-11-14 for posts,
+ * 2026-11-19 for events) is spliced here as on a post: an event whose public is "Tous" or
+ * "Personnel" reaches the staff of every campus holding a space the event TICKED, still behind the
+ * public gate above.
  * Read from the row at every query: an edit narrows or widens the event for every path at once.
  *
  * Status and dates are NOT decided here: each caller keeps its own (validated only, a window).
@@ -1186,6 +1188,7 @@ export function eventVisibleToUserSql(event: string, user: string, opts: ReadOpt
         AND ${isMemberSql('vis_comember.association_id', user)})`;
   return `((${institutionReachAdmitsUserSql(event, user)} OR ${coOrganiserMember})
     AND (${associationVisibleToUserSql(`${event}."associationId"`, user, ownOpts)}
+    OR ${institutionReachStaffCampusDoorSql(event, user)}
     OR EXISTS (SELECT 1 FROM association_calendar_event_co_owners vis_coorg
       WHERE vis_coorg.event_id = ${event}.id
         AND ${associationVisibleToUserSql('vis_coorg.association_id', user, coOpts)})))`;

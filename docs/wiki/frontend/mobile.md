@@ -4333,6 +4333,8 @@ Both Android and the iOS NSE run the same ladder when an encrypted MLS message p
 
    The iOS NSE cannot enqueue work from the extension, so it shows the fallback directly.
 
+   **A first-seen group while the app is suspended gets the generic line, and that is the decided text** (2026-12-13, [NOTIF-2](../cross-client-campaign.md)): a group's name is sealed in its MLS state, which the NSE does not hold for a group it has never joined, so no name can be known at that point; opening the app joins the group and the real line replaces the generic one.
+
 **Every answer of this ladder may carry `ownDeviceAdded`** - the keys of the "a new device was added to your account" alerts the commits it merged in memory produced. Both platforms claim them in a shared marker ledger and raise one local notification for the keys they claimed (`announceOwnDevicesAdded` in Kotlin and in the NSE); see [mls-protocol](../protocols/mls-protocol.md#new-device-notices-decided-by-the-user-2026-10-22-refined-the-same-day).
 
 This order matters because a silent commit push advances the epoch but cannot persist state while the app is closed; the next message push therefore looks like an epoch gap on a group that is already joined. Running catch-up first for local groups avoids the old ~9.6 s retry loop.

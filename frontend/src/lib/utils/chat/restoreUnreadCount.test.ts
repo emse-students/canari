@@ -271,6 +271,22 @@ describe('the unread count a load derives', () => {
     expect(await coldStart(store)).toBe(2);
   });
 
+  it("says each row's unread line ONCE per boot, over the count the badge keeps (stored page and replay both count)", async () => {
+    const store = durableStore();
+    store.messages.push(row('m1', 'bob', 1_000));
+    replay.mockImplementationOnce(async () => {
+      store.messages.push(row('m2', 'bob', 2_000));
+      return undefined;
+    });
+
+    expect(await coldStart(store)).toBe(2);
+
+    const lines = debug.mock.calls
+      .map((call: unknown[]) => String(call[0]))
+      .filter((line: string) => /^\[RESTORE\] \S+ unread \d+ of \d+ held/.test(line));
+    expect(lines).toEqual([expect.stringContaining('unread 2 of 2 held')]);
+  });
+
   it('logs, at debug, a row that left the map before its count, and publishes nothing for it', async () => {
     const store = durableStore();
     store.messages.push(row('m1', 'bob', 1_000));
