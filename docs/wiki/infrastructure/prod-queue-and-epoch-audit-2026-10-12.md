@@ -455,7 +455,7 @@ were broadcast to every member (F1 and F3 in section 7). #1768 addresses each an
 that asked. It shipped in `v1.2.6` on 2026-10-13, so the rate should fall as clients update. The
 24 h / 72 h re-measure planned here was never taken, and can no longer be read in its own terms: the
 third and fourth passes below revoked the devices holding most of those rows (backlog entry closed
-2026-11-11; the regrowth is watched daily, [backlog](../backlog.d/p2-orphan-devices-refill-the-queue-watched-daily-cleaned-by-hand.md)).
+2026-11-11; the regrowth is watched daily, [closure decision](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
 No deletion is proposed: these rows belong to live devices.
 
 ## How to re-measure
@@ -596,7 +596,7 @@ deleted once it is delivered - a device whose frames were all fetched leaves no 
 `queued_message`. The commit-log and key-package clauses carry the weight.
 
 The daily `[ORPHAN_DEVICES]` line says when to consider a pass; it has no threshold until the regrowth
-rate is measured ([backlog](../backlog.d/p2-orphan-devices-refill-the-queue-watched-daily-cleaned-by-hand.md)).
+rate is measured ([closure decision](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
 A pass is the owner's decision each time.
 
 1. **Measure the allowlist, read-only**, with `ORPHAN_DEVICE_LIST_SQL`, and save it outside the

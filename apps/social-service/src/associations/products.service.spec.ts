@@ -3370,6 +3370,23 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       expect(result.amountCents).toBe(1500);
     });
 
+    it('offers the preferential price to a holder of the UNPRICED base tier its tag links to (owner, 2026-12-13)', async () => {
+      // The base tier carries no price (how every association gets it): it ranks lowest, so the
+      // dearer tier is a rise over it, and a tag naming the base stem ("5 EUR for holders of
+      // Cotisation") is honoured for its holder.
+      const base = () =>
+        product({
+          id: 'prod-base',
+          type: 'membership',
+          variantKey: null,
+          amountCents: null as unknown as number,
+        });
+      const dear = () => avecAlcool({ memberPriceTag: 'cotisant:cercle', amountCentsMember: 500 });
+      const { service } = buyer(dear(), [base(), dear()], ['cotisant:cercle']);
+      const result = await resolvePurchase(service, 'asso1', 'prod-avec', 'user1');
+      expect(result.amountCents).toBe(500);
+    });
+
     it('charges the full price of a rise whose tier has NO preferential price configured', async () => {
       // Nothing is computed from tier prices: without the admin's setting the rise costs in full.
       const { service } = buyer(

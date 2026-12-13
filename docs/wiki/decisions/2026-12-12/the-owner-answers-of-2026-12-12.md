@@ -8,7 +8,7 @@ Charter principles 1 (your messages are yours), 3 (your attention is not for sal
    was checked from facts: lot 4 first shipped in `1.5.3`, and `minClientVersion` is `1.9.2` on
    production and `1.8.6` on dev, both above it. `LYDIA_REFUND_NOTIFICATIONS_ENABLED` is `true`, kept
    as the kill switch. Applied in [legacy-compatibility](../../legacy-compatibility.md), entry
-   [the Lydia chantier](../../backlog.d/the-lydia-enrolment-and-cashier-chantier-decided-by-the-user-on-2026-1.md).
+   [the Lydia chantier](../../frontend/modules/payments.md).
 2. **Lydia's payer page opens inside the app: YES, built in `1.10.2`.** Entry
    [lydia-payer-page-inside-the-app](../../backlog.d/lydia-payer-page-inside-the-app.md), now P2.
 3. **Payment by QR code is abandoned.** Not a priority, nothing exists in the repository; a new request

@@ -2,7 +2,7 @@
 
 target: 1.10.2
 
-Split out of [the parent entry](p1-encrypt-the-names-of-groups-communities-and-salons.md) on
+Split out of [the parent entry](../protocols/sealed-names.md) on
 2026-12-07, so that the parent can close with `1.9.0`. **The migration is BUILT** (PR #4560, draft,
 file `apps/chat-delivery-service/src/migrations/064_null_the_group_names_at_rest.sql`, mechanism in
 [sealed-names](../protocols/sealed-names.md#slice-d---built-2026-12-07-the-held-migration-that-nulls-the-names-at-rest)).

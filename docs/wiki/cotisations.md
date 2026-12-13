@@ -403,7 +403,7 @@ public page view.
 DATA with no stored ordinal and no migration: `variantLevel` is null in production and only ever
 sorted the shop. `tierRelation` compares the target's PRODUCT price (`amountCents`, never what the
 holder paid) with the held tier's, through ONE function, `rankPriceCents` (`tier-pricing.ts`): an
-unpriced BASE tier (no amount, no grid) ranks LOWEST, as 0 - a rise to any priced tier, never a rise
+unpriced BASE tier (no amount, no grid) ranks LOWEST, as 0 (decided by the owner, 2026-12-13, [decisions](decisions/2026-12-13/owner-answers-of-2026-12-13-evening.md): so a holder of it is offered the preferential price a sibling links to it, "5 EUR for holders of Cotisation") - a rise to any priced tier, never a rise
 over one (a holder of a priced tier asking for it gets `TIER_NOT_A_RISE`); a named unpriced tier or a
 grid stays unrankable. No amount charged changes. A buyer holding several tier tags is ranked against ONE of them,
 picked deterministically by `pickHeldTier`: an unrankable one first, else the dearest, ties broken
