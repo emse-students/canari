@@ -2233,7 +2233,7 @@ to the hardware-held key is unfinished), every other device B seals its stores u
 PBKDF2(PIN, OLD salt). No PIN can derive that key again, because the old salt is cached nowhere, on
 purpose. So B's history became unopenable at its next lock. B's gate then offered the "ancien PIN"
 recovery, which derives the old key from the CURRENT salt and so can only fail after a reset
-([backlog](../../backlog.d/p2-re-registering-the-pin-verifier-strands-every-other-client-silently-and-only.md)).
+([backlog](../../backlog.d/p3-re-registering-the-pin-verifier-strands-every-other-client-silently-and-only.md)).
 The alternative, restarting B as a new device at once, loses that history; it was refused under
 principle 2.
 
@@ -2354,6 +2354,13 @@ After a reset, no PIN derives the old key, and ending the session would drop the
   unopenable, and the gate now says so plainly instead of offering a recovery that cannot work. A
   reset is "forgot PIN": the person had no PIN to type, so no derivation can rescue that case. Only a
   live session can.
+
+  **Decided, not owed (owner, 2026-12-13):** such a device is NOT rescued. A reset deliberately cuts the
+  old PIN everywhere, because a reset is what you do when the PIN may have leaked, and a stolen device
+  must not open with it. That device starts fresh and gets its history back from the backup or the
+  other devices. Rejected: keeping the old salt (it re-opens a stolen device with a leaked PIN), and a
+  second at-rest copy of the device key under the backup recovery code (an extra key copy, and it only
+  helps holders of the code). A PIN CHANGE (same salt) keeps its old-PIN recovery.
 
 ### When a state still refuses to open
 
