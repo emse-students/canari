@@ -262,6 +262,27 @@ object BackgroundWelcomeAnswer {
             "ACCEPTED AND NOT HELD - mls.bin no longer holds the staged Add; the foreground's replay recovers"
     }
 
+    /** What the single add-lock request led to: the lock is held by this phone, or it is not. */
+    sealed class LockStep {
+        /** The server granted the lock; [token] names the acquisition. */
+        data class Held(val token: String?) : LockStep()
+
+        /** The lock is not ours: [answer] says why (typed), and the Welcome request is left to the foreground. */
+        data class NotHeld(val answer: AddLockAnswer) : LockStep()
+    }
+
+    /**
+     * The lock step: ONE [acquire] call, no retry and no sleep. A refusal (the lock held by another
+     * holder, an HTTP answer, an unreachable server) is a typed answer the caller logs; the
+     * `welcome_request` stays for the foreground's next load or for another member, the path the
+     * commit-time busy lock already takes. A retry on a clock waited on a guess while the server
+     * states when the holder's lock ends, and held an FCM thread for seconds.
+     */
+    fun acquireLockOnce(acquire: () -> AddLockAnswer): LockStep = when (val answer = acquire()) {
+        is AddLockAnswer.Acquired -> LockStep.Held(answer.token)
+        else -> LockStep.NotHeld(answer)
+    }
+
     /** The one line the phone logs for an answer, naming what happened. */
     fun describe(outcome: Outcome, baseEpoch: Long): String = when (outcome) {
         Outcome.Accepted -> "accepted at base $baseEpoch - Welcome sent"

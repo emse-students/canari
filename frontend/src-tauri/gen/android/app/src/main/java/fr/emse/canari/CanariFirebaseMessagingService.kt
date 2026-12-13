@@ -6617,28 +6617,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        // 1. Acquire the Redis add-lock (HTTP + retries) - outside MlsStateLock
-        // The answer is typed (AddLockAnswer): only a HELD lock is worth another attempt; a name that
-        // does not resolve is no answer about the lock and the same request fails the same way.
-        var hold: AddLockHold? = null
-        var lastAnswer: AddLockAnswer? = null
-        for (attempt in 0..2) {
-            val answer = acquireAddLock(ctx, secret, groupId)
-            lastAnswer = answer
-            if (answer is AddLockAnswer.Acquired) {
-                hold = AddLockHold(answer.token)
-                break
+        // 1. Acquire the Redis add-lock (HTTP, ONE request, no retry) - outside MlsStateLock
+        // The answer is typed (AddLockAnswer). A refusal is logged and leaves the welcome_request to
+        // the foreground's next load or to another member: no sleep, no clock.
+        val hold: AddLockHold = when (val step = BackgroundWelcomeAnswer.acquireLockOnce { acquireAddLock(ctx, secret, groupId) }) {
+            is BackgroundWelcomeAnswer.LockStep.Held -> AddLockHold(step.token)
+            is BackgroundWelcomeAnswer.LockStep.NotHeld -> {
+                Log.w(TAG, "processWelcomeRequestBackground: add-lock not acquired for group=${ConversationRef.of(groupId)} (${step.answer}) -> not retried, left to the foreground") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
+                return
             }
-            if (!answer.retryable) {
-                Log.w(TAG, "processWelcomeRequestBackground: add-lock request not answered usefully ($answer) -> not retried") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
-                break
-            }
-            Log.w(TAG, "processWelcomeRequestBackground: Redis lock held by another holder (attempt ${attempt + 1}/3)")
-            if (attempt < 2) Thread.sleep(2_000)
-        }
-        if (hold == null) {
-            Log.w(TAG, "processWelcomeRequestBackground: unable to acquire the lock for group=${ConversationRef.of(groupId)} ($lastAnswer) -> abort") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
-            return
         }
         Log.d(TAG, "processWelcomeRequestBackground: Redis lock acquired for group=$groupId")
 
