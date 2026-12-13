@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "discard_video",
     "open_app_settings",
     "camera_permission",
+    "one_time_permissions",
     "share_text",
     "share_staged",
     "discard_shared_out",

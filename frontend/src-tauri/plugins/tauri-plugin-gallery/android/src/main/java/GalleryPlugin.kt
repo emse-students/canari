@@ -9,6 +9,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -22,6 +23,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
 import java.util.concurrent.Executors
@@ -30,6 +32,12 @@ private const val TAG = "GalleryPlugin"
 private const val ALBUM = "Canari"
 private const val STORAGE_ALIAS = "storage"
 private const val CAMERA_ALIAS = "camera"
+
+/** The permissions whose one-time grant ends the process at the save dialog, by the name the page reads. */
+private val ONE_TIME_WATCHED = mapOf(
+    "camera" to Manifest.permission.CAMERA,
+    "microphone" to Manifest.permission.RECORD_AUDIO
+)
 
 /**
  * The phone's gallery for CanaReels (C6): a saved reel lands in `Movies/Canari`, where the system
@@ -379,6 +387,55 @@ class GalleryPlugin(private val activity: Activity) : Plugin(activity) {
         Log.d(TAG, "cameraPermission: $state")
         invoke.resolve(JSObject().put("state", state))
     }
+
+    /**
+     * WHICH MICROPHONE OR CAMERA GRANT IS A ONE-TIME ONE. A permission granted "only this time" is
+     * revoked, and the process ended, when the app leaves the foreground - which the system save
+     * dialog makes it do (Mi 9T, 2026-11-30). The page asks this BEFORE it opens that dialog. The fact
+     * is the grant's own `FLAG_PERMISSION_ONE_TIME` bit (`OneTimeGrant`); the flag word is a system
+     * API (`PackageManager.getPermissionFlags`), so a platform that refuses it answers `unreadable`
+     * for that permission, logged here and again by the page, never a silent "clean". Asks nothing.
+     */
+    @Command
+    fun oneTimePermissions(invoke: Invoke) {
+        Log.d(TAG, "oneTimePermissions")
+        val verdicts = ONE_TIME_WATCHED.mapValues { (_, permission) ->
+            val granted = ContextCompat.checkSelfPermission(activity, permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            OneTimeGrant.verdict(granted, if (granted) permissionFlags(permission) else null)
+        }
+        val held = OneTimeGrant.heldOneTime(verdicts)
+        val unreadable = OneTimeGrant.unreadable(verdicts)
+        Log.d(TAG, "oneTimePermissions: held=${held.size} unreadable=${unreadable.size}")
+        invoke.resolve(
+            JSObject()
+                .put("held", org.json.JSONArray(held))
+                .put("unreadable", org.json.JSONArray(unreadable))
+        )
+    }
+
+    /**
+     * This app's flag word for [permission], or null when the platform refuses it (the call is a
+     * system API: a refusal is a `SecurityException` or a missing method, logged at warn level).
+     */
+    private fun permissionFlags(permission: String): Int? =
+        try {
+            val method = activity.packageManager.javaClass.getMethod(
+                "getPermissionFlags",
+                String::class.java,
+                String::class.java,
+                android.os.UserHandle::class.java
+            )
+            method.invoke(
+                activity.packageManager,
+                permission,
+                activity.packageName,
+                Process.myUserHandle()
+            ) as Int
+        } catch (e: Exception) {
+            Log.w(TAG, "permission flags of $permission not readable", e) // log-safe: reflection failure on a system call; no user input
+            null
+        }
 
     /** This app's page in the system settings, where a refused permission is given back. */
     @Command

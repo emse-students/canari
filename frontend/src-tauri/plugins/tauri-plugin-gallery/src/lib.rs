@@ -65,6 +65,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::discard_video,
             commands::open_app_settings,
             commands::camera_permission,
+            commands::one_time_permissions,
             commands::share_text,
             commands::share_staged,
             commands::discard_shared_out,

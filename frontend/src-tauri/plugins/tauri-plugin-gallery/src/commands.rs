@@ -571,6 +571,34 @@ pub(crate) async fn camera_permission<R: Runtime>(app: AppHandle<R>) -> crate::R
     }
 }
 
+/// Which microphone or camera grants are one-time ones (`one_time_permissions`): `held` names them
+/// (`microphone`, `camera`), `unreadable` names the granted permissions whose flag the platform
+/// refused to give.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct OneTimePermissions {
+    pub held: Vec<String>,
+    pub unreadable: Vec<String>,
+}
+
+/// Which microphone or camera permission is held as a "only this time" grant: the system revokes
+/// it, and ends the process, when the app leaves the foreground, which the save dialog does.
+/// Asks nothing of the member.
+#[command]
+pub(crate) async fn one_time_permissions<R: Runtime>(
+    app: AppHandle<R>,
+) -> crate::Result<OneTimePermissions> {
+    log::debug!("[gallery] one_time_permissions");
+    #[cfg(mobile)]
+    {
+        app.gallery().one_time_permissions()
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = app;
+        Err(crate::Error::Unsupported)
+    }
+}
+
 /// Opens this app's page in the system settings.
 #[command]
 pub(crate) async fn open_app_settings<R: Runtime>(app: AppHandle<R>) -> crate::Result<()> {

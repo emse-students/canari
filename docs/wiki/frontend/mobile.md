@@ -2638,6 +2638,36 @@ Diagnose from `docker logs canari-local-nginx-1` (the plugin's user agent is
 
 ## Android specifics
 
+### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
+
+A microphone or camera permission granted "only this time" is revoked by the system when the app
+leaves the foreground, and Android ends the process with it (`am_kill ... one-time permission
+revoked`). The save dialog (`ACTION_CREATE_DOCUMENT`, through `plugin-dialog`) is another activity, so
+opening it counts as leaving: the grid viewer's Download died a minute after the dialog opened (Mi 9T,
+2026-11-30). Owner, 2026-12-13: keep the system dialog and ask the member for the persistent grant
+(the alternative, a MediaStore write with no picker, was set aside: it removes the folder choice).
+
+**The only call site** is `writeThroughSaveDialog` in `utils/fileDownload.ts`, which every UI download
+(`downloadDecryptedFile`, `saveObjectUrlAs`, `saveBlobAs`) goes through. On Android it first awaits
+`mayOpenSaveDialog` (`utils/oneTimePermission.ts`):
+
+1. The gallery plugin's `one_time_permissions` command (`GalleryPlugin.oneTimePermissions`) reads, for
+   `RECORD_AUDIO` and `CAMERA`, whether the permission is granted AND carries
+   `FLAG_PERMISSION_ONE_TIME` (`1 shl 16`) in its flag word. The verdict is the pure
+   `OneTimeGrant.verdict` (`OneTimeGrantTest`); the fact is the OS's own bit, never a timer.
+2. A one-time grant: the page logs it (warn), shows an in-app confirmation (Paraglide
+   `download_one_time_*`) and, on "Open settings", opens the app's system page
+   (`open_app_settings`). The save dialog does NOT open this time; the member taps Download again.
+3. No one-time grant: the save proceeds unchanged. An `unreadable` flag (the platform refused the
+   system API) is "no fact": the save proceeds and the page logs an ERROR, so a platform that hides the
+   bit is seen in the in-app log rather than passing as clean.
+
+The flag word comes from `PackageManager.getPermissionFlags`, a system API read by reflection; whether
+an ordinary app is allowed it on the bench phone is what the reading owed by
+[the entry](../backlog.d/reading-owed-a-one-time-permission-no-longer-kills-the-app-on-the-save-dialog.md) settles.
+The attach pickers (`nativeAttachPicker.ts`, `plugin-dialog`'s `open`) leave the app the same way and
+are not guarded here; a kill there would be the same entry's second site.
+
 ### The process exists before the first unlock, and nothing in it may assume otherwise (WP-DIRECTBOOT-1)
 
 **Our process is created before the user's first unlock after a reboot, and we never asked for

@@ -159,6 +159,34 @@ export async function cameraPermission(): Promise<CameraPermissionState> {
   }
 }
 
+/** Which grants the OS holds as "only this time" (`oneTimePermissions`). */
+export interface OneTimeReport {
+  /** The permissions (`microphone`, `camera`) granted "only this time" right now. */
+  held: string[];
+  /** The granted permissions whose one-time flag the platform refused to give. */
+  unreadable: string[];
+}
+
+/**
+ * Which microphone or camera permission is held as a "only this time" grant, asked of the OS
+ * without prompting. Android revokes such a grant, and ends the process, when the app leaves the
+ * foreground, which the system save dialog makes it do (`utils/oneTimePermission.ts`).
+ */
+export async function oneTimePermissions(): Promise<OneTimeReport> {
+  if (!hasNativeGallery())
+    throw new GalleryError('unavailable', 'one-time permissions: not a phone build');
+  try {
+    const report = await invoke<OneTimeReport>(galleryCommand('oneTimePermissions'));
+    console.debug(
+      `[gallery] one-time grants held: [${report.held}], unreadable: [${report.unreadable}]`
+    );
+    return report;
+  } catch (err) {
+    console.error('[gallery] the one-time grants could not be read', err);
+    throw new GalleryError('failed', 'one-time permissions: not read', { cause: err });
+  }
+}
+
 /** Opens this app's page in the system settings. */
 export async function openAppSettings(): Promise<void> {
   if (!hasNativeGallery()) throw new GalleryError('unavailable', 'settings: not a phone build');

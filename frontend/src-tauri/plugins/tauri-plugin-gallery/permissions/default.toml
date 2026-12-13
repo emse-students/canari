@@ -6,6 +6,7 @@ permissions = [
   "allow-discard-video",
   "allow-open-app-settings",
   "allow-camera-permission",
+  "allow-one-time-permissions",
   "allow-share-text",
   "allow-share-staged",
   "allow-discard-shared-out",

@@ -16,6 +16,15 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
   writeFile: (...args: unknown[]) => writeFile(...args),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+const mayOpenSaveDialog = vi.fn();
+let android = false;
+vi.mock('./oneTimePermission', () => ({
+  mayOpenSaveDialog: (...args: unknown[]) => mayOpenSaveDialog(...args),
+}));
+vi.mock('./appVersion', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./appVersion')>()),
+  isAndroidTauriRuntime: () => android,
+}));
 vi.mock('$lib/reels/gallery', () => ({ stageBlob: (...args: unknown[]) => stageBlob(...args) }));
 
 type TauriWindow = Window & { __TAURI_INTERNALS__?: unknown };
@@ -212,5 +221,49 @@ describe('fileExtension / saveDialogFilters', () => {
       expect(fileExtension(name)).toBeNull();
       expect(saveDialogFilters(name)).toEqual([]);
     }
+  });
+});
+
+describe('saveObjectUrlAs under a one-time permission', () => {
+  beforeEach(() => {
+    save.mockReset();
+    writeFile.mockReset();
+    mayOpenSaveDialog.mockReset();
+    delete (window as TauriWindow).__TAURI_INTERNALS__;
+  });
+  afterEach(() => {
+    android = false;
+  });
+
+  it('does not open the save dialog when the guard refuses it', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    mayOpenSaveDialog.mockResolvedValue(false);
+
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(false);
+
+    expect(mayOpenSaveDialog).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('opens the save dialog when the guard allows it', async () => {
+    android = true;
+    pretendTauri(new Uint8Array([1]));
+    mayOpenSaveDialog.mockResolvedValue(true);
+    save.mockResolvedValue('/x/a.jpg');
+
+    await expect(saveObjectUrlAs('blob:x', 'a.jpg')).resolves.toBe(true);
+
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it('never asks the guard off Android', async () => {
+    android = false;
+    pretendTauri(new Uint8Array([1]));
+    save.mockResolvedValue('/x/a.jpg');
+
+    await saveObjectUrlAs('blob:x', 'a.jpg');
+
+    expect(mayOpenSaveDialog).not.toHaveBeenCalled();
   });
 });

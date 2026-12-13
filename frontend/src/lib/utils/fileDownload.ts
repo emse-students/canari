@@ -22,6 +22,8 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from './openExternal';
+import { isAndroidTauriRuntime } from './appVersion';
+import { mayOpenSaveDialog } from './oneTimePermission';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import { toPortablePicture } from './portablePicture';
@@ -139,6 +141,12 @@ async function writeIntoDocument(bytes: Uint8Array, target: string): Promise<voi
 
 /** The Tauri path: pick a destination, write the bytes there. */
 async function writeThroughSaveDialog(bytes: Uint8Array, fileName: string): Promise<boolean> {
+  // The dialog is another activity: under a "only this time" microphone or camera grant Android
+  // ends the process while it is open. The member is told first (`utils/oneTimePermission.ts`).
+  if (isAndroidTauriRuntime() && !(await mayOpenSaveDialog())) {
+    console.debug('[download] save dialog not opened: one-time permission explained');
+    return false;
+  }
   const { save } = await import('@tauri-apps/plugin-dialog');
   const filters = saveDialogFilters(fileName);
   console.debug(`[download] save dialog for "${fileName}", filters=${JSON.stringify(filters)}`);

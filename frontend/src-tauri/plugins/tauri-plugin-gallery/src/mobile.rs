@@ -138,6 +138,12 @@ impl<R: Runtime> Gallery<R> {
             .map_err(Into::into)
     }
 
+    pub fn one_time_permissions(&self) -> crate::Result<crate::commands::OneTimePermissions> {
+        self.0
+            .run_mobile_plugin("oneTimePermissions", ())
+            .map_err(Into::into)
+    }
+
     pub fn open_app_settings(&self) -> crate::Result<()> {
         self.0
             .run_mobile_plugin("openAppSettings", ())

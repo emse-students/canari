@@ -18,6 +18,7 @@ export const GALLERY_COMMAND_NAMES = {
   discardVideo: 'discard_video',
   openAppSettings: 'open_app_settings',
   cameraPermission: 'camera_permission',
+  oneTimePermissions: 'one_time_permissions',
   shareText: 'share_text',
   shareStaged: 'share_staged',
   discardSharedOut: 'discard_shared_out',
