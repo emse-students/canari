@@ -6,9 +6,6 @@ import Foundation
 /// must not open an arbitrary page in a Canari in-app browser.
 let lydiaPayerHosts = ["lydia-app.com", "homologation.lydia-app.com"]
 
-/// The identity provider the app signs in through (MiConnect, shared by dev and production).
-let signInHosts = ["miconnect.emse.fr"]
-
 /// Why `url` is not an https address on one of `hosts`, or nil when it is. Parsed by hand, like the
 /// Rust and Kotlin sides: `URL(string:)` is lenient about what a browser reads as the host.
 private func urlRefusal(_ url: String, _ hosts: [String]) -> String? {
@@ -30,6 +27,3 @@ private func urlRefusal(_ url: String, _ hosts: [String]) -> String? {
 
 /// Why `url` is not a payer page we may open, or nil when it is one.
 func payerUrlRefusal(_ url: String) -> String? { urlRefusal(url, lydiaPayerHosts) }
-
-/// Why `url` is not a sign-in or sign-out page we may open, or nil when it is one.
-func signInUrlRefusal(_ url: String) -> String? { urlRefusal(url, signInHosts) }

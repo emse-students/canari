@@ -11,7 +11,7 @@ mod mobile;
 mod commands;
 mod error;
 mod models;
-mod payer_url;
+mod url_gate;
 
 pub use error::{Error, Result};
 pub use models::{CustomTabOutcome, OpenCustomTabResponse};

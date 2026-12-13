@@ -70,6 +70,8 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
     let args = try invoke.parseArgs(OpenCustomTabArgs.self)
 
     // The URL is never logged: it carries the OIDC state and the PKCE challenge.
+    // The identity provider's host was checked by the Rust command, which runs before this one
+    // (build-time VITE_AUTHENTIK_URL, src/url_gate.rs): no second copy of the host lives here.
     guard let url = URL(string: args.url) else {
       CustomTabsLog.log.error("[CustomTabsPlugin] openCustomTab: the URL does not parse - refused")
       invoke.reject("Invalid URL")
@@ -184,8 +186,10 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
   }
 
   /// Presents `url` (a Lydia payer page, an https address our own backend minted) in an in-app
-  /// `SFSafariViewController`. Resolves `{ outcome: "dismissed" }` when the page goes away - the
-  /// page reads the payment's state from that, since closing a sheet raises no foreground edge.
+  /// `SFSafariViewController`. Resolves `{ outcome: "dismissed" }` when the payer closes the page - the
+  /// page reads the payment's state from that, since closing a sheet raises no foreground edge -,
+  /// `{ outcome: "completed" }` when the payment's own return closed it (the page that return opens
+  /// reads the payment), and `{ outcome: "cancelled" }` when a newer page replaced it.
   @objc public func openPaymentPage(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(OpenCustomTabArgs.self)
     // The URL is never logged: it names the payment request.
@@ -206,7 +210,7 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
       if let earlier = self.paymentPage {
         CustomTabsLog.log.notice("[CustomTabsPlugin] openPaymentPage: an earlier page is superseded")
         self.paymentPage = nil
-        earlier.invoke.resolve(["outcome": "dismissed"])
+        earlier.invoke.resolve(["outcome": "cancelled"])
         // The presenter is computed once the earlier sheet is GONE: before that, the stack still
         // holds it and a present() on top of a vanishing controller is dropped.
         earlier.controller.dismiss(animated: false) {
@@ -232,7 +236,8 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
   }
 
   /// Closes the payer's page when the payment's own return reached the app: the page stays over the
-  /// app after the redirect otherwise. Answers `dismissed` either way (nothing open is not a failure).
+  /// app after the redirect otherwise. Answers `dismissed` either way (nothing open is not a failure);
+  /// the open call it ends answers `completed`.
   @objc public func closePaymentPage(_ invoke: Invoke) {
     DispatchQueue.main.async {
       guard let open = self.paymentPage else {
@@ -243,7 +248,7 @@ class CustomTabsPlugin: Plugin, ASWebAuthenticationPresentationContextProviding,
       CustomTabsLog.log.notice("[CustomTabsPlugin] closePaymentPage: closing the payer page")
       self.paymentPage = nil
       open.controller.dismiss(animated: true)
-      open.invoke.resolve(["outcome": "dismissed"])
+      open.invoke.resolve(["outcome": "completed"])
       invoke.resolve(["outcome": "dismissed"])
     }
   }

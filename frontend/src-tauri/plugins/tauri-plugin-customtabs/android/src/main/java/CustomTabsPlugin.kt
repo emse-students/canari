@@ -35,6 +35,8 @@ class CustomTabsPlugin(private val activity: Activity) : Plugin(activity) {
     fun openCustomTab(invoke: Invoke) {
         val args = invoke.parseArgs(OpenCustomTabArgs::class.java)
         // The URL is never logged: it carries the OIDC state and the PKCE challenge.
+        // The identity provider's host was checked by the Rust command, which runs before this one
+        // (build-time VITE_AUTHENTIK_URL, src/url_gate.rs): no second copy of the host lives here.
         try {
             val customTabsIntent = CustomTabsIntent.Builder().build()
             customTabsIntent.launchUrl(activity, Uri.parse(args.url))

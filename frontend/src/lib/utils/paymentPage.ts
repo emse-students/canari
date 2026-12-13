@@ -4,6 +4,7 @@ import { showToast } from '$lib/stores/toast.svelte';
 import { navigateExternal } from '$lib/utils/openExternal';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { closePaymentPage, openPaymentPage } from '$lib/services/customTabsCommands';
+import { isLydiaPayerUrl } from '$lib/utils/inAppBrowserAllowlist';
 
 /**
  * Lydia's payer page, shown INSIDE the app on a phone (owner, 2026-12-12) instead of handing the
@@ -21,39 +22,12 @@ import { closePaymentPage, openPaymentPage } from '$lib/services/customTabsComma
  * the foreground edge the watch already reads.
  */
 
-/**
- * THE ONE LIST of hosts a payer page may be on (https only), derived from the two Lydia base URLs
- * the backend calls (`lydia-payment-provider.ts`: production and homologation). The native side
- * keeps its own copy of the same list (Rust `payer_url.rs`, Kotlin, Swift): `paymentPageAllowlist.test.ts`
- * fails when the four drift. `customtabs:allow-open-payment-page` is granted to the whole webview,
- * so a script that got into it must not be able to open an arbitrary page in a Canari-branded
- * in-app browser: the allowlist is enforced here AND in each native layer.
- */
-export const LYDIA_PAYER_HOSTS: readonly string[] = ['lydia-app.com', 'homologation.lydia-app.com'];
-
-/** True when `url` is an https address on one of {@link LYDIA_PAYER_HOSTS} (no credentials, default port). */
-export function isLydiaPayerUrl(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  return (
-    parsed.protocol === 'https:' &&
-    LYDIA_PAYER_HOSTS.includes(parsed.hostname) &&
-    parsed.username === '' &&
-    parsed.password === '' &&
-    parsed.port === ''
-  );
-}
-
 /** Dispatched on `window` when the payer's page went away without the app leaving the screen (iOS). */
 export const PAYMENT_PAGE_ENDED_EVENT = 'canari:payment-page-ended';
 
 /**
  * Presents `url` (a Lydia payer page our own backend minted - never a message's link, so not
- * safety-checked, like {@link navigateExternal}). On a phone it resolves once the page is REQUESTED,
+ * safety-checked, like {@link navigateExternal}, but allowlisted on a phone). On a phone it resolves once the page is REQUESTED,
  * NOT when it ends: on iOS the native answer comes when the sheet goes away, minutes later, and a
  * submit button held that long would be a stuck form. Its end is {@link PAYMENT_PAGE_ENDED_EVENT}
  * (iOS) or the app's foreground edge (Android), both read by `watchReturnsToApp`.
@@ -75,12 +49,16 @@ export async function navigateToPayerPage(url: string): Promise<void> {
     return;
   }
   Log.d('paymentPage', 'opening the payer page in the in-app browser');
-  releasePayerReturn();
+  payerPageEpoch += 1;
   openPaymentPage(url)
     .then((outcome) => {
       if (outcome === 'dismissed') {
         Log.d('paymentPage', 'the payer page was closed (iOS sheet): announcing its end');
         announcePaymentPageEnded();
+      } else if (outcome === 'completed') {
+        // iOS: the payment's own return (the deep link) closed the sheet, and the page that link
+        // opens reads the payment: this is not a second return to read.
+        Log.d('paymentPage', 'the payer page was closed by the payment return, read by its page');
       } else {
         // Android: the Custom Tab only LAUNCHED; its end is the app's foreground edge.
         Log.d('paymentPage', `the payer page was launched (${outcome}), its end is not known yet`);
@@ -98,9 +76,6 @@ export async function navigateToPayerPage(url: string): Promise<void> {
  */
 export async function closePayerPage(): Promise<void> {
   if (!isMobileTauriRuntime()) return;
-  // The return is HERE (the deep link) and its own page reads the payment: the sheet's end that
-  // follows is the same return, not a second one.
-  claimPayerReturn();
   try {
     const outcome = await closePaymentPage();
     Log.d('paymentPage', `payment return: payer page closed (${outcome})`);
@@ -122,24 +97,13 @@ export function onPaymentPageEnded(onEnded: () => void): () => void {
 }
 
 /**
- * THE DURABLE FACT "THIS RETURN WAS HANDLED". One return of the payer raises up to three signals
- * on iOS (the foreground edge, the sheet's end, the deep link); each would read Lydia. The first
- * to arrive claims the return, the others find it claimed. It is cleared by a fact, never a timer:
- * the payer leaving the app screen again, or a new payer page being opened.
+ * How many payer pages this app has opened. A watcher marks the return it handled with the number
+ * it saw, so a return is told from the NEXT one by a fact (a new page was opened), never by a
+ * clock, and never by a flag shared between watchers: each pending payment reads once per return.
  */
-let payerReturnClaimed = false;
+let payerPageEpoch = 0;
 
-/** True for the FIRST signal of a return, false for the others of the same return. */
-export function claimPayerReturn(): boolean {
-  if (payerReturnClaimed) {
-    Log.d('paymentPage', 'this return was already handled, not read again');
-    return false;
-  }
-  payerReturnClaimed = true;
-  return true;
-}
-
-/** A new return can happen: the app left the screen again, or a payer page was opened. */
-export function releasePayerReturn(): void {
-  payerReturnClaimed = false;
+/** The number of payer pages opened so far: a watcher's identity for "this return". */
+export function currentPayerPageEpoch(): number {
+  return payerPageEpoch;
 }

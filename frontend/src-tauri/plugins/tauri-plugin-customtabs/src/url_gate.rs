@@ -10,10 +10,11 @@ use crate::Error;
 /// The hosts of Lydia's payer page: production and homologation (the backend's two base URLs).
 pub(crate) const LYDIA_PAYER_HOSTS: [&str; 2] = ["lydia-app.com", "homologation.lydia-app.com"];
 
-/// The identity provider the app signs in through (MiConnect, the ONE provider dev and production
-/// share, `docs/wiki/infrastructure/authentik.md`). The sign-in page and its end-session page both
-/// live on it.
-pub(crate) const SIGN_IN_HOSTS: [&str; 1] = ["miconnect.emse.fr"];
+/// The identity provider the app signs in through, embedded by `build.rs` from the SAME build-time
+/// `VITE_AUTHENTIK_URL` the frontend reads (`authentikUrl()`): ONE source, never a second list. A
+/// phone build without it does not compile; elsewhere it is empty and the sign-in gate refuses all.
+/// The sign-in page and its end-session page both live on it.
+const SIGN_IN_HOST: Option<&str> = option_env!("CANARI_SIGN_IN_HOST");
 
 /// Why `url` is not `https://<one of hosts>/...`, or `None` when it is. No credentials, no port, no
 /// control character, space or backslash: parsed by hand because lenient parsers read the host a
@@ -58,9 +59,16 @@ pub(crate) fn check_payer_url(url: &str) -> Result<(), Error> {
     check("payer", url, &LYDIA_PAYER_HOSTS)
 }
 
-/// Accepts a sign-in or sign-out page address (typed refusal, logged at error).
+/// Accepts a sign-in or sign-out page address (typed refusal, logged at error). THIS is the only
+/// sign-in gate: the Kotlin and Swift commands are reachable only through the Rust command, which
+/// runs this first, so they hold no copy of the host.
 pub(crate) fn check_sign_in_url(url: &str) -> Result<(), Error> {
-    check("sign-in", url, &SIGN_IN_HOSTS)
+    check_sign_in_url_for(url, SIGN_IN_HOST)
+}
+
+fn check_sign_in_url_for(url: &str, host: Option<&str>) -> Result<(), Error> {
+    let hosts: Vec<&str> = host.into_iter().collect();
+    check("sign-in", url, &hosts)
 }
 
 #[cfg(test)]
@@ -108,16 +116,22 @@ mod tests {
         }
     }
 
+    const IDP: Option<&str> = Some("idp.example.test");
+
+    fn sign_in(url: &str) -> Result<(), Error> {
+        check_sign_in_url_for(url, IDP)
+    }
+
     #[test]
-    fn sign_in_accepts_the_identity_provider_over_https() {
-        assert!(
-            check_sign_in_url("https://miconnect.emse.fr/application/o/authorize/?a=b").is_ok()
-        );
-        assert!(check_sign_in_url("https://miconnect.emse.fr/if/flow/x/?next=%2Fy").is_ok());
-        assert!(
-            check_sign_in_url("https://miconnect.emse.fr/application/o/canari/end-session/")
-                .is_ok()
-        );
+    fn sign_in_accepts_the_configured_identity_provider_over_https() {
+        assert!(sign_in("https://idp.example.test/application/o/authorize/?a=b").is_ok());
+        assert!(sign_in("https://idp.example.test/if/flow/x/?next=%2Fy").is_ok());
+        assert!(sign_in("https://IDP.example.test/application/o/canari/end-session/").is_ok());
+    }
+
+    #[test]
+    fn sign_in_refuses_everything_when_no_provider_is_configured() {
+        assert!(check_sign_in_url_for("https://idp.example.test/x", None).is_err());
     }
 
     #[test]

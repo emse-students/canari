@@ -20,20 +20,18 @@ vi.mock('$lib/stores/toast.svelte', () => ({ showToast: (...a: unknown[]) => sho
 
 import { flushMacrotask } from '../../test/flush';
 import {
-  claimPayerReturn,
   closePayerPage,
-  isLydiaPayerUrl,
+  currentPayerPageEpoch,
   navigateToPayerPage,
   onPaymentPageEnded,
-  releasePayerReturn,
 } from './paymentPage';
+import { isLydiaPayerUrl } from './inAppBrowserAllowlist';
 
 const URL_ = 'https://lydia-app.com/collect/payment/abc/auto';
 
 beforeEach(() => {
   vi.clearAllMocks();
   state.mobile = true;
-  releasePayerReturn();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -132,24 +130,39 @@ describe('the payer page allowlist', () => {
   });
 });
 
-/** ONE READ PER RETURN: the first of the signals of a return claims it, until a fact releases it. */
-describe('a return is claimed once', () => {
-  it('the first signal claims it and the others of the same return do not', () => {
-    expect(claimPayerReturn()).toBe(true);
-    expect(claimPayerReturn()).toBe(false);
-  });
-
-  it('a new payer page releases it', async () => {
+/** A return is told from the next by a FACT: a payer page was opened. No shared flag. */
+describe('the payer page epoch', () => {
+  it('counts the pages opened, and a refused page is not one', async () => {
     openPaymentPage.mockResolvedValue('handedOff');
-    expect(claimPayerReturn()).toBe(true);
+    const before = currentPayerPageEpoch();
+    await navigateToPayerPage('https://evil.example/phish');
+    expect(currentPayerPageEpoch()).toBe(before);
     await navigateToPayerPage(URL_);
-    expect(claimPayerReturn()).toBe(true);
+    expect(currentPayerPageEpoch()).toBe(before + 1);
   });
 
-  it('the payment deep link claims it: the sheet closing after it is the same return', async () => {
+  it('a deep link with no watcher leaves nothing claimed: closing the page moves no epoch', async () => {
     closePaymentPage.mockResolvedValue('dismissed');
+    const before = currentPayerPageEpoch();
     await closePayerPage();
-    expect(claimPayerReturn()).toBe(false);
+    expect(currentPayerPageEpoch()).toBe(before);
+  });
+});
+
+describe('the end of a page is announced only when the payer closed it', () => {
+  it.each([
+    ['dismissed', 1],
+    ['completed', 0],
+    ['cancelled', 0],
+    ['handedOff', 0],
+  ])('%s announces the end %i time(s)', async (outcome, times) => {
+    const onEnded = vi.fn();
+    const off = onPaymentPageEnded(onEnded);
+    openPaymentPage.mockResolvedValue(outcome);
+    await navigateToPayerPage(URL_);
+    await flushMacrotask();
+    expect(onEnded).toHaveBeenCalledTimes(times);
+    off();
   });
 });
 

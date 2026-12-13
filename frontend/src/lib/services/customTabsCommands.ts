@@ -1,4 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
+import { Log } from '$lib/utils/Log';
+import { isSignInUrl } from '$lib/utils/inAppBrowserAllowlist';
 
 /**
  * Command name for the direct JS -> Rust call into `tauri-plugin-customtabs` (WP-OIDC-TAB-1).
@@ -36,7 +38,9 @@ export function customTabsCommand(name: keyof typeof CUSTOM_TABS_COMMAND_NAMES):
  * - `handedOff` (Android): the Custom Tab is an activity the OS owns; its end is the app's
  *   foreground edge, which the login page observes.
  * - `dismissed` (iOS, payment page only): the payer's page (a `SFSafariViewController`) is gone,
- *   closed by the payer or by the payment's own return. No foreground edge is raised either.
+ *   closed by the payer. No foreground edge is raised either.
+ * - `completed` is also the payment page's answer on iOS when the payment's own return (the deep
+ *   link) closed it: the page that link opens reads the payment.
  * A failure is not an outcome: the command rejects.
  */
 export type CustomTabOutcome = 'completed' | 'cancelled' | 'handedOff' | 'dismissed';
@@ -61,12 +65,30 @@ export function parseCustomTabOutcome(answer: unknown): CustomTabOutcome {
   return known;
 }
 
+/** A sign-in page address the allowlist refused: a typed refusal, never read from its message. */
+export class SignInPageRefusedError extends Error {
+  constructor() {
+    super('the sign-in page is not an https address on the identity provider');
+    this.name = 'SignInPageRefusedError';
+  }
+}
+
 /**
  * Presents `url` in the in-app browser (a Chrome Custom Tab, an ASWebAuthenticationSession) and
  * resolves with how it ended. On iOS that is when the sheet goes away, possibly minutes later - an
  * awaiting caller is held for that long, by design.
+ *
+ * Only the identity provider's https pages open (`isSignInUrl`): the command is granted to the whole
+ * webview, so the native side refuses the rest too. A refusal here is logged at ERROR and thrown as
+ * a {@link SignInPageRefusedError} without calling the plugin; the URL is never logged (it carries
+ * the OIDC state).
  */
 export async function openCustomTab(url: string): Promise<CustomTabOutcome> {
+  if (!isSignInUrl(url)) {
+    console.error('[customTabs] ERROR refused a sign-in page that is not on the identity provider');
+    throw new SignInPageRefusedError();
+  }
+  Log.d('customTabs', 'opening the sign-in page in the in-app browser');
   return parseCustomTabOutcome(await invoke(customTabsCommand('openCustomTab'), { url }));
 }
 

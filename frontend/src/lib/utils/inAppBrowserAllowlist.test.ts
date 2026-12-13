@@ -1,12 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import {
-  LYDIA_PAYER_HOSTS,
-  SIGN_IN_HOSTS,
-  isLydiaPayerUrl,
-  isSignInUrl,
-} from './inAppBrowserAllowlist';
+import { LYDIA_PAYER_HOSTS, isLydiaPayerUrl, isSignInUrl } from './inAppBrowserAllowlist';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
 const plugin = '../../../src-tauri/plugins/tauri-plugin-customtabs/';
@@ -48,44 +43,55 @@ describe('the payer page allowlist is the same in every layer', () => {
   });
 });
 
-describe('the sign-in page allowlist is the same in every layer', () => {
-  it('is the identity provider the app signs in through, not a legacy alias', () => {
-    expect([...SIGN_IN_HOSTS]).toEqual(['miconnect.emse.fr']);
-  });
+describe('the sign-in page allowlist has ONE source: the identity provider of the build', () => {
+  afterEach(() => vi.unstubAllEnvs());
 
-  it.each([
-    ['Rust', 'src/url_gate.rs', /SIGN_IN_HOSTS: \[&str; \d+\] = \[([^\]]*)\]/],
-    ['Kotlin', 'android/src/main/java/UrlGate.kt', /SIGN_IN_HOSTS = listOf\(([^)]*)\)/],
-    ['Swift', 'ios/Sources/UrlGate.swift', /signInHosts = \[([^\]]*)\]/],
-  ])('%s lists exactly the TypeScript hosts', (_label, file, declaration) => {
-    expect(hostsOf(read(`${plugin}${file}`), declaration)).toEqual([...SIGN_IN_HOSTS]);
-  });
-
-  it('each native sign-in entry point calls its gate before presenting anything', () => {
+  it('the Rust gate is the authority: it runs before the native layers and embeds the build value', () => {
     expect(read(`${plugin}src/commands.rs`)).toMatch(/check_sign_in_url\(&url\)\?;/);
-    expect(read(`${plugin}android/src/main/java/CustomTabsPlugin.kt`)).toMatch(
-      /signInUrlRefusal\(args\.url\)/
-    );
-    expect(read(`${plugin}ios/Sources/CustomTabsPlugin.swift`)).toMatch(
-      /signInUrlRefusal\(args\.url\)/
-    );
+    const buildRs = read(`${plugin}build.rs`);
+    expect(buildRs).toMatch(/VITE_AUTHENTIK_URL/);
+    expect(buildRs).toMatch(/panic!/);
+    expect(read(`${plugin}src/url_gate.rs`)).toMatch(/option_env!\("CANARI_SIGN_IN_HOST"\)/);
   });
 
-  it('refuses everything but https on the identity provider (TypeScript)', () => {
-    expect(isSignInUrl('https://miconnect.emse.fr/application/o/authorize/?a=b')).toBe(true);
+  it.each(['android/src/main/java/UrlGate.kt', 'ios/Sources/UrlGate.swift'])(
+    '%s holds no sign-in host: a third copy would drift',
+    (file) => {
+      expect(read(`${plugin}${file}`)).not.toMatch(
+        /sign-?in(Hosts|_hosts)|SIGN_IN_HOSTS|miconnect/i
+      );
+    }
+  );
+
+  it('the TypeScript gate reads the same accessor as the auth store', () => {
+    expect(read('./inAppBrowserAllowlist.ts')).toMatch(/authentikUrl\(\)/);
+    expect(read('../stores/auth.ts')).toMatch(/from '\$lib\/utils\/authentikUrl'/);
+  });
+
+  it('accepts https pages on the configured host only', () => {
+    vi.stubEnv('VITE_AUTHENTIK_URL', 'https://idp.example/');
+    expect(isSignInUrl('https://idp.example/application/o/authorize/?a=b')).toBe(true);
     for (const url of [
-      'http://miconnect.emse.fr/application/o/authorize/',
+      'http://idp.example/application/o/authorize/',
       'https://evil.example/application/o/authorize/',
-      'https://miconnect.emse.fr.evil.example/x',
-      'https://miconnect.emse.fr@evil.example/x',
-      'https://miconnect.emse.fr:8443/x',
-      'https://auth.canari-emse.fr/x',
+      'https://idp.example.evil.example/x',
+      'https://idp.example@evil.example/x',
+      'https://idp.example:8443/x',
       'https://lydia-app.com/collect/payment/abc',
       'javascript:alert(1)',
       '',
     ]) {
       expect(isSignInUrl(url), url).toBe(false);
     }
-    expect(isLydiaPayerUrl('https://miconnect.emse.fr/x')).toBe(false);
+    expect(isLydiaPayerUrl('https://idp.example/x')).toBe(false);
   });
+
+  it.each(['', 'http://idp.example', 'not a url'])(
+    'refuses every page when the build value is %j',
+    (value) => {
+      vi.stubEnv('VITE_AUTHENTIK_URL', value);
+      expect(isSignInUrl('https://idp.example/x')).toBe(false);
+      expect(isSignInUrl('http://idp.example/x')).toBe(false);
+    }
+  );
 });
