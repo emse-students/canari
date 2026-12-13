@@ -377,7 +377,7 @@ maybe('Cercle deliveries against PostgreSQL', () => {
     });
     takeLogged(
       'warn',
-      /^\[CERCLE\] webhook attempt 1 failed: Request failed with status code 503$/
+      /^\[CERCLE\] webhook attempt 2 failed: Request failed with status code 503$/
     );
     takeLogged(
       'error',
