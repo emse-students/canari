@@ -1,6 +1,6 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-use crate::commands::{DocumentWritten, PublishAnswer, ShareTarget};
+use crate::commands::{DocumentWritten, DownloadSaved, PublishAnswer, ShareTarget};
 use tauri::{
     plugin::{PluginApi, PluginHandle},
     AppHandle, Runtime,
@@ -50,6 +50,14 @@ struct ShareFilePayload {
 struct WriteDocumentPayload {
     path: String,
     uri: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveDownloadPayload {
+    path: String,
+    name: String,
+    mime: String,
 }
 
 #[derive(Serialize)]
@@ -111,6 +119,19 @@ impl<R: Runtime> Gallery<R> {
             .map_err(Into::into)
     }
 
+    /// Android only: saves the file at `path` into the shared Downloads collection through
+    /// `MediaStore.Downloads` (`save_staged_download`); answers `unsupported` below Android 10.
+    pub fn save_download(
+        &self,
+        path: String,
+        name: String,
+        mime: String,
+    ) -> crate::Result<DownloadSaved> {
+        self.0
+            .run_mobile_plugin("saveDownload", SaveDownloadPayload { path, name, mime })
+            .map_err(Into::into)
+    }
+
     pub fn publish_share_targets(&self, targets: Vec<ShareTarget>) -> crate::Result<PublishAnswer> {
         self.0
             .run_mobile_plugin(
@@ -135,12 +156,6 @@ impl<R: Runtime> Gallery<R> {
     pub fn camera_permission(&self) -> crate::Result<CameraPermission> {
         self.0
             .run_mobile_plugin("cameraPermission", ())
-            .map_err(Into::into)
-    }
-
-    pub fn one_time_permissions(&self) -> crate::Result<crate::commands::OneTimePermissions> {
-        self.0
-            .run_mobile_plugin("oneTimePermissions", ())
             .map_err(Into::into)
     }
 

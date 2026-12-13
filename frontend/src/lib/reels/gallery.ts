@@ -137,6 +137,45 @@ export async function commitStaged(
   throw new GalleryError('failed', `gallery: unknown status ${answer.status}`);
 }
 
+/** What the shared Downloads collection answered: the name it kept, or that it cannot be used here. */
+export type DownloadSaveOutcome = { status: 'saved'; name: string } | { status: 'unsupported' };
+
+/**
+ * Saves the file staged under `session` into the shared Downloads collection (Android 10+,
+ * `MediaStore.Downloads`: no picker, no permission). WHY: the save dialog is another activity, and
+ * Android ends the process of an app holding a one-time microphone or camera grant when it leaves
+ * the foreground. `unsupported` is a fact from the device (Android 9 has no such collection), not a
+ * failure: the caller keeps the dialog there. The staged copy is removed by the command.
+ */
+export async function saveStagedDownload(
+  session: string,
+  name: string,
+  mime: string
+): Promise<DownloadSaveOutcome> {
+  console.debug(`[gallery] saving a download into Downloads, session ${session}`);
+  let answer: { status: string; name?: string };
+  try {
+    answer = await invoke<{ status: string; name?: string }>(galleryCommand('saveStagedDownload'), {
+      session,
+      name,
+      mime,
+    });
+  } catch (err) {
+    console.error('[gallery] the download was not saved into Downloads', err);
+    throw new GalleryError('failed', 'gallery: the download was not saved', { cause: err });
+  }
+  if (answer.status === 'saved' && answer.name) {
+    console.debug('[gallery] the download was saved into Downloads');
+    return { status: 'saved', name: answer.name };
+  }
+  if (answer.status === 'unsupported') {
+    console.debug('[gallery] no Downloads collection on this Android, the dialog is kept');
+    return { status: 'unsupported' };
+  }
+  console.error(`[gallery] Downloads answered an unknown status: ${answer.status}`);
+  throw new GalleryError('failed', `gallery: unknown download status ${answer.status}`);
+}
+
 /** The OS's answer for the camera permission; `unknown` when the plugin could not say. */
 export type CameraPermissionState = 'granted' | 'denied' | 'prompt' | 'unknown';
 
@@ -156,34 +195,6 @@ export async function cameraPermission(): Promise<CameraPermissionState> {
   } catch (err) {
     console.error('[gallery] the camera permission could not be read', err);
     throw new GalleryError('failed', 'camera permission: not read', { cause: err });
-  }
-}
-
-/** Which grants the OS holds as "only this time" (`oneTimePermissions`). */
-export interface OneTimeReport {
-  /** The permissions (`microphone`, `camera`) granted "only this time" right now. */
-  held: string[];
-  /** The granted permissions whose one-time flag the platform refused to give. */
-  unreadable: string[];
-}
-
-/**
- * Which microphone or camera permission is held as a "only this time" grant, asked of the OS
- * without prompting. Android revokes such a grant, and ends the process, when the app leaves the
- * foreground, which the system save dialog makes it do (`utils/oneTimePermission.ts`).
- */
-export async function oneTimePermissions(): Promise<OneTimeReport> {
-  if (!hasNativeGallery())
-    throw new GalleryError('unavailable', 'one-time permissions: not a phone build');
-  try {
-    const report = await invoke<OneTimeReport>(galleryCommand('oneTimePermissions'));
-    console.debug(
-      `[gallery] one-time grants held: [${report.held}], unreadable: [${report.unreadable}]`
-    );
-    return report;
-  } catch (err) {
-    console.error('[gallery] the one-time grants could not be read', err);
-    throw new GalleryError('failed', 'one-time permissions: not read', { cause: err });
   }
 }
 

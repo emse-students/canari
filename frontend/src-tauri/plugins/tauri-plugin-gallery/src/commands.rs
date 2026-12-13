@@ -439,6 +439,61 @@ pub(crate) async fn write_staged_document<R: Runtime>(
     outcome
 }
 
+/// What `save_staged_download` answers. `status` is `saved` (the file is in the shared Downloads
+/// collection under `name`, the one MediaStore kept) or `unsupported` (Android 9 and below have no
+/// `MediaStore.Downloads`: the page keeps the save dialog there).
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct DownloadSaved {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<u64>,
+}
+
+/// Saves the session's staged file into the shared Downloads collection (`MediaStore.Downloads`)
+/// with no picker, then removes the staged copy on every path.
+///
+/// WHY: the save dialog is another activity, and Android ends the process of an app holding a
+/// microphone or camera grant "only this time" when it leaves the foreground. This path never leaves
+/// the app (`docs/wiki/frontend/mobile.md`).
+#[command]
+pub(crate) async fn save_staged_download<R: Runtime>(
+    app: AppHandle<R>,
+    session: String,
+    name: String,
+    mime: String,
+) -> crate::Result<DownloadSaved> {
+    let staged = staged_path(&app, &session)?;
+    if !valid_name(&name) {
+        log::error!("[gallery] save_staged_download {session}: refused name");
+        remove_staged(&staged);
+        return Err(crate::Error::BadName);
+    }
+    if !valid_mime(&mime) {
+        log::error!("[gallery] save_staged_download {session}: refused type");
+        remove_staged(&staged);
+        return Err(crate::Error::BadMime);
+    }
+    let size = std::fs::metadata(&staged).map(|m| m.len()).unwrap_or(0);
+    log::debug!("[gallery] save_staged_download {session}: {size} bytes staged, {mime}");
+    #[cfg(target_os = "android")]
+    let outcome = app
+        .gallery()
+        .save_download(staged.to_string_lossy().into_owned(), name, mime);
+    #[cfg(not(target_os = "android"))]
+    let outcome: crate::Result<DownloadSaved> = {
+        let _ = (name, mime);
+        Err(crate::Error::AndroidOnly)
+    };
+    match &outcome {
+        Ok(a) => log::debug!("[gallery] save_staged_download {session}: {}", a.status),
+        Err(e) => log::error!("[gallery] save_staged_download {session} failed: {e}"),
+    }
+    remove_staged(&staged);
+    outcome
+}
+
 fn remove_staged(path: &std::path::Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
@@ -563,34 +618,6 @@ pub(crate) async fn camera_permission<R: Runtime>(app: AppHandle<R>) -> crate::R
     #[cfg(mobile)]
     {
         app.gallery().camera_permission().map(|p| p.state)
-    }
-    #[cfg(not(mobile))]
-    {
-        let _ = app;
-        Err(crate::Error::Unsupported)
-    }
-}
-
-/// Which microphone or camera grants are one-time ones (`one_time_permissions`): `held` names them
-/// (`microphone`, `camera`), `unreadable` names the granted permissions whose flag the platform
-/// refused to give.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct OneTimePermissions {
-    pub held: Vec<String>,
-    pub unreadable: Vec<String>,
-}
-
-/// Which microphone or camera permission is held as a "only this time" grant: the system revokes
-/// it, and ends the process, when the app leaves the foreground, which the save dialog does.
-/// Asks nothing of the member.
-#[command]
-pub(crate) async fn one_time_permissions<R: Runtime>(
-    app: AppHandle<R>,
-) -> crate::Result<OneTimePermissions> {
-    log::debug!("[gallery] one_time_permissions");
-    #[cfg(mobile)]
-    {
-        app.gallery().one_time_permissions()
     }
     #[cfg(not(mobile))]
     {
