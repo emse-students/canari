@@ -878,3 +878,5 @@ with the whole backlog trimmed, off before publication, off after publication, a
 **Not built, asked the same day**: the chat and the reactions replayed in sync with the video
 ([decision 6](decisions/owner-decisions-of-2026-11-20.md), [design and open questions](backlog.d/live-replay-chat-and-reactions-replayed.md)).
 Today a live's chat and reaction rows are deleted in the publication transaction, as designed above.
+
+**A cold page load asks for replays too (2026-12-13).** `serverLiveReplaysMode()` answers `off` until `/api/version` has answered, so the first read of a cold full-page load (feed, profile preview, `/profile/<id>/posts`, a post by its link) left without `withReplays` and omitted a person's replay posts until an in-app navigation re-read them. `liveReplaysWanted()` in `posts/api.ts` awaits the (deduped) version check when its verdict is not settled (`isVersionVerdictSettled`), on the fact and never a clock; the read's ordering point is issued after the wait. Tests: `api.withReplays.test.ts`.

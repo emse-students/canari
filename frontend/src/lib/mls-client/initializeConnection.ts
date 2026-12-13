@@ -5,7 +5,7 @@ import { republishBaseIfStale } from '$lib/utils/chat/staleBase';
 import { isStrandedSeat } from '$lib/utils/chat/welcomeOwed';
 import { DeviceLimitReachedError } from './mlsDeliveryApi';
 import { KeyPackageRoundNotWrittenError } from './keyPackages';
-import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
+import { SessionExpiredError, SignOutInProgressError, signOutGeneration } from '$lib/stores/auth';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import {
   isAppInForeground,
@@ -330,6 +330,9 @@ export async function syncConnectionAfterWsOpen(
   const { mlsService, userId, deviceKeyB64, processDeviceInvitationsLocally, log } = deps;
 
   if (!getIsTabLeader()) return undefined;
+  // WHICH SIGN-OUT THIS CONNECTION BEGAN AFTER: a sign-out that starts while it runs (a passing
+  // computer's deadline in an open tab) must not be followed by a write for the account it ended.
+  const signOutsAtStart = signOutGeneration();
   // A frame sent while the socket was down is never replayed: the admin badges ask again.
   adminQueuesChanged('socket-open');
   const verdicts: AbsentGroupVerdicts = new Map();
@@ -549,6 +552,13 @@ export async function syncConnectionAfterWsOpen(
   // raised its own trigger where it failed. `connectionSweepDecision` states the one remaining
   // case - see it for why the other two need nobody asked.
   const deviceId = mlsService.getDeviceId();
+  if (signOutGeneration() !== signOutsAtStart) {
+    // A late write after a clear leaves an empty store and a per-user key behind (visitor-ended).
+    log(
+      '[HISTORY_RECONCILE] a sign-out began during the connection - nothing is reconciled or recorded'
+    );
+    return verdicts;
+  }
   await reconcileOnConnection(mlsService, userId, deviceId, log);
   return verdicts;
 }
@@ -677,6 +687,15 @@ async function runConnectionPass(
   deviceId: string,
   log: (msg: string) => void
 ): Promise<boolean> {
+  // A SIGN-OUT DURING THIS PASS ends it: every await below can outlive `clearAuth`, and what it then
+  // wrote (the store open, the connection stamp, the audit records) was a per-user key and an empty
+  // database left on a passing computer after the wipe. Compared on the FACT, never a clock.
+  const signOutsAtStart = signOutGeneration();
+  const endedBySignOut = (where: string): boolean => {
+    if (signOutGeneration() === signOutsAtStart) return false;
+    log(`[HISTORY_RECONCILE] a sign-out began ${where} - the pass writes nothing more`);
+    return true;
+  };
   // READ AGAIN HERE, deliberately: the `localGroups` snapshot taken before the sync loop predates
   // the joins and purges it performs, and reconciling a stale list would audit groups this device
   // has just left and miss the ones it has just joined.
@@ -691,6 +710,7 @@ async function runConnectionPass(
   // answer "have I already asked", and a store whose rows were lost inherited them and asked nobody
   // (2026-11-25, `docs/wiki/frontend/local-store-rebuild.md`). A store that cannot say is a new one.
   const store = await readMessageStoreIncarnation(userId, log);
+  if (endedBySignOut('while the store was read')) return false;
   const { sweep, reason } = connectionSweepDecision(userId, deviceId, Date.now(), store);
 
   // TWO INDEPENDENT REASONS TO COMPARE, and only one of them is about this connection. The sweep
@@ -735,6 +755,7 @@ async function runConnectionPass(
             ? 'offline or server unreachable'
             : null
     );
+    if (endedBySignOut('during the pass')) return false;
     // DISCHARGED ON THE ASK ITSELF. `reconcileAllGroups` returns the groups a probe really left for,
     // which is shorter than `targets` by whatever was deferred - and those come back next time.
     noteGroupsAudited(userId, deviceId, pass.asked, store);

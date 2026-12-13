@@ -22,6 +22,18 @@ const hooks = vi.hoisted(() => ({ reader: [] as Array<() => void> }));
 vi.mock('$lib/utils/sharedCache', () => ({
   registerPerReaderCache: (f: () => void) => hooks.reader.push(f),
 }));
+const link = vi.hoisted(() => ({ offline: false, reconnect: [] as Array<() => void> }));
+vi.mock('$lib/stores/connectivity.svelte', () => ({
+  connectivity: {
+    get isOffline() {
+      return link.offline;
+    },
+    onReconnect: (f: () => void) => {
+      link.reconnect.push(f);
+      return () => undefined;
+    },
+  },
+}));
 const logs = vi.hoisted(() => ({ warned: [] as string[] }));
 vi.mock('$lib/utils/Log', () => ({
   Log: {
@@ -31,6 +43,7 @@ vi.mock('$lib/utils/Log', () => ({
   },
 }));
 
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import {
   MAX_IN_FLIGHT,
   forgetMailGravatarFaces,
@@ -52,6 +65,7 @@ beforeEach(() => {
   net.urls = [];
   net.answer = () => noFace();
   logs.warned = [];
+  link.offline = false;
   switchState.on = true;
 });
 
@@ -112,6 +126,34 @@ describe('mailGravatarFaces', () => {
     expect(logs.warned).toHaveLength(1);
     expect(logs.warned[0]).toContain('FALLBACK');
     expect(logs.warned[0]).not.toContain('@');
+  });
+
+  it('offline, nothing is asked and nothing is held or said; the reconnect offers it again', async () => {
+    link.offline = true;
+    wantGravatar('a@example.com', on);
+    await settle();
+    expect(net.urls).toEqual([]);
+    expect(gravatarFaceOf('a@example.com')).toBeUndefined();
+    link.offline = false;
+    for (const f of link.reconnect) f();
+    wantGravatar('a@example.com', on);
+    await settle();
+    expect(net.urls).toHaveLength(1);
+    expect(logs.warned).toEqual([]);
+  });
+
+  it('a transport failure holds no "none" and says no ERROR: the face is asked again', async () => {
+    net.answer = () => {
+      throw new TransportFailureError(new TypeError('Failed to fetch'));
+    };
+    wantGravatar('a@example.com', on);
+    await settle();
+    expect(gravatarFaceOf('a@example.com')).toBeUndefined();
+    expect(logs.warned).toEqual([]);
+    net.answer = () => noFace();
+    wantGravatar('a@example.com', on);
+    await settle();
+    expect(gravatarFaceOf('a@example.com')).toBeNull();
   });
 
   it(`keeps at most ${MAX_IN_FLIGHT} requests out at once`, async () => {

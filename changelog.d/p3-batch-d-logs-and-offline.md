@@ -1,0 +1,3 @@
+### Fix - offline mail faces stay quiet, a cold profile asks for replays, a sign-out stops the connection writes, the boot says a restore line once
+
+Offline, the mail sender and Gravatar lookups are deferred with one debug line instead of an ERROR; a cold page load waits for the version check before reading posts so live replays are not omitted; a sign-out during the connection pass leaves no store or key behind; each `[RESTORE]` unread line is said once ([mail-client](docs/wiki/mail-client.md#offline-a-senders-face-is-deferred-and-never-an-error-2026-12-13), [live-replays](docs/wiki/live-replays.md)).
