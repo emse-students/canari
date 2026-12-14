@@ -6,28 +6,43 @@
  * (principle 3, "your attention is not for sale": a reaction is a nod, not a thing to read). Two
  * shapes are recognised:
  *
- * - RFC 9078: a part with `Content-Disposition: reaction` whose content is one line of emoji, and
+ * - RFC 9078: a part with `Content-Disposition: reaction` whose content is one line of emoji, placed
+ *   where the RFC puts it (the whole body, or the first part of the outermost multipart), and
  *   `In-Reply-To` naming the target (Gmail sends it).
- * - Outlook's fallback mail (sent when the recipient is not on Exchange Online): a reply whose body
- *   starts "<name> reacted to your message:". Microsoft documents no machine-readable marker for it
- *   (only the `x-ms-reactions: disallow` header), so it is detected by that first line, in the
- *   languages listed in {@link OUTLOOK_PHRASE}, and only when it is a reply to a message of the thread.
+ * - Outlook's fallback mail (sent when the recipient is not on Exchange Online): a reply whose WHOLE
+ *   visible body is "<emoji> <name> reacted to your message:". Microsoft documents no machine-readable
+ *   marker for it (only the `x-ms-reactions: disallow` header), so it is detected by that line, in the
+ *   languages of {@link OUTLOOK_PHRASE}.
  *
- * Anything else, and any reaction whose target is not in the thread, stays a message: today's
- * rendering is the fallback, and it is logged (a fallback is a signal, never a path).
+ * **A message is folded only when nothing else would be lost** (principle 2, the essential is never
+ * lost): no real text beyond the fallback sentence and a quote, no attachment, no substantial HTML. A
+ * reaction with no target in the thread, or no `In-Reply-To`, stays a message. Everything here is pure
+ * and runs in a `$derived`: the reasons it did not fold are RETURNED ({@link FoldReport}) and logged
+ * once per conversation load by the caller, never per derive.
  */
 import { Log } from '$lib/utils/Log';
+import { splitQuotedHtml, splitQuotedText } from './mailQuote';
 import type { MailAddress, MailMessage } from './mailTypes';
 
 /** One emoji sequence of RFC 9078 (Unicode TR51): a pictograph with its joiners, modifiers and variation selector, or a flag. */
 const EMOJI = String.raw`(?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier}|‍\p{Extended_Pictographic})*)`;
 const EMOJI_ONLY = new RegExp(`^${EMOJI}$`, 'u');
+const EMOJI_GLOBAL = new RegExp(EMOJI, 'gu');
 /** The localised sentence of Outlook's fallback mail, after the reactor's name. */
 const OUTLOOK_PHRASE = String.raw`(?:reacted to your message|a réagi à votre message|a réagi à ton message)`;
-const OUTLOOK_LINE = new RegExp(
-  `^\\s*((?:${EMOJI}\\s*)*)\\S[^\\n]{0,120}?\\s${OUTLOOK_PHRASE}\\s*:`,
+/**
+ * The WHOLE visible body of an Outlook fallback: emoji, a name-shaped run (letters, spaces, hyphens,
+ * apostrophes, dots - no `,` `;` `:` `!` `?` or digit), the sentence, a colon, and nothing after it.
+ */
+const OUTLOOK_BODY = new RegExp(
+  `^\\s*((?:${EMOJI}\\s*)*)([\\p{L}][\\p{L}\\p{M}.'\\u2019 -]{0,80}?)\\s+${OUTLOOK_PHRASE}\\s*:\\s*$`,
   'u'
 );
+const MAX_NAME_WORDS = 6;
+/** The words a fallback sentence of RFC 9078 mails carries ("Ana reacted via Gmail"). */
+const FALLBACK_WORD = /\b(?:reacted|réagi)\b/i;
+/** More visible text than this is a message, whatever it says. */
+const MAX_FALLBACK_CHARS = 200;
 
 /** The reaction a message carries, before it is matched to a target. */
 export interface MailReaction {
@@ -48,40 +63,110 @@ export function parseReactionLine(content: string): string[] {
   for (const candidate of line.split(/\s+/)) {
     if (!candidate) continue;
     if (EMOJI_ONLY.test(candidate)) emojis.push(candidate);
-    else Log.d('MAIL-UI', 'reaction: a candidate that is not one emoji sequence dropped');
+    else Log.d('MAIL', 'reaction: a candidate that is not one emoji sequence dropped');
   }
   return emojis;
 }
 
-/** The text of a message for detection: its plain body, else its HTML with tags and entities flattened. */
-function bodyText(message: MailMessage): string {
-  if (message.text !== null && message.text !== undefined) return message.text;
-  const html = message.html ?? '';
+/** Tags, entities and runs of spaces flattened, bounded: a reaction is short, a long body never is one. */
+function flatten(html: string): string {
   return html
     .replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<(?:br|\/p|\/div|\/li|\/tr)\b[^>]*>/gi, '\n')
     .replace(/<[^>]*>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
     .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => String.fromCodePoint(parseInt(code, 16)))
     .replace(/[ \t ]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{2,}/g, '\n')
     .trim();
 }
 
-/** What a message says about being a reaction (`null`: it is not one). Pure, does not look for the target. */
-export function reactionOf(message: MailMessage): MailReaction | null {
-  if (message.reactionPart) {
-    if (message.reactionPart.emojis.length > 0) {
-      Log.d('MAIL-UI', 'reaction: RFC 9078 part found');
-      return { emojis: message.reactionPart.emojis, source: 'rfc9078' };
-    }
-    Log.w('MAIL-UI', 'reaction: an RFC 9078 part came without its content - shown as a message');
-    return null;
+/** The visible texts of a message (what its author wrote, quotes removed): the plain body and the HTML, flattened. */
+const visibleCache = new WeakMap<MailMessage, string[] | null>();
+function visibleTexts(message: MailMessage): string[] | null {
+  if (visibleCache.has(message)) return visibleCache.get(message) ?? null;
+  let result: string[] | null = [];
+  if (message.text !== null && message.text !== undefined) {
+    result.push(splitQuotedText(message.text).visible.trim());
   }
-  const match = OUTLOOK_LINE.exec(bodyText(message));
-  if (!match) return null;
-  const emojis = (match[1] ?? '').match(new RegExp(EMOJI, 'gu')) ?? [];
-  Log.d('MAIL-UI', `reaction: Outlook fallback line found (${emojis.length} emoji)`);
-  return { emojis, source: 'outlook' };
+  if (message.html) {
+    // A reaction's HTML is tiny; a big one is a message and is not even parsed.
+    if (message.html.length > 20000) result = null;
+    else {
+      // Outlook's collapsed-quote pill ("...") is the quote's own marker, not text.
+      const lines = flatten(splitQuotedHtml(message.html).visible)
+        .split('\n')
+        .filter((line) => !/^[.\u2026\s]+$/.test(line));
+      result?.push(lines.join('\n').trim());
+    }
+  }
+  visibleCache.set(message, result);
+  return result;
+}
+
+/** Whether `text` is nothing but emoji and, at most, the fallback sentence of a reaction mail. */
+function fallbackOnly(text: string): boolean {
+  const lines = text
+    .replace(EMOJI_GLOBAL, '')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  // Every remaining line must itself be the fallback sentence: a footer or a signature is content.
+  return (
+    lines.length <= 2 &&
+    lines.every((line) => line.length <= MAX_FALLBACK_CHARS && FALLBACK_WORD.test(line))
+  );
+}
+
+/** What looking at a message found: the reaction, or why a message that looked like one stays a message. */
+export interface ReactionVerdict {
+  reaction: MailReaction | null;
+  /** Set when the message carried a reaction signal but is not folded (never when it is plainly not a reaction). */
+  why: string | null;
+}
+
+/** Whether a message is a reaction that loses nothing when folded. Pure: the caller logs the verdict once. */
+export function reactionVerdict(message: MailMessage): ReactionVerdict {
+  const texts = visibleTexts(message);
+  if (message.reactionPart) {
+    const { emojis, placed } = message.reactionPart;
+    if (emojis.length === 0) return { reaction: null, why: 'rfc9078 part without its content' };
+    if (placed === false)
+      return { reaction: null, why: 'rfc9078 part not where the RFC places it' };
+    if (message.attachments.some((a) => !a.inline)) {
+      return { reaction: null, why: 'rfc9078 part beside an attachment' };
+    }
+    if (texts === null) return { reaction: null, why: 'rfc9078 part beside a large html body' };
+    if (!texts.every(fallbackOnly)) {
+      return { reaction: null, why: 'rfc9078 part beside real text' };
+    }
+    return { reaction: { emojis, source: 'rfc9078' }, why: null };
+  }
+  if (texts === null || texts.length === 0) return { reaction: null, why: null };
+  const matches = texts.map((t) => OUTLOOK_BODY.exec(t.replace(/\s+/g, ' ')));
+  if (matches.every((m) => m === null)) return { reaction: null, why: null };
+  const first = matches.find((m) => m !== null);
+  // One body reads as an Outlook reaction and another does not, or the "name" is a sentence: a message.
+  if (matches.some((m) => m === null) || !first) {
+    return { reaction: null, why: 'outlook-like line with other content in the mail' };
+  }
+  if ((first[2] ?? '').trim().split(/\s+/).length > MAX_NAME_WORDS) {
+    return { reaction: null, why: 'outlook-like line whose name is a sentence' };
+  }
+  if (message.attachments.some((a) => !a.inline)) {
+    return { reaction: null, why: 'outlook-like line beside an attachment' };
+  }
+  return {
+    reaction: { emojis: (first[1] ?? '').match(EMOJI_GLOBAL) ?? [], source: 'outlook' },
+    why: null,
+  };
+}
+
+/** The reaction a message carries (`null`: it is not one, or folding it would lose content). */
+export function reactionOf(message: MailMessage): MailReaction | null {
+  return reactionVerdict(message).reaction;
 }
 
 /** The ids an `In-Reply-To` value names (`<a@x> <b@x>` or a bare id), without their angle brackets. */
@@ -96,16 +181,31 @@ function bareId(header: string | null): string | null {
   return referencedIds(header)[0] ?? null;
 }
 
+/** What folding did, for the caller to log ONCE per conversation load. */
+export interface FoldReport {
+  folded: number;
+  /** One line per message that looked like a reaction and stayed a message, with why. */
+  kept: string[];
+}
+
 /** The thread with its reactions folded away, and the chips each remaining message carries. */
 export interface FoldedThread {
   messages: MailMessage[];
   chips: Map<string, ReactionChip[]>;
+  report: FoldReport;
+}
+
+/** Logs a {@link FoldReport}: once per conversation load, from where the conversation is shown. */
+export function logFoldReport(report: FoldReport): void {
+  if (report.folded > 0) Log.d('MAIL-UI', `thread: ${report.folded} reaction(s) folded into chips`);
+  for (const line of report.kept)
+    Log.w('MAIL-UI', `thread: a reaction-like message is shown - ${line}`);
 }
 
 /**
  * Removes every reaction whose target is in `messages` (matched by `In-Reply-To` against the
  * `Message-ID` headers) and groups them into chips by message id: one chip per emoji, listing who sent
- * it. A reaction with no target in the thread, or no `In-Reply-To`, is kept in place.
+ * it. A reaction with no target in the thread, or no `In-Reply-To`, is kept in place. Pure.
  */
 export function foldReactions(messages: readonly MailMessage[]): FoldedThread {
   const idToMessage = new Map<string, MailMessage>();
@@ -115,9 +215,11 @@ export function foldReactions(messages: readonly MailMessage[]): FoldedThread {
   }
   const chips = new Map<string, ReactionChip[]>();
   const kept: MailMessage[] = [];
+  const report: FoldReport = { folded: 0, kept: [] };
   for (const msg of messages) {
-    const reaction = reactionOf(msg);
+    const { reaction, why } = reactionVerdict(msg);
     if (!reaction) {
+      if (why) report.kept.push(why);
       kept.push(msg);
       continue;
     }
@@ -125,14 +227,11 @@ export function foldReactions(messages: readonly MailMessage[]): FoldedThread {
       .map((id) => idToMessage.get(id))
       .find((candidate) => candidate && candidate !== msg);
     if (!target) {
-      Log.w(
-        'MAIL-UI',
-        `reaction (${reaction.source}) has no target in the thread - shown as a message`
-      );
+      report.kept.push(`${reaction.source} reaction with no target in the thread`);
       kept.push(msg);
       continue;
     }
-    Log.d('MAIL-UI', `reaction (${reaction.source}) folded under its target`);
+    report.folded += 1;
     const list = chips.get(target.id) ?? [];
     for (const emoji of reaction.emojis.length ? reaction.emojis : [null]) {
       let chip = list.find((c) => c.emoji === emoji);
@@ -144,5 +243,5 @@ export function foldReactions(messages: readonly MailMessage[]): FoldedThread {
     }
     chips.set(target.id, list);
   }
-  return { messages: kept, chips };
+  return { messages: kept, chips, report };
 }

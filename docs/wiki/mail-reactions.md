@@ -62,20 +62,32 @@ back to today's rendering and logs `reaction: ... shown as a message` (a signal,
 Principle 3 (your attention is not for sale): a reaction is a nod, not a message to open, mark read or
 answer. It takes one line, under what it reacts to, never a card in the thread.
 
-- `lib/mail/mailReaction.ts`: `reactionOf(message)` reads one of two shapes; `foldReactions(messages)`
-  removes every reaction whose target is in the thread and returns the chips by target message id.
+- `lib/mail/mailReaction.ts`: `reactionVerdict(message)` reads one of two shapes and says why a message
+  that looked like a reaction was NOT folded; `foldReactions(messages)` removes every reaction whose
+  target is in the thread, returns the chips by target message id and a report. Both are pure (they run in
+  a `$derived`): the report is logged ONCE per conversation load, in `show()`.
+- **A message is folded only when nothing else would be lost** (principle 2, the essential is never lost; the
+  review of 2026-12-14 found two ways to hide a real mail). It stays a message when: the RFC 9078 part is
+  not where the RFC puts it (`placed`: the whole body, or the FIRST part of the outermost multipart); it
+  has a non-inline attachment; its visible text (quotes and Outlook's "..." pill removed) is more than the
+  fallback sentence (at most two short lines, each naming "reacted"/"reage"); its HTML is large.
 - Shape 1, RFC 9078: `reactionPart` (set by `readParts` from a `cd: reaction` part; the part never becomes
   the body) with its parsed emoji line. A part sent without its content has no emoji: shown as a message.
-- Shape 2, Outlook fallback: the text of the body (plain, else the HTML flattened) STARTS with
-  `<emoji>* <name> reacted to your message:` (English, French). The emoji may be an image in the HTML:
-  the chip then carries a generic smile icon and the label "X reacted".
+- Shape 2, Outlook fallback: the WHOLE visible body (plain and HTML, each when present) is
+  `<emoji>* <name> reacted to your message:` (English, French) and nothing after the colon; the name is a
+  name-shaped run (letters, spaces, hyphens, apostrophes, dots; no `, ; : ! ?`, at most 6 words). "FYI, Ana
+  reacted to your message: she liked the plan" is a message. Known limit: a line with a name-shaped prefix
+  and nothing after the colon still folds. The emoji may be an image in the HTML: the chip then carries a
+  generic smile icon and the label "X reacted".
 - Matching: `In-Reply-To` against the thread's `Message-ID` headers (brackets removed, several ids
   allowed). **No `In-Reply-To`, or a target outside the thread: the message is shown as today.**
-- The chip (`MailReactionChips.svelte`, one `<li>` per emoji, who named, "Me" for the account) sits under
-  the target's body in the open message. A collapsed message shows no chip yet (the fold is one line).
+- The chip (`MailReactionChips.svelte`, one `<li>` per emoji, who named, "You reacted" in the label of the
+  account's own) sits under the target's body in the open message. A COLLAPSED target shows the same
+  reactions as a compact emoji run on its folded row (`compact`, phrasing content inside the row's
+  button), so a reaction is always drawn somewhere.
 - `MailThread.svelte` gets the minimum: one derived (`foldReactions(threadMessages(...))`), the same call
-  where the initial layout is computed (so the last open message is the last REAL one) and one child
-  element. The list row's preview ("<name> reacted...") is not touched.
+  where the initial layout is computed (so the last open message is the last REAL one, and where the report
+  is logged) and one child element per row kind. The visible texts are memoised per message object. The list row's preview ("<name> reacted...") is not touched.
 
 ## The design, sending side (NOT built: the backlog entry carries it)
 
@@ -83,9 +95,11 @@ answer. It takes one line, under what it reacts to, never a card in the thread.
   `lib/utils/chat/messageActions.ts` (heart, laughing, surprised, sad, thumbs up, angry): one tap, no free
   picker in the first version. Only thumbs up is in RFC 9078's base vocabulary; the RFC allows any emoji.
 - It sends a message with `In-Reply-To` and `References` naming the target, subject `Re: <subject>`, ONE
-  `multipart/alternative`: a `text/plain` fallback "<me> a reagi avec 👍" (the sender's language: the
-  recipient's is unknown), a `text/html` twin, and the RFC 9078 part (`text/plain; charset=utf-8`,
-  `Content-Disposition: reaction`, the emoji and CRLF). Partage and Gmail read the part, others read the text.
+  multipart whose FIRST part is the RFC 9078 part (`text/plain; charset=utf-8`, `Content-Disposition:
+  reaction`, the emoji and CRLF: the RFC places it first), followed by a `multipart/alternative` holding a
+  `text/plain` fallback "<me> a reagi avec 👍" (the sender's language: the recipient's is unknown) and a
+  `text/html` twin. Clients that read the part show the reaction, others read the text. The receiving
+  side folds this shape back (placed first, nothing but the fallback sentence).
 - Recipients: the target's `Reply-To` else `From` ONLY, never reply-all, never a list address (an Outlook
   reaction to a list reached every member as a reply-all, reported anecdotally: a reaction is not worth
   that), and the button is absent on a message carrying `x-ms-reactions: disallow` (the header joins
@@ -101,7 +115,7 @@ answer. It takes one line, under what it reacts to, never a card in the thread.
 ## Principles and refusals
 
 1 Your messages are yours: a reaction is mail the user sends, from their own mailbox; nothing about it
-passes a Canari server. 3 Attention: reactions are folded and never notify as a new message (the
-list-level notification of a reaction is a follow-up: the watcher still sees an ordinary new mail).
+passes a Canari server. 3 Attention: a reaction is folded in the open thread, but the list row's count and the
+new-mail notification STILL count it as an ordinary new mail until backlog item 4 (follow-up, not built).
 6 Kindness: no reaction counters, no "seen by" - only the names the mail itself carries. 7 Simple:
 one chip shape, the chat's six emoji, no new setting.

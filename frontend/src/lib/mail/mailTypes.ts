@@ -109,9 +109,10 @@ export interface MailMessage extends MessageSummary {
   inReplyTo?: string | null;
   /**
    * The emoji of a part carried with `Content-Disposition: reaction` (RFC 9078), when the message
-   * has one: `emojis` is empty when the server sent the part without its content.
+   * has one: `emojis` is empty when the server sent the part without its content, and `placed` tells
+   * whether it sits where RFC 9078 puts it (the whole body, or the first part of the outermost multipart).
    */
-  reactionPart?: { emojis: string[] } | null;
+  reactionPart?: { emojis: string[]; placed: boolean } | null;
 }
 
 /** A conversation opened: its messages, newest first. */

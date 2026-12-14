@@ -286,18 +286,20 @@ function readParts(
   html: string | null;
   text: string | null;
   attachments: AttachmentRef[];
-  reactionPart: { emojis: string[] } | null;
+  reactionPart: { emojis: string[]; placed: boolean } | null;
 } {
   let html: string | null = null;
   let text: string | null = null;
-  let reactionPart: { emojis: string[] } | null = null;
+  let reactionPart: { emojis: string[]; placed: boolean } | null = null;
   const attachments: AttachmentRef[] = [];
-  const walk = (nodes: Json[]) => {
-    for (const p of nodes) {
+  // `depth` 0 is the root; RFC 9078 places the reaction as the whole body (a leaf root) or as the FIRST
+  // part of the outermost multipart (depth 1, index 0): anywhere else it is not a reaction mail.
+  const walk = (nodes: Json[], depth: number) => {
+    for (const [index, p] of nodes.entries()) {
       const ct = (str(p.ct) ?? '').toLowerCase();
       const children = list(p.mp);
       if (children.length || ct.startsWith('multipart/')) {
-        walk(children);
+        walk(children, depth + 1);
         continue;
       }
       const body = p.body === true;
@@ -306,10 +308,14 @@ function readParts(
       const partContent = str(p.content);
       if (disposition === 'reaction') {
         // RFC 9078: this part is the reaction, never the body (a text/plain one would be taken as it).
-        reactionPart = { emojis: partContent === null ? [] : parseReactionLine(partContent) };
+        const placed = depth === 0 || (depth === 1 && index === 0);
+        reactionPart = {
+          emojis: partContent === null ? [] : parseReactionLine(partContent),
+          placed,
+        };
         Log.d(
           'MAIL',
-          `a reaction part (${reactionPart.emojis.length} emoji, content ${partContent === null ? 'absent' : 'present'})`
+          `a reaction part (${reactionPart.emojis.length} emoji, placed ${placed}, content ${partContent === null ? 'absent' : 'present'})`
         );
         continue;
       }
@@ -332,7 +338,7 @@ function readParts(
       });
     }
   };
-  walk(parts);
+  walk(parts, 0);
   return { html, text, attachments, reactionPart };
 }
 

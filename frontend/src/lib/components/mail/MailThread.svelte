@@ -28,7 +28,7 @@
   import MailActionBar from './MailActionBar.svelte';
   import MailHtmlFrame from './MailHtmlFrame.svelte';
   import MailReactionChips from './MailReactionChips.svelte';
-  import { foldReactions } from '$lib/mail/mailReaction';
+  import { foldReactions, logFoldReport } from '$lib/mail/mailReaction';
   import MailStatePanel from './MailStatePanel.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
@@ -129,7 +129,10 @@
   /** Draws `opened`: the last message and the unread ones open, the rest folded. */
   function show(opened: MailConversation) {
     conversation = opened;
-    expanded = initiallyExpanded(foldReactions(threadMessages(opened.messages)).messages);
+    // The fold is pure (it runs in a derived); what it kept and why is logged ONCE, here, per load.
+    const openedFold = foldReactions(threadMessages(opened.messages));
+    logFoldReport(openedFold.report);
+    expanded = initiallyExpanded(openedFold.messages);
     showMiddle = false;
     quotesOpen = new Set();
   }
@@ -425,6 +428,7 @@
                   <span class="text-text-main text-fade text-sm font-bold">{senderName}</span>
                   <span class="text-text-muted text-fade text-sm">{message.fragment}</span>
                 </span>
+                <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} compact />
                 <span class="text-text-muted shrink-0 text-xs"
                   >{mailListDate(message.date, Date.now())}</span
                 >

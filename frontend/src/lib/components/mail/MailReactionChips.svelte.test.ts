@@ -52,4 +52,30 @@ describe('MailReactionChips', () => {
       m.mail_reaction_label_generic({ names: 'Bob Sample' })
     );
   });
+  it('reads the account\'s own reaction "You reacted", not "me reacted"', () => {
+    const target = render([
+      { emoji: '\u{1F44D}', from: [{ address: 'me@example.org', name: null }] },
+    ]);
+    expect(target.querySelector('[data-mail-reaction]')!.getAttribute('aria-label')).toBe(
+      m.mail_reaction_label_self({ emoji: '\u{1F44D}' })
+    );
+  });
+  it('draws an emoji-only run for a folded row (compact), with no list', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const app = mount(MailReactionChips, {
+      target: host,
+      props: {
+        chips: [{ emoji: '\u{1F44D}', from: [{ address: 'bob@example.com', name: 'Bob Sample' }] }],
+        self: [],
+        compact: true,
+      },
+    });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    expect(host.querySelector('ul')).toBeNull();
+    expect(
+      host.querySelector('[data-mail-reactions-compact] [data-mail-reaction]')!.textContent
+    ).toContain('\u{1F44D}');
+  });
 });

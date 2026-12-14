@@ -15,6 +15,7 @@ left, in order:
 3. **Slice 2, sending:** a reaction button with the chat's six emoji, the multipart described in the
    design, target-only recipients, absent on `x-ms-reactions: disallow` and list mail, through the
    existing send path and its undo window; strings through Paraglide.
-4. A chip on a collapsed message line, and no new-mail notification for a reaction.
+4. No new-mail notification (and no list-row count) for a reaction: today both still treat it as a new
+   mail. (The chip on a collapsed message line is built: a compact emoji run on the folded row.)
 
 Delete this file when slice 2 and the readings are done.

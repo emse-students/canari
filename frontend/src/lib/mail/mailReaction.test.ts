@@ -1,6 +1,13 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import type { MailAddress, MailMessage } from './mailTypes';
-import { foldReactions, parseReactionLine, reactionOf, referencedIds } from './mailReaction';
+import {
+  foldReactions,
+  parseReactionLine,
+  reactionOf,
+  reactionVerdict,
+  referencedIds,
+} from './mailReaction';
 
 const FLAGS = {
   unread: false,
@@ -40,7 +47,7 @@ const rfcReaction = (id: string, target: string, from = BOB, emojis = [thumbs]) 
   msg(id, {
     from,
     inReplyTo: `<${target}@example.com>`,
-    reactionPart: { emojis },
+    reactionPart: { emojis, placed: true },
     text: 'Bob reacted',
   });
 const outlookReaction = (id: string, target: string, from = BOB) =>
@@ -67,7 +74,7 @@ describe('reactionOf', () => {
     expect(reactionOf(rfcReaction('m2', 'm1'))).toEqual({ emojis: [thumbs], source: 'rfc9078' });
   });
   it('shows a part sent without its content as a message (no emoji to draw)', () => {
-    expect(reactionOf(msg('m2', { reactionPart: { emojis: [] } }))).toBeNull();
+    expect(reactionOf(msg('m2', { reactionPart: { emojis: [], placed: true } }))).toBeNull();
   });
   it('recognises the Outlook fallback in English and French, with or without a text body', () => {
     expect(reactionOf(outlookReaction('m2', 'm1'))).toEqual({
@@ -93,11 +100,117 @@ describe('reactionOf', () => {
   });
 });
 
+describe('reactionOf never hides a real message (principle 2)', () => {
+  const reason = (m: MailMessage) => reactionVerdict(m).why;
+  it('shows an RFC 9078 part sitting beside real text', () => {
+    const m = rfcReaction('m2', 'm1');
+    m.text = 'Here is the signed contract, please check page 3.';
+    expect(reactionOf(m)).toBeNull();
+    expect(reason(m)).toContain('real text');
+  });
+  it('shows an RFC 9078 part beside a real attachment, and folds it beside an inline image', () => {
+    const attachment = {
+      messageId: 'm2',
+      part: '2',
+      filename: 'contract.pdf',
+      contentType: 'application/pdf',
+      size: 10,
+      contentId: null,
+      inline: false,
+    };
+    const m = rfcReaction('m2', 'm1');
+    m.attachments = [attachment];
+    expect(reactionOf(m)).toBeNull();
+    expect(reason(m)).toContain('attachment');
+    m.attachments = [{ ...attachment, contentId: 'x', inline: true }];
+    expect(reactionOf(m)).not.toBeNull();
+  });
+  it('shows an RFC 9078 part that is not where the RFC places it', () => {
+    const m = rfcReaction('m2', 'm1');
+    m.reactionPart = { emojis: [thumbs], placed: false };
+    expect(reactionOf(m)).toBeNull();
+    expect(reason(m)).toContain('not where the RFC');
+  });
+  it('shows an RFC 9078 reaction carrying a mailing-list footer or large html', () => {
+    const footer = rfcReaction('m2', 'm1');
+    footer.text = 'Bob reacted\n-- \nYou receive this because you subscribed to the list';
+    expect(reactionOf(footer)).toBeNull();
+    const big = rfcReaction('m3', 'm1');
+    big.html = `<p>${'long newsletter text '.repeat(1500)}</p>`;
+    expect(reactionOf(big)).toBeNull();
+  });
+  it('folds an RFC 9078 reaction that quotes its target', () => {
+    const m = rfcReaction('m2', 'm1');
+    m.text = 'Bob reacted\n\nOn Mon, Ada Example wrote:\n> the original';
+    expect(reactionOf(m)).not.toBeNull();
+  });
+  it('shows an Outlook-like line with a sentence prefix or prose after the colon', () => {
+    const prefix = msg('m2', {
+      text: `${thumbs} FYI, Ana reacted to your message: she liked the plan`,
+    });
+    expect(reactionOf(prefix)).toBeNull();
+    const prose = msg('m3', {
+      text: `${thumbs} Bob Sample reacted to your message: and also, please call me back.`,
+    });
+    expect(reactionOf(prose)).toBeNull();
+    const sentence = msg('m4', {
+      text: `Yes, I will send the file tomorrow, then Bob Sample reacted to your message:`,
+    });
+    expect(reactionOf(sentence)).toBeNull();
+    const french = msg('m5', {
+      text: `${thumbs} Bob Sample a réagi à votre message : merci de rappeler`,
+    });
+    expect(reactionOf(french)).toBeNull();
+  });
+  it('shows an Outlook-like reaction beside an attachment or extra body text', () => {
+    const extra = outlookReaction('m2', 'm1');
+    extra.text = 'Please also see the budget I wrote below.';
+    expect(reactionOf(extra)).toBeNull();
+    const withFile = outlookReaction('m3', 'm1');
+    withFile.attachments = [
+      {
+        messageId: 'm3',
+        part: '2',
+        filename: 'a.pdf',
+        contentType: 'application/pdf',
+        size: 1,
+        contentId: null,
+        inline: false,
+      },
+    ];
+    expect(reactionOf(withFile)).toBeNull();
+  });
+});
+
 describe('referencedIds', () => {
   it('reads bracketed and bare ids', () => {
     expect(referencedIds('<a@x> <b@x>')).toEqual(['a@x', 'b@x']);
     expect(referencedIds(' a@x ')).toEqual(['a@x']);
     expect(referencedIds(null)).toEqual([]);
+  });
+});
+
+describe('foldReactions keeps what is not a reaction of this thread', () => {
+  it('keeps a forwarded reaction (Fwd:, no matching In-Reply-To) and says why once', () => {
+    const forwarded = rfcReaction('m2', 'elsewhere');
+    forwarded.subject = 'Fwd: Meeting';
+    const folded = foldReactions([msg('m1'), forwarded]);
+    expect(folded.messages.map((m) => m.id)).toEqual(['m1', 'm2']);
+    expect(folded.report.kept).toEqual(['rfc9078 reaction with no target in the thread']);
+  });
+  it('keeps a mailing-list reaction that carries the list footer', () => {
+    const list = rfcReaction('m2', 'm1');
+    list.text = 'Bob reacted\n[list] To unsubscribe, write to list-request@example.org';
+    const folded = foldReactions([msg('m1'), list]);
+    expect(folded.messages).toHaveLength(2);
+    expect(folded.report.kept[0]).toContain('real text');
+  });
+  it('matches the target among several ids of In-Reply-To', () => {
+    const several = rfcReaction('m2', 'm1');
+    several.inReplyTo = '<other@example.net> <m1@example.com>';
+    const folded = foldReactions([msg('m1'), several]);
+    expect(folded.messages.map((m) => m.id)).toEqual(['m1']);
+    expect(folded.report.folded).toBe(1);
   });
 });
 
@@ -121,13 +234,16 @@ describe('foldReactions', () => {
   });
   it('keeps a reaction in place when its target is not in the thread or In-Reply-To is absent', () => {
     const orphan = rfcReaction('m2', 'gone');
-    const headless = msg('m3', { reactionPart: { emojis: [thumbs] } });
+    const headless = msg('m3', { reactionPart: { emojis: [thumbs], placed: true } });
     const folded = foldReactions([msg('m1'), orphan, headless]);
     expect(folded.messages.map((m) => m.id)).toEqual(['m1', 'm2', 'm3']);
     expect(folded.chips.size).toBe(0);
   });
   it('never folds a message under itself', () => {
-    const self = msg('m1', { inReplyTo: '<m1@example.com>', reactionPart: { emojis: [thumbs] } });
+    const self = msg('m1', {
+      inReplyTo: '<m1@example.com>',
+      reactionPart: { emojis: [thumbs], placed: true },
+    });
     expect(foldReactions([self]).messages).toHaveLength(1);
   });
 });

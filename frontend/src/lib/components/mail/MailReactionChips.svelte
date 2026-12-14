@@ -13,10 +13,12 @@
     chips: readonly ReactionChip[];
     /** The account's addresses (canonical first), so its own reaction reads "Me". */
     self: readonly string[];
+    /** A folded message's row: emoji only, as phrasing content (it sits inside the row's button). */
+    compact?: boolean;
   }
-  let { chips, self }: Props = $props();
+  let { chips, self, compact = false }: Props = $props();
 
-  /** Who reacted, own reaction named "Me", each name once. */
+  /** Who reacted, the account named "me" like the sender line, each name once. */
   function names(chip: ReactionChip): string {
     return [
       ...new Set(
@@ -24,14 +26,31 @@
       ),
     ].join(', ');
   }
+  /** Whether every reactor of the chip is the account: it reads "You reacted", not "me reacted". */
+  function ownOnly(chip: ReactionChip): boolean {
+    return chip.from.length > 0 && chip.from.every((who) => isSelf(who, self));
+  }
   function label(chip: ReactionChip): string {
+    if (ownOnly(chip)) {
+      return chip.emoji
+        ? m.mail_reaction_label_self({ emoji: chip.emoji })
+        : m.mail_reaction_label_self_generic();
+    }
     return chip.emoji
       ? m.mail_reaction_label({ names: names(chip), emoji: chip.emoji })
       : m.mail_reaction_label_generic({ names: names(chip) });
   }
 </script>
 
-{#if chips.length > 0}
+{#if chips.length > 0 && compact}
+  <span class="flex shrink-0 gap-1 text-sm" data-mail-reactions-compact>
+    {#each chips as chip (chip.emoji ?? 'generic')}
+      <span title={label(chip)} aria-label={label(chip)} data-mail-reaction>
+        {#if chip.emoji}{chip.emoji}{:else}<Smile size={14} aria-hidden="true" />{/if}
+      </span>
+    {/each}
+  </span>
+{:else if chips.length > 0}
   <ul class="flex flex-wrap gap-2" data-mail-reactions>
     {#each chips as chip (chip.emoji ?? 'generic')}
       <li
