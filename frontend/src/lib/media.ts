@@ -1400,7 +1400,7 @@ export class MediaService {
    * @param distance   How far the row is from the screen, read each time a slot frees: the gate
    *                   serves visible rows first, then the nearest, small bodies before large ones
    *                   (`LoadHint`, `requestGate.ts`). Without it the row is asked for in order.
-   * @param lane       `background` for media that must never outrank a real one (a fan's back cards).
+   * @param lane       `background` for media that must never outrank a real one (no surface uses it today; the fan's back cards did until 2026-12-14).
    * @returns          A cached object URL (`blob:…`). Call
    *                   `releaseDecryptedMediaBlobUrl(ref)` when the element unmounts.
    */

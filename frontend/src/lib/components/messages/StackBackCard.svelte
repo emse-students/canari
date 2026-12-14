@@ -13,7 +13,7 @@
    * card (the same defect as `MessageBubble`'s download effect). A video or a failure leaves the
    * card plain: the viewer is where the files are read.
    */
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { MediaService, type MediaRef } from '$lib/media';
   import { releaseDecryptedMediaBlobUrl } from '$lib/utils/mediaBlobCache';
   import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
@@ -41,39 +41,61 @@
   let failure = $state<MediaFailureCause | null>(null);
   let attempt = $state(0);
 
+  // What a device reading needs to name WHY a sheet is empty (owner report, 2026-12-14): the card's
+  // life as plain, non-reactive facts, logged ONCE per card at info (the in-app ring records info,
+  // never debug): one line when it paints, one when it leaves without having painted.
+  type CardState = 'never-enabled' | 'requested' | 'loaded' | 'failed' | 'not-drawable';
+  let cardState: CardState = 'never-enabled';
+  let enabledAt: number | null = null;
+  let failedCause: MediaFailureCause | null = null;
+  let painted = false;
+  const short = () => (media.mediaId || '?').slice(0, 8);
+  const sinceEnabled = () => (enabledAt === null ? -1 : Math.round(performance.now() - enabledAt));
+
   const mediaId = $derived(media.mediaId || null);
   const isImage = $derived(media.type === 'image');
 
   // A card that was never going to draw says so once, at debug (a swallowed branch still logs).
   $effect(() => {
     if (!enabled) return;
-    if (!mediaId) Log.d('MESSAGE', 'fan card: no media id yet, left plain');
-    else if (!isImage)
+    enabledAt ??= performance.now();
+    if (!mediaId) {
+      cardState = 'not-drawable';
+      Log.d('MESSAGE', 'fan card: no media id yet, left plain');
+    } else if (!isImage) {
+      cardState = 'not-drawable';
       Log.d('MESSAGE', `fan card ${mediaId.slice(0, 8)}: not an image, left plain`);
+    }
   });
 
   $effect(() => {
     if (!enabled || !mediaId || !isImage) return;
     void attempt;
     const ref = untrack(() => media);
+    // The getter is read once, untracked: a new closure from the parent must not restart the load.
+    const rank = untrack(() => distance);
+    cardState = 'requested';
     let destroyed = false;
     let acquired = false;
     failure = null;
     const abort = new AbortController();
     Log.d('MESSAGE', `fan card ${mediaId.slice(0, 8)}: thumbnail requested`);
     new MediaService()
-      .downloadAndDecrypt(ref, abort.signal, distance)
+      .downloadAndDecrypt(ref, abort.signal, rank)
       .then((blob) => {
         if (destroyed) {
           releaseDecryptedMediaBlobUrl(ref);
         } else {
           url = blob;
           acquired = true;
+          cardState = 'loaded';
         }
       })
       .catch((error) => {
         if (destroyed) return;
         failure = mediaFailureCause(error);
+        cardState = 'failed';
+        failedCause = failure;
         logMediaFailure('StackBackCard', failure, ref.mediaId, error);
       });
     return () => {
@@ -84,6 +106,29 @@
       url = null;
     };
   });
+
+  // ONE line per card that leaves without having painted, saying where it stopped. "loaded" here
+  // means the blob URL was set but the image never decoded (a paint defect, not a fetch one).
+  onDestroy(() => {
+    if (painted) return;
+    const cause = cardState === 'failed' ? ` (${failedCause})` : '';
+    Log.i(
+      'MESSAGE',
+      `fan card ${short()}: left without painting, state ${cardState}${cause}, ${sinceEnabled()} ms since enabled`
+    );
+  });
+
+  /** The image decoded: the one line that says how long the card waited. */
+  function onPainted(): void {
+    if (painted) return;
+    painted = true;
+    Log.i('MESSAGE', `fan card ${short()}: thumbnail painted ${sinceEnabled()} ms after enabled`);
+  }
+
+  /** The blob URL was set but the browser could not decode it. */
+  function onPaintFailed(): void {
+    Log.w('MESSAGE', `fan card ${short()}: thumbnail blob set but not decodable`);
+  }
 
   // The card is drawn again when the link returns after an outage, like every media surface.
   retryMediaOnReconnect(
@@ -97,6 +142,8 @@
     src={url}
     alt=""
     data-media-stack-thumb
+    onload={onPainted}
+    onerror={onPaintFailed}
     class="absolute inset-0 h-full w-full object-cover object-center"
   />
 {/if}

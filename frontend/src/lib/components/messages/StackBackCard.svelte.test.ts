@@ -136,3 +136,71 @@ describe('StackBackCard', () => {
     expect(h.calls).toEqual([]);
   });
 });
+
+describe('StackBackCard - what a device reading can name (owner report, 2026-12-14)', () => {
+  const lines = () =>
+    (console.info as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) =>
+      String(c[0])
+    );
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it('logs ONE info line when the thumbnail decodes, however many times load fires', async () => {
+    show({ media: ref(), enabled: true });
+    await tick();
+    const img = document.querySelector('[data-media-stack-thumb]')!;
+    img.dispatchEvent(new Event('load'));
+    img.dispatchEvent(new Event('load'));
+    const painted = lines().filter((l) => l.includes('thumbnail painted'));
+    expect(painted).toHaveLength(1);
+    expect(painted[0]).toMatch(/\d+ ms after enabled/);
+  });
+
+  it('says "loaded" when the blob was set but the image never decoded (a paint defect)', async () => {
+    const view = show({ media: ref(), enabled: true });
+    await tick();
+    view.off();
+    expect(lines().some((l) => l.includes('left without painting, state loaded'))).toBe(true);
+    expect(lines().some((l) => l.includes('thumbnail painted'))).toBe(false);
+  });
+
+  it('says "requested" for a card still waiting for its blob when it leaves', async () => {
+    h.manual = true;
+    const view = show({ media: ref(), enabled: true });
+    await tick();
+    view.off();
+    expect(lines().some((l) => l.includes('left without painting, state requested'))).toBe(true);
+  });
+
+  it('says "failed" with the cause when the download was refused', async () => {
+    h.manual = true;
+    const view = show({ media: ref(), enabled: true });
+    await tick();
+    h.next!.reject(new Error('boom'));
+    await tick();
+    view.off();
+    expect(lines().some((l) => l.includes('left without painting, state failed (other)'))).toBe(
+      true
+    );
+  });
+
+  it('says "never-enabled" for a card whose front photo never loaded', async () => {
+    const view = show({ media: ref(), enabled: false });
+    await tick();
+    view.off();
+    expect(lines().some((l) => l.includes('left without painting, state never-enabled'))).toBe(
+      true
+    );
+    expect(h.calls).toEqual([]);
+  });
+
+  it('says "not-drawable" for a video member', async () => {
+    const view = show({ media: ref({ type: 'video' }), enabled: true });
+    await tick();
+    view.off();
+    expect(lines().some((l) => l.includes('left without painting, state not-drawable'))).toBe(true);
+  });
+});
