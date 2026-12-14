@@ -2544,14 +2544,73 @@ static NSDictionary<NSString *, NSString *> *_Nullable CanariEncryptQueuedMessag
 }
 
 /**
+ * WHAT `POST /api/mls/push/send` ANSWERED, AND WHETHER THE FRAME CAN EVER GO - classified where the
+ * status is KNOWN, as a type, never from a log line or a message. The SAME table as Android's
+ * `QueuedSendAnswer.classify` and `OutboxRetry.isFinalRefusal` (CanariFirebaseMessagingService.kt),
+ * so the two phones cannot disagree about one answer:
+ *
+ * | answer                                                    | verdict                       |
+ * | 200, 201                                                  | Accepted                      |
+ * | no answer (status 0: DNS, connect, timeout, reset)        | NotYet (a transport fault)    |
+ * | 408, 425, 429                                             | NotYet ("later")              |
+ * | 5xx, any other non-4xx status                             | NotYet (a server fault)       |
+ * | 401                                                       | CredentialRefused             |
+ * | 403 typed push_secret_rejected                            | CredentialRefused             |
+ * | 403 typed sender_not_active with status pending           | NotYet (a re-add is in flight)|
+ * | any other 4xx (a plain 403 included)                      | Refused: this frame, for good |
+ *
+ * Refused is marked `unsendable` in the mirror (the page adopts it failed, with its Retry) and the
+ * quick reply is told it was NOT SENT; CredentialRefused stops the drain and keeps every entry
+ * sendable (this DEVICE's secret was refused, not the frame); NotYet retries.
+ */
+typedef NS_ENUM(int, CanariQueuedSendVerdict) {
+  CanariQueuedSendAccepted = 0,
+  CanariQueuedSendNotYet = 1,
+  CanariQueuedSendRefused = 2,
+  CanariQueuedSendCredentialRefused = 3,
+};
+
+/// The 4xx statuses that say "later", not "never" (RETRYABLE_4XX in OutboxRetry.kt).
+static BOOL CanariIsFinalRefusalStatus(int status) {
+  return status >= 400 && status <= 499 && status != 408 && status != 425 && status != 429;
+}
+
+/// The verdict of a status, with the typed error and status fields of a 403's JSON body (nil when
+/// absent or unread). Pure: no I/O, so the table above is the whole decision.
+static CanariQueuedSendVerdict CanariClassifyQueuedSendStatus(int status, NSString *_Nullable refusalError,
+                                                              NSString *_Nullable refusalStatus) {
+  if (status == 200 || status == 201) {
+    return CanariQueuedSendAccepted;
+  }
+  if (!CanariIsFinalRefusalStatus(status)) {
+    return CanariQueuedSendNotYet;
+  }
+  if (status == 401) {
+    return CanariQueuedSendCredentialRefused;
+  }
+  if (status == 403) {
+    if ([refusalError isEqualToString:@"push_secret_rejected"]) {
+      return CanariQueuedSendCredentialRefused;
+    }
+    if ([refusalError isEqualToString:@"sender_not_active"] &&
+        [refusalStatus isEqualToString:@"pending"]) {
+      return CanariQueuedSendNotYet;
+    }
+  }
+  return CanariQueuedSendRefused;
+}
+
+/**
  * POSTs one queued frame. Returns -1 when it was NOT delivered, otherwise the server's receive time
  * (`receivedAt`, ms) the answer carried - 0 when it carried none, which is logged. The drain writes
  * it beside the id in `outbox_sent.ndjson` (`id<TAB>receivedAt`, the Android shape), so the app
  * dates its own copy by the server's clock as it does a foreground send (outboxMirror.ts).
+ * `verdictOut`, when given, receives the CanariQueuedSendVerdict of the answer.
  */
 static long long CanariSendQueuedMessagePush(CanariPushContext *ctx, NSString *secret,
                                              NSString *groupId, NSString *ciphertextB64,
-                                             NSString *messageId, BOOL silent, BOOL durable) {
+                                             NSString *messageId, BOOL silent, BOOL durable,
+                                             CanariQueuedSendVerdict *verdictOut) {
   NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/api/mls/push/send", ctx.baseUrl]];
   NSDictionary *payload = @{
     @"userId" : ctx.userId,
@@ -2565,18 +2624,30 @@ static long long CanariSendQueuedMessagePush(CanariPushContext *ctx, NSString *s
   NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
   int status = 0;
   NSData *answer = CanariHttpRequest(@"POST", url, secret, body, &status);
-  NSLog(@"[CanariPush] sendQueuedMessagePush: HTTP %d group=%@ msg=%@", status, groupId, messageId);
-  if (status != 200 && status != 201) {
+  id parsed = answer != nil ? [NSJSONSerialization JSONObjectWithData:answer options:0 error:nil]
+                            : nil;
+  NSDictionary *fields = [parsed isKindOfClass:[NSDictionary class]] ? (NSDictionary *)parsed : nil;
+  // Only a 403's TYPED fields are read (error, status), never its prose.
+  NSString *refusalError = status == 403 && [fields[@"error"] isKindOfClass:[NSString class]]
+                               ? fields[@"error"]
+                               : nil;
+  NSString *refusalStatus = status == 403 && [fields[@"status"] isKindOfClass:[NSString class]]
+                                ? fields[@"status"]
+                                : nil;
+  CanariQueuedSendVerdict verdict =
+      CanariClassifyQueuedSendStatus(status, refusalError, refusalStatus);
+  if (verdictOut != NULL) {
+    *verdictOut = verdict;
+  }
+  NSLog(@"[CanariPush] sendQueuedMessagePush: HTTP %d group=%@ msg=%@ verdict=%d", status, groupId,
+        messageId, (int)verdict);
+  if (verdict != CanariQueuedSendAccepted) {
     return -1;
   }
   long long receivedAt = 0;
-  id parsed = answer != nil ? [NSJSONSerialization JSONObjectWithData:answer options:0 error:nil]
-                            : nil;
-  if ([parsed isKindOfClass:[NSDictionary class]]) {
-    id value = ((NSDictionary *)parsed)[@"receivedAt"];
-    if ([value isKindOfClass:[NSNumber class]]) {
-      receivedAt = [(NSNumber *)value longLongValue];
-    }
+  id value = fields[@"receivedAt"];
+  if ([value isKindOfClass:[NSNumber class]]) {
+    receivedAt = [(NSNumber *)value longLongValue];
   }
   if (receivedAt <= 0) {
     NSLog(@"[CanariPush] sendQueuedMessagePush: sent, the answer carried no receive time msg=%@",
@@ -2585,6 +2656,31 @@ static long long CanariSendQueuedMessagePush(CanariPushContext *ctx, NSString *s
   }
   return receivedAt;
 }
+
+/// Whether the mirror line was marked by a drain as never going (unsendable, Android's parked).
+static BOOL CanariEntryIsUnsendable(CanariOutboxEntry *entry) {
+  return [entry.fields[@"unsendable"] boolValue];
+}
+
+/**
+ * Whether a drain marked `entryId` as REFUSED for good (unsendableCause refused), read under the
+ * mirror lock every drain holds - whichever drain marked it. Asked by the quick reply to tell a
+ * refusal (the "not sent" notice) from a reply that merely waits (the pending-sync notice).
+ */
+static BOOL CanariOutboxEntryRefused(NSString *entryId) {
+  __block BOOL refused = NO;
+  CanariWithOutboxMirrorLock(^{
+    for (CanariOutboxEntry *entry in CanariReadOutboxMirror()) {
+      if ([entry.entryId isEqualToString:entryId] && CanariEntryIsUnsendable(entry) &&
+          [entry.fields[@"unsendableCause"] isEqualToString:@"refused"]) {
+        refused = YES;
+      }
+    }
+  });
+  return refused;
+}
+
+static void CanariShowQuickReplyNotSent(void);
 
 static int CanariDrainOutboxBackgroundLocked(
     CanariPushContext *ctx, NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut);
@@ -2619,8 +2715,21 @@ static int CanariDrainOutboxBackgroundLocked(
     int queued = foldDir == nil ? -1 : canari_outbox_queued_count(foldDir.UTF8String);
     return queued < 0 ? 1 : queued;
   }
-  NSArray<CanariOutboxEntry *> *entries = CanariReadOutboxMirror();
+  NSArray<CanariOutboxEntry *> *mirror = CanariReadOutboxMirror();
+  // AN ENTRY A DRAIN MARKED unsendable IS PARKED, never sent again (Android's parked): the server
+  // refused the frame for good, the page adopts it failed with its Retry. It is kept in every
+  // rewrite and is not owed a retry, so it does not count in what a drain leaves.
+  NSMutableArray<CanariOutboxEntry *> *parked = [NSMutableArray array];
+  NSMutableArray<CanariOutboxEntry *> *entries = [NSMutableArray array];
+  for (CanariOutboxEntry *candidate in mirror) {
+    [CanariEntryIsUnsendable(candidate) ? parked : entries addObject:candidate];
+  }
   if (entries.count == 0) {
+    if (parked.count > 0) {
+      NSLog(@"[CanariPush] drainOutboxBackground: %lu message(s) marked unsendable, none to send - "
+            @"left for the app",
+            (unsigned long)parked.count);
+    }
     return 0;
   }
   // THE FACT THE WRITE WOULD BE REFUSED ON, ASKED FIRST (never learn by failing): while the
@@ -2653,6 +2762,7 @@ static int CanariDrainOutboxBackgroundLocked(
       [NSDate timeIntervalSinceReferenceDate] + (kCanariDrainPostBudgetMs / 1000.0);
   NSMutableArray<NSString *> *sentIds = [NSMutableArray array];
   NSMutableArray<CanariOutboxEntry *> *remaining = [NSMutableArray array];
+  BOOL credentialRefused = NO;
   NSUInteger checkpointed = 0;
   NSUInteger index = 0;
   for (CanariOutboxEntry *entry in entries) {
@@ -2663,13 +2773,21 @@ static int CanariDrainOutboxBackgroundLocked(
       [remaining addObject:entry];
       continue;
     }
+    if (credentialRefused) {
+      // This DEVICE's secret was refused: every other entry would meet the same answer. Kept
+      // sendable and untouched, for the app to register again.
+      [remaining addObject:entry];
+      continue;
+    }
     NSString *ciphertext = ciphertexts[entry.entryId];
     if (ciphertext == nil) {
       [remaining addObject:entry];
       continue;
     }
-    long long receivedAt = CanariSendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext,
-                                                       entry.entryId, entry.silent, entry.durable);
+    CanariQueuedSendVerdict verdict = CanariQueuedSendNotYet;
+    long long receivedAt =
+        CanariSendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext, entry.entryId,
+                                    entry.silent, entry.durable, &verdict);
     if (receivedAt >= 0) {
       // EVERY entry this drain delivered, with the server's receive time (0 when it answered none):
       // a caller that queued one decides on ITS id, never on the whole queue (the quick reply).
@@ -2680,7 +2798,27 @@ static int CanariDrainOutboxBackgroundLocked(
       [sentIds addObject:receivedAt > 0
                              ? [NSString stringWithFormat:@"%@\t%lld", entry.entryId, receivedAt]
                              : entry.entryId];
+    } else if (verdict == CanariQueuedSendRefused) {
+      // REFUSED FOR GOOD: marked, with its cause typed here where the answer was read, so no later
+      // drain sends it again and the page adopts it failed (unsendableCause is a NativeRefusal).
+      NSMutableDictionary *marked = entry.fields != nil ? [entry.fields mutableCopy]
+                                                         : [NSMutableDictionary dictionary];
+      marked[@"unsendable"] = @YES;
+      marked[@"unsendableCause"] = @"refused";
+      entry.fields = marked;
+      [parked addObject:entry];
+      NSLog(@"[CanariPush] WARN drainOutboxBackground: id=%@ refused for good by the server - marked "
+            @"unsendable, never sent again from here",
+            [entry.entryId substringToIndex:MIN((NSUInteger)8, entry.entryId.length)]);
+    } else if (verdict == CanariQueuedSendCredentialRefused) {
+      credentialRefused = YES;
+      [remaining addObject:entry];
+      NSLog(@"[CanariPush] ERROR drainOutboxBackground: the push secret was refused - %lu other "
+            @"message(s) not attempted, all kept sendable until the app registers again",
+            (unsigned long)(entries.count - index));
     } else {
+      NSLog(@"[CanariPush] drainOutboxBackground: id=%@ not accepted (not yet) - stays queued",
+            [entry.entryId substringToIndex:MIN((NSUInteger)8, entry.entryId.length)]);
       [remaining addObject:entry];
     }
     // Checkpoint: a hard kill (the OS reclaiming the background task) would otherwise leave every
@@ -2690,7 +2828,8 @@ static int CanariDrainOutboxBackgroundLocked(
       CanariAppendOutboxSent(
           [sentIds subarrayWithRange:NSMakeRange(checkpointed, sentIds.count - checkpointed)]);
       checkpointed = sentIds.count;
-      NSMutableArray<CanariOutboxEntry *> *notYetAttempted = [remaining mutableCopy];
+      NSMutableArray<CanariOutboxEntry *> *notYetAttempted = [parked mutableCopy];
+      [notYetAttempted addObjectsFromArray:remaining];
       [notYetAttempted
           addObjectsFromArray:[entries subarrayWithRange:NSMakeRange(index, entries.count - index)]];
       CanariRewriteOutboxMirror(notYetAttempted);
@@ -2701,7 +2840,7 @@ static int CanariDrainOutboxBackgroundLocked(
         [sentIds subarrayWithRange:NSMakeRange(checkpointed, sentIds.count - checkpointed)]);
   }
   NSMutableArray<CanariOutboxEntry *> *stillQueued = [remaining mutableCopy];
-  CanariRewriteOutboxMirror(stillQueued);
+  CanariRewriteOutboxMirror([parked arrayByAddingObjectsFromArray:stillQueued]);
   NSLog(@"[CanariPush] drainOutboxBackground: %lu sent, %lu remaining",
         (unsigned long)sentIds.count, (unsigned long)stillQueued.count);
   return (int)stillQueued.count;
@@ -2878,7 +3017,7 @@ static void CanariSendCallDecline(NSString *groupId, NSString *callId) {
           callId);
     return;
   }
-  BOOL sent = CanariSendQueuedMessagePush(ctx, secret, groupId, ciphertext, messageId, YES, NO) >= 0;
+  BOOL sent = CanariSendQueuedMessagePush(ctx, secret, groupId, ciphertext, messageId, YES, NO, NULL) >= 0;
   NSLog(@"[CanariCallKit] decline call=%@ sent=%d", callId, sent);
 }
 
@@ -2973,7 +3112,19 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
     NSLog(@"[CanariPush] handleQuickReplyAction: reply id=%@ NOT delivered by this drain "
           @"(remaining=%d) - notification left as-is, the entry stays in the outbox mirror",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)], remaining);
-    // `remaining` counts this reply while it is queued (a send by another drain is the branch
+    if (CanariOutboxEntryRefused(messageId)) {
+      // REFUSED FOR GOOD (a final 4xx: removed from the group, a rejected frame): waiting would be
+      // a lie - no drain will send it, and the retry would never end. The entry is marked
+      // unsendable, so the page adopts it FAILED with its Retry when the app opens (the one owner
+      // of the failed row); the user is told NOW, once, by the "not sent" notice - and gets no
+      // pending-sync notice. Android twin: UnsendableCause.REFUSED, with its nudge.
+      NSLog(@"[CanariPush] WARN handleQuickReplyAction: reply id=%@ REFUSED for good - the not-sent "
+            @"notice replaces the pending-sync one, no retry scheduled",
+            [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
+      CanariShowQuickReplyNotSent();
+      return YES;
+    }
+    // remaining counts this reply while it is queued (a send by another drain is the branch
     // above, read from the durable record).
     CanariMaybeNotifyPendingSync(remaining);
   }
