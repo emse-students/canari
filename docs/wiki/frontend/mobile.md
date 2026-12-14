@@ -6876,7 +6876,7 @@ for every size, and nothing whole in the page above what the server could take a
 - **The copy is a handle** - its path, stateless, re-checked on every call (`commands/picked_files.rs`)
   against an allowlist of PICKER COPIES ONLY, one predicate (`is_picker_copy`) shared with the sweep: a
   file whose parent is a `canari-pick-*` directory DIRECTLY under the canonical cache or temporary
-  directory, or a file under the share inbox. The rest of `Library/Caches` (WebKit caches, the gallery's
+  directory, or a FILE under the share inbox (never a subdirectory). The sweep takes its list of orphan directories when the page starts loading, BEFORE it can pick, and removes only that list in a blocking task (a pick made meanwhile is never in it; a panic of the task is logged). The rest of `Library/Caches` (WebKit caches, the gallery's
   decrypted staging) is out of reach: it was readable and deletable by the page in the first draft, the
   review of #4867 closed that. `inspect_picked_file` says its size and, for an MP4 or MOV,
   its duration (read from the `mvhd` box in Rust, `moov` before or after `mdat`, no decoder), before a

@@ -100,7 +100,7 @@ pub(crate) fn is_pick_dir(dir: &Path, roots: &[PathBuf]) -> bool {
 }
 
 /// Whether `path` (CANONICAL) is a picker copy: a file in a pick directory, or a file strictly under
-/// the share inbox. `<cache>/x`, `<cache>/other/x` and a path that resolved out of a pick directory
+/// the share inbox (a subdirectory is not one). `<cache>/x`, `<cache>/other/x` and a path that resolved out of a pick directory
 /// (a symlink, `..`) all fail, component-wise.
 pub(crate) fn is_picker_copy(path: &Path, roots: &[PathBuf], inbox: Option<&Path>) -> bool {
     if let Some(parent) = path.parent() {
@@ -108,7 +108,8 @@ pub(crate) fn is_picker_copy(path: &Path, roots: &[PathBuf], inbox: Option<&Path
             return true;
         }
     }
-    inbox.is_some_and(|inbox| path != inbox && path.starts_with(inbox))
+    // Only a FILE strictly under the inbox: a directory (or the inbox itself) is never a copy.
+    inbox.is_some_and(|inbox| path != inbox && path.starts_with(inbox) && path.is_file())
 }
 
 /// Turns what the dialog plugin returned - a `file://` URL on iOS, a plain path elsewhere - into a
@@ -459,24 +460,42 @@ pub(crate) fn release_copy(canonical: &Path, inbox: Option<&Path>) -> Result<(),
     Ok(())
 }
 
-/// [`sweep_orphan_pick_dirs`] on the app's cache directory; unresolved is said and sweeps nothing.
+/// Starts the orphan sweep for a page that is starting to load. THE LIST IS TAKEN HERE, before the
+/// page can pick, and the deletion (possibly seconds for a multi-GB copy) runs in a blocking task
+/// that removes ONLY that list: a pick made by the new page while it runs is never in it, so it can
+/// never be deleted by the sweep. A panic of the task is logged, never lost.
 #[cfg(target_os = "ios")]
-pub(crate) fn sweep_orphan_picks<R: Runtime>(app: &AppHandle<R>) {
-    match app.path().cache_dir() {
-        Ok(cache) => {
-            sweep_orphan_pick_dirs(&cache);
+pub(crate) fn start_orphan_sweep<R: Runtime>(app: &AppHandle<R>) {
+    let cache = match app.path().cache_dir() {
+        Ok(cache) => cache,
+        Err(e) => {
+            log::warn!("[PickedFiles] no cache directory to sweep for orphan picks: {e}");
+            return;
         }
-        Err(e) => log::warn!("[PickedFiles] no cache directory to sweep for orphan picks: {e}"),
+    };
+    let orphans = snapshot_orphan_pick_dirs(&cache);
+    log::info!(
+        "[PickedFiles] {} orphan pick directory(ies) to remove",
+        orphans.len()
+    );
+    if orphans.is_empty() {
+        return;
     }
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        remove_pick_dirs(&cache, &orphans);
+    });
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = task.await {
+            log::error!("[PickedFiles] the orphan sweep task failed: {e}");
+        }
+    });
 }
 
-/// Deletes every `canari-pick-*` directory directly under `cache_dir`: copies a page that died (or an
-/// app that was killed) mid-pick never released. Called off the page-load path (a blocking task)
-/// when a page starts loading - a fresh page holds no handle, so no copy under that name is wanted. ALLOWLIST: only a directory
-/// so named, directly under the cache; a failure to remove one is logged and the sweep goes on.
-/// Returns how many were removed.
+/// The `canari-pick-*` directories directly under `cache_dir` RIGHT NOW: copies a page that died
+/// (or an app that was killed) mid-pick never released. ALLOWLIST: only a directory so named,
+/// directly under the cache. Taken before the new page can pick, so it holds no live pick.
 #[cfg(any(target_os = "ios", test))]
-pub(crate) fn sweep_orphan_pick_dirs(cache_dir: &Path) -> usize {
+pub(crate) fn snapshot_orphan_pick_dirs(cache_dir: &Path) -> Vec<PathBuf> {
     let entries = match std::fs::read_dir(cache_dir) {
         Ok(e) => e,
         Err(e) => {
@@ -484,19 +503,30 @@ pub(crate) fn sweep_orphan_pick_dirs(cache_dir: &Path) -> usize {
                 "[PickedFiles] the cache could not be listed for orphan picks: {:?}",
                 e.kind()
             );
-            return 0;
+            return Vec::new();
         }
     };
-    let mut removed = 0;
-    for entry in entries.flatten() {
+    let roots = [cache_dir.to_path_buf()];
+    entries
+        .flatten()
+        .map(|entry| entry.path())
         // The commands' own predicate: a directory named for a pick, directly under the cache.
-        if !is_pick_dir(
-            &entry.path(),
-            std::slice::from_ref(&cache_dir.to_path_buf()),
-        ) {
+        .filter(|path| path.is_dir() && is_pick_dir(path, &roots))
+        .collect()
+}
+
+/// Deletes the directories of a [`snapshot_orphan_pick_dirs`] list, each re-checked against the
+/// allowlist; a failure to remove one is logged and the sweep goes on. Returns how many were removed.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn remove_pick_dirs(cache_dir: &Path, dirs: &[PathBuf]) -> usize {
+    let roots = [cache_dir.to_path_buf()];
+    let mut removed = 0;
+    for dir in dirs {
+        if !is_pick_dir(dir, &roots) {
+            log::warn!("[PickedFiles] a directory outside the allowlist was not removed");
             continue;
         }
-        match std::fs::remove_dir_all(entry.path()) {
+        match std::fs::remove_dir_all(dir) {
             Ok(()) => removed += 1,
             Err(e) => log::warn!(
                 "[PickedFiles] an orphan pick directory stays: {:?}",
@@ -629,8 +659,9 @@ mod tests {
                 .join("..")
                 .join("x")
         ));
-        // The inbox itself is not a copy.
+        // The inbox itself, and a directory under it, are not copies.
         assert!(!is_picker_copy(&inbox, &roots, Some(&inbox)));
+        assert!(!allowed(cache.join(SHARED_INBOX).join("share-1")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -801,12 +832,37 @@ mod tests {
         std::fs::write(other.join("keep.db"), b"x").expect("file");
         std::fs::write(cache.join(format!("{PICK_DIR_PREFIX}file")), b"x").expect("file");
 
-        assert_eq!(sweep_orphan_pick_dirs(&cache), 1);
+        let snapshot = snapshot_orphan_pick_dirs(&cache);
+        assert_eq!(snapshot, vec![pick.clone()]);
+        assert_eq!(remove_pick_dirs(&cache, &snapshot), 1);
 
         assert!(!pick.exists(), "the orphan pick directory goes");
         assert!(
             other.join("keep.db").exists(),
             "another directory is never touched"
+        );
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_pick_made_after_the_snapshot_survives_the_sweep() {
+        let cache = scratch("sweep-race");
+        let orphan = cache.join(format!("{PICK_DIR_PREFIX}old"));
+        std::fs::create_dir_all(&orphan).expect("dir");
+        std::fs::write(orphan.join("big.mov"), b"x").expect("file");
+
+        let snapshot = snapshot_orphan_pick_dirs(&cache);
+
+        // The new page picks while the (slow) deletion is still to run.
+        let fresh = cache.join(format!("{PICK_DIR_PREFIX}new"));
+        std::fs::create_dir_all(&fresh).expect("dir");
+        std::fs::write(fresh.join("live.mov"), b"x").expect("file");
+
+        assert_eq!(remove_pick_dirs(&cache, &snapshot), 1);
+        assert!(!orphan.exists(), "the orphan goes");
+        assert!(
+            fresh.join("live.mov").exists(),
+            "a later pick is never swept"
         );
         let _ = std::fs::remove_dir_all(&cache);
     }
