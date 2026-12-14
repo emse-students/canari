@@ -56,11 +56,11 @@ describe('the Mail thread grid', () => {
       thread.indexOf('data-mail-message-folded')
     );
     expect(folded).not.toMatch(/bg-cn-surface-alt|rounded-lg|px-3/);
-    // Bodies and the quote pill start at the inset: no indent class on the article.
-    const article = thread.slice(
-      thread.indexOf('<article'),
-      thread.indexOf('data-mail-message\n') + 20
-    );
+    // The hidden-messages pill sits in its own padded row, so the dividers stay continuous.
+    expect(thread).toMatch(/<div class="py-3" data-mail-thread-gap-row>\s*<Button/);
+    // Bodies and the quote pill start at the inset: no indent class on the article tag.
+    const article = /<article\s[^>]*data-mail-message[\s>][^>]*>/.exec(thread)?.[0] ?? '';
+    expect(article).toContain('py-3');
     expect(article).not.toMatch(/\b(pl|px|ml)-\d/);
   });
 });

@@ -384,15 +384,17 @@
       <div class="divide-cn-border flex flex-col divide-y" data-mail-thread-list>
         {#each layout as item, i (item.kind === 'gap' ? `gap-${i}` : item.message.id)}
           {#if item.kind === 'gap'}
-            <Button
-              variant="soft"
-              size="compact"
-              class="my-3 self-start rounded-full"
-              onclick={() => (showMiddle = true)}
-              data-mail-thread-gap
-            >
-              {m.mail_thread_hidden_messages({ count: item.count })}
-            </Button>
+            <div class="py-3" data-mail-thread-gap-row>
+              <Button
+                variant="soft"
+                size="compact"
+                class="rounded-full"
+                onclick={() => (showMiddle = true)}
+                data-mail-thread-gap
+              >
+                {m.mail_thread_hidden_messages({ count: item.count })}
+              </Button>
+            </div>
           {:else}
             {@const message = item.message}
             {@const quote = quotes.get(message.id)}
