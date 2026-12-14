@@ -132,6 +132,8 @@ cause, the measurement and the reader half are in
 | --- | --- | --- |
 | Short side | 720 px, never scaled up | C3's 720p, whichever way the phone was held |
 | Video bitrate | 2.5 Mb/s, LOWERED to fit `maxBytes` over the duration, floor 400 kb/s | C3: ~28 MB for 90 s; a longer video fits by losing bitrate, not by being cut |
+| Resolution ladder | 720, 540, 480, 360 (short side; `chat` starts at 540). The sharpest rung whose density is at least 0.054 bits per pixel per frame at 30 fps (720p = 1.5 Mb/s, 540p 0.84, 480p 0.66, 360p 0.37) | the 9 min 42 s clip measured 2026-12-14 got 0.49 Mb/s at 720p, blocky; at fixed bitrate a smaller picture is sharper. At 50 MB it now gets 360p, at 200 MB 720p. The frame rate stays a constant 30 (60 fps would cost twice for no reader) |
+| Quality warning | the composer toasts the expected resolution (`video_pick_lower_quality`) at pick when the ladder drops below the profile's own size | `reducedResolutionFor`; no trim UI exists yet ([backlog](../backlog.d/a-video-trim-in-the-post-composer.md)) |
 | Budget share | 90 % of `maxBytes` asked of the encoder | the fragments' boxes and a variable-rate encoder's overshoot |
 | Audio | AAC, 128 kb/s; an AAC-LC (`mp4a.40.2`) source at most 128 kb/s, or on an engine with no AAC encoder, is COPIED and budgeted at its measured bitrate | a copy loses nothing; a dearer track is re-encoded where it can be, so a long clip's video keeps its budget |
 | Frame rate | a CONSTANT 30 (`VIDEO_FRAME_RATE`), every source resampled onto the grid | the Canari camera's rate; a 60 fps clip costs twice for no reader, and a variable-rate one hands every player [timestamps to interpret](#constant-frame-rate-and-the-audio-holes-the-decoder-closes) |

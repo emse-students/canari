@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { m } from '$lib/paraglide/messages';
 
-const meta = vi.hoisted(() => ({ durationMs: null as number | null }));
+const meta = vi.hoisted(() => ({
+  durationMs: null as number | null,
+  width: 1280 as number | null,
+  height: 720 as number | null,
+}));
 vi.mock('$lib/reels/videoDuration', () => ({
-  readVideoMetadata: () => Promise.resolve({ durationMs: meta.durationMs, width: 1, height: 1 }),
+  readVideoMetadata: () =>
+    Promise.resolve({ durationMs: meta.durationMs, width: meta.width, height: meta.height }),
 }));
 vi.mock('$lib/media', () => ({
   looksLikeVideo: (f: File) => Promise.resolve(f.type.startsWith('video/')),
@@ -74,5 +79,32 @@ describe('withoutOverLongVideos', () => {
     meta.durationMs = 40 * 60_000;
     const photo = new File(['i'], 'p.jpg', { type: 'image/jpeg' });
     expect(await withoutOverLongVideos([photo, video], media(MIB100))).toEqual([photo]);
+  });
+});
+
+describe('the lower-quality warning', () => {
+  const MIB50 = 50 * 1024 * 1024;
+  it('warns with the expected resolution when the budget forces the rung below 720p', async () => {
+    meta.durationMs = 582_000;
+    expect(await withoutOverLongVideos([video], media(MIB50))).toEqual([video]);
+    expect(showToast).toHaveBeenCalledWith(m.video_pick_lower_quality({ resolution: 360 }));
+  });
+  it('stays silent when 720p fits (the same clip at 200 MiB, a short clip)', async () => {
+    meta.durationMs = 582_000;
+    await withoutOverLongVideos([video], media(200 * 1024 * 1024));
+    meta.durationMs = 60_000;
+    await withoutOverLongVideos([video], media(MIB50));
+    expect(showToast).not.toHaveBeenCalled();
+  });
+  it('stays silent for a source that is simply small, or whose size is unreadable', async () => {
+    meta.durationMs = 582_000;
+    meta.width = 640;
+    meta.height = 360;
+    await withoutOverLongVideos([video], media(MIB50));
+    meta.width = null;
+    await withoutOverLongVideos([video], media(MIB50));
+    expect(showToast).not.toHaveBeenCalled();
+    meta.width = 1280;
+    meta.height = 720;
   });
 });

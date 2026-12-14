@@ -452,6 +452,7 @@
   "video_prepare_cancel": "Annuler la préparation de la vidéo",
   "video_prepare_unreadable": "Cette vidéo ne peut pas être lue.",
   "video_pick_too_long": "Vidéo trop longue : {minutes} min maximum.",
+  "video_pick_lower_quality": "Vidéo longue : elle sera envoyée en {resolution}p pour tenir dans la limite de taille. Raccourcissez-la pour garder une image plus nette.",
   "video_prepare_too_long": "Cette vidéo est trop longue pour être envoyée.",
   "video_prepare_unsupported": "Cet appareil ne sait pas préparer cette vidéo.",
   "video_prepare_failed": "La préparation de la vidéo a échoué. Réessayez.",

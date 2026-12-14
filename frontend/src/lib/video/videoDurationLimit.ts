@@ -2,7 +2,12 @@ import { m } from '$lib/paraglide/messages';
 import { looksLikeVideo, type MediaService } from '$lib/media';
 import { readVideoMetadata } from '$lib/reels/videoDuration';
 import { showToast } from '$lib/stores/toast.svelte';
-import { VIDEO_BUDGET_SHARE, VIDEO_MIN_BITRATE } from './videoEncodingPlan';
+import {
+  AUDIO_BITRATE,
+  VIDEO_BUDGET_SHARE,
+  VIDEO_MIN_BITRATE,
+  planVideoEncoding,
+} from './videoEncodingPlan';
 
 /**
  * The longest video, in seconds, that could EVER fit under `maxBytes`: the point where
@@ -20,6 +25,30 @@ export function maxVideoSeconds(maxBytes: number): number {
 /** {@link maxVideoSeconds} in whole minutes, rounded DOWN: the number the member is told. */
 export function maxVideoMinutes(maxBytes: number): number {
   return Math.floor(maxVideoSeconds(maxBytes) / 60);
+}
+
+/**
+ * The short side the encoder will most likely give a picked video, when the budget forces it below
+ * what the video would otherwise get - or `null` when it keeps its full resolution (or cannot be
+ * planned: the encoder's own refusal stays the authority). The source's audio is unknown at pick,
+ * so the encoded cost is assumed.
+ */
+export function reducedResolutionFor(
+  facts: { width: number | null; height: number | null; durationSeconds: number },
+  maxBytes: number
+): number | null {
+  if (facts.width === null || facts.height === null) return null;
+  const plan = planVideoEncoding(
+    {
+      displayWidth: facts.width,
+      displayHeight: facts.height,
+      durationSeconds: facts.durationSeconds,
+      audioBitrate: AUDIO_BITRATE,
+    },
+    maxBytes
+  );
+  if (typeof plan === 'string' || !plan.reduced) return null;
+  return Math.min(plan.width, plan.height);
 }
 
 /**
@@ -64,7 +93,7 @@ export async function withoutOverLongVideos(
       kept.push(file);
       continue;
     }
-    const { durationMs } = await readVideoMetadata(file);
+    const { durationMs, width, height } = await readVideoMetadata(file);
     if (durationMs === null) {
       console.warn(`[VIDEO-LIMIT] ${file.name}: duration unreadable, left to the encoder to judge`);
     }
@@ -74,6 +103,18 @@ export async function withoutOverLongVideos(
       );
       showToast(m.video_pick_too_long({ minutes: maxVideoMinutes(limits.maxPlaintextBytes) }));
       continue;
+    }
+    if (durationMs !== null) {
+      const reduced = reducedResolutionFor(
+        { width, height, durationSeconds: durationMs / 1000 },
+        limits.maxPlaintextBytes
+      );
+      if (reduced !== null) {
+        console.info(
+          `[VIDEO-LIMIT] ${file.name} lasts ${Math.round(durationMs / 1000)} s: expected ${reduced}p, member warned`
+        );
+        showToast(m.video_pick_lower_quality({ resolution: reduced }));
+      }
     }
     kept.push(file);
   }
