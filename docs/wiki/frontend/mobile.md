@@ -6788,6 +6788,7 @@ Each line was either explained and made one honest line, or fixed where it start
   and when the runtime warns it adds ONE info line (the runtime's own warning is the accusation) naming the id's age and the frames that registered
   it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
   command answered twice. The next log decides the owner; muting the line would hide it.
+  (1.10.1: the audit line never reached the log; see the 1.10.0 section below, which holds the mechanism now.)
 
 ## The lines of the 1.10.0 log (owner's Mi 9T, 2026-12-10)
 
@@ -6797,16 +6798,43 @@ Six recurring lines, read against `main` (the build that wrote the log predates 
   `[MAIL-WATCH] stop`). Already fixed by #4691 (`closed_by_us` typed at the throw, section above); the 1.10.0 build was cut before it.
   The one real case (`[MAIL-SOCKET] ended {"kind":"failed"}`, then the same error, then `[MAIL-UI] the thread did not open (transport)`)
   is reported properly: `MailThread.load` keeps the failure, draws the retry button and warns once with the kind.
-- **`last-visible measure: row N (...) is drawn but has no msg- element`** (107 W). The hidden members
-  of a multi-media stack (#4670) are rows of `messageRows` but only the lead is drawn, so they have no
-  element by design. `stackLeadOfMembers` and `boxElementId` (`utils/chat/mediaBatchGrouping.ts`) send
-  the measure to the lead's element; a row with no element at all still warns. No `NaN` source exists in
-  that line (the index is an integer and the id is sliced), so none was changed.
-- **`[TAURI] Couldn't find callback id N`** (30 W). NOT established: the log predates the audit line of
-  #4691 (id age and registering frames), so the next log decides. Nothing was changed.
-- **Svelte `derived_inert`** (8 W). The warning has no component; `svelteWarningAudit.ts` adds one info
-  line with the reading frames (the warning is synchronous with the read). The fix follows the next log;
-  the entry stays in `backlog.d/the-1-5-1-pixel-log-...`.
+- **`last-visible measure: row N (...) is drawn but has no msg- element`** (107 W). **THE 1.10.1 LOG
+  (260 W, five rows, Android) SHOWED THIS NOTE WAS WRONG: it was closed as fixed and was not.** The
+  stack members of #4670 are mapped to their lead (`stackLeadOfMembers`, `boxElementId` in
+  `utils/chat/mediaBatchGrouping.ts`), and a window cut by an edge is already widened to whole sends
+  (`sliceAlignedToBatchRuns`); a sweep of every window over a thread of sends finds no member
+  without its lead, and `MessageBubble` gives every row, system or not, one `msg-` element. So the
+  cause is NOT established: the remaining candidate is a measure that runs before the DOM holds the
+  rows its derived window already names. What the 1.10.1 build did wrong was LOG EVERY PROBE: the same
+  row stays boxless through hundreds of scroll measures. Now one line per row per thread
+  (`BoxlessLedger`, `utils/chat/visibleRow.ts`), carrying what tells the causes apart: the row's role
+  (stack member or plain row), the count drawn and the count of `msg-` elements in the DOM. The next
+  log decides; the search itself was never steered by a boxless row.
+- **`[TAURI] Couldn't find callback id N`** (73 + 33 W in the 1.10.1 logs). The audit line of #4691
+  NEVER appeared beside them, in either log, while other info lines did. The audit used to wrap
+  `console.warn` a second time, after the app's own wrapper (`logTruncate.ts`); the exact reason it
+  stayed silent in the release build was not reproduced (every order tried, in happy-dom and in a
+  minified build, worked). So the audits no longer wrap anything: they register an observer on the ONE
+  wrapper that feeds the in-app log (`observeConsoleWarnings`), called synchronously after the line is
+  written, with the caller's stack; a warning that reaches the log reaches the audit. A device without
+  the runtime's registry now says so (warning under Tauri, debug elsewhere) instead of installing
+  nothing. `diagnosticAudits.install.test.ts` runs the real install order and asserts the audit line
+  is in the log. The id age still decides what the callback was (seconds: a stream; milliseconds: a
+  command answered twice).
+- **Svelte `derived_inert`** (9 W in the 1.10.1 log). Same silence, same mechanism and same fix: the
+  `I [SVELTE] derived_inert read by <frames>` line follows the warning through the observer. The fix
+  of the read itself follows the next log; the entry stays in `backlog.d/the-1-5-1-pixel-log-...`.
+- **`[POSTS] attached form <id> is not readable by this reader - not drawn`** (12 W, iOS, 1.10.1).
+  The server ANSWERED (the form is not readable by this viewer), so it is an answer, said once per form
+  id per session (`warnedUnreadableForms`, `posts/attachedForms.svelte.ts`), not once per card draw.
+  NOT changed server-side: `post.forms` lists forms by the author's attachment, and whether THIS viewer
+  may read one is a decision of the forms service, so omitting it in the post read would copy that
+  decision into the social service (a second place to disagree). The client keeps asking, once.
+- **`[GroupMembers]` bare warn.** A failed roster read used to empty `groupMembers`, `groupMembersWithoutDevice`
+  and `groupMembersJoining` for any error, so the list flashed empty on a weak network. Now
+  `rosterReadVerdict` (`utils/chat/rosterReadFailure.ts`) classifies by TYPE: no answer keeps the last
+  list (warn, the raw rejection's class), the server's own refusal replaces it (warn, status and code),
+  an unclassified error keeps it and is an error line.
 - **`CanariFCM: fetchAvatar: transport failure ... (UnknownHostException) -> initials`** (6 W). One
   request per push, no retry. `UnknownHostException` alone is NOT proof of offline (a wrong baked host,
   a DNS misconfiguration, a private DNS all throw it with a network present): it is info only when the OS
