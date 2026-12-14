@@ -463,7 +463,6 @@ services:
       GARAGE_ACCESS_KEY_ID: ${GARAGE_ACCESS_KEY_ID:?GARAGE_ACCESS_KEY_ID is required - set via CD secrets or .env}
       GARAGE_SECRET_ACCESS_KEY: ${GARAGE_SECRET_ACCESS_KEY:?GARAGE_SECRET_ACCESS_KEY is required - set via CD secrets or .env}
       GARAGE_BUCKET: ${GARAGE_BUCKET:-canari-media-dev}
-      MEDIA_MAX_SIZE_MB: "${MEDIA_MAX_SIZE_MB:-50}"
       # The live switch's relay (lives-mode.ts), through the mesh: the code's default names
       # social-service directly, around its rotation.
       SOCIAL_SERVICE_URL: http://mesh:3014

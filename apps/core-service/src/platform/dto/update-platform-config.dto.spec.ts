@@ -145,12 +145,13 @@ describe('UpdatePlatformConfigDto.callRelay', () => {
  * Each retention duration takes a whole number of days within its column's CHECK (migration 025):
  * a 0 would delete new content at the next sweep, and Postgres would refuse it as a 500.
  */
-describe('UpdatePlatformConfigDto retention durations', () => {
+describe('UpdatePlatformConfigDto retention durations and the upload ceiling', () => {
   it.each([
     ['retentionReelDays', 1, 3650],
     ['retentionLiveReplayDays', 1, 365],
     ['retentionChatReelDays', 1, 365],
     ['retentionIdleFileDays', 1, 3650],
+    ['mediaMaxMb', 10, 1000],
   ])('%s accepts %d to %d days and nothing else', async (key, min, max) => {
     const errorsFor = (value: unknown) =>
       validate(plainToInstance(UpdatePlatformConfigDto, { [key]: value }));

@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import {
+  MEDIA_MAX_MB,
   PlatformConfig,
   type CallAnswerUnlockMode,
   type CallRelay,
@@ -69,6 +70,7 @@ export type PlatformConfigPublic = {
   mailMode: MailMode;
   groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
+  mediaMaxMb: number;
 } & RetentionDays;
 
 /**
@@ -122,6 +124,7 @@ const DEFAULT_ROW: PlatformConfig = {
   mailMode: 'off',
   groupCallsMode: 'off',
   callRelay: 'none',
+  mediaMaxMb: MEDIA_MAX_MB.default,
   lydiaContractAnniversary: null,
   lydiaContract: null,
   ...retentionDefaults(),
@@ -398,6 +401,14 @@ export class PlatformService implements OnModuleInit {
       }
       changes.callRelay = dto.callRelay;
     }
+    if (dto.mediaMaxMb !== undefined) {
+      // The ceiling of every upload on the estate (posts, messages, documents) turns on it, and the
+      // load on the server with it, so who moved it, and when, is a warn line.
+      if (dto.mediaMaxMb !== row.mediaMaxMb) {
+        this.logger.warn(`mediaMaxMb ${row.mediaMaxMb} -> ${dto.mediaMaxMb} by=${by}`);
+      }
+      changes.mediaMaxMb = dto.mediaMaxMb;
+    }
     let retentionMoved = false;
     for (const setting of RETENTION_SETTINGS) {
       const wanted = dto[setting.key];
@@ -447,7 +458,7 @@ export class PlatformService implements OnModuleInit {
     this.configInFlight = null;
     const saved = await this.repo.findOneOrFail({ where: { id: 1 } });
     this.logger.debug(
-      `Platform config updated fields=${Object.keys(changes).join(',') || 'none'} maintenance=${saved.maintenanceEnabled} minClient=${saved.minClientVersion} paymentProvider=${saved.paymentProvider} callsMode=${saved.callsMode} livesMode=${saved.livesMode} pushMode=${saved.pushMode} checkpointSkipMode=${saved.checkpointSkipMode} callAnswerUnlockMode=${saved.callAnswerUnlockMode} liveReplaysMode=${saved.liveReplaysMode} mailMode=${saved.mailMode} groupCallsMode=${saved.groupCallsMode} callRelay=${saved.callRelay} retention=${RETENTION_SETTINGS.map((setting) => `${setting.key}:${saved[setting.key]}`).join(',')}`
+      `Platform config updated fields=${Object.keys(changes).join(',') || 'none'} maintenance=${saved.maintenanceEnabled} minClient=${saved.minClientVersion} paymentProvider=${saved.paymentProvider} callsMode=${saved.callsMode} livesMode=${saved.livesMode} pushMode=${saved.pushMode} checkpointSkipMode=${saved.checkpointSkipMode} callAnswerUnlockMode=${saved.callAnswerUnlockMode} liveReplaysMode=${saved.liveReplaysMode} mailMode=${saved.mailMode} groupCallsMode=${saved.groupCallsMode} callRelay=${saved.callRelay} mediaMaxMb=${saved.mediaMaxMb} retention=${RETENTION_SETTINGS.map((setting) => `${setting.key}:${saved[setting.key]}`).join(',')}`
     );
     // Media-service HOLDS the durations it stamps (it has no database): told after the save, it
     // re-reads them. Best-effort and logged; the save stands either way.
@@ -601,6 +612,7 @@ function toPublic(row: PlatformConfig): PlatformConfigPublic {
     mailMode: row.mailMode,
     groupCallsMode: row.groupCallsMode,
     callRelay: row.callRelay,
+    mediaMaxMb: row.mediaMaxMb,
     retentionReelDays: row.retentionReelDays,
     retentionLiveReplayDays: row.retentionLiveReplayDays,
     retentionChatReelDays: row.retentionChatReelDays,

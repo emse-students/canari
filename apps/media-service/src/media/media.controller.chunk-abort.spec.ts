@@ -95,6 +95,17 @@ describe('DELETE upload/chunk/:id', () => {
 });
 
 describe('POST upload/chunk/:id', () => {
+  // The ceiling is the platform setting, read per request through the relay (media-limit.ts).
+  const realFetch = global.fetch;
+  beforeEach(() => {
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ maxMb: 200 }) });
+  });
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
   const file = { buffer: Buffer.from('abc'), mimetype: 'application/octet-stream', size: 3 };
 
   it('another member gets a 403 and nothing is appended', async () => {

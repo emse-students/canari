@@ -17,6 +17,7 @@ import {
   CALL_RELAYS,
   CHECKPOINT_SKIP_MODES,
   GROUP_CALLS_MODES,
+  MEDIA_MAX_MB,
   LIVES_MODES,
   LIVE_REPLAYS_MODES,
   MAIL_MODES,
@@ -136,4 +137,14 @@ export class UpdatePlatformConfigDto {
   @Min(bounds('retentionIdleFileDays').minDays)
   @Max(bounds('retentionIdleFileDays').maxDays)
   retentionIdleFileDays?: number;
+
+  /**
+   * The largest upload in MB (migration 049), within its column's CHECK so a value Postgres would
+   * refuse as a 500 is a 400 here. A ceiling, not a target.
+   */
+  @IsOptional()
+  @IsInt()
+  @Min(MEDIA_MAX_MB.min)
+  @Max(MEDIA_MAX_MB.max)
+  mediaMaxMb?: number;
 }
