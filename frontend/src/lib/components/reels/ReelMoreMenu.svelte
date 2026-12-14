@@ -114,7 +114,7 @@
     <div
       bind:this={menuEl}
       style:z-index={layer.z}
-      class="glass-chrome border-cn-border absolute right-full bottom-0 mr-2 flex w-56 max-w-[70vw] flex-col gap-0.5 overflow-auto rounded-xl p-1.5"
+      class="glass-chrome border-cn-border absolute right-full bottom-0 mr-2 flex max-h-[calc(100dvh-4rem)] w-56 max-w-[70vw] flex-col gap-0.5 overflow-y-auto rounded-xl p-1.5"
       role="menu"
       aria-label={m.post_more_actions_label()}
       tabindex="-1"

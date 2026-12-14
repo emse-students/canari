@@ -1,19 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
-import { ACTIONS_MARGIN_REM, TEXT_MARGIN_REM, landscapeZones } from './landscapeLayout';
-
-vi.spyOn(console, 'debug').mockImplementation(() => {});
+import { describe, expect, it } from 'vitest';
+import { TEXT_MARGIN_REM, landscapeZones } from './landscapeLayout';
 
 describe('landscapeZones', () => {
   it('puts nothing in a picture that fills the width', () => {
-    expect(landscapeZones(0)).toEqual({ textInMargin: false, actionsInMargin: false });
+    expect(landscapeZones(0)).toEqual({ textInMargin: false });
   });
 
-  it('puts the actions in a margin of 7rem and the text only from 14rem', () => {
-    expect(landscapeZones(ACTIONS_MARGIN_REM * 16)).toEqual({
-      textInMargin: false,
-      actionsInMargin: true,
-    });
-    expect(landscapeZones(ACTIONS_MARGIN_REM * 16 - 1).actionsInMargin).toBe(false);
+  it('puts the text in the margin only from 14rem', () => {
     expect(landscapeZones(TEXT_MARGIN_REM * 16).textInMargin).toBe(true);
     expect(landscapeZones(TEXT_MARGIN_REM * 16 - 1).textInMargin).toBe(false);
   });

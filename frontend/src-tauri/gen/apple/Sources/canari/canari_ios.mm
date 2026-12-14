@@ -1102,17 +1102,6 @@ static void CanariWillTransitionToSize(id self, SEL _cmd, CGSize size,
       }];
 }
 
-/// THE STATUS BAR, HIDDEN WHILE THE CANAREELS VIEWER IS TURNED (2026-12-14). tao's controller answers
-/// `prefersStatusBarHidden` from this flag; the page's `canariStatusBar` message flips it and asks
-/// UIKit to re-read it.
-static BOOL g_canariStatusBarHidden = NO;
-typedef BOOL (*CanariPrefersStatusBarHiddenIMP)(id, SEL);
-static CanariPrefersStatusBarHiddenIMP CanariOrigPrefersStatusBarHidden = NULL;
-
-static BOOL CanariPrefersStatusBarHidden(id self, SEL _cmd) {
-  return g_canariStatusBarHidden ? YES : CanariOrigPrefersStatusBarHidden(self, _cmd);
-}
-
 /// Installs the hooks on tao's controller, each once: the orientation mask, the safe-area change and
 /// the turn's held picture.
 static void CanariInstallOrientationHook(NSString *where) {
@@ -1120,10 +1109,6 @@ static void CanariInstallOrientationHook(NSString *where) {
     CanariOrigSupportedOrientations = (CanariSupportedOrientationsIMP)CanariHookTaoController(
         @selector(supportedInterfaceOrientations), (IMP)CanariSupportedOrientations,
         @"supported-orientations", where);
-  }
-  if (CanariOrigPrefersStatusBarHidden == NULL) {
-    CanariOrigPrefersStatusBarHidden = (CanariPrefersStatusBarHiddenIMP)CanariHookTaoController(
-        @selector(prefersStatusBarHidden), (IMP)CanariPrefersStatusBarHidden, @"status-bar", where);
   }
   if (CanariOrigSafeAreaDidChange == NULL) {
     CanariOrigSafeAreaDidChange = (CanariSafeAreaDidChangeIMP)CanariHookTaoController(
@@ -1194,36 +1179,6 @@ static void CanariApplyOrientation(NSString *mode) {
   CanariApplyOrientation([message.body isKindOfClass:[NSString class]] ? message.body : @"");
 }
 @end
-
-@interface CanariStatusBarHandler : NSObject <WKScriptMessageHandler>
-@end
-@implementation CanariStatusBarHandler
-- (void)userContentController:(WKUserContentController *)controller
-      didReceiveScriptMessage:(WKScriptMessage *)message {
-  NSString *body = [message.body isKindOfClass:[NSString class]] ? message.body : @"";
-  if (![body isEqualToString:@"hide"] && ![body isEqualToString:@"show"]) {
-    NSLog(@"[CanariStatusBar] unknown message ignored");
-    return;
-  }
-  CanariInstallOrientationHook(@"a status bar request");
-  g_canariStatusBarHidden = [body isEqualToString:@"hide"];
-  NSLog(g_canariStatusBarHidden ? @"[CanariStatusBar] hidden" : @"[CanariStatusBar] shown");
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [CanariFindWebView().window.rootViewController setNeedsStatusBarAppearanceUpdate];
-  });
-}
-@end
-
-static void CanariObserveStatusBar(void) {
-  static CanariStatusBarHandler *handler = nil;
-  WKWebView *webView = CanariFindWebView();
-  if (webView == nil || handler != nil) {
-    return;
-  }
-  handler = [CanariStatusBarHandler new];
-  [webView.configuration.userContentController addScriptMessageHandler:handler name:@"canariStatusBar"];
-  NSLog(@"[CanariStatusBar] listening for the page's status bar requests");
-}
 
 static void CanariObserveOrientation(void) {
   static CanariOrientationHandler *handler = nil;
@@ -2164,7 +2119,6 @@ static void CanariOnDidBecomeActive(__unused NSNotification *note) {
   CanariObserveDocumentScrollRange();
   CanariObserveTheme();
   CanariObserveOrientation();
-  CanariObserveStatusBar();
   CanariObserveCamera();
   CanariRegisterCallPageHandlers(@"activation");
   CanariHideKeyboardAccessoryBar();

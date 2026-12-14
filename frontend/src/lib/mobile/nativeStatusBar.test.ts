@@ -44,10 +44,13 @@ describe('holdStatusBarHidden', () => {
     expect(android).toEqual([true, false]);
   });
 
-  it('tells iOS "hide" then "show"', () => {
+  it('leaves iOS to the OS: nothing is posted, and it says so', () => {
     runtime.ios = true;
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
     holdStatusBarHidden('test')();
-    expect(ios).toEqual(['hide', 'show']);
+    expect(ios).toEqual([]);
+    expect(android).toEqual([]);
+    expect(debug.mock.calls.some((c) => String(c[0]).includes('iOS leaves the bar'))).toBe(true);
   });
 
   it('counts holders: the bar returns when the last one lets go', () => {
@@ -76,5 +79,22 @@ describe('holdStatusBarHidden', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => holdStatusBarHidden('test')).not.toThrow();
     expect(error).toHaveBeenCalled();
+  });
+
+  it('still posts "show" on release after a refused "hide"', () => {
+    runtime.android = true;
+    const calls: boolean[] = [];
+    win.canariTheme = {
+      setStatusBarHidden: (h) => {
+        calls.push(h);
+        if (h) throw new Error('refused');
+      },
+    };
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const release = holdStatusBarHidden('test');
+    expect(error).toHaveBeenCalledTimes(1);
+    release();
+    expect(calls).toEqual([true, false]);
+    expect(error).toHaveBeenCalledTimes(1);
   });
 });

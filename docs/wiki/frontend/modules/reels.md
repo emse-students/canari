@@ -1028,18 +1028,22 @@ below; **owed on both phones**
   area), no longer a row of the column.
 - **Landscape on a phone** (`turnedOverVideo`: native, turned, a landscape video; the viewer's
   `landscapePhone` for the chrome). The video stays whole, contained, never cropped (#4874); the
-  controls leave the picture: the **status bar** is hidden (`mobile/nativeStatusBar.ts`: Android
-  `canariTheme.setStatusBarHidden`, iOS `canariStatusBar` message answered by a hooked
-  `prefersStatusBarHidden` on tao's controller; counted, released on leave), the **"Pour toi /
+  controls leave the picture: on Android the **status bar** is hidden (`mobile/nativeStatusBar.ts`:
+  `canariTheme.setStatusBarHidden`, counted, released on leave, and shown again by `pageReady` when a
+  reloaded document holds no request). **On iOS the code does nothing**: Info.plist keeps
+  `UIViewControllerBasedStatusBarAppearance` false (the bar's style follows the theme), so UIKit never
+  asks `prefersStatusBarHidden`; on a notched iPhone the OS itself hides the bar in landscape, which
+  the lead confirms on the bench iPhone 12 (no claim that this code hides it). The **"Pour toi /
   Récents" tabs** are not drawn, the **column** is drawn on the slide at the right edge,
   vertically centred and inside `--safe-area-inset-right` (so no icon is clipped, the heart
   included), and the **author and caption** go to the LEFT margin the contained video leaves when
   it is at least 14rem wide (`reels/landscapeLayout.ts`, the frame's box exposed by `ReelFrame`'s
   bindable `box`), else stay in the frame over their scrim. The **seek line sits on the
   picture's own bottom edge**, full picture width: no bottom safe-area inset is paid in landscape
-  (`playerSafeBottom` off, `data-reel-caption-inset="none"`). The iOS and Android native halves
-  could not be compiled in the session that wrote them; the lead's reading on a phone is what proves
-  them.
+  (`playerSafeBottom` off, `data-reel-caption-inset="none"`). The Android native half
+  could not be compiled in the session that wrote it; hiding the bar makes Android dispatch new
+  insets, which `applyKeyboardInsets` republishes as the safe area, but that was not observed: the
+  lead's reading on a phone is what proves it.
 - **The heart says "I reacted"** (`reels/reelRail.ts`): a post carries reactions of several kinds,
   one per reader, and the rail has room for one. Empty with no reaction, red with "J'aime", and
   **the reader's OWN emoji in its place for any other kind** (lead's decision after review,

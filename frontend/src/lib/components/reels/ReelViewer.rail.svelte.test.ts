@@ -16,6 +16,8 @@ import { pushHistoryOverlay } from '$lib/utils/historyOverlayStack';
 import { showToast } from '$lib/stores/toast.svelte';
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
 import { m } from '$lib/paraglide/messages';
+import { reportPost } from '$lib/posts/reportComment';
+import { reportReasons } from '$lib/moderation/reasons';
 
 vi.mock('$lib/reels/reelPreload', () => ({
   ReelPreload: class {
@@ -35,6 +37,10 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/posts/api')>()),
   addReaction: vi.fn(),
   removeReaction: vi.fn(),
+}));
+vi.mock('$lib/posts/reportComment', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/posts/reportComment')>()),
+  reportPost: vi.fn(),
 }));
 vi.mock('$lib/components/posts/PostShareSheet.svelte', async () => ({
   default: (await import('./PostShareSheetStub.test-helper.svelte')).default,
@@ -104,6 +110,8 @@ beforeEach(() => {
   signInForOwedWrites('alice');
   vi.mocked(addReaction).mockReset();
   vi.mocked(removeReaction).mockReset();
+  vi.mocked(reportPost).mockReset();
+  vi.mocked(showToast).mockClear();
   vi.mocked(pushHistoryOverlay).mockClear();
 });
 afterEach(() => {
@@ -646,4 +654,54 @@ it('a change of order with the comments open closes them: the reel is full size 
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
   await settle();
   expect(q('[data-post-media-stub]')!.getAttribute('data-post-media-stub')).toBe('m-c');
+});
+
+/** The reason dialog's buttons by their visible text, for the one that sends. */
+const dialogButton = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('button')].find(
+    (b) => b.textContent?.trim() === label
+  );
+
+it('a report that throws is logged, toasted as an error, and the dialog closes', async () => {
+  vi.mocked(reportPost).mockRejectedValue(new Error('boom'));
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await render(post('a', { canReport: true }), 'alice');
+  await click('[data-reel-more-button]');
+  await click('[data-reel-report]');
+  const reasonButton = dialogButton(reportReasons()[0].label);
+  reasonButton!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  await settle();
+  dialogButton(m.report_dialog_submit_button())!.dispatchEvent(
+    new MouseEvent('click', { bubbles: true, cancelable: true })
+  );
+  await settle();
+  expect(reportPost).toHaveBeenCalledTimes(1);
+  expect(error).toHaveBeenCalled();
+  expect(showToast).toHaveBeenCalledWith(m.post_unable_to_report(), 'error');
+  expect(document.body.textContent).not.toContain(m.report_dialog_submit_button());
+  error.mockRestore();
+});
+
+it('opening and closing the menu in a loop leaves the history length unchanged', async () => {
+  await render(post('a'), 'alice');
+  const before = history.length;
+  for (let i = 0; i < 4; i++) {
+    await click('[data-reel-more-button]');
+    expect(q('[data-reel-more-menu]')).not.toBeNull();
+    await click('[data-reel-more-button]');
+    expect(q('[data-reel-more-menu]')).toBeNull();
+  }
+  expect(history.length).toBe(before);
+});
+
+it('Back with the menu open closes only the menu, not the viewer', async () => {
+  const { onClose } = await render(post('a'), 'alice');
+  const mark = vi.mocked(pushHistoryOverlay).mock.calls.length;
+  await click('[data-reel-more-button]');
+  const pushed = vi.mocked(pushHistoryOverlay).mock.calls.slice(mark);
+  expect(pushed.length).toBeGreaterThan(0);
+  (pushed.at(-1)![0] as () => void)();
+  await settle();
+  expect(q('[data-reel-more-menu]')).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
 });
