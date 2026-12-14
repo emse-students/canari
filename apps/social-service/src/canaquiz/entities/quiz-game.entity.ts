@@ -60,6 +60,18 @@ export class QuizGame {
   @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   questions: GameQuestion[];
 
+  /** The host's choice at launch: a visitor with no account may join with the code (migration 214). */
+  @Column({ type: 'boolean', default: false })
+  guestsAllowed: boolean;
+
+  /** The host's choice at launch: every player picks a pseudonym, a member is not shown by their name. */
+  @Column({ type: 'boolean', default: false })
+  pseudonyms: boolean;
+
+  /** The host closed the lobby: no NEW player joins, one already in the game may still rejoin. */
+  @Column({ type: 'boolean', default: false })
+  joinsClosed: boolean;
+
   /** What the 30-day results sweep (slice 4) keys on, with `createdAt` for a game never finished. */
   @Column({ type: 'timestamptz', nullable: true })
   finishedAt: Date | null;

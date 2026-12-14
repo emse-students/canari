@@ -1,0 +1,5 @@
+{
+  "type": "quiz_guest",
+  "subjectPrefix": "qg:",
+  "note": "The guest game token: an HS256 JWT signed with JWT_SECRET, claim `type` = type, `sub` = subjectPrefix + the player id, `gid` = the game id. social-service mints and reads it; chat-gateway opens a receive-only socket for it. Both sides read this file in their specs."
+}

@@ -15,13 +15,21 @@ describe('CanaquizGameController', () => {
       join: jest.fn().mockResolvedValue({}),
       next: jest.fn().mockResolvedValue({}),
       answer: jest.fn().mockResolvedValue({}),
+      setJoinsOpen: jest.fn().mockResolvedValue({}),
     };
     const controller = new CanaquizGameController(service as never);
-    await controller.create('u1', 'quiz', { mode: 'phones' });
+    await controller.create('u1', 'quiz', { mode: 'phones', guestsAllowed: true });
+    await controller.joins('u1', 'game', { open: false });
+    await controller.joins('u1', 'game', { open: 'false' }); // only a real true opens
     await controller.join('u2', { code: '123456', pseudonym: 'Zo' });
     await controller.next('u1', 'game', { from: 'reveal' });
     await controller.answer('u2', 'game', { questionIndex: 0, answer: { value: true } });
-    expect(service.createGame).toHaveBeenCalledWith('u1', 'quiz', 'phones');
+    expect(service.createGame).toHaveBeenCalledWith('u1', 'quiz', 'phones', {
+      guestsAllowed: true,
+      pseudonyms: false,
+    });
+    expect(service.setJoinsOpen).toHaveBeenNthCalledWith(1, 'game', 'u1', false);
+    expect(service.setJoinsOpen).toHaveBeenNthCalledWith(2, 'game', 'u1', false);
     expect(service.join).toHaveBeenCalledWith('u2', '123456', 'Zo');
     expect(service.next).toHaveBeenCalledWith('game', 'u1', 'reveal');
     expect(service.answer).toHaveBeenCalledWith('game', 'u2', 0, { value: true });

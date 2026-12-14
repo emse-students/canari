@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// `kind` is the `type` claim. core-service signs its ACCESS token without one and its REFRESH
 /// token with `"refresh"`, both with the same secret, so the signature alone does not say which of
 /// the two a client presented. Only an access token opens a socket ([`decode_access_claims`]).
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Claims {
     pub sub: String,
     pub exp: usize,
@@ -25,18 +25,51 @@ pub enum TokenRejection {
     NotAnAccessToken(String),
 }
 
+/// The `type` claim of a CanaQuiz guest game token and the prefix of its subject. One contract with
+/// social-service, which mints the token (`libs/contracts/canaquiz-guest-token.json`, asserted equal
+/// by both sides' tests).
+pub const GUEST_TOKEN_KIND: &str = "quiz_guest";
+pub const GUEST_SUBJECT_PREFIX: &str = "qg:";
+
+/// Who a socket upgrade token names.
+#[derive(Debug)]
+pub enum SocketIdentity {
+    /// An account's access token: the full socket.
+    Member(Claims),
+    /// A CanaQuiz guest game token: the receive-only game socket, nothing else.
+    Guest(Claims),
+}
+
+/// Verifies an HS256 token for `/api/ws`: an ACCESS token opens the member socket, a guest game
+/// token the receive-only one, anything else (a refresh token, any other kind) is refused.
+/// [`decode_access_claims`] stays the check of every route that is for accounts alone.
+pub fn decode_socket_claims(token: &str, secret: &[u8]) -> Result<SocketIdentity, TokenRejection> {
+    let claims = decode_claims(token, secret)?;
+    match claims.kind.as_deref() {
+        None | Some("access") => Ok(SocketIdentity::Member(claims)),
+        Some(GUEST_TOKEN_KIND) if claims.sub.starts_with(GUEST_SUBJECT_PREFIX) => {
+            Ok(SocketIdentity::Guest(claims))
+        }
+        Some(other) => Err(TokenRejection::NotAnAccessToken(other.to_string())),
+    }
+}
+
+fn decode_claims(token: &str, secret: &[u8]) -> Result<Claims, TokenRejection> {
+    let validation = Validation::new(Algorithm::HS256);
+    // jsonwebtoken 12 refuses an empty HMAC key here; `main` refuses to start without JWT_SECRET.
+    let key = DecodingKey::from_secret(secret).map_err(TokenRejection::Invalid)?;
+    Ok(decode::<Claims>(token, &key, &validation)
+        .map_err(TokenRejection::Invalid)?
+        .claims)
+}
+
 /// Verifies an HS256 token and accepts it only as an ACCESS token: no `type` claim, or `"access"`.
 ///
 /// The same check core-service makes on its own routes (`auth.controller.ts`), so a refresh token,
 /// which lives for days and is bound to a server-side session, never stands in for the short-lived
 /// access token at the socket.
 pub fn decode_access_claims(token: &str, secret: &[u8]) -> Result<Claims, TokenRejection> {
-    let validation = Validation::new(Algorithm::HS256);
-    // jsonwebtoken 12 refuses an empty HMAC key here; `main` refuses to start without JWT_SECRET.
-    let key = DecodingKey::from_secret(secret).map_err(TokenRejection::Invalid)?;
-    let claims = decode::<Claims>(token, &key, &validation)
-        .map_err(TokenRejection::Invalid)?
-        .claims;
+    let claims = decode_claims(token, secret)?;
     match claims.kind.as_deref() {
         None | Some("access") => Ok(claims),
         Some(other) => Err(TokenRejection::NotAnAccessToken(other.to_string())),
@@ -62,6 +95,76 @@ mod tests {
             &EncodingKey::from_secret(secret).unwrap(),
         )
         .unwrap()
+    }
+
+    fn guest_token(sub: &str) -> String {
+        token_for(sub, Some(GUEST_TOKEN_KIND))
+    }
+
+    fn token_for(sub: &str, kind: Option<&str>) -> String {
+        let claims = Claims {
+            sub: sub.into(),
+            exp: 4_000_000_000,
+            kind: kind.map(str::to_string),
+        };
+        encode(
+            &Header::new(Algorithm::HS256),
+            &claims,
+            &EncodingKey::from_secret(SECRET).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_guest_contract_is_the_one_social_service_mints() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../libs/contracts/canaquiz-guest-token.json"
+        );
+        let contract: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(contract["type"], GUEST_TOKEN_KIND);
+        assert_eq!(contract["subjectPrefix"], GUEST_SUBJECT_PREFIX);
+    }
+
+    #[test]
+    fn a_guest_token_opens_the_guest_socket_and_only_there() {
+        let signed = guest_token("qg:player-1");
+        assert!(matches!(
+            decode_socket_claims(&signed, SECRET),
+            Ok(SocketIdentity::Guest(_))
+        ));
+        // Every route that is for accounts alone refuses it.
+        assert!(matches!(
+            decode_access_claims(&signed, SECRET),
+            Err(TokenRejection::NotAnAccessToken(_))
+        ));
+    }
+
+    #[test]
+    fn a_guest_kind_with_an_account_subject_is_refused() {
+        // The kind alone is not the pass: the subject must be a guest's, so no account id can be
+        // spoofed into the routing key space of another account.
+        assert!(matches!(
+            decode_socket_claims(&guest_token("user-1"), SECRET),
+            Err(TokenRejection::NotAnAccessToken(_))
+        ));
+    }
+
+    #[test]
+    fn the_socket_still_takes_access_tokens_and_refuses_the_refresh_token() {
+        assert!(matches!(
+            decode_socket_claims(&token_for("user-1", None), SECRET),
+            Ok(SocketIdentity::Member(_))
+        ));
+        assert!(matches!(
+            decode_socket_claims(&token_for("user-1", Some("refresh")), SECRET),
+            Err(TokenRejection::NotAnAccessToken(_))
+        ));
+        assert!(matches!(
+            decode_socket_claims(&guest_token("qg:p"), b"another"),
+            Err(TokenRejection::Invalid(_))
+        ));
     }
 
     #[test]
