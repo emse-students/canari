@@ -132,7 +132,9 @@ describe('the outbox mirror - one lock, and the owner survives every native rewr
     expect(drain.split('CanariReadOutboxMirror()').length - 1).toBe(reads);
     expect(reads).toBe(1);
     expect(drain).toContain('canari_outbox_queued_count(foldDir.UTF8String)');
-    expect(ios).toContain('remaining = CanariDrainOutboxBackgroundLocked(ctx, receivedAtOut);');
+    expect(ios).toContain(
+      'remaining = CanariDrainOutboxBackgroundLocked(ctx, receivedAtOut, ownReplyId, ownRefusedOut);'
+    );
   });
 
   // Review of #3929: an ObjC exception must never unwind through the Rust frame holding the lock.

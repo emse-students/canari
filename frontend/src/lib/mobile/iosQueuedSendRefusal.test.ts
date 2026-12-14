@@ -154,7 +154,7 @@ describe('what the iOS drain and quick reply do with the verdict', () => {
 
   it('a permanent refusal plays the not-sent notice and skips the pending-sync one', () => {
     const reply = fn(mm, 'static BOOL CanariSendQuickReplyNatively');
-    const refusedBranch = reply.indexOf('CanariOutboxEntryRefused(messageId)');
+    const refusedBranch = reply.indexOf('if (ownRefused) {');
     const pending = reply.indexOf('CanariMaybeNotifyPendingSync(remaining)');
     expect(refusedBranch).toBeGreaterThan(-1);
     expect(reply.slice(refusedBranch, pending)).toContain('CanariShowQuickReplyNotSent();');
@@ -163,12 +163,16 @@ describe('what the iOS drain and quick reply do with the verdict', () => {
 
   it('nudges for a refusal in ANY drain, except the own entry of the quick reply (Android OutboxRetry.tells)', () => {
     expect(drain).toContain('refusedOthers++');
-    expect(drain).toContain('![entry.entryId isEqualToString:ownReplyId]');
+    expect(drain).toContain('if ([entry.entryId isEqualToString:ownReplyId]) {');
     const nudge = drain.slice(drain.indexOf('if (refusedOthers > 0'));
     expect(nudge).toContain('!canari_ios_is_in_foreground()');
     expect(nudge).toContain('CanariShowPendingSyncNotification();');
     const reply = fn(mm, 'static BOOL CanariSendQuickReplyNatively');
-    expect(reply).toMatch(/CanariDrainOutboxBackground\(ctx, receivedAts, messageId\)/);
+    expect(reply).toContain(
+      'CanariDrainOutboxBackground(ctx, receivedAts, messageId, &ownRefused)'
+    );
+    expect(drain).toContain('*ownRefusedOut = YES;');
+    expect(mm).not.toContain('CanariOutboxEntryRefused');
   });
 
   it('a native reply never holds, so a page outcome cannot post a second not-sent notice', () => {

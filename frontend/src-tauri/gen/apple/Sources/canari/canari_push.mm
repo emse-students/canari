@@ -2192,7 +2192,8 @@ static void CanariRegisterBackgroundCleanupHandler(void) {
 // Forward declarations for functions used in the outbox-retry handler but defined later.
 static int CanariDrainOutboxBackground(CanariPushContext *ctx,
                                        NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut,
-                                       NSString *_Nullable ownReplyId);
+                                       NSString *_Nullable ownReplyId,
+    BOOL *_Nullable ownRefusedOut);
 static void CanariMaybeNotifyPendingSync(int remaining);
 
 /// WP-XP-8: submits a BGProcessingTaskRequest for outbox retry. Unlike the cleanup task,
@@ -2228,7 +2229,7 @@ static void CanariRegisterOutboxRetryHandler(void) {
                         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                           CanariPushContext *ctx = CanariLoadPushContext();
                           if (ctx != nil) {
-                            int remaining = CanariDrainOutboxBackground(ctx, nil, nil);
+                            int remaining = CanariDrainOutboxBackground(ctx, nil, nil, NULL);
                             if (remaining > 0) {
                               CanariMaybeNotifyPendingSync(remaining);
                             }
@@ -2663,31 +2664,14 @@ static BOOL CanariEntryIsUnsendable(CanariOutboxEntry *entry) {
   return [entry.fields[@"unsendable"] boolValue];
 }
 
-/**
- * Whether a drain marked `entryId` as REFUSED for good (unsendableCause refused), read under the
- * mirror lock every drain holds - whichever drain marked it. Asked by the quick reply to tell a
- * refusal (the "not sent" notice) from a reply that merely waits (the pending-sync notice).
- */
-static BOOL CanariOutboxEntryRefused(NSString *entryId) {
-  __block BOOL refused = NO;
-  CanariWithOutboxMirrorLock(^{
-    for (CanariOutboxEntry *entry in CanariReadOutboxMirror()) {
-      if ([entry.entryId isEqualToString:entryId] && CanariEntryIsUnsendable(entry) &&
-          [entry.fields[@"unsendableCause"] isEqualToString:@"refused"]) {
-        refused = YES;
-      }
-    }
-  });
-  return refused;
-}
-
 static void CanariShowQuickReplyNotSent(void);
 
 static void CanariShowPendingSyncNotification(void);
 
 static int CanariDrainOutboxBackgroundLocked(
     CanariPushContext *ctx, NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut,
-    NSString *_Nullable ownReplyId);
+    NSString *_Nullable ownReplyId,
+    BOOL *_Nullable ownRefusedOut);
 
 /**
  * Drains the outbox mirror HOLDING ITS LOCK for the whole read, encrypt, POST and rewrite - as
@@ -2697,17 +2681,19 @@ static int CanariDrainOutboxBackgroundLocked(
  */
 static int CanariDrainOutboxBackground(CanariPushContext *ctx,
                                        NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut,
-                                       NSString *_Nullable ownReplyId) {
+                                       NSString *_Nullable ownReplyId,
+    BOOL *_Nullable ownRefusedOut) {
   __block int remaining = 0;
   CanariWithOutboxMirrorLock(^{
-    remaining = CanariDrainOutboxBackgroundLocked(ctx, receivedAtOut, ownReplyId);
+    remaining = CanariDrainOutboxBackgroundLocked(ctx, receivedAtOut, ownReplyId, ownRefusedOut);
   });
   return remaining;
 }
 
 static int CanariDrainOutboxBackgroundLocked(
     CanariPushContext *ctx, NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut,
-    NSString *_Nullable ownReplyId) {
+    NSString *_Nullable ownReplyId,
+    BOOL *_Nullable ownRefusedOut) {
   // What was appended meanwhile, into the mirror first (`canari_outbox_fold`): read after this, the
   // journal holds only what is appended DURING this drain, which the next holder folds.
   // A FOLD THAT FAILS STOPS THE DRAIN: nothing is sent or dropped on it, or a line dropped here could
@@ -2818,7 +2804,11 @@ static int CanariDrainOutboxBackgroundLocked(
       marked[@"unsendableCause"] = @"refused";
       entry.fields = marked;
       [parked addObject:entry];
-      if (![entry.entryId isEqualToString:ownReplyId]) {
+      if ([entry.entryId isEqualToString:ownReplyId]) {
+        if (ownRefusedOut != NULL) {
+          *ownRefusedOut = YES;
+        }
+      } else {
         refusedOthers++;
       }
       NSLog(@"[CanariPush] WARN drainOutboxBackground: id=%@ refused for good by the server - marked "
@@ -2983,7 +2973,7 @@ static void CanariSendReadWatermark(NSString *groupId, long long at) {
     NSLog(@"[CanariPush] ERROR sendReadWatermark: frame NOT queued - the mark stays local group=%@", groupId);
     return;
   }
-  CanariDrainOutboxBackground(ctx, nil, nil);
+  CanariDrainOutboxBackground(ctx, nil, nil, NULL);
   NSLog(@"[CanariPush] sendReadWatermark: queued+drained at=%lld group=%@", at, groupId);
 }
 
@@ -3095,7 +3085,8 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
         [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)], groupId);
 
   NSMutableDictionary<NSString *, NSNumber *> *receivedAts = [NSMutableDictionary dictionary];
-  int remaining = CanariDrainOutboxBackground(ctx, receivedAts, messageId);
+  BOOL ownRefused = NO;
+  int remaining = CanariDrainOutboxBackground(ctx, receivedAts, messageId, &ownRefused);
   // DELIVERED IS SAID OF THIS REPLY, NEVER OF THE QUEUE. With the guard released the mirror also
   // holds the page's handed-off lines, so "nothing remaining" said nothing about this reply: a reply
   // delivered beside an entry left queued wrote no row, kept its banner and invited a second send
@@ -3137,7 +3128,8 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
     NSLog(@"[CanariPush] handleQuickReplyAction: reply id=%@ NOT delivered by this drain "
           @"(remaining=%d) - notification left as-is, the entry stays in the outbox mirror",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)], remaining);
-    if (CanariOutboxEntryRefused(messageId)) {
+    // The drain that parked it reports it (`ownRefusedOut`): the mirror has ONE reader, the drain.
+    if (ownRefused) {
       // REFUSED FOR GOOD (a final 4xx: removed from the group, a rejected frame): waiting would be
       // a lie - no drain will send it, and the retry would never end. The entry is marked
       // unsendable, so the page adopts it FAILED with its Retry when the app opens (the one owner
@@ -3856,7 +3848,7 @@ static void CanariProcessReceivedWelcomeBackground(NSString *groupId, NSString *
     NSLog(@"[CanariPush] processReceivedWelcomeBackground: join failed %@", groupId);
   }
 
-  int remaining = CanariDrainOutboxBackground(ctx, nil, nil);
+  int remaining = CanariDrainOutboxBackground(ctx, nil, nil, NULL);
   CanariMaybeNotifyPendingSync(remaining);
 }
 
@@ -5490,7 +5482,7 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
 
     CanariPushContext *drainCtx = CanariLoadPushContext();
     if (drainCtx != nil) {
-      int remaining = CanariDrainOutboxBackground(drainCtx, nil, nil);
+      int remaining = CanariDrainOutboxBackground(drainCtx, nil, nil, NULL);
       CanariMaybeNotifyPendingSync(remaining);
     }
   });
