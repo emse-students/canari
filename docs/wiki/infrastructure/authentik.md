@@ -1098,7 +1098,7 @@ Browser → Authentik /authorize (PKCE S256 + state)
   → Browser POSTs code + PKCE verifier to core-service
   → core-service exchanges code + verifier for tokens (server-side)
   → core-service upserts user in PostgreSQL (sub = userId)
-  → Returns { access_token (JWT HS256, 15 min), refresh (HttpOnly cookie, 7d) }
+  → Returns { access_token (JWT HS256, 15 min), refresh (HttpOnly cookie, 30d) }
 ```
 
 core-service forwards the `code_verifier` when the client sends one and publishes `oidcPkce: true` in

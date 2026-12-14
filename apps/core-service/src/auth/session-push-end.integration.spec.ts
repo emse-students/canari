@@ -19,7 +19,7 @@ import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthSession } from './entities/auth-session.entity';
 import { DeviceRevokedSession } from './entities/device-revoked-session.entity';
-import { AuthSessionsService } from './auth-sessions.service';
+import { AuthSessionsService, SESSION_TTL_SECONDS } from './auth-sessions.service';
 import { SessionPushEndService } from './session-push-end.service';
 import { RestoreCredentialsService } from './restore/restore-credentials.service';
 import { ACCESS_TOKEN_TTL_SECONDS, CREDENTIAL_SKEW_SECONDS } from './token-lifetimes';
@@ -495,7 +495,12 @@ maybe('the push-ending outbox against PostgreSQL', () => {
     // Swept once no refresh token naming the session can verify any more, and not before.
     await sessions.deleteExpired();
     expect(await ds.query(`SELECT "sessionId" FROM device_revoked_sessions`)).toHaveLength(1);
-    await ds.query(`UPDATE device_revoked_sessions SET "endedAt" = now() - interval '8 days'`);
+    // Aged past the sweep's own horizon, read from the constants so a lifetime change moves both.
+    const pastHorizon = SESSION_TTL_SECONDS + CREDENTIAL_SKEW_SECONDS + 60;
+    await ds.query(
+      `UPDATE device_revoked_sessions SET "endedAt" = now() - make_interval(secs => $1)`,
+      [pastHorizon]
+    );
     await sessions.deleteExpired();
     expect(await ds.query(`SELECT "sessionId" FROM device_revoked_sessions`)).toEqual([]);
   });

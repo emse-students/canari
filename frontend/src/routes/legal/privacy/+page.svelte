@@ -1075,7 +1075,7 @@
           </tr>
           <tr>
             <td>Sessions de connexion, et leur clé de restauration sur Android</td>
-            <td>7 jours sans utilisation ; la clé disparaît avec sa session</td>
+            <td>30 jours sans utilisation ; la clé disparaît avec sa session</td>
           </tr>
           <tr>
             <td>Présence en ligne</td>
@@ -1416,7 +1416,7 @@
           <tr>
             <td>Cookie <code>canari_refresh</code> (inaccessible au code de la page)</td>
             <td>Garder votre session ouverte</td>
-            <td>7 jours</td>
+            <td>30 jours</td>
           </tr>
           <tr>
             <td>Cookie <code>canari_ws_token</code></td>
@@ -1590,7 +1590,7 @@
           nouveau téléphone restauré depuis cette sauvegarde reprend la session sans nouvelle
           connexion, et l'ancien téléphone en est alors déconnecté. Canari ne conserve que la partie
           publique de cette clé, rattachée à la session ; elle disparaît avec la session
-          (déconnexion, 7 jours sans utilisation, suppression du compte). Canari n'envoie rien à
+          (déconnexion, 30 jours sans utilisation, suppression du compte). Canari n'envoie rien à
           Google : la clé est créée et sauvegardée par le téléphone lui-même.
         </dd>
       </div>

@@ -223,7 +223,7 @@ Le Cercle asks Canari for `cotisant-status?sub=<uuid>` (`../le-cercle/docs/wiki/
 | Return path | `safeRedirectTarget` (`../MiGallery/src/lib/auth-redirect.ts:33`), pinned by `tests/auth-redirect.test.ts` | always `/` | always `/` |
 
 **Why the user is asked again.** Canari's own session renews itself for as long as the app is used
-(7-day refresh, `apps/core-service/src/auth/auth.controller.ts:235`) and **Canari never re-reads
+(30-day refresh, `apps/core-service/src/auth/auth.controller.ts:235`) and **Canari never re-reads
 MiConnect after the first sign-in** ([profiles-and-access](../profiles-and-access.md#four-facts-the-plan-is-shaped-by),
 "Canari never re-reads Authentik"). The site's cookie lasts 7 days at most (8 hours for Le Cercle),
 and the browser's MiConnect cookie expires on its own clock. So a user who lives in Canari meets a
