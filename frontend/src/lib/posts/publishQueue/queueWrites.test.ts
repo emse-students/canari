@@ -46,6 +46,29 @@ describe('queueEdit', () => {
   });
 });
 
+describe('queueEdit - a video prepared before the queue', () => {
+  it('queues the PREPARED file and its shape instead of the raw one', async () => {
+    const raw = new File([new Uint8Array(9)], 'clip.mp4', { type: 'video/mp4' });
+    const prepared = new File([new Uint8Array(2)], 'clip.mp4', { type: 'video/mp4' });
+    await queueEdit('alice', {
+      postId: 'p1',
+      keep: [],
+      base: { markdown: '', mediaIds: [] },
+      payload: { markdown: 't' },
+      files: [
+        {
+          file: raw,
+          early: { file: prepared, prepared: { name: 'clip.mp4', type: 'video/mp4', size: 2 } },
+        },
+      ],
+    });
+    const { post, files } = enqueued.at(-1)!;
+    expect(files).toEqual([prepared]);
+    expect(files[0]).not.toBe(raw);
+    expect(post.media[0]).toMatchObject({ size: 9, prepared: { size: 2 } });
+  });
+});
+
 describe('queueComment', () => {
   it('records the comment under a client id with its picture already prepared, so the queue never prepares it again', async () => {
     const picture = new File([new Uint8Array([1, 2, 3])], 'c.webp', { type: 'image/webp' });

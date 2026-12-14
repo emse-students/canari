@@ -103,6 +103,7 @@ import {
   type QueuedWriteKind,
   type ServedPostFacts,
 } from './queuedWrite';
+import { preparedShapeOf } from './prepareBeforeQueue';
 
 /** The rungs of the wait after a failure with no answer, in ms; the last one repeats. */
 export const PUBLISH_RETRY_LADDER_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
@@ -802,29 +803,15 @@ export class PublishQueue {
           const original = await this.deps.store.readFile(post.id, i);
           // Durations are logged only: the measurement the weak-network page quotes, never a bound.
           const preparedAt = performance.now();
-          const {
-            file: prepared,
-            dims,
-            durationMs,
-            placeholder,
-            loudness,
-          } = await this.deps.prepare(
+          const made = await this.deps.prepare(
             new File([original.bytes], original.name, { type: original.type }),
             (f) => this.setView(post, { phase: 'preparing', index: i, step: f }),
             abort.signal,
             media.take
           );
+          const prepared = made.file;
           file = { bytes: await prepared.arrayBuffer(), name: prepared.name, type: prepared.type };
-          media.prepared = {
-            name: file.name,
-            type: file.type,
-            size: file.bytes.byteLength,
-            ...(dims?.width ? { width: dims.width } : {}),
-            ...(dims?.height ? { height: dims.height } : {}),
-            ...(durationMs ? { durationMs } : {}),
-            ...(placeholder ? { placeholder } : {}),
-            ...(loudness ? { loudness } : {}),
-          };
+          media.prepared = preparedShapeOf(made);
           if (!(await this.deps.store.update(post, { index: i, file }))) return 'gone';
           this.deps.log(
             `[PUBLISH-QUEUE] ${post.id} media ${i + 1}/${post.media.length} prepared: ${media.type} ${media.size} -> ${file.type} ${file.bytes.byteLength} bytes in ${Math.round(performance.now() - preparedAt)} ms`
