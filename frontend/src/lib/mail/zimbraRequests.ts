@@ -160,9 +160,17 @@ export function shownCheckRequest(ids: readonly number[]): Body {
   };
 }
 
+/**
+ * The headers a read asks Zimbra to return beside the message: `In-Reply-To` names the message a
+ * reaction reacts to (docs/wiki/mail-reactions.md). Zimbra does not return it by default.
+ */
+const REQUESTED_HEADERS = [{ n: 'In-Reply-To' }];
+
 /** `GetConvRequest`: every message of a conversation, with its HTML body (defanged). */
 export function getConvRequest(id: string): Body {
-  return { GetConvRequest: { _jsns: MAIL, c: { id, fetch: 'all', html: 1 } } };
+  return {
+    GetConvRequest: { _jsns: MAIL, c: { id, fetch: 'all', html: 1, header: REQUESTED_HEADERS } },
+  };
 }
 
 /** `GetConvRequest` without bodies: only the conversation's messages and the folder each is in. */
@@ -172,7 +180,7 @@ export function getConvMessagesRequest(id: string): Body {
 
 /** `GetMsgRequest`: one message, with its HTML body (defanged by Zimbra). */
 export function getMsgRequest(id: string): Body {
-  return { GetMsgRequest: { _jsns: MAIL, m: { id, html: 1 } } };
+  return { GetMsgRequest: { _jsns: MAIL, m: { id, html: 1, header: REQUESTED_HEADERS } } };
 }
 
 /** Zimbra's `op` for each action. */

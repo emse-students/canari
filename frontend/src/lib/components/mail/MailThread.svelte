@@ -27,6 +27,8 @@
   import MailSenderAvatar from './MailSenderAvatar.svelte';
   import MailActionBar from './MailActionBar.svelte';
   import MailHtmlFrame from './MailHtmlFrame.svelte';
+  import MailReactionChips from './MailReactionChips.svelte';
+  import { foldReactions, logFoldReport } from '$lib/mail/mailReaction';
   import MailStatePanel from './MailStatePanel.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
@@ -127,7 +129,10 @@
   /** Draws `opened`: the last message and the unread ones open, the rest folded. */
   function show(opened: MailConversation) {
     conversation = opened;
-    expanded = initiallyExpanded(threadMessages(opened.messages));
+    // The fold is pure (it runs in a derived); what it kept and why is logged ONCE, here, per load.
+    const openedFold = foldReactions(threadMessages(opened.messages));
+    logFoldReport(openedFold.report);
+    expanded = initiallyExpanded(openedFold.messages);
     showMiddle = false;
     quotesOpen = new Set();
   }
@@ -203,7 +208,8 @@
   const AVATAR_CLASS = 'h-10 w-10 shrink-0 rounded-full text-sm';
 
   /** Oldest first, Sent included, Trash and Junk out, one copy per Message-ID. */
-  const messages = $derived(threadMessages(conversation?.messages ?? []));
+  const folded = $derived(foldReactions(threadMessages(conversation?.messages ?? [])));
+  const messages = $derived(folded.messages);
 
   /**
    * The R, A and F keys: reply, reply all or forward the LAST message, as the buttons in each message's
@@ -422,6 +428,7 @@
                   <span class="text-text-main text-fade text-sm font-bold">{senderName}</span>
                   <span class="text-text-muted text-fade text-sm">{message.fragment}</span>
                 </span>
+                <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} compact />
                 <span class="text-text-muted shrink-0 text-xs"
                   >{mailListDate(message.date, Date.now())}</span
                 >
@@ -550,6 +557,8 @@
                     {/if}
                   </div>
                 {/if}
+
+                <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} />
 
                 {#if message.attachments.some((a) => !isInlineImagePart(a))}
                   <ul class="flex flex-wrap gap-2">
