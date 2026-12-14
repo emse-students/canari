@@ -79,7 +79,7 @@ row-keyed one resolving the uuid and calling it.
 - **Endpoint**: `PATCH /core/users/{pk}/` `{ "is_active": false|true }`, again via the write flow
   extended with `is_active` (a boolean, allowed only on non-superuser persons, refused on the acting
   admin's own account).
-- **The trap**: deactivation at MiConnect stops the NEXT sign-in; Canari's own session is 7 days idle
+- **The trap**: deactivation at MiConnect stops the NEXT sign-in; Canari's own session is 30 days idle
   and an active user never passes the callback again
   ([profiles-and-access](profiles-and-access.md), "Canari never re-reads Authentik"). A deactivation
   that leaves Canari open for a week is not a deactivation. **Owner, 2026-12-08: yes, deactivation ends

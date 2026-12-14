@@ -285,7 +285,7 @@ const HANDOFF_MINT_LIMIT_PER_MINUTE = 20;
 const RESTORE_ANONYMOUS_LIMIT_PER_MINUTE = 120;
 
 const REFRESH_COOKIE = 'canari_refresh';
-const REFRESH_MAX_AGE = SESSION_TTL_SECONDS; // 7 days in seconds - the cookie and the row must agree
+const REFRESH_MAX_AGE = SESSION_TTL_SECONDS; // 30 days in seconds - the cookie and the row must agree
 
 /** How many ended sessions `AuthController` remembers having warned about (see `endedSessionsSaid`). */
 const ENDED_SESSIONS_SAID_CAP = 4096;
@@ -1581,7 +1581,7 @@ export class AuthController {
 
     // The refresh token is signed with the same key, so it verifies here too.
     // Nothing but this check stops it from being spent as an access token -
-    // which would hand a 7-day credential the reach of a 1-hour one.
+    // which would hand a 30-day credential the reach of a 1-hour one.
     if (payload.type === 'refresh') {
       return res.status(200).send();
     }

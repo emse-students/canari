@@ -58,7 +58,7 @@ Nginx is the sole HTTP entry point. It authenticates every protected request via
 3. Frontend -> POST /api/auth/oidc/callback { code, redirect_uri }
      -> core-service exchanges code for Authentik tokens (server-side)
      -> upsert user in PostgreSQL
-     -> returns { access_token (JWT HS256, 15 min), refresh (HttpOnly cookie 7d) }
+     -> returns { access_token (JWT HS256, 15 min), refresh (HttpOnly cookie 30d) }
 
 4. Frontend stores access_token in memory + sets cookie canari_ws_token
      (for WebSocket auth via cookie HTTP)
@@ -76,7 +76,7 @@ There is no dev-login route: every estate, local included, signs in through the 
 4. On success: Nginx injects `X-User-Id`, `X-Logged-In`, `X-Global-Admin` and forwards to the upstream service.
 5. On failure (401): Nginx returns 401 directly; the frontend redirects to login.
 
-Access token lives in memory only (never localStorage). Refresh token is an HttpOnly cookie (7-day TTL).
+Access token lives in memory only (never localStorage). Refresh token is an HttpOnly cookie (30-day TTL).
 
 ## Inter-service communication
 

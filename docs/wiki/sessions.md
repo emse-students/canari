@@ -148,10 +148,10 @@ rotate, made by whoever actually received the answer.
   current token ends the previous token's acceptance for every holder - a thief's own use included,
   which therefore kills the copy of the previous token the thief kept as well as the owner's.
 - **The durable-state bound.** However long nobody uses the current token, the previous one is
-  answerable at most until the session's `expiresAt` - 7 days idle (`SESSION_TTL_SECONDS`). A reissue
+  answerable at most until the session's `expiresAt` - 30 days idle (`SESSION_TTL_SECONDS`). A reissue
   WRITES NOTHING, so it does not push `expiresAt` forward: only a rotation does. A stolen previous
   token is therefore never worth more than the idle session it belongs to, and an idle session dies
-  on its own clock as before.
+  on its own clock as before. The window was raised from 7 to 30 days on 2026-12-14: a stolen idle refresh token is now worth up to 30 days ([decision](decisions/2026-12-14/session-idle-lifetime-one-month.md)).
 - **`rti` sits in every access token, and that is harmless.** It is the `jti` of a refresh token, but
   no endpoint accepts a bare `jti`: the refresh endpoint verifies a SIGNED refresh JWT
   (`type: 'refresh'`, `sid`, `jti`), and the access token's `rti` is only compared with the row's
@@ -347,11 +347,11 @@ column, whose previous token is still answered). **What the order costs: a rollb
 own overlap, is safe against sign-outs but LOOSENS FORK DETECTION.** A row the old code rotated
 counts as not received, so its spent previous token is answerable again (with the current token,
 rotating nothing) until the client uses an access token carrying `rti` - its next request for an
-active session, up to the 7-day expiry for an idle one. Accepted: the other order fails toward the
+active session, up to the 30-day expiry for an idle one. Accepted: the other order fails toward the
 sign-out this fixes.
 
 **Both sides of the backfill.** WITHOUT it, NULL reads as "not yet proven", so every session's spent
-previous token would become answerable again at the deploy - for an idle session up to its 7-day
+previous token would become answerable again at the deploy - for an idle session up to its 30-day
 expiry: a deploy resurrecting credentials the clock had already retired. WITH it, a rotation made
 before the deploy keeps exactly today's verdict: older than 60 s, its previous token is a replay; younger,
 it is answered until the receipt, as the clock would have answered it. **The accepted cost:** a phone
@@ -837,7 +837,7 @@ rotated device id, another account, a transport failure, a plain expiry),
 
 **Order of a sign-out, and ONE owner of the push deregistration (2026-11-29).** The sign-out handler (`endSessionImpl`) releases the socket and tears the live session down; `clearAuth` drops the identity and sends ONE request, `POST /api/auth/logout`. The client sends NO `DELETE /api/mls/push/unregister/:deviceId`: the revocation deletes the session in a transaction that also writes a `session_push_endings` row, and `SessionPushEndService` drains it against chat-delivery (the session's row, and the device's row when no live session is bound to it). History: the client call was first refused `HTTP 401` because it raced the revocation (Mi 9T, `1.6.7-alpha.3`; fixed 2026-11-08 by awaiting it before the revocation), then still `E [Push] FCM token deregistration refused: HTTP 401` at EVERY sign-out on the iPhone 12 (`1.8.4-alpha.1`, dev): the call carried the session context's `authToken`, set at login and never refreshed, while the 15-minute access token had rotated in `auth.ts` (edge log: the 401 came 11 minutes after the last refresh, the two sign-outs 1 and 3 minutes after a login answered 200). Two owners of one fact, one of them with a credential that can be stale - so the client's was removed rather than patched with a token read: a refresh at sign-out is refused by design (`_signOutGeneration`). The same applies on Android and desktop (the call was Tauri-only; the web never sent it). The server route stays for clients older than `1.8.4`. The latch `noteAccountErasedOnServer` that spared an account deletion the call went with it. Pinned by `signOutTimeline.test.ts` (socket, then exactly one request, no `/push/` call) and `auth.test.ts`. **The copy itself is gone (2026-12-07)**: `globalSession.authToken`, `setAuthToken`, the `MessagingContext` copy and the `authToken` prop chain (chat, posts, reels, comments) were deleted; the layout's "session established" gate reads `isLoggedIn && userId && !isOfflineSession`, and every media path asks `getToken` at the request. Pinned by `sessionTokenOwner.svelte.test.ts` (the session exposes no copy) and `PostMedia.loading.svelte.test.ts` (a card mounted with no token still downloads).
 
-**One destination, one owner (2026-11-29).** A shared iPhone whose previous account signed out offline kept a row naming the install's APNs token and PushKit `voipToken`; when the next account signed in, that account's calls rang on the new account's screen (ids only, but it says who is being called - principle 1). `POST /mls/push/register` and `POST /mls/push/refresh-token` now delete other accounts' rows naming the same `token` or `voipToken` in the write's own transaction (`claimDestination`, served by migration 059's two indexes, the second partial), warn once per row (`took over a destination still listed for user=...`) and sweep the evicted device's push envelopes; the user's own rows under another `deviceId` are covered below. **Refused: ending the push of an idle-expired session.** The sweep (`deleteExpired`) drops a session after 7 idle days; queueing its push ending would silence a member who only reads previews for a week (principle 2), and the eviction already closes the shared-phone hole, so the sweep is unchanged. **Same account, rotated `deviceId` (2026-12-07).** A reinstall or a device-key reset mints a new `deviceId` and left the old row naming the same token (a push or a ring sent twice, or to a token FCM/APNs had retired). The same two doors now also delete THIS user's rows under another `deviceId` naming the same `token` or `voipToken` (`claimDestination`: the registering row is the only exclusion, so the allowlist is the token itself and the user's other devices, holding other tokens, stay), in the same transaction, warned as `the same user under device=...`. No migration: migration 059's indexes serve it. Pinned by `push.controller.register-session.spec.ts` and the PostgreSQL suite `059_push_token_destination_indexes.integration.spec.ts`.
+**One destination, one owner (2026-11-29).** A shared iPhone whose previous account signed out offline kept a row naming the install's APNs token and PushKit `voipToken`; when the next account signed in, that account's calls rang on the new account's screen (ids only, but it says who is being called - principle 1). `POST /mls/push/register` and `POST /mls/push/refresh-token` now delete other accounts' rows naming the same `token` or `voipToken` in the write's own transaction (`claimDestination`, served by migration 059's two indexes, the second partial), warn once per row (`took over a destination still listed for user=...`) and sweep the evicted device's push envelopes; the user's own rows under another `deviceId` are covered below. **Refused: ending the push of an idle-expired session.** The sweep (`deleteExpired`) drops a session after 30 idle days; queueing its push ending would silence a member who only reads previews for a month (principle 2), and the eviction already closes the shared-phone hole, so the sweep is unchanged. **Same account, rotated `deviceId` (2026-12-07).** A reinstall or a device-key reset mints a new `deviceId` and left the old row naming the same token (a push or a ring sent twice, or to a token FCM/APNs had retired). The same two doors now also delete THIS user's rows under another `deviceId` naming the same `token` or `voipToken` (`claimDestination`: the registering row is the only exclusion, so the allowlist is the token itself and the user's other devices, holding other tokens, stay), in the same transaction, warned as `the same user under device=...`. No migration: migration 059's indexes serve it. Pinned by `push.controller.register-session.spec.ts` and the PostgreSQL suite `059_push_token_destination_indexes.integration.spec.ts`.
 
 **A reader that loses its session to a revocation stands down (2026-11-18).** `SeenHelps.#load` classifies by TYPE: `SessionExpiredError` (its subclass for a revoked device included) and `SignOutInProgressError` end the read at info level; the end has its own announcement and reaction (the logout or the full reset). Any other failure still logs `[seenHelps] reading the seen set failed` at error level.
 
@@ -917,7 +917,7 @@ token after the first pass is taken by the final one.
 
 **Scope.** Every delete is keyed on the account, and then on the ending session or on a binding read
 and judged stale, so it cannot reach another account's registration nor a live session's. A session
-that EXPIRES (7 idle days, `deleteExpired`) is not a revocation and leaves the push registration as
+that EXPIRES (30 idle days, `deleteExpired`) is not a revocation and leaves the push registration as
 it is - **decided by the user, 2026-10-23: only an explicit sign-out (or a revocation) ends it, never
 an expiry alone**, so an idle phone keeps its notifications, as WhatsApp's does.
 
@@ -1313,7 +1313,7 @@ which also holds **the contract a site implements**. This section is what Canari
   9-byte key.
 - **One key signing two token KINDS means each verifier must check the kind.** A refresh token
   verifies wherever an access token does, so without a `type` guard it authenticates its holder for
-  7 days.
+  30 days.
 - **Never `JWT_OLD_SECRET`.** Its second step - removing the old value - is invisible and never
   taken, and it is backwards for the case you rotate in. Rotating the signing secret is the hard cut;
   the everyday lever is the session row.
