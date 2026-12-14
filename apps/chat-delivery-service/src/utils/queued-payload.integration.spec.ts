@@ -410,6 +410,48 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
     expect(new Set(ids).size).toBe(rows.length);
   });
 
+  it('does not list again the row an after cursor was cut from (microsecond createdAt)', async () => {
+    // The cursor is a JSON date, so it carries MILLISECONDS; the column defaults to `now()`, which
+    // carries microseconds. `createdAt > :after` was then true for the row the cursor came from and
+    // the last row of every capped page was listed again - a delivered, acknowledged row coming
+    // back ("arrived twice" on a phone). Reproduced here with a real timestamp column.
+    await repo(QueuedMessage).save({
+      recipientId: SEATS[0].userId,
+      deviceId: SEATS[0].deviceId,
+      groupId: KEY_GROUP,
+      proto: 'cm93LQ-us',
+    });
+    // A Date parameter, as the tie test above binds one: a zone-less literal would read back
+    // shifted wherever Node does not run in UTC. A Date carries milliseconds only, so the
+    // microseconds are added in SQL on the SAME session-zone reading.
+    await ds.query(
+      `UPDATE queued_message SET "createdAt" = $1::timestamp + interval '456 microseconds'`,
+      [new Date('2026-10-22T10:00:00.123Z')]
+    );
+
+    const first = await service.fetchMessages(
+      SEATS[0].userId,
+      SEATS[0].deviceId,
+      SEATS[0].userId,
+      1000
+    );
+    expect(first).toHaveLength(1);
+    // What the client sends back: the row's own createdAt as a JSON date (milliseconds).
+    const cursor = new Date(first[0].createdAt).toISOString();
+    // Derived from the read, not a hard-coded ISO: only its millisecond truncation is asserted.
+    expect(new Date(cursor).getTime() % 1000).toBe(123);
+
+    const next = await service.fetchMessages(
+      SEATS[0].userId,
+      SEATS[0].deviceId,
+      SEATS[0].userId,
+      1000,
+      cursor
+    );
+
+    expect(next).toEqual([]);
+  });
+
   it('serves a push fetch by record id with the shared ciphertext (the fetch-proto read)', async () => {
     await send(KEY_GROUP);
     const [{ id }] = await ds.query(`SELECT id FROM queued_message LIMIT 1`);

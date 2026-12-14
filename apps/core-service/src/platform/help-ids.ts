@@ -25,6 +25,7 @@ export const HELP_IDS = [
   'prompt-birthday',
   'prompt-alumni-link',
   'prompt-school-mail',
+  'whats-new-1-10-3',
   'whats-new-1-10-2',
   'whats-new-1-10-1',
   'whats-new-1-10-0',
