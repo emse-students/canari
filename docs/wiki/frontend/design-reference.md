@@ -3667,3 +3667,13 @@ row of icon buttons, the typeface being an icon (`Type`) that opens a menu. It s
 showing it only while the body is focused would blur the textarea on every tap. The font hint
 ("most mail clients do not load web fonts") is removed entirely, the owner wants a plain choice of
 font and nothing else (`mail_compose_font_hint` deleted).
+
+## Mail thread view (owner, 2026-12-14)
+
+Reference: **Gmail Android's conversation view**. Every message of a thread, folded or open, sits on
+ONE grid: the same outer inset (the reader's `px-4`), the same 40 px avatar at the same x, then the
+name column. Messages are separated by thin `divide-y` dividers, never a card on one and a bare row
+on the next. The open message's body and its "..." quote pill start at the INSET (under the avatar; in `theme` mode the text itself is at the inset, while the forced-light HTML panel has its EDGE there and its text 12 px further in, `mailHtml.ts` body `padding:12px`),
+not under the name. `MailThread.svelte` draws the avatar from one `AVATAR_CLASS`; `mailPanelGutters.test.ts`
+holds the contract. Before: the folded row was a card inset by `px-3` with a 32 px avatar, the open one
+a bare 40 px row.
