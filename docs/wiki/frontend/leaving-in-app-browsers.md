@@ -4,7 +4,7 @@
 any of our sites is opened inside the browser built into Messenger, Facebook, Instagram or Threads,
 the page is not usable there; the only way forward is leaving it, automatically where the platform
 allows. Backlog (the siblings and the readings):
-[the entry](../backlog.d/p1-meta-in-app-browsers-are-left-not-used.md).
+[the entry](../backlog.d/authentik-and-identity-provider-operations.md#p3---the-dev-and-test-miconnect-stacks-run-the-in-app-browser-gate).
 
 **Built in Canari and in front of MiConnect (2026-11-25); Sky, MiGallery, Portail-etu and Le Cercle
 follow** (section 6). It replaces Canari's former in-app browser banner, whose rule was "a tap,

@@ -934,13 +934,13 @@ for the conversation, i.e. a fresh process whose banner an earlier one left.
   what is known, at WARN in every case (`mirrorPresence`, round-11 review): still QUEUED (the send
   failed); ABSENT, meaning adopted by the app's outbox or erased by `store_outbox_mirror`'s whole
   rewrite outside the outbox lock, which cannot be told apart here and leaves a pending line no
-  native path clears ([backlog](../backlog.d/p3-a-quick-reply-whose-process-died-leaves-its-banner-spinning.md));
+  native path clears ([backlog](../backlog.d/android-native-and-the-tauri-shell.md#p3---a-quick-reply-whose-process-died-before-its-decision-leaves-its-banner-spinning));
   or UNREADABLE, a failed mirror read told apart by type (`readOutboxMirrorOrNull`) and not read as
   an empty queue. The map holds only replies whose handler is running (removed in a
   `finally`), so it needs no cap. The in-memory record decides rather than the outbox files: both
   are rewritten whole, not atomically, and `outbox_sent` is emptied by the app at login. A process
   that dies between the enqueue and the decision cannot be resolved in-process
-  ([backlog](../backlog.d/p3-a-quick-reply-whose-process-died-leaves-its-banner-spinning.md)).
+  ([backlog](../backlog.d/android-native-and-the-tauri-shell.md#p3---a-quick-reply-whose-process-died-before-its-decision-leaves-its-banner-spinning)).
 - **A banner the platform holds after an inline answer is never cancelled by the app** (rounds
   11-12; `holdsDirectReply`, `ReadElsewhereMarks.cancelUnlessHeldLocked`). Android 15+ keeps a banner
   answered inline with `FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY` (`@hide`, `0x00010000`). Read on a Mi
@@ -1082,7 +1082,7 @@ for the conversation, i.e. a fresh process whose banner an earlier one left.
   re-admitted by a Welcome processed later in the catch-up, so neither is acted on. A conversation
   that ended while the app was closed, or is already gone when the app boots, keeps its banner
   until it is swiped away (nothing reads it any more; the residual is
-  [a P3 entry](../backlog.d/banners-of-a-conversation-gone-before-the-watcher-saw-it.md)).
+  [a P3 entry](../backlog.d/conversations-dm-pairs-unread-sync-and-banners.md#p3---a-banner-of-a-conversation-gone-before-the-app-could-watch-it-stays-until-swiped-away)).
   **A `removed` ROW ENDS BANNERS ONLY ON POSITIVE EVIDENCE, AND A RE-KEY ENDS NONE** (4th review):
   the watcher is handed two facts, never infers them, and remembers which ids it ENDED (an unconfirmed `removed` row stays not-ended, so a later purge or confirmation still ends it; facts are dropped when used, or at sign-out; a confirmation is read at the NEXT look and dropped by it, so it must be written in the same synchronous step as the `removed` row). `retireConversation({ confirmed: true })` is
   passed by the writers holding a confirmed ending (a Remove commit, an announced exclusion, a

@@ -31,7 +31,7 @@ comes from durable state, termination from the event, never from a clock.
   duplicate. Principle 2 (the essential is never lost) is why a lost push is still caught.
 - **Rejected:** a periodic reconciler (a clock, and exactly the "regular check" refused), and
   polling MiConnect for new `alumni-` accounts.
-- **Owed:** a reading on the deployed blueprint, [backlog](../../backlog.d/alumni-account-created-push-reading.md).
+- **Owed:** a reading on the deployed blueprint, [backlog](../../backlog.d/alumni-merge-sso-window-and-notices.md#p2---read-the-alumni-account-created-push-once-its-blueprint-is-applied).
 
 Mechanism: [profiles-and-access](../../profiles-and-access.md) (D59) and
 [admin](../../frontend/modules/admin.md).

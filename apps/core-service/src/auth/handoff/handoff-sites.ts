@@ -2,7 +2,7 @@
  * THE HANDOFF REGISTRY - the sites core-service may mint a sign-in handoff for, and where on each
  * a token may land. Closed and server-side: the client names a site by id and never supplies an
  * origin, so the mint route cannot become an open redirect and a token cannot be sent anywhere
- * else (docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md,
+ * else (docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md,
  * section 3.2).
  *
  * A copy of `libs/contracts/ecosystem-sites.json`, asserted equal by `handoff-sites.spec.ts`; the

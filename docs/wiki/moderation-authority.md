@@ -80,18 +80,18 @@ questions the first draft of this page left open, the same day.
 7. **An association's live is ended and moderated (chat lines, viewers) by its other `POST_AS_ASSO`
    holders**, not only by the broadcaster. Built 2026-12-02 (`LivesService.speaksFor`, the one
    predicate; L2, L4, L5); the bureau's own queue is the part left
-   ([WP](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md)).
+   ([WP](backlog.d/lives-replay-chat-cap-and-polling.md#p2---a-bureau-holder-who-is-not-a-content-moderator-sees-no-live_chat-report-of-its-lives)).
 8. **Agenda: a BDE validates, rejects or deletes an event, but never rewrites another body's event
    text.** The same rule for **forms**, which the platform admin and the parent BDE's super-admin edit
    today. **Built 2026-11-30** ([what it is](#validate-never-rewrite-built-2026-11-30)).
 9. **Sanctions: the mute extends to votes, comment likes and nicknames.** Community and group messages
    stay outside it - each place regulates itself. Account suspension touches MiConnect and is a
-   [decided 2026-11-19: a platform admin suspends, in Canari only](backlog.d/a-platform-admin-suspends-an-account-in-canari.md).
+   [decided 2026-11-19: a platform admin suspends, in Canari only](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19).
    Votes and comment likes are built; nicknames: Built: [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports).
 10. **Encrypted groups (MLS): ALL MEMBERS ARE EQUAL.** *"A quoi sert un role d'admin dans les groupes ?
     Les communautes oui, les groupes, tout le monde est a egalite non ?"* The unread `role` column of
     `dm_group_members` and its misleading comment go; removing a member stays open to every member.
-    The entity maps it inert (never selected, inserted or updated); [a held migration drops the column](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md).
+    The entity maps it inert (never selected, inserted or updated); [a held migration drops the column](backlog.d/held-migrations-and-dead-schema.md#p3---dm_group_membersrole-promises-group-admins-that-do-not-exist-a-held-migration).
 11. **The writer of an association's post is visible to its moderators** (the platform admin, the
     BDE in scope), as an association comment's already is; **the raw `authorId` of `/posts/hidden` is
     closed.** Built 2026-11-17: one rule serves it everywhere, `/posts/hidden` included (P8); the
@@ -439,7 +439,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Not decided | - | events, forms | not covered |
 | Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
 | Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | built 2026-11-30, ONE route (`POST /users/:id/bio/erase`, core-service) asking social-service for the scope; recorded in `bio_erasures` (the journal adopts that row); **the person is told** ([the notice](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06), built 2026-12-06) |
-| Account suspension | - | [decided 2026-11-19, not built](backlog.d/a-platform-admin-suspends-an-account-in-canari.md) | does not exist |
+| Account suspension | - | [decided 2026-11-19, not built](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19) | does not exist |
 
 ---
 
@@ -447,12 +447,12 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 
 | Tag | Gap | Closed by | Target |
 | --- | --- | --- | --- |
-| `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.8.6` |
+| `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/lives-replay-chat-cap-and-polling.md#p2---a-bureau-holder-who-is-not-a-content-moderator-sees-no-live_chat-report-of-its-lives) | `1.8.6` |
 | `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.6` |
 | `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
 | `BIO` | built, recorded and told; no peer reads the row | [the reading, closed 2026-12-12](decisions/2026-12-12/readings-the-owner-counts-as-done.md), [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
-| `SUSPEND` | no account suspension: decided 2026-11-19, not built | [the suspension](backlog.d/a-platform-admin-suspends-an-account-in-canari.md) | `1.10.2` |
-| `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
+| `SUSPEND` | no account suspension: decided 2026-11-19, not built | [the suspension](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19) | `1.10.2` |
+| `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/held-migrations-and-dead-schema.md#p3---dm_group_membersrole-promises-group-admins-that-do-not-exist-a-held-migration) | `1.9.0` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);
 the rest are the newest entries of the backlog and take `1.9.0` under the owner's order of 2026-11-11
@@ -467,7 +467,7 @@ decisions. None is planned.
 
 ## Open questions
 
-- **Account suspension** - [decided 2026-11-19, not built](backlog.d/a-platform-admin-suspends-an-account-in-canari.md).
+- **Account suspension** - [decided 2026-11-19, not built](backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19).
 
 ## How the grid is asserted
 

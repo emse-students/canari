@@ -618,7 +618,7 @@ the queue prepares, sends or creates (`publishScreenHold.ts`, owner `publish` of
 as a call and a live hold it): a member watching a slow publish no longer has their app stopped
 under it. A post WAITING for the network, paused or stopped holds nothing. Leaving the app for
 real still pauses the send until the return; a native sender is the backlog's
-([uploads in the background](../../backlog.d/p2-uploads-of-several-photos-are-slow-on-a-bad-network-and-stop-in-the-background.md)).
+([uploads in the background](../../backlog.d/slow-and-weak-links.md#p2---sending-several-photos-or-videos-is-slow-on-a-bad-network-and-the-send-stops-when-the-app-goes-to-the-background)).
 
 **A camera PHOTO goes the same way**, as an ordinary post (no take preparation, no chat take).
 
@@ -878,7 +878,7 @@ wheel never waits for; (b) photos carried no placeholder.
   its head's last holder aborts it (queued: the gate drops it; on the wire: `fetch` is aborted). The
   page that becomes the one on screen keeps its head, so its player joins it.
 - **Bounded by its holders, not by a new store**: gap 3's 200 MB store does not exist yet
-  ([slow-link chantier](../../backlog.d/slow-link-local-first-chantier.md)), so the heads live only
+  ([slow-link chantier](../../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610)), so the heads live only
   while held (at most four: the page on screen and three ahead), pictures in the existing decrypted
   pool (`blobUrlPool`, its byte cap and eviction), posters in `reelPosters` (eight).
 
@@ -971,7 +971,7 @@ keep their own warn / error lines with their class; this line is info whatever t
 reader swiping past a reel before its frame is ordinary - the stage and the time are the evidence.
 Pinned by `reelViewOutcome.test.ts`, `ReelSlide.svelte.test.ts` (one line on leaving, none for a
 neighbour) and `segmentedMediaStream.test.ts` (the progress). The candidate causes of "never loads"
-and the reading that will separate them: [backlog](../../backlog.d/p2-a-canareel-that-never-loads.md).
+and the reading that will separate them: [backlog](../../backlog.d/video-sound-sync-and-playback.md#p2---a-canareel-that-never-loads-owner-android-168-2026-11-09-the-outcome-line-is-built-the-cause-is-owed-one-reading).
 
 ### A double tap on a reel likes it (2026-10-19)
 
@@ -1784,13 +1784,7 @@ Not the cause: object-fit (contain was the intent), a wrapper max-width (none), 
 (not checked per file; if a clip carries its own bars, a trim at upload is a backlog item, never a blind
 crop).
 
-**The rule (`reelVideoFit`, pure, in `reels/reelFrame.ts`).** The reel's video is the WHOLE frame
-(`absolute inset-0 h-full w-full`) and is fitted by comparing the file's `videoWidth/videoHeight` (read
-at `loadedmetadata`) with the frame's box: `cover` (Instagram, TikTok) whenever it crops at most 20 %
-of either dimension (`REEL_COVER_MAX_CROP`), `contain` (letterboxed) only when the shape is clearly
-different, and `cover` while the shape is unknown. The frame is drawn at the clip's own ratio, so a
-reel normally fills it exactly; `contain` is the exception (metadata that disagrees with the file).
-Pinned by `reelFrame.test.ts` (the function) and `VideoPlayer.svelte.test.ts` (the element fills).
+**The rule (owner, 2026-12-14, "Agrandir partout"; replaces the 2026-11-09 `reelVideoFit` cover rule, deleted).** The reel's video is the WHOLE frame (`absolute inset-0 h-full w-full`) and is ALWAYS `object-contain`: a clip smaller than the frame is scaled up until it touches the edges, never cropped, with at most two bars and only when the shapes differ. The frame is drawn at the clip's own ratio, so a reel normally fills it exactly. Pinned by `VideoPlayer.svelte.test.ts`; the rule for every full-screen viewer is in [media-frame](../media-frame.md#8-full-screen-viewers-contain-and-upscale-never-crop-owner-2026-12-14-agrandir-partout).
 
 **The desktop frame stays the clip's own ratio, not a 9:16 column (decided by the lead, reversible).**
 A landscape reel (owner, 2026-11-09: landscape CanaReels are shown letterboxed in the vertical pager)
@@ -1803,7 +1797,7 @@ black inside a column rather than the blurred backdrop, and that is a design dec
 ## Decided by the owner, 2026-11-09/10
 
 Every vertical video of 90 s or less that is posted is a CanaReel, and a CanaReel lives 1 year.
-Live replays follow the same shape ([live replays](../../backlog.d/live-replays-kept-three-days-as-canareels.md)).
+Live replays follow the same shape ([live replays](../../backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)).
 
 ## A tap hides the overlay, and the playback bar is fixed to the real total (owner, 2026-11-18)
 

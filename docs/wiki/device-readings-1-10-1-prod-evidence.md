@@ -39,7 +39,7 @@ Two defects and one known pattern, none in the candidates above.
   failed: Error: aborted` and **5** `the download stream failed after its head` WARN lines. Seven aborted downloads in 60 h is a client closing a tab; the
   ERROR is the visible end of the one that arrived after the response closed.
 - **The `1.10.0` restart window reads as errors on one boot** (existing entry
-  [the Sky handoff boot read](backlog.d/p3-the-sky-handoff-access-boot-read-times-out.md)): at 2026-12-11 01:01:08 UTC, 11 s after MiConnect restarted onto
+  [the Sky handoff boot read](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p3---core-services-boot-read-of-skys-handoff-access-timed-out-against-miconnect-once-2026-11-20)): at 2026-12-11 01:01:08 UTC, 11 s after MiConnect restarted onto
   2026.11, social-service logged three `[HANDOFF_ACCESS] ... could not be read` ERROR lines (the three sites) and a `[MICONNECT_SYNC] 3 failed reads in a row`
   ERROR, every one a `502` from the identity provider that was starting; the next sync (2026-12-12 01:05 UTC) scanned 631 and changed 0 with `errors=0`.
   The release restarts the identity provider and its readers in the same minute.

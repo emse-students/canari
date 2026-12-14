@@ -1558,7 +1558,7 @@ fenced-then-late, replay, the reset/fence race, legacy) and `pinReset.test.ts`.
   database, so what stays is unreadable, though its sizes and count remain), the in-app log (it may name the account's ids and
   conversation ids) and the preferences shared by the install. The whole-browser
   reset, when no other account is recorded, takes all of them. Tracked by
-  [the passing-computer metadata entry](../../backlog.d/p2-a-passing-computer-keeps-no-readable-metadata-after-a-close.md).
+  [the passing-computer metadata entry](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-passing-computer-keeps-no-readable-metadata-after-a-close).
 
   **The scope is read FIRST, and decides what the session end erases** (round 7):
   `endAccountSessionLocally(..., { eraseAccountRecords: scope === 'install' })`. For one account it
@@ -2233,7 +2233,7 @@ to the hardware-held key is unfinished), every other device B seals its stores u
 PBKDF2(PIN, OLD salt). No PIN can derive that key again, because the old salt is cached nowhere, on
 purpose. So B's history became unopenable at its next lock. B's gate then offered the "ancien PIN"
 recovery, which derives the old key from the CURRENT salt and so can only fail after a reset
-([backlog](../../backlog.d/p3-re-registering-the-pin-verifier-strands-every-other-client-silently-and-only.md)).
+([backlog](../../backlog.d/mls-key-package-pool-and-device-admission.md#p3---re-registering-the-pin-verifier-two-readings-are-left-2026-09-04)).
 The alternative, restarting B as a new device at once, loses that history; it was refused under
 principle 2.
 
@@ -2349,7 +2349,7 @@ After a reset, no PIN derives the old key, and ending the session would drop the
 
   Each of these drops the held key exactly as a kill does. The durable fix is to persist the old key, wrapped under the new key, before the move, so
   that a new-PIN unlock finishes it. It is deferred to its own entry
-  ([backlog](../../backlog.d/p2-a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives.md)).
+  ([backlog](../../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives-2026-12-02)).
 - **A device locked or offline during the reset.** It holds no key in memory, so its history stays
   unopenable, and the gate now says so plainly instead of offering a recovery that cannot work. A
   reset is "forgot PIN": the person had no PIN to type, so no derivation can rescue that case. Only a

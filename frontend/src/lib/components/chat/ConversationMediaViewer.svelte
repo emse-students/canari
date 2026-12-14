@@ -167,7 +167,7 @@
           <img
             src={url}
             alt={current.media.fileName ?? m.conversation_media_fallback_alt()}
-            class="max-h-full max-w-full object-contain select-none"
+            class="h-full w-full object-contain select-none"
           />
         {/if}
       {/key}

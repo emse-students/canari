@@ -24,9 +24,9 @@ newcomer can read, and a chain that does not grow for ever). Principle 2 wins ev
    it. An empty PRODUCTION database is refused unless the operator says it is intended.
 4. **The old files stay in this change.** Deleting them is a later step, only once production and dev are
    shown to have recorded every one of them, with a read-only proof
-   ([the entry](../../backlog.d/delete-the-migrations-a-baseline-replaces.md)).
+   ([the entry](../../backlog.d/held-migrations-and-dead-schema.md#p3---delete-the-migration-files-each-baseline-replaces-once-production-and-dev-are-proven-past-them)).
 5. **Dead objects found on the way are listed, never dropped here**
-   ([the entry](../../backlog.d/drop-the-dead-objects-the-baseline-reveals.md)).
+   ([the entry](../../backlog.d/held-migrations-and-dead-schema.md#p3---drop-the-objects-the-final-schema-carries-that-no-code-reads-or-writes)).
 
 ## The cut is the latest stable, not the latest alpha
 

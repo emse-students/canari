@@ -14,7 +14,7 @@ Recorded so no question answered here is asked again. Charter principles 1 (your
      ancestry, and the console's own group.
    - Mechanism and the closed open question:
      [miconnect-console](../miconnect-console.md#the-token-and-where-it-lives), entry
-     [miconnect-console-in-canari](../backlog.d/miconnect-console-in-canari.md).
+     [miconnect-console-in-canari](../backlog.d/miconnect-reform-sync-and-console.md#p2---the-miconnect-console-in-canari-groups-people-and-activation-for-people-who-never-signed-in).
 2. **The native names copy learns a group's name and its renames while the app is closed, in
    `1.10.0`, under a deep review.** Today `group_names.json` is written only by the WebView, so a group
    named or renamed while the app is dead leaves a missing or stale copy and the banner falls back to

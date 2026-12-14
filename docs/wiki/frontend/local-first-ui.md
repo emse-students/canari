@@ -372,7 +372,7 @@ line below is a verified file:line reading, not a guess. The "shape" column is s
 
 ## 4bis. The session refresh no longer gates the boot path's first paint (2026-11-11)
 
-Gap 1 of the [slow-link chantier](../backlog.d/slow-link-local-first-chantier.md). The owner's log
+Gap 1 of the [slow-link chantier](../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610). The owner's log
 of 2026-11-10: at a cold start the access-token refresh took **4 s** on his link while the server
 answered in **17 ms**, and the first reads waited on it - the feed, the announcement, help-seen and
 the birthday. They must: `apiFetch` awaits `getToken()` before it sends anything and never issues an
@@ -441,7 +441,7 @@ hardware-held path.
 
 ## 4ter. The bell and profiles already opened have a local copy (2026-11-11)
 
-Gap 2 of the [slow-link chantier](../backlog.d/slow-link-local-first-chantier.md). The owner's
+Gap 2 of the [slow-link chantier](../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610). The owner's
 point: on a weak link the app is WORSE than with no network, because a screen with no copy waits for
 an answer while offline it draws from local state. Three screens were named.
 

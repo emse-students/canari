@@ -1,7 +1,7 @@
 # The mail client - the school mailbox inside Canari
 
 **Status: DECIDED by the owner on 2026-11-27, planned for `1.10.0`
-([entry](backlog.d/the-mail-client-for-the-school-mailbox.md)), built in lots, behind a server switch
+([entry](backlog.d/mail-client-for-the-school-mailbox.md#the-mail-client-for-the-school-mailbox-partage-in-four-lots-owner-2026-11-27)), built in lots, behind a server switch
 that is off by default.** It started as an open question the same day ("could Canari carry a mail
 client like Thunderbird?"). The measurements below answered it and the owner validated the mockups.
 **Lot 1, the transport, is built** ([mail-client-transport](mail-client-transport.md), the page of
@@ -118,7 +118,7 @@ reversible, written here). The review's finding is in brackets.
 - **A call never sent is sent once more [F1-6]**: `ZimbraSoapClient.call` re-sends exactly once, on a
   fresh connection, a call that failed `not_sent` (it never left the device); never one that failed
   `ended`.
-- **The owed readings planned [F1-7]**: [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md)
+- **The owed readings planned [F1-7]**: [an entry](backlog.d/mail-client-for-the-school-mailbox.md#the-mail-eligibility-readings-owed-once-lot-1-and-its-claim-ship-real-miconnect-sign-ins-and-the-activer-le-mail-button-lead-2026-11-28)
   in `1.10.0`.
 - **The macOS build measured [F1-8]**: the ring build's Homebrew LLVM ran in CI (run 46019027381) and
   costs about 45 s and 457 MB on a cache miss ([transport](mail-client-transport.md#the-crypto-provider)).
@@ -248,7 +248,7 @@ has not drawn yet gets the plain banner. The Tauri plugin (iOS, desktop) takes a
 not a URL, and Android's are posted natively, the page-less watcher included: neither shows a face
 yet, and no network call is added to the native watcher. The native half - reading the mirrored
 `avatar_<id>` files the chat notifications already use, from an address -> member map the page hands
-the watcher - is [a follow-up](backlog.d/the-mail-notification-shows-the-senders-canari-face-on-the-phones.md).
+the watcher - is [a follow-up](backlog.d/mail-client-for-the-school-mailbox.md#p3---the-new-mail-notification-shows-the-senders-canari-face-on-the-phones-and-the-desktop).
 
 **The key, and what a rotation costs.** The digest is written ONLY by a full MiConnect sign-in (the
 OIDC callback, `parseProfileClaims`), never by a session refresh, and a member stays signed in for
@@ -501,7 +501,7 @@ Owner feedback on the Mail tab, from the Mi 9T:
 - **One common header (2026-12-09, owner, [decisions](decisions/2026-12-09/mail-tab-common-header-with-smaller-title.md)).** The Canari phone header is shown on `/mail` like on every tab (`hidesPhoneHeader` is gone: #4609 had hidden it); the list's own title is the section title of Discussions and Communautes (`text-base font-bold`, `SidebarHeaderControls`), on phone and desktop alike, not the 28 px display face. Test: `MailScreen.searchField.svelte.test.ts`. On desktop, the folder and list cards are 0.75rem apart like every pair (`.sidebar-panel + .sidebar-panel`, `mailPanelGutters.test.ts`). The tab bar stays.
 - **List.** Hairline between rows, no tinted background for unread (bold sender and subject carry it), the filter chips on one scrolling line.
 - **Answer buttons and the quote (2026-12-09).** Reply, Reply all (only when the message has other recipients) and Forward are icon buttons in EACH message header, beside the date (`data-mail-message-actions`); the bar under the thread is gone. In the composer the body field holds only what the reader writes: a reply's or forward's quoted original is split off (`splitQuote`), shown below the field collapsed behind a "..." toggle (attribution then the original, chevrons removed, left rule) and joined back on send, on save and in the device copy (`joinQuote`, `bodyWithoutQuote`), so the wire text is byte-identical to what `replyMessage` and `forwardMessage` build. A kept copy whose text no longer ends with the quote keeps its text and drops the quote (nothing shown twice). The field grows with its text (the dialog scrolls as one surface) and the free height below it puts the caret in the field.
-- **Left for later:** [p3-mail-design-benchmark-follow-ups](backlog.d/p3-mail-design-benchmark-follow-ups.md).
+- **Left for later:** [p3-mail-design-benchmark-follow-ups](backlog.d/mail-client-for-the-school-mailbox.md#p3---mail-design-the-benchmark-improvements-that-need-more-than-styling).
 - **Account block.** The folder column header shows the member's photo (shared `Avatar`) and NAME as the title, the address below ("Mail de l'ecole" dropped). **Desktop cards.** Folders, list and reader are the chat's own `.sidebar-panel` / `.chat-thread-panel` cards on the tinted ground; the list title is `text-base font-bold` like "Discussions".
 - **Reader.** On desktop one header row: subject and star left, the action icons right (`MailActionBar inline`); the reply buttons follow the last message instead of a pinned bar; the phone keeps its top app bar. The recipients line is one button: click shows every name and address (To and Cc apart), click again folds it (`foldRecipients`). Opening rule (`initiallyExpanded`, `lib/mail/mailThread.ts`): a lone message opens expanded; in a thread the LAST and every unread one do, earlier read ones stay collapsed and clickable ([mail-thread](mail-thread.md)).
 - **Filter chips (Non lus, Suivis, Pieces jointes) did nothing.** Cause: the screen's `view` is only set by the screen that opened the list; when the store was already opened (the badge warm-up) it stayed `null`, and `onQuery` / `refresh` ran `if (view) ...`. Fix: `activeView(view, store.currentFolderId)` derives the view from the store's folder; the query is Zimbra's (`is:unread`, `is:flagged`, `has:attachment`), no local filtering. Tests: `mailView.test.ts` (one per chip).

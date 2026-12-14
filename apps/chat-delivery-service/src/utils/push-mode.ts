@@ -3,7 +3,7 @@ import type { EntityManager } from 'typeorm';
 
 /**
  * What an MLS push tells Google and Apple - the server's switch for the content-free wake-up push
- * (owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+ * (owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md).
  *
  * `platform_config.push_mode` is owned by core-service (migration `018_platform_config_push_mode.sql`,
  * edited at `/admin/platform` by a global admin) and READ here, straight out of the shared database,

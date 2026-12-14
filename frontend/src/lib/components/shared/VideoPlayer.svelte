@@ -63,7 +63,6 @@
     streamSeekFloor,
   } from '$lib/utils/segmentedMediaStream';
   import { Log } from '$lib/utils/Log';
-  import { reelVideoFit } from '$lib/reels/reelFrame';
   import { m } from '$lib/paraglide/messages';
   import MediaSpinner from './MediaSpinner.svelte';
 
@@ -249,7 +248,7 @@
     loop = true,
     disableRemotePlayback = false,
     class: klass = '',
-    videoClass = 'max-h-full max-w-full object-contain',
+    videoClass = 'h-full w-full object-contain',
     soundScope = 'app',
     safeBottom = true,
     variant = 'lightbox',
@@ -401,22 +400,13 @@
   let root: HTMLDivElement | null = $state(null);
   let video: HTMLVideoElement | null = $state(null);
   /**
-   * THE REEL'S VIDEO FILLS ITS FRAME (owner, 2026-11-09: "Certains posts ont des bords noirs, ils ne
-   * sont pas etires"). An element with no size of its own is drawn at the clip's intrinsic size under
-   * `max-h/max-w`, which leaves bands on ALL FOUR sides when the clip is smaller than its frame; the
-   * reel's is the whole box, fitted by `reelVideoFit` (cover unless the clip is clearly another shape).
+   * EVERY FULL-SCREEN VIDEO FILLS ITS BOX AND IS NEVER CROPPED (owner, 2026-12-14, "Agrandir partout",
+   * replacing the 2026-11-09 cover rule): the element is the whole box (`h-full w-full`) and
+   * `object-contain` scales a clip smaller than the box UP to touch it. An element with no size of its
+   * own is drawn at the clip's intrinsic size under `max-h/max-w`, which leaves bands on ALL FOUR
+   * sides; sized to the box there are at most two, and only when the shapes differ.
    */
-  const REEL_VIDEO_CLASS = 'absolute inset-0 h-full w-full';
-  let boxWidth = $state(0);
-  let boxHeight = $state(0);
-  let naturalWidth = $state(0);
-  let naturalHeight = $state(0);
-  const reelFit = $derived(
-    reelVideoFit(
-      naturalHeight > 0 ? naturalWidth / naturalHeight : 0,
-      boxHeight > 0 ? boxWidth / boxHeight : 0
-    )
-  );
+  const REEL_VIDEO_CLASS = 'absolute inset-0 h-full w-full object-contain';
 
   let paused = $state(true);
   let muted = $state(true);
@@ -1016,20 +1006,10 @@
     class="{minimal ? REEL_VIDEO_CLASS : videoClass} {backdrop && !frameReady && !unplayable
       ? 'opacity-0'
       : ''}"
-    style:object-fit={minimal ? reelFit : undefined}
-    bind:clientWidth={boxWidth}
-    bind:clientHeight={boxHeight}
-    data-reel-video-fit={minimal ? reelFit : undefined}
     style="transform: var(--lightbox-zoom, none); transform-origin: center;"
     onloadstart={onLoadStart}
     onloadedmetadata={(e) => {
       if (video) {
-        naturalWidth = video.videoWidth;
-        naturalHeight = video.videoHeight;
-        Log.d(
-          'VideoPlayer',
-          `intrinsic ${naturalWidth}x${naturalHeight} in a ${boxWidth}x${boxHeight} box`
-        );
         // NO LENGTH, NO SEEK (owner, 2026-11-10): a FILE that declares none is said, so the
         // population of such videos is countable (`mp4Duration.ts`). A STREAM is not said here: at
         // its metadata it has only its head, and its length comes later from its tail - the

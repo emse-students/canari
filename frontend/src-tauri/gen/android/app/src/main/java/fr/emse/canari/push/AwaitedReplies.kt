@@ -23,7 +23,7 @@ package fr.emse.canari.push
  *
  * IN MEMORY, ON PURPOSE: the handler and the drains it races live in one process. A process that
  * dies between the enqueue and the decision leaves its banner to the next process (backlog
- * `p3-a-quick-reply-whose-process-died-leaves-its-banner-spinning`).
+ * `android-native-and-the-tauri-shell` (its quick-reply section)).
  *
  * No Android import: the JVM test project compiles it.
  */

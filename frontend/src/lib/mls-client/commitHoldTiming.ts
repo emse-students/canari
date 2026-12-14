@@ -5,7 +5,7 @@
  * of the WHOLE state before the first request, the request, the merge. A device answering a new
  * device's restore commits one Add per group, and those Adds now share holds - up to 16 groups per
  * hold, one checkpoint and their first requests together (`commitBatch.ts`,
- * `docs/wiki/backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md`).
+ * `docs/wiki/backlog.d/history-reconciliation-graine-and-restored-history.md`).
  * What the batching removed is read off this line: the wait for the mutex says how far the Adds
  * still queue behind each other, the checkpoint how much of the hold grows with the number of
  * groups, the request how much is the network, and the batch size how many shared them.

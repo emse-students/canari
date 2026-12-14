@@ -54,7 +54,7 @@ entry with reason "shaped by #4674": that change chunks the poster writes on the
 poster DTO is its to shape. `CreateSpaceDto` (up to 1930: 200 availability
 lines plus 50 questions) is baselined as a real debt; the fix is moving the hours onto the availability
 `PUT`. The unbounded and untyped bodies are baselined too and burned down by the backlog entry
-[waf-body-ceiling-debts](../backlog.d/waf-body-ceiling-debts.md).
+[waf-body-ceiling-debts](../backlog.d/server-hardening-waf-refusals-and-validators.md#p2---burn-down-the-request-bodies-the-waf-guard-records-as-debts).
 
 **When you add a body DTO**: bound every array (`@ArrayMaxSize`), count the leaves of one element, and
 keep the product at or under 1000. A body that must be larger than that is split in the client, or

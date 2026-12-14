@@ -10,7 +10,7 @@ Charter principles 1 (your messages are yours), 3 (your attention is not for sal
    as the kill switch. Applied in [legacy-compatibility](../../legacy-compatibility.md), entry
    [the Lydia chantier](../../frontend/modules/payments.md).
 2. **Lydia's payer page opens inside the app: YES, built in `1.10.2`.** Entry
-   [lydia-payer-page-inside-the-app](../../backlog.d/lydia-payer-page-inside-the-app.md), now P2.
+   [lydia-payer-page-inside-the-app](../../backlog.d/forms-payments-and-shop.md#p2---lydias-payer-page-inside-the-app-not-in-the-system-browser-owners-question-2026-11-13), now P2.
 3. **Payment by QR code is abandoned.** Not a priority, nothing exists in the repository; a new request
    would be a new decision.
 4. **A reaction to my message, while the app is open: a banner if I am elsewhere in the app, nothing if

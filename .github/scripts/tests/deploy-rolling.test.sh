@@ -768,7 +768,7 @@ total="$(field direct "Object.values(r.statuses).reduce((a, b) => a + b, 0)")"
 # NOT EVENT-ORDERED YET: the witness depends on a call landing on the old replica as it stops, ordered
 # only by the `sleep 2` above and the caller's loop, so a quiet machine misses it as easily as a busy
 # one. The fix (hold one call open on the old replica, then stop it) is planned in
-# docs/wiki/backlog.d/p3-the-checks-at-commit-shape-is-carried-to-the-other-repos-and-the-ci-only-list-shrinks.md
+# docs/wiki/backlog.d/cross-client-rig-and-test-tooling.md
 if [ -n "$bad" ]; then
   ok "calls to the API by its DNS name fail across its release ($bad of ${total:-0}) - the reset the mesh removes, reproduced"
 else

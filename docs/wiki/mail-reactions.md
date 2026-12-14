@@ -1,7 +1,7 @@
 # Email reactions: receiving them as chips, sending them (decided 2026-12-14, owner asked)
 
 Context: [mail-thread](mail-thread.md), [mail-client-transport](mail-client-transport.md). Backlog:
-[the entry](backlog.d/mail-reactions-chips-and-sending.md). Charter: [principes](../principes.md).
+[the entry](backlog.d/mail-client-for-the-school-mailbox.md#p3---mail-reactions-sending-one-and-the-dev-readings-of-receiving-them). Charter: [principes](../principes.md).
 
 **The question (owner, 2026-12-14).** A reply from an Outlook user showed as a full message: a light-blue
 box, a thumbs-up, "<name> reacted to your message:", then the "..." quote pill. Does this follow a

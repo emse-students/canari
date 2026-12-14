@@ -84,7 +84,9 @@ const backlogHeadings = readdirSync(join(ROOT, FRAGMENTS))
   .filter((f) => f.endsWith('.md') && f !== 'README.md')
   .map((f) => ({ text: read(`${FRAGMENTS}/${f}`).split('\n')[0].trim(), n: f }));
 
-assert('finds the headings it is meant to police', backlogHeadings.length > 50);
+// A sanity floor, not a target: it proves the directory was read (the backlog was folded by chantier
+// to about 50 entries on 2026-12-15, and shrinks toward zero as chantiers close).
+assert('finds the headings it is meant to police', backlogHeadings.length > 0);
 
 {
   // An entry is written once, by hand, and deleted the day it ships. Two identical titles is

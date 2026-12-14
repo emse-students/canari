@@ -67,7 +67,7 @@ Two more the same day, after the review of #3299:
   non-anonymous. Before it, such a repost was in no tab (Associations shows no member repost).
 - **B. "Seen up to" (after 1.6.9, not built)**: one server-side date per account syncs the
   "Nouveau" badge across devices, and Pour toi then leads with what is really unseen instead of
-  "under 48 h" ([backlog.d](../../backlog.d/seen-up-to-one-date-per-account.md)).
+  "under 48 h" ([backlog.d](../../backlog.d/social-spaces-audience-and-communities.md#p3---seen-up-to-one-server-side-date-per-account-for-the-nouveau-badge-and-a-real-unseen-first-in-pour-toi-owner-2026-11-10-after-169)).
   **Before it is built, check it against principle 1 of the charter (keep the least data
   possible, [Nos principes](../../../principes.md)): a per-account server-side date is a new stored datum.**
 
@@ -446,7 +446,7 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
 
 **An oversized video is prepared BEFORE it is queued** (2026-12-13, [decision](../../decisions/2026-12-13/a-large-video-is-compressed-before-it-is-queued.md)): a video above the raw ceiling is compressed in the composer or the editor (`prepareFilesBeforeQueue`; progress and cancel shown, media frozen meanwhile) and only the prepared bytes plus `media.prepared` reach `enqueuePost`; enqueue failures are classified by type (`enqueueFailure.ts`).
 
-Owner decisions of 2026-11-06 ([backlog](../../backlog.d/p2-uploads-of-several-photos-are-slow-on-a-bad-network-and-stop-in-the-background.md)):
+Owner decisions of 2026-11-06 ([backlog](../../backlog.d/slow-and-weak-links.md#p2---sending-several-photos-or-videos-is-slow-on-a-bad-network-and-the-send-stops-when-the-app-goes-to-the-background)):
 Publish closes the composer AT ONCE, the send goes on in the background behind a discreet progress
 line with a Retry, and the post is never lost. Code: `lib/posts/publishQueue/`.
 
@@ -773,7 +773,7 @@ count are taken off - the banner is its progress line and the comment arrives, u
 cannot hold the record says why and hands the text back. It is gated by `serverQueuedWrites()`: an
 estate that does not store the id keeps the old behaviour (no id sent, rolled back and told), since an
 older server would drop it and double a replay. **Still open**: the edit and the delete of a comment
-(the entry [p2-a-comment-edit-or-delete-tapped-offline](../../backlog.d/p2-a-comment-edit-or-delete-tapped-offline-is-an-owed-write.md)).
+(the entry [p2-a-comment-edit-or-delete-tapped-offline](../../backlog.d/owed-writes-and-offline-copies.md#p2---a-comments-edit-or-delete-tapped-offline-is-refused-it-must-be-an-owed-write-on-the-comments-client-id-2026-12-08)).
 
 **An edit with nothing to upload is NOT queued.** It is one small request, sent and answered in the
 editor (nothing to defer, so no second path: `EditPostForm.submitEdit`). The editor closes through
@@ -1601,10 +1601,11 @@ compacted into the gallery; documents were not.
   (`fileCard`). What a tap does (`activate`):
   - **Feedback**: while the fetch runs the card is `aria-busy` and the download icon is a spinner.
   - **The first request wins**: a second tap while one is pending is ignored (it used to overwrite it).
-  - **An open** runs as soon as the file is in (showing the viewer needs no gesture). **A save does
-    not**: a download started from an effect, after the tap, is what WKWebView and Tauri may refuse,
-    so the row turns "ready - tap to save" and the save runs on that second tap. The iPhone reading
-    is owed ([device-verification](../../device-verification.md#m-bis-several-documents-in-a-post-compact-rows-and-the-save-that-needs-its-own-tap---owed-on-iphone)).
+  - **An open and a save both run as soon as the file is in**: the viewer opens, or the same
+    `downloadBlob` as the ready path saves it. One tap on every platform (owner, 2026-12-14: a
+    download is never refused, so the second action follows the first). The old "ready - tap to
+    save" second tap is gone. The reading is taken by the lead on the bench iPhone and the Mi 9T
+    ([device-verification](../../device-verification.md#m-bis-several-documents-in-a-post-compact-rows-and-the-save-that-needs-its-own-tap---owed-on-iphone)).
   - **A failure drops the pending request.** "Reessayer" fetches again and the row is then simply
     ready: the next tap acts at once, the old request never comes back by itself.
   - **A tap beats `deferred`**: a row far from the viewport still fetches when tapped.

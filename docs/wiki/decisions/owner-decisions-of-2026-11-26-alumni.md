@@ -37,10 +37,10 @@ questions the design raised. The design they apply is D52-D58 in
    account through one line out of the duplicate and one into the target, each naming the other - a
    new ledger type, so a Le Cercle schema migration - rather than a `cashout` and a `topup` that
    would book money nobody paid. Until that migration ships, that case answers `409` and changes
-   nothing. Where: D53, [the entry](../backlog.d/alumni-merge-le-cercle-transfers-then-erases-the-duplicate.md).
+   nothing. Where: D53, [the entry](../backlog.d/alumni-merge-sso-window-and-notices.md#p2---le-cercle-an-alumni-duplicates-account-is-transferred-to-the-real-account-then-erased).
 8. **Canari's own duplicate account stays as D48 says: erased, not transferred** (owner, 2026-11-26,
    confirmed). The confirmation names what it holds before the admin confirms. Where: D52.
 9. **A duplicate's MiGallery face enrolment is transferred to the real account** (owner, 2026-11-26,
    the recommended option), with its consent, when the real account has no face link of its own;
    when both have one, the real account's stays. Where: D53,
-   [the entry](../backlog.d/alumni-merge-migallery-transfers-then-erases-the-duplicate.md).
+   [the entry](../backlog.d/alumni-merge-sso-window-and-notices.md#p2---migallery-an-alumni-duplicates-account-is-transferred-to-the-real-account-then-erased).
