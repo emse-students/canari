@@ -3654,3 +3654,16 @@ puts a `CAGradientLayer` mask on the title's label, over its last `2em`, only wh
 is wider than the label, mirrored for right-to-left. Every layout pass decides it from the measure,
 so no timer. NOT YET READ ON A DEVICE: the label is found by walking the subviews, which the
 configuration API does not expose. The "Ajouter un commentaire..." placeholder is not a name and stays.
+
+## The mail composer follows Gmail Android's compose screen (owner, 2026-12-14)
+
+Gmail is the design reference for the mail composer. What we copy: an icon-only top bar (close,
+attach, send in the accent colour); the rows "De", "A", "Cc", "Cci" and "Objet" all `min-h-12`
+(3rem, 48px) with a small muted label on the left, the value after it and ONE divider colour
+(`border-cn-border`); a chevron at the right end of the "A" row that reveals Cc and Cci (no row of
+its own); the recipient input shares the chips' line (chips are capped at `max-w-32`, the input at
+least `min-w-20`) so a row holding one chip keeps the standard height. The format bar is ONE compact
+row of icon buttons, the typeface being an icon (`Type`) that opens a menu. It stays always visible:
+showing it only while the body is focused would blur the textarea on every tap. The font hint
+("most mail clients do not load web fonts") is removed entirely, the owner wants a plain choice of
+font and nothing else (`mail_compose_font_hint` deleted).
