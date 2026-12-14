@@ -2,7 +2,12 @@ import { m } from '$lib/paraglide/messages';
 import { looksLikeVideo, type MediaService } from '$lib/media';
 import { readVideoMetadata } from '$lib/reels/videoDuration';
 import { showToast } from '$lib/stores/toast.svelte';
-import { VIDEO_BUDGET_SHARE, VIDEO_MIN_BITRATE } from './videoEncodingPlan';
+import {
+  AUDIO_BITRATE,
+  VIDEO_BUDGET_SHARE,
+  VIDEO_MIN_BITRATE,
+  planVideoEncoding,
+} from './videoEncodingPlan';
 
 /**
  * The longest video, in seconds, that could EVER fit under `maxBytes`: the point where
@@ -20,6 +25,51 @@ export function maxVideoSeconds(maxBytes: number): number {
 /** {@link maxVideoSeconds} in whole minutes, rounded DOWN: the number the member is told. */
 export function maxVideoMinutes(maxBytes: number): number {
   return Math.floor(maxVideoSeconds(maxBytes) / 60);
+}
+
+/**
+ * The short side the encoder will most likely give a picked video, when the budget forces it below
+ * what the video would otherwise get - or `null` when it keeps its full resolution (or cannot be
+ * planned: the encoder's own refusal stays the authority). The source's audio is unknown at pick,
+ * so the encoded cost is assumed.
+ */
+function reducedResolutionFor(
+  facts: { width: number | null; height: number | null; durationSeconds: number },
+  maxBytes: number
+): number | null {
+  if (facts.width === null || facts.height === null) return null;
+  const plan = planVideoEncoding(
+    {
+      displayWidth: facts.width,
+      displayHeight: facts.height,
+      durationSeconds: facts.durationSeconds,
+      audioBitrate: AUDIO_BITRATE,
+    },
+    maxBytes
+  );
+  if (typeof plan === 'string' || !plan.reduced) return null;
+  return Math.min(plan.width, plan.height);
+}
+
+/**
+ * ONE lower-quality toast for a whole pick: tells the member the LOWEST resolution among the planned
+ * outcomes that were `reduced` (below what the profile or the source would give), and stays silent
+ * when none was. Shared by the web pick (`withoutOverLongVideos`) and any native pick that plans an
+ * encode at pick time, so the warning is worded in one place.
+ *
+ * @param outcomes One entry per picked video: `shortSide` is the planned output's short side in
+ *                 pixels, `reduced` is `VideoEncodingPlan.reduced`.
+ */
+export function warnLowerQuality(
+  outcomes: ReadonlyArray<{ shortSide: number; reduced: boolean }>
+): void {
+  const reduced = outcomes.filter((o) => o.reduced);
+  if (reduced.length === 0) return;
+  const lowest = Math.min(...reduced.map((o) => o.shortSide));
+  console.info(
+    `[VIDEO-LIMIT] ${reduced.length} video(s) reduced, lowest ${lowest}p: member warned`
+  );
+  showToast(m.video_pick_lower_quality({ resolution: lowest }));
 }
 
 /**
@@ -59,12 +109,13 @@ export async function withoutOverLongVideos(
   }
   const limitSeconds = maxVideoSeconds(limits.maxPlaintextBytes);
   const kept: File[] = [];
+  const outcomes: { shortSide: number; reduced: boolean }[] = [];
   for (const file of files) {
     if (!candidates.includes(file) || !(await looksLikeVideo(file))) {
       kept.push(file);
       continue;
     }
-    const { durationMs } = await readVideoMetadata(file);
+    const { durationMs, width, height } = await readVideoMetadata(file);
     if (durationMs === null) {
       console.warn(`[VIDEO-LIMIT] ${file.name}: duration unreadable, left to the encoder to judge`);
     }
@@ -75,7 +126,15 @@ export async function withoutOverLongVideos(
       showToast(m.video_pick_too_long({ minutes: maxVideoMinutes(limits.maxPlaintextBytes) }));
       continue;
     }
+    if (durationMs !== null) {
+      const reduced = reducedResolutionFor(
+        { width, height, durationSeconds: durationMs / 1000 },
+        limits.maxPlaintextBytes
+      );
+      if (reduced !== null) outcomes.push({ shortSide: reduced, reduced: true });
+    }
     kept.push(file);
   }
+  warnLowerQuality(outcomes);
   return kept;
 }

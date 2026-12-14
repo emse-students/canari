@@ -415,6 +415,7 @@
   "video_prepare_cancel": "Cancel preparing the video",
   "video_prepare_unreadable": "This video cannot be read.",
   "video_pick_too_long": "Video too long: {minutes} min maximum.",
+  "video_pick_lower_quality": "Long video: it will be sent in {resolution}p to fit the size limit. Shorten it to keep a sharper picture.",
   "video_prepare_too_long": "This video is too long to be sent.",
   "video_prepare_unsupported": "This device cannot prepare this video.",
   "video_prepare_failed": "Preparing the video failed. Please try again.",

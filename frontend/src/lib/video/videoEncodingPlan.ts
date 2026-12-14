@@ -3,7 +3,8 @@
  * number the phone will ask its encoder for is decided (and tested) here.
  *
  * Decision C3 (user, 2026-09-29): *the PHONE compresses, the server only stores* - target 720p at
- * ~2.5 Mb/s, about 28 MB for a 90 s CanaReel, under the upload ceiling (the platform setting `media_max_mb`, 200 MB by default, read from `GET /media/limits`). See
+ * ~2.5 Mb/s (never raised to fill a budget: the ceiling is a bound, not a goal; a budget that cannot hold it
+ * lowers the RESOLUTION down the ladder below), about 28 MB for a 90 s CanaReel, under the upload ceiling (the platform setting `media_max_mb`, 200 MB by default, read from `GET /media/limits`). See
  * docs/wiki/frontend/video-preparation.md, the only description of the target.
  */
 
@@ -18,6 +19,23 @@ export const VIDEO_TARGET_BITRATE = 2_500_000;
  * so a file that would need less is REFUSED as too long rather than shipped unwatchable.
  */
 export const VIDEO_MIN_BITRATE = 400_000;
+
+/**
+ * The resolution ladder, as SHORT sides in pixels, sharpest first. A size budget that leaves too
+ * little bitrate for a rung moves down to the next one (owner, 2026-12-14): at a fixed bitrate a
+ * smaller picture is far sharper than a big one starved of bits (a 9 min 42 s clip squeezed to
+ * 0.49 Mb/s at 720p came out blocky). A profile's `maxShortSide` is the top of ITS ladder, so `chat`
+ * (540) walks 540, 480, 360 and `feed` walks 720, 540, 480, 360.
+ */
+const VIDEO_RESOLUTION_LADDER = [720, 540, 480, 360] as const;
+
+/**
+ * The fewest bits a rung may spend per pixel per frame. 0.054 is C3's own density, read off 720p
+ * (1280x720 = 921 600 px at 30 fps) at 1.5 Mb/s: below it H.264 smears dark and fast scenes. As a
+ * density it scales by itself with the picture: 720p needs about 1.5 Mb/s, 540p 0.84, 480p 0.66,
+ * 360p 0.37 (so the 400 kb/s floor always sustains the last rung).
+ */
+export const VIDEO_MIN_BITS_PER_PIXEL = 0.054;
 
 /**
  * The AAC bitrate an ENCODED audio track is asked for, in bits per second. An AAC-LC source is
@@ -88,6 +106,11 @@ export interface VideoEncodingPlan {
   width: number;
   /** Output height in pixels, even. */
   height: number;
+  /**
+   * `true` when the budget forced a rung BELOW the profile's own resolution (720p for `feed`, or
+   * the source's own size when smaller): the composer tells the member before sending.
+   */
+  reduced: boolean;
   /** Video bitrate in bits per second. */
   videoBitrate: number;
   /** The constant frame rate the output is resampled to: always {@link VIDEO_FRAME_RATE}. */
@@ -136,6 +159,38 @@ export function outputDimensions(
 }
 
 /**
+ * The sharpest rung of the ladder the bitrate sustains: the output size at that rung, and whether
+ * it is below what the profile (and the source) would give with no budget. The last rung is taken
+ * whatever the density, since the floor bitrate already sustains it.
+ */
+function chooseOutputDimensions(
+  displayWidth: number,
+  displayHeight: number,
+  videoBitrate: number,
+  profile: VideoProfile = VIDEO_PROFILES.feed
+): { width: number; height: number; reduced: boolean } {
+  const rungs = VIDEO_RESOLUTION_LADDER.filter((rung) => rung <= profile.maxShortSide);
+  const top = outputDimensions(displayWidth, displayHeight, profile);
+  for (let i = 0; i < rungs.length; i++) {
+    const dims = outputDimensions(displayWidth, displayHeight, {
+      ...profile,
+      maxShortSide: rungs[i],
+    });
+    const density = videoBitrate / (dims.width * dims.height * VIDEO_FRAME_RATE);
+    if (density >= VIDEO_MIN_BITS_PER_PIXEL || i === rungs.length - 1) {
+      const reduced = dims.width * dims.height < top.width * top.height;
+      if (reduced) {
+        console.debug(
+          `[video-plan] ${videoBitrate} b/s cannot hold ${top.width}x${top.height}: ${dims.width}x${dims.height}`
+        );
+      }
+      return { ...dims, reduced };
+    }
+  }
+  return { ...top, reduced: false };
+}
+
+/**
  * The video bitrate that fits `maxBytes` over `durationSeconds`, capped at the profile's target - or
  * `null` when even the floor would not fit.
  *
@@ -175,6 +230,11 @@ export function planVideoEncoding(
     profile
   );
   if (videoBitrate === null) return 'too-long';
-  const { width, height } = outputDimensions(facts.displayWidth, facts.displayHeight, profile);
-  return { width, height, videoBitrate, frameRate: VIDEO_FRAME_RATE };
+  const { width, height, reduced } = chooseOutputDimensions(
+    facts.displayWidth,
+    facts.displayHeight,
+    videoBitrate,
+    profile
+  );
+  return { width, height, reduced, videoBitrate, frameRate: VIDEO_FRAME_RATE };
 }

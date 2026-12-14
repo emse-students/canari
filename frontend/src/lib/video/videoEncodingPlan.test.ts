@@ -9,6 +9,9 @@ import {
   VIDEO_FRAME_RATE,
   VIDEO_PROFILES,
   VIDEO_TARGET_BITRATE,
+  VIDEO_MIN_BITS_PER_PIXEL,
+  type VideoEncodingPlan,
+  type VideoProfile,
   budgetedVideoBitrate,
   outputDimensions,
   planVideoEncoding,
@@ -81,6 +84,7 @@ describe('planVideoEncoding', () => {
       width: 720,
       height: 1280,
       videoBitrate: VIDEO_TARGET_BITRATE,
+      reduced: false,
       frameRate: VIDEO_FRAME_RATE,
     });
     expect(VIDEO_FRAME_RATE).toBe(30);
@@ -106,6 +110,7 @@ describe('the chat profile (D-size: about 540p at 1.2 Mb/s)', () => {
       width: 540,
       height: 960,
       videoBitrate: 1_200_000,
+      reduced: false,
       frameRate: 30,
     });
   });
@@ -131,7 +136,13 @@ describe('the chat profile (D-size: about 540p at 1.2 Mb/s)', () => {
 
   it('leaves the feed plan byte-identical: no profile is the feed profile', () => {
     const feedSource = { ...source, durationSeconds: 90, audioBitrate: AUDIO_BITRATE };
-    const expected = { width: 720, height: 1280, videoBitrate: 2_500_000, frameRate: 30 };
+    const expected = {
+      width: 720,
+      height: 1280,
+      reduced: false,
+      videoBitrate: 2_500_000,
+      frameRate: 30,
+    };
     expect(planVideoEncoding(feedSource, CEILING)).toEqual(expected);
     expect(planVideoEncoding(feedSource, CEILING, VIDEO_PROFILES.feed)).toEqual(expected);
     expect(VIDEO_PROFILES.feed).toEqual({
@@ -139,5 +150,59 @@ describe('the chat profile (D-size: about 540p at 1.2 Mb/s)', () => {
       targetBitrate: 2_500_000,
       audioBitrate: 128_000,
     });
+  });
+});
+
+describe('the resolution ladder', () => {
+  const clip = { displayWidth: 1280, displayHeight: 720, audioBitrate: AUDIO_BITRATE };
+  const plan = (seconds: number, ceiling: number | undefined, profile?: VideoProfile) =>
+    planVideoEncoding({ ...clip, durationSeconds: seconds }, ceiling, profile) as VideoEncodingPlan;
+
+  it('drops the 9 min 42 s clip to 360p at the 50 MB ceiling instead of crushing 720p', () => {
+    const p = plan(582, CEILING);
+    expect([p.width, p.height, p.reduced]).toEqual([640, 360, true]);
+    expect(p.videoBitrate).toBeGreaterThan(450_000);
+  });
+
+  it('keeps 720p for the same clip at 200 MB, and never raises the bitrate past C3', () => {
+    const p = plan(582, 200 * MB);
+    expect([p.width, p.height, p.reduced]).toEqual([1280, 720, false]);
+    expect(p.videoBitrate).toBeLessThanOrEqual(VIDEO_TARGET_BITRATE);
+  });
+
+  it.each([
+    [90, 1280, false],
+    [300, 960, true],
+    [450, 852, true],
+    [582, 640, true],
+  ])('a %i s clip at 50 MB is %i wide', (seconds, width, reduced) => {
+    const p = plan(seconds, CEILING);
+    expect(p.width).toBe(width);
+    expect(p.reduced).toBe(reduced);
+  });
+
+  it('every chosen rung holds the minimum density, except the last', () => {
+    for (const seconds of [100, 200, 300, 400, 500]) {
+      const p = plan(seconds, CEILING);
+      if (p.height > 360) {
+        expect(p.videoBitrate / (p.width * p.height * VIDEO_FRAME_RATE)).toBeGreaterThanOrEqual(
+          VIDEO_MIN_BITS_PER_PIXEL
+        );
+      }
+    }
+  });
+
+  it('walks the chat ladder from 540p, never above it', () => {
+    expect(plan(60, CEILING, VIDEO_PROFILES.chat).height).toBe(540);
+    const p = plan(582, CEILING, VIDEO_PROFILES.chat);
+    expect([p.height, p.reduced]).toEqual([360, true]);
+  });
+
+  it('is not "reduced" when the source is simply small', () => {
+    const p = planVideoEncoding(
+      { displayWidth: 640, displayHeight: 360, durationSeconds: 60, audioBitrate: 0 },
+      CEILING
+    ) as VideoEncodingPlan;
+    expect([p.width, p.height, p.reduced]).toEqual([640, 360, false]);
   });
 });
