@@ -20,7 +20,7 @@ Handles the full OIDC login flow via Authentik:
 | Token | Location | TTL | Rotation |
 |---|---|---|---|
 | Access token | In-memory only (never localStorage) | 1 hour | - (stateless) |
-| Refresh token | HttpOnly cookie, backed by an `auth_sessions` row | 7 days idle | Rotated on each use |
+| Refresh token | HttpOnly cookie, backed by an `auth_sessions` row | 30 days idle | Rotated on each use |
 | WebSocket auth | Cookie `canari_ws_token` | 1 hour | - |
 
 All tokens use JWT HS256 signed with a shared `JWT_SECRET`.

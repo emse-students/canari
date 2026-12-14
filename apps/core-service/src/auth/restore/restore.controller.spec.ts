@@ -10,6 +10,7 @@ import {
 import type { Request, Response } from 'express';
 import * as jwt from 'jsonwebtoken';
 import { AuthController } from '../auth.controller';
+import { SESSION_TTL_SECONDS } from '../auth-sessions.service';
 
 /**
  * The four restore routes of `AuthController` (WP-RESTORE-1, docs/wiki/account-restore.md): who may
@@ -46,7 +47,9 @@ function makeRes() {
 
 const access = (sub: string) => jwt.sign({ sub, sid: 'sid-1' }, JWT_SECRET, { expiresIn: '1h' });
 const refresh = (sub: string, sid: string) =>
-  jwt.sign({ sub, type: 'refresh', sid, jti: 'jti-1' }, JWT_SECRET, { expiresIn: '7d' });
+  jwt.sign({ sub, type: 'refresh', sid, jti: 'jti-1' }, JWT_SECRET, {
+    expiresIn: SESSION_TTL_SECONDS,
+  });
 
 describe('AuthController restore routes', () => {
   let restore: {
