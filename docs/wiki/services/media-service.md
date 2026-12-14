@@ -291,7 +291,7 @@ parameter nobody declared, and whoever adds a parameter that IS a database key w
 
 ## The upload ceiling is ONE number, and the box publishes it (2026-09-24)
 
-**Since 2026-12-14 the number is the platform setting `media_max_mb`** (default 200 MB, bounds 10 to 1000, edited at `/admin/platform`, journaled), read at every request through social-service's `/api/internal/media-limit` relay (`media-limit.ts`; `503` when the relay is down, no default, no cache). The environment variable below is deleted ([decision](../decisions/2026-12-14/the-upload-ceiling-is-a-platform-setting.md)). The history that follows is why the client asks.
+**Since 2026-12-14 the number is the platform setting `media_max_mb`** (default 200 MB, bounds 10 to 1000, edited at `/admin/platform`, journaled), read at every request through social-service's `/api/internal/media-limit` relay (`media-limit.ts`; `503` when the relay is down, no default, no cache). The environment variable below is deleted ([decision](../decisions/2026-12-14/the-upload-ceiling-is-a-platform-setting.md)). Large files go through upload sessions, which enforce it per request; the single-shot `POST /media/upload` is bounded by a small multer cap (`SINGLE_REQUEST_MAX_BYTES`, 10 MiB, refused on Content-Length before buffering) and by nginx, not by this number. The history that follows is why the client asks.
 
 `GET /api/media/limits` answers `{ "maxBytes": <number> }` and takes no token. It exists because the
 client used to carry its OWN copy of the ceiling.

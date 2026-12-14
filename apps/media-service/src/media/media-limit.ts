@@ -15,9 +15,9 @@ import { ServiceUnavailableException, type Logger } from '@nestjs/common';
  */
 
 /**
- * The largest value the platform setting can hold, MB - the column's CHECK. It is the ONE static
- * bound left in this service: multer's `fileSize` is fixed at decoration time, so the single-shot
- * route lets multer parse up to it and the handler enforces the real, per-request ceiling.
+ * The largest value the platform setting can hold, MB - the column's CHECK; a relay answer above it
+ * is refused as unusable. It does NOT bound a single request: that is `SINGLE_REQUEST_MAX_BYTES`
+ * (single-request-limit.ts), because large files take upload sessions.
  */
 export const MEDIA_MAX_MB_HARD = 1000;
 

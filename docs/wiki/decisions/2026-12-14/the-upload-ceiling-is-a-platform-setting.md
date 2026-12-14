@@ -18,9 +18,11 @@ charge le serveur."* It applies to ALL files (posts, messages, documents).
   journaled in `platform_config_changes` like every other field and holds from the next request.
 - **It is a ceiling, not a target**: the admin page says so. The goal is never to reach it, every
   large upload loads the server.
-- **Nothing else bounds a 200 MB file.** The client uploads in 8 MiB parts through upload
-  sessions, so nginx `client_max_body_size 100m` (it caps ONE request body, not a file) and the
-  legacy chunk route (50 MB per chunk, a per-chunk bound) never meet the file size. The single
-  `POST /media/upload` arms multer at the hard maximum and enforces the real ceiling in the
-  handler with a `413`.
+- **The session route carries large files; the single-shot route is small by design.** The client
+  uploads a file over 8 MiB in 8 MiB parts through upload sessions, which enforce the platform
+  ceiling per request. `POST /media/upload` (files under 8 MiB) is bounded by a small multer cap
+  (`SINGLE_REQUEST_MAX_BYTES`, 10 MiB, the host's own body limit), refused on Content-Length before
+  buffering, and by nginx `client_max_body_size 100m`; the handler still checks the platform ceiling
+  with a `413`. The legacy chunk route (50 MB per chunk) is a per-chunk bound. So no bound sits
+  between a 200 MB file and its sessions, and a single request never buffers more than 10 MiB.
 - Mechanism: [media-service](../../services/media-service.md#the-upload-ceiling-is-one-number-and-the-box-publishes-it-2026-09-24).

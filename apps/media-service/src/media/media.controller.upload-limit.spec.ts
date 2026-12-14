@@ -7,8 +7,12 @@
  * by a guess.
  */
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { Logger, PayloadTooLargeException, ServiceUnavailableException } from '@nestjs/common';
 import type { Request } from 'express';
+
+import { SINGLE_REQUEST_MAX_BYTES, SingleRequestBodyGuard } from './single-request-limit';
 
 process.env.JWT_SECRET = 'test-secret';
 
@@ -34,16 +38,16 @@ const platformHolds = (maxMb: number) =>
     .fn()
     .mockResolvedValue({ ok: true, status: 200, json: async () => ({ maxMb }) }));
 
-describe('the upload ceiling', () => {
-  let warn: jest.SpyInstance;
-  beforeEach(() => {
-    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-  });
-  afterEach(() => {
-    global.fetch = realFetch;
-    warn.mockRestore();
-  });
+let warn: jest.SpyInstance;
+beforeEach(() => {
+  warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+});
+afterEach(() => {
+  global.fetch = realFetch;
+  warn.mockRestore();
+});
 
+describe('the upload ceiling', () => {
   const build = () => {
     const stored = jest.fn().mockResolvedValue('media-id');
     const media = { upload: stored } as never;
@@ -86,6 +90,51 @@ describe('the upload ceiling', () => {
       ServiceUnavailableException
     );
     await expect(controller.limits()).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(stored).not.toHaveBeenCalled();
+  });
+});
+
+describe('the single-request bound', () => {
+  const root = path.join(__dirname, '..', '..', '..', '..');
+
+  it('is at or below the nginx body limit, and above what the client sends in one request', () => {
+    const dockerfile = fs.readFileSync(
+      path.join(root, 'infrastructure', 'local', 'Dockerfile.frontend'),
+      'utf8'
+    );
+    const nginxMb = Number(/client_max_body_size (\d+)m;/.exec(dockerfile)?.[1]);
+    expect(nginxMb).toBeGreaterThan(0);
+    expect(SINGLE_REQUEST_MAX_BYTES).toBeLessThanOrEqual(nginxMb * MIB);
+    // The client's MEDIA_REQUEST_BODY_BUDGET_BYTES (8 MiB) plus the encryption envelope.
+    expect(SINGLE_REQUEST_MAX_BYTES).toBeGreaterThanOrEqual(8 * MIB + 64 * 1024);
+  });
+
+  it('arms the single-shot route with it (not with the platform ceiling) and the guard', () => {
+    const source = fs.readFileSync(path.join(__dirname, 'media.controller.ts'), 'utf8');
+    expect(source).toMatch(
+      /@UseGuards\(SingleRequestBodyGuard\)\s+@UseInterceptors\(\s+FileInterceptor\('file', \{\s+limits: \{ fileSize: SINGLE_REQUEST_MAX_BYTES \}/
+    );
+  });
+
+  it('refuses a declared Content-Length over the bound before multer buffers, and logs it', () => {
+    const guard = new SingleRequestBodyGuard();
+    const ctx = (length: string | undefined) =>
+      ({
+        switchToHttp: () => ({ getRequest: () => ({ headers: { 'content-length': length } }) }),
+      }) as never;
+    expect(guard.canActivate(ctx(String(8 * MIB)))).toBe(true);
+    expect(guard.canActivate(ctx(undefined))).toBe(true);
+    expect(() => guard.canActivate(ctx(String(200 * MIB)))).toThrow(PayloadTooLargeException);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('answers 413 when multer rejected the body (no file reached the handler)', async () => {
+    const stored = jest.fn();
+    const controller = new MediaController({ upload: stored } as never, {} as never, {} as never);
+    platformHolds(200);
+    await expect(controller.upload(undefined, {}, req)).rejects.toBeInstanceOf(
+      PayloadTooLargeException
+    );
     expect(stored).not.toHaveBeenCalled();
   });
 });

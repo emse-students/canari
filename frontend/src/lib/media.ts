@@ -830,6 +830,9 @@ export function refusedBeforePreparation(
 /**
  * THE UPLOAD CEILING, ASKED OF THE SERVER ONCE PER PAGE, because it is the server's number.
  *
+ * (Since 2026-12-14 the server's number is the platform setting `media_max_mb`; the env variable
+ * `MEDIA_MAX_SIZE_MB` named below no longer exists.)
+ *
  * It used to be `VITE_MEDIA_MAX_SIZE_MB`, inlined at BUILD time. Nothing in CI ever wrote that
  * variable - only `scripts/setup-env.sh`, on a developer's machine - so every shipped build refused
  * at the code default of 100 MB while every server has run at 50, and 50 MB of a 90 MB video went

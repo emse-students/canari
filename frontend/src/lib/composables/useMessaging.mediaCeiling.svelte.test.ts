@@ -1,6 +1,9 @@
 /**
  * THE UPLOAD CEILING IS THE SERVER'S NUMBER, AND THE CLIENT ASKS FOR IT.
  *
+ * (The server's number has been the platform setting `media_max_mb` since 2026-12-14; the
+ * `MEDIA_MAX_SIZE_MB` env variable named below no longer exists.)
+ *
  * It used to be `VITE_MEDIA_MAX_SIZE_MB`, inlined at BUILD time. Nothing in `build.yml` ever wrote
  * that variable - only `scripts/setup-env.sh`, on a developer's machine - so every shipped build
  * (web, APK, iOS) refused at the code default of 100 MB while every server has run on

@@ -59,6 +59,7 @@ import {
   Headers,
   Query,
   UseInterceptors,
+  UseGuards,
   UploadedFile,
   NotFoundException,
   GoneException,
@@ -103,13 +104,12 @@ import { assertInternalSecret } from './internal-secret.util';
 import { datingAccessToken, readAccessToken, type AccessCredential } from './access-token';
 import { assertMintableUserId } from './user-id';
 import { fetchLivesMode } from './lives-mode';
-import { fetchMediaMaxBytes, MEDIA_MAX_MB_HARD } from './media-limit';
+import { fetchMediaMaxBytes } from './media-limit';
+import { SINGLE_REQUEST_MAX_BYTES, SingleRequestBodyGuard } from './single-request-limit';
 import { handedRetention, mediaRetention, type MediaRetentionDays } from './retention-settings';
 import { requireUploadedFile, uploadedFileBuffer, uploadedFileMime } from './uploaded-file';
 import { RouteParams } from '../common/route-params';
 
-/** What multer may parse of a single-shot body: the platform setting's own maximum (the handler enforces the real ceiling). */
-const MULTER_MAX_BYTES = MEDIA_MAX_MB_HARD * 1024 * 1024;
 const CHUNK_MAX_BYTES = 50 * 1024 * 1024;
 
 /** Public branding images (association logos); JWT required for upload only. */
@@ -289,6 +289,9 @@ export class MediaController {
   /**
    * The upload ceiling, as ONE fact the client asks for rather than one it is built with.
    *
+   * Since 2026-12-14 the number is the platform setting `media_max_mb`, read per request; the
+   * `MEDIA_MAX_SIZE_MB` env variable named in the history below no longer exists.
+   *
    * ## What was wrong with a build-time number
    *
    * The client refused a file over `VITE_MEDIA_MAX_SIZE_MB`, a Vite variable inlined at BUILD time.
@@ -322,9 +325,13 @@ export class MediaController {
   // POST /media/upload
   // ---------------------------------------------------------------------------
   @Post('upload')
+  // A single request is bounded by what the client sends in one (<= 8 MiB) and the host delivers
+  // (10 MiB), NOT by the platform ceiling: large files take upload sessions. The guard refuses a
+  // declared Content-Length over it before multer buffers.
+  @UseGuards(SingleRequestBodyGuard)
   @UseInterceptors(
     FileInterceptor('file', {
-      limits: { fileSize: MULTER_MAX_BYTES },
+      limits: { fileSize: SINGLE_REQUEST_MAX_BYTES },
       // Store entirely in memory - we pass raw bytes to Garage
       storage: undefined,
     })
