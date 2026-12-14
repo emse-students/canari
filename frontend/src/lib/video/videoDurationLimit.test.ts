@@ -16,7 +16,12 @@ vi.mock('$lib/media', () => ({
 const showToast = vi.hoisted(() => vi.fn());
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast }));
 
-import { maxVideoMinutes, maxVideoSeconds, withoutOverLongVideos } from './videoDurationLimit';
+import {
+  maxVideoMinutes,
+  maxVideoSeconds,
+  warnLowerQuality,
+  withoutOverLongVideos,
+} from './videoDurationLimit';
 import { budgetedVideoBitrate, AUDIO_BITRATE } from './videoEncodingPlan';
 
 const MIB100 = 100 * 1024 * 1024;
@@ -106,5 +111,26 @@ describe('the lower-quality warning', () => {
     expect(showToast).not.toHaveBeenCalled();
     meta.width = 1280;
     meta.height = 720;
+  });
+});
+
+describe('warnLowerQuality', () => {
+  it('shows ONE toast naming the lowest reduced resolution', () => {
+    warnLowerQuality([
+      { shortSide: 540, reduced: true },
+      { shortSide: 360, reduced: true },
+      { shortSide: 720, reduced: false },
+    ]);
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith(m.video_pick_lower_quality({ resolution: 360 }));
+  });
+  it('is silent when nothing was reduced', () => {
+    warnLowerQuality([{ shortSide: 720, reduced: false }]);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+  it('a pick of two long videos toasts once', async () => {
+    meta.durationMs = 582_000;
+    await withoutOverLongVideos([video, video], media(50 * 1024 * 1024));
+    expect(showToast).toHaveBeenCalledTimes(1);
   });
 });

@@ -52,6 +52,27 @@ export function reducedResolutionFor(
 }
 
 /**
+ * ONE lower-quality toast for a whole pick: tells the member the LOWEST resolution among the planned
+ * outcomes that were `reduced` (below what the profile or the source would give), and stays silent
+ * when none was. Shared by the web pick (`withoutOverLongVideos`) and any native pick that plans an
+ * encode at pick time, so the warning is worded in one place.
+ *
+ * @param outcomes One entry per picked video: `shortSide` is the planned output's short side in
+ *                 pixels, `reduced` is `VideoEncodingPlan.reduced`.
+ */
+export function warnLowerQuality(
+  outcomes: ReadonlyArray<{ shortSide: number; reduced: boolean }>
+): void {
+  const reduced = outcomes.filter((o) => o.reduced);
+  if (reduced.length === 0) return;
+  const lowest = Math.min(...reduced.map((o) => o.shortSide));
+  console.info(
+    `[VIDEO-LIMIT] ${reduced.length} video(s) reduced, lowest ${lowest}p: member warned`
+  );
+  showToast(m.video_pick_lower_quality({ resolution: lowest }));
+}
+
+/**
  * Whether a picked file can be a video by its LABEL alone (`video/*`, none, or a generic one that
  * `looksLikeVideo` sniffs): a picture, a PDF or a voice note never is, so a pick of those needs no
  * check and no await.
@@ -88,6 +109,7 @@ export async function withoutOverLongVideos(
   }
   const limitSeconds = maxVideoSeconds(limits.maxPlaintextBytes);
   const kept: File[] = [];
+  const outcomes: { shortSide: number; reduced: boolean }[] = [];
   for (const file of files) {
     if (!candidates.includes(file) || !(await looksLikeVideo(file))) {
       kept.push(file);
@@ -109,14 +131,10 @@ export async function withoutOverLongVideos(
         { width, height, durationSeconds: durationMs / 1000 },
         limits.maxPlaintextBytes
       );
-      if (reduced !== null) {
-        console.info(
-          `[VIDEO-LIMIT] ${file.name} lasts ${Math.round(durationMs / 1000)} s: expected ${reduced}p, member warned`
-        );
-        showToast(m.video_pick_lower_quality({ resolution: reduced }));
-      }
+      if (reduced !== null) outcomes.push({ shortSide: reduced, reduced: true });
     }
     kept.push(file);
   }
+  warnLowerQuality(outcomes);
   return kept;
 }
