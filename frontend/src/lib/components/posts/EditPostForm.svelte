@@ -76,7 +76,9 @@
   import FormSection from './FormSection.svelte';
   import PostMedia from './PostMedia.svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import { isQuotaError } from '$lib/db/outboxBlob';
+  import { mayBeVideo, withoutOverLongVideos } from '$lib/video/videoDurationLimit';
+  import { enqueueFailureMessage } from '$lib/posts/publishQueue/enqueueFailure';
+  import { prepareFilesBeforeQueue } from '$lib/posts/publishQueue/prepareComposerFiles';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { queueEdit } from '$lib/posts/publishQueue/queueWrites';
   import { serverQueuedWrites } from '$lib/stores/appVersionCheck.svelte';
@@ -315,8 +317,18 @@
    * The picker, a drop and a paste all end here: the editor body is Markdown and cannot hold an
    * image, so the only place one can go is this list (user, 2026-09-18).
    */
-  function addFiles(incoming: File[]) {
-    if (reel || incoming.length === 0) return;
+  async function addFiles(picked: File[]) {
+    if (reel || picked.length === 0) return;
+    // A video too long for the ceiling is refused here, from its metadata (videoDurationLimit.ts).
+    const incoming = !picked.some(mayBeVideo)
+      ? picked
+      : await withoutOverLongVideos(picked, mediaService);
+    if (incoming.length === 0) return;
+    if (saving) {
+      // The new media are SNAPSHOT before a long preparation: a pick now would not be in the edit.
+      Log.d('POST_EDITOR', 'media pick ignored: the edit is being saved');
+      return;
+    }
     // At most ten attachments a post, kept ones included: as many as fit are taken, the rest are said.
     const admitted = admitAttachments(existingMedia.length + newFiles.length, incoming);
     const notice = attachmentCapNotice(admitted);
@@ -334,11 +346,19 @@
 
   /** Removes an existing media item (already uploaded) by index. */
   function removeExistingMedia(i: number) {
+    if (saving) {
+      Log.d('POST_EDITOR', 'media removal ignored: the edit is being saved');
+      return;
+    }
     existingMedia = existingMedia.filter((_, idx) => idx !== i);
   }
 
   /** Removes a newly picked (not yet uploaded) file by index. */
   function removeNewFile(i: number) {
+    if (saving) {
+      Log.d('POST_EDITOR', 'media removal ignored: the edit is being saved');
+      return;
+    }
     if (newFilePreviews[i]) URL.revokeObjectURL(newFilePreviews[i]);
     newFiles = newFiles.filter((_, idx) => idx !== i);
     newFilePreviews = newFilePreviews.filter((_, idx) => idx !== i);
@@ -394,7 +414,7 @@
     saving = true;
     errorMessage = '';
     // Reassigned in front of the queue step, so the console line names where a refusal came from.
-    let stage: 'save' | 'queue' = 'save';
+    let stage: 'save' | 'prepare' | 'queue' = 'save';
     try {
       markdown = trimComposerText(markdown);
 
@@ -488,16 +508,24 @@
         // and its files are on the device, and the queue prepares and uploads them one at a time in
         // resumable parts, then sends ONE PATCH (`queuedWrite.ts`). An edit with nothing to upload
         // is one small request, sent here, answered here.
-        stage = 'queue';
         const userId = currentUserId();
         if (!userId) throw new LocalizedError(m.post_edit_save_error());
+        // SNAPSHOT before the preparation, which can take minutes: the edit is made of what the
+        // member saved, never of what the list holds when it ends (picking and removing are
+        // also refused while saving). A video over the upload ceiling is prepared HERE, as the
+        // post composer does (`prepareFilesBeforeQueue`), never queued raw.
+        const files = [...newFiles];
+        const captions = [...newMediaCaptions];
+        stage = 'prepare';
+        const early = await prepareFilesBeforeQueue(files, mediaService, videoPreparation);
+        stage = 'queue';
         const { media: keep, ...rest } = payload;
         await queueEdit(userId, {
           postId: post.id,
           keep: keep ?? [],
           base: startedFrom,
           payload: rest,
-          files: newFiles.map((file, i) => ({ file, caption: newMediaCaptions[i] })),
+          files: files.map((file, i) => ({ file, caption: captions[i], early: early[i] })),
         });
         newFilePreviews.forEach((url) => URL.revokeObjectURL(url));
         clearLocalDraft(EDIT_DRAFT_KIND, post.id);
@@ -520,9 +548,7 @@
       console.error(`[POST_EDITOR] save failed at ${stage}`, err);
       errorMessage =
         stage === 'queue'
-          ? isQuotaError(err)
-            ? m.publish_queue_enqueue_storage_full()
-            : m.publish_queue_enqueue_error()
+          ? enqueueFailureMessage(err)
           : publishFailureMessage(err, m.post_edit_save_error(), {
               associationName: post.association?.name,
             });
@@ -624,11 +650,13 @@
                 class="group relative aspect-square w-full overflow-hidden rounded-2xl border border-black/10 shadow-sm dark:border-white/10"
               >
                 <PostMedia media={mediaItem} compact />
-                <MediaThumbRemoveButton
-                  label={m.post_edit_remove_image_aria()}
-                  title={m.common_delete_button()}
-                  onclick={() => removeExistingMedia(i)}
-                />
+                {#if !saving}
+                  <MediaThumbRemoveButton
+                    label={m.post_edit_remove_image_aria()}
+                    title={m.common_delete_button()}
+                    onclick={() => removeExistingMedia(i)}
+                  />
+                {/if}
               </div>
               {#if mediaItem.caption}
                 <p
@@ -668,11 +696,13 @@
                     class="transition-transform duration-500 group-hover:scale-105"
                   />
                 {/if}
-                <MediaThumbRemoveButton
-                  label={m.post_edit_remove_image_aria()}
-                  title={m.common_delete_button()}
-                  onclick={() => removeNewFile(i)}
-                />
+                {#if !saving}
+                  <MediaThumbRemoveButton
+                    label={m.post_edit_remove_image_aria()}
+                    title={m.common_delete_button()}
+                    onclick={() => removeNewFile(i)}
+                  />
+                {/if}
                 <MediaCaptionChip
                   hasCaption={!!newMediaCaptions[i]?.trim()}
                   active={captionIndex === i}
@@ -761,7 +791,7 @@
 
     <PostComposerBar
       onFiles={addFiles}
-      attachmentCount={existingMedia.length + newFiles.length}
+      attachmentCount={saving ? POST_ATTACHMENTS_MAX : existingMedia.length + newFiles.length}
       captionOnly={reel}
       onFormat={(type) => editorField?.format(type)}
       pollActive={includePoll}

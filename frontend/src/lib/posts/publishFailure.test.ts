@@ -186,3 +186,11 @@ describe('publishFailureMessage - a queued edit over a post that changed (S1)', 
     expect(shown).not.toContain('This post changed since');
   });
 });
+
+describe('publishFailureMessage - a file over the server ceiling (413)', () => {
+  it('says the file is too large instead of the generic fallback', () => {
+    expect(publishFailureMessage(new MediaUploadError(413, 'server prose'), FALLBACK)).toBe(
+      m.outbox_upload_too_large()
+    );
+  });
+});

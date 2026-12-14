@@ -3,7 +3,7 @@
  * number the phone will ask its encoder for is decided (and tested) here.
  *
  * Decision C3 (user, 2026-09-29): *the PHONE compresses, the server only stores* - target 720p at
- * ~2.5 Mb/s, about 28 MB for a 90 s CanaReel, under the 50 MB ceiling. See
+ * ~2.5 Mb/s, about 28 MB for a 90 s CanaReel, under the upload ceiling (100 MB by default, `POLICY_MAX_MEDIA_MB`, read from `GET /media/limits`). See
  * docs/wiki/frontend/video-preparation.md, the only description of the target.
  */
 

@@ -10,12 +10,15 @@
 import type { PostMediaRef, UpdatePostPayload } from '$lib/posts/api';
 import { appendLog } from '$lib/utils/sessionLog';
 import { enqueuePost } from './publishQueue.svelte';
+import type { PreparedBeforeQueue } from './prepareBeforeQueue';
 import type { QueuedCommentPayload, QueuedMedia } from './publishQueueStore';
 
 /** A file the member added, with the caption they gave it. */
 export interface PickedFile {
   file: File;
   caption?: string;
+  /** What `prepareFilesBeforeQueue` made of an oversized video: queued INSTEAD of `file`. */
+  early?: PreparedBeforeQueue | null;
 }
 
 /**
@@ -50,15 +53,16 @@ export async function queueEdit(
       keep: edit.keep,
       base: edit.base,
       payload: edit.payload,
-      media: edit.files.map(({ file, caption }) => ({
+      media: edit.files.map(({ file, caption, early }) => ({
         name: file.name,
         type: file.type,
         size: file.size,
         ...(caption?.trim() ? { caption: caption.trim() } : {}),
+        ...(early ? { prepared: early.prepared } : {}),
       })),
       landing: null,
     },
-    edit.files.map((f) => f.file)
+    edit.files.map((f) => f.early?.file ?? f.file)
   );
   return id;
 }
