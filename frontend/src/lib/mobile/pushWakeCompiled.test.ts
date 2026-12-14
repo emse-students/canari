@@ -10,7 +10,7 @@ import { PUSH_WAKE_DECLARED } from '$lib/features';
  * registration declared it (`push_token.wakeCapable`); a binary that declared it without a handler
  * would receive frames carrying nothing it could draw. So for every platform `PUSH_WAKE_DECLARED`
  * declares, its native receivers must branch on the wake type and fetch the one route that answers it
- * (docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md). Read as TEXT: Kotlin,
+ * (docs/wiki/backlog.d/push-payloads-content-free-push.md). Read as TEXT: Kotlin,
  * Swift and Objective-C++ are compiled only by their own toolchains.
  */
 const tauri = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'src-tauri');

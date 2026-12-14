@@ -197,7 +197,7 @@ its OWN link (80 of its 85 Mb/s), which says nothing about the host. The border 
 viewers is still unmeasured beyond 85 Mb/s, and the host's link is shared with the other sites on it
 (the share lives may take is the school IT department's to agree, G14). **Every figure built on the
 ~90 Mb/s - the viewer table below, `LIVE_HOST_EGRESS_BPS` and the 24-seat live cap - rests on the
-wrong number** ([re-derive it](../backlog.d/live-host-egress-constant-rests-on-the-workstation-path.md),
+wrong number** ([re-derive it](../backlog.d/lives-replay-chat-cap-and-polling.md#live_host_egress_bps-90-mbs-rests-on-the-workstations-path-not-on-the-host-re-derive-it-and-the-24-seat-cap),
 [live-scaling](../frontend/modules/live-scaling.md#3-the-recommendation)).
 
 **What it means in viewers, at the ~90-107 Mb/s of 2026-10-15** (the workstation's path - a floor,

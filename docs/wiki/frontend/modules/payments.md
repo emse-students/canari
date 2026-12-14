@@ -1117,7 +1117,7 @@ row the act took) - `assertNoCashierOwed`, under the association's lock; core pa
 the admin's screen. A role change re-checks membership (`LYDIA_CASHIER_NOT_A_MEMBER`).
 
 **What the gate does not cover yet** (owed in 1.7.1:
-[entry](../../backlog.d/p2-a-lydia-cashier-add-binds-the-person-not-the-number-and-overwrites-a-number-lydia-knows.md)): the member check
+[entry](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)): the member check
 binds the person, not the number typed, while the cashier notice is off; an add does not read the
 number first, so a number Lydia lists outside Canari has its rights replaced - blocked on telling a
 never-added number from an unreadable answer (measured on dev 2026-11-18: `getpermission` answers
@@ -1330,7 +1330,7 @@ is live (`LYDIA_CASHIERS_LIVE`, above). An erasure of the Responsable removes th
 (`revokeBeforeErasure`), but their CURRENT number stays live at Lydia - the Business needs a manager, and
 no other Responsable number exists to remove it with: Lydia keeps listing it with every right, under no
 row, until a platform admin enrols a new Responsable and removes it in the Lydia Pro app. That is the
-p2 entry's items 4 and 6 ([p2](../../backlog.d/p2-a-lydia-cashier-add-binds-the-person-not-the-number-and-overwrites-a-number-lydia-knows.md)),
+p2 entry's items 4 and 6 ([p2](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)),
 and the hand-over does not change it.
 
 **The screen** (`LydiaCashiersSection.svelte`): "Transférer le rôle" on the Responsable's row
@@ -1560,7 +1560,7 @@ here:** a request/do that reaches Lydia after core's 60 s bound (Lydia's own pro
 Canari's wait) may still create a request after the 3-minute window; if that attempt was meanwhile
 read `not-found` and closed, a payment for it is still recorded by its callback (paid over a closed
 row, at ERROR). What a confirmed callback answered `open` leaves is still open
-([backlog](../../backlog.d/p2-a-confirmed-lydia-callback-answered-open-leaves-a-top-up-unrecorded.md)).
+([backlog](../../backlog.d/forms-payments-and-shop.md#p2---a-confirmed-lydia-callback-answered-open-leaves-a-top-up-unrecorded-or-id-less-left-from-2218-2026-10-21)).
 Concurrent attempts of DIFFERENT buyers can still oversell `maxPurchasesTotal`, as before this lot.
 
 ## A form answer sends one order_ref per request (2026-10-27)

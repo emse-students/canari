@@ -98,7 +98,7 @@ export interface HandoffAccess {
 /**
  * F3-BOUND - MICONNECT STILL DECIDES WHO ENTERS A SITE CANARI SIGNS SOMEONE INTO (decided
  * 2026-11-11 by the lead under the owner's delegation; design section 9,
- * docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md).
+ * docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md).
  *
  * authentik 2026.8's `check_access?for_user` honours `for_user` for a superuser only, so this reads
  * the INPUTS of its answer with a read-only account and answers exactly when they settle it: the

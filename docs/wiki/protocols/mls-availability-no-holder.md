@@ -181,7 +181,7 @@ never a candidate.
   lost Welcome - a stale ask drained in that round trip passes the gate. The background Add has no
   such window (its Welcome is written in the advance's transaction). Closing it needs the Welcome
   inline with the foreground commit, and that commit's ratchet tree is exported only after the merge
-  (`exportTree`); it is planned in [backlog](../backlog.d/a-foreground-add-stores-its-welcome-with-its-commit.md). **A client older than
+  (`exportTree`); it is planned in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---a-foreground-add-stores-its-welcome-in-the-same-transaction-as-its-commit). **A client older than
   this change** keeps what the gate cannot give it: its join is reported after the ACK (a re-Add in
   that window replaces a leaf, as before); its failed-Welcome ask names nothing (the gate may refuse
   the re-Add once, until the drain's ACK lands; the cadence asks again); and its ask, relayed to a
@@ -533,7 +533,7 @@ device), and D2 announces both entries the same way.
 [legacy-compatibility](../legacy-compatibility.md) carries both:
 
 1. **The self-join and a member's Add of the same device are made EXCLUSIVE on the server**
-   ([backlog](../backlog.d/p2-the-further-device-self-join-and-a-members-add-are-not-exclusive.md),
+   ([backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---before-d1-opens-a-further-devices-self-join-and-a-members-add-of-it-are-not-exclusive-on-the-server),
    review of #2832). Withdrawing the stored ask clears only the Redis copy: the device's `pending`
    `dm_device_group_memberships` row is still served by `GET mls/invitations/pending`
    (`getPendingInvitations`), so a member's `processPendingInvitations` can build an Add of the

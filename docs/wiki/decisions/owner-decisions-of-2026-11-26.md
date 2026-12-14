@@ -4,7 +4,7 @@ Recorded so no question answered here is asked again. They follow an inventory o
 is displayed and every media viewer (`PostContent`, `MediaLightbox`, `ReelViewer`, the `VideoPlayer`
 variants - [video-player](../frontend/modules/video-player.md)).
 
-1. **Every post opens ONE viewer, CanaReels (`ReelViewer`), whatever media is tapped** (owner, 2026-11-26): a photo, a video or the "+N" cell. `MediaLightbox` stops being a post viewer. Built in `1.9.0`, [the entry](../backlog.d/p2-a-post-s-media-layout-one-to-many-pictures-and-videos.md).
+1. **Every post opens ONE viewer, CanaReels (`ReelViewer`), whatever media is tapped** (owner, 2026-11-26): a photo, a video or the "+N" cell. `MediaLightbox` stops being a post viewer. Built in `1.9.0`, [the entry](../backlog.d/social-spaces-audience-and-communities.md#p2---a-posts-pictures-and-videos-the-layout-from-one-to-many-designed-owner-2026-11-15).
 
 2. **Full-screen video controls are the same everywhere** (owner, 2026-11-26): a thin scrubber that can be dragged, a tap plays or pauses, a long press pauses, and the time is shown while dragging. It applies to the conversation media viewer too; **the shell question stays as [video-player](../frontend/modules/video-player.md#the-owners-decisions-2026-11-09-final) argues** (the conversation viewer is not folded into the reel pager, which has a rail, likes and comments, where the conversation viewer zooms photos), so only the controls converge. Built in `1.9.0`.
 

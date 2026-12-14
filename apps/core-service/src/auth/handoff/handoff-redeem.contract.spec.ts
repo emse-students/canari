@@ -16,7 +16,7 @@ import {
 /**
  * THE REDEMPTION CONTRACT A SITE IMPLEMENTS, executed here against tokens this service mints and
  * against `libs/contracts/handoff-token.cases.json`
- * (docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md,
+ * (docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md,
  * "The contract MiGallery implements").
  *
  * {@link verifyHandoff} below is the REFERENCE: the steps in the contract's order, each ending in

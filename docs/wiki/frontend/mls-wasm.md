@@ -267,7 +267,7 @@ a `localStorage` heartbeat only where `navigator.locks` is missing (WebKitGTK):
   rejoins the election at its next login
   ([chat](modules/chat.md#a-leader-whose-own-session-ended-gives-the-lead-up-2026-11-24)).
 - **Planned for `1.9.0`:** one browser-wide worker holds the MLS state instead of a leader tab
-  ([design](../backlog.d/a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab.md)).
+  ([design](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab)).
 
 ## Building
 

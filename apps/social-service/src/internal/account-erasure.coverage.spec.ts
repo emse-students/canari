@@ -46,7 +46,7 @@ const RAW_TABLES = [
   // The global association categories, read by no code since migration 147 (per-map carte zones)
   // and kept only until their drop: a label, a slug, an order - no account, nothing to erase.
   // Removed from this list BY the drop migration
-  // (docs/wiki/backlog.d/drop-the-global-association-categories.md).
+  // (docs/wiki/backlog.d/held-migrations-and-dead-schema.md).
   'association_categories',
   // Migration 188's ledger of the Alumni duplicates already told: a MiConnect uuid and two dates, no
   // account. Core's erasure deletes the FLAG; the ledger row follows at the NEXT announce (its sweep),

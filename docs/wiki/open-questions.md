@@ -402,7 +402,7 @@ in the app container. If it is gone, the app path copies too, exactly as the ext
 initials disc is unaffected either way - it writes to `NSTemporaryDirectory()` on both.
 
 
-MiGallery application: none - its notifications go through Canari, see [the sign-in handoff and gallery notifications note](backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md).
+MiGallery application: none - its notifications go through Canari, see [the sign-in handoff and gallery notifications note](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md#p2---one-tap-from-canari-signs-the-user-into-its-miconnect-sites-and-migallerys-notifications-go-through-canari-owner-2026-11-07-decided-canaris-half-of-the-handoff-built-2026-11-08-migallerys-flag-on-2026-11-14-le-cercles-and-skys-2026-12-03).
 
 ---
 
@@ -659,7 +659,7 @@ calendar event with "Personnel" still reaches only the staff who already have a 
 (`eventVisibleToUserSql` unchanged), although the question below said one answer would settle both:
 whether the same door opens on events waits for the owner.
 
-**Decided 2026-11-19 for the institution as a whole too** (*"Oui, par campus"*, [decisions](decisions/owner-decisions-of-2026-11-19.md)): the shop, the partnerships, the directory and an institution's lives open to the staff of the campuses its rules reach - [entry](backlog.d/institution-reaches-staff-by-campus-beyond-posts.md). **What it was:** The door is per ITEM: it needs a chosen
+**Decided 2026-11-19 for the institution as a whole too** (*"Oui, par campus"*, [decisions](decisions/owner-decisions-of-2026-11-19.md)): the shop, the partnerships, the directory and an institution's lives open to the staff of the campuses its rules reach - [entry](backlog.d/social-spaces-audience-and-communities.md#an-institution-reaches-the-staff-of-its-campuses-beyond-posts-shop-partnerships-directory-lives-owner-2026-11-19). **What it was:** The door is per ITEM: it needs a chosen
 public. The association-level readers that the audiences audit of 2026-11-14 found with the same
 dead zone for staff - the shop (`ProductsService`, `associationVisibleToViewerSql`), the partnerships
 (`PartnershipsService`, a claim answering 404), the association directory, an institution's lives,
@@ -756,7 +756,7 @@ under (b), so it is the owner's to choose; nothing is built.
 90-day idle server rule stays. The re-upload before eviction of 2026-12-06 is NOT built: no sole copy stays
 outside the cap, every cached copy is evictable, LRU, and the settings row shows used / cap. The server's
 retention is the product rule; the device cache is a cache (charter principle 2 weighed and accepted by the
-owner), and a media reopened after the server purged it is re-uploaded from the device (1.10.2, [entry](backlog.d/p2-a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device.md)). The decision: [media-cache-follows-the-cap](decisions/2026-12-10/media-cache-follows-the-cap.md);
+owner), and a media reopened after the server purged it is re-uploaded from the device (1.10.2, [entry](backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device)). The decision: [media-cache-follows-the-cap](decisions/2026-12-10/media-cache-follows-the-cap.md);
 the research of 2026-12-06 (others' retention, the law, production measurements) stands in
 [media-retention](decisions/media-retention-2026-12-06.md).
 
@@ -774,7 +774,7 @@ under it. What the other tab did with those stores is not known here.
 everywhere else, and the window needs a re-seal interrupted AND a concurrent move. (b) Do not reload
 on a retry: keep the session on its held key and hand the move to whichever tab finishes. That needs
 the tabs to agree on who holds what, a new cross-tab mechanism. (c) Fold this into the durable fix of
-[the killed re-seal](backlog.d/p2-a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives.md):
+[the killed re-seal](backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives-2026-12-02):
 once the old key is persisted wrapped under the new key, the reload loses nothing. (c) is the
 recommended path; nothing is built here.
 
@@ -804,7 +804,7 @@ own moderation leave a trace its co-moderators read?
 
 **DECIDED (owner, 2026-12-06): YES, a journal per community that its co-moderators read** (decision 13 of
 [moderation-authority](moderation-authority.md#the-journal-and-the-notice)). Backlog:
-[a community's own moderation is journaled](backlog.d/p2-a-communitys-own-moderation-is-journaled-for-its-co-moderators.md).
+[a community's own moderation is journaled](backlog.d/social-spaces-audience-and-communities.md#p2---a-communitys-own-moderation-leaves-no-trace-its-co-moderators-can-read).
 
 ## May a call be answered without the app lock? (RESOLVED 2026-12-05, principle 1)
 

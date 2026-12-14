@@ -241,7 +241,7 @@ about **16 MB** of text held. The first pass is linear in the messages held and 
 opening of the search, in the background: the names and every other section answer during it, and
 the messages arrive as it fills. After it, a query is a scan, and a write costs its own rows. **A
 phone is slower, and that number is owed** by the reading of [the entry](../device-readings-1-10-1-emulator-final.md);
-if it is too slow on the Mi 9T, [the sealed snapshot](../backlog.d/universal-search-sealed-index-snapshot.md)
+if it is too slow on the Mi 9T, [the sealed snapshot](../backlog.d/boot-render-and-load-performance.md#p2---the-universal-searchs-message-index-kept-sealed-between-openings-if-the-phone-measures-its-rebuild-too-slow)
 is the measured next step.
 
 ### Why in memory and not on disk: the evidence
@@ -270,7 +270,7 @@ substring-capable scheme the search contract relies on; it is not equivalent eit
 index is the right design for this store.** If the rebuild is measured too slow on a phone, the step
 that keeps the seal is to persist the index SEALED - one AES-GCM blob per conversation under the
 device key - so a reopening costs one decrypt per conversation instead of one per message
-([backlog](../backlog.d/universal-search-sealed-index-snapshot.md)).
+([backlog](../backlog.d/boot-render-and-load-performance.md#p2---the-universal-searchs-message-index-kept-sealed-between-openings-if-the-phone-measures-its-rebuild-too-slow)).
 
 **Its one limit, on the web: one tab.** The seam sees the writes of its own realm. A message written
 by ANOTHER tab of the same browser (two tabs open on the chat) is not noted until the search is

@@ -1800,7 +1800,7 @@ and its one file) is unchanged.
   `ForwardMessageModal` uses it with ONE untitled section and its own arrow; its behaviour is
   unchanged, and `ForwardMessageModal.svelte.test.ts` was run against the component before AND after
   the refactor (7 of 7 both times). The list can draw a salon row (the forward picker does); the reel
-  sheet lists none until RC-8 ([reels-in-salons](../../backlog.d/reels-in-salons.md), `1.7.1`).
+  sheet lists none until RC-8 ([reels-in-salons](../../backlog.d/social-spaces-audience-and-communities.md#canareels-sent-to-community-salons-rc-8-the-salon-send-path-and-the-salon-rows-of-envoyer-), `1.7.1`).
 - **Every rule of the sheet holds**: the cap (`chatReelTargetCap`; a pre-ticked conversation counts),
   the mute check on "Publier", the 60 s limit and the silenced take withholding the chats, the block
   read, one upload shared by every target, "Supprimer partout".

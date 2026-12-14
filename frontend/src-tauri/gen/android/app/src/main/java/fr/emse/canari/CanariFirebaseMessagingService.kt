@@ -1264,7 +1264,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * Called by [drainOutboxBackground] for every entry it delivered - the ONE drain every
          * native send goes through (the quick reply's first try, [OutboxRetryWorker], a push-woken
          * drain, the boot drain), so no delivery path OF A LIVE PROCESS can leave the notice behind
-         * (a process that dies first: backlog `p3-a-quick-reply-whose-process-died-leaves-its-banner-spinning`). Only the quick
+         * (a process that dies first: backlog `android-native-and-the-tauri-shell` (its quick-reply section)). Only the quick
          * reply's FIRST-TRY success treats answering as reading, with its watermark
          * ([CanariNotificationActionReceiver]).
          */
@@ -7179,7 +7179,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     /**
      * A CONTENT-FREE WAKE-UP PUSH: fetch what the server kept, then dispatch it as the full push
-     * (owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
+     * (owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md).
      *
      * THE FETCH IS OFF THE MLS LANE, THE DISPATCH ON IT, IN ARRIVAL ORDER - WITH EVERY OTHER PUSH. A
      * ticket is taken here, on FCM's thread; every full push bound for the lane takes one too

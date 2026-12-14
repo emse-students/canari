@@ -173,7 +173,7 @@ What each former reader became:
 | The public API, search, the exports, the portail | Never read it - nothing to change |
 
 The table and the column stay in the schema until a later migration drops them, once a stable that no
-longer reads them is the oldest one served ([backlog](backlog.d/drop-the-global-association-categories.md)).
+longer reads them is the oldest one served ([backlog](backlog.d/held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147)).
 
 ### 2. Poster project (persisted layout)
 

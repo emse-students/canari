@@ -52,7 +52,7 @@ the counts.
 ### The afternoon (the owner present)
 
 - **Opening a community: the P1 closes for `1.7.0`** once #3769 and its phone reading are in; the
-  200 ms budget moves to the [slow-link chantier](../backlog.d/slow-link-local-first-chantier.md) (`1.7.1`).
+  200 ms budget moves to the [slow-link chantier](../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610) (`1.7.1`).
 - **The admission rule: step 1 (#3774, the count as a table) ships in `1.7.0`; steps 2-5 in `1.7.1`
   and `1.8.0`.** Step 2's card reuses "X veut rejoindre la conversation - Accepter / Refuser" as it
   is, and **a Decline removes the seat** ([entry](../protocols/admission-fix-forward.md)).
@@ -70,7 +70,7 @@ the counts.
   "Content Delivery Network", read on [live-scaling (a)](../frontend/modules/live-scaling.md#a-segments-from-cloudflare-not-from-the-host));
   whether a free R2 bucket qualifies is unresolved.
 - **Push payloads (content-free push): the whole chantier goes after `1.7.0`** (`1.7.1`,
-  [entry](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)); only its ring-end step ships in
+  [entry](../backlog.d/push-payloads-content-free-push.md#p1---push-payloads-carry-nothing-for-google-and-apple-owner-recorded-2026-11-01-decided-and-built-2026-11-02-switch-off-raised-from-p2-on-2026-11-10-by-principle-1-of-the-charter)); only its ring-end step ships in
   `1.7.0` (#3779, merged the same day).
 - **Live bitrate.** The owner asked about H.265 or AV1 at about 2 Mb/s for 720p. The answer given:
   the server transcodes nothing (the content is end-to-end encrypted), so every viewer must decode
@@ -84,7 +84,7 @@ the counts.
   host serves ~600 Mb/s and more to a close client
   ([realtime-media-feasibility 4](../infrastructure/realtime-media-feasibility.md#4-network-capacity)).
   `LIVE_HOST_EGRESS_BPS` rests on the wrong number:
-  [re-derive it](../backlog.d/live-host-egress-constant-rests-on-the-workstation-path.md), `1.8.0`.
+  [re-derive it](../backlog.d/lives-replay-chat-cap-and-polling.md#live_host_egress_bps-90-mbs-rests-on-the-workstations-path-not-on-the-host-re-derive-it-and-the-24-seat-cap), `1.8.0`.
 - **The departed roster seats are deleted in production** (asked twice; the first answer had not
   been written): *"au pire ils seront reinvites"*; a 1:1 goes with its departed seat. Done the same
   day - departed seats left: 0

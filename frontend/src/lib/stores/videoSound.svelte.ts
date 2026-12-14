@@ -31,7 +31,7 @@ import { isMobileTauriRuntime } from '$lib/utils/appVersion';
  *
  * NOT YET: following the device volume (a muted glyph at volume 0). A WebView does not expose the
  * system volume; it needs a native bridge on each phone - the owed work is in
- * `docs/wiki/backlog.d/video-sound-follows-the-device-volume.md`.
+ * `docs/wiki/backlog.d/video-sound-sync-and-playback.md`.
  */
 
 /** The device preference's key: `'on'` or `'off'`; absent on a device that never chose. */

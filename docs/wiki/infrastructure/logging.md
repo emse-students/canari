@@ -147,7 +147,7 @@ only what stops nginx itself. What that costs: a socket's upstream errors are no
 log; the access log still writes one redacted line per socket, with its status and `urt=`/`ust=`.
 `access-log-redaction.test.mjs` fails a location that forwards `Upgrade` without that level, and
 fails if it finds neither socket. Moving the credential out of the URL is the design improvement
-that makes the level moot ([backlog](../backlog.d/p3-the-socket-credential-moves-out-of-the-url.md)).
+that makes the level moot ([backlog](../backlog.d/auth-refresh-sign-out-and-sessions.md#p3---the-websocket-credential-moves-out-of-the-url-design-improvement-2026-11-13)).
 
 **The calendar feed is the same case without the upgrade (2026-11-14).** A calendar app polls
 `/api/associations/calendar/feed.ics?token=...` with a bearer subscription token in the query (the

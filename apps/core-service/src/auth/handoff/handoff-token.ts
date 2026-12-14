@@ -9,7 +9,7 @@ import {
 
 /**
  * THE ONE-TIME SIGN-IN HANDOFF TOKEN - its format, and the pure crypto that writes it
- * (docs/wiki/backlog.d/sign-in-handoff-to-the-ecosystem-sites-and-migallery-notifications.md,
+ * (docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md,
  * section 3.2; docs/wiki/sessions.md, "The sign-in handoff").
  *
  * A compact JWS, ES256 (P-256), with its own `typ` and its own key: never `JWT_SECRET`, which signs
