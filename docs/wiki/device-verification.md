@@ -86,7 +86,7 @@ The lead read the group-call mesh on dev (`group_calls_mode = mesh`, relay none)
 | 3-way audio | PASS |
 | 3-way video | PASS |
 | Caps (room full) | PASS |
-| Empty-room ring (a, b, c first half) | PASS; the SECOND half of (c), a non-caller hanging up last with C killed, is OWED ([entry](backlog.d/reading-owed-group-call-ring-outlives-a-non-callers-last-hangup-killed-app.md)) |
+| Empty-room ring (a, b, c) | PASS. Second half of (c), read 2026-12-14 on dev 1.10.3-alpha.1: PASS. A caller first, a participant last, and the killed Mi 9T rang its full 60 s window |
 | One device per user | PASS |
 | Late join | Not built ([the entry](backlog.d/p2-an-active-group-call-can-be-joined.md) stays) |
 | Old-app UX | Not verified ([a reading entry](backlog.d/reading-owed-group-call-ring-on-an-old-app.md)) |
@@ -95,7 +95,7 @@ The lead read the group-call mesh on dev (`group_calls_mode = mesh`, relay none)
 
 **Verdict: production group calls stay ON (mesh).** The owner flipped the production switches on 2026-12-14 at 11:32 UTC and the relay was set back to none.
 
-Entries closed by this: the one-device-per-user reading (deleted); the empty-room reading was narrowed to its unread second half (kept); the 3-way and caps readings are recorded on [the work-left entry](backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md), which keeps the SFU part.
+Entries closed by this: the one-device-per-user reading (deleted); the empty-room reading is closed (second half read PASS, 2026-12-14; entry deleted); the 3-way and caps readings are recorded on [the work-left entry](backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md), which keeps the SFU part.
 
 ## The smoke of 2026-12-14 (`1.10.2-alpha.7`), the build the `1.10.2` stable shipped
 
