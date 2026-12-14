@@ -652,6 +652,39 @@ export const LIVES_ERASURE_STATEMENTS: readonly ErasureStatement[] = [
 export const ERASURE_TIER_ORDER = ['product_checkouts', 'purchase_records', 'user_tags'] as const;
 
 /**
+ * A `webhook_deliveries` row that no send will touch again: `delivered`, `parked` (closed as
+ * `failed` when its payer is erased), or `failed` with no automatic retry left (it waits for a human).
+ */
+export const ERASED_DELIVERY_FINAL = `(status IN ('delivered', 'parked') OR (status = 'failed' AND "nextAttemptAt" IS NULL))`;
+
+/** The `lastError` of a parked top-up closed because its payer was erased (an SQL literal: ASCII, no quote). */
+export const PARKED_CLOSED_AT_ERASURE =
+  'closed: the payer account was erased while Le Cercle held this top-up';
+
+/**
+ * The settlement's half of the erasure, run after every write of a delivery's status: a row whose
+ * account was erased (`erasedAt`) and that is now final is anonymised, and a park is closed as a
+ * failure (`$1` the row, `$2` the anonymised id). Idempotent: an anonymised row no longer matches.
+ */
+export const CLOSE_ERASED_DELIVERY_SQL = closeErasedSql('$2', 'id = $1 AND ');
+
+/**
+ * The same close for EVERY erased row that is final but still carries its payer's id (`$1` the
+ * anonymised id): the catch-up of a crash between a settlement's write and its close, run once per
+ * sweep tick. Idempotent: an anonymised row no longer matches.
+ */
+export const CLOSE_ALL_ERASED_DELIVERIES_SQL = closeErasedSql('$1', '');
+
+function closeErasedSql(anonymised: string, where: string): string {
+  return `UPDATE webhook_deliveries SET
+  "userId" = ${anonymised},
+  "lastError" = CASE WHEN status = 'parked' THEN '${PARKED_CLOSED_AT_ERASURE}' ELSE "lastError" END,
+  "nextAttemptAt" = CASE WHEN status = 'parked' THEN NULL ELSE "nextAttemptAt" END,
+  status = CASE WHEN status = 'parked' THEN 'failed' ELSE status END
+  WHERE ${where}"erasedAt" IS NOT NULL AND "userId" <> ${anonymised} AND ${ERASED_DELIVERY_FINAL}`;
+}
+
+/**
  * The statements that run BEFORE the scrub of other people's posts, in the order they must run inside
  * ONE transaction. Order matters where a row references another (`minesweeper_scores` before
  * `minesweeper_challenges`), and where one statement reads what the next rewrites (an association's
@@ -829,7 +862,24 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // Anonymised (purchase_records and product_checkouts above, before the tags)
   {
     label: 'webhook_deliveries',
-    sql: `UPDATE webhook_deliveries SET "userId" = $2 WHERE "userId" = $1`,
+    // THE ROWS THAT ARE FINAL ARE ANONYMISED, THE ONES STILL OWED ARE MARKED: a top-up still owed
+    // (`pending`, or `failed` with an automatic retry due) was offered for delivery before the
+    // erasure (`deliverOwedTopUpsBeforeErasure`) and keeps its payer's id so a send can still name
+    // the person Le Cercle credits - anonymised, it would credit '[deleted]', which no sign-in
+    // claims. It gets `erasedAt`, and the settlement anonymises it the moment it is final
+    // (`closeErasedDelivery`): no later pass is needed. FINAL now: `delivered`; `failed` with no
+    // retry due (it waits for a human, who cannot credit a person who is gone, and is never re-sent:
+    // a hand settlement at Le Cercle would credit twice); and `parked`, closed as such (Le Cercle
+    // holds the money for a member who will never claim it, and a re-send for ever would name an
+    // erased id). One statement, so a row is either settled before it (anonymised here) or after it
+    // (anonymised by the settlement, which sees `erasedAt`).
+    sql: `UPDATE webhook_deliveries SET
+      "erasedAt" = COALESCE("erasedAt", now()),
+      "userId" = CASE WHEN ${ERASED_DELIVERY_FINAL} THEN $2 ELSE "userId" END,
+      "lastError" = CASE WHEN status = 'parked' THEN '${PARKED_CLOSED_AT_ERASURE}' ELSE "lastError" END,
+      "nextAttemptAt" = CASE WHEN status = 'parked' THEN NULL ELSE "nextAttemptAt" END,
+      status = CASE WHEN status = 'parked' THEN 'failed' ELSE status END
+      WHERE "userId" = $1`,
   },
   // A place on a form's WAITING LIST is the person's alone and carries no payment: it is deleted, as
   // leaving the list deletes it (`FormsService.leaveWaitlist`, principle 1) - anonymised instead, it
@@ -1701,6 +1751,9 @@ export async function runErasureStatements(
   return counts;
 }
 
+/** The top-ups of an account still owed after its erasure statement: kept under its id until a send settles them. */
+export const OWED_DELIVERIES_KEPT_SQL = `SELECT id FROM webhook_deliveries WHERE "userId" = $1 AND status <> 'delivered'`;
+
 /**
  * Every row-level part of the social erasure, to be run inside ONE transaction by the caller: the
  * statements, then the scrub of other people's posts. Idempotent. The ONE implementation, run by
@@ -1738,6 +1791,10 @@ export async function eraseSocialRows(
     : 0;
   const counts = await runErasureStatements(db, ERASURE_ROW_STATEMENTS, userId);
   if (successor) counts.webhook_deliveries_moved = movedDeliveries;
+  // What the statement above left: top-ups still owed, kept under the account's id so they are
+  // delivered, and RECORDED in the counts (the route logs them) rather than dropped.
+  const keptOwed = await db.read<{ id: string }>(OWED_DELIVERIES_KEPT_SQL, [userId]);
+  if (keptOwed.length > 0) counts.webhook_deliveries_owed_kept = keptOwed.length;
   // In the log line's `rows=`: how many associations the erasure held while it ran.
   if (locked.length > 0) counts.associations_locked = locked.length;
   if (livesLocked.length > 0) counts.lives_locked = livesLocked.length;

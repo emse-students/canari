@@ -1638,7 +1638,7 @@ The leaving delivery and the outbox's lane wait are best effort and no longer ga
 not a fix: neither can reject today). **What is left is a hold that rejects across the MLS port**
 (`mlsHostInPage`, the SharedWorker host): `runLeave` then releases nothing and keeps the heartbeat,
 said at ERROR, and the guard lapses after 30 s with the host possibly still advancing - tracked in
-[a backlog entry](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md) (review of #4254). A
+a backlog entry, since closed by the port host failing closed (review of #4254). A
 native guard command that fails is said too (`invokeNative`), never dropped. **A commit in flight is not a way in**: it lends the MLS mutex while its request
 is on the network (`lendMlsLockWhile`), but only a frame of another group may borrow that loan; the
 hold is an exclusive acquirer, so the commit merges, on the manager it staged on, before the hand-off

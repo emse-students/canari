@@ -48,8 +48,10 @@ copy jobs write on the NAS, which the report already reaches).
 ## Accepted risk: the Immich photo library has no second copy (owner, 2026-12-13)
 
 About 406 GB of photos live only on the NAS's RAID1 mirror, which protects against one disk dying
-and against nothing else (deletion, corruption, fire, theft, a bad upgrade). Neither the hypervisor
-(82 GB free) nor the production host (59 GB free) has room. The owner accepted this on 2026-12-13.
+and against nothing else (deletion, corruption, fire, theft, a bad upgrade). Neither the hypervisor's
+backup disk (231 GB free since the owner had the retired VMs' old dumps deleted on 2026-12-13, about
+160 GB; one retired container's dumps were not named and stay) nor the production host (59 GB free)
+has room. The owner accepted this on 2026-12-13.
 What would lift it: a 1-2 TB disk on the hypervisor, or an encrypted external store.
 
 ## Why the MiGallery offsite entry was closed

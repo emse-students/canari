@@ -5056,7 +5056,7 @@ leaves the device and only `keyFingerprint` reaches a log. 1:1 calls are out of 
 Found while reading the dev reproduction of a re-added member not ringing (1.10.1-alpha.2, three
 browser seats, 30 runs). **The reproduced 8 of 16 were dialled by the PEER, not by the client doing
 the add**, so they are the member-admitted-during-a-call case
-([backlog](../../backlog.d/p2-a-member-admitted-during-a-group-call-never-learns-of-it.md)), which
+([backlog](../../backlog.d/p2-an-active-group-call-can-be-joined.md)), which
 this change does NOT fix. What it closes is a separate, real ordering gap on the ADDING client:
 
 `epochSendBarrier` orders a send against a commit only from the moment the commit holds the MLS

@@ -147,7 +147,7 @@ export const CORE_ERASURE_STATEMENTS: readonly {
   // this clears it, or it ran after and wrote none. A move that already RAN left rows under this id,
   // which the social part of this erasure anonymises. NOT covered: a duplicate's social call already
   // IN FLIGHT with `?successor=` when this commits moves its rows onto this erased id after this
-  // erasure's social pass may have run (docs/wiki/backlog.d/erasure-strands-owed-cercle-top-ups.md).
+  // erasure's social pass may have run (docs/wiki/backlog.d/erasure-owed-cercle-top-ups-open-races.md).
   // Matched on the Canari id AND on the subject the merge rows captured: the two are one value
   // (profiles-and-access, D54), but a target whose id is not its subject (the invariant
   // `AlumniMergeService.successorOf` accuses) still has its successor cleared.

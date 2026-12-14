@@ -120,6 +120,17 @@ describe('the ONE writer of a pending membership', () => {
     expect(redis.srem).toHaveBeenCalledWith('group:members:g1', 'u1:d1');
   });
 
+  it('A CONDITIONAL demotion sent in the other spelling removes the route under BOTH, so the one the row stored never survives', async () => {
+    await expect(
+      service.deactivateDeviceMembership('MEMBER-A', 'd1', 'g1', {
+        removedFromTreeAt: null,
+        ifActiveAtStamp: '1',
+      })
+    ).resolves.toBe(true);
+
+    expect(redis.srem).toHaveBeenCalledWith('group:members:g1', 'MEMBER-A:d1', 'member-a:d1');
+  });
+
   it('clears the skipped-KeyPackage reason: it answered the Add that is over', async () => {
     await service.deactivateDeviceMembership('u1', 'd1', 'g1', { removedFromTreeAt: null });
 
