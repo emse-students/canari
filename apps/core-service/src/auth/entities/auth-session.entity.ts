@@ -118,7 +118,7 @@ export class AuthSession {
   /**
    * Client IP of the last refresh. It exists so the owner can recognise a
    * session that is not theirs; it is never used for authorization, and it
-   * disappears with the row (7 days idle at most).
+   * disappears with the row (30 days idle at most).
    *
    * That disappearance IS the privacy policy's "IP logs kept 90 days at most":
    * every write of this column also moves {@link expiresAt}, and the hourly
@@ -135,7 +135,7 @@ export class AuthSession {
    * refresh token carries the same fact (`vis`), and its deadline as `exp`, so a rotation needs no read.
    *
    * It decides two things, both in `AuthSessionsService`: the session's lifetime, ABSOLUTE from the
-   * sign-in (`VISITOR_SESSION_TTL_SECONDS` instead of seven idle days), and that EVERY ending of this
+   * sign-in (`VISITOR_SESSION_TTL_SECONDS` instead of thirty idle days), and that EVERY ending of this
    * session also retires the device it was bound to ({@link deviceId}) - the outbox row its ending writes says so
    * (`session_push_endings."retireDevice"`). docs/wiki/visitor-sign-in.md.
    */

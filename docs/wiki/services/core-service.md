@@ -19,7 +19,7 @@ The core-service is the authentication and user management hub. It:
 - **Access token**: JWT HS256, 1-hour TTL, stateless, stored in memory only (never localStorage). It
   carries `sid`, the session it was minted for - a label, not an authorisation: a push registration
   is bound to it ([sessions](../sessions.md#a-session-that-ends-takes-its-devices-push-registration-with-it-2026-10-22)).
-- **Refresh token**: HttpOnly cookie, 7-day idle TTL, **backed by a row in `auth_sessions`** and
+- **Refresh token**: HttpOnly cookie, 30-day idle TTL, **backed by a row in `auth_sessions`** and
   rotated on each use.
 - **WebSocket auth**: cookie `canari_ws_token` carrying the access token.
 - **Nginx verification**: `GET /api/auth/verify` injects `X-User-Id`, `X-Logged-In`, `X-Global-Admin` and `X-Session-Id` on success.
@@ -95,7 +95,7 @@ after the release. **Safe to delete after 2026-08-12.**
 
 Both are signed with the same key, so a refresh token verifies anywhere an access token is checked.
 Two explicit `type === 'refresh'` guards stop it being spent as one: in `/api/auth/verify` (which
-would otherwise hand a 7-day credential the reach of a 1-hour one) and in the session-management
+would otherwise hand a 30-day credential the reach of a 1-hour one) and in the session-management
 routes.
 
 Those routes authenticate their caller from the Bearer token **in the controller**, not through
