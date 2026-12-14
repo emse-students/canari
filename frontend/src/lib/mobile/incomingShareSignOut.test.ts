@@ -20,7 +20,7 @@ import { incomingShare } from '$lib/stores/incomingShare.svelte';
 const entry = (path: string) => ({ path, name: 'a.png', mime: 'image/png', size: 3 });
 
 const discarded = () =>
-  invoke.mock.calls.filter(([cmd]) => cmd === 'discard_picked_file').map(([, a]) => a.path);
+  invoke.mock.calls.filter(([cmd]) => cmd === 'release_picked_file').map(([, a]) => a.path);
 
 describe('eraseIncomingShare', () => {
   /** The native side, modelled: one manifest slot claimed exactly once, and the epoch file. */

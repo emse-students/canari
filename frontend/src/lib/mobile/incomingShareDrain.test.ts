@@ -98,7 +98,7 @@ describe('drainNativeShare', () => {
       files: [{ path: '/c/0_a.png', name: 'a.png', mime: 'image/png', size: 3 }],
       suggested: null,
     });
-    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'take_picked_file')).toEqual([]);
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_picked_file_range')).toEqual([]);
   });
 
   it('hands the suggestion to the store as a hint', async () => {
@@ -136,9 +136,30 @@ describe('drainNativeShare', () => {
     );
     expect(await drainNativeShare()).toBeNull();
     expect(incomingShare.pending).toBeNull();
-    expect(invoke.mock.calls).toContainEqual(['discard_picked_file', { path: '/c/0_a.png' }]);
+    expect(invoke.mock.calls).toContainEqual(['release_picked_file', { path: '/c/0_a.png' }]);
   });
 });
+
+/**
+ * The native side of a pick, faked: `inspect_picked_file` answers the size a test declares for a
+ * path (3 bytes by default), `read_picked_file_range` answers zeros of the asked length, bounded by
+ * that size, and `failing` paths throw as Rust's typed refusal does. Every other command (the
+ * logger) answers nothing.
+ */
+function fakeNative(sizes: Record<string, number> = {}, failing: string[] = []) {
+  const sizeOf = (path: string) => sizes[path] ?? 3;
+  return async (cmd: string, args?: { path: string; offset?: number; len?: number }) => {
+    if (cmd === 'inspect_picked_file') {
+      if (failing.includes(args!.path)) throw { kind: 'unreadable', reason: 'NotFound' };
+      return { size: sizeOf(args!.path), durationMs: null };
+    }
+    if (cmd === 'read_picked_file_range') {
+      const left = Math.max(0, sizeOf(args!.path) - args!.offset!);
+      return new ArrayBuffer(Math.min(args!.len!, left));
+    }
+    return undefined;
+  };
+}
 
 describe('stageSharedFiles', () => {
   beforeEach(() => invoke.mockReset());
@@ -150,11 +171,10 @@ describe('stageSharedFiles', () => {
     const order: string[] = [];
     // Only the share's commands are answered: the logger reaches `invoke` too, and refusing its
     // command would fail the test on a rejection nothing under test owns.
+    const native = fakeNative({}, ['/c/1_b.pdf']);
     invoke.mockImplementation(async (cmd: string, args?: { path: string }) => {
-      if (cmd !== 'take_picked_file') return undefined;
-      order.push(`read ${args?.path}`);
-      if (args?.path === '/c/1_b.pdf') throw new Error('path outside the picker directories');
-      return new ArrayBuffer(3);
+      if (cmd === 'inspect_picked_file') order.push(`read ${args?.path}`);
+      return native(cmd, args);
     });
     const result = await stageSharedFiles(
       [
@@ -177,12 +197,15 @@ describe('stageSharedFiles', () => {
       'read /c/2_c.png',
       'stage c.png image/png 3',
     ]);
+    // Every copy is released after its read, the unreadable one included: none is left on disk.
+    const released = invoke.mock.calls
+      .filter(([cmd]) => cmd === 'release_picked_file')
+      .map(([, args]) => (args as { path: string }).path);
+    expect(released.sort()).toEqual(['/c/0_a.png', '/c/1_b.pdf', '/c/2_c.png']);
   });
 
   it('holds a non-video to the COMPOSER ceiling and deletes it unread; a video goes to the encoder', async () => {
-    invoke.mockImplementation(async (cmd: string) =>
-      cmd === 'take_picked_file' ? new ArrayBuffer(1) : undefined
-    );
+    invoke.mockImplementation(fakeNative());
     const pdf = { path: '/c/0_big.pdf', name: 'big.pdf', mime: 'application/pdf', size: 150 * MB };
     const video = { path: '/c/1_v.mp4', name: 'v.mp4', mime: 'video/mp4', size: 150 * MB };
     const staged: string[] = [];
@@ -192,15 +215,15 @@ describe('stageSharedFiles', () => {
     expect(result.tooLarge).toEqual([pdf]);
     expect(staged).toEqual(['v.mp4']);
     const calls = invoke.mock.calls.filter(([cmd]) => cmd !== 'plugin:log|log');
-    expect(calls).toContainEqual(['discard_picked_file', { path: '/c/0_big.pdf' }]);
-    expect(calls).not.toContainEqual(['take_picked_file', { path: '/c/0_big.pdf' }]);
+    expect(calls).toContainEqual(['release_picked_file', { path: '/c/0_big.pdf' }]);
+    expect(calls.filter(([cmd]) => cmd === 'inspect_picked_file')).toEqual([
+      ['inspect_picked_file', { path: '/c/1_v.mp4' }],
+    ]);
   });
 
   it('applies exactly the predicate the composer applies to a picked file', async () => {
     // The boundary is the server's plaintext ceiling: at it a copy is read, one byte over it is not.
-    invoke.mockImplementation(async (cmd: string) =>
-      cmd === 'take_picked_file' ? new ArrayBuffer(1) : undefined
-    );
+    invoke.mockImplementation(fakeNative());
     const at = { path: '/c/0_at', name: 'at', mime: 'application/pdf', size: 50 * MB };
     const over = { path: '/c/1_over', name: 'over', mime: 'application/pdf', size: 50 * MB + 1 };
     const result = await stageSharedFiles([at, over], 'g', limits, async () => {});
@@ -209,18 +232,14 @@ describe('stageSharedFiles', () => {
   });
 
   it('refuses nothing when the ceiling could not be asked - the server decides', async () => {
-    invoke.mockImplementation(async (cmd: string) =>
-      cmd === 'take_picked_file' ? new ArrayBuffer(1) : undefined
-    );
+    invoke.mockImplementation(fakeNative());
     const big = { path: '/c/0_big.pdf', name: 'big.pdf', mime: 'application/pdf', size: 500 * MB };
     const result = await stageSharedFiles([big], 'g', null, async () => {});
     expect(result).toEqual({ staged: 1, lost: 0, tooLarge: [] });
   });
 
   it('stages every file in the conversation chosen, even when another opens mid-batch', async () => {
-    invoke.mockImplementation(async (cmd: string) =>
-      cmd === 'take_picked_file' ? new ArrayBuffer(1) : undefined
-    );
+    invoke.mockImplementation(fakeNative());
     // The member opens another conversation while the first file is being prepared.
     let onScreen = 'chosen';
     const stagedIn: string[] = [];
@@ -239,9 +258,7 @@ describe('stageSharedFiles', () => {
   });
 
   it('stops at a sign-out: the rest is deleted unread, never staged into the ended session', async () => {
-    invoke.mockImplementation(async (cmd: string) =>
-      cmd === 'take_picked_file' ? new ArrayBuffer(1) : undefined
-    );
+    invoke.mockImplementation(fakeNative());
     let signedIn = true;
     const staged: string[] = [];
     const entry = (n: string) => ({ path: `/c/${n}`, name: n, mime: 'image/png', size: 1 });
@@ -260,8 +277,10 @@ describe('stageSharedFiles', () => {
     expect(staged).toEqual(['a']);
     expect(result).toEqual({ staged: 1, lost: 0, tooLarge: [] });
     const calls = invoke.mock.calls.filter(([cmd]) => cmd !== 'plugin:log|log');
-    expect(calls).toContainEqual(['discard_picked_file', { path: '/c/b' }]);
-    expect(calls).toContainEqual(['discard_picked_file', { path: '/c/c' }]);
-    expect(calls).not.toContainEqual(['take_picked_file', { path: '/c/b' }]);
+    expect(calls).toContainEqual(['release_picked_file', { path: '/c/b' }]);
+    expect(calls).toContainEqual(['release_picked_file', { path: '/c/c' }]);
+    expect(calls.filter(([cmd]) => cmd === 'inspect_picked_file').map(([, a]) => a.path)).toEqual([
+      '/c/a',
+    ]);
   });
 });

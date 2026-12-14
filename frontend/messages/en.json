@@ -420,6 +420,7 @@
   "video_prepare_failed": "Preparing the video failed. Please try again.",
   "video_prepare_metadata": "This video cannot be sent without the details it carries (place, device, date).",
   "video_prepare_interrupted": "Preparing the video stopped when the app left the screen. Please try again.",
+  "native_pick_waiting": "Preparing your selection…",
   "chat_channel_members_title": "Channel members",
   "chat_admins_count_label": "Administrators - {admins}",
   "chat_members_count_label": "Members - {regulars}",

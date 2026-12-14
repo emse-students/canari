@@ -72,6 +72,7 @@
   import { isIosTauriRuntime } from '$lib/utils/appVersion';
   import { currentAttachRuntime, opensNatively } from '$lib/utils/chat/attachSources';
   import { pickNatively } from '$lib/utils/chat/nativeAttachPicker';
+  import NativePickProgress from '$lib/components/shared/NativePickProgress.svelte';
   import { fileInputAnswersEveryClose } from '$lib/utils/fileInputCancel';
   import {
     abandonHistoryOverlay,
@@ -998,6 +999,7 @@
 <!-- No Back swipe while the editor owns the strokes or a take is being filmed (`swipeBack`): a
      recording ends by its own shutter, never by an edge swipe that would drop it unasked. -->
 <div class="relative h-full w-full" data-swipe-back-off={editorOpen || recording ? '' : undefined}>
+  <div class="absolute inset-x-3 top-3 z-50"><NativePickProgress /></div>
   <CameraScreen
     {session}
     bind:capture={camera}

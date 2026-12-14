@@ -1,3 +1,4 @@
+import { preparedAtPick } from '$lib/video/preparedAtPick';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
 import type { QueuedMedia } from './publishQueueStore';
 
@@ -74,7 +75,8 @@ export interface PrepareBeforeQueueDeps {
  * the picked file (read in slices by the encoder, never whole), and the queue is handed the
  * PREPARED bytes with their shape already recorded - so what the queue persists is never larger
  * than the server accepts, and the runner skips the preparation it was handed (`media.prepared`).
- * A video at or under the ceiling is queued raw as before: its kill-and-resume property is kept
+ * A video the native picker already encoded (`preparedAtPick`) is handed over as prepared, never
+ * encoded twice. A video at or under the ceiling is queued raw as before: its kill-and-resume property is kept
  * exactly where a whole-file write is safe.
  *
  * @returns One entry per file: `null` to queue the file raw, or the prepared media.
@@ -88,6 +90,14 @@ export async function prepareOversizedVideos(
   const out: Array<PreparedBeforeQueue | null> = [];
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
+    // ALREADY ENCODED AT PICK TIME (native pick of a video over the ceiling, `preparedAtPick.ts`):
+    // the file is the encoder's output, so it is handed to the queue as prepared, never encoded twice.
+    const atPick = preparedAtPick(file);
+    if (atPick) {
+      console.info(`[PUBLISH-QUEUE] media ${i + 1} was prepared when it was picked: kept as is`);
+      out.push({ file: atPick.file, prepared: preparedShapeOf(atPick) });
+      continue;
+    }
     if (file.size <= deps.ceiling || !(await deps.isVideo(file))) {
       out.push(null);
       continue;

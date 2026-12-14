@@ -1,27 +1,184 @@
-import { describe, expect, it, vi } from 'vitest';
-import { mimeForPickedName, pickNatively, pickedFileName } from './nativeAttachPicker';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  fileFromNativePick,
+  mimeForPickedName,
+  pickNatively,
+  pickedFileName,
+} from './nativeAttachPicker';
+import { NATIVE_MAX_RANGE_BYTES } from './nativePickedFile';
+import { nativePick } from './nativePickState.svelte';
+import { preparedAtPick } from '$lib/video/preparedAtPick';
 
 const dialogOpen = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: dialogOpen }));
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+const uploadLimits = vi.hoisted(() => vi.fn());
+vi.mock('$lib/media', async (original) => ({
+  ...(await original<typeof import('$lib/media')>()),
+  MediaService: class {
+    uploadLimits = uploadLimits;
+  },
+}));
+const prepareVideo = vi.hoisted(() => vi.fn());
+vi.mock('$lib/video/prepareVideoForUpload', async (original) => ({
+  ...(await original<typeof import('$lib/video/prepareVideoForUpload')>()),
+  prepareVideoForUpload: prepareVideo,
+}));
+vi.mock('$lib/reels/reelFirstFrame', () => ({ preparedMediaPlaceholder: async () => undefined }));
+
+const MB = 1024 * 1024;
+
+/**
+ * Rust's side of a pick, faked: `inspect_picked_file` says the size a test declares (a 1.8 GB video
+ * is a NUMBER here, never allocated), `read_picked_file_range` answers a buffer of the asked length
+ * and records every slice, so a test can assert the most the page ever asked for.
+ */
+function fakeNative(sizes: Record<string, number>, unreadable: string[] = []) {
+  const slices: Array<{ offset: number; len: number }> = [];
+  invoke.mockImplementation(
+    async (cmd: string, args?: { path: string; offset?: number; len?: number }) => {
+      const path = args?.path ?? '';
+      if (cmd === 'inspect_picked_file') {
+        if (unreadable.includes(path)) throw { kind: 'unreadable', reason: 'NotFound' };
+        return { size: sizes[path] ?? 2, durationMs: 216_000 };
+      }
+      if (cmd === 'read_picked_file_range') {
+        slices.push({ offset: args!.offset!, len: args!.len! });
+        const left = Math.max(0, (sizes[path] ?? 2) - args!.offset!);
+        return new ArrayBuffer(Math.min(args!.len!, left));
+      }
+      return undefined;
+    }
+  );
+  return slices;
+}
+
+beforeEach(() => {
+  invoke.mockReset();
+  dialogOpen.mockReset();
+  prepareVideo.mockReset();
+  uploadLimits.mockReset();
+  uploadLimits.mockResolvedValue({ maxPlaintextBytes: 50 * MB });
+  nativePick.end();
+});
 
 describe('pickNatively - what is read', () => {
   it('a caller keeping ONE file gets a one-file picker, so nothing it would drop is ever read', async () => {
     dialogOpen.mockResolvedValue('file:///Library/Caches/clip.mov');
-    invoke.mockResolvedValue(new ArrayBuffer(2));
+    fakeNative({});
 
     const files = await pickNatively('library', { single: true });
 
     expect(dialogOpen).toHaveBeenCalledWith({ multiple: false, pickerMode: 'media' });
-    expect(invoke).toHaveBeenCalledTimes(1);
     expect(files.map((f) => f.name)).toEqual(['clip.mov']);
+    expect(files[0].size).toBe(2);
   });
 
   it('the composers still pick several', async () => {
     dialogOpen.mockResolvedValue(null);
     await pickNatively('library');
     expect(dialogOpen).toHaveBeenLastCalledWith({ multiple: true, pickerMode: 'media' });
+  });
+
+  it('a file at the ceiling is assembled in slices of at most the native maximum, then released', async () => {
+    const path = 'file:///Library/Caches/canari-pick-a/a.mp4';
+    dialogOpen.mockResolvedValue(path);
+    const slices = fakeNative({ [path]: 50 * MB });
+    const files = await pickNatively('library', { single: true });
+    expect(files[0].size).toBe(50 * MB);
+    expect(Math.max(...slices.map((s) => s.len))).toBeLessThanOrEqual(NATIVE_MAX_RANGE_BYTES);
+    expect(slices.length).toBeGreaterThan(1);
+    expect(invoke).toHaveBeenLastCalledWith('release_picked_file', { path });
+    expect(prepareVideo).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * THE DEFECT OF 2026-12-14: a 1.8 GB video was returned to the WebView whole and the page died. Here
+ * the declared size is 1.8 GB and the fake never allocates it: whatever the page asks for is a slice
+ * of at most the native maximum, and the encoder is handed a RANGED source, never a `File`.
+ */
+describe('pickNatively - a video over the ceiling never crosses whole', () => {
+  const path = 'file:///Library/Caches/canari-pick-a/long.mov';
+  const SIZE = 1_800_000_000;
+
+  function encoded() {
+    const file = new File([new Uint8Array(3)], 'long.mp4', { type: 'video/mp4' });
+    prepareVideo.mockImplementation(async (source: { size: number; slice: Function }) => {
+      // The encoder reads like a demuxer: the head, then a slice in the middle.
+      await source.slice(0, 1000).arrayBuffer();
+      await source.slice(900_000_000, 900_000_000 + 20 * MB).arrayBuffer();
+      return {
+        file,
+        width: 3840,
+        height: 2160,
+        durationSeconds: 216,
+        sourceBytes: source.size,
+        outputBytes: 3,
+        loudness: null,
+      };
+    });
+    return file;
+  }
+
+  it('encodes from ranges, asks for no slice over the maximum, and hands back the small result', async () => {
+    dialogOpen.mockResolvedValue(path);
+    const slices = fakeNative({ [path]: SIZE });
+    const file = encoded();
+
+    const files = await pickNatively('library', { single: true });
+
+    expect(files).toEqual([file]);
+    const source = prepareVideo.mock.calls[0][0];
+    expect(source).not.toBeInstanceOf(Blob);
+    expect(source.size).toBe(SIZE);
+    expect(slices.length).toBeGreaterThan(0);
+    expect(Math.max(...slices.map((s) => s.len))).toBeLessThanOrEqual(NATIVE_MAX_RANGE_BYTES);
+    expect(invoke).toHaveBeenLastCalledWith('release_picked_file', { path });
+  });
+
+  it('remembers the encode so the composer that stages it never encodes it twice', async () => {
+    dialogOpen.mockResolvedValue(path);
+    fakeNative({ [path]: SIZE });
+    const file = encoded();
+    await pickNatively('library', { single: true });
+    expect(preparedAtPick(file)?.dims).toEqual({ width: 3840, height: 2160 });
+    expect(preparedAtPick(file)?.durationMs).toBe(216_000);
+  });
+
+  it('refuses a non-video over the ceiling without reading a byte of it', async () => {
+    const { toastStore, dismissToast } = await import('$lib/stores/toast.svelte');
+    const pdf = 'file:///Library/Caches/canari-pick-a/big.pdf';
+    dialogOpen.mockResolvedValue(pdf);
+    const slices = fakeNative({ [pdf]: SIZE });
+    const files = await pickNatively('files');
+    expect(files).toEqual([]);
+    expect(slices).toEqual([]);
+    expect(invoke).toHaveBeenLastCalledWith('release_picked_file', { path: pdf });
+    for (const t of toastStore.toasts) dismissToast(t.id);
+  });
+
+  it('a cancelled encode says nothing and still releases the copy', async () => {
+    const { VideoPrepareError } = await import('$lib/video/prepareVideoForUpload');
+    const { toastStore } = await import('$lib/stores/toast.svelte');
+    dialogOpen.mockResolvedValue(path);
+    fakeNative({ [path]: SIZE });
+    prepareVideo.mockRejectedValue(new VideoPrepareError('aborted', 'cancelled'));
+    const before = toastStore.toasts.length;
+    expect(await pickNatively('library', { single: true })).toEqual([]);
+    expect(toastStore.toasts.length).toBe(before);
+    expect(invoke).toHaveBeenLastCalledWith('release_picked_file', { path });
+    expect(nativePick.phase).toBe('idle');
+  });
+});
+
+describe('fileFromNativePick', () => {
+  it('trusts a manifest name and type over the path when it is given them', async () => {
+    fakeNative({});
+    const file = await fileFromNativePick('/c/0_a.bin', null, { name: 'a.png', type: 'image/png' });
+    expect(file.name).toBe('a.png');
+    expect(file.type).toBe('image/png');
   });
 });
 
@@ -43,16 +200,31 @@ describe('nativeAttachPicker - naming what a native picker copied', () => {
 
 /**
  * SOURCE PIN, because no gate sees it: a command missing from `generate_handler!` compiles, and the
- * iOS library would then reject on the phone with "command take_picked_file not found" - only on
+ * iOS library would then reject on the phone with "command inspect_picked_file not found" - only on
  * hardware, only after a pick.
  */
-describe('take_picked_file is reachable from the page', () => {
-  it('is registered with the invoke handler', async () => {
+describe('the picked-file commands are reachable from the page', () => {
+  it('are registered with the invoke handler', async () => {
     const { readFileSync } = await import('node:fs');
     const lib = readFileSync('src-tauri/src/lib.rs', 'utf8');
     const handler = lib.slice(lib.indexOf('generate_handler!['));
-    expect(handler.slice(0, handler.indexOf(']'))).toMatch(/\btake_picked_file,/);
-    expect(lib).toMatch(/use crate::commands::picked_files::take_picked_file;/);
+    const registered = handler.slice(0, handler.indexOf(']'));
+    for (const command of [
+      'inspect_picked_file',
+      'read_picked_file_range',
+      'release_picked_file',
+    ]) {
+      expect(registered).toMatch(new RegExp(`\\b${command},`));
+      expect(lib).toMatch(new RegExp(`use crate::commands::picked_files::[^;]*\\b${command}\\b`));
+    }
+    expect(lib).not.toMatch(/take_picked_file/);
+  });
+
+  it('the page and Rust agree on the largest slice', async () => {
+    const { readFileSync } = await import('node:fs');
+    const rust = readFileSync('src-tauri/src/commands/picked_files.rs', 'utf8');
+    const match = rust.match(/MAX_RANGE_BYTES: u64 = (\d+) \* 1024 \* 1024/);
+    expect(Number(match?.[1]) * 1024 * 1024).toBe(NATIVE_MAX_RANGE_BYTES);
   });
 });
 
@@ -61,15 +233,11 @@ describe('pickNatively - a pick that cannot be read is said', () => {
     const { toastStore, dismissToast } = await import('$lib/stores/toast.svelte');
     const { m } = await import('$lib/paraglide/messages');
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-    dialogOpen.mockResolvedValue([
-      'file:///Library/Caches/canari-pick-a/a.heic',
-      'file:///Library/Caches/canari-pick-b/b.heic',
-      'file:///Library/Caches/canari-pick-c/c.heic',
-    ]);
-    invoke
-      .mockResolvedValueOnce(new ArrayBuffer(1))
-      .mockRejectedValueOnce('picked file unreadable: No such file or directory (os error 2)')
-      .mockRejectedValueOnce('picked file unreadable: No such file or directory (os error 2)');
+    const a = 'file:///Library/Caches/canari-pick-a/a.heic';
+    const b = 'file:///Library/Caches/canari-pick-b/b.heic';
+    const c = 'file:///Library/Caches/canari-pick-c/c.heic';
+    dialogOpen.mockResolvedValue([a, b, c]);
+    fakeNative({}, [b, c]);
 
     const files = await pickNatively('library');
 
@@ -78,6 +246,10 @@ describe('pickNatively - a pick that cannot be read is said', () => {
     expect(warnings.map((t) => t.message)).toEqual([
       m.composer_native_pick_unread({ count: 2, total: 3 }),
     ]);
+    // Every copy is released, the unreadable ones included.
+    for (const path of [a, b, c]) {
+      expect(invoke).toHaveBeenCalledWith('release_picked_file', { path });
+    }
     for (const t of toastStore.toasts) dismissToast(t.id);
     quiet.mockRestore();
   });
@@ -85,7 +257,7 @@ describe('pickNatively - a pick that cannot be read is said', () => {
   it('says nothing when every file was read', async () => {
     const { toastStore } = await import('$lib/stores/toast.svelte');
     dialogOpen.mockResolvedValue(['file:///Library/Caches/canari-pick-a/a.heic']);
-    invoke.mockResolvedValue(new ArrayBuffer(1));
+    fakeNative({});
     const before = toastStore.toasts.length;
     await pickNatively('library');
     expect(toastStore.toasts.length).toBe(before);

@@ -58,6 +58,7 @@
     type AttachSource,
   } from '$lib/utils/chat/attachSources';
   import { pickNatively } from '$lib/utils/chat/nativeAttachPicker';
+  import NativePickProgress from '$lib/components/shared/NativePickProgress.svelte';
   import { getKeyboardViewport } from '$lib/stores/keyboardViewport.svelte';
   import { rememberedKeyboardHeight } from '$lib/stores/keyboardHeightMemory';
   import { abandonHistoryOverlay, pushHistoryOverlay } from '$lib/utils/historyOverlayStack';
@@ -1035,6 +1036,7 @@
       ? 'px-(--chat-side-inset)'
       : 'px-1'} sm:px-4 md:px-6"
   >
+    <NativePickProgress />
     <!-- A picked video being re-encoded on the device, before it joins the strip below. -->
     {#if videoPreparation && videoPreparation.fraction !== null}
       <VideoPreparationProgress

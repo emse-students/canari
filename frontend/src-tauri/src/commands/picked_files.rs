@@ -7,8 +7,16 @@
 //! 2026-10-11: its camera is the in-app overlay, never the system one), and no
 //! `accept` value a page can write skips it. So the photo library is opened natively instead,
 //! through `tauri-plugin-dialog`'s `PHPickerViewController`, which COPIES each pick into
-//! `Library/Caches` (and the document picker, `asCopy`, into `tmp/`). This command is the read
-//! half: the page names the copy, receives its bytes, and the copy is gone.
+//! `Library/Caches` (and the document picker, `asCopy`, into `tmp/`). These commands are the read
+//! half: the page names the copy, asks what it is (`inspect_picked_file`), reads it by RANGES
+//! (`read_picked_file_range`) and releases it (`release_picked_file`).
+//!
+//! A PICKED FILE NEVER CROSSES INTO THE WEBVIEW WHOLE (2026-12-14). It did: a whole-file `fs::read`
+//! returned as one IPC body, so a 1.8 GB video (3:36, 4K60 HEVC, the original PHPicker hands back)
+//! went through Rust and the WebView at once, the WebContent process died under memory pressure and
+//! the page rebooted - the compression that was to shrink it never ran. The page now holds a HANDLE
+//! (the copy's path, which only this module resolves) and reads at most [`MAX_RANGE_BYTES`] at a
+//! time: ONE path for every size, so a file of any size costs the WebView one slice at a time.
 //!
 //! A COMMAND THAT READS AND DELETES A PATH THE PAGE NAMES TAKES AN ALLOWLIST, NEVER A DENYLIST: only
 //! a file under the canonical caches or temporary directory - the two places the pickers write - is
@@ -18,9 +26,55 @@
 //! see `docs/wiki/frontend/sharing.md`.
 //! See `docs/wiki/frontend/modules/chat.md` (the attachment menu).
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
+
+/// The most bytes ONE `read_picked_file_range` answers. A bound the page cannot raise: a request over
+/// it is REFUSED (`RangeTooLarge`), never clamped, so a caller that forgot to slice fails at once
+/// instead of working on a small file and dying on a large one.
+pub(crate) const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The largest `moov` box read to find a video's duration. A longer one gives no duration (`None`):
+/// the page then learns it from the encoder, which reads the same box by ranges.
+const MAX_MOOV_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Why a picked-file command refused, TYPED so the page classifies it at the throw (it never reads a
+/// message): serialized as `{ "kind": "...", ... }`.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum PickedFileError {
+    /// The path is not under a picker directory.
+    OutsidePickerDirs,
+    /// The file cannot be opened, measured or read (purged by the OS, replaced by a newer share).
+    Unreadable { reason: String },
+    /// The slice asked for is longer than `max`.
+    RangeTooLarge { max: u64 },
+    /// The slice starts at or after the end of the file.
+    RangeOutOfBounds { size: u64 },
+}
+
+impl PickedFileError {
+    fn unreadable(e: &std::io::Error) -> Self {
+        Self::Unreadable {
+            // The error KIND, never its text: an OS message may quote a path.
+            reason: format!("{:?}", e.kind()),
+        }
+    }
+}
+
+/// What the page learns of a picked file BEFORE it reads a byte.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PickedFileInfo {
+    /// The copy's size in bytes.
+    pub size: u64,
+    /// A video's length, read from its `mvhd` box; `None` for a file that is not an MP4 or QuickTime
+    /// container, or whose header is out of reach.
+    pub duration_ms: Option<u64>,
+}
 
 /// Whether `path` (already canonical) lies inside one of `roots` (already canonical).
 ///
@@ -147,66 +201,285 @@ pub(crate) fn copy_label(file: &Path, inbox: Option<&Path>) -> String {
 pub(crate) const SHARED_INBOX: &str = "shared_inbox";
 
 /// The canonical form of `path` when it lies under a picker directory; an error (logged) otherwise.
-fn allowed_path<R: Runtime>(app: &AppHandle<R>, path: &str) -> Result<PathBuf, String> {
-    let requested = picked_path(path)?;
-    let canonical = requested
-        .canonicalize()
-        .map_err(|e| format!("picked file unreadable: {e}"))?;
+fn allowed_path<R: Runtime>(app: &AppHandle<R>, path: &str) -> Result<PathBuf, PickedFileError> {
+    let requested = picked_path(path).map_err(|e| {
+        log::error!("[PickedFiles] a picked path is not a path: {e}");
+        PickedFileError::Unreadable {
+            reason: "NotAPath".to_string(),
+        }
+    })?;
+    let canonical = requested.canonicalize().map_err(|e| {
+        // A copy already released is the normal end of a race (a cancel after the finish).
+        if e.kind() == std::io::ErrorKind::NotFound {
+            log::info!("[PickedFiles] a picked copy is gone");
+        } else {
+            log::error!("[PickedFiles] a picked file is unreadable: {:?}", e.kind());
+        }
+        PickedFileError::unreadable(&e)
+    })?;
     if !is_inside_any(&canonical, &picker_roots(app)) {
         // The path is the page's, and may name anything: said without it.
         log::error!("[PickedFiles] refused a path outside the picker directories");
-        return Err("path outside the picker directories".to_string());
+        return Err(PickedFileError::OutsidePickerDirs);
     }
     Ok(canonical)
 }
 
-/// Reads the picker's copy at `path`, deletes it, and returns its bytes as a raw IPC body.
+/// `len` bytes of the file at `path` from `offset`, bounded.
 ///
-/// Refuses (and touches nothing) when the canonical path is outside the picker directories.
-/// A failed delete is logged and does not fail the read: the bytes are already in hand, and the
-/// copy sits in a directory the OS purges.
+/// A request over [`MAX_RANGE_BYTES`] is refused whole; one starting at or past the end is refused
+/// (`RangeOutOfBounds`); one that runs past the end is cut at it, as `Blob.slice` does. Reads exactly
+/// what it returns: the file is never read whole.
+pub(crate) fn read_range(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>, PickedFileError> {
+    if len > MAX_RANGE_BYTES {
+        log::error!("[PickedFiles] refused a slice of {len} bytes (max {MAX_RANGE_BYTES})");
+        return Err(PickedFileError::RangeTooLarge {
+            max: MAX_RANGE_BYTES,
+        });
+    }
+    let mut file = std::fs::File::open(path).map_err(|e| PickedFileError::unreadable(&e))?;
+    let size = file
+        .metadata()
+        .map_err(|e| PickedFileError::unreadable(&e))?
+        .len();
+    if offset >= size && len > 0 {
+        log::error!("[PickedFiles] refused a slice at {offset}, past the end ({size} bytes)");
+        return Err(PickedFileError::RangeOutOfBounds { size });
+    }
+    let end = offset.saturating_add(len).min(size);
+    let want = end.saturating_sub(offset);
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| PickedFileError::unreadable(&e))?;
+    let mut bytes = Vec::with_capacity(want as usize);
+    file.take(want)
+        .read_to_end(&mut bytes)
+        .map_err(|e| PickedFileError::unreadable(&e))?;
+    Ok(bytes)
+}
+
+/// The size of `path` and, for an MP4 or QuickTime container, its duration. Reads a few box headers
+/// and the `moov` box only - never the media data.
+pub(crate) fn inspect(path: &Path) -> Result<PickedFileInfo, PickedFileError> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| PickedFileError::unreadable(&e))?
+        .len();
+    let duration_ms = match mp4_duration_ms(path, size) {
+        Ok(d) => d,
+        Err(e) => {
+            // The duration is an optimisation for the page (refusing a too-long video before reading
+            // it): a header out of reach leaves it to the encoder, and is said.
+            log::warn!(
+                "[PickedFiles] the duration could not be read: {:?}",
+                e.kind()
+            );
+            None
+        }
+    };
+    Ok(PickedFileInfo { size, duration_ms })
+}
+
+/// Reads `buf.len()` bytes at `at`; `Ok(false)` when the file ends first.
+fn read_at(file: &mut std::fs::File, at: u64, buf: &mut [u8]) -> std::io::Result<bool> {
+    file.seek(SeekFrom::Start(at))?;
+    match file.read_exact(buf) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The duration, in ms, in the `mvhd` box of the file's `moov` (ISO BMFF: MP4, MOV, M4V). `None`
+/// when the file has no `moov` or it is not readable as one. Walks TOP-LEVEL boxes by seeking over
+/// their payloads, so a `moov` after a 1.8 GB `mdat` costs one seek.
+fn mp4_duration_ms(path: &Path, size: u64) -> std::io::Result<Option<u64>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut at = 0u64;
+    while at + 8 <= size {
+        let mut head = [0u8; 8];
+        if !read_at(&mut file, at, &mut head)? {
+            return Ok(None);
+        }
+        let mut box_len = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
+        let kind = [head[4], head[5], head[6], head[7]];
+        let mut header_len = 8u64;
+        if box_len == 1 {
+            let mut large = [0u8; 8];
+            if !read_at(&mut file, at + 8, &mut large)? {
+                return Ok(None);
+            }
+            box_len = u64::from_be_bytes(large);
+            header_len = 16;
+        } else if box_len == 0 {
+            box_len = size - at;
+        }
+        if box_len < header_len {
+            return Ok(None);
+        }
+        if &kind == b"moov" {
+            let payload = box_len - header_len;
+            if payload > MAX_MOOV_BYTES || at + box_len > size {
+                return Ok(None);
+            }
+            let mut moov = vec![0u8; payload as usize];
+            if !read_at(&mut file, at + header_len, &mut moov)? {
+                return Ok(None);
+            }
+            return Ok(mvhd_duration_ms(&moov));
+        }
+        at += box_len;
+    }
+    Ok(None)
+}
+
+/// The duration in ms of the `mvhd` box among the children of a `moov` payload.
+fn mvhd_duration_ms(moov: &[u8]) -> Option<u64> {
+    let mut at = 0usize;
+    while at + 8 <= moov.len() {
+        let len = u32::from_be_bytes(moov[at..at + 4].try_into().ok()?) as usize;
+        if len < 8 || at + len > moov.len() {
+            return None;
+        }
+        if &moov[at + 4..at + 8] == b"mvhd" {
+            let body = &moov[at + 8..at + len];
+            let version = *body.first()?;
+            // After version (1) and flags (3): v0 has 32-bit creation and modification times, v1 64-bit.
+            let (timescale_at, duration_len) = if version == 1 { (20, 8) } else { (12, 4) };
+            let timescale =
+                u32::from_be_bytes(body.get(timescale_at..timescale_at + 4)?.try_into().ok()?);
+            let duration_bytes = body.get(timescale_at + 4..timescale_at + 4 + duration_len)?;
+            let duration = if duration_len == 8 {
+                u64::from_be_bytes(duration_bytes.try_into().ok()?)
+            } else {
+                u64::from(u32::from_be_bytes(duration_bytes.try_into().ok()?))
+            };
+            if timescale == 0 {
+                return None;
+            }
+            return Some(duration.saturating_mul(1000) / u64::from(timescale));
+        }
+        at += len;
+    }
+    None
+}
+
+/// What the page needs to know of a picked or shared copy before reading it: its size and, for a
+/// video, its duration. One INFO line, by label and measures, never by name.
 #[tauri::command]
-pub(crate) async fn take_picked_file<R: Runtime>(
+pub(crate) async fn inspect_picked_file<R: Runtime>(
     app: AppHandle<R>,
     path: String,
-) -> Result<tauri::ipc::Response, String> {
+) -> Result<PickedFileInfo, PickedFileError> {
     let canonical = allowed_path(&app, &path)?;
-    let bytes = std::fs::read(&canonical).map_err(|e| format!("picked file unreadable: {e}"))?;
-    let inbox = shared_inbox_root(&app);
-    let label = copy_label(&canonical, inbox.as_deref());
-    log::debug!("[PickedFiles] read {} bytes from {label}", bytes.len());
-    match std::fs::remove_file(&canonical) {
-        Ok(()) => {
-            if let Some(inbox) = &inbox {
-                remove_emptied_share_dir(&canonical, inbox);
-            }
-            remove_emptied_pick_dir(&canonical);
-        }
-        Err(e) => log::warn!("[PickedFiles] {label} kept after read ({e})"),
-    }
+    let info = inspect(&canonical)?;
+    let label = copy_label(&canonical, shared_inbox_root(&app).as_deref());
+    let known = info.duration_ms.is_some();
+    log::info!(
+        "[PickedFiles] inspected {label}: {} bytes, duration known {known}",
+        info.size
+    );
+    Ok(info)
+}
+
+/// A slice of a picked copy as a raw IPC body: `len` bytes from `offset`, at most
+/// [`MAX_RANGE_BYTES`]. Refuses (and reads nothing) when the canonical path is outside the picker
+/// directories. NOT logged per call: a slice is one of thousands, and the page logs the read once.
+#[tauri::command]
+pub(crate) async fn read_picked_file_range<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    offset: u64,
+    len: u64,
+) -> Result<tauri::ipc::Response, PickedFileError> {
+    let canonical = allowed_path(&app, &path)?;
+    let bytes = read_range(&canonical, offset, len)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Deletes the picker's copy at `path` UNREAD: the page will not stage it (the member dropped the
-/// share, a newer one replaced it, or it is over the upload ceiling) and must not leave it on disk.
-/// The same allowlist as `take_picked_file`, so it can delete nothing that command could not.
+/// Deletes the picker's copy at `path` and the directory made for it: the page is done with it (its
+/// bytes were sliced and sent, the member cancelled, the pick failed, or it is over the upload
+/// ceiling and was never read). Idempotent: a copy already gone is a release done.
+///
+/// The same allowlist as every command here, so it can delete nothing they could not read.
 #[tauri::command]
-pub(crate) async fn discard_picked_file<R: Runtime>(
+pub(crate) async fn release_picked_file<R: Runtime>(
     app: AppHandle<R>,
     path: String,
-) -> Result<(), String> {
-    let canonical = allowed_path(&app, &path)?;
-    std::fs::remove_file(&canonical).map_err(|e| format!("picked file not deleted: {e}"))?;
-    let inbox = shared_inbox_root(&app);
-    log::debug!(
-        "[PickedFiles] discarded {}",
-        copy_label(&canonical, inbox.as_deref())
-    );
-    if let Some(inbox) = &inbox {
-        remove_emptied_share_dir(&canonical, inbox);
+) -> Result<(), PickedFileError> {
+    let canonical = match allowed_path(&app, &path) {
+        Ok(c) => c,
+        // Already released: `canonicalize` finds nothing. Said, not failed - a second release (a
+        // cancel after the finish) is the normal end of a race, not an error.
+        Err(PickedFileError::Unreadable { reason }) if reason == "NotFound" => {
+            log::info!("[PickedFiles] a copy was already released");
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    release_copy(&canonical, shared_inbox_root(&app).as_deref())
+}
+
+/// Deletes one already-validated copy, then the directory emptied by it (a share's, a pick's).
+/// Split from the command so the deletion itself is testable without an app handle.
+pub(crate) fn release_copy(canonical: &Path, inbox: Option<&Path>) -> Result<(), PickedFileError> {
+    let label = copy_label(canonical, inbox);
+    std::fs::remove_file(canonical).map_err(|e| {
+        log::error!("[PickedFiles] {label} not deleted: {:?}", e.kind());
+        PickedFileError::unreadable(&e)
+    })?;
+    log::info!("[PickedFiles] released {label}");
+    if let Some(inbox) = inbox {
+        remove_emptied_share_dir(canonical, inbox);
     }
-    remove_emptied_pick_dir(&canonical);
+    remove_emptied_pick_dir(canonical);
     Ok(())
+}
+
+/// [`sweep_orphan_pick_dirs`] on the app's cache directory; unresolved is said and sweeps nothing.
+#[cfg(target_os = "ios")]
+pub(crate) fn sweep_orphan_picks<R: Runtime>(app: &AppHandle<R>) {
+    match app.path().cache_dir() {
+        Ok(cache) => {
+            sweep_orphan_pick_dirs(&cache);
+        }
+        Err(e) => log::warn!("[PickedFiles] no cache directory to sweep for orphan picks: {e}"),
+    }
+}
+
+/// Deletes every `canari-pick-*` directory directly under `cache_dir`: copies a page that died (or an
+/// app that was killed) mid-pick never released. Called when a page starts loading and at launch -
+/// a fresh page holds no handle, so no copy under that name is wanted. ALLOWLIST: only a directory
+/// so named, directly under the cache; a failure to remove one is logged and the sweep goes on.
+/// Returns how many were removed.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn sweep_orphan_pick_dirs(cache_dir: &Path) -> usize {
+    let entries = match std::fs::read_dir(cache_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!(
+                "[PickedFiles] the cache could not be listed for orphan picks: {:?}",
+                e.kind()
+            );
+            return 0;
+        }
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with(PICK_DIR_PREFIX) {
+            continue;
+        }
+        match std::fs::remove_dir_all(entry.path()) {
+            Ok(()) => removed += 1,
+            Err(e) => log::warn!(
+                "[PickedFiles] an orphan pick directory stays: {:?}",
+                e.kind()
+            ),
+        }
+    }
+    if removed > 0 {
+        log::info!("[PickedFiles] {removed} orphan pick directory(ies) removed");
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -320,5 +593,162 @@ mod tests {
             picked_path("file:///private/var/tmp/a%20b.mov").unwrap(),
             PathBuf::from("/private/var/tmp/a b.mov")
         );
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("canari-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
+
+    #[test]
+    fn a_slice_is_exactly_what_was_asked_and_the_tail_is_cut_at_the_end() {
+        let dir = scratch("range-ok");
+        let file = dir.join("clip.mov");
+        std::fs::write(&file, (0u8..=99).collect::<Vec<_>>()).expect("file");
+
+        assert_eq!(read_range(&file, 10, 5).unwrap(), vec![10, 11, 12, 13, 14]);
+        assert_eq!(read_range(&file, 95, 50).unwrap(), vec![95, 96, 97, 98, 99]);
+        assert_eq!(read_range(&file, 0, 0).unwrap(), Vec::<u8>::new());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slice_past_the_end_is_refused_with_the_size() {
+        let dir = scratch("range-oob");
+        let file = dir.join("clip.mov");
+        std::fs::write(&file, [1u8; 10]).expect("file");
+
+        assert_eq!(
+            read_range(&file, 10, 1),
+            Err(PickedFileError::RangeOutOfBounds { size: 10 })
+        );
+        assert_eq!(
+            read_range(&file, u64::MAX, 4),
+            Err(PickedFileError::RangeOutOfBounds { size: 10 })
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_oversized_slice_is_refused_never_clamped() {
+        let dir = scratch("range-big");
+        let file = dir.join("clip.mov");
+        std::fs::write(&file, [1u8; 10]).expect("file");
+
+        assert_eq!(
+            read_range(&file, 0, MAX_RANGE_BYTES + 1),
+            Err(PickedFileError::RangeTooLarge {
+                max: MAX_RANGE_BYTES
+            })
+        );
+        assert_eq!(read_range(&file, 0, MAX_RANGE_BYTES).unwrap().len(), 10);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_file_is_a_typed_unreadable() {
+        let missing = std::env::temp_dir().join("canari-range-missing-file.mov");
+        assert_eq!(
+            read_range(&missing, 0, 1),
+            Err(PickedFileError::Unreadable {
+                reason: "NotFound".to_string()
+            })
+        );
+    }
+
+    /// A box: 4-byte size, 4-byte type, payload.
+    fn bx(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut out = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn mvhd_v0(timescale: u32, duration: u32) -> Vec<u8> {
+        let mut body = vec![0u8; 4]; // version 0, flags
+        body.extend_from_slice(&[0u8; 8]); // creation, modification
+        body.extend_from_slice(&timescale.to_be_bytes());
+        body.extend_from_slice(&duration.to_be_bytes());
+        bx(b"mvhd", &body)
+    }
+
+    #[test]
+    fn a_duration_is_read_from_a_moov_that_follows_the_media_data() {
+        let dir = scratch("dur");
+        let file = dir.join("clip.mov");
+        let mut bytes = bx(b"ftyp", b"qt  \0\0\0\0");
+        bytes.extend(bx(b"mdat", &vec![0u8; 4096]));
+        bytes.extend(bx(b"moov", &mvhd_v0(600, 129_600))); // 216 s
+        std::fs::write(&file, &bytes).expect("file");
+
+        let info = inspect(&file).unwrap();
+        assert_eq!(info.size, bytes.len() as u64);
+        assert_eq!(info.duration_ms, Some(216_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_version_one_mvhd_and_a_file_that_is_no_container_are_both_handled() {
+        let dir = scratch("dur-v1");
+        let v1 = dir.join("v1.mp4");
+        let mut body = vec![1u8, 0, 0, 0];
+        body.extend_from_slice(&[0u8; 16]);
+        body.extend_from_slice(&1000u32.to_be_bytes());
+        body.extend_from_slice(&90_500u64.to_be_bytes());
+        std::fs::write(&v1, bx(b"moov", &bx(b"mvhd", &body))).expect("file");
+        assert_eq!(inspect(&v1).unwrap().duration_ms, Some(90_500));
+
+        let text = dir.join("notes.txt");
+        std::fs::write(&text, b"hello, this is no container").expect("file");
+        assert_eq!(inspect(&text).unwrap().duration_ms, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_orphan_sweep_removes_pick_directories_and_nothing_else() {
+        let cache = scratch("sweep");
+        let pick = cache.join(format!("{PICK_DIR_PREFIX}A1"));
+        let other = cache.join("WebKit");
+        for d in [&pick, &other] {
+            std::fs::create_dir_all(d).expect("dir");
+        }
+        std::fs::write(pick.join("big.mov"), b"x").expect("file");
+        std::fs::write(other.join("keep.db"), b"x").expect("file");
+        std::fs::write(cache.join(format!("{PICK_DIR_PREFIX}file")), b"x").expect("file");
+
+        assert_eq!(sweep_orphan_pick_dirs(&cache), 1);
+
+        assert!(!pick.exists(), "the orphan pick directory goes");
+        assert!(
+            other.join("keep.db").exists(),
+            "another directory is never touched"
+        );
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn the_error_kinds_cross_the_bridge_as_a_tag() {
+        let json = serde_json::to_string(&PickedFileError::RangeTooLarge { max: 5 }).unwrap();
+        assert_eq!(json, r#"{"kind":"range-too-large","max":5}"#);
+        let json = serde_json::to_string(&PickedFileError::OutsidePickerDirs).unwrap();
+        assert_eq!(json, r#"{"kind":"outside-picker-dirs"}"#);
+    }
+
+    #[test]
+    fn a_release_deletes_the_copy_and_its_emptied_directory() {
+        let root = std::env::temp_dir().join(format!("canari-release-{}", std::process::id()));
+        let pick = root.join(format!("{PICK_DIR_PREFIX}abc"));
+        std::fs::create_dir_all(&pick).unwrap();
+        let file = pick.join("IMG_0001.heic");
+        std::fs::write(&file, b"bytes").unwrap();
+        assert!(release_copy(&file, None).is_ok());
+        assert!(!file.exists(), "the copy is deleted");
+        assert!(!pick.exists(), "its emptied pick directory goes with it");
+        assert!(
+            release_copy(&file, None).is_err(),
+            "a second delete of the file itself reports"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

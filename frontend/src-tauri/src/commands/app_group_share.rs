@@ -6,7 +6,7 @@
 //!
 //! WHY A SECOND HOP. An app extension has a data container of its own: it can write neither the
 //! app's `app_data_dir` nor its cache, and the page reads only those (`read_and_clear_pending_share`,
-//! `take_picked_file`'s allowlist). So the extension leaves its manifest and copies in the App Group,
+//! the picked-file commands's allowlist). So the extension leaves its manifest and copies in the App Group,
 //! and the app MOVES them across - a rename on the same volume, never a copy of up to 300 MB.
 //!
 //! WHO CALLS IT. `canari_ios.mm` at bootstrap and on every `didBecomeActive` (the same call sites as

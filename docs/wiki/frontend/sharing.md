@@ -64,8 +64,8 @@ message, a picture or a post opens the system sheet.
    **Nothing older is deleted until a new share is handed over**: a capture that throws or keeps
    nothing leaves the share before it intact (refusals of an all-refused share are added to the
    waiting manifest, or handed over alone). Then each copy is deleted by whoever ends its share -
-   the chat page reading it (`take_picked_file`), the page dropping it unread on cancel, on a
-   replacement or over the ceiling (`discard_picked_file`, the same allowlist), or the capture that
+   the staging releasing it (`release_picked_file`), the page dropping it unread on cancel, on a
+   replacement or over the ceiling (`release_picked_file`, the same allowlist), or the capture that
    replaces an undrained share. What a dead page leaves is swept **once per process, at the first
    `onCreate`** - when no page exists to be staging anything - keeping only what the waiting
    manifest names (`IncomingShare.sweepOrphansOnce`). An activity re-created INSIDE a living process
@@ -98,8 +98,8 @@ message, a picture or a post opens the system sheet.
    (`incomingShare.takeFor`): the text joins the draft (in front of anything already typed), and the
    files are read NOW and **one at a time** (`stageSharedFiles`), behind the same session hold as a
    picked file (`whenSessionUp`), every one into the conversation the share was taken by - read ONCE,
-   so a member opening another one during a video re-encode does not receive the rest - each through `take_picked_file`,
-   which deletes the copy as it reads it, and staged before the next is read. **A non-video over
+   so a member opening another one during a video re-encode does not receive the rest - each read BY RANGES (`fileFromNativePick`, never whole into the WebView: 2026-12-14, [mobile](mobile.md#a-picked-file-never-crosses-into-the-webview-whole-ios-2026-12-14)),
+   released once read, and staged before the next is read. **A non-video over
    the composer's ceiling is deleted unread**: the manifest carries each copy's size, and the share
    applies the composer's own predicate (`refusedBeforePreparation`, `media.ts`) against the
    server's `uploadLimits()`; a video goes to the encoder, which is its ceiling. Its allowlist names the inbox itself and NOT the app cache around it, which also
@@ -653,8 +653,8 @@ Android leaves - from there, steps 3 to 6 above are the same code.
    twins of the envelope (Kotlin, Swift) or the Rust library in a memory-capped extension, and an
    attacker who reads the app's files on an unlocked phone can use its Keystore or Keychain entry
    too. The platform's protection covers text and files alike.
-   **No log line names a shared file**: a copy is `<index>_<sender's name>`, so `take_picked_file`
-   and `discard_picked_file` say the share id and the byte count, never the path.
+   **No log line names a shared file**: a copy is `<index>_<sender's name>`, so the picked-file commands
+   say the byte count, never the path.
 
 ## Decisions
 
