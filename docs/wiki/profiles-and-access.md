@@ -102,7 +102,7 @@ criterion, hard-coded three times, and every admin flag is local:
   apprentices), PDIS, Autre** - **spelt `FSSS` until 1.8.3, and glossed here "formation sous statut
   salarie", which was wrong**: the owner settled on 2026-11-26 that FSSS and FISA are the same
   population and that the name is FISA; migration 187 (social-service) rewrote every stored value
-  ([backlog entry](backlog.d/p2-the-formation-fsss-is-fisa.md) for what the other estates owe) - one bucket for
+  (the Le Cercle half was run on 2026-11-29, 3506 rows, re-count 0: its `docs/wiki/deployment.md`) - one bucket for
   masters, doctorates and the rest, no sub-values. **PDIS added 2026-10-04 (user), same shape as the
   others and nobody in it yet**: the list lives in `SPACE_FORMATIONS` + migration 071 (social-service),
   `FORMATIONS` (frontend, ONE list: `profileEdit.ts` re-exports it), `FORMATIONS` in core-service
