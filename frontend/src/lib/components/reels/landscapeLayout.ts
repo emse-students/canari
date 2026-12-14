@@ -20,12 +20,10 @@ export interface LandscapeZones {
  * @param frameLeft - the frame's left offset in px (`containFrame().left`).
  */
 export function landscapeZones(frameLeft: number): LandscapeZones {
-  const zones = {
-    textInMargin: frameLeft >= TEXT_MARGIN_REM * REM_PX,
-    actionsInMargin: frameLeft >= ACTIONS_MARGIN_REM * REM_PX,
-  };
+  const caption = frameLeft >= TEXT_MARGIN_REM * REM_PX;
+  const actions = frameLeft >= ACTIONS_MARGIN_REM * REM_PX;
   console.debug(
-    `[reel-landscape] margin ${Math.round(frameLeft)}px text=${zones.textInMargin} actions=${zones.actionsInMargin}`
+    `[reel-landscape] margin ${Math.round(frameLeft)}px caption-in-margin=${caption} actions-in-margin=${actions}`
   );
-  return zones;
+  return { textInMargin: caption, actionsInMargin: actions };
 }
