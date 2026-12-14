@@ -450,3 +450,9 @@ audio mode (`CallSoundHoldTest.kt` holds the call's).
 Native: an Android or iOS resume drain pulls rows the app had not acknowledged, which is exactly what the push announced, so the same rule removes the double there; the native push channels are untouched. Unread badges update as always.
 
 **Decision (charter principle 3, your attention is not for sale; reversible):** the end of a drain that brought messages from others yields AT MOST ONE plain trill, and only when the reader could see the arrival land (`arrival.seen`, the same predicate as the live trill); it yields nothing when the reader cannot see it, and never a notification. It is `quietSignalAfterCatchUp`, spent at the close of the last buffering window; deleting its call makes a drain fully silent. Pinned by `useMessaging.catchUpQuiet.svelte.test.ts` (a drain of N gives 0 per-message sounds or banners, a live frame after it still sounds, the drain's end gives one trill or none) and `setupMessageHandler.test.ts` (which frames are marked).
+
+### What no bench phone can provoke, and what closes it (2026-12-14)
+
+- **The `canari_sync` ticks.** They play only when a drain RUNS and the server refuses a queued frame for good (`OutboxRetry.tells`, a final 4xx): with the network denied no drain runs (the retry worker waits on `NetworkType.CONNECTED`), with it restored everything sends. `PendingSyncTickTest.kt` drives the answer to the decision, `houseSoundProvoking.test.ts` pins the constraint and the channel.
+- **The silent kinds** (birthday, agenda, live, booking) are held on three platforms by `SocialSoundKindsTest.kt`, `push-payload.spec.ts` and `iosNotificationSounds.test.ts`.
+- **iPhone, owed**: the failed quick reply (lever: be removed from the conversation, then reply from the lock screen) and the new-device notice (it needs an alert message after the commit; an XCTest over `announceOwnDevicesAdded` would lift it). Both are pinned by source meanwhile.
