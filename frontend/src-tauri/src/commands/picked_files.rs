@@ -18,12 +18,15 @@
 //! (the copy's path, which only this module resolves) and reads at most [`MAX_RANGE_BYTES`] at a
 //! time: ONE path for every size, so a file of any size costs the WebView one slice at a time.
 //!
-//! A COMMAND THAT READS AND DELETES A PATH THE PAGE NAMES TAKES AN ALLOWLIST, NEVER A DENYLIST: only
-//! a file under the canonical caches or temporary directory - the two places the pickers write - is
-//! touched, and `..` or a symlink cannot reach outside them because the CANONICAL path is compared.
-//! The same command reads the copies of a share INTO Canari (Android, and iOS once the app has carried
-//! the Share Extension's copies out of the App Group), from the one directory those are made in -
-//! see `docs/wiki/frontend/sharing.md`.
+//! A COMMAND THAT READS AND DELETES A PATH THE PAGE NAMES TAKES AN ALLOWLIST, NEVER A DENYLIST, AND
+//! THE ALLOWLIST IS PICKER COPIES ONLY ([`is_picker_copy`]): a file whose parent is a
+//! `canari-pick-*` directory DIRECTLY under the canonical caches (or temporary) directory, or a file
+//! under the share inbox. NOT the whole cache: it also holds the WebView's own files and the gallery's
+//! decrypted staging, none of which the page may read or delete by name. `..` or a symlink cannot
+//! reach another file because the CANONICAL path is compared. The same predicate decides what the
+//! startup sweep may remove. The share inbox holds the copies of a share INTO Canari (Android, and iOS
+//! once the app has carried the Share Extension's copies out of the App Group) - see
+//! `docs/wiki/frontend/sharing.md`.
 //! See `docs/wiki/frontend/modules/chat.md` (the attachment menu).
 
 use std::io::{Read, Seek, SeekFrom};
@@ -48,6 +51,8 @@ const MAX_MOOV_BYTES: u64 = 32 * 1024 * 1024;
 pub(crate) enum PickedFileError {
     /// The path is not under a picker directory.
     OutsidePickerDirs,
+    /// The copy is gone: a release already done, or a cancel after the finish - a normal end of a race.
+    NotFound,
     /// The file cannot be opened, measured or read (purged by the OS, replaced by a newer share).
     Unreadable { reason: String },
     /// The slice asked for is longer than `max`.
@@ -58,6 +63,9 @@ pub(crate) enum PickedFileError {
 
 impl PickedFileError {
     fn unreadable(e: &std::io::Error) -> Self {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return Self::NotFound;
+        }
         Self::Unreadable {
             // The error KIND, never its text: an OS message may quote a path.
             reason: format!("{:?}", e.kind()),
@@ -76,11 +84,31 @@ pub(crate) struct PickedFileInfo {
     pub duration_ms: Option<u64>,
 }
 
-/// Whether `path` (already canonical) lies inside one of `roots` (already canonical).
-///
-/// Component-wise (`Path::starts_with`), so `/cache-evil/x` is not inside `/cache`.
-pub(crate) fn is_inside_any(path: &Path, roots: &[PathBuf]) -> bool {
-    roots.iter().any(|root| path.starts_with(root))
+/// Whether `name` is the name of a directory the picker made for one copy.
+pub(crate) fn is_pick_dir_name(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with(PICK_DIR_PREFIX)
+}
+
+/// Whether `dir` (canonical) is a pick directory: named for a pick AND directly under one of
+/// `roots` (the canonical cache and temporary directories). THE ONE PREDICATE for "a directory this
+/// module may delete", shared by the commands and the startup sweep.
+pub(crate) fn is_pick_dir(dir: &Path, roots: &[PathBuf]) -> bool {
+    dir.file_name().is_some_and(is_pick_dir_name)
+        && dir
+            .parent()
+            .is_some_and(|parent| roots.iter().any(|r| r == parent))
+}
+
+/// Whether `path` (CANONICAL) is a picker copy: a file in a pick directory, or a file strictly under
+/// the share inbox. `<cache>/x`, `<cache>/other/x` and a path that resolved out of a pick directory
+/// (a symlink, `..`) all fail, component-wise.
+pub(crate) fn is_picker_copy(path: &Path, roots: &[PathBuf], inbox: Option<&Path>) -> bool {
+    if let Some(parent) = path.parent() {
+        if is_pick_dir(parent, roots) {
+            return true;
+        }
+    }
+    inbox.is_some_and(|inbox| path != inbox && path.starts_with(inbox))
 }
 
 /// Turns what the dialog plugin returned - a `file://` URL on iOS, a plain path elsewhere - into a
@@ -95,9 +123,10 @@ pub(crate) fn picked_path(raw: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(raw))
 }
 
-/// The directories a system picker writes its copies to, canonical. A directory that cannot be
+/// The directories a system picker makes its `canari-pick-*` directory in, canonical: the caches
+/// directory, and the temporary one when the caches could not be used. A directory that cannot be
 /// resolved is left out and said at warn level: it only narrows what can be read.
-fn picker_roots<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
+fn pick_parents<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for (name, dir) in [
         ("cache", app.path().cache_dir()),
@@ -108,11 +137,6 @@ fn picker_roots<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
             Err(e) => log::warn!("[PickedFiles] {name} directory unresolved: {e}"),
         }
     }
-    // The copies Android's `IncomingShare.kt` makes of what another app shared into Canari (and that
-    // iOS moves there out of the App Group, `app_group_share`). That directory, and NOT the whole app
-    // cache around it: the cache also holds the WebView's own files
-    // and the gallery's decrypted staging, none of which the page may read or delete by name.
-    roots.extend(shared_inbox_root(app));
     roots
 }
 
@@ -164,10 +188,7 @@ pub(crate) const PICK_DIR_PREFIX: &str = "canari-pick-";
 /// refuses one that is not).
 pub(crate) fn remove_emptied_pick_dir(file: &Path) {
     let Some(dir) = file.parent() else { return };
-    let named = dir
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().starts_with(PICK_DIR_PREFIX));
-    if !named {
+    if !dir.file_name().is_some_and(is_pick_dir_name) {
         return;
     }
     match std::fs::remove_dir(dir) {
@@ -217,9 +238,13 @@ fn allowed_path<R: Runtime>(app: &AppHandle<R>, path: &str) -> Result<PathBuf, P
         }
         PickedFileError::unreadable(&e)
     })?;
-    if !is_inside_any(&canonical, &picker_roots(app)) {
+    if !is_picker_copy(
+        &canonical,
+        &pick_parents(app),
+        shared_inbox_root(app).as_deref(),
+    ) {
         // The path is the page's, and may name anything: said without it.
-        log::error!("[PickedFiles] refused a path outside the picker directories");
+        log::error!("[PickedFiles] refused a path that is not a picker copy");
         return Err(PickedFileError::OutsidePickerDirs);
     }
     Ok(canonical)
@@ -409,7 +434,7 @@ pub(crate) async fn release_picked_file<R: Runtime>(
         Ok(c) => c,
         // Already released: `canonicalize` finds nothing. Said, not failed - a second release (a
         // cancel after the finish) is the normal end of a race, not an error.
-        Err(PickedFileError::Unreadable { reason }) if reason == "NotFound" => {
+        Err(PickedFileError::NotFound) => {
             log::info!("[PickedFiles] a copy was already released");
             return Ok(());
         }
@@ -446,8 +471,8 @@ pub(crate) fn sweep_orphan_picks<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Deletes every `canari-pick-*` directory directly under `cache_dir`: copies a page that died (or an
-/// app that was killed) mid-pick never released. Called when a page starts loading and at launch -
-/// a fresh page holds no handle, so no copy under that name is wanted. ALLOWLIST: only a directory
+/// app that was killed) mid-pick never released. Called off the page-load path (a blocking task)
+/// when a page starts loading - a fresh page holds no handle, so no copy under that name is wanted. ALLOWLIST: only a directory
 /// so named, directly under the cache; a failure to remove one is logged and the sweep goes on.
 /// Returns how many were removed.
 #[cfg(any(target_os = "ios", test))]
@@ -464,8 +489,11 @@ pub(crate) fn sweep_orphan_pick_dirs(cache_dir: &Path) -> usize {
     };
     let mut removed = 0;
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_string_lossy().starts_with(PICK_DIR_PREFIX) {
+        // The commands' own predicate: a directory named for a pick, directly under the cache.
+        if !is_pick_dir(
+            &entry.path(),
+            std::slice::from_ref(&cache_dir.to_path_buf()),
+        ) {
             continue;
         }
         match std::fs::remove_dir_all(entry.path()) {
@@ -551,31 +579,92 @@ mod tests {
         assert_eq!(copy_label(&shared, None), "a picker copy");
     }
 
-    #[test]
-    fn a_file_under_a_root_is_inside() {
-        let roots = vec![PathBuf::from("/var/app/Library/Caches")];
-        assert!(is_inside_any(
-            Path::new("/var/app/Library/Caches/IMG_0001.heic"),
-            &roots
-        ));
+    /// A real cache with a pick directory, a bystander directory, a loose file, a share inbox: the
+    /// predicate is fed CANONICAL paths exactly as `allowed_path` feeds it.
+    fn cache_fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("canari-allow-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = root.join("cache");
+        for d in [
+            cache.join(format!("{PICK_DIR_PREFIX}a")),
+            cache.join("other"),
+            cache.join(SHARED_INBOX).join("share-1"),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for f in [
+            cache
+                .join(format!("{PICK_DIR_PREFIX}a"))
+                .join("IMG_0001.heic"),
+            cache.join("other").join("x"),
+            cache.join("x"),
+            cache.join(SHARED_INBOX).join("share-1").join("0_a.png"),
+        ] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let canonical = cache.canonicalize().unwrap();
+        (root, canonical.clone(), canonical.join(SHARED_INBOX))
     }
 
     #[test]
-    fn a_sibling_sharing_a_prefix_is_not_inside() {
-        let roots = vec![PathBuf::from("/var/app/Library/Caches")];
-        assert!(!is_inside_any(
-            Path::new("/var/app/Library/CachesEvil/x"),
-            &roots
+    fn only_a_picker_copy_is_allowed_never_the_rest_of_the_cache() {
+        let (root, cache, inbox) = cache_fixture("rest");
+        let roots = vec![cache.clone()];
+        let allowed = |p: PathBuf| is_picker_copy(&p.canonicalize().unwrap(), &roots, Some(&inbox));
+        assert!(allowed(
+            cache
+                .join(format!("{PICK_DIR_PREFIX}a"))
+                .join("IMG_0001.heic")
         ));
-        assert!(!is_inside_any(
-            Path::new("/var/app/Documents/mls.bin"),
-            &roots
+        assert!(allowed(
+            cache.join(SHARED_INBOX).join("share-1").join("0_a.png")
         ));
+        // The WebView's own files, the gallery's staging: anything else in the cache.
+        assert!(!allowed(cache.join("other").join("x")));
+        assert!(!allowed(cache.join("x")));
+        // `..` out of a pick directory resolves to a file directly in the cache.
+        assert!(!allowed(
+            cache
+                .join(format!("{PICK_DIR_PREFIX}a"))
+                .join("..")
+                .join("x")
+        ));
+        // The inbox itself is not a copy.
+        assert!(!is_picker_copy(&inbox, &roots, Some(&inbox)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_out_of_a_pick_directory_is_refused() {
+        let (root, cache, inbox) = cache_fixture("link");
+        let pick = cache.join(format!("{PICK_DIR_PREFIX}a"));
+        std::os::unix::fs::symlink(cache.join("other").join("x"), pick.join("link")).unwrap();
+        let resolved = pick.join("link").canonicalize().unwrap();
+        assert!(!is_picker_copy(&resolved, &[cache], Some(&inbox)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn no_root_means_nothing_is_inside() {
-        assert!(!is_inside_any(Path::new("/tmp/x"), &[]));
+    fn a_pick_directory_must_be_directly_under_a_root_and_named_for_a_pick() {
+        let roots = vec![PathBuf::from("/var/app/Library/Caches")];
+        assert!(is_pick_dir(
+            Path::new("/var/app/Library/Caches/canari-pick-1"),
+            &roots
+        ));
+        assert!(!is_pick_dir(
+            Path::new("/var/app/Library/Caches/other/canari-pick-1"),
+            &roots
+        ));
+        assert!(!is_pick_dir(
+            Path::new("/var/app/Library/CachesEvil/canari-pick-1"),
+            &roots
+        ));
+        assert!(!is_pick_dir(
+            Path::new("/var/app/Library/Caches/pick-1"),
+            &roots
+        ));
+        assert!(!is_pick_dir(Path::new("/tmp/canari-pick-1"), &[]));
     }
 
     #[test]
@@ -647,14 +736,9 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_a_typed_unreadable() {
+    fn a_missing_file_is_a_typed_not_found() {
         let missing = std::env::temp_dir().join("canari-range-missing-file.mov");
-        assert_eq!(
-            read_range(&missing, 0, 1),
-            Err(PickedFileError::Unreadable {
-                reason: "NotFound".to_string()
-            })
-        );
+        assert_eq!(read_range(&missing, 0, 1), Err(PickedFileError::NotFound));
     }
 
     /// A box: 4-byte size, 4-byte type, payload.
@@ -733,6 +817,8 @@ mod tests {
         assert_eq!(json, r#"{"kind":"range-too-large","max":5}"#);
         let json = serde_json::to_string(&PickedFileError::OutsidePickerDirs).unwrap();
         assert_eq!(json, r#"{"kind":"outside-picker-dirs"}"#);
+        let json = serde_json::to_string(&PickedFileError::NotFound).unwrap();
+        assert_eq!(json, r#"{"kind":"not-found"}"#);
     }
 
     #[test]

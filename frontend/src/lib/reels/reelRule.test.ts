@@ -16,6 +16,7 @@ import {
   reelLifetimeLabel,
   reelPickRefusal,
   reelPickRefusalText,
+  reelPickTooLongRefusal,
   reelRuleNotice,
   reelRuleOf,
 } from './reelRule';
@@ -258,5 +259,31 @@ describe('reelDeclaredDurationMs - one decision on a length for the camera and t
       orRule
     );
     expect(declared).toEqual({ kind: 'reel', durationMs: reelDeclaredDurationMs(90_300, 90_000) });
+  });
+});
+
+describe('reelPickTooLongRefusal - the length alone, asked before any encode', () => {
+  it('refuses a length no reel may reach, and never on the frame', () => {
+    // 216 s: over the 180 s a vertical reel may last, whatever the frame will turn out to be.
+    expect(reelPickTooLongRefusal(216_000, orRule, 90_000, 'feed')).toEqual({
+      reason: 'vertical-too-long',
+      capMs: 180_000,
+    });
+    expect(reelPickTooLongRefusal(120_000, rule, 90_000, 'feed')).toEqual({
+      reason: 'too-long',
+      capMs: 90_000,
+    });
+    expect(reelPickTooLongRefusal(70_000, orRule, 60_000, 'chat')).toEqual({
+      reason: 'too-long',
+      capMs: 60_000,
+    });
+  });
+
+  it('lets through what could still be a reel, and what it cannot measure', () => {
+    // 120 s may still be a vertical reel: the frame is read later.
+    expect(reelPickTooLongRefusal(120_000, orRule, 90_000, 'feed')).toBeNull();
+    expect(reelPickTooLongRefusal(null, orRule, 90_000, 'feed')).toBeNull();
+    // A conversation's frame check needs the frame: not a length reason, so not asked here.
+    expect(reelPickTooLongRefusal(30_000, orRule, 60_000, 'chat')).toBeNull();
   });
 });

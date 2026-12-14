@@ -1753,7 +1753,11 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             #[cfg(target_os = "ios")]
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                commands::picked_files::sweep_orphan_picks(webview.app_handle());
+                // OFF the page-load path: `remove_dir_all` of a multi-GB copy would hold the load.
+                let app = webview.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    commands::picked_files::sweep_orphan_picks(&app);
+                });
             }
             #[cfg(not(target_os = "ios"))]
             let _ = (webview, payload);

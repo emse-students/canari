@@ -630,8 +630,9 @@ up for fifteen seconds, anchored to an input that was `display: none`.
   dialog plugin COPIES each pick (PHPicker into `Library/Caches`, the document picker into `tmp/`) and
   returns where; `inspect_picked_file` says its size, `read_picked_file_range` returns one slice of at most 8 MiB and
   `release_picked_file` deletes it (`take_picked_file` returned the bytes whole and killed the page on a 1.8 GB video, 2026-12-14). They read and delete a
-  path the page names, so they take an ALLOWLIST - the canonical caches and temporary directories -
-  and compares the CANONICAL path, so neither `..` nor a symlink reaches outside. `nativeAttachPicker.ts`
+  path the page names, so they take an ALLOWLIST of picker copies only (a file directly inside a
+  `canari-pick-*` directory under the canonical cache or temporary directory, or under the share
+  inbox, never the rest of the cache) and compare the CANONICAL path, so neither `..` nor a symlink reaches outside. `nativeAttachPicker.ts`
   names the `File` as the picker did and types it from its extension (the picker gives no MIME type);
   a photo arrives as the library holds it, usually HEIC, which `compressImage` decodes on WebKit.
   **One directory per pick (2026-11-18):** upstream `tauri-plugin-dialog` 2.8.3 (and 2.9.0, onto which the fork was rebased for tauri 2.13 on 2026-12-05) copied every PHPicker item to

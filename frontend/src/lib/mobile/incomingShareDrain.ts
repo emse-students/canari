@@ -129,15 +129,18 @@ export async function stageSharedFiles(
       continue;
     }
     let file: File;
-    nativePick.begin();
+    const flow = nativePick.begin();
     try {
-      file = await fileFromNativePick(entry.path, limits, { name: entry.name, type: entry.mime });
+      file = await fileFromNativePick(entry.path, limits, {
+        flow,
+        known: { name: entry.name, type: entry.mime },
+      });
     } catch (error) {
       result.lost++;
       console.error(`[SHARE] a shared file could not be read: ${String(error)}`);
       continue;
     } finally {
-      nativePick.end();
+      flow.end();
       await releasePickedFile(entry.path);
     }
     try {

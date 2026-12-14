@@ -92,7 +92,7 @@ export async function prepareOversizedVideos(
     const file = files[i];
     // ALREADY ENCODED AT PICK TIME (native pick of a video over the ceiling, `preparedAtPick.ts`):
     // the file is the encoder's output, so it is handed to the queue as prepared, never encoded twice.
-    const atPick = preparedAtPick(file);
+    const atPick = preparedAtPick(file, deps.ceiling);
     if (atPick) {
       console.info(`[PUBLISH-QUEUE] media ${i + 1} was prepared when it was picked: kept as is`);
       out.push({ file: atPick.file, prepared: preparedShapeOf(atPick) });

@@ -77,7 +77,10 @@ describe('prepareOversizedVideos', () => {
 describe('prepareOversizedVideos - a video the native picker already encoded', () => {
   it('is handed over as prepared and never encoded a second time', async () => {
     const out = new File(['abc'], 'v.mp4', { type: 'video/mp4' });
-    rememberPreparedAtPick({ file: out, dims: { width: 1280, height: 720 }, durationMs: 216_000 });
+    rememberPreparedAtPick(
+      { file: out, dims: { width: 1280, height: 720 }, durationMs: 216_000 },
+      1
+    );
     const prepare = vi.fn();
     const result = await prepareOversizedVideos([out], {
       ceiling: 1,
@@ -102,7 +105,7 @@ describe('prepareOversizedVideos - a video the native picker already encoded', (
 
   it('under the ceiling a video the picker encoded is still not left raw for the runner to redo', async () => {
     const out = new File(['abc'], 'v.mp4', { type: 'video/mp4' });
-    rememberPreparedAtPick({ file: out });
+    rememberPreparedAtPick({ file: out }, 1_000_000);
     const result = await prepareOversizedVideos([out], {
       ceiling: 1_000_000,
       isVideo: async () => true,

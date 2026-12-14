@@ -6873,13 +6873,17 @@ was `debug`, which the in-app ring drops, so the report had nothing.
 **The design (owner: *"architecturalement regle, pas de pansements ... toutes les tailles"*).** One path
 for every size, and nothing whole in the page above what the server could take anyway:
 
-- **The copy is a handle** - its path, stateless, re-checked against the picker-directory allowlist on
-  every call (`commands/picked_files.rs`). `inspect_picked_file` says its size and, for an MP4 or MOV,
+- **The copy is a handle** - its path, stateless, re-checked on every call (`commands/picked_files.rs`)
+  against an allowlist of PICKER COPIES ONLY, one predicate (`is_picker_copy`) shared with the sweep: a
+  file whose parent is a `canari-pick-*` directory DIRECTLY under the canonical cache or temporary
+  directory, or a file under the share inbox. The rest of `Library/Caches` (WebKit caches, the gallery's
+  decrypted staging) is out of reach: it was readable and deletable by the page in the first draft, the
+  review of #4867 closed that. `inspect_picked_file` says its size and, for an MP4 or MOV,
   its duration (read from the `mvhd` box in Rust, `moov` before or after `mdat`, no decoder), before a
   byte moves. `read_picked_file_range(path, offset, len)` returns one slice, HARD-capped at
   `MAX_RANGE_BYTES` (8 MiB): a longer request is REFUSED (`range-too-large`), never clamped, so a
   caller bug is loud; an offset past the end is `range-out-of-bounds`; the tail is cut like
-  `Blob.slice`. `release_picked_file` deletes the copy and its emptied directories, idempotently. The
+  `Blob.slice`. `release_picked_file` deletes the copy and its emptied directories, idempotently (a copy already gone is the typed `not-found`, the normal end of a race, not a warning). The
   refusals are typed (`{ "kind": ... }`) and classified in the page at the throw
   (`utils/chat/nativePickedFile.ts`, `PickedFileError`), never by message. `take_picked_file` and
   `discard_picked_file` no longer exist: nothing can read a pick whole.
@@ -6889,7 +6893,7 @@ for every size, and nothing whole in the page above what the server could take a
   demuxer asks for the slices it needs. Only the INPUT of the encoder changed; the plan and profiles did not.
 - **What becomes of a pick is decided from its size, known natively** (`pickNatively`,
   `fileFromNativePick`): a VIDEO over the upload ceiling (`rawQueueCeiling`) is ENCODED FROM RANGES at
-  pick time and the small result is handed back, recorded in `preparedAtPick` so the post composer
+  pick time and the small result is handed back, recorded in `preparedAtPick` with the byte budget it was encoded for (a conversation that allows less encodes it again), so the post composer
   (`prepareOversizedVideos`) and the chat (`prepareOneChatVideo`) stage it as prepared and never encode
   it twice; any other type over the ceiling is refused unread (`chat_media_pick_too_large`); the rest is
   assembled into a `File` in 4 MiB range reads - what the queue keeps raw anyway, bounded by the server
@@ -6902,11 +6906,14 @@ for every size, and nothing whole in the page above what the server could take a
   not depend on how long the system takes.
 - **The member sees it.** `NativePickProgress.svelte` (post composer, chat composer, comment composer,
   CanaReels) shows "Preparation de la selection..." from the tap until the files are ready, then the
-  video's own percentage and cancel (`nativePickState.svelte.ts`). The wording is neutral on purpose:
+  video's own percentage and cancel (`nativePickState.svelte.ts`: one `NativePickFlow` per pick, so the
+  share drain and the picker never clobber each other; the line shows the most recent live one).
+  A pick a caller can never use (a CanaReel over the longest length) is refused BEFORE any encode
+  through `pickNatively`'s `precheck`, from the length Rust reads. The wording is neutral on purpose:
   the same picker picks photos.
 - **The cache is swept.** Nothing swept `canari-pick-*` before: a pick whose page died kept its copy
   forever (1.8 GB each). On iOS, every page load (`Builder::on_page_load`, `PageLoadEvent::Started`)
-  removes the `canari-pick-*` directories directly under the cache - a fresh page holds no handle, so
+  hands a blocking task (never the page-load path itself) that removes the `canari-pick-*` directories directly under the cache - a fresh page holds no handle, so
   nothing in use can be under them.
 - **Logs are INFO** (into the ring), one line per step and none per slice: pick start, paths returned,
   native size and duration, compression start and end, and the typed cause of a failure.

@@ -13,7 +13,7 @@ import {
   nativePickedSource,
   releasePickedFile,
 } from '$lib/utils/chat/nativePickedFile';
-import { nativePick } from '$lib/utils/chat/nativePickState.svelte';
+import { nativePick, type NativePickFlow } from '$lib/utils/chat/nativePickState.svelte';
 
 /**
  * THE iOS APP'S PHOTO LIBRARY AND DOCUMENT PICKER, OPENED NATIVELY - so the composer's menu is the
@@ -83,17 +83,36 @@ export function mimeForPickedName(name: string): string {
 /** The way a pick that cannot be handed back ended, for ONE file - typed at the throw. */
 class PickRefused extends Error {
   constructor(
-    readonly reason: 'too-large' | 'prepare-failed' | 'cancelled',
+    readonly reason: 'too-large' | 'prepare-failed' | 'cancelled' | 'refused',
     message: string,
-    options?: { cause?: unknown }
+    options?: { cause?: unknown; userMessage?: string }
   ) {
     super(message, options);
+    this.userMessage = options?.userMessage;
     this.name = 'PickRefused';
   }
+
+  /** For `refused`: the sentence the member is shown (the caller's own, already localized). */
+  readonly userMessage: string | undefined;
 }
+
+/** What Rust says of a copy, plus its type: what a caller's {@link PickPrecheck} decides on, before any byte moves. */
+export interface PickProbe {
+  size: number;
+  durationMs: number | null;
+  type: string;
+}
+
+/**
+ * A caller's refusal of a pick it could never use, decided from the size and duration alone: the
+ * sentence to show, or `null` to take it. It runs BEFORE any encode - a CanaReels pick over the
+ * longest a reel may be was once encoded for minutes and only then refused.
+ */
+export type PickPrecheck = (probe: PickProbe) => string | null;
 
 /** Encodes a video from its native copy, by ranges, and records the result as prepared. */
 async function prepareFromRanges(
+  flow: NativePickFlow,
   source: PickedMediaSource,
   limits: { maxPlaintextBytes: number } | null,
   durationMs: number | null
@@ -102,7 +121,7 @@ async function prepareFromRanges(
     'NativeAttachPicker',
     `compression start: ${source.size} bytes, duration ${durationMs ?? 'unknown'} ms`
   );
-  const progress = nativePick.startPreparing();
+  const progress = flow.startPreparing();
   const started = performance.now();
   try {
     const video = await prepareVideoForUpload(source, {
@@ -118,7 +137,7 @@ async function prepareFromRanges(
       ...(placeholder ? { placeholder } : {}),
       ...(video.loudness ? { loudness: video.loudness } : {}),
     };
-    rememberPreparedAtPick(prepared);
+    rememberPreparedAtPick(prepared, limits?.maxPlaintextBytes);
     Log.i(
       'NativeAttachPicker',
       `compression end: ${video.sourceBytes} -> ${video.outputBytes} bytes in ${Math.round(performance.now() - started)} ms`
@@ -139,15 +158,21 @@ async function prepareFromRanges(
 /**
  * Turns one native copy into the `File` a composer takes - see the module doc for the three outcomes.
  *
- * @param known The name and MIME type when the caller has them (a share's manifest).
+ * @param options `flow` is the caller's own progress state; `known` is the name and MIME type when the
+ *        caller has them (a share's manifest); `precheck` may refuse the pick before any encode.
  * @throws PickRefused for a pick the member is told about (or that they cancelled), a
  *         `PickedFileError` when a slice could not be read.
  */
 export async function fileFromNativePick(
   path: string,
   limits: { maxPlaintextBytes: number } | null,
-  known?: { name: string; type: string }
+  options: {
+    flow: NativePickFlow;
+    known?: { name: string; type: string };
+    precheck?: PickPrecheck;
+  }
 ): Promise<File> {
+  const { flow, known, precheck } = options;
   // A share's manifest already names and types its copies; the picker's paths only carry a name.
   const name = known?.name ?? pickedFileName(path);
   const type = known?.type ?? mimeForPickedName(name);
@@ -156,13 +181,20 @@ export async function fileFromNativePick(
     'NativeAttachPicker',
     `picked ${type || 'untyped'}: ${info.size} bytes, duration ${info.durationMs ?? 'unknown'} ms`
   );
+  const refusal = precheck?.({ size: info.size, durationMs: info.durationMs, type }) ?? null;
+  if (refusal !== null) {
+    Log.i('NativeAttachPicker', 'a pick refused by its caller before any encode');
+    throw new PickRefused('refused', 'refused by the caller before any encode', {
+      userMessage: refusal,
+    });
+  }
   const source = nativePickedSource(path, name, type, info.size);
   const ceiling = rawQueueCeiling(limits);
   if (info.size > ceiling) {
     if (!type.startsWith('video/')) {
       throw new PickRefused('too-large', `a ${type || 'typeless'} pick over the ceiling`);
     }
-    return prepareFromRanges(source, limits, info.durationMs);
+    return prepareFromRanges(flow, source, limits, info.durationMs);
   }
   return assembleFile(source, name);
 }
@@ -177,11 +209,11 @@ export async function fileFromNativePick(
  */
 export async function pickNatively(
   kind: 'library' | 'files',
-  options: { single?: boolean } = {}
+  options: { single?: boolean; precheck?: PickPrecheck } = {}
 ): Promise<File[]> {
   const multiple = !options.single;
   Log.i('NativeAttachPicker', `pick start: ${kind}${multiple ? '' : ' (one file)'}`);
-  nativePick.begin();
+  const flow = nativePick.begin();
   try {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const picked =
@@ -197,12 +229,16 @@ export async function pickNatively(
     let unread = 0;
     let tooLarge = 0;
     const failures: string[] = [];
+    const refusals: string[] = [];
     for (const path of paths) {
       try {
-        files.push(await fileFromNativePick(path, limits));
+        files.push(await fileFromNativePick(path, limits, { flow, precheck: options.precheck }));
       } catch (error) {
         if (error instanceof PickRefused && error.reason === 'cancelled') {
           Log.i('NativeAttachPicker', 'the member cancelled a pick');
+        } else if (error instanceof PickRefused && error.reason === 'refused') {
+          if (error.userMessage) refusals.push(error.userMessage);
+          Log.i('NativeAttachPicker', 'a pick was refused by its caller: left out, unencoded');
         } else if (error instanceof PickRefused && error.reason === 'too-large') {
           tooLarge += 1;
           Log.i('NativeAttachPicker', 'a pick is over the upload ceiling: left out, unread');
@@ -236,9 +272,9 @@ export async function pickNatively(
         'error'
       );
     }
-    for (const message of new Set(failures)) showToast(message, 'error');
+    for (const message of new Set([...failures, ...refusals])) showToast(message, 'error');
     return files;
   } finally {
-    nativePick.end();
+    flow.end();
   }
 }

@@ -40,7 +40,7 @@ function fakeNative(sizes: Record<string, number>, unreadable: string[] = []) {
     async (cmd: string, args?: { path: string; offset?: number; len?: number }) => {
       const path = args?.path ?? '';
       if (cmd === 'inspect_picked_file') {
-        if (unreadable.includes(path)) throw { kind: 'unreadable', reason: 'NotFound' };
+        if (unreadable.includes(path)) throw { kind: 'not-found' };
         return { size: sizes[path] ?? 2, durationMs: 216_000 };
       }
       if (cmd === 'read_picked_file_range') {
@@ -60,7 +60,6 @@ beforeEach(() => {
   prepareVideo.mockReset();
   uploadLimits.mockReset();
   uploadLimits.mockResolvedValue({ maxPlaintextBytes: 50 * MB });
-  nativePick.end();
 });
 
 describe('pickNatively - what is read', () => {
@@ -143,8 +142,34 @@ describe('pickNatively - a video over the ceiling never crosses whole', () => {
     fakeNative({ [path]: SIZE });
     const file = encoded();
     await pickNatively('library', { single: true });
-    expect(preparedAtPick(file)?.dims).toEqual({ width: 3840, height: 2160 });
-    expect(preparedAtPick(file)?.durationMs).toBe(216_000);
+    expect(preparedAtPick(file, 50 * MB)?.dims).toEqual({ width: 3840, height: 2160 });
+    expect(preparedAtPick(file, 50 * MB)?.durationMs).toBe(216_000);
+  });
+
+  it('a caller precheck refuses a too-long video BEFORE any encode, says why, and still releases the copy', async () => {
+    const { toastStore, dismissToast } = await import('$lib/stores/toast.svelte');
+    dialogOpen.mockResolvedValue(path);
+    const slices = fakeNative({ [path]: SIZE });
+    encoded();
+    const precheck = vi.fn((probe: { durationMs: number | null }) =>
+      (probe.durationMs ?? 0) > 60_000 ? 'too long for a reel' : null
+    );
+    const before = toastStore.toasts.length;
+
+    const files = await pickNatively('library', { single: true, precheck });
+
+    expect(files).toEqual([]);
+    expect(precheck).toHaveBeenCalledWith({
+      size: SIZE,
+      durationMs: 216_000,
+      type: 'video/quicktime',
+    });
+    expect(prepareVideo).not.toHaveBeenCalled();
+    expect(slices).toEqual([]);
+    expect(toastStore.toasts.map((t) => t.message)).toContain('too long for a reel');
+    expect(toastStore.toasts.length).toBe(before + 1);
+    expect(invoke).toHaveBeenLastCalledWith('release_picked_file', { path });
+    for (const t of toastStore.toasts) dismissToast(t.id);
   });
 
   it('refuses a non-video over the ceiling without reading a byte of it', async () => {
@@ -176,7 +201,12 @@ describe('pickNatively - a video over the ceiling never crosses whole', () => {
 describe('fileFromNativePick', () => {
   it('trusts a manifest name and type over the path when it is given them', async () => {
     fakeNative({});
-    const file = await fileFromNativePick('/c/0_a.bin', null, { name: 'a.png', type: 'image/png' });
+    const flow = nativePick.begin();
+    const file = await fileFromNativePick('/c/0_a.bin', null, {
+      flow,
+      known: { name: 'a.png', type: 'image/png' },
+    });
+    flow.end();
     expect(file.name).toBe('a.png');
     expect(file.type).toBe('image/png');
   });

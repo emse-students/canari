@@ -4895,13 +4895,14 @@ export function useMessaging() {
     ctx: MessagingContext
   ): Promise<import('$lib/media').PendingMediaFile | null> {
     // ALREADY ENCODED AT PICK TIME (`preparedAtPick.ts`): staged as is, never encoded twice.
-    const atPick = preparedAtPick(file);
+    const atPick = preparedAtPick(file, maxBytes);
     if (atPick) {
       ctx.log(`[MEDIA] video staged as prepared at pick: ${atPick.file.size} bytes`);
       return {
         file: atPick.file,
         ...(atPick.dims?.width ? { width: atPick.dims.width } : {}),
         ...(atPick.dims?.height ? { height: atPick.dims.height } : {}),
+        ...(atPick.placeholder ? { placeholder: atPick.placeholder } : {}),
         ...(atPick.durationMs ? { durationMs: atPick.durationMs } : {}),
         ...(atPick.loudness ? { loudness: atPick.loudness } : {}),
       };

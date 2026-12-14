@@ -13,7 +13,10 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 describe('classifyNativeError - classified at the throw, never by message', () => {
   it('reads the kind Rust serialized', () => {
     expect(classifyNativeError({ kind: 'range-too-large', max: 8 }).kind).toBe('range-too-large');
-    expect(classifyNativeError({ kind: 'unreadable', reason: 'NotFound' }).kind).toBe('unreadable');
+    expect(classifyNativeError({ kind: 'not-found' }).kind).toBe('not-found');
+    expect(classifyNativeError({ kind: 'unreadable', reason: 'PermissionDenied' }).kind).toBe(
+      'unreadable'
+    );
     expect(classifyNativeError({ kind: 'outside-picker-dirs' }).kind).toBe('outside-picker-dirs');
   });
 
@@ -76,7 +79,7 @@ describe('nativePickedSource', () => {
     // would surface as an unhandled one nothing under test owns.
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'inspect_picked_file' || cmd === 'release_picked_file') {
-        throw { kind: 'unreadable', reason: 'NotFound' };
+        throw { kind: 'unreadable', reason: 'PermissionDenied' };
       }
       return undefined;
     });
@@ -84,6 +87,17 @@ describe('nativePickedSource', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(releasePickedFile('/c/a')).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('releasing a copy that is already gone is the end wanted, not a warning', async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'release_picked_file') throw { kind: 'not-found' };
+      return undefined;
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(releasePickedFile('/c/a')).resolves.toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 });

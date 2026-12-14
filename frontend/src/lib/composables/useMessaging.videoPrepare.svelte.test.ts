@@ -145,6 +145,56 @@ describe('a video picked in the chat', () => {
     expect(messaging.pendingMediaFilesFor(CONVO)).toHaveLength(1);
   });
 
+  describe('a video the native picker already encoded', () => {
+    const encoded = () => new File([new Uint8Array(4)], 'clip.mp4', { type: 'video/mp4' });
+
+    it('is staged as is, with its placeholder, when it fits the conversation budget', async () => {
+      const messaging = await freshMessaging();
+      const { rememberPreparedAtPick } = await import('$lib/video/preparedAtPick');
+      const out = encoded();
+      rememberPreparedAtPick(
+        {
+          file: out,
+          dims: { width: 720, height: 1280 },
+          durationMs: 20_000,
+          placeholder: 'blurhash-x',
+        },
+        1_000_000
+      );
+      const ctx = makeContext();
+
+      await messaging.handleFilesSelected([out], ctx);
+
+      expect(prepareMock).not.toHaveBeenCalled();
+      expect(messaging.pendingMediaFilesFor(CONVO)).toEqual([
+        { file: out, width: 720, height: 1280, durationMs: 20_000, placeholder: 'blurhash-x' },
+      ]);
+    });
+
+    it('is encoded again when it was encoded for a larger budget than the conversation allows', async () => {
+      const messaging = await freshMessaging();
+      const { rememberPreparedAtPick } = await import('$lib/video/preparedAtPick');
+      const out = encoded();
+      // Encoded for a budget far above the conversation's: the output may not fit it.
+      rememberPreparedAtPick({ file: out }, SERVER_MAX_BYTES * 10);
+      const again = new File([new Uint8Array(2)], 'again.mp4', { type: 'video/mp4' });
+      prepareMock.mockResolvedValue({
+        file: again,
+        width: 2,
+        height: 2,
+        durationSeconds: 1,
+        sourceBytes: 4,
+        outputBytes: 2,
+      });
+      const ctx = makeContext();
+
+      await messaging.handleFilesSelected([out], ctx);
+
+      expect(prepareMock).toHaveBeenCalledTimes(1);
+      expect(messaging.pendingMediaFilesFor(CONVO)[0]?.file).toBe(again);
+    });
+  });
+
   it('names a refusal on the banner and stages nothing', async () => {
     const messaging = await freshMessaging();
     prepareMock.mockRejectedValue(await freshError('unsupported'));

@@ -18,6 +18,7 @@ export const NATIVE_MAX_RANGE_BYTES = 8 * 1024 * 1024;
 /** The refusals Rust types (`PickedFileError`), plus the bridge itself failing. */
 export type PickedFileErrorKind =
   | 'outside-picker-dirs'
+  | 'not-found'
   | 'unreadable'
   | 'range-too-large'
   | 'range-out-of-bounds'
@@ -42,6 +43,7 @@ export function isPickedFileError(err: unknown): err is PickedFileError {
 
 const KINDS: readonly PickedFileErrorKind[] = [
   'outside-picker-dirs',
+  'not-found',
   'unreadable',
   'range-too-large',
   'range-out-of-bounds',
@@ -86,6 +88,11 @@ export async function releasePickedFile(path: string): Promise<void> {
     await invoke('release_picked_file', { path });
   } catch (error) {
     const typed = classifyNativeError(error);
+    if (typed.kind === 'not-found') {
+      // Already gone (a sweep, a second release): the end the caller wanted, nothing to accuse.
+      Log.d('NativePickedFile', 'release: the copy was already gone');
+      return;
+    }
     console.warn(`[NativePickedFile] a copy was not released: ${typed.kind}`);
   }
 }
