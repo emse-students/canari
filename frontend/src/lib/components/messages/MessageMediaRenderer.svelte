@@ -62,6 +62,8 @@
   interface Props {
     /** The conversation's nickname scope ("Modifier les pseudos"): names drawn here are read in it. */
     nicknameScope?: string | null;
+    /** How far this row is from the screen: the fan's back cards queue by it, like the front photo. */
+    distance?: () => number;
     /** Parsed media descriptor from the message envelope, or null for text-only messages. */
     mediaRef: MediaRef | null;
     /** Decrypted object URL for the media blob, or null while loading. */
@@ -171,6 +173,7 @@
 
   let {
     mediaRef = null,
+    distance,
     mediaStack,
     onReactSend,
     reactedByMe,
@@ -658,6 +661,7 @@
                   <StackBackCard
                     media={mediaStack.members[sheet.depth].media}
                     enabled={!!blobUrl}
+                    {distance}
                   />
                 {/if}
               </div>
