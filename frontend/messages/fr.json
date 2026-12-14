@@ -8147,7 +8147,6 @@
   "mail_compose_font_sans": "Sans empattement",
   "mail_compose_font_serif": "Avec empattement",
   "mail_compose_font_mono": "Chasse fixe",
-  "mail_compose_font_hint": "La plupart des clients mail ne chargent pas les polices web : un destinataire sans Nunito verra une police proche.",
   "mail_compose_remove_attachment": "Retirer {name}",
   "mail_compose_uploading": "Envoi…",
   "mail_compose_forwarded_parts": [

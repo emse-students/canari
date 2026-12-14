@@ -22,6 +22,7 @@
    */
   import {
     Bold,
+    ChevronDown,
     Code,
     Ellipsis,
     Eye,
@@ -32,6 +33,7 @@
     Pencil,
     Quote,
     Send,
+    Type,
     X,
   } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -54,7 +56,10 @@
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText, mailSendQueuedText } from '$lib/mail/mailErrorText';
   import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
-  import Select from '$lib/components/ui/Select.svelte';
+  import FloatingSurface from '$lib/components/ui/FloatingSurface.svelte';
+  import MenuList from '$lib/components/ui/MenuList.svelte';
+  import { OverflowMenuState } from '$lib/components/ui/overflowMenuState.svelte';
+  import type { MenuListSection } from '$lib/components/ui/menuList';
   import { currentMailClient } from '$lib/mail/mailClient.svelte';
   import {
     asMailFont,
@@ -192,6 +197,28 @@
     mono: () => m.mail_compose_font_mono(),
   };
   const fontOptions = $derived(MAIL_FONTS.map((value) => ({ value, label: FONT_LABELS[value]() })));
+  /** The typeface menu of the format bar: one icon button, the options in the app's own popover. */
+  const fontMenu = new OverflowMenuState();
+  const fontSections = $derived<MenuListSection[]>([
+    {
+      items: fontOptions.map((option) => ({
+        key: option.value,
+        label: option.label,
+        selected: option.value === (draft.font ?? 'default'),
+      })),
+    },
+  ]);
+  /** Shows Cc and Cci and puts the caret in Cc: the chevron that was tapped is gone, focus must not fall to the body. */
+  async function openCopies(): Promise<void> {
+    Log.d('MAIL-UI', 'copy fields opened');
+    showCopies = true;
+    await tick();
+    document.getElementById('mail-cc')?.focus();
+  }
+  function pickFont(value: string): void {
+    fontMenu.close();
+    chooseFont(value);
+  }
   /** Showing the typed markdown as it will be sent, instead of the field. */
   let previewing = $state(false);
   const previewHtml = $derived(previewing ? renderMailMarkdown(draft.text) : '');
@@ -464,16 +491,17 @@
     >
       <Paperclip size={22} />
     </Button>
-    <!-- The label shows from `sm`: on a phone the title needs the width ("Nouveau message" on one line). -->
+    <!-- Icon-only like Gmail's top bar, drawn as the comment composer's send (decided 2026-12-14). -->
+    <!-- `bare` carries no colour of its own, so the accent below is the only one (the ghost variant is grey). -->
     <Button
+      variant="bare"
       onclick={() => void send()}
-      loading={sending}
-      disabled={recipientCount === 0 || uploading.length > 0}
+      disabled={recipientCount === 0 || uploading.length > 0 || sending}
       aria-label={m.mail_compose_send()}
+      class="ui-icon-button text-accent-text hover:bg-accent/10 hover:text-accent-text rounded-full transition-all active:scale-95"
+      data-mail-send
     >
-      <Send size={18} aria-hidden="true" /><span class="hidden sm:inline"
-        >{m.mail_compose_send()}</span
-      >
+      <Send size={22} aria-hidden="true" />
     </Button>
   </header>
 
@@ -481,7 +509,7 @@
     <div class="flex min-h-full flex-col">
       {#if senders.length > 1}
         <div
-          class="border-cn-border-field flex flex-wrap items-center gap-1.5 border-b px-4 py-1.5 text-sm"
+          class="border-cn-border flex min-h-12 flex-wrap items-center gap-1.5 border-b px-4 py-1 text-sm"
           role="group"
           aria-label={m.mail_compose_from()}
           data-mail-from
@@ -514,7 +542,23 @@
         bind:recipients={draft.to}
         {api}
         {unreachable}
-      />
+      >
+        {#snippet trailing()}
+          {#if !showCopies}
+            <Button
+              variant="ghost"
+              size="compact"
+              icon
+              aria-label={m.mail_compose_copies()}
+              title={m.mail_compose_copies()}
+              data-mail-copies-toggle
+              onclick={openCopies}
+            >
+              <ChevronDown size={20} aria-hidden="true" />
+            </Button>
+          {/if}
+        {/snippet}
+      </MailRecipientField>
       {#if showCopies}
         <MailRecipientField
           label={m.mail_compose_cc()}
@@ -530,14 +574,8 @@
           {api}
           {unreachable}
         />
-      {:else}
-        <div class="border-cn-border flex justify-end border-b px-4 py-1">
-          <Button variant="link" onclick={() => (showCopies = true)}
-            >{m.mail_compose_copies()}</Button
-          >
-        </div>
       {/if}
-      <div class="border-cn-border-field border-b px-4 py-1.5">
+      <div class="border-cn-border flex min-h-12 items-center border-b px-4 py-1">
         <Input
           id="mail-subject"
           bind:value={draft.subject}
@@ -547,7 +585,7 @@
         />
       </div>
       <div
-        class="border-cn-border flex flex-wrap items-center gap-1 border-b px-3 py-1"
+        class="border-cn-border flex flex-nowrap items-center gap-1 border-b px-3 py-0.5"
         role="toolbar"
         aria-label={m.mail_compose_format_bar()}
         data-mail-format-bar
@@ -578,15 +616,38 @@
               aria-hidden="true"
             />{/if}
         </Button>
-        <Select
-          class="ms-auto w-44"
-          label={m.mail_compose_font()}
-          value={draft.font ?? 'default'}
-          options={fontOptions}
-          hint={draft.font === 'canari' ? m.mail_compose_font_hint() : undefined}
-          onValueChange={chooseFont}
-        />
+        <span
+          bind:this={fontMenu.anchor}
+          class="ms-auto inline-flex shrink-0"
+          data-mail-font-anchor
+        >
+          <Button
+            variant="ghost"
+            size="compact"
+            icon
+            aria-label={m.mail_compose_font()}
+            title={m.mail_compose_font()}
+            aria-haspopup="menu"
+            aria-expanded={fontMenu.open}
+            data-mail-font-button
+            onclick={() => fontMenu.toggle()}
+          >
+            <Type size={18} aria-hidden="true" />
+          </Button>
+        </span>
       </div>
+      <FloatingSurface
+        open={fontMenu.open}
+        asSheet={fontMenu.asSheet}
+        anchor={fontMenu.anchor}
+        label={m.mail_compose_font()}
+        popoverWidth="content"
+        onClose={(refocus) => fontMenu.close(refocus)}
+      >
+        <div class="min-w-52" data-mail-font-menu>
+          <MenuList sections={fontSections} label={m.mail_compose_font()} onSelect={pickFont} />
+        </div>
+      </FloatingSurface>
       {#if previewing}
         <div
           class="text-text-main min-h-40 w-full shrink-0 px-4 py-3 text-base break-words"
