@@ -9334,7 +9334,14 @@ export class MessagingService {
         .limit(PENDING_FETCH_CHUNK_ROWS);
 
       if (after?.trim()) {
-        qb.andWhere('q.createdAt > :after', { after: new Date(after) });
+        // The cursor travelled as a JSON date, which is MILLISECONDS; a row written with the
+        // database default (`now()`, microseconds) is strictly greater than its own truncation, so
+        // `createdAt > :after` listed the last row of every capped page AGAIN at the head of the
+        // next one - and a device that had acknowledged it meanwhile saw a delivered row come
+        // back. Compare at the resolution the cursor was given; the ORDER BY keeps microseconds.
+        qb.andWhere("date_trunc('milliseconds', q.createdAt) > :after", {
+          after: new Date(after),
+        });
       }
       if (!readsAddressed) qb.andWhere('q.addressed = false');
 

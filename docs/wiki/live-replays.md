@@ -133,7 +133,7 @@ deletes the row ([lives](services/lives.md#what-one-broadcaster-may-store)).
 | --- | --- | --- | --- |
 | Who does the work | the server (decrypt, re-mux, re-seal) or the phone (re-upload) | a client: download, open, re-seal, upload | nobody: the bytes stored stay |
 | Bytes written again | the whole live | the whole live | **none** |
-| Fits the reel pipeline | **no**: one blob is capped at 50 MB (`MEDIA_MAX_SIZE_MB`) = ~3.5 min of live | no, same cap | n/a |
+| Fits the reel pipeline | **no**: one blob is capped at the upload ceiling (`media_max_mb`, 50 MB when this was measured) = ~3.5 min of live | no, same cap | n/a |
 | Rules it breaks | "the server only stores" (a server re-mux decrypts every byte) | a GB-sized upload from a phone after the fact | none |
 | Reuses | the reel worker | the reel player | **the seal and its index binding, the key at rest and its one reader, the segment store, the nginx cache, the purge and its empty-listing proof, the MSE player, the post row (comments, reactions, reports, feed)** |
 

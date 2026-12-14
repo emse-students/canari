@@ -21,7 +21,7 @@ under the 50 MB ciphertext cap) and the server stores the bytes.
 | Widest reel | `width / height` <= 0.8, i.e. 4:5 (owner, 2026-11-09; served as `maxAspectRatio`, absent from an older server) | `REEL_MAX_ASPECT_RATIO`, same file | same route |
 | Kept for | **365 days by default** (owner, 2026-11-09; was 30, C6) - **an admin setting since 2026-11-14**, read at each publication and stamped into `expiresAt`, so a change applies to new reels only ([retention-settings](../retention-settings.md)) | `platform_config.retention_reel_days` (core migration 025); `REEL_RETENTION_DAYS` is the year migration 158 used | same route, and every row's `expiresAt` |
 | "About to expire" window | 7 days | `REEL_EXPIRY_WARNING_DAYS`, same file | same route, and `my-reels` |
-| Blob ceiling | 50 MB of ciphertext | media-service `MEDIA_MAX_SIZE_MB` | `GET /api/media/limits` (unchanged) |
+| Blob ceiling | the platform setting, 200 MB by default (50 MB when reels shipped) | platform setting `media_max_mb` (was 50 MB) | `GET /api/media/limits` (unchanged) |
 
 **A client carries no copy of these.** An installed APK keeps whatever it was built with
 ([media-service](media-service.md#retention-a-90-day-idle-sweep-on-chat-media-and-nothing-else-deletes-them)

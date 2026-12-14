@@ -11,9 +11,12 @@
  * is a stream whose callback was unregistered while the native side kept sending. One extra line,
  * only when the runtime warned, carrying the evidence the warning lacks. It never mutes the line.
  *
- * Absent outside Tauri (no registry), where this is a no-op by design.
+ * Absent outside Tauri (no registry), where this is a no-op by design. It reads the warning on the
+ * console wrapper that feeds the in-app log ({@link observeConsoleWarnings}), never on a `console.warn`
+ * wrapper of its own: 1.10.1 shipped it as one and 106 warnings in the log had no line after them.
  */
 import { Log } from './Log';
+import { observeConsoleWarnings } from './logTruncate';
 
 /** How many registrations are remembered; the oldest leave first. A warning for an older id has no owner. */
 const REMEMBERED = 256;
@@ -43,14 +46,22 @@ function callerFrames(trace: Error): string {
 let installed = false;
 
 /**
- * Wraps the runtime's callback registry and `console.warn`. Idempotent. `now` is a seam for tests.
+ * Wraps the runtime's callback registry and observes the console's warnings. Idempotent. `now` is a seam for tests.
  */
 export function installTauriCallbackAudit(now: () => number = Date.now): void {
   if (installed) return;
-  const registry = (
+  const internals = (
     window as unknown as { __TAURI_INTERNALS__?: { callbacks?: Map<number, unknown> } }
-  ).__TAURI_INTERNALS__?.callbacks;
-  if (!registry || typeof registry.set !== 'function') return;
+  ).__TAURI_INTERNALS__;
+  const registry = internals?.callbacks;
+  if (!registry || typeof registry.set !== 'function') {
+    // Outside Tauri there is nothing to audit. INSIDE it a missing registry means the runtime stopped
+    // exposing it, and the audit would stay silent for ever: that is said once.
+    if (internals)
+      Log.w('TAURI', 'callback audit not installed: the runtime exposes no callback registry');
+    else Log.d('TAURI', 'callback audit not installed: not running under Tauri');
+    return;
+  }
   installed = true;
   const known = new Map<string, Registration>();
   const set = registry.set.bind(registry);
@@ -59,9 +70,7 @@ export function installTauriCallbackAudit(now: () => number = Date.now): void {
     if (known.size > REMEMBERED) known.delete(known.keys().next().value as string);
     return set(id, callback);
   }) as typeof registry.set;
-  const warn = console.warn.bind(console);
-  console.warn = (...args: unknown[]): void => {
-    warn(...args);
+  observeConsoleWarnings(({ args }) => {
     const id = typeof args[0] === 'string' ? WARNING.exec(args[0])?.[1] : undefined;
     if (!id) return;
     const registration = known.get(id);
@@ -73,7 +82,7 @@ export function installTauriCallbackAudit(now: () => number = Date.now): void {
         ? `callback ${id} was registered ${now() - registration.at} ms ago by ${callerFrames(registration.trace)}`
         : `callback ${id} was registered before this page began to remember (or never by it)`
     );
-  };
+  });
 }
 
 /** Forgets the install, for a test that starts a fresh registry. */

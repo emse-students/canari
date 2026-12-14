@@ -62,6 +62,41 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 [2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
 [device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
 
+## The readings of 2026-12-14 (`1.10.3-alpha.1`): install, smoke, fan back cards, the 30-day session, migration 213
+
+| Reading | Result |
+| --- | --- |
+| Install, Mi 9T | PASS: `adb install -r`, versionCode 101000207 to 101000301, data kept |
+| Install, iPhone 12 | PASS: TestFlight, about 1h45 after the iOS job |
+| Smoke (login, 1:1 both ways, photo, push with the app killed) | PASS on both |
+| Photo fan back cards | PASS on both, no `left without painting` line |
+| Notice pill fade | PASS on the Mi 9T |
+| 30-day session on dev | PASS: new sessions expire 30 days ahead, older ones still show 7 |
+| Migration 213 on dev | PASS: `submissions.email` is gone |
+| Mail: Gmail-like composer, thread width, reactions, recipient faces, undo pill fade | CONSIDERED PASSED by the owner's decision of 2026-12-14: the test accounts have no school mailbox, so no sitting can read them |
+
+**Observation, not a defect:** on the Mi 9T a chat list row showed a stale preview ("Canal E2E établi.") while newer messages existed ([entry](backlog.d/p3-a-chat-list-row-showed-a-stale-preview-while-newer-messages-existed.md)).
+
+## The group-call mesh readings of 2026-12-14 on dev
+
+The lead read the group-call mesh on dev (`group_calls_mode = mesh`, relay none) with the bench phones and the harness, against the readings the 3-way entry gated (decision: [group calls, mesh up to 4 audio and 3 video](decisions/group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md)).
+
+| Reading | Result |
+| --- | --- |
+| 3-way audio | PASS |
+| 3-way video | PASS |
+| Caps (room full) | PASS |
+| Empty-room ring (a, b, c first half) | PASS; the SECOND half of (c), a non-caller hanging up last with C killed, is OWED ([entry](backlog.d/reading-owed-group-call-ring-outlives-a-non-callers-last-hangup-killed-app.md)) |
+| One device per user | PASS |
+| Late join | Not built ([the entry](backlog.d/p2-an-active-group-call-can-be-joined.md) stays) |
+| Old-app UX | Not verified ([a reading entry](backlog.d/reading-owed-group-call-ring-on-an-old-app.md)) |
+| D1 | Defect: answering a group call after an account switch in the same process threw `CallServiceRetiredError` (fixed, [reading owed](backlog.d/reading-owed-d1-group-call-answer-after-an-account-switch-mi-9t.md)) |
+| D2 | Defect: a group call that never rang once, unexplained ([entry](backlog.d/p2-a-group-call-that-never-rang-once-d2-unexplained.md)) |
+
+**Verdict: production group calls stay ON (mesh).** The owner flipped the production switches on 2026-12-14 at 11:32 UTC and the relay was set back to none.
+
+Entries closed by this: the one-device-per-user reading (deleted); the empty-room reading was narrowed to its unread second half (kept); the 3-way and caps readings are recorded on [the work-left entry](backlog.d/p2-group-calls-the-work-left-after-the-mesh-client-and-the-sfu-module.md), which keeps the SFU part.
+
 ## The smoke of 2026-12-14 (`1.10.2-alpha.7`), the build the `1.10.2` stable shipped
 
 `alpha.7` differs from `alpha.6` only by the readings' documentation: gate 9 reads the owed readings in the ALPHA's tree, and `alpha.6`'s still held the sounds entry, so the stable needed a new pre-release ([gate 9](cicd.md#gate-9-a-stable-is-refused-while-a-reading-is-owed-2026-12-11)). The same smoke as `alpha.6`, build `101000207`, Alpha on dev:

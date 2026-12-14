@@ -26,7 +26,7 @@ A 1 GB or 4 GB file is accepted as long as it is short enough. At pick time, in 
 
 - A real enqueue failure is classified by error type, never message (`enqueueFailure.ts`): quota -> `publish_queue_enqueue_storage_full`, memory (`RangeError`, `DataCloneError` only: `NotReadableError` and `UnknownError` say nothing about size, so they stay generic) -> the new `publish_queue_enqueue_too_big`, else the generic one.
 - `publishFailure` maps a 413 (`uploadRefusalCause` = `too-large`) to `outbox_upload_too_large`.
-- The stale "50 MB" comment in `videoEncodingPlan.ts` now names the real ceiling (`POLICY_MAX_MEDIA_MB`, 100 MB default).
+- The stale "50 MB" comment in `videoEncodingPlan.ts` now names the real ceiling (then `POLICY_MAX_MEDIA_MB`, 100 MB default; since 2026-12-14 the platform setting `media_max_mb`, 200 MB default).
 
 ## Known limit
 

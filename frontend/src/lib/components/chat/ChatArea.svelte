@@ -86,6 +86,7 @@
     resolveAnchor,
     viewportBottom,
     type VisibleAnchor,
+    BoxlessLedger,
   } from '$lib/utils/chat/visibleRow';
   import { resolveConversationListPresentation } from '$lib/utils/chat/conversations';
   import { getPreviewText, parseEnvelope } from '$lib/envelope';
@@ -503,6 +504,8 @@
    * about what lies below the reader and not about the conversation as a whole.
    */
   let lastVisibleAnchor = $state<VisibleAnchor | null>(null);
+  /** The boxless rows of the open thread already accused (see {@link BoxlessLedger}). */
+  const boxlessLedger = new BoxlessLedger();
   let _isMobile = $state(false);
   let _composerFocused = $state(false);
   let lastConversationKey = $state('');
@@ -1182,11 +1185,19 @@
         return el ? el.getBoundingClientRect().top : null;
       },
       limit,
-      (boxless) =>
+      (boxless) => {
+        const id = messageRows[boxless]?.id ?? '';
+        // ONCE per row per thread: the same row stays boxless through hundreds of scroll measures.
+        if (!boxlessLedger.note(id).first) return;
+        // The evidence that tells the causes apart: is the row a stack member (lead drawn elsewhere),
+        // and does the DOM hold as many rows as the window draws (a measure ahead of the flush)?
+        const role = leadOfMember?.has(id) ? 'stack member' : 'plain row';
+        const inDom = chatContainer?.querySelectorAll('[id^="msg-"]').length ?? 0;
         Log.w(
           'ChatArea',
-          `last-visible measure: row ${boxless} (${messageRows[boxless]?.id.slice(0, 8)}) is drawn but has no msg- element`
-        )
+          `last-visible measure: row ${boxless} (${id.slice(0, 8)}, ${role}) is drawn but has no msg- element (drawn ${drawn.length}, in DOM ${inDom})`
+        );
+      }
     );
     return index < 0 ? null : { id: messageRows[index].id, index };
   }
@@ -1895,6 +1906,7 @@
       if (switched) {
         anchorConversationId = conversationId;
         anchorLoggedMissing = false;
+        boxlessLedger.reset();
         lastVisibleAnchor = null;
       }
       if (isNearBottom) return;

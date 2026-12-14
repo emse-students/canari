@@ -191,3 +191,17 @@ describe('loadMailTlsEngine', () => {
     await expect(loadMailTlsEngine()).rejects.toMatchObject({ kind: 'unavailable' });
   });
 });
+
+describe('TlsConnection.closeOrdered', () => {
+  it('is false until close is called, and true after it even when the stream had ended another way', async () => {
+    const { connection, transport } = await connected();
+    expect(connection.closeOrdered).toBe(false);
+    transport.end({ kind: 'peer_closed' });
+    expect(connection.end).toEqual({ kind: 'peer_closed' });
+    expect(connection.closeOrdered).toBe(false);
+    connection.close();
+    expect(connection.closeOrdered).toBe(true);
+    // The recorded end is the real one: only the exchange's typing reads the order.
+    expect(connection.end).toEqual({ kind: 'peer_closed' });
+  });
+});

@@ -673,9 +673,9 @@ A shared `.text-fade` utility fades a line only when it overflows; Discussions, 
 
 A marked merge no longer leaves the admin count while it waits for the duplicate's next sign-in, and accounts that match nobody are no longer listed ([decision](docs/wiki/decisions/2026-12-09/alumni-admin-page-shows-only-duplicates.md)).
 
-### Changed - the group names a server still held at rest are nulled (held migration)
+### Changed - the group names a server still held at rest are nulled (held migration, done)
 
-Migration `064` nulls `dm_groups.name` for groups only, sparing a DM's key and any key-shaped name, and logs its before and after counts. It shipped one stable after the server that serves no group name, and waits for its approval line ([sealed names, slice D](docs/wiki/protocols/sealed-names.md#slice-d---built-2026-12-07-the-held-migration-that-nulls-the-names-at-rest)).
+Migration `064` nulls `dm_groups.name` for groups only, sparing a DM's key and any key-shaped name, and logs its before and after counts. It shipped one stable after the server that serves no group name; a read-only measure on 2026-12-14 found nothing left to null on production (85 names already nulled) or on dev (293), so the chantier is closed ([sealed names, slice D](docs/wiki/protocols/sealed-names.md#slice-d---built-2026-12-07-the-held-migration-that-nulls-the-names-at-rest)).
 
 ### Fixed - the revealed author line and the iOS conversation header title fade instead of ending in an ellipsis
 

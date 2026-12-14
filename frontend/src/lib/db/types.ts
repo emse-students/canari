@@ -894,6 +894,16 @@ export interface IStorage {
 
   /** Upsert a conversation metadata row (create or overwrite). */
   saveConversation(conv: ConversationMeta): Promise<void>;
+  /**
+   * Empty a conversation's stored name IF AND ONLY IF the row still holds exactly `staleText`
+   * (compared trimmed) and no frame dated it (`nameAt` absent) - the check and the write are ONE
+   * atomic step inside the store, so a rename, a message or a counter update landing between a
+   * caller's read and this write can never be reverted by it (a read-then-`saveConversation` is a
+   * lost write). Every other column is left as it is.
+   *
+   * @returns whether the name was cleared (false: no row, dated, or another name by now)
+   */
+  clearStaleConversationName(id: string, staleText: string): Promise<boolean>;
   /** Return all stored conversation metadata rows, ordered by recency. */
   getConversations(): Promise<ConversationMeta[]>;
   /**

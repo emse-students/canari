@@ -59,6 +59,8 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
    */
   let honourOrder: boolean;
   let reads: number;
+  /** Every `andWhere` condition the service issued, so a test can assert what the SQL compares. */
+  let conditions: string[];
 
   const queryBuilder = () => {
     const state = { skip: 0, take: 0, hideAddressed: false, order: [] as string[] };
@@ -67,6 +69,7 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
       where: () => qb,
       // The one condition this fake honours: the SQL filter that withholds addressed rows.
       andWhere: (condition: string) => {
+        conditions.push(condition);
         if (/q\.addressed = false/.test(condition)) state.hideAddressed = true;
         return qb;
       },
@@ -138,6 +141,7 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
     table = [];
     honourOrder = false;
     reads = 0;
+    conditions = [];
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MessagingService,
@@ -265,6 +269,21 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
       { skip: 50, take: 50 },
       { skip: 100, take: 50 },
     ]);
+  });
+
+  it('compares the after cursor at the millisecond resolution it was handed out in', async () => {
+    // The cursor is a JSON date (milliseconds) but `queued_message.createdAt` defaults to `now()`
+    // (microseconds) for welcome, commit and fan-out rows. `createdAt > :after` is then TRUE for the
+    // very row the cursor was cut from, so the last row of every capped page came back at the head
+    // of the next: a device that had acknowledged it meanwhile saw a delivered row listed again
+    // (the "arrived twice" accusation). The real-database proof is in
+    // queued-payload.integration.spec.ts; this pins the SQL the service issues.
+    table = [row('a', 10, 0), row('b', 10, 1)];
+
+    await service.fetchMessages('u1', 'd1', 'u1', 500, '2026-01-01T00:00:00.000Z');
+
+    const cursor = conditions.filter((c) => c.includes(':after'));
+    expect(cursor).toEqual(["date_trunc('milliseconds', q.createdAt) > :after"]);
   });
 
   it('never ends a page inside a group of rows sharing one createdAt', async () => {

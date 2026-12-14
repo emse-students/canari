@@ -854,6 +854,15 @@ export class CallService {
   private retired = false;
 
   /**
+   * The account this service is bound to, or `null` while it has served none yet. The session reads
+   * it to tell a service of the account that signed out from the one that signed in
+   * (`useChatSession.ensureCallService`).
+   */
+  public servedAccount(): string | null {
+    return this.boundAccount;
+  }
+
+  /**
    * The session's CURRENT client ({@link mlsSource}) - ONLY while the session holds the account
    * this service was built for, and until it is retired.
    *

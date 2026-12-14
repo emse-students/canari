@@ -25,5 +25,6 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
   the owner's answers; its one finding was the campus and formation admin (abandoned by the owner, 2026-12-13, [closures](2026-12-13/backlog-closures-of-2026-12-13.md)).
 
 - [2026-12-12, the refund notice on, the Lydia payer page in the app, the reaction banner rule](2026-12-12/the-owner-answers-of-2026-12-12.md).
+- [2026-12-14, the upload ceiling is a platform setting, 200 MB by default](2026-12-14/the-upload-ceiling-is-a-platform-setting.md).
 
 A new record is a file here, linked from the page that applies it, with no `target:` line.

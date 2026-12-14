@@ -39,6 +39,15 @@ export interface AttachedFormReads {
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a record nothing draws
 const warnedDuplicatePosts = new Set<string>();
 
+/** Form ids already said unreadable by this reader, so a feed redraw says it once per session. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a record nothing draws
+const warnedUnreadableForms = new Set<string>();
+
+/** Forgets the unreadable-form warnings: tests only. */
+export function resetUnreadableFormWarningsForTest(): void {
+  warnedUnreadableForms.clear();
+}
+
 /**
  * The forms `post` names, each ONCE, in the order the post names them.
  *
@@ -127,7 +136,10 @@ export function attachedFormsLoader(
     }
     if (!summary) {
       // The server ANSWERED and the form is not readable by this reader: that is an answer.
-      console.warn(`[POSTS] attached form ${src.id} is not readable by this reader - not drawn`);
+      if (!warnedUnreadableForms.has(src.id)) {
+        warnedUnreadableForms.add(src.id);
+        console.warn(`[POSTS] attached form ${src.id} is not readable by this reader - not drawn`);
+      }
       return;
     }
     answered.set(src.id, {
