@@ -110,6 +110,8 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
+const ORIGINAL_LOCKS = Object.getOwnPropertyDescriptor(navigator, 'locks');
+
 beforeEach(() => {
   jar = 'gen-0';
   generation = 0;
@@ -121,7 +123,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+  // Put back what the runtime had (own property or the prototype's getter), never a stand-in.
+  if (ORIGINAL_LOCKS) Object.defineProperty(navigator, 'locks', ORIGINAL_LOCKS);
+  else delete (navigator as unknown as Record<string, unknown>).locks;
 });
 
 describe('two tabs refreshing at once', () => {
