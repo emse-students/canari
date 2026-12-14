@@ -8109,6 +8109,8 @@
   "mail_to_line": "to {names}",
   "mail_to_more": "to {names} and {count} others",
   "mail_thread_hidden_messages": "{count} messages",
+  "mail_reaction_label": "{names} reacted with {emoji}",
+  "mail_reaction_label_generic": "{names} reacted",
   "mail_attachment_download": "Download {name}",
   "mail_reply": "Reply",
   "mail_reply_all": "Reply all",

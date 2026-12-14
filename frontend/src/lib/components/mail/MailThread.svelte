@@ -27,6 +27,8 @@
   import MailSenderAvatar from './MailSenderAvatar.svelte';
   import MailActionBar from './MailActionBar.svelte';
   import MailHtmlFrame from './MailHtmlFrame.svelte';
+  import MailReactionChips from './MailReactionChips.svelte';
+  import { foldReactions } from '$lib/mail/mailReaction';
   import MailStatePanel from './MailStatePanel.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
@@ -127,7 +129,7 @@
   /** Draws `opened`: the last message and the unread ones open, the rest folded. */
   function show(opened: MailConversation) {
     conversation = opened;
-    expanded = initiallyExpanded(threadMessages(opened.messages));
+    expanded = initiallyExpanded(foldReactions(threadMessages(opened.messages)).messages);
     showMiddle = false;
     quotesOpen = new Set();
   }
@@ -196,7 +198,8 @@
   );
 
   /** Oldest first, Sent included, Trash and Junk out, one copy per Message-ID. */
-  const messages = $derived(threadMessages(conversation?.messages ?? []));
+  const folded = $derived(foldReactions(threadMessages(conversation?.messages ?? [])));
+  const messages = $derived(folded.messages);
 
   /**
    * The R, A and F keys: reply, reply all or forward the LAST message, as the buttons in each message's
@@ -541,6 +544,8 @@
                     {/if}
                   </div>
                 {/if}
+
+                <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} />
 
                 {#if message.attachments.some((a) => !isInlineImagePart(a))}
                   <ul class="flex flex-wrap gap-2">

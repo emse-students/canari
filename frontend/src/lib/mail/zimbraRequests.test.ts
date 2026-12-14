@@ -113,10 +113,21 @@ describe('search', () => {
 
   it('GetConv fetches every message, GetMsg one, both with their HTML', () => {
     expect(getConvRequest('-12')).toEqual({
-      GetConvRequest: { _jsns: 'urn:zimbraMail', c: { id: '-12', fetch: 'all', html: 1 } },
+      GetConvRequest: {
+        _jsns: 'urn:zimbraMail',
+        c: {
+          id: '-12',
+          fetch: 'all',
+          html: 1,
+          header: [{ n: 'In-Reply-To' }],
+        },
+      },
     });
     expect(getMsgRequest('12')).toEqual({
-      GetMsgRequest: { _jsns: 'urn:zimbraMail', m: { id: '12', html: 1 } },
+      GetMsgRequest: {
+        _jsns: 'urn:zimbraMail',
+        m: { id: '12', html: 1, header: [{ n: 'In-Reply-To' }] },
+      },
     });
   });
 

@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
 import { MailError } from './mailErrors';
+import { parseReactionLine } from './mailReaction';
 import { ROOT_FOLDER_ID } from './zimbraRequests';
 import type {
   AttachmentRef,
@@ -281,9 +282,15 @@ export function parseMessagePage(body: Json, offset: number): Page<MessageSummar
 function readParts(
   messageId: string,
   parts: Json[]
-): { html: string | null; text: string | null; attachments: AttachmentRef[] } {
+): {
+  html: string | null;
+  text: string | null;
+  attachments: AttachmentRef[];
+  reactionPart: { emojis: string[] } | null;
+} {
   let html: string | null = null;
   let text: string | null = null;
+  let reactionPart: { emojis: string[] } | null = null;
   const attachments: AttachmentRef[] = [];
   const walk = (nodes: Json[]) => {
     for (const p of nodes) {
@@ -297,6 +304,15 @@ function readParts(
       const disposition = (str(p.cd) ?? '').toLowerCase();
       const filename = str(p.filename);
       const partContent = str(p.content);
+      if (disposition === 'reaction') {
+        // RFC 9078: this part is the reaction, never the body (a text/plain one would be taken as it).
+        reactionPart = { emojis: partContent === null ? [] : parseReactionLine(partContent) };
+        Log.d(
+          'MAIL',
+          `a reaction part (${reactionPart.emojis.length} emoji, content ${partContent === null ? 'absent' : 'present'})`
+        );
+        continue;
+      }
       if (body && partContent !== null && ct === 'text/html' && html === null) html = partContent;
       else if (partContent !== null && ct === 'text/plain' && text === null && !filename) {
         text = partContent;
@@ -317,7 +333,14 @@ function readParts(
     }
   };
   walk(parts);
-  return { html, text, attachments };
+  return { html, text, attachments, reactionPart };
+}
+
+/** A header the read asked for (`header: [{ n }]`), as Zimbra returns it: `header: [{ n, _content }]`. */
+function requestedHeader(m: Json, name: string): string | null {
+  const wanted = name.toLowerCase();
+  const found = list(m.header).find((h) => (str(h.n) ?? '').toLowerCase() === wanted);
+  return found ? str(found._content) : null;
 }
 
 /** One `m` element of `GetMsg` / `GetConv`, whole. */
@@ -329,6 +352,7 @@ function messageOf(m: Json): MailMessage {
     cc: addresses(m.e, 'c'),
     replyTo: addresses(m.e, 'r'),
     messageIdHeader: str(m.mid),
+    inReplyTo: requestedHeader(m, 'In-Reply-To'),
     ...readParts(summary.id, list(m.mp)),
   };
 }

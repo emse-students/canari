@@ -5,6 +5,8 @@ Decisions: [layout](decisions/2026-12-10/a-mail-thread-reads-top-to-bottom.md),
 [no bump](decisions/2026-12-10/an-own-message-does-not-bump-the-inbox-thread.md). Transport:
 [mail-client-transport](mail-client-transport.md).
 
+Reactions are folded out of the thread into chips: [mail-reactions](mail-reactions.md).
+
 ## A - the layout
 
 `threadMessages` (dedupe, folders, order) then `threadLayout` (first folded, a block for two or more
