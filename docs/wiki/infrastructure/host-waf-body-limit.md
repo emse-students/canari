@@ -59,3 +59,13 @@ theirs to keep or revert. Measured after it: an 11 MB POST to the wiki reaches t
 under either limit, and a limit the host's owners may put back is not one the app can lean on. The
 constants move only if the 50 MiB limit is confirmed by the school IT department AND re-measured on
 Canari's own routes, the rule above.
+
+## The WAF's own timeouts are the host's, not the app's (measured 2026-12-14)
+
+The host log (read-only, from 2026-10-08 to 2026-12-14) holds three kinds of WAF error. None of them is an app defect:
+
+- **808 lines** `Error checking auth for API key ... context deadline exceeded ..., extending cache duration`. The WAF's check against its own local decision service timed out, after its default auth timeout of 200 ms. The WAF kept its cached authorisation, and nothing was refused.
+- **23 lines** `Error performing request ... context deadline exceeded`. The same local service did not answer while a request was being inspected. That request passed uninspected, because the WAF fails open.
+- **Under ten lines** `Failed to process request body` (`multipart: NextPart: EOF`, `bufio: buffer full`, an XML syntax error). These are bodies the WAF could not parse. `buffer full` is the body-size limit above.
+
+The timeouts are the WAF's configuration and capacity, on a host the school IT department owns. Canari changes nothing for them: its requests are answered either way. **What would make them the app's:** a request refused, or delayed past its own timeout, that coincides with one of these lines.
