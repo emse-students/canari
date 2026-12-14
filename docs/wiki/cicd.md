@@ -353,7 +353,7 @@ release. **That is what makes a rollback real**: production is deployed by `--ta
 exists for every service, so re-running an old release's `Deploy to Production Server` puts THAT
 release back. It used to deploy `latest`, and v0.16.1's rerun redeployed v0.16.4 while passing twenty
 steps (2026-09-06). `release-chain.test.sh` pins the pair; the GHCR prune keeps 30 pushes.
-A rollback does not revert a migration the newer release applied: read it before rolling back across one.
+A rollback does not revert a migration the newer release applied: read it before rolling back across one. **Rollback floor for social-service (migration 213, `submissions.email` dropped)**: an image older than 1.10.1 still names the column and its submission inserts fail once 213 has run; the last good release, 1.10.2, is safe.
 **Nor does it take MiConnect back**: its step runs first and finds authentik NEWER than the old
 release's pin. Production's stable passes `--newer keep`, so it keeps it (`keep-newer`: a warning
 naming both versions, the `.env` line set to the running tag, the checks on the running version,
