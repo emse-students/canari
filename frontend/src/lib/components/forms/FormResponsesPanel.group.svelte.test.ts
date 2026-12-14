@@ -69,7 +69,6 @@ const answer = (id: string, userId: string | null): Submission =>
     userId,
     firstName: 'A',
     lastName: 'B',
-    email: null,
     answers: { q: 'x' },
     totalPaid: 0,
     paymentStatus: 'free',

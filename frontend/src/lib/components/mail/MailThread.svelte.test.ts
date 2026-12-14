@@ -234,3 +234,19 @@ describe('MailThread chronological layout', () => {
     expect(target.textContent).toContain('Tu viens');
   });
 });
+
+describe('MailThread one grid for folded and open messages', () => {
+  it('folded and open rows share the row padding, with dividers and no card', async () => {
+    const { target } = await render([message('1', 1), message('2', 1)]);
+    expect(target.querySelector('[data-mail-thread-list]')!.className).toContain('divide-y');
+    const rows = [
+      target.querySelector('[data-mail-message-folded]'),
+      target.querySelector('[data-mail-message]'),
+    ];
+    for (const row of rows) {
+      expect(row).not.toBeNull();
+      expect(row!.className).toContain('py-3');
+      expect(row!.className).not.toMatch(/bg-cn-surface|rounded|\bpx-/);
+    }
+  });
+});

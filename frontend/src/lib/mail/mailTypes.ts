@@ -102,6 +102,17 @@ export interface MailMessage extends MessageSummary {
   /** The plain-text body, when the mail has one. */
   text: string | null;
   attachments: AttachmentRef[];
+  /**
+   * The `In-Reply-To` header, when the read asked for it (`header: [{ n: 'In-Reply-To' }]`): what an
+   * RFC 9078 reaction (and an Outlook one) uses to name the message it reacts to.
+   */
+  inReplyTo?: string | null;
+  /**
+   * The emoji of a part carried with `Content-Disposition: reaction` (RFC 9078), when the message
+   * has one: `emojis` is empty when the server sent the part without its content, and `placed` tells
+   * whether it sits where RFC 9078 puts it (the whole body, or the first part of the outermost multipart).
+   */
+  reactionPart?: { emojis: string[]; placed: boolean } | null;
 }
 
 /** A conversation opened: its messages, newest first. */

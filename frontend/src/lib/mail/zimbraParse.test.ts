@@ -39,7 +39,9 @@ describe('session answers', () => {
 
   it('GetInfoResponse: the canonical address and the display name', () => {
     expect(
-      parseInfo({ GetInfoResponse: { name: 'a@emse.fr', attrs: { _attrs: { displayName: 'A' } } } })
+      parseInfo({
+        GetInfoResponse: { name: 'a@emse.fr', attrs: { _attrs: { displayName: 'A' } } },
+      })
     ).toEqual({ address: 'a@emse.fr', displayName: 'A', aliases: [] });
     expect(
       parseInfo({
@@ -319,6 +321,68 @@ describe('messages', () => {
       },
     ],
   };
+
+  it('GetMsg: an RFC 9078 reaction part is read apart from the body, with the In-Reply-To header', () => {
+    const reaction = {
+      id: '41',
+      f: '2',
+      mid: '<r1@example.org>',
+      header: [{ n: 'In-Reply-To', _content: '<abc@example.com>' }],
+      mp: [
+        {
+          part: 'TEXT',
+          ct: 'multipart/mixed',
+          mp: [
+            { part: '1', ct: 'text/plain', cd: 'reaction', content: '\u{1F44D}\r\n' },
+            { part: '2', ct: 'text/plain', body: true, content: 'Ada reacted with a thumbs up' },
+          ],
+        },
+      ],
+    };
+    const message = parseMessage({ GetMsgResponse: { m: [reaction] } });
+    expect(message.inReplyTo).toBe('<abc@example.com>');
+    expect(message.reactionPart).toEqual({ emojis: ['\u{1F44D}'], placed: true });
+    expect(message.text).toBe('Ada reacted with a thumbs up');
+    expect(message.attachments).toEqual([]);
+  });
+
+  it('GetMsg: a reaction part that is not the first of the outermost multipart is not placed', () => {
+    const second = {
+      id: '44',
+      f: '2',
+      mp: [
+        {
+          part: 'TEXT',
+          ct: 'multipart/mixed',
+          mp: [
+            { part: '1', ct: 'text/plain', body: true, content: 'Contract attached' },
+            { part: '2', ct: 'text/plain', cd: 'reaction', content: '\u{1F44D}\r\n' },
+          ],
+        },
+      ],
+    };
+    expect(parseMessage({ GetMsgResponse: { m: [second] } }).reactionPart?.placed).toBe(false);
+  });
+
+  it('GetMsg: a reaction part sent without its content has no emoji, a plain mail has no part', () => {
+    const bare = {
+      id: '42',
+      f: '2',
+      mp: [{ part: '1', ct: 'text/plain', cd: 'reaction' }],
+    };
+    expect(parseMessage({ GetMsgResponse: { m: [bare] } }).reactionPart).toEqual({
+      emojis: [],
+      placed: true,
+    });
+    const plain = {
+      id: '43',
+      f: '2',
+      mp: [{ part: '1', ct: 'text/plain', body: true, content: 'hi' }],
+    };
+    const message = parseMessage({ GetMsgResponse: { m: [plain] } });
+    expect(message.reactionPart).toBeNull();
+    expect(message.inReplyTo).toBeNull();
+  });
 
   it('GetMsg: addresses by type, the bodies, the attachments and inline images', () => {
     const message = parseMessage({ GetMsgResponse: { m: [raw] } });

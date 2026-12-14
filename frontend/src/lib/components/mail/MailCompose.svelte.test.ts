@@ -5,6 +5,7 @@
  * reply or a `mailto:` opened and closed untouched saves nothing: its prefilled recipients are not
  * the reader's writing (review of #4211, P2-3 and P2-4).
  */
+import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MailTransportError } from '$lib/mail/transport';
 import { toastStore } from '$lib/stores/toast.svelte';
@@ -19,6 +20,15 @@ import MailCompose from './MailCompose.svelte';
 vi.mock('$lib/mail/mailClient.svelte', () => ({
   currentMailClient: () => ({ userId: 'u1' }),
 }));
+// The recipient chips draw `MailSenderAvatar`; its Canari lookup is its own suite's business.
+vi.mock('$lib/mail/mailSenderFaces.svelte', () => ({
+  canariSenderOf: () => null,
+  wantCanariSender: () => undefined,
+  senderRetryEpoch: () => 0,
+}));
+
+// The font menu's outro is a Web Animation that may finish after the last test: the shim stays for the file.
+adoptTransitionAnimations();
 
 const mounted: (() => void)[] = [];
 afterEach(() => {
@@ -539,5 +549,98 @@ describe('MailCompose html half is built at send or save, never per keystroke', 
     expect(api.saveDraft.mock.calls[0][0].html).toContain('<strong');
     expect(spy).toHaveBeenCalledOnce();
     spy.mockRestore();
+  });
+});
+
+describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', () => {
+  it('the typeface is ONE icon button in the format bar, opening a menu that marks the current font', () => {
+    localStorage.setItem('canari_mail_compose_font:v1:u1', 'serif');
+    const { target } = render(emptyMessage());
+    const bar = target.querySelector<HTMLElement>('[data-mail-format-bar]')!;
+    expect(bar.querySelector('select, [role="combobox"]')).toBeNull();
+    const button = bar.querySelector<HTMLButtonElement>('[data-mail-font-button]')!;
+    expect(button.getAttribute('aria-label')).toBeTruthy();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    button.click();
+    flushSync();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const items = Array.from(document.querySelectorAll<HTMLElement>('[data-menu-item]'));
+    expect(items.map((i) => i.dataset.menuItem)).toEqual([
+      'default',
+      'canari',
+      'sans',
+      'serif',
+      'mono',
+    ]);
+    expect(
+      items.filter((i) => i.getAttribute('aria-current') === 'true').map((i) => i.dataset.menuItem)
+    ).toEqual(['serif']);
+    button.click();
+    flushSync();
+    localStorage.clear();
+  });
+
+  it('picking a font saves it on the draft and the account, closes the menu, and no hint is shown', () => {
+    localStorage.clear();
+    const { target } = render(emptyMessage());
+    const open = () => {
+      target.querySelector<HTMLButtonElement>('[data-mail-font-button]')!.click();
+      flushSync();
+    };
+    open();
+    document.querySelector<HTMLElement>('[data-menu-item="canari"]')!.click();
+    flushSync();
+    expect(localStorage.getItem('canari_mail_compose_font:v1:u1')).toBe('canari');
+    const button = target.querySelector<HTMLButtonElement>('[data-mail-font-button]')!;
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    open();
+    expect(document.body.textContent).not.toContain('Nunito');
+    button.click();
+    flushSync();
+    localStorage.clear();
+  });
+
+  it('The Cc / Cci chevron sits on the To row, no row of its own, and tapping it shows both copy fields', () => {
+    const { target } = render(emptyMessage());
+    const to = target.querySelector<HTMLElement>('[data-mail-recipients="mail-to"]')!;
+    const link = to.querySelector<HTMLButtonElement>('[data-mail-copies-toggle]')!;
+    expect(link.getAttribute('aria-label')).toMatch(/Cc/);
+    expect(target.querySelector('[data-mail-recipients="mail-cc"]')).toBeNull();
+    link.click();
+    flushSync();
+    expect(target.querySelector('[data-mail-recipients="mail-cc"]')).not.toBeNull();
+    expect(target.querySelector('[data-mail-recipients="mail-bcc"]')).not.toBeNull();
+    expect(to.querySelector('[data-mail-copies-toggle]')).toBeNull();
+  });
+
+  it('send is the accent icon button, disabled with no recipient and while an upload runs', async () => {
+    const none = render(emptyMessage());
+    const send = none.target.querySelector<HTMLButtonElement>('[data-mail-send]')!;
+    expect(send.className).toContain('text-accent-text');
+    expect(send.className).not.toContain('text-text-muted');
+    expect(send.disabled).toBe(true);
+    const withTo = render(prefilledReply());
+    const ready = withTo.target.querySelector<HTMLButtonElement>('[data-mail-send]')!;
+    expect(ready.disabled).toBe(false);
+    // An upload that never answers keeps the button disabled.
+    withTo.api.upload.mockReturnValue(new Promise(() => {}));
+    const input = withTo.target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['x'], 'a.txt', { type: 'text/plain' })],
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(ready.disabled).toBe(true));
+  });
+
+  it('opening the copies puts the focus in the Cc field', async () => {
+    const { target } = render(emptyMessage());
+    target.querySelector<HTMLButtonElement>('[data-mail-copies-toggle]')!.click();
+    await vi.waitFor(() => expect(document.activeElement?.id).toBe('mail-cc'));
+  });
+
+  it('every header divider is the one colour', () => {
+    const { target } = render(emptyMessage());
+    expect(target.innerHTML).not.toContain('border-cn-border-field');
   });
 });

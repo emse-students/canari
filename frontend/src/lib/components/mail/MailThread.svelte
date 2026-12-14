@@ -27,6 +27,8 @@
   import MailSenderAvatar from './MailSenderAvatar.svelte';
   import MailActionBar from './MailActionBar.svelte';
   import MailHtmlFrame from './MailHtmlFrame.svelte';
+  import MailReactionChips from './MailReactionChips.svelte';
+  import { foldReactions, logFoldReport } from '$lib/mail/mailReaction';
   import MailStatePanel from './MailStatePanel.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
@@ -127,7 +129,10 @@
   /** Draws `opened`: the last message and the unread ones open, the rest folded. */
   function show(opened: MailConversation) {
     conversation = opened;
-    expanded = initiallyExpanded(threadMessages(opened.messages));
+    // The fold is pure (it runs in a derived); what it kept and why is logged ONCE, here, per load.
+    const openedFold = foldReactions(threadMessages(opened.messages));
+    logFoldReport(openedFold.report);
+    expanded = initiallyExpanded(openedFold.messages);
     showMiddle = false;
     quotesOpen = new Set();
   }
@@ -195,8 +200,16 @@
     })
   );
 
+  /**
+   * ONE grid for every message, folded or open (owner, 2026-12-14, Gmail's conversation view): the
+   * same outer inset, this avatar at the same x, then the name column. Bodies and the quote pill
+   * start at the inset, not under the name.
+   */
+  const AVATAR_CLASS = 'h-10 w-10 shrink-0 rounded-full text-sm';
+
   /** Oldest first, Sent included, Trash and Junk out, one copy per Message-ID. */
-  const messages = $derived(threadMessages(conversation?.messages ?? []));
+  const folded = $derived(foldReactions(threadMessages(conversation?.messages ?? [])));
+  const messages = $derived(folded.messages);
 
   /**
    * The R, A and F keys: reply, reply all or forward the LAST message, as the buttons in each message's
@@ -374,18 +387,20 @@
         {/if}
       </div>
 
-      <div class="flex flex-col gap-3">
+      <div class="divide-cn-border flex flex-col divide-y" data-mail-thread-list>
         {#each layout as item, i (item.kind === 'gap' ? `gap-${i}` : item.message.id)}
           {#if item.kind === 'gap'}
-            <Button
-              variant="soft"
-              size="compact"
-              class="self-start rounded-full"
-              onclick={() => (showMiddle = true)}
-              data-mail-thread-gap
-            >
-              {m.mail_thread_hidden_messages({ count: item.count })}
-            </Button>
+            <div class="py-3" data-mail-thread-gap-row>
+              <Button
+                variant="soft"
+                size="compact"
+                class="rounded-full"
+                onclick={() => (showMiddle = true)}
+                data-mail-thread-gap
+              >
+                {m.mail_thread_hidden_messages({ count: item.count })}
+              </Button>
+            </div>
           {:else}
             {@const message = item.message}
             {@const quote = quotes.get(message.id)}
@@ -399,7 +414,7 @@
             {#if !expanded.has(message.id)}
               <Button
                 variant="bare"
-                class="bg-cn-surface-alt flex items-center gap-3 rounded-lg px-3 py-2 text-left"
+                class="flex w-full items-center gap-3 py-3 text-left"
                 onclick={() => toggleExpanded(message.id)}
                 data-mail-message-folded
               >
@@ -407,19 +422,20 @@
                   address={sender?.address ?? null}
                   name={senderName}
                   seed={message.id}
-                  class="h-8 w-8 shrink-0 rounded-full text-xs"
+                  class={AVATAR_CLASS}
                 />
                 <span class="flex min-w-0 flex-1 flex-col">
                   <span class="text-text-main text-fade text-sm font-bold">{senderName}</span>
                   <span class="text-text-muted text-fade text-sm">{message.fragment}</span>
                 </span>
+                <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} compact />
                 <span class="text-text-muted shrink-0 text-xs"
                   >{mailListDate(message.date, Date.now())}</span
                 >
               </Button>
             {:else}
               <article
-                class="flex flex-col gap-3"
+                class="flex flex-col gap-3 py-3"
                 data-mail-message
                 data-mail-message-id={message.id}
               >
@@ -428,7 +444,7 @@
                     address={sender?.address ?? null}
                     name={senderName}
                     seed={message.id}
-                    class="h-10 w-10 shrink-0 rounded-full text-sm"
+                    class={AVATAR_CLASS}
                   />
                   <div class="flex min-w-0 flex-1 flex-col">
                     <Button
@@ -541,6 +557,8 @@
                     {/if}
                   </div>
                 {/if}
+
+                <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} />
 
                 {#if message.attachments.some((a) => !isInlineImagePart(a))}
                   <ul class="flex flex-wrap gap-2">

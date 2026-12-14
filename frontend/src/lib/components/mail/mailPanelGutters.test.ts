@@ -39,3 +39,28 @@ describe('the Mail create button', () => {
     expect(aside).toContain('mail_compose_open');
   });
 });
+
+describe('the Mail thread grid', () => {
+  const thread = readFileSync('src/lib/components/mail/MailThread.svelte', 'utf8');
+
+  it('draws the folded and the open avatar from ONE class, at one size', () => {
+    expect(thread).toMatch(/const AVATAR_CLASS = 'h-10 w-10 shrink-0 rounded-full text-sm'/);
+    expect(thread.match(/class=\{AVATAR_CLASS\}/g)).toHaveLength(2);
+    expect(thread).not.toMatch(/h-8 w-8 shrink-0 rounded-full/);
+  });
+
+  it('separates messages by dividers, and never puts one in a card and the next bare', () => {
+    expect(thread).toContain('divide-y');
+    const folded = thread.slice(
+      thread.indexOf('data-mail-message-folded') - 200,
+      thread.indexOf('data-mail-message-folded')
+    );
+    expect(folded).not.toMatch(/bg-cn-surface-alt|rounded-lg|px-3/);
+    // The hidden-messages pill sits in its own padded row, so the dividers stay continuous.
+    expect(thread).toMatch(/<div class="py-3" data-mail-thread-gap-row>\s*<Button/);
+    // Bodies and the quote pill start at the inset: no indent class on the article tag.
+    const article = /<article\s[^>]*data-mail-message[\s>][^>]*>/.exec(thread)?.[0] ?? '';
+    expect(article).toContain('py-3');
+    expect(article).not.toMatch(/\b(pl|px|ml)-\d/);
+  });
+});
