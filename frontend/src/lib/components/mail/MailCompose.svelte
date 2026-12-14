@@ -208,6 +208,13 @@
       })),
     },
   ]);
+  /** Shows Cc and Cci and puts the caret in Cc: the chevron that was tapped is gone, focus must not fall to the body. */
+  async function openCopies(): Promise<void> {
+    Log.d('MAIL-UI', 'copy fields opened');
+    showCopies = true;
+    await tick();
+    document.getElementById('mail-cc')?.focus();
+  }
   function pickFont(value: string): void {
     fontMenu.close();
     chooseFont(value);
@@ -484,15 +491,14 @@
     >
       <Paperclip size={22} />
     </Button>
-    <!-- Icon-only like Gmail's top bar, in the accent colour as the comment composer's send (decided 2026-12-14). -->
+    <!-- Icon-only like Gmail's top bar, drawn as the comment composer's send (decided 2026-12-14). -->
+    <!-- `bare` carries no colour of its own, so the accent below is the only one (the ghost variant is grey). -->
     <Button
-      variant="ghost"
-      icon
-      class="text-accent-text hover:text-accent-text"
+      variant="bare"
       onclick={() => void send()}
-      loading={sending}
-      disabled={recipientCount === 0 || uploading.length > 0}
+      disabled={recipientCount === 0 || uploading.length > 0 || sending}
       aria-label={m.mail_compose_send()}
+      class="ui-icon-button text-accent-text hover:bg-accent/10 hover:text-accent-text rounded-full transition-all active:scale-95"
       data-mail-send
     >
       <Send size={22} aria-hidden="true" />
@@ -545,9 +551,8 @@
               icon
               aria-label={m.mail_compose_copies()}
               title={m.mail_compose_copies()}
-              aria-expanded="false"
               data-mail-copies-toggle
-              onclick={() => (showCopies = true)}
+              onclick={openCopies}
             >
               <ChevronDown size={20} aria-hidden="true" />
             </Button>

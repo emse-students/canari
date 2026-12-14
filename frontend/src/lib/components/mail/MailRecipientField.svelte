@@ -107,9 +107,13 @@
 </script>
 
 <div class="border-cn-border flex flex-col border-b" data-mail-recipients={id}>
-  <div class="flex min-h-12 items-center gap-1.5 px-4 py-1">
-    <label for={id} class="text-text-muted w-10 shrink-0 text-sm font-semibold">{label}</label>
-    <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+  <div class="flex min-h-12 items-start gap-1.5 px-4 py-1">
+    <label
+      for={id}
+      class="text-text-muted flex h-10 w-10 shrink-0 items-center text-sm font-semibold"
+      >{label}</label
+    >
+    <div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-1.5">
       {#each recipients as recipient (recipient.address)}
         <span
           class="bg-cn-surface-alt text-text-main flex items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5 text-sm font-semibold"
@@ -149,7 +153,7 @@
         aria-autocomplete="list"
       />
     </div>
-    {@render trailing?.()}
+    <div class="flex h-10 shrink-0 items-center">{@render trailing?.()}</div>
   </div>
   {#if suggestions.length}
     <ul

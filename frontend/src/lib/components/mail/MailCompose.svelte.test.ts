@@ -607,6 +607,32 @@ describe('MailCompose header (owner, 2026-12-14: the phone header was ugly)', ()
     expect(to.querySelector('[data-mail-copies-toggle]')).toBeNull();
   });
 
+  it('send is the accent icon button, disabled with no recipient and while an upload runs', async () => {
+    const none = render(emptyMessage());
+    const send = none.target.querySelector<HTMLButtonElement>('[data-mail-send]')!;
+    expect(send.className).toContain('text-accent-text');
+    expect(send.className).not.toContain('text-text-muted');
+    expect(send.disabled).toBe(true);
+    const withTo = render(prefilledReply());
+    const ready = withTo.target.querySelector<HTMLButtonElement>('[data-mail-send]')!;
+    expect(ready.disabled).toBe(false);
+    // An upload that never answers keeps the button disabled.
+    withTo.api.upload.mockReturnValue(new Promise(() => {}));
+    const input = withTo.target.querySelector<HTMLInputElement>('[data-mail-attach-input]')!;
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['x'], 'a.txt', { type: 'text/plain' })],
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(ready.disabled).toBe(true));
+  });
+
+  it('opening the copies puts the focus in the Cc field', async () => {
+    const { target } = render(emptyMessage());
+    target.querySelector<HTMLButtonElement>('[data-mail-copies-toggle]')!.click();
+    await vi.waitFor(() => expect(document.activeElement?.id).toBe('mail-cc'));
+  });
+
   it('every header divider is the one colour', () => {
     const { target } = render(emptyMessage());
     expect(target.innerHTML).not.toContain('border-cn-border-field');
