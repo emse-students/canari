@@ -1,6 +1,7 @@
 <script lang="ts">
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { fade, fly } from 'svelte/transition';
+  import { Log } from '$lib/utils/Log';
   import {
     toastStore,
     dismissToast,
@@ -17,6 +18,10 @@
    * The two live regions are ALWAYS in the DOM, and the pill goes into the one matching its kind:
    * a region added together with its text is announced by few screen readers, one that exists first
    * and then changes is announced by all. A notice is polite, an error assertive.
+   *
+   * The transitions are `|global`: the pill sits in a `{#key}` nested in an `{#if}`, and a local
+   * transition plays only when its OWN block is toggled, so with the `{#if}` ending the pill it was
+   * silently skipped and the pill vanished at once (owner, 2026-12-14).
    */
   const current = $derived(toastStore.current);
 </script>
@@ -25,8 +30,9 @@
   <div
     role={toast.type === 'error' ? 'alert' : 'status'}
     data-toast={toast.type}
-    in:fly={{ y: 8, duration: noticeMotionMs(150) }}
-    out:fade={{ duration: noticeMotionMs(150) }}
+    data-toast-id={toast.id}
+    in:fly|global={{ y: 8, duration: noticeMotionMs(150) }}
+    out:fade|global={{ duration: noticeMotionMs(150) }}
     class="pointer-events-auto flex max-w-full items-center gap-3 rounded-full border bg-neutral-900 px-4 py-2 text-white shadow-lg {toast.type ===
     'error'
       ? 'border-red-400'
@@ -44,9 +50,21 @@
       {@const action = toast.action}
       <button
         type="button"
-        onclick={() => {
-          const run = action.run;
-          dismissToast(toast.id);
+        onclick={(event) => {
+          // Read from the store, never from the snippet argument: a fading pill's argument already
+          // points at nothing. The pill's own id stays on its element.
+          const pillId = Number(
+            (event.currentTarget as HTMLElement).closest<HTMLElement>('[data-toast-id]')?.dataset
+              .toastId
+          );
+          const live = toastStore.current;
+          if (!live || live.id !== pillId || !live.action) {
+            // The pill is fading out: its stay already ended, so its action no longer acts.
+            Log.d('TOAST', 'an action tapped while its pill fades out - ignored');
+            return;
+          }
+          const run = live.action.run;
+          dismissToast(live.id);
           run();
         }}
         class="-my-1 shrink-0 rounded-full px-2 py-1 text-sm font-bold underline-offset-2 hover:underline"
