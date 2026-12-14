@@ -1,6 +1,6 @@
 ## P3 - Two names still end with an ellipsis after the fade sweep: the iOS native header title
 
-target: 1.10.2
+target: 1.10.3
 
 Seen on the `1.10.1-alpha.3` readings (2026-12-11, [device-verification](../device-verification.md)). The
 owner's rule is that a name is never cut with an ellipsis (`.text-fade`, #4736).

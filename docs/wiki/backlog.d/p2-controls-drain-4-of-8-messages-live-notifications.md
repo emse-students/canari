@@ -1,6 +1,6 @@
 ## P2 - Controls drain 4/8: messages, live, notifications (83 raw controls, 26 files)
 
-target: 1.10.2
+target: 1.10.3
 
 Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)):
 the owner chose to drain the raw-controls ratchet to ZERO before 1.10.0, one pull request per zone.

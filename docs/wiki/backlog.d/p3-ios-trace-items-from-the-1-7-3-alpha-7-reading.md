@@ -1,6 +1,6 @@
 ## P3 - an iOS trace item from the `1.7.3-alpha.7` iPhone reading: three "Raised" lines for two sends
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

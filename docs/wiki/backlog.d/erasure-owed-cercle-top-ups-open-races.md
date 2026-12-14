@@ -1,6 +1,6 @@
 ## P2 - Erasure of owed Le Cercle top-ups: four windows still open
 
-target: 1.10.2
+target: 1.10.3
 
 Re-filed from the closed entry "an erased account's owed top-ups are stranded under `[deleted]`" (its
 core is fixed: owed rows are delivered before an erasure that names no successor, and a row still owed

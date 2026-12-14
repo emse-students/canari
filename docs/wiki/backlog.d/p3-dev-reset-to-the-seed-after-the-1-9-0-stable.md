@@ -1,6 +1,6 @@
 ## P3 - reset dev to the seed after the `1.9.0` stable, then re-enrol the bench devices
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

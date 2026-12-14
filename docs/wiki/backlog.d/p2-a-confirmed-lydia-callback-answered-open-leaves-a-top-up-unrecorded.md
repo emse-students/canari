@@ -1,6 +1,6 @@
 ## P2 - a confirmed Lydia callback answered `open` leaves a top-up unrecorded or id-less (left from #2218, 2026-10-21)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-13: the crash window itself is CLOSED: the top-up's delivery row is an outbox row written in the settlement's transaction, sent under an advisory-lock claim by the settlement and by the sweep, and watched by the daily `[CERCLE_UNQUEUED]` line ([payments](../frontend/modules/payments.md))._
 

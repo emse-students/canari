@@ -1,6 +1,6 @@
 ## New-device notices: a local notification for a phone whose WebView is alive in the background
 
-target: 1.10.2
+target: 1.10.3
 
 Owner, 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)): yes, a phone whose WebView
 is alive in the background also raises a LOCAL notification for a new device, disabled in one gesture,

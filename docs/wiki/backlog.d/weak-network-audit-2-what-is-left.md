@@ -1,6 +1,6 @@
 ## P2 - the app is slow everywhere on a weak link (owner, 2026-11-10): five serial chains cut, the rest designed
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

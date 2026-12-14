@@ -62,6 +62,21 @@ only" was stale), [NOTIF-15](cross-client-testing-archive.md) (was `pending`), t
 [2026-11-14 decision](decisions/owner-decisions-of-2026-11-14.md) (dated note), and
 [device-readings-2026-10](device-readings-2026-10.md) (a row read `NOT-OBSERVABLE`).
 
+## The smoke of 2026-12-14 (`1.10.2-alpha.7`), the build the `1.10.2` stable shipped
+
+`alpha.7` differs from `alpha.6` only by the readings' documentation: gate 9 reads the owed readings in the ALPHA's tree, and `alpha.6`'s still held the sounds entry, so the stable needed a new pre-release ([gate 9](cicd.md#gate-9-a-stable-is-refused-while-a-reading-is-owed-2026-12-11)). The same smoke as `alpha.6`, build `101000207`, Alpha on dev:
+
+| Check | Mi 9T | iPhone 12 |
+| --- | --- | --- |
+| Install | **PASS**, `adb install -r`, `versionCode` 101000206 to 101000207 | **PASS**, TestFlight, apps list `1.10.2 101000207` |
+| Cold start to the conversation list | **PASS**, `am start -W` COLD 291 ms | **PASS**, no PIN prompt |
+| Send and receive in "Renamed Yankee 1213" | **PASS**, the Beta seat received it in 616 ms, Beta's reply shown | **PASS**, received in 1 ms, Beta's reply shown |
+| Feed video plays | **PASS**, timecode 15.0 s to 18.5 s | **PASS**, progress advanced over 4 s |
+| Push banner with the app killed | **PASS**, `type=wake`, `[PUSH_WAKE] ... dispatched as the full push`, notification on `canari_messages_v3` | **PASS**, OS kill (state 1), banner in about 6 s |
+| No error banner | **PASS**, 0 `E`/`F` Canari lines | **PASS** |
+
+Fixtures left on dev, test accounts only, in "Renamed Yankee 1213": `R7_mi_sends`, `R7 iphone sends`, `R7-BETA-IN`, `R7-PUSH-KILLED`, `R7-BETA-IN2`, `R7-PUSH-IP`.
+
 ## The readings of 2026-12-14 (`1.10.2-alpha.6`): the failed quick reply, and the smoke on both phones
 
 Taken by a reading agent on `1.10.2-alpha.6` (`versionCode`/build `101000206`), signed in on dev as the Alpha test account on both phones. The Mi 9T took the release APK with `adb install -r` (data kept); the iPhone 12 took it through TestFlight's Update button over WDA, about 45 minutes after the iOS job finished (the store listing kept showing `101000205` until processing ended). The second seats were the Beta web seat (messages) and the Gamma web seat (group member).

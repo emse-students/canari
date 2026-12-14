@@ -1,6 +1,6 @@
 ## P2 - One empty state, with its own icons for payment success and cancel
 
-target: 1.10.2
+target: 1.10.3
 
 Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md), item 5). Today every list draws its
 own "nothing here" block, and the payment success and cancel pages reuse the 404 page's red cross, so

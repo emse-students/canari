@@ -1,6 +1,6 @@
 ## P3 - The dev and test MiConnect stacks run the in-app-browser gate
 
-target: 1.10.2
+target: 1.10.3
 
 The in-app-browser gate (owner decision of 2026-11-25, [decisions](../decisions/owner-decisions-of-2026-11-25.md),
 mechanism: [leaving-in-app-browsers](../frontend/leaving-in-app-browsers.md)) is built, shipped in all

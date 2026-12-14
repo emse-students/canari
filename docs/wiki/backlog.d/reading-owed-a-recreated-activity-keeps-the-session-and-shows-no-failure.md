@@ -1,6 +1,6 @@
 ## P2 - A recreated Android activity still logs destroyed-WebView calls (session is kept)
 
-target: 1.10.2
+target: 1.10.3
 reading-bucket: D
 reading-when: now
 reading-fixtures: Mi 9T signed in on dev on the feed

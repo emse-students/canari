@@ -1,6 +1,6 @@
 ## P1 - sealed community state (slice E of the sealed names): the readers move to the device, the server stops, the held migration
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 

@@ -1,6 +1,6 @@
 ## P3 - an edit of a queued message whose file is then withdrawn or fails for good still goes out, naming a message nobody receives
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

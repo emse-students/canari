@@ -1,6 +1,6 @@
 ## P2 - Audit every authentik (MiConnect) screen: clear, readable and consistent at every screen size (2026-12-13)
 
-target: 1.10.2
+target: 1.10.3
 
 Owner request, 2026-12-13. Observed on the source-selection stage: the title is offset from the body,
 the divider runs to the card edge while the content keeps its padding, and the card is clipped on the

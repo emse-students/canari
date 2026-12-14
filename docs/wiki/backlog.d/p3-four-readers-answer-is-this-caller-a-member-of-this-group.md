@@ -1,6 +1,6 @@
 ## P3 - Four readers still answer "is this caller a member of this group"
 
-target: 1.10.2
+target: 1.10.3
 
 The group-keyed gates of `members.controller.ts` and `invitations.controller.ts` now share ONE read,
 `standingOnGroupById` (`utils/group-membership.ts`), with a spec per gate

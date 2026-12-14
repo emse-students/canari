@@ -1,6 +1,6 @@
 ## The MLS guide link in Settings, and one MLS client in a SharedWorker
 
-target: 1.10.2
+target: 1.10.3
 
 The owner's read of the guide is dropped (owner-hand readings are considered passed, 2026-12-07, see
 [the closures](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)). Two items remain:

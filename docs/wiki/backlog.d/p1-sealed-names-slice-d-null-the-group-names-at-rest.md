@@ -1,6 +1,6 @@
 ## P1 - sealed names, slice D: null the group names at rest (held migration 064)
 
-target: 1.10.2
+target: 1.10.3
 
 Split out of [the parent entry](../protocols/sealed-names.md) on
 2026-12-07, so that the parent can close with `1.9.0`. **The migration is BUILT** (PR #4560, draft,

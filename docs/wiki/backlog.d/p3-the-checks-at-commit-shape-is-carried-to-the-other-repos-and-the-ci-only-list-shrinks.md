@@ -1,6 +1,6 @@
 ## P3 - The checks-at-commit shape is carried to the four other repos, and the CI-only list shrinks (2026-11-15)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

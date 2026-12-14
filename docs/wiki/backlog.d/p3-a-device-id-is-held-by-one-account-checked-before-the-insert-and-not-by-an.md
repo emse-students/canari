@@ -1,6 +1,6 @@
 ## P3 - A device id is held by one account, checked before the insert and not by an index (2026-10-22)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
