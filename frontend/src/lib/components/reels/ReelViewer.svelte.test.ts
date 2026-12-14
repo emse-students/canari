@@ -217,8 +217,12 @@ describe('ReelViewer', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('offers the save and the sound in the rail, whoever published the reel', async () => {
+  it('offers the save in the rail menu and the sound toggle, whoever published the reel', async () => {
     await render();
+    document
+      .querySelector<HTMLButtonElement>('[data-reel-slide="b"] [data-reel-more-button]')!
+      .click();
+    await settle();
     expect(
       document.querySelector('[data-reel-slide="b"] [data-reel-rail] [data-reel-save]')
     ).not.toBeNull();

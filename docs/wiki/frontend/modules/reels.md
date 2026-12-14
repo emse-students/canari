@@ -1014,6 +1014,32 @@ below; **owed on both phones**
   into a conversation, copy the link, the system sheet - [sharing S6](../sharing.md#a-post-or-a-reel-shared-from-its-sheet---lot-s6)). Drawn only when the viewer has a reader
   (`likerId`), so a conversation's reel (RC-1) has none. `data-no-double-tap` keeps it out of the
   double tap, `data-reel-rail` out of the viewer's swipe (`NOT_A_GESTURE`).
+- **THE COLUMN IS THE HEART, THE COMMENTS, THE SHARE AND A "..." (owner, 2026-12-14, Instagram's
+  Reels)**; before it also held the download, the information and the sound, which clipped the heart
+  on a short landscape screen. The "..." (`ReelMoreMenu`, label `post_more_actions_label`) opens a
+  `role="menu"` popover anchored to the button: the **download** (`ReelSaveButton row`, or the
+  settings row when the permission is denied), the **information** (`MediaInfoPanel`, not on a
+  replay) and the **report** (only when `post.canReport`; the viewer owns the `ReportReasonDialog`
+  and files through `reportPost`). Keyboard: focus lands on the first row, arrows/Home/End walk it,
+  Escape closes ONLY the menu and returns the focus to the button; a click outside closes it; on a
+  phone it holds a history entry (Back closes it before the viewer). The rows are the caller's (a
+  snippet), so the menu knows no action. **The sound is a small toggle of its own**
+  (`VideoSoundButton quiet`, `data-reel-sound`, top-right below the viewer's top row, inside the safe
+  area), no longer a row of the column.
+- **Landscape on a phone** (`turnedOverVideo`: native, turned, a landscape video; the viewer's
+  `landscapePhone` for the chrome). The video stays whole, contained, never cropped (#4874); the
+  controls leave the picture: the **status bar** is hidden (`mobile/nativeStatusBar.ts`: Android
+  `canariTheme.setStatusBarHidden`, iOS `canariStatusBar` message answered by a hooked
+  `prefersStatusBarHidden` on tao's controller; counted, released on leave), the **"Pour toi /
+  Récents" tabs** are not drawn, the **column** is drawn on the slide at the right edge,
+  vertically centred and inside `--safe-area-inset-right` (so no icon is clipped, the heart
+  included), and the **author and caption** go to the LEFT margin the contained video leaves when
+  it is at least 14rem wide (`reels/landscapeLayout.ts`, the frame's box exposed by `ReelFrame`'s
+  bindable `box`), else stay in the frame over their scrim. The **seek line sits on the
+  picture's own bottom edge**, full picture width: no bottom safe-area inset is paid in landscape
+  (`playerSafeBottom` off, `data-reel-caption-inset="none"`). The iOS and Android native halves
+  could not be compiled in the session that wrote them; the lead's reading on a phone is what proves
+  them.
 - **The heart says "I reacted"** (`reels/reelRail.ts`): a post carries reactions of several kinds,
   one per reader, and the rail has room for one. Empty with no reaction, red with "J'aime", and
   **the reader's OWN emoji in its place for any other kind** (lead's decision after review,

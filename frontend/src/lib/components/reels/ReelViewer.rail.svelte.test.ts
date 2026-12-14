@@ -164,38 +164,96 @@ it('draws the rail for a signed-in reader, with the counts and names it reads ou
   expect(q('[data-reel-rail]')!.hasAttribute('data-no-double-tap')).toBe(true);
 });
 
-it("a conversation's reel (no reader) has the tools but no social action", async () => {
+it("a conversation's reel (no reader) has the menu but no social action", async () => {
   await render(post('a'));
   expect(q('[data-reel-rail-heart]')).toBeNull();
   expect(q('[data-reel-rail-comments]')).toBeNull();
   expect(q('[data-reel-rail-send]')).toBeNull();
+  await click('[data-reel-rail] [data-reel-more-button]');
   expect(q('[data-reel-rail] [data-reel-save]')).not.toBeNull();
-  expect(q('[data-reel-rail-sound]')).not.toBeNull();
+  expect(q('[data-reel-sound]')).not.toBeNull();
 });
 
-it('orders the rail: heart, comments, share, download under share, information, sound under that', async () => {
+it('the column is the heart, the comments, the share and the "..." and nothing else (owner, 2026-12-14)', async () => {
   await render(post('a'), 'alice');
   const keys = [...document.querySelectorAll('[data-reel-rail] button')].map(
-    (b) => [...b.attributes].find((a) => /^data-reel-(rail-|save|info)/.test(a.name))?.name
+    (b) =>
+      [...b.attributes].find((a) => /^data-reel-(rail-|more-button|save|info|report)/.test(a.name))
+        ?.name
   );
   expect(keys).toEqual([
     'data-reel-rail-heart',
     'data-reel-rail-comments',
     'data-reel-rail-send',
-    'data-reel-save',
-    'data-reel-info',
-    'data-reel-rail-sound',
+    'data-reel-more-button',
   ]);
 });
 
-it("the rail's sound button flips the app-wide answer", async () => {
+it('the "..." holds the download and the information, and the report only on a reportable post', async () => {
+  await render(post('a'), 'alice');
+  const button = q('[data-reel-more-button]')!;
+  expect(button.getAttribute('aria-haspopup')).toBe('menu');
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(button.getAttribute('aria-label')).toBe(m.post_more_actions_label());
+  expect(q('[data-reel-more-menu]')).toBeNull();
+  await click('[data-reel-more-button]');
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  const menu = q('[data-reel-more-menu]')!;
+  expect(menu.getAttribute('role')).toBe('menu');
+  const rows = [...menu.querySelectorAll('[role="menuitem"]')].map(
+    (r) =>
+      [...r.attributes].find((a) => /^data-reel-(save|info|report|open-settings)/.test(a.name))
+        ?.name
+  );
+  expect(rows).toEqual(['data-reel-save', 'data-reel-info']);
+});
+
+it('the report row shows for a reportable post and opens the reason dialog', async () => {
+  await render(post('a', { canReport: true }), 'alice');
+  await click('[data-reel-more-button]');
+  const report = q('[data-reel-report]')!;
+  expect(report.getAttribute('role')).toBe('menuitem');
+  expect(report.textContent).toContain(m.post_report_post_title());
+  await click('[data-reel-report]');
+  expect(q('[data-reel-more-menu]'), 'the menu closed on the row').toBeNull();
+  expect(document.body.textContent).toContain(m.post_report_post_title());
+});
+
+it('the menu is keyboard-operable: focus on the first row, arrows walk it, Escape closes only it', async () => {
+  await render(post('a', { canReport: true }), 'alice');
+  await click('[data-reel-more-button]');
+  const rows = () => [
+    ...document.querySelectorAll<HTMLElement>('[data-reel-more-menu] [role="menuitem"]'),
+  ];
+  expect(document.activeElement).toBe(rows()[0]);
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+  );
+  await settle();
+  expect(document.activeElement).toBe(rows()[1]);
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'End', bubbles: true })
+  );
+  await settle();
+  expect(document.activeElement).toBe(rows().at(-1));
+  window.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  );
+  await settle();
+  expect(q('[data-reel-more-menu]')).toBeNull();
+  expect(q('[data-reel-viewer]'), 'the viewer stays open').not.toBeNull();
+  expect(document.activeElement).toBe(q('[data-reel-more-button]'));
+});
+
+it('the sound is a small toggle outside the column, and it flips the app-wide answer', async () => {
   videoSound.setMuted(true);
   await render(post('a'), 'alice');
-  const sound = q('[data-reel-rail-sound]')!;
+  expect(q('[data-reel-rail] [data-reel-sound]')).toBeNull();
+  const sound = q('[data-reel-sound] button')!;
   expect(sound.getAttribute('aria-pressed')).toBe('false');
-  await click('[data-reel-rail-sound]');
+  await click('[data-reel-sound] button');
   expect(videoSound.muted).toBe(false);
-  expect(q('[data-reel-rail-sound]')!.getAttribute('aria-pressed')).toBe('true');
+  expect(q('[data-reel-sound] button')!.getAttribute('aria-pressed')).toBe('true');
   videoSound.setMuted(true);
 });
 
@@ -312,8 +370,9 @@ it('a post of one video is a reel page with its tools, and nothing accuses the r
   await render(feedVideo, 'alice');
 
   expect(q('[data-reel-page="reel"]')).not.toBeNull();
+  await click('[data-reel-rail] [data-reel-more-button]');
   expect(q('[data-reel-rail] [data-reel-save]')).not.toBeNull();
-  expect(q('[data-reel-rail-sound]')).not.toBeNull();
+  expect(q('[data-reel-sound]')).not.toBeNull();
   expect(error).not.toHaveBeenCalledWith(expect.stringContaining('neither a reel nor one picture'));
   error.mockRestore();
 });

@@ -846,6 +846,26 @@ class MainActivity : TauriActivity() {
         }
 
         /**
+         * THE STATUS BAR, HIDDEN OR SHOWN (2026-12-14): the CanaReels viewer draws edge to edge when
+         * the phone is turned. A swipe from the top edge shows the bar again, transiently.
+         */
+        @JavascriptInterface
+        fun setStatusBarHidden(hidden: Boolean) {
+            runOnUiThread {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (hidden) {
+                    controller.systemBarsBehavior =
+                        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.statusBars())
+                    Log.d("MainActivity", "status bar hidden")
+                } else {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                    Log.d("MainActivity", "status bar shown")
+                }
+            }
+        }
+
+        /**
          * THE PAGE'S GROUND, PAINTED UNDER THE WEBVIEW (2026-11-13, keyboard-and-send-motion.md).
          * The WebView is transparent, so the band the keyboard padding opens below it - visible
          * while the keyboard is still sliding over it - showed the launch background, a dark navy
