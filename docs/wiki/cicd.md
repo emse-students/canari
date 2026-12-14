@@ -4294,7 +4294,9 @@ is the tool that reads all four and records that it does not yet assert it.
 
 ## apt on a hosted runner reads Ubuntu's archive only
 
-`.github/scripts/apt-install.sh` installs every system package the Linux jobs need, and all of them come from Ubuntu's own archive. **apt is pointed at the Ubuntu sources only, an allowlist:** before the first `update`, every file in `sources.list.d` that names no `ubuntu.com` host is set aside (`.disabled`) and logged by name.
+`.github/scripts/apt-install.sh` installs every system package the Linux jobs need, and all of them come from Ubuntu's own archive. **apt is pointed at the Ubuntu sources only, an allowlist:** before the first `update`, every file in `sources.list.d` that names neither an `ubuntu.com` host nor the runner's mirror list (`mirror+file:/etc/apt/apt-mirrors.txt`) is set aside (`.disabled`) and logged by name.
+
+**The first allowlist (#4842) set Ubuntu itself aside, on 2026-12-14.** The runner image's own `ubuntu.sources` names no host, only `URIs: mirror+file:/etc/apt/apt-mirrors.txt`, so it was moved with Microsoft's, and every job that ran the script failed with `Unable to locate package cmake`. The script was then tested only with `bash -n` and shellcheck, which cannot see that. `apt-install.test.sh` (in `make test-ci-scripts`) now runs the allowlist over the source formats the runner ships: the mirror-list `.sources`, a host-named `.sources`, a `.list`, Microsoft's, and a host in a comment. A mutation back to the first predicate fails it.
 
 The allowlist has two causes:
 - **2026-11-11:** `azure.archive.ubuntu.com` did not resolve three times. Retries cover a blip, and a mirror that stays dark is rewritten to `archive.ubuntu.com`.
