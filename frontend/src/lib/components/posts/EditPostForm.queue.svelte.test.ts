@@ -11,6 +11,7 @@ import EditPostForm from './EditPostForm.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { m } from '$lib/paraglide/messages';
 import type { PostEntity } from '$lib/posts/api';
+import { VideoPrepareError } from '$lib/video/prepareVideoForUpload';
 
 const env = vi.hoisted(() => ({
   updatePost: vi.fn(),
@@ -18,6 +19,11 @@ const env = vi.hoisted(() => ({
   uploaded: [] as string[],
   /** What `/api/version` says about the edit and comment routes. */
   queuedWrites: true as boolean | null,
+  ceiling: 1e9,
+  prepareForQueue: vi.fn(),
+}));
+vi.mock('$lib/posts/publishQueue/prepareForQueue', () => ({
+  prepareForQueue: env.prepareForQueue,
 }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverQueuedWrites: () => env.queuedWrites,
@@ -28,7 +34,7 @@ vi.mock('$lib/media', async (orig) => ({
   preparePostMedia: (file: File) => Promise.resolve({ file, dims: undefined, loudness: undefined }),
   MediaService: class {
     uploadLimits() {
-      return Promise.resolve({ maxPlaintextBytes: 1e9 });
+      return Promise.resolve({ maxPlaintextBytes: env.ceiling });
     }
     encryptAndUpload(file: File) {
       env.uploaded.push(file.name);
@@ -42,6 +48,11 @@ vi.mock('$lib/media', async (orig) => ({
       });
     }
   },
+}));
+const pickedDuration = vi.hoisted(() => ({ ms: null as number | null }));
+vi.mock('$lib/reels/videoDuration', () => ({
+  readVideoMetadata: () =>
+    Promise.resolve({ durationMs: pickedDuration.ms, width: null, height: null }),
 }));
 vi.mock('$lib/reels/reelFirstFrame', () => ({
   preparedMediaPlaceholder: () => Promise.resolve(null),
@@ -100,6 +111,9 @@ afterEach(() => {
   env.queueEdit.mockReset();
   env.uploaded.length = 0;
   env.queuedWrites = true;
+  env.ceiling = 1e9;
+  pickedDuration.ms = null;
+  env.prepareForQueue.mockReset();
   vi.restoreAllMocks();
 });
 
@@ -220,5 +234,85 @@ describe('EditPostForm - a media added on edit goes through the queue', () => {
       while (mounted.length) unmount(mounted.pop()!);
       document.body.innerHTML = '';
     }
+  });
+
+  it('a new video over the upload ceiling is prepared BEFORE queueEdit, which is handed the prepared bytes, never the raw file', async () => {
+    env.ceiling = 10;
+    env.queueEdit.mockResolvedValue('edit-id');
+    const prepared = new File(['p'], 'clip.mp4', { type: 'video/mp4' });
+    env.prepareForQueue.mockResolvedValue({ file: prepared, durationMs: 5000 });
+    const { target, onQueued } = await open();
+    const raw = new File([new Uint8Array(11)], 'clip.mp4', { type: 'video/mp4' });
+    await paste(target, raw);
+    await save(target);
+    expect(env.prepareForQueue).toHaveBeenCalledTimes(1);
+    expect(env.queueEdit).toHaveBeenCalledOnce();
+    const [, edit] = env.queueEdit.mock.calls[0];
+    expect(edit.files).toHaveLength(1);
+    expect(edit.files[0].file).toBe(raw);
+    expect(edit.files[0].early.file).toBe(prepared);
+    expect(edit.files[0].early.prepared).toMatchObject({ durationMs: 5000 });
+    expect(onQueued).toHaveBeenCalledOnce();
+  });
+
+  it('a video within the ceiling is handed raw, and nothing is prepared early', async () => {
+    env.ceiling = 10;
+    env.queueEdit.mockResolvedValue('edit-id');
+    const { target } = await open();
+    await paste(target, new File([new Uint8Array(10)], 'ok.mp4', { type: 'video/mp4' }));
+    await save(target);
+    expect(env.prepareForQueue).not.toHaveBeenCalled();
+    expect(env.queueEdit.mock.calls[0][1].files[0].early).toBeNull();
+  });
+
+  it('the media are frozen while the edit prepares: a pick or a removal during it changes nothing, and the raw file is never queued', async () => {
+    env.ceiling = 10;
+    env.queueEdit.mockResolvedValue('edit-id');
+    const prepared = new File(['p'], 'clip.mp4', { type: 'video/mp4' });
+    let release!: () => void;
+    env.prepareForQueue.mockImplementation(
+      () => new Promise((resolve) => (release = () => resolve({ file: prepared })))
+    );
+    const { target } = await open();
+    const raw = new File([new Uint8Array(11)], 'clip.mp4', { type: 'video/mp4' });
+    await paste(target, raw);
+    [...target.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === m.post_edit_save_button())!
+      .click();
+    for (let i = 0; i < 8; i++) await tick();
+    expect(env.prepareForQueue).toHaveBeenCalledTimes(1);
+    // While preparing: no remove button is offered, and a pick is ignored.
+    expect(
+      target.querySelectorAll(`button[aria-label="${m.post_edit_remove_image_aria()}"]`)
+    ).toHaveLength(0);
+    await paste(target, new File([new Uint8Array([1])], 'late.jpg', { type: 'image/jpeg' }));
+    release();
+    for (let i = 0; i < 12; i++) await tick();
+    expect(env.queueEdit).toHaveBeenCalledOnce();
+    const [, edit] = env.queueEdit.mock.calls[0];
+    expect(edit.keep).toEqual([KEPT]);
+    expect(edit.files.map((f: { file: File }) => f.file)).toEqual([raw]);
+    expect(edit.files[0].early.file).toBe(prepared);
+  });
+
+  it('a preparation that fails keeps the editor open, queues nothing and says why', async () => {
+    env.ceiling = 10;
+    env.prepareForQueue.mockRejectedValue(new VideoPrepareError('unsupported', 'no encoder'));
+    const { target, onQueued } = await open();
+    await paste(target, new File([new Uint8Array(11)], 'clip.mp4', { type: 'video/mp4' }));
+    await save(target);
+    expect(env.queueEdit).not.toHaveBeenCalled();
+    expect(onQueued).not.toHaveBeenCalled();
+    expect(target.textContent).toContain(m.video_prepare_unsupported());
+  });
+  it('an over-long video is refused at pick, from its duration alone, and an in-limit one is kept', async () => {
+    env.ceiling = 100 * 1024 * 1024;
+    const { target } = await open();
+    pickedDuration.ms = 33 * 60_000;
+    await paste(target, new File(['v'], 'long.mp4', { type: 'video/mp4' }));
+    expect(target.querySelectorAll('[role="listitem"]').length).toBe(1);
+    pickedDuration.ms = 30 * 60_000;
+    await paste(target, new File(['v'], 'ok.mp4', { type: 'video/mp4' }));
+    expect(target.querySelectorAll('[role="listitem"]').length).toBe(2);
   });
 });
