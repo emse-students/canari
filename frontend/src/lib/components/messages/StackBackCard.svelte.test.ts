@@ -148,15 +148,28 @@ describe('StackBackCard - what a device reading can name (owner report, 2026-12-
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
-  it('logs ONE info line when the thumbnail decodes, however many times load fires', async () => {
+  it('logs NOTHING on the happy path: a card that decoded and left is not worth a line', async () => {
+    const view = show({ media: ref(), enabled: true });
+    await tick();
+    document.querySelector('[data-media-stack-thumb]')!.dispatchEvent(new Event('load'));
+    view.off();
+    expect(lines().filter((l) => l.includes('fan card'))).toEqual([]);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('logs ONE "left without painting" line per card that never painted', async () => {
+    const view = show({ media: ref(), enabled: true });
+    await tick();
+    view.off();
+    expect(lines().filter((l) => l.includes('left without painting'))).toHaveLength(1);
+  });
+
+  it('warns once when the blob is set but cannot be decoded', async () => {
     show({ media: ref(), enabled: true });
     await tick();
-    const img = document.querySelector('[data-media-stack-thumb]')!;
-    img.dispatchEvent(new Event('load'));
-    img.dispatchEvent(new Event('load'));
-    const painted = lines().filter((l) => l.includes('thumbnail painted'));
-    expect(painted).toHaveLength(1);
-    expect(painted[0]).toMatch(/\d+ ms after enabled/);
+    document.querySelector('[data-media-stack-thumb]')!.dispatchEvent(new Event('error'));
+    const warns = (console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    expect(warns.filter((c) => String(c[0]).includes('not decodable'))).toHaveLength(1);
   });
 
   it('says "loaded" when the blob was set but the image never decoded (a paint defect)', async () => {
@@ -164,7 +177,6 @@ describe('StackBackCard - what a device reading can name (owner report, 2026-12-
     await tick();
     view.off();
     expect(lines().some((l) => l.includes('left without painting, state loaded'))).toBe(true);
-    expect(lines().some((l) => l.includes('thumbnail painted'))).toBe(false);
   });
 
   it('says "requested" for a card still waiting for its blob when it leaves', async () => {

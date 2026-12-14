@@ -42,8 +42,8 @@
   let attempt = $state(0);
 
   // What a device reading needs to name WHY a sheet is empty (owner report, 2026-12-14): the card's
-  // life as plain, non-reactive facts, logged ONCE per card at info (the in-app ring records info,
-  // never debug): one line when it paints, one when it leaves without having painted.
+  // life as plain, non-reactive facts, a healthy card logs NOTHING; only a card that leaves without having painted says so, once, at
+  // info (the in-app ring records info, never debug).
   type CardState = 'never-enabled' | 'requested' | 'loaded' | 'failed' | 'not-drawable';
   let cardState: CardState = 'never-enabled';
   let enabledAt: number | null = null;
@@ -118,11 +118,9 @@
     );
   });
 
-  /** The image decoded: the one line that says how long the card waited. */
+  /** The image decoded: silent on the happy path, it only tells "left without painting" apart. */
   function onPainted(): void {
-    if (painted) return;
     painted = true;
-    Log.i('MESSAGE', `fan card ${short()}: thumbnail painted ${sinceEnabled()} ms after enabled`);
   }
 
   /** The blob URL was set but the browser could not decode it. */
