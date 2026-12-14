@@ -905,3 +905,22 @@ describe('the wait timeout', () => {
     expect(retryDelayFor('transport', 3)).toBe(retryDelayMs(3));
   });
 });
+
+describe('stopping and restarting the watch', () => {
+  it('a stop during a wait in flight logs no warning and gives every socket back, N times over', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const { box, zimbra, watcher } = await setup();
+    const w = watcher();
+    for (let round = 0; round < 6; round++) {
+      w.start();
+      await vi.waitFor(() => expect(box.waiting).toBe(true));
+      await w.stop('a fact turned false');
+      // Only the session's own connection (opened by the sign-in) may still be open: the run's
+      // connection and the spare that released its wait set are all given back.
+      const open = zimbra.streams.filter((s) => !s.ended);
+      expect(open.length).toBeLessThanOrEqual(1);
+    }
+    const httpWarnings = warn.mock.calls.filter(([tag]) => tag === 'MAIL-HTTP');
+    expect(httpWarnings).toEqual([]);
+  });
+});

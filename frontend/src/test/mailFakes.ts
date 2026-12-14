@@ -117,6 +117,7 @@ export class FakeStream implements PlaintextStream {
   written: string[] = [];
   ended = false;
   end: StreamEnd | null = null;
+  closeOrdered = false;
   private pending: Uint8Array[] = [];
   private waiting: ((v: Uint8Array | null) => void) | null = null;
   /** Called on each write, so a test can answer a request as it is sent. */
@@ -134,6 +135,7 @@ export class FakeStream implements PlaintextStream {
     return new Promise((resolve) => (this.waiting = resolve));
   }
   close(): void {
+    this.closeOrdered = true;
     this.finish({ kind: 'closed_by_us' });
   }
   /** The server sends `b`. */
