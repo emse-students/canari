@@ -77,6 +77,16 @@ describe('ConversationMediaViewer', () => {
     expect(shownSrc()).toBe('blob:m-b');
   });
 
+  it('draws a photo at the size of the viewer box, contained, so a small one is scaled UP (owner, 2026-12-14)', async () => {
+    await open(list, 'b');
+    const img = document.querySelector('img')!;
+    for (const cls of ['h-full', 'w-full', 'object-contain']) {
+      expect(img.classList.contains(cls), cls).toBe(true);
+    }
+    expect(img.className).not.toContain('max-h-full');
+    expect(img.className).not.toContain('max-w-full');
+  });
+
   it('moves with Right (next) and Left (previous)', async () => {
     await open(list, 'b');
     press('ArrowRight');

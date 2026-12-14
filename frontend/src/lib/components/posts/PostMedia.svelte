@@ -594,7 +594,7 @@
       <img
         src={blobUrl}
         alt={media.fileName ?? m.post_image_alt()}
-        class="max-h-full max-w-full object-contain select-none"
+        class="h-full w-full object-contain select-none"
         use:pinchPeek={{ enabled: peek }}
       />
     {:else if mediaType === 'video'}
@@ -819,7 +819,7 @@
         <img
           src={blobUrl}
           alt={media.fileName ?? m.post_image_enlarged_alt()}
-          class="max-h-full max-w-full object-contain select-none"
+          class="h-full w-full object-contain select-none"
         />
       {:else}
         <!-- Canari's player, never the engine's `controls` (`VideoPlayer`). Opened from a video

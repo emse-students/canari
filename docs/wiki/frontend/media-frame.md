@@ -232,3 +232,24 @@ message never shifts.
 | GIF URL sizes from the picker (`withGifSize`), tiles on `MediaFrame` | the GIF panel's follow-up | see its state on GitHub |
 | Video placeholder (poster frame) | with the chat video path | owed |
 | A reading on the iPhone 12 | - | owed: Safari's first launch asks the owner to choose a default browser |
+
+## 8. Full-screen viewers: contain AND upscale, never crop (owner, 2026-12-14, "Agrandir partout")
+
+> Owner, 2026-12-14: in EVERY full-screen viewer an image or a video smaller than the screen is
+> scaled UP until it touches the screen edges, WITHOUT cropping - "contain" with upscaling. Never
+> four black bars: at most two, and only when the aspect ratios differ.
+
+**The rule: the media element is the whole viewer box (`h-full w-full`) and fits itself with
+`object-contain`.** `max-h-full max-w-full` is the bug: an element with no size of its own is drawn at
+the media's intrinsic size and only shrinks, so a 320x240 picture sat in the middle of a phone as a
+postage stamp. Measured in Chromium, a 320x240 image and clip in a 1000x700 viewport: element
+320x240 before, 1000x700 after (painted 933x700); in a 400x900 viewport: 320x240 before, 400x900
+after (painted 400x300).
+
+Where it applies: the conversation viewer (`ConversationMediaViewer`, photo and `VideoPlayer`
+`conversation`), the post and gallery viewers (`PostMedia` photo, `lightbox` player), CanaReels
+(`variant="reel"`: `object-contain`, the 2026-11-09 `cover` rule and `reelVideoFit` are gone) and
+`LiveViewer` (already `object-contain` over `absolute inset-0`). Zoom and pan act on the wrapper or
+`--lightbox-zoom`, so they are unchanged; a zoom of 1 is now the fitted size. Inline (feed, chat)
+boxes keep the MediaFrame rules above. Pinned by `ConversationMediaViewer.svelte.test.ts`,
+`PostMedia.video.svelte.test.ts` and `VideoPlayer.svelte.test.ts`.
