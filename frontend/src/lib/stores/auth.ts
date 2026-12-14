@@ -2151,7 +2151,7 @@ async function clearAuthUnderway(
   void clearRestoreKey('signed out');
   // Tell the backend to REVOKE the session row - the cookie is the least of it. The credential has
   // to travel the same way it does on a refresh, or the server cannot name the row to delete and a
-  // logout on iOS would clear the local copy while leaving the session alive for seven more days.
+  // logout on iOS would clear the local copy while leaving the session alive for thirty more days.
   //
   // AWAITED, BUT UNDER A DEADLINE. Awaited because a web sign-out navigates the document to
   // MiConnect's end-session next (`leaveSignedOut`), which would abort a request still in flight;

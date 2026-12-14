@@ -1360,7 +1360,13 @@ describe('AuthSessionsService', () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1', { ip: '10.0.0.1' });
 
-      await service.rotate(opened.sessionId, opened.tokenId, 'receipt', { ip: '10.0.0.2' });
+      const rotated = await service.rotate(opened.sessionId, opened.tokenId, 'receipt', {
+        ip: '10.0.0.2',
+      });
+      // An existing session (deadline up to 7 days out) is moved to now + 30 days by its next rotation.
+      expect((rotated as { expiresAt: Date }).expiresAt.getTime() - Date.now()).toBeGreaterThan(
+        30 * 24 * 60 * 60 * 1000 - 5000
+      );
 
       const row = repo.rows[0];
       expect(row.lastIp).toBe('10.0.0.2');
@@ -1560,6 +1566,25 @@ describe('AuthSessionsService', () => {
 
       await expect(service.deleteExpired()).resolves.toBe(1);
       expect(repo.rows).toHaveLength(1);
+    });
+
+    it('pins the idle lifetime at 30 days (owner decision of 2026-12-14) and the visitor one at 12 hours', () => {
+      expect(SESSION_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
+      expect(VISITOR_SESSION_TTL_SECONDS).toBe(12 * 60 * 60);
+    });
+
+    it('keeps an ended session record past the old 7-day bound, and sweeps it after 30 days plus skew', async () => {
+      const { service, repo } = makeService();
+      const dayMs = 24 * 60 * 60 * 1000;
+      const now = Date.now();
+      repo.revoked.rows = [
+        { sessionId: 's-8d', userId: 'u', deviceId: 'd', endedAt: new Date(now - 8 * dayMs) },
+        { sessionId: 's-31d', userId: 'u', deviceId: 'd', endedAt: new Date(now - 31 * dayMs) },
+      ];
+
+      await service.deleteExpired();
+
+      expect(repo.revoked.rows.map((r) => r.sessionId)).toEqual(['s-8d']);
     });
 
     // Bounded by a PROOF: a refresh token naming the session expires at most one session TTL after

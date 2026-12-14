@@ -418,7 +418,7 @@ chat-delivery already carrying the route.
   server side is ended by the deadline regardless.
 - **A rolling deploy or a rollback** (migration 037): a replica of the previous release reads no
   `visitor` and signs no `vis`, so for the overlap a passing session IT refreshes gets the ordinary
-  7-day window back, and an ending it handles queues no retirement - the device is then the ordinary
+  30-day window back, and an ending it handles queues no retirement - the device is then the ordinary
   orphan it would have been without this feature. The next refresh this release answers puts the
   passing deadline back in the token only if the row still carries it; one the old replica moved stays
   moved.
