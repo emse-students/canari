@@ -33,6 +33,7 @@ import { PurchaseRecord } from '../users/entities/purchase-record.entity';
 import { UserModeration } from '../moderation/entities/user-moderation.entity';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import { InternalRetentionController } from './internal-retention.controller';
+import { InternalMediaLimitController } from './internal-media-limit.controller';
 import { RetentionBootNotice } from './retention-boot-notice';
 import { UnclassifiedMediaPass } from './unclassified-media-pass.service';
 import { MediaDeleteOutbox } from './media-delete-outbox';
@@ -81,6 +82,7 @@ import { HttpModule } from '@nestjs/axios';
     InternalLydiaCashiersController,
     InternalPaymentsController,
     InternalRetentionController,
+    InternalMediaLimitController,
     UnclassifiedMediaPassController,
   ],
   providers: [RetentionBootNotice, UnclassifiedMediaPass, MediaDeleteOutbox],

@@ -4,7 +4,7 @@
  *
  * Decision C3 (user, 2026-09-29): *the PHONE compresses, the server only stores* - target 720p at
  * ~2.5 Mb/s (never raised to fill a budget: the ceiling is a bound, not a goal; a budget that cannot hold it
- * lowers the RESOLUTION down the ladder below), about 28 MB for a 90 s CanaReel, under the upload ceiling (100 MB by default, `POLICY_MAX_MEDIA_MB`, read from `GET /media/limits`). See
+ * lowers the RESOLUTION down the ladder below), about 28 MB for a 90 s CanaReel, under the upload ceiling (the platform setting `media_max_mb`, 200 MB by default, read from `GET /media/limits`). See
  * docs/wiki/frontend/video-preparation.md, the only description of the target.
  */
 

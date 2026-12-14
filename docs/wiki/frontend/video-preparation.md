@@ -178,7 +178,7 @@ with ffmpeg to stand for the two recorders: a 20 s 1280x720 VP8 + Opus WebM (And
 Every output's `type` was `video/mp4; codecs="avc1.64001f, mp4a.40.2"`. Progress arrived ~600-1200
 times per run, first at 0, last at 1. The Mi 9T's encoder OVERSHOOTS the asked bitrate by ~19 % on
 synthetic test patterns (2.97 against 2.5 Mb/s); at that rate a 90 s reel is ~35 MB, still under the
-upload ceiling (100 MB by default), and `too-large` is what holds the line if a source ever beats the budget share.
+upload ceiling (the platform setting `media_max_mb`, 200 MB by default), and `too-large` is what holds the line if a source ever beats the budget share.
 
 **Real camera clips, recorded on each phone's own camera app** (a dark scene, which is why they
 come out small - the bitrate is VARIABLE and black costs nothing; the synthetic rows above are the
