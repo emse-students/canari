@@ -1,6 +1,6 @@
 ## P3 - A jump to an old message loads a window around it, not the distance to it
 
-target: 1.10.2
+target: 1.10.3
 
 The attachments tab jump (`ChatArea.jumpToMessage`, [chat](../frontend/modules/chat.md#an-attachments-tab-item-opens-its-message-2026-12-11)) tells a deleted message in ONE store read, then reaches a stored one through the thread's contiguous older-history paging. That ends by proof at any conversation size, but its memory cost is the distance to the message (every page between is decrypted and held), the same as scrolling up to it.
 

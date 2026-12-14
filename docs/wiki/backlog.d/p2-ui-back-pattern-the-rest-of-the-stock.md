@@ -1,6 +1,6 @@
 ## P2 - One back pattern: migrate the remaining hand-made backs
 
-target: 1.10.2
+target: 1.10.3
 
 The back arrow ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md), item 3) is built: `layout/PageHeader.svelte` draws a single arrow at
 the top left, no text, with the title beside it, and `backPatternGuard.test.ts` refuses every other

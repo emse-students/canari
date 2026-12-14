@@ -1,6 +1,6 @@
 ## P2 - a missing seed minted by our own other device is asked of it whether or not it is online
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

@@ -1,6 +1,6 @@
 ## P2 - A browser-wide worker holds the MLS state, instead of a leader tab
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 

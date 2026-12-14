@@ -1,6 +1,6 @@
 ## P2 - An iPhone on 1.10.0 still sends a refresh with no credential to production
 
-target: 1.10.2
+target: 1.10.3
 
 Found 2026-12-11 by the production reading of the signed-out iPhone fix (`recoverSessionWithoutSavedUser`,
 [sessions](../sessions.md#the-credential-a-client-carries-itself), read in

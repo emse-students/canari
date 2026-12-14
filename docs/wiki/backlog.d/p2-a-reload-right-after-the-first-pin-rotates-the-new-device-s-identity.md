@@ -1,6 +1,6 @@
 ## P2 - a reload in the instant after a first PIN interrupts the enrolment, and the next load rotates the device identity
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

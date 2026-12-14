@@ -1,6 +1,6 @@
 ## P2 - a callee whose app is in the foreground with a dead chat socket rings nowhere
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

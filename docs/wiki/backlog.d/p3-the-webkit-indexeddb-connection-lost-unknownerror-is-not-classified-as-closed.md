@@ -1,6 +1,6 @@
 ## P3 - WebKit's `UnknownError` "Connection to Indexed Database server lost" is not classified as a closed connection (review of #4488, 2026-12-06)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

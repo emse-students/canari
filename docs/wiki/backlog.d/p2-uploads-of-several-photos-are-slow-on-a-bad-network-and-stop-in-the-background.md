@@ -1,6 +1,6 @@
 ## P2 - sending several photos or videos is slow on a bad network, and the send stops when the app goes to the background
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

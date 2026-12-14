@@ -1,6 +1,6 @@
 ## P2 - iOS: a held wake's replay alerts again after the notice alerted
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-12: the Android half is closed (the replay hands its queue row to the draw, which posts silently; [mobile](../frontend/mobile.md)). Only iOS remains._
 

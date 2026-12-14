@@ -1,6 +1,6 @@
 ## P2 - Run the epoch-fork row MULTI-11 once on a build carrying `window.__canariMlsEpochs()`
 
-target: 1.10.2
+target: 1.10.3
 
 **Run:** the rig of [tools/cross-client-harness](../../../tools/cross-client-harness/README.md) with W1 and A1 on dev and a build carrying the hook: `bun archive/multi.mjs --only 11` from the harness directory. PASS = both devices `observable` and `clean`; `VACUOUS` means the build has no hook; a `FAIL` names the forked device and its group. The reading is owed (needs the rig and the phone).
 

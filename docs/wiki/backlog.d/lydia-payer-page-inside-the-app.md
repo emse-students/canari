@@ -1,6 +1,6 @@
 ## P2 - Lydia's payer page inside the app, not in the system browser (owner's question, 2026-11-13)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

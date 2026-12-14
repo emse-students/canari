@@ -1,6 +1,6 @@
 ## P3 - the gated `video-switch` and `video-off-on` call rows read 19.6-25 fps against a threshold of 27
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

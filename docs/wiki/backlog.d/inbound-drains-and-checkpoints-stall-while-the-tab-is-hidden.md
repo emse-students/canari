@@ -1,6 +1,6 @@
 ## P2 - inbound drains and checkpoints stall while the web tab is hidden, and notifications come late (owner web log `1.8.3`, 2026-11-27/28)
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 

@@ -1,6 +1,6 @@
 ## P2 - a media reopened after its retention expiry is re-uploaded from the device
 
-target: 1.10.2
+target: 1.10.3
 
 **Decided by the owner, 2026-12-10** ([decision](../decisions/2026-12-10/media-cache-follows-the-cap.md#the-second-half-a-reopened-media-that-expired-is-re-uploaded-owner-2026-12-10-planned-for-1102)): the local cache follows the cap (shipped in #4713), and a copy the device still holds is sent back when the member reads it after the server purged it. Charter principle 2 is restored for any media that is reopened. Facts: [media-service](../services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10).
 

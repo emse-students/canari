@@ -1,6 +1,6 @@
 ## P2 - One desktop grid: navigation on the left, a centred column of limited width
 
-target: 1.10.2
+target: 1.10.3
 
 Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md), item 4), Facebook-style: navigation on
 the left and a centred content column, ONE width rule per page type: about 680px for reading pages

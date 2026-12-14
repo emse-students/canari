@@ -1,6 +1,6 @@
 ## P2 - the formation FSSS is FISA: the production steps around the 1.8.3 deploy
 
-target: 1.10.2
+target: 1.10.3
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
 
