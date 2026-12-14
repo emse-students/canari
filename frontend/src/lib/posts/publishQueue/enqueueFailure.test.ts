@@ -8,9 +8,9 @@ describe('enqueueFailureCause', () => {
   it('reads the error NAME, never its message', () => {
     expect(enqueueFailureCause(named('QuotaExceededError'))).toBe('quota');
     expect(enqueueFailureCause(new RangeError('Array buffer allocation failed'))).toBe('memory');
-    expect(enqueueFailureCause(named('NotReadableError'))).toBe('memory');
+    expect(enqueueFailureCause(named('NotReadableError'))).toBe('other');
     expect(enqueueFailureCause(named('DataCloneError'))).toBe('memory');
-    expect(enqueueFailureCause(named('UnknownError'))).toBe('memory');
+    expect(enqueueFailureCause(named('UnknownError'))).toBe('other');
     expect(enqueueFailureCause(new Error('QuotaExceededError in prose'))).toBe('other');
     expect(enqueueFailureCause(null)).toBe('other');
   });

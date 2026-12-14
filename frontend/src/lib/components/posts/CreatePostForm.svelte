@@ -26,12 +26,9 @@
   import { publishFailureMessage, type PublishStage } from '$lib/posts/publishFailure';
   import { enqueuePost } from '$lib/posts/publishQueue/publishQueue.svelte';
   import { enqueueFailureMessage } from '$lib/posts/publishQueue/enqueueFailure';
-  import { prepareForQueue } from '$lib/posts/publishQueue/prepareForQueue';
-  import {
-    prepareOversizedVideos,
-    rawQueueCeiling,
-  } from '$lib/posts/publishQueue/prepareBeforeQueue';
-  import { MediaService, looksLikeVideo } from '$lib/media';
+  import { prepareFilesBeforeQueue } from '$lib/posts/publishQueue/prepareComposerFiles';
+  import { MediaService } from '$lib/media';
+  import { mayBeVideo, withoutOverLongVideos } from '$lib/video/videoDurationLimit';
   import { isVideoPrepareError } from '$lib/video/prepareVideoForUpload';
   import { videoPrepareFailureMessage } from '$lib/video/videoPrepareMessages';
   import { VideoPreparationState } from '$lib/video/videoPreparationState.svelte';
@@ -589,8 +586,18 @@
    * indistinguishable from a picked one, which is what was asked (user, 2026-09-18: *"Que glisser
    * deposer ajoute le media au post (comme si on cliquait sur Medias -> Envoi du fichier)"*).
    */
-  function addFiles(incoming: File[]) {
+  async function addFiles(picked: File[]) {
+    if (picked.length === 0) return;
+    // A video too long for the ceiling is refused here, from its metadata (videoDurationLimit.ts).
+    const incoming = !picked.some(mayBeVideo)
+      ? picked
+      : await withoutOverLongVideos(picked, mediaService);
     if (incoming.length === 0) return;
+    if (publishing) {
+      // The media are SNAPSHOT before a long preparation: a pick now would not be in the post.
+      Log.d('POST_COMPOSER', 'media pick ignored: the post is being published');
+      return;
+    }
     // At most ten attachments a post: as many as fit are taken, the rest are said out loud.
     const admitted = admitAttachments(selectedFiles.length, incoming);
     const notice = attachmentCapNotice(admitted);
@@ -609,6 +616,10 @@
 
   /** Remove a single media file from the selection by index. */
   function removeFile(i: number) {
+    if (publishing) {
+      Log.d('POST_COMPOSER', 'media removal ignored: the post is being published');
+      return;
+    }
     if (filePreviews[i]) URL.revokeObjectURL(filePreviews[i]);
     selectedFiles = selectedFiles.filter((_, idx) => idx !== i);
     filePreviews = filePreviews.filter((_, idx) => idx !== i);
@@ -727,31 +738,15 @@
         scheduled: !!scheduledAt,
       });
 
+      // THE MEDIA ARE SNAPSHOT HERE: a preparation can take minutes, and the post is built from
+      // what the member sent, never from what the composer holds when it ends. (Picking and
+      // removing are also refused while publishing - addFiles, removeFile.)
+      const files = [...selectedFiles];
+      const captions = [...mediaCaptions];
       // A video over the upload ceiling is prepared HERE, before the queue: the queue keeps raw
       // files whole on the device, which a file of that size cannot afford (prepareBeforeQueue.ts).
       stage = 'mediaPrepare';
-      // The ceiling is asked only when a file could be a video: a picture is never prepared early.
-      const limits = selectedFiles.some((f) => !f.type.startsWith('image/'))
-        ? await mediaService.uploadLimits()
-        : null;
-      const early = await prepareOversizedVideos(selectedFiles, {
-        ceiling: rawQueueCeiling(limits),
-        isVideo: looksLikeVideo,
-        prepare: async (file) => {
-          const opts = videoPreparation.optionsFor(limits?.maxPlaintextBytes);
-          try {
-            return await prepareForQueue(
-              mediaService,
-              file,
-              opts.onProgress ?? (() => {}),
-              opts.signal ?? new AbortController().signal,
-              undefined
-            );
-          } finally {
-            videoPreparation.finish();
-          }
-        },
-      });
+      const early = await prepareFilesBeforeQueue(files, mediaService, videoPreparation);
 
       stage = 'mediaUpload';
       // The post's id is minted HERE: the server stores the post under it, so a resend of a create
@@ -762,8 +757,8 @@
           id: crypto.randomUUID(),
           queuedAt: Date.now(),
           payload,
-          media: selectedFiles.map((f, i) => {
-            const caption = mediaCaptions[i]?.trim();
+          media: files.map((f, i) => {
+            const caption = captions[i]?.trim();
             return {
               name: f.name,
               type: f.type,
@@ -774,7 +769,7 @@
           }),
           landing,
         },
-        selectedFiles.map((f, i) => early[i]?.file ?? f)
+        files.map((f, i) => early[i]?.file ?? f)
       );
 
       // Reset all state once the post is safely queued
@@ -985,11 +980,13 @@
                     : m.post_create_media_preview_alt()}
                 />
               {/if}
-              <MediaThumbRemoveButton
-                label={m.post_create_remove_image_label()}
-                title={m.common_delete_button()}
-                onclick={() => removeFile(i)}
-              />
+              {#if !publishing}
+                <MediaThumbRemoveButton
+                  label={m.post_create_remove_image_label()}
+                  title={m.common_delete_button()}
+                  onclick={() => removeFile(i)}
+                />
+              {/if}
               <MediaCaptionChip
                 hasCaption={!!mediaCaptions[i]?.trim()}
                 active={captionIndex === i}
@@ -1083,7 +1080,7 @@
 
     <PostComposerBar
       onFiles={addFiles}
-      attachmentCount={selectedFiles.length}
+      attachmentCount={publishing ? POST_ATTACHMENTS_MAX : selectedFiles.length}
       onFormat={(type) => editorField?.format(type)}
       pollActive={includePoll}
       onTogglePoll={() => (includePoll = !includePoll)}

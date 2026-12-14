@@ -7,16 +7,15 @@ export type EnqueueFailureCause = 'quota' | 'memory' | 'other';
 /**
  * Classifies a failed `enqueuePost` from the error NAME (never its message): the browser's "out of
  * storage" refusal, or the family a file too big for this device's memory or store raises - an
- * allocation `RangeError` reading the file whole, `NotReadableError`, a `DataCloneError` or an
- * `UnknownError` from the store's write. Everything else is `other`.
+ * allocation `RangeError` reading the file whole, or a `DataCloneError` from the store's write.
+ * `NotReadableError` and `UnknownError` say nothing about size (a revoked file, a closing store),
+ * so they are `other`: a size is never claimed without evidence.
  */
 export function enqueueFailureCause(error: unknown): EnqueueFailureCause {
   if (isQuotaError(error)) return 'quota';
   if (error instanceof RangeError) return 'memory';
   const name = (error as { name?: string } | null)?.name;
-  if (name === 'NotReadableError' || name === 'DataCloneError' || name === 'UnknownError') {
-    return 'memory';
-  }
+  if (name === 'DataCloneError') return 'memory';
   return 'other';
 }
 

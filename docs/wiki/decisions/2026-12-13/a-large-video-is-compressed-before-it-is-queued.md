@@ -12,11 +12,19 @@ Reproduction (2026-12-13, headless Chrome 158 and Firefox on the dev origin, 64-
 
 A video larger than the raw ceiling (`maxPlaintextBytes` from `GET /media/limits`, 100 MB when unreachable) is prepared (720p/30fps H.264+AAC, the existing budgeted pipeline) at publish time, in the composer, BEFORE `enqueuePost`. The queue then stores only the prepared bytes and the `media.prepared` shape, so the runner never prepares it again. Smaller files keep the old path. Progress and a cancel button are shown (`VideoPreparationProgress`); a cancel is silent and nothing is queued; an unsupported or failed preparation shows its own localized message and the post stays in the editor.
 
-Code: `frontend/src/lib/posts/publishQueue/prepareBeforeQueue.ts`, wired in `CreatePostForm.svelte`.
+Code: `frontend/src/lib/posts/publishQueue/prepareBeforeQueue.ts` (the rule) and `prepareComposerFiles.ts` (`prepareFilesBeforeQueue`, the ONE step both callers run: the post composer, `CreatePostForm.svelte`, and the post editor, `EditPostForm.svelte` before `queueEdit`, which queues the prepared file when it is handed one). The queue is not the place: it holds the raw whole by design (kill and resume).
+
+**The media are snapshot before the preparation.** A preparation takes minutes; both composers copy their files and captions before it and build the post from the copies, and picking or removing media is refused (and the remove buttons hidden) while publishing or saving, so the prepared bytes can never attach to another file nor the raw one be queued.
+
+**The source is read in slices, never whole**: `preparePostMedia` (`media.ts`) calls `prepareVideoForUpload`, whose `mediabunny` `BlobSource` (`prepareVideoForUpload.ts:208`) reads `blob.slice(...)` ranges (mediabunny `source.js`); `looksLikeVideo` sniffs a slice.
+
+## The limit is a DURATION, never a weight (owner, 2026-12-13)
+
+A 1 GB or 4 GB file is accepted as long as it is short enough. At pick time, in the composer and the editor alike, a video's duration is read from its METADATA only (`readVideoMetadata`, a video element's `loadedmetadata`: the file is never read whole). One that exceeds what `planVideoEncoding` can fit under the ceiling at its 400 kb/s floor is refused at once, nothing is queued, with the localized `video_pick_too_long` ("Vidéo trop longue : N min maximum"). N is computed from the LIVE ceiling (`maxVideoSeconds` in `frontend/src/lib/video/videoDurationLimit.ts`: `maxBytes * 8 * 0.9 / (400 kb/s + 128 kb/s)`, about 23.8 min, so 23, at 100 MiB), never hard-coded. A file with no readable duration is let through: the encoder refuses it by its own arithmetic. Charter: 2 (the essential is never lost: refused before the work, not after minutes of encoding), 6 (kindness: say the limit), 7 (light: metadata, not the file).
 
 ## Messages that say why
 
-- A real enqueue failure is classified by error type, never message (`enqueueFailure.ts`): quota -> `publish_queue_enqueue_storage_full`, memory (`RangeError`, `NotReadableError`, `DataCloneError`, `UnknownError`) -> the new `publish_queue_enqueue_too_big`, else the generic one.
+- A real enqueue failure is classified by error type, never message (`enqueueFailure.ts`): quota -> `publish_queue_enqueue_storage_full`, memory (`RangeError`, `DataCloneError` only: `NotReadableError` and `UnknownError` say nothing about size, so they stay generic) -> the new `publish_queue_enqueue_too_big`, else the generic one.
 - `publishFailure` maps a 413 (`uploadRefusalCause` = `too-large`) to `outbox_upload_too_large`.
 - The stale "50 MB" comment in `videoEncodingPlan.ts` now names the real ceiling (`POLICY_MAX_MEDIA_MB`, 100 MB default).
 

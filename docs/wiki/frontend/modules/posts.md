@@ -444,7 +444,7 @@ empty field, four unlabelled icons, and "Publier" ABOVE them. The measurement it
 
 ## The background publish queue
 
-**An oversized video is prepared BEFORE it is queued** (2026-12-13, [decision](../../decisions/2026-12-13/a-large-video-is-compressed-before-it-is-queued.md)): a video above the raw ceiling is compressed in the composer (progress and cancel shown) and only the prepared bytes plus `media.prepared` reach `enqueuePost`; enqueue failures are classified by type (`enqueueFailure.ts`).
+**An oversized video is prepared BEFORE it is queued** (2026-12-13, [decision](../../decisions/2026-12-13/a-large-video-is-compressed-before-it-is-queued.md)): a video above the raw ceiling is compressed in the composer or the editor (`prepareFilesBeforeQueue`; progress and cancel shown, media frozen meanwhile) and only the prepared bytes plus `media.prepared` reach `enqueuePost`; enqueue failures are classified by type (`enqueueFailure.ts`).
 
 Owner decisions of 2026-11-06 ([backlog](../../backlog.d/p2-uploads-of-several-photos-are-slow-on-a-bad-network-and-stop-in-the-background.md)):
 Publish closes the composer AT ONCE, the send goes on in the background behind a discreet progress

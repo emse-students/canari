@@ -41,8 +41,10 @@ vi.mock('$lib/posts/api', async (orig) => ({
       warningWindowDays: 7,
     }),
 }));
+const pickedDuration = vi.hoisted(() => ({ ms: null as number | null }));
 vi.mock('$lib/reels/videoDuration', () => ({
-  readVideoMetadata: () => Promise.resolve({ durationMs: null, width: null, height: null }),
+  readVideoMetadata: () =>
+    Promise.resolve({ durationMs: pickedDuration.ms, width: null, height: null }),
 }));
 vi.mock('$lib/components/reels/CameraOverlay.svelte', async () => ({
   default: (await import('../reels/CameraOverlayStub.test-helper.svelte')).default,
@@ -58,6 +60,7 @@ beforeEach(() => {
   setCurrentUserId('user-a');
   enqueuePost.mockClear();
   prepareForQueue.mockReset();
+  pickedDuration.ms = null;
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
@@ -81,7 +84,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function pickAndPublish(file: File) {
+async function pickAndPublish(file: File | File[], settle = true) {
   const target = document.createElement('div');
   document.body.appendChild(target);
   mounted.push(
@@ -90,13 +93,15 @@ async function pickAndPublish(file: File) {
   flushSync();
   await tick();
   const input = target.querySelector<HTMLInputElement>('input[accept="image/*,video/*"]')!;
-  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  Object.defineProperty(input, 'files', { value: [file].flat(), configurable: true });
   input.dispatchEvent(new Event('change', { bubbles: true }));
   flushSync();
+  for (let i = 0; i < 6; i++) await tick();
   [...target.querySelectorAll<HTMLButtonElement>('button')]
     .find((b) => b.textContent?.trim() === m.post_create_publish_button_label())!
     .click();
-  for (let i = 0; i < 12; i++) await tick();
+  if (settle) for (let i = 0; i < 12; i++) await tick();
+  else for (let i = 0; i < 4; i++) await tick();
   return target;
 }
 
@@ -154,5 +159,76 @@ describe('CreatePostForm - a video over the upload ceiling', () => {
     const target = await pickAndPublish(video(CEILING + 1));
     expect(enqueuePost).not.toHaveBeenCalled();
     expect(target.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('the media are SNAPSHOT before the preparation: a removal or a pick during it changes nothing, and the raw file is never queued', async () => {
+    const prepared = new File(['p'], 'teaser.mp4', { type: 'video/mp4' });
+    let release!: (v: unknown) => void;
+    prepareForQueue.mockImplementation(
+      () => new Promise((resolve) => (release = () => resolve({ file: prepared })))
+    );
+    const photo = new File(['i'], 'photo.jpg', { type: 'image/jpeg' });
+    const target = await pickAndPublish([video(CEILING + 1), photo], false);
+    expect(prepareForQueue).toHaveBeenCalledTimes(1);
+    // While preparing: no remove button is offered, and a pick is ignored.
+    expect(
+      target.querySelectorAll(`button[aria-label="${m.post_create_remove_image_label()}"]`)
+    ).toHaveLength(0);
+    const input = target.querySelector<HTMLInputElement>('input[accept="image/*,video/*"]')!;
+    Object.defineProperty(input, 'files', {
+      value: [new File(['z'], 'late.jpg', { type: 'image/jpeg' })],
+      configurable: true,
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    release(undefined);
+    for (let i = 0; i < 12; i++) await tick();
+    expect(enqueuePost).toHaveBeenCalledTimes(1);
+    const [, post, files] = enqueuePost.mock.calls[0] as [
+      string,
+      { media: { name: string; prepared?: unknown }[] },
+      File[],
+    ];
+    expect(post.media.map((x) => x.name)).toEqual(['teaser.mp4', 'photo.jpg']);
+    expect(post.media[0].prepared).toBeDefined();
+    expect(post.media[1].prepared).toBeUndefined();
+    expect(files).toEqual([prepared, photo]);
+    expect(files.some((f) => f.size > CEILING)).toBe(false);
+  });
+
+  it('the cancel on the progress line aborts the signal the encoder was handed', async () => {
+    let signal!: AbortSignal;
+    prepareForQueue.mockImplementation(
+      (_media: unknown, _file: File, onProgress: (f: number) => void, sig: AbortSignal) => {
+        signal = sig;
+        onProgress(0.3);
+        return new Promise((_, reject) =>
+          sig.addEventListener('abort', () => reject(new VideoPrepareError('aborted', 'stopped')))
+        );
+      }
+    );
+    const target = await pickAndPublish(video(CEILING + 1), false);
+    expect(signal.aborted).toBe(false);
+    target
+      .querySelector<HTMLButtonElement>(`button[aria-label="${m.video_prepare_cancel()}"]`)!
+      .click();
+    for (let i = 0; i < 12; i++) await tick();
+    expect(signal.aborted).toBe(true);
+    expect(enqueuePost).not.toHaveBeenCalled();
+    expect(target.querySelector('[role="alert"]')).toBeNull();
+  });
+  it('an over-long video is refused at pick from its duration alone: no thumbnail, nothing queued; an in-limit one passes', async () => {
+    vi.mocked(MediaService.prototype.uploadLimits).mockResolvedValue({
+      maxBytes: 110 * 1024 * 1024,
+      maxPlaintextBytes: 100 * 1024 * 1024,
+    });
+    pickedDuration.ms = 25 * 60_000;
+    let target = await pickAndPublish(video(5), true);
+    expect(target.querySelectorAll('[role="listitem"]')).toHaveLength(0);
+    expect(enqueuePost).not.toHaveBeenCalled();
+    while (mounted.length) unmount(mounted.pop()!);
+    document.body.innerHTML = '';
+    pickedDuration.ms = 20 * 60_000;
+    target = await pickAndPublish(video(5), true);
+    expect(target.querySelectorAll('[role="listitem"]')).toHaveLength(1);
   });
 });
