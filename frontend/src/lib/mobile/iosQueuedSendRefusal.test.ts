@@ -37,7 +37,18 @@ function fn(source: string, name: string): string {
 
 type Verdict = 'accepted' | 'notYet' | 'refused' | 'credentialRefused';
 
-/** The ObjC classifier ported line for line from its source text: the numbers come FROM the .mm. */
+const VERDICTS: Record<string, Verdict> = {
+  CanariQueuedSendAccepted: 'accepted',
+  CanariQueuedSendNotYet: 'notYet',
+  CanariQueuedSendRefused: 'refused',
+  CanariQueuedSendCredentialRefused: 'credentialRefused',
+};
+
+/**
+ * The ObjC classifier READ OUT OF ITS SOURCE, every number, typed string and verdict included: a
+ * mutation of any line of the .mm changes what this returns. Nothing about the table is hardcoded
+ * here except the shape of the code.
+ */
 function classify(status: number, error?: string, state?: string): Verdict {
   const finalBody = fn(mm, 'static BOOL CanariIsFinalRefusalStatus');
   const retryable = [...finalBody.matchAll(/status != (\d+)/g)].map((m) => Number(m[1]));
@@ -45,15 +56,30 @@ function classify(status: number, error?: string, state?: string): Verdict {
   const isFinal =
     status >= Number(range?.[1]) && status <= Number(range?.[2]) && !retryable.includes(status);
   const body = fn(mm, 'static CanariQueuedSendVerdict CanariClassifyQueuedSendStatus');
-  const accepted = [...body.matchAll(/status == (20\d)/g)].map((m) => Number(m[1]));
-  if (accepted.includes(status)) return 'accepted';
-  if (!isFinal) return 'notYet';
-  if (status === 401) return 'credentialRefused';
-  if (status === 403) {
-    if (error === 'push_secret_rejected') return 'credentialRefused';
-    if (error === 'sender_not_active' && state === 'pending') return 'notYet';
+  const accepted = [...body.matchAll(/status == (\d+)\) \|\| ?/g)].map((m) => Number(m[1]));
+  const acceptLine = body.match(/if \(status == (\d+) \|\| status == (\d+)\) \{\s*return (\w+);/);
+  if (acceptLine && [Number(acceptLine[1]), Number(acceptLine[2])].includes(status)) {
+    return VERDICTS[acceptLine[3]];
   }
-  return 'refused';
+  void accepted;
+  const notFinal = body.match(/if \(!CanariIsFinalRefusalStatus\(status\)\) \{\s*return (\w+);/);
+  if (!isFinal) return VERDICTS[notFinal?.[1] ?? ''];
+  // "if (status == N) { return V; }" with no typed read: the whole status is the answer.
+  for (const m of body.matchAll(/if \(status == (\d+)\) \{\s*return (\w+);/g)) {
+    if (Number(m[1]) === status && !m[0].includes('==' + ' 20')) return VERDICTS[m[2]];
+  }
+  // "if (status == N) { if ([refusalError isEqualToString:@"E"] [&& [refusalStatus ...@"S"]]) { return V; } ... }"
+  for (const block of body.matchAll(/if \(status == (\d+)\) \{\s*if \(\[refusalError/g)) {
+    if (Number(block[1]) !== status) continue;
+    const inner = body.slice(block.index);
+    for (const m of inner.matchAll(
+      /if \(\[refusalError isEqualToString:@"(\w+)"\](?: &&\s*\[refusalStatus isEqualToString:@"(\w+)"\])?\) \{\s*return (\w+);/g
+    )) {
+      if (m[1] === error && (m[2] === undefined || m[2] === state)) return VERDICTS[m[3]];
+    }
+  }
+  const last = body.match(/return (\w+);\s*\}\s*$/);
+  return VERDICTS[last?.[1] ?? ''];
 }
 
 describe('the iOS classification of a queued send answer', () => {
@@ -114,7 +140,9 @@ describe('what the iOS drain and quick reply do with the verdict', () => {
   });
 
   it('skips parked entries and keeps them in every rewrite', () => {
-    expect(drain).toContain('CanariEntryIsUnsendable(candidate) ? parked : entries');
+    expect(drain).toContain(
+      'if (CanariEntryIsUnsendable(candidate)) {\n      [parked addObject:candidate];'
+    );
     expect(drain).toContain('[parked arrayByAddingObjectsFromArray:stillQueued]');
     expect(drain).toContain('[parked mutableCopy]');
   });
@@ -131,5 +159,21 @@ describe('what the iOS drain and quick reply do with the verdict', () => {
     expect(refusedBranch).toBeGreaterThan(-1);
     expect(reply.slice(refusedBranch, pending)).toContain('CanariShowQuickReplyNotSent();');
     expect(reply.slice(refusedBranch, pending)).toContain('return YES;');
+  });
+
+  it('nudges for a refusal in ANY drain, except the own entry of the quick reply (Android OutboxRetry.tells)', () => {
+    expect(drain).toContain('refusedOthers++');
+    expect(drain).toContain('![entry.entryId isEqualToString:ownReplyId]');
+    const nudge = drain.slice(drain.indexOf('if (refusedOthers > 0'));
+    expect(nudge).toContain('!canari_ios_is_in_foreground()');
+    expect(nudge).toContain('CanariShowPendingSyncNotification();');
+    const reply = fn(mm, 'static BOOL CanariSendQuickReplyNatively');
+    expect(reply).toMatch(/CanariDrainOutboxBackground\(ctx, receivedAts, messageId\)/);
+  });
+
+  it('a native reply never holds, so a page outcome cannot post a second not-sent notice', () => {
+    const reply = fn(mm, 'static BOOL CanariSendQuickReplyNatively');
+    expect(reply).not.toContain('CanariHoldQuickReply');
+    expect(mm).toContain('static const int kQuickReplyNotSentNotifId = 9997;');
   });
 });

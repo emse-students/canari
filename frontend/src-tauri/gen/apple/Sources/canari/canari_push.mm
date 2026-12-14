@@ -2191,7 +2191,8 @@ static void CanariRegisterBackgroundCleanupHandler(void) {
 
 // Forward declarations for functions used in the outbox-retry handler but defined later.
 static int CanariDrainOutboxBackground(CanariPushContext *ctx,
-                                       NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut);
+                                       NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut,
+                                       NSString *_Nullable ownReplyId);
 static void CanariMaybeNotifyPendingSync(int remaining);
 
 /// WP-XP-8: submits a BGProcessingTaskRequest for outbox retry. Unlike the cleanup task,
@@ -2227,7 +2228,7 @@ static void CanariRegisterOutboxRetryHandler(void) {
                         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                           CanariPushContext *ctx = CanariLoadPushContext();
                           if (ctx != nil) {
-                            int remaining = CanariDrainOutboxBackground(ctx, nil);
+                            int remaining = CanariDrainOutboxBackground(ctx, nil, nil);
                             if (remaining > 0) {
                               CanariMaybeNotifyPendingSync(remaining);
                             }
@@ -2682,8 +2683,11 @@ static BOOL CanariOutboxEntryRefused(NSString *entryId) {
 
 static void CanariShowQuickReplyNotSent(void);
 
+static void CanariShowPendingSyncNotification(void);
+
 static int CanariDrainOutboxBackgroundLocked(
-    CanariPushContext *ctx, NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut);
+    CanariPushContext *ctx, NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut,
+    NSString *_Nullable ownReplyId);
 
 /**
  * Drains the outbox mirror HOLDING ITS LOCK for the whole read, encrypt, POST and rewrite - as
@@ -2692,16 +2696,18 @@ static int CanariDrainOutboxBackgroundLocked(
  * the same entry. Its encrypt takes `g_mlsStateLock` under it with `tryLock`, which never waits.
  */
 static int CanariDrainOutboxBackground(CanariPushContext *ctx,
-                                       NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut) {
+                                       NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut,
+                                       NSString *_Nullable ownReplyId) {
   __block int remaining = 0;
   CanariWithOutboxMirrorLock(^{
-    remaining = CanariDrainOutboxBackgroundLocked(ctx, receivedAtOut);
+    remaining = CanariDrainOutboxBackgroundLocked(ctx, receivedAtOut, ownReplyId);
   });
   return remaining;
 }
 
 static int CanariDrainOutboxBackgroundLocked(
-    CanariPushContext *ctx, NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut) {
+    CanariPushContext *ctx, NSMutableDictionary<NSString *, NSNumber *> *receivedAtOut,
+    NSString *_Nullable ownReplyId) {
   // What was appended meanwhile, into the mirror first (`canari_outbox_fold`): read after this, the
   // journal holds only what is appended DURING this drain, which the next holder folds.
   // A FOLD THAT FAILS STOPS THE DRAIN: nothing is sent or dropped on it, or a line dropped here could
@@ -2722,7 +2728,11 @@ static int CanariDrainOutboxBackgroundLocked(
   NSMutableArray<CanariOutboxEntry *> *parked = [NSMutableArray array];
   NSMutableArray<CanariOutboxEntry *> *entries = [NSMutableArray array];
   for (CanariOutboxEntry *candidate in mirror) {
-    [CanariEntryIsUnsendable(candidate) ? parked : entries addObject:candidate];
+    if (CanariEntryIsUnsendable(candidate)) {
+      [parked addObject:candidate];
+    } else {
+      [entries addObject:candidate];
+    }
   }
   if (entries.count == 0) {
     if (parked.count > 0) {
@@ -2763,6 +2773,7 @@ static int CanariDrainOutboxBackgroundLocked(
   NSMutableArray<NSString *> *sentIds = [NSMutableArray array];
   NSMutableArray<CanariOutboxEntry *> *remaining = [NSMutableArray array];
   BOOL credentialRefused = NO;
+  NSUInteger refusedOthers = 0;
   NSUInteger checkpointed = 0;
   NSUInteger index = 0;
   for (CanariOutboxEntry *entry in entries) {
@@ -2807,6 +2818,9 @@ static int CanariDrainOutboxBackgroundLocked(
       marked[@"unsendableCause"] = @"refused";
       entry.fields = marked;
       [parked addObject:entry];
+      if (![entry.entryId isEqualToString:ownReplyId]) {
+        refusedOthers++;
+      }
       NSLog(@"[CanariPush] WARN drainOutboxBackground: id=%@ refused for good by the server - marked "
             @"unsendable, never sent again from here",
             [entry.entryId substringToIndex:MIN((NSUInteger)8, entry.entryId.length)]);
@@ -2841,6 +2855,17 @@ static int CanariDrainOutboxBackgroundLocked(
   }
   NSMutableArray<CanariOutboxEntry *> *stillQueued = [remaining mutableCopy];
   CanariRewriteOutboxMirror([parked arrayByAddingObjectsFromArray:stillQueued]);
+  if (refusedOthers > 0) {
+    // ANY ENTRY REFUSED FOR GOOD IS TOLD, in any drain (Android's OutboxRetry.tells -> the nudge):
+    // the pending-sync notice, in the background only - the page shows the failed row in front. The
+    // quick reply's OWN entry is excluded (ownReplyId): it says its own outcome, the not-sent notice.
+    NSLog(@"[CanariPush] WARN drainOutboxBackground: %lu entr(ies) refused for good - the member is "
+          @"told (pending-sync notice, background only)",
+          (unsigned long)refusedOthers); // log-safe: a count of entries
+    if (!canari_ios_is_in_foreground()) {
+      CanariShowPendingSyncNotification();
+    }
+  }
   NSLog(@"[CanariPush] drainOutboxBackground: %lu sent, %lu remaining",
         (unsigned long)sentIds.count, (unsigned long)stillQueued.count);
   return (int)stillQueued.count;
@@ -2958,7 +2983,7 @@ static void CanariSendReadWatermark(NSString *groupId, long long at) {
     NSLog(@"[CanariPush] ERROR sendReadWatermark: frame NOT queued - the mark stays local group=%@", groupId);
     return;
   }
-  CanariDrainOutboxBackground(ctx, nil);
+  CanariDrainOutboxBackground(ctx, nil, nil);
   NSLog(@"[CanariPush] sendReadWatermark: queued+drained at=%lld group=%@", at, groupId);
 }
 
@@ -3070,7 +3095,7 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
         [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)], groupId);
 
   NSMutableDictionary<NSString *, NSNumber *> *receivedAts = [NSMutableDictionary dictionary];
-  int remaining = CanariDrainOutboxBackground(ctx, receivedAts);
+  int remaining = CanariDrainOutboxBackground(ctx, receivedAts, messageId);
   // DELIVERED IS SAID OF THIS REPLY, NEVER OF THE QUEUE. With the guard released the mirror also
   // holds the page's handed-off lines, so "nothing remaining" said nothing about this reply: a reply
   // delivered beside an entry left queued wrote no row, kept its banner and invited a second send
@@ -3831,7 +3856,7 @@ static void CanariProcessReceivedWelcomeBackground(NSString *groupId, NSString *
     NSLog(@"[CanariPush] processReceivedWelcomeBackground: join failed %@", groupId);
   }
 
-  int remaining = CanariDrainOutboxBackground(ctx, nil);
+  int remaining = CanariDrainOutboxBackground(ctx, nil, nil);
   CanariMaybeNotifyPendingSync(remaining);
 }
 
@@ -5465,7 +5490,7 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
 
     CanariPushContext *drainCtx = CanariLoadPushContext();
     if (drainCtx != nil) {
-      int remaining = CanariDrainOutboxBackground(drainCtx, nil);
+      int remaining = CanariDrainOutboxBackground(drainCtx, nil, nil);
       CanariMaybeNotifyPendingSync(remaining);
     }
   });
