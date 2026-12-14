@@ -443,8 +443,6 @@
 
   /** A compact row's file is being fetched because the reader asked: the row shows it. */
   const busy = $derived(compactFile && asked && loading);
-  /** A compact row's file arrived for a SAVE: it waits for a tap of its own (see `activate`). */
-  let saveReady = $state(false);
 
   /**
    * Opens or saves the file.
@@ -452,9 +450,10 @@
    * - Ready (a full card, a warm blob, or a row whose fetch is done): it happens now, inside the tap.
    * - A compact row not yet fetched: the request is remembered and the fetch starts. THE FIRST
    *   REQUEST WINS: while one is pending, further taps are ignored (they used to overwrite it).
-   *   An OPEN runs as soon as the file is in - showing the viewer needs no gesture. A SAVE does
-   *   not: a download started from an effect, long after the tap, is the call WKWebView and Tauri
-   *   may refuse, so the row turns to "ready - tap to save" and the save runs on THAT tap.
+   *   When the file is in, the request runs by itself: an OPEN shows the viewer, a SAVE calls the
+   *   same `downloadBlob` as the ready path. ONE TAP, ON EVERY PLATFORM (owner, 2026-12-14: a
+   *   download is never refused there, so the second action runs right after the first): the old
+   *   "ready - tap to save" second tap is gone.
    * - A failure drops the pending request. After "Reessayer" the file arrives and the row is
    *   simply ready: the reader taps again, and the tap acts at once.
    */
@@ -466,7 +465,6 @@
       pending: pendingAction,
     });
     if (blobUrl) {
-      saveReady = false;
       if (action === 'open') pdfViewerOpen = true;
       else downloadBlob(blobUrl, media.fileName ?? (isPdf ? 'document.pdf' : 'file'));
       return;
@@ -489,8 +487,9 @@
     if (!blobUrl) return;
     const action = pendingAction;
     pendingAction = null;
+    Log.d('PostMedia.activate', { running: action, mediaId: media.mediaId });
     if (action === 'open') pdfViewerOpen = true;
-    else saveReady = true;
+    else downloadBlob(blobUrl, media.fileName ?? (isPdf ? 'document.pdf' : 'file'));
   });
 
   let lightboxOpen = $state(false);
@@ -892,21 +891,13 @@
         <Download
           size={18}
           strokeWidth={2.5}
-          class="{saveReady
-            ? 'text-accent-text'
-            : 'opacity-70'} transition-opacity group-hover/att:opacity-100"
+          class="opacity-70 transition-opacity group-hover/att:opacity-100"
         />
       {/if}
     </button>
   {/snippet}
 
-  <div
-    class="w-full max-w-full"
-    aria-busy={busy}
-    data-file-card
-    data-busy={busy ? '' : undefined}
-    data-save-ready={saveReady ? '' : undefined}
-  >
+  <div class="w-full max-w-full" aria-busy={busy} data-file-card data-busy={busy ? '' : undefined}>
     <AttachmentCard
       kind="file"
       onclick={isPdf ? openPdfViewer : undefined}
@@ -915,7 +906,7 @@
         : undefined}
       chip={fileChip}
       title={media.fileName ?? m.post_media_file_label()}
-      subtitle={saveReady ? m.post_file_ready_to_save() : formatFileSize(media.size)}
+      subtitle={formatFileSize(media.size)}
       tile={fileTile}
       hero={isPdf && !compactFile}
       banner={pdfPage}
