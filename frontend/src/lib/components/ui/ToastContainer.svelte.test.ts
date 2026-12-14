@@ -11,6 +11,14 @@ import ToastContainer from './ToastContainer.svelte';
 import { dismissToast, showToast, toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 
+// happy-dom's Web Animations reject when cancelled; a stand-in whose animation never finishes keeps a
+// leaving pill in the DOM, as a real browser does for the length of its fade.
+Element.prototype.animate = (() => ({
+  cancel() {},
+  finished: new Promise(() => {}),
+  onfinish: null,
+})) as unknown as typeof Element.prototype.animate;
+
 const mounted: (() => void)[] = [];
 afterEach(() => {
   while (mounted.length) mounted.pop()!();
@@ -108,4 +116,25 @@ it('sits above the bottom bar on a phone and bottom-centre on a desktop', () => 
   expect(box.className).toContain('--bottom-nav-reserve');
   expect(box.className).toContain('--keyboard-occlusion-bottom');
   expect(box.className).toContain('md:left-1/2');
+});
+
+it('an ended pill fades out instead of vanishing, and its action no longer acts meanwhile', () => {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({ matches: false }))
+  );
+  const target = render();
+  const run = vi.fn();
+  const id = showToast('Envoye', 'info', { action: { label: 'Annuler', run } });
+  flushSync();
+  dismissToast(id!);
+  flushSync();
+  // Still in the DOM: the out transition is running (a local one would have been skipped).
+  const pill = target.querySelector('[role="status"]');
+  expect(pill).not.toBeNull();
+  buttons(target)
+    .find((b) => b.textContent?.trim() === 'Annuler')
+    ?.click();
+  expect(run).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
 });
